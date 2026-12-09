@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-advertised=$(git ls-remote "$1" </dev/null)
+advertised=$(git ls-remote "$2" </dev/null)
 published=$(printf '%s\n' "$advertised" | while read -r oid _; do
     if git cat-file -e "$oid^{commit}" 2>/dev/null; then
         printf '%s ' "$oid"
