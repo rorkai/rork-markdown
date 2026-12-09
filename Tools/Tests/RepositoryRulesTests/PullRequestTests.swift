@@ -113,7 +113,7 @@ struct PullRequestTests {
     @Test("Caps code blocks inside lists and block quotes as well")
     func capsNestedCode() {
         let code = Array(repeating: "ok", count: 11).joined(separator: "\n")
-        let listed = "- A change.\n\n  ```\n" + code.replacing("\n", with: "\n  ") + "\n  ```"
+        let listed = "- A change.\n\n  ```\n  " + code.replacing("\n", with: "\n  ") + "\n  ```"
         let quoted = "> ```\n> " + code.replacing("\n", with: "\n> ") + "\n> ```"
         let body = Self.goodBody.replacing("A change.", with: "\(listed)\n\n\(quoted)")
         let findings = PullRequest.findings(title: "fix: a heading keeps its size", body: body)
