@@ -1,7 +1,7 @@
 /// A problem that a check found on one line.
-package struct Finding: Equatable, Sendable, CustomStringConvertible {
-    /// The path of the file relative to the repository root, or `title` or `body` for the text
-    /// of a pull request.
+package struct Finding: Error, Equatable, Sendable, CustomStringConvertible {
+    /// The path of the file relative to the repository root, `title` or `body` for the text of a
+    /// pull request, or a name with a space, such as `commit 1a2b3c4`, for a commit message.
     package var path: String
 
     /// The line of the problem, counted from 1.

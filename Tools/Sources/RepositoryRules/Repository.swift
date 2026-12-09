@@ -1,36 +1,82 @@
 import Foundation
 
-/// Reads files from the repository and reports findings the same way for every check.
-package enum Repository {
+/// The files a check reads, and the way every check reports what it found.
+///
+/// Git lists the files, so the list is always what the index tracks. Their contents come from
+/// ``root``, which is the working tree by default. The pre-commit hook points it at a snapshot of
+/// the index, so the hook checks the bytes that Git is about to commit.
+package struct Repository: Sendable {
+    /// What a tracked file holds.
+    package enum Contents: Sendable {
+        /// UTF-8 text with its line endings unchanged.
+        case text(String)
+
+        /// Bytes that are not UTF-8 text, such as an image or a UTF-16 file.
+        case binary
+
+        /// A path that does not name a readable file.
+        case missing
+    }
+
+    /// The directory that file contents are read from.
+    package var root: String
+
+    /// Creates a repository that reads file contents from a directory.
+    ///
+    /// - Parameter root: The directory, relative to the current directory or absolute.
+    package init(root: String = ".") {
+        self.root = root
+    }
+
     /// Returns the paths that Git tracks and that match one of the pathspecs, relative to the
     /// current directory.
     ///
-    /// - Throws: ``RepositoryError/gitFailed(_:)`` when Git cannot list the files, such as outside
-    ///   a repository.
-    package static func trackedFiles(matching pathspecs: [String]) throws -> [String] {
-        let process = Process()
-        let output = Pipe()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = ["git", "ls-files", "-z", "--"] + pathspecs
-        process.standardOutput = output
-        try process.run()
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else {
-            throw RepositoryError.gitFailed(process.terminationStatus)
-        }
-        return String(decoding: data, as: UTF8.self)
+    /// - Throws: ``RepositoryError/gitFailed(_:_:)`` when Git cannot list the files, such as
+    ///   outside a repository.
+    package func trackedFiles(matching pathspecs: [String]) throws -> [String] {
+        try Self.git(["ls-files", "-z", "--"] + pathspecs)
             .split(separator: "\0")
             .map(String.init)
             .filter { !isDirectory($0) }
     }
 
-    /// Returns the text of a file, or `nil` when it is a directory or is not valid UTF-8.
-    package static func text(at path: String) -> String? {
-        guard !isDirectory(path), let data = FileManager.default.contents(atPath: path) else {
-            return nil
+    /// Returns what the file at a path holds.
+    package func contents(of path: String) -> Contents {
+        guard !isDirectory(path),
+            let data = FileManager.default.contents(atPath: location(of: path))
+        else {
+            return .missing
         }
-        return String(data: data, encoding: .utf8)
+        guard !data.contains(0), let text = String(data: data, encoding: .utf8) else {
+            return .binary
+        }
+        return .text(text)
+    }
+
+    /// Returns the text of a file, or a finding that says why the file cannot be checked.
+    package func text(of path: String) -> Result<String, Finding> {
+        switch contents(of: path) {
+        case .text(let text):
+            return .success(text)
+        case .binary:
+            return .failure(Finding(path: path, line: 1, message: "The file is not UTF-8 text."))
+        case .missing:
+            return .failure(
+                Finding(path: path, line: 1, message: "The file does not exist or cannot be read.")
+            )
+        }
+    }
+
+    /// Returns the commits in a revision range, oldest first, without merge commits.
+    ///
+    /// - Parameter range: A range that `git log` accepts, such as `origin/main..HEAD`.
+    /// - Returns: The abbreviated commit ID and the full message of each commit.
+    /// - Throws: ``RepositoryError/gitFailed(_:_:)`` when Git cannot read the range.
+    package static func commits(in range: String) throws -> [(id: String, message: String)] {
+        let fields = try git(["log", "-z", "--reverse", "--no-merges", "--format=%h%x00%B", range])
+            .split(separator: "\0", omittingEmptySubsequences: false)
+            .map(String.init)
+        return stride(from: 0, to: fields.count - 1, by: 2).map { (fields[$0], fields[$0 + 1]) }
     }
 
     /// Prints each finding, then a summary, and returns the exit status for the check.
@@ -47,7 +93,8 @@ package enum Repository {
         for finding in findings {
             printError(finding.description)
             if annotate {
-                let isFile = finding.path != "title" && finding.path != "body"
+                let isFile =
+                    !["title", "body"].contains(finding.path) && !finding.path.contains(" ")
                 let location = isFile ? "file=\(finding.path),line=\(finding.line)," : ""
                 print("::error \(location)title=Repository check::\(escaped(finding.message))")
             }
@@ -65,10 +112,29 @@ package enum Repository {
         FileHandle.standardError.write(Data((line + "\n").utf8))
     }
 
-    private static func isDirectory(_ path: String) -> Bool {
+    private func location(of path: String) -> String {
+        root == "." || path.hasPrefix("/") ? path : root + "/" + path
+    }
+
+    private func isDirectory(_ path: String) -> Bool {
         var isDirectory: ObjCBool = false
-        return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
+        return FileManager.default.fileExists(atPath: location(of: path), isDirectory: &isDirectory)
             && isDirectory.boolValue
+    }
+
+    private static func git(_ arguments: [String]) throws -> String {
+        let process = Process()
+        let output = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["git"] + arguments
+        process.standardOutput = output
+        try process.run()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else {
+            throw RepositoryError.gitFailed(arguments.first ?? "", process.terminationStatus)
+        }
+        return String(decoding: data, as: UTF8.self)
     }
 
     private static func escaped(_ message: String) -> String {
@@ -81,13 +147,13 @@ package enum Repository {
 
 /// An error that stops a check before it can read the repository.
 package enum RepositoryError: Error, CustomStringConvertible {
-    /// `git ls-files` exited with this status.
-    case gitFailed(Int32)
+    /// A Git command, named by its subcommand, exited with this status.
+    case gitFailed(String, Int32)
 
     package var description: String {
         switch self {
-        case .gitFailed(let status):
-            "git ls-files failed with exit status \(status). Run the check from inside the repository."
+        case .gitFailed(let command, let status):
+            "git \(command) failed with exit status \(status). Run the check from inside the repository."
         }
     }
 }

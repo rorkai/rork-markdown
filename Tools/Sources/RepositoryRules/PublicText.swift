@@ -1,8 +1,8 @@
 /// The rules that keep private context out of a public repository.
 ///
-/// `problems(in:)` applies to every tracked file and to commit and pull request text.
-/// `authorshipProblems(in:)` applies only to commit messages and pull request text, where the work
-/// is presented as the author's own.
+/// `problems(in:)` applies to every tracked file, its path, and commit and pull request text, read
+/// as written, before any markup is removed. `authorshipProblems(in:)` applies only to commit
+/// messages and pull request text, where the work is presented as the author's own.
 package enum PublicText {
     /// The path of this file, which spells out the patterns it rejects.
     package static let rulesPath = "Tools/Sources/RepositoryRules/PublicText.swift"
@@ -16,9 +16,9 @@ package enum PublicText {
                     + "public project or the behaviour instead."
             )
         }
-        if line.contains(privateWorkspace) {
+        if privateWorkspaceLinks.contains(where: { line.contains($0) }) {
             problems.append(
-                "This links to a private workspace that readers cannot open. State the fact the link "
+                "This links into a private workspace that readers cannot open. State the fact the link "
                     + "stands for."
             )
         }
@@ -65,8 +65,22 @@ package enum PublicText {
         }
     }
 
-    private static var privateWorkspace: Regex<Substring> {
-        #/(?i)\b(?:[a-z0-9-]+\.)*(?:slack\.com|notion\.so|notion\.site|linear\.app|atlassian\.net|sentry\.io|posthog\.com|axiom\.co|datadoghq\.com|docs\.google\.com|drive\.google\.com|figma\.com|loom\.com|zoom\.us)\b/#
+    private static var privateWorkspaceLinks: [Regex<Substring>] {
+        [
+            #/(?i)\b(?!(?:api|docs|status|www)\.)[a-z0-9-]+\.slack\.com\b/#,
+            #/(?i)\b(?!(?:blog|develop|docs|open|status|www)\.)[a-z0-9-]+\.sentry\.io\b/#,
+            #/(?i)\bsentry\.io/organizations//#,
+            #/(?i)\b[a-z0-9-]+\.atlassian\.net\b/#,
+            #/(?i)\bnotion\.(?:so|site)/\S*[0-9a-f]{32}/#,
+            #/(?i)\blinear\.app/[a-z0-9-]+/(?:issue|project|projects|team|view)//#,
+            #/(?i)\b(?:docs|drive)\.google\.com/(?:document|drive|file|forms|presentation|spreadsheets)//#,
+            #/(?i)\bfigma\.com/(?:board|deck|design|file|proto|slides)//#,
+            #/(?i)\bloom\.com/share//#,
+            #/(?i)\bzoom\.us/(?:j|my|rec)//#,
+            #/(?i)\b(?:app|eu|us)\.posthog\.com/project//#,
+            #/(?i)\bapp\.axiom\.co//#,
+            #/(?i)\b(?:app|us[0-9])\.datadoghq\.(?:com|eu)//#,
+        ]
     }
 
     private static var homeDirectory: Regex<Substring> {
@@ -78,10 +92,10 @@ package enum PublicText {
     }
 
     private static var toolCredit: Regex<Substring> {
-        #/(?i)co-authored-by:.*\b(?:claude|codex|copilot|cursor|chatgpt|gpt|gemini|devin|anthropic|openai)\b|generated (?:with|by)\b.*\b(?:claude|codex|copilot|cursor|chatgpt|gpt|gemini|devin|ai)\b|noreply@anthropic\.com|🤖/#
+        #/(?i)co-authored-by:.*\b(?:claude|codex|copilot|cursor|chatgpt|gpt|gemini|devin|anthropic|openai)\b|generated (?:with|by)\b.*\b(?:claude|codex|copilot|cursor|chatgpt|gpt|gemini|devin|ai)\b|noreply@anthropic\.com/#
     }
 
     private static var requestPhrase: Regex<Substring> {
-        #/(?i)\b(?:as (?:you |they |he |she )?(?:requested|asked|instructed)|as discussed|at the request of|on behalf of|per (?:our|the|your) (?:conversation|discussion|chat|thread|request)|(?:the )?user (?:asked|requested|wanted)|you asked|I was asked)\b/#
+        #/(?i)\b(?:as (?:you |they |we )?(?:requested|asked|instructed|discussed|agreed)(?=\s*(?:[.,;:!?)]|$|(?:by|with|earlier|before|offline|yesterday|today)\b|in (?:the|our) (?:call|meeting|chat|thread|sync|standup)\b))|at the request of|on behalf of|per (?:our|the|your) (?:conversation|discussion|chat|thread|request)|(?:the )?user (?:asked|requested|wanted)|you asked|I was asked)\b/#
     }
 }

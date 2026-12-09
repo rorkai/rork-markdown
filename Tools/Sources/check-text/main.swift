@@ -2,99 +2,128 @@ import Foundation
 import RepositoryRules
 
 let usage = """
-    Usage: check-text <command> [paths...]
+    Usage: check-text <command> [options] [arguments...]
 
     Commands:
-      markdown [paths...]      Check prose in Markdown files. Defaults to every tracked .md file.
-      public [paths...]        Check every tracked file for private context.
-      comments [paths...]      Check YAML, shell scripts and Makefiles for comments.
-      all                      Run markdown, public and comments over the repository.
-      pull-request             Check a pull request title and description. Pass --title and
-                               --body-file, or set PULL_REQUEST_TITLE and PULL_REQUEST_BODY.
-      commit-message <file>    Check a commit message, as the commit-msg hook does.
+      markdown [paths...]       Check prose in Markdown files. Defaults to every tracked .md file
+                                outside Fixtures directories.
+      public [paths...]         Check tracked files and their paths for private context.
+      all                       Run markdown and public over the repository.
+      pull-request              Check a pull request title and description. Pass --title and
+                                --body-file, or set PULL_REQUEST_TITLE and PULL_REQUEST_BODY.
+      commit-message <file>     Check a commit message, as the commit-msg hook does.
+      commits <range>           Check the message of every commit in a range, such as
+                                origin/main..HEAD.
+
+    Options:
+      --root <directory>        Read file contents from this directory instead of the working
+                                tree. The pre-commit hook passes a snapshot of the index.
+      --public-only             Apply only the public-text rules, for text a bot wrote.
     """
 
-func files(_ paths: [String], default pathspecs: [String]) throws -> [String] {
-    paths.isEmpty ? try Repository.trackedFiles(matching: pathspecs) : paths
-}
+struct Arguments {
+    var command: String
+    var positional: [String] = []
+    var options: [String: String] = [:]
+    var flags: Set<String> = []
 
-func markdownFindings(_ paths: [String]) -> [Finding] {
-    paths.flatMap { path in
-        Markdown.lines(of: Repository.text(at: path) ?? "")
-            .filter { $0.kind == .prose }
-            .flatMap { line in
-                Prose.problems(
-                    in: line.text,
-                    kind: .markdown,
-                    startsParagraph: line.startsParagraph
-                )
-                .map { Finding(path: path, line: line.number, message: $0) }
-            }
-    }
-}
-
-func publicFindings(_ paths: [String]) -> [Finding] {
-    paths.filter { $0 != PublicText.rulesPath }.flatMap { path in
-        let lines = (Repository.text(at: path) ?? "").split(
-            separator: "\n",
-            omittingEmptySubsequences: false
-        )
-        return lines.enumerated().flatMap { index, line in
-            PublicText.problems(in: String(line)).map {
-                Finding(path: path, line: index + 1, message: $0)
+    init?(_ arguments: [String]) {
+        guard let command = arguments.first else {
+            return nil
+        }
+        self.command = command
+        var rest = arguments.dropFirst()
+        while let argument = rest.popFirst() {
+            switch argument {
+            case "--root", "--title", "--body-file":
+                guard let value = rest.popFirst() else {
+                    return nil
+                }
+                options[argument] = value
+            case "--public-only":
+                flags.insert(argument)
+            default:
+                positional.append(argument)
             }
         }
     }
 }
 
-func commentFindings(_ paths: [String]) -> [Finding] {
-    paths.flatMap { path in
-        ScriptComments.disallowedCommentLines(in: Repository.text(at: path) ?? "")
-            .map { Finding(path: path, line: $0, message: ScriptComments.message) }
+let markdownPathspecs = ["*.md", ":(exclude,glob)**/Fixtures/**"]
+
+func markdownFindings(_ paths: [String], in repository: Repository) -> [Finding] {
+    paths.flatMap { path -> [Finding] in
+        switch repository.text(of: path) {
+        case .success(let text):
+            let document = MarkdownText.document(parsing: text, allowsFrontMatter: true)
+            return Prose.findings(
+                in: MarkdownText.proseBlocks(in: document),
+                kind: .markdown,
+                path: path
+            )
+        case .failure(let finding):
+            return [finding]
+        }
     }
 }
 
-let markdownPathspecs = ["*.md"]
-let publicPathspecs = ["."]
-let commentPathspecs = ["*.yml", "*.yaml", "*.sh", "Makefile", "*/Makefile", ".githooks/*"]
-
-func option(_ name: String, in arguments: [String]) -> String? {
-    guard let index = arguments.firstIndex(of: name), arguments.indices.contains(index + 1) else {
-        return nil
+func publicFindings(_ paths: [String], in repository: Repository) -> [Finding] {
+    paths.flatMap { path -> [Finding] in
+        var findings = PublicText.problems(in: path).map {
+            Finding(path: path, line: 1, message: "The path of this file breaks a rule. \($0)")
+        }
+        guard path != PublicText.rulesPath else {
+            return findings
+        }
+        switch repository.contents(of: path) {
+        case .text(let text):
+            for (index, line) in text.lines.enumerated() {
+                findings += PublicText.problems(in: line).map {
+                    Finding(path: path, line: index + 1, message: $0)
+                }
+            }
+        case .binary:
+            break
+        case .missing:
+            findings.append(
+                Finding(path: path, line: 1, message: "The file does not exist or cannot be read.")
+            )
+        }
+        return findings
     }
-    return arguments[index + 1]
 }
 
-func run(_ arguments: [String]) throws -> Int32 {
-    guard let command = arguments.first else {
-        Repository.printError(usage)
-        return 2
+func run(_ arguments: Arguments) throws -> Int32 {
+    let repository = Repository(root: arguments.options["--root"] ?? ".")
+    let publicOnly = arguments.flags.contains("--public-only")
+    func files(default pathspecs: [String]) throws -> [String] {
+        arguments.positional.isEmpty
+            ? try repository.trackedFiles(matching: pathspecs) : arguments.positional
     }
-    let rest = Array(arguments.dropFirst())
-    switch command {
+    switch arguments.command {
     case "markdown":
-        let paths = try files(rest, default: markdownPathspecs)
-        return Repository.report(markdownFindings(paths), checked: "\(paths.count) Markdown files")
-    case "public":
-        let paths = try files(rest, default: publicPathspecs)
-        return Repository.report(publicFindings(paths), checked: "\(paths.count) files")
-    case "comments":
-        let paths = try files(rest, default: commentPathspecs)
+        let paths = try files(default: markdownPathspecs)
         return Repository.report(
-            commentFindings(paths),
-            checked: "\(paths.count) YAML, shell and Make files"
+            markdownFindings(paths, in: repository),
+            checked: "\(paths.count) Markdown files"
+        )
+    case "public":
+        let paths = try files(default: ["."])
+        return Repository.report(
+            publicFindings(paths, in: repository),
+            checked: "\(paths.count) files"
         )
     case "all":
-        let markdown = try files([], default: markdownPathspecs)
-        let all = try files([], default: publicPathspecs)
-        let scripts = try files([], default: commentPathspecs)
-        let findings = markdownFindings(markdown) + publicFindings(all) + commentFindings(scripts)
+        let markdown = try repository.trackedFiles(matching: markdownPathspecs)
+        let all = try repository.trackedFiles(matching: ["."])
+        let findings =
+            markdownFindings(markdown, in: repository) + publicFindings(all, in: repository)
         return Repository.report(findings, checked: "\(all.count) files")
     case "pull-request":
         let environment = ProcessInfo.processInfo.environment
-        let title = option("--title", in: rest) ?? environment["PULL_REQUEST_TITLE"]
+        let title = arguments.options["--title"] ?? environment["PULL_REQUEST_TITLE"]
         let body =
-            try option("--body-file", in: rest).map {
+            try arguments.options["--body-file"].map {
                 try String(contentsOfFile: $0, encoding: .utf8)
             }
             ?? environment["PULL_REQUEST_BODY"]
@@ -103,27 +132,49 @@ func run(_ arguments: [String]) throws -> Int32 {
             return 2
         }
         return Repository.report(
-            PullRequest.findings(title: title, body: body),
+            PullRequest.findings(title: title, body: body, publicOnly: publicOnly),
             checked: "the pull request title and description"
         )
     case "commit-message":
-        guard let path = rest.first else {
+        guard let path = arguments.positional.first else {
             Repository.printError(usage)
             return 2
         }
         let message = try String(contentsOfFile: path, encoding: .utf8)
         return Repository.report(
-            CommitMessage.findings(message: message, path: "commit message"),
+            CommitMessage.findings(
+                message: message,
+                path: "commit message",
+                publicOnly: publicOnly
+            ),
             checked: "the commit message"
         )
+    case "commits":
+        guard let range = arguments.positional.first else {
+            Repository.printError(usage)
+            return 2
+        }
+        let commits = try Repository.commits(in: range)
+        let findings = commits.flatMap {
+            CommitMessage.findings(
+                message: $0.message,
+                path: "commit \($0.id)",
+                publicOnly: publicOnly
+            )
+        }
+        return Repository.report(findings, checked: "\(commits.count) commit messages")
     default:
         Repository.printError(usage)
         return 2
     }
 }
 
+guard let arguments = Arguments(Array(CommandLine.arguments.dropFirst())) else {
+    Repository.printError(usage)
+    exit(2)
+}
 do {
-    exit(try run(Array(CommandLine.arguments.dropFirst())))
+    exit(try run(arguments))
 } catch {
     Repository.printError("\(error)")
     exit(2)

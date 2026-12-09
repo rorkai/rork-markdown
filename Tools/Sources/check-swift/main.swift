@@ -1,15 +1,42 @@
 import Foundation
 import RepositoryRules
+import SwiftRules
+
+let usage = """
+    Usage: check-swift [--root <directory>] [paths...]
+
+    Checks comments, doc comments and public documentation in Swift files. Defaults to every
+    tracked .swift file. --root reads file contents from another directory, such as the snapshot
+    of the index that the pre-commit hook passes.
+    """
 
 func run(_ arguments: [String]) throws -> Int32 {
-    let paths = arguments.isEmpty ? try Repository.trackedFiles(matching: ["*.swift"]) : arguments
+    var paths: [String] = []
+    var root = "."
+    var rest = arguments[...]
+    while let argument = rest.popFirst() {
+        if argument == "--root" {
+            guard let value = rest.popFirst() else {
+                Repository.printError(usage)
+                return 2
+            }
+            root = value
+        } else {
+            paths.append(argument)
+        }
+    }
+    let repository = Repository(root: root)
+    if paths.isEmpty {
+        paths = try repository.trackedFiles(matching: ["*.swift"])
+    }
     var findings: [Finding] = []
     for path in paths {
-        guard let source = Repository.text(at: path) else {
-            Repository.printError("\(path) cannot be read as UTF-8 text.")
-            return 2
+        switch repository.text(of: path) {
+        case .success(let source):
+            findings += SwiftSource.findings(in: source, path: path)
+        case .failure(let finding):
+            findings.append(finding)
         }
-        findings += SwiftComments.findings(in: source, path: path)
     }
     return Repository.report(findings, checked: "\(paths.count) Swift files")
 }

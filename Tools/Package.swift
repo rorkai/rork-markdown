@@ -17,10 +17,24 @@ let package = Package(
         .executable(name: "check-text", targets: ["check-text"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/swiftlang/swift-syntax.git", exact: "604.0.0")
+        .package(url: "https://github.com/swiftlang/swift-markdown.git", exact: "0.9.0"),
+        .package(url: "https://github.com/swiftlang/swift-syntax.git", exact: "604.0.0"),
     ],
     targets: [
-        .target(name: "RepositoryRules", swiftSettings: swiftSettings),
+        .target(
+            name: "RepositoryRules",
+            dependencies: [.product(name: "Markdown", package: "swift-markdown")],
+            swiftSettings: swiftSettings
+        ),
+        .target(
+            name: "SwiftRules",
+            dependencies: [
+                "RepositoryRules",
+                .product(name: "SwiftParser", package: "swift-syntax"),
+                .product(name: "SwiftSyntax", package: "swift-syntax"),
+            ],
+            swiftSettings: swiftSettings
+        ),
         .executableTarget(
             name: "check-text",
             dependencies: ["RepositoryRules"],
@@ -28,11 +42,12 @@ let package = Package(
         ),
         .executableTarget(
             name: "check-swift",
-            dependencies: [
-                "RepositoryRules",
-                .product(name: "SwiftParser", package: "swift-syntax"),
-                .product(name: "SwiftSyntax", package: "swift-syntax"),
-            ],
+            dependencies: ["RepositoryRules", "SwiftRules"],
+            swiftSettings: swiftSettings
+        ),
+        .testTarget(
+            name: "SwiftRulesTests",
+            dependencies: ["RepositoryRules", "SwiftRules"],
             swiftSettings: swiftSettings
         ),
     ],

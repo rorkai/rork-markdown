@@ -1,50 +1,76 @@
 /// The kind of text a prose check reads, which decides what counts as markup instead of prose.
 package enum ProseKind: Sendable {
-    /// A line of Markdown outside fenced code blocks and HTML comments.
+    /// A Markdown document or pull request description.
     case markdown
 
-    /// A line of a DocC comment. A single-word label such as `- Returns:` or a parameter entry is
-    /// DocC markup there.
+    /// A DocC comment, where `- Returns:`, an aside such as `- Note:` and a parameter entry under
+    /// `- Parameters:` are DocC fields.
     case documentation
 
-    /// A line of a commit message body. A single-word or hyphenated label such as
-    /// `Signed-off-by:` is a Git trailer there.
+    /// A commit message body, where the last paragraph can hold Git trailers such as
+    /// `Signed-off-by:`.
     case commitMessage
 }
 
-/// The punctuation and line shapes that make text read as notes instead of sentences.
+/// The punctuation and shapes that make text read as notes instead of sentences.
 ///
-/// Each check reads one line after code spans, link targets, URLs, HTML tags and HTML entities
-/// are taken out, so code and addresses never trigger it. `Docs/Writing.md` explains the rules.
+/// The rules read the visible text of parsed Markdown, so code, link destinations, HTML and block
+/// quotes never trigger them. Bare URLs and text in quotation marks are left out as well, because
+/// their punctuation belongs to someone else. `Docs/Writing.md` explains the rules.
 package enum Prose {
-    /// Returns a message for each prose rule that the line breaks, or an empty array.
+    /// Returns the findings for every prose rule that the blocks break.
     ///
     /// - Parameters:
-    ///   - line: One line of text.
-    ///   - kind: The kind of text the line belongs to.
-    ///   - startsParagraph: Whether the line starts a paragraph. A wrapped line that continues a
-    ///     sentence is not checked for a leading "label: explanation" shape.
-    /// - Returns: The messages, in no particular order.
-    package static func problems(
-        in line: String,
+    ///   - blocks: The prose blocks of one document, from ``MarkdownText/proseBlocks(in:)``.
+    ///   - kind: The kind of text the document is.
+    ///   - path: The path to report findings under.
+    ///   - lineOffset: The number to add to each line, for a document that starts below line 1.
+    /// - Returns: The findings in reading order.
+    package static func findings(
+        in blocks: [ProseBlock],
         kind: ProseKind,
-        startsParagraph: Bool = true
-    ) -> [String] {
-        let text = withoutMarkup(line)
-        let leading = text.drop { $0 == " " || $0 == "\t" }
-        if leading.hasPrefix("|") {
-            return punctuationProblems(in: String(leading))
+        path: String,
+        lineOffset: Int = 0
+    ) -> [Finding] {
+        var findings: [Finding] = []
+        for block in blocks {
+            guard let first = block.lines.first else {
+                continue
+            }
+            func report(_ line: ProseLine, _ message: String) {
+                findings.append(
+                    Finding(path: path, line: line.number + lineOffset, message: message)
+                )
+            }
+            if block.role == .paragraph {
+                if block.opensWithBoldLabel {
+                    report(first, boldLeadInMessage)
+                } else if let label = label(in: first.text), !isMarkup(label, in: block, kind: kind)
+                {
+                    report(first, labelMessage)
+                }
+            }
+            for line in block.lines {
+                for problem in punctuationProblems(in: line.text) {
+                    report(line, problem)
+                }
+            }
         }
-        let (body, isListItem) = withoutBlockPrefix(String(leading))
-        var problems = punctuationProblems(in: body)
-        if hasSpacedDash(body) {
+        return findings
+    }
+
+    /// Returns a message for each punctuation rule that one line of visible text breaks.
+    package static func punctuationProblems(in line: String) -> [String] {
+        let text = withoutQuotedMaterial(line)
+        var problems: [String] = []
+        if text.contains("—") || text.contains("―") {
+            problems.append(emDashMessage)
+        }
+        if hasSpacedDash(text) {
             problems.append(spacedDashMessage)
         }
-        if body.hasPrefix("**") || body.hasPrefix("__") {
-            problems.append(boldLeadInMessage)
-        }
-        if startsParagraph || isListItem, !leading.hasPrefix("#"), hasLabel(body, kind: kind) {
-            problems.append(labelMessage)
+        if chainsClauses(text) {
+            problems.append(semicolonMessage)
         }
         return problems
     }
@@ -65,38 +91,60 @@ package enum Prose {
     static let labelMessage =
         "This line reads as \"label: explanation\". Write it as a sentence that states the point."
 
-    private static func punctuationProblems(in text: String) -> [String] {
-        var problems: [String] = []
-        if text.contains("—") || text.contains("―") {
-            problems.append(emDashMessage)
+    private static let docCFields: Set<String> = [
+        "attention", "author", "authors", "bug", "complexity", "copyright", "date", "experiment",
+        "important", "invariant", "mutating variant", "non-mutating variant", "note", "parameters",
+        "postcondition", "precondition", "remark", "remarks", "requires", "returns", "seealso",
+        "since", "throws", "tip", "todo", "version", "warning",
+    ]
+
+    private static let trailerTokens: Set<String> = [
+        "BREAKING CHANGE", "Cc", "Closes", "Fixes", "Link", "Refs", "Resolves",
+    ]
+
+    private static func label(in line: String) -> String? {
+        let text = withoutQuotedMaterial(line).drop(while: \.isWhitespace)
+        guard let match = text.prefixMatch(of: /(?<label>[^:]{1,60}):[ \t]+\S/) else {
+            return nil
         }
-        if text.contains(";") {
-            problems.append(semicolonMessage)
+        let label = String(match.label)
+        let words = label.split(whereSeparator: \.isWhitespace)
+        guard !words.isEmpty, words.count <= 3, !label.contains(where: { ".!?".contains($0) })
+        else {
+            return nil
         }
-        return problems
+        return label
     }
 
-    private static func withoutMarkup(_ line: String) -> String {
-        line
-            .replacing(/&#?[A-Za-z0-9]+;/, with: " ")
-            .replacing(/``[^`]+``/, with: "code")
-            .replacing(/`[^`]+`/, with: "code")
-            .replacing(#/!\[[^\]]*\]\([^)]*\)/#, with: " ")
-            .replacing(#/\]\([^)]*\)/#, with: "]")
-            .replacing(#/<[a-z][a-z0-9+.-]*:[^>\s]*>/#, with: " ")
-            .replacing(#/[a-z][a-z0-9+.-]*://\S+/#, with: " ")
-            .replacing(#/</?[A-Za-z][^>]*>/#, with: " ")
+    private static func isMarkup(_ label: String, in block: ProseBlock, kind: ProseKind) -> Bool {
+        switch kind {
+        case .markdown:
+            return false
+        case .documentation:
+            guard block.opensListItem else {
+                return false
+            }
+            let isParameterEntry = block.outerListItemText.map {
+                $0.trimmingTrailingSpaces().lowercased() == "parameters:"
+            }
+            return docCFields.contains(label.lowercased())
+                || label.wholeMatch(of: /Parameter \S+/.ignoresCase()) != nil
+                || isParameterEntry == true
+        case .commitMessage:
+            let isTrailerToken =
+                trailerTokens.contains(label)
+                || label.wholeMatch(of: /[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)+/) != nil
+            return block.endsDocument && isTrailerToken
+        }
     }
 
-    private static func withoutBlockPrefix(_ line: String) -> (text: String, isListItem: Bool) {
-        var text = line
-        while let match = text.prefixMatch(of: /\s*>\s?/) {
-            text = String(text[match.range.upperBound...])
-        }
-        guard let match = text.prefixMatch(of: /\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/) else {
-            return (text, false)
-        }
-        return (String(text[match.range.upperBound...]), true)
+    private static func withoutQuotedMaterial(_ text: String) -> String {
+        text
+            .replacing(#/(?i)[a-z][a-z0-9+.-]*://\S+/#, with: " ")
+            .replacing(/"[^"]*"/, with: "quote")
+            .replacing(/“[^”]*”/, with: "quote")
+            .replacing(/„[^“”]*[“”]/, with: "quote")
+            .replacing(/«[^»]*»/, with: "quote")
     }
 
     private static func hasSpacedDash(_ text: String) -> Bool {
@@ -106,26 +154,31 @@ package enum Prose {
         return text.replacing(/\d–\d/, with: "").contains("–")
     }
 
-    private static func hasLabel(_ text: String, kind: ProseKind) -> Bool {
-        let unquoted = text.replacing(/"[^"]*"/, with: "quote").replacing(/“[^”]*”/, with: "quote")
-        guard let match = unquoted.prefixMatch(of: /(?<label>[^:]{1,60}): +\S/) else {
-            return false
+    private static func chainsClauses(_ text: String) -> Bool {
+        var previous: Character?
+        for character in text {
+            if character == ";", let previous, endsEnglishClause(previous) {
+                return true
+            }
+            if !character.isWhitespace {
+                previous = character
+            }
         }
-        let label = match.label
-        guard !label.contains(where: { ".!?".contains($0) }) else {
-            return false
-        }
-        let words = label.split(whereSeparator: \.isWhitespace)
-        guard !words.isEmpty, words.count <= 3 else {
-            return false
-        }
-        switch kind {
-        case .markdown:
+        return false
+    }
+
+    private static func endsEnglishClause(_ character: Character) -> Bool {
+        if character.isNumber || ")]}\"'’”%".contains(character) {
             return true
-        case .documentation:
-            return words.count > 1 && label.wholeMatch(of: /Parameter \S+/) == nil
-        case .commitMessage:
-            return words.count > 1 && label != "BREAKING CHANGE"
+        }
+        guard character.isLetter, let scalar = character.unicodeScalars.first else {
+            return false
+        }
+        switch scalar.value {
+        case 0x41...0x5A, 0x61...0x7A, 0xC0...0x24F, 0x1E00...0x1EFF:
+            return true
+        default:
+            return false
         }
     }
 }

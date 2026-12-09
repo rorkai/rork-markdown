@@ -6,7 +6,6 @@
   "lineLength": 100,
   "lineBreakBeforeEachArgument": true,
   "rules": {
-    "AllPublicDeclarationsHaveDocumentation": true,
     "BeginDocumentationCommentWithOneLineSummary": true,
     "NeverForceUnwrap": true,
     "NeverUseForceTry": true,
