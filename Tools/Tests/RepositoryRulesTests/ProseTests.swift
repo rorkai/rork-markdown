@@ -136,6 +136,17 @@ struct ProseTests {
         #expect(markdownProblemLines(sample.text).isEmpty)
     }
 
+    @Test("The README may open a list item with a bold phrase, and nothing else may")
+    func readmeFeatureList() {
+        let text = """
+            - **Streaming first.** An update changes only the blocks it touches.
+
+            **Streaming first.** An update changes only the blocks it touches.
+            """
+        #expect(markdownProblemLines(text, kind: .readme) == [3])
+        #expect(markdownProblemLines(text) == [1, 3])
+    }
+
     @Test("A Markdown file with Windows line endings reports the same lines")
     func windowsLineEndings() {
         let text = "# Sample\r\n\r\nThe parser stops early; the rest is dropped.\r\n"

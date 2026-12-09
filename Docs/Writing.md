@@ -38,6 +38,8 @@ Some shapes turn sentences into notes that the reader has to rebuild, so they st
 | `The run (whose style the theme supplies) is cached — once.` | The theme supplies the style of each run, and the renderer caches it once. |
 | `**Fix:** table links tappable again.` | A link in a table cell opens on the first tap. |
 
+The README is the one exception to the rule on bold. Its list of goals opens each item with a short bold phrase, as READMEs on GitHub often do, and the prose check allows that in a README list item only.
+
 `make lint` and the pull request check reject semicolons, dashes, bold lead-ins and label pairs. They parse the Markdown and read only the text a reader sees, so code, link destinations and HTML never trip them. Someone else's words keep their own punctuation when you put them in quotation marks or a block quote. Whether a sentence reads well in one pass is for the author and the reviewer.
 
 ## Doc comments

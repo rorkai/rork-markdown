@@ -13,7 +13,7 @@ extension Repository {
                 let document = MarkdownText.document(parsing: text, allowsFrontMatter: true)
                 return Prose.findings(
                     in: MarkdownText.proseBlocks(in: document),
-                    kind: .markdown,
+                    kind: path == "README.md" ? .readme : .markdown,
                     path: path
                 )
             case .failure(let finding):

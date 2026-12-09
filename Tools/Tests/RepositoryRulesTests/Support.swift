@@ -10,11 +10,11 @@ struct Sample: Sendable, CustomTestStringConvertible {
     var testDescription: String { name }
 }
 
-func markdownProblemLines(_ text: String) -> [Int] {
+func markdownProblemLines(_ text: String, kind: ProseKind = .markdown) -> [Int] {
     let document = MarkdownText.document(parsing: text, allowsFrontMatter: true)
     return Prose.findings(
         in: MarkdownText.proseBlocks(in: document),
-        kind: .markdown,
+        kind: kind,
         path: "Sample.md"
     )
     .map(\.line)

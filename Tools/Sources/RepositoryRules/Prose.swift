@@ -3,6 +3,10 @@ package enum ProseKind: Sendable {
     /// A Markdown document or pull request description.
     case markdown
 
+    /// The repository's README, where a list item may open with a short bold phrase, as the items
+    /// of a feature list on GitHub often do.
+    case readme
+
     /// A DocC comment, where `- Returns:`, an aside such as `- Note:` and a parameter entry under
     /// `- Parameters:` are DocC fields.
     case documentation
@@ -44,7 +48,9 @@ package enum Prose {
             }
             if block.role == .paragraph {
                 if block.opensWithBoldLabel {
-                    report(first, boldLeadInMessage)
+                    if kind != .readme || !block.opensListItem {
+                        report(first, boldLeadInMessage)
+                    }
                 } else if let label = label(in: first.text), !isMarkup(label, in: block, kind: kind)
                 {
                     report(first, labelMessage)
@@ -118,7 +124,7 @@ package enum Prose {
 
     private static func isMarkup(_ label: String, in block: ProseBlock, kind: ProseKind) -> Bool {
         switch kind {
-        case .markdown:
+        case .markdown, .readme:
             return false
         case .documentation:
             guard block.opensListItem else {
