@@ -1,0 +1,15 @@
+[package]
+name = "rork-markdown-ffi"
+description = "The C ABI of the rork-markdown core."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["staticlib"]
+
+[lints]
+workspace = true
