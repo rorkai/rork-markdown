@@ -106,8 +106,10 @@ uint32_t rmd_abi_version(void);
  * Creates a parser at generation 1.
  *
  * No option flags are defined yet, so `flags` must be 0. A flag that this build does not know
- * returns `RMD_UNSUPPORTED`. This build has no parser yet either, so until the parser lands the
- * call returns `RMD_UNSUPPORTED` for every value of `flags` and leaves `out_parser` null.
+ * returns `RMD_UNSUPPORTED`. A null `out_parser` returns `RMD_INVALID`.
+ *
+ * This build has no parser yet. Until the parser lands, a call with a valid `out_parser` returns
+ * `RMD_UNSUPPORTED` for every value of `flags` and leaves `out_parser` null.
  *
  * # Safety
  *
@@ -207,6 +209,7 @@ RmdStatus rmd_export(RmdParser *parser,
  *
  * `buffer` is null or a buffer from this library that has not been released. `out_bytes` and
  * `out_len` are null or point to aligned storage for their types, which may be uninitialized.
+ * The two outputs do not overlap, and nothing else reads or writes them during the call.
  */
 RmdStatus rmd_buffer_bytes(const RmdBuffer *buffer, const uint8_t **out_bytes, size_t *out_len);
 
@@ -227,15 +230,18 @@ RmdStatus rmd_buffer_release(RmdBuffer **buffer);
 /**
  * Writes the message of the parser's last failure into a byte array that the caller owns.
  *
- * The message is UTF-8 and is truncated to `capacity` bytes. `out_len` receives the full length
- * of the message, so a caller can retry with a larger array. This call works on a poisoned
- * parser, and a parser without a failure reports a length of 0.
+ * The message is UTF-8 and has no terminating zero. The call writes it only if all of it fits in
+ * `capacity` bytes, so the array never holds a partial message. Either way, `out_len` receives
+ * the message's length in bytes. A caller can therefore call once with a `capacity` of 0 and then
+ * again with an array of that length. This call works on a poisoned parser, and a parser without
+ * a failure reports a length of 0.
  *
  * # Safety
  *
  * `parser` is null or a parser from `rmd_create` that no other thread is using. `out_message`
  * points to `capacity` writable bytes unless `capacity` is 0. `out_len` is null or points to
- * aligned storage for a `size_t`, which may be uninitialized.
+ * aligned storage for a `size_t`, which may be uninitialized. The two outputs do not overlap,
+ * and nothing else reads or writes them during the call.
  */
 RmdStatus rmd_last_error(const RmdParser *parser,
                          uint8_t *out_message,

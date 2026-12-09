@@ -50,15 +50,15 @@ docs:
 	xcodebuild docbuild -quiet -scheme $(SCHEME) -destination 'generic/platform=iOS Simulator' -derivedDataPath $(DERIVED_DATA) OTHER_DOCC_FLAGS=--warnings-as-errors
 
 check-cbindgen:
-	@test "$$($(CBINDGEN) --version)" = "cbindgen $(CBINDGEN_VERSION)" || { echo "The header needs cbindgen $(CBINDGEN_VERSION). Install it with cargo install --locked cbindgen --version $(CBINDGEN_VERSION)." >&2; exit 1; }
+	@test "$$("$(CBINDGEN)" --version)" = "cbindgen $(CBINDGEN_VERSION)" || { echo "The header needs cbindgen $(CBINDGEN_VERSION). Install it with cargo install --locked cbindgen --version $(CBINDGEN_VERSION)." >&2; exit 1; }
 
 header: check-cbindgen
-	$(CBINDGEN) $(CBINDGEN_ARGUMENTS) --output $(HEADER)
+	"$(CBINDGEN)" $(CBINDGEN_ARGUMENTS) --output $(HEADER)
 
 check-rust: check-cbindgen
 	$(CARGO) fmt --all --check
 	$(CARGO) clippy --workspace --all-targets --locked -- -D warnings
 	$(CARGO) test --workspace --locked
-	@expected=$$(mktemp) && trap 'rm -f "$$expected"' EXIT && $(CBINDGEN) $(CBINDGEN_ARGUMENTS) --output "$$expected" && cmp -s "$$expected" $(HEADER) || { echo "$(HEADER) does not match the FFI crate. Run make header and commit the result." >&2; exit 1; }
+	@expected=$$(mktemp) && trap 'rm -f "$$expected"' EXIT && "$(CBINDGEN)" $(CBINDGEN_ARGUMENTS) --output "$$expected" && cmp -s "$$expected" $(HEADER) || { echo "$(HEADER) does not match the FFI crate. Run make header and commit the result." >&2; exit 1; }
 
 check: lint check-rust test-tools test docs
