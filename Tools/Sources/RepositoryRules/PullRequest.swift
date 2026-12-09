@@ -7,8 +7,12 @@ package enum PullRequest {
     /// The section headings a description has, in this order.
     package static let sectionTitles = ["Problem", "Change", "Testing", "Known issues"]
 
-    /// The most words a description may have, not counting code blocks, pictures and link targets.
+    /// The most words a description may have, code blocks included, not counting pictures and link
+    /// targets.
     package static let maximumWords = 250
+
+    /// The most lines that all code blocks of a description may hold together.
+    package static let maximumCodeLines = 20
 
     /// The most words the opening sentence may have.
     package static let maximumOpeningWords = 40
@@ -88,8 +92,18 @@ package enum PullRequest {
         if words > maximumWords {
             report(
                 1,
-                "The description is \(words) words. Keep it to \(maximumWords), not counting code blocks "
-                    + "and pictures, and leave out what the reader would not miss."
+                "The description is \(words) words. Keep it to \(maximumWords), code blocks included, and "
+                    + "leave out what the reader would not miss."
+            )
+        }
+
+        let code = codeBlocks(in: document)
+        let codeLines = code.reduce(0) { $0 + $1.code.trimmingTrailingSpaces().lines.count }
+        if codeLines > maximumCodeLines, let first = code.first {
+            report(
+                line(of: first),
+                "The code blocks hold \(codeLines) lines. Keep them to \(maximumCodeLines) in total, "
+                    + "and quote only the lines of output that prove the point."
             )
         }
 
@@ -153,6 +167,13 @@ package enum PullRequest {
         default:
             return markup.children.contains(where: hasVisibleInline)
         }
+    }
+
+    private static func codeBlocks(in markup: any Markup) -> [CodeBlock] {
+        if let code = markup as? CodeBlock {
+            return [code]
+        }
+        return markup.children.flatMap(codeBlocks)
     }
 
     private static func foldedSections(in markup: any Markup) -> [any Markup] {

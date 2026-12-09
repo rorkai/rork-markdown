@@ -81,12 +81,14 @@ package enum MarkdownText {
         return walker.blocks
     }
 
-    /// Returns the words a reader sees in a document, not counting code blocks, pictures, link
+    /// Returns the words a reader sees in a document, code included, not counting pictures, link
     /// destinations and HTML.
     package static func wordCount(of markup: any Markup) -> Int {
         switch markup {
-        case is CodeBlock, is HTMLBlock, is Image, is InlineHTML:
+        case is HTMLBlock, is Image, is InlineHTML:
             return 0
+        case let code as CodeBlock:
+            return words(in: code.code)
         case let text as Text:
             return words(in: text.string)
         case let code as InlineCode:

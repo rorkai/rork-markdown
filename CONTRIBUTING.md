@@ -38,12 +38,12 @@ The description opens with one sentence of at most 40 words that says what is di
 
 - Problem says what was wrong and how someone would notice.
 - Change says what the pull request does about it, starting with what changes for apps that use the library.
-- Testing says what you ran on the real surface and what it showed, as [Docs/Testing.md](Docs/Testing.md) describes. Put command output in a code block.
+- Testing says what you ran on the real surface and what it showed, as [Docs/Testing.md](Docs/Testing.md) describes. Quote only the lines of output that prove the point, in a code block.
 - Known issues says what is still unverified or left for later. Write "None." when nothing is.
 
 Each section needs text a reader can see, so a section that holds only an HTML comment or an empty code block fails the check. Use a table only for data with columns, such as before and after screenshots or benchmark numbers, and do not fold text away in a `<details>` block.
 
-Keep the description to 250 words, not counting code blocks and pictures. Most need half that. Leave out the steps you tried along the way, the file-by-file walk through the diff and anything else the reader would not miss. The template in `.github/pull_request_template.md` has this shape.
+Keep the description to 250 words, code blocks included, and the code blocks to 20 lines in total. Pictures and link targets do not count. Most descriptions need half that. Leave out the steps you tried along the way, the file-by-file walk through the diff and anything else the reader would not miss. The template in `.github/pull_request_template.md` has this shape.
 
 ```md
 A 300 KB document renders in 310 ms instead of 460 ms on an iPhone 17 simulator with iOS 26.5.

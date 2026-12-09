@@ -10,7 +10,7 @@
 
 ## Testing
 
-<!-- What you ran on the real surface and what it showed. Put command output in a code block. -->
+<!-- What you ran on the real surface and what it showed. Quote only the output lines that prove it. -->
 
 ## Known issues
 
