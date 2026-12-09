@@ -1,6 +1,6 @@
 # rork-markdown
 
-Markdown rendering for iOS, built for text that streams in.
+Native Markdown rendering for streaming text on iOS and Android.
 
 The library is in early development. It has no public API or release yet, and its design may change completely before the first release.
 
