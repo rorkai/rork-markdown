@@ -42,7 +42,13 @@ The fork this library replaces, rorkai/enriched-markdown-ios, needed about sixty
 | Parser conformance | Compares parsing with a reference parser on the shared documents and the specification examples. | Unit test |
 | Accessibility | Checks VoiceOver elements, traits and reading order, and the behaviour under Reduce Motion, Bold Text and Smart Invert. | Simulator test |
 
-The text-correctness corpus holds CJK, Burmese, Devanagari, Thai, Tibetan, Arabic with lām-alif ligatures, Hebrew, Persian with ZWNJ, emoji with U+FE0E and U+FE0F, ZWJ sequences, skin tones, flags, keycaps, stacked combining marks, U+2028, U+0085, form feeds and tabs. Its text follows the fixture rules in [CleanRoom.md](CleanRoom.md#nothing-private).
+The text-correctness corpus is the set of documents that these tests render, and it arrives with the first rendering tests. It covers these cases, and its text follows the fixture rules in [CleanRoom.md](CleanRoom.md#nothing-private).
+
+- Scripts with their own line breaking and shaping, which are CJK, Burmese, Devanagari, Thai and Tibetan.
+- Right-to-left scripts, which are Arabic with lām-alif ligatures, Hebrew, and Persian with the zero-width non-joiner U+200C that keeps two letters from joining.
+- Emoji, with the presentation selectors U+FE0E and U+FE0F, sequences joined by the zero-width joiner U+200D, skin tones, flags and keycaps.
+- Stacked combining marks.
+- Characters that break or space lines in unusual ways, which are the line separator U+2028, the next-line character U+0085, form feeds and tabs.
 
 Fixtures live in a `Fixtures` directory next to the tests that read them. Git stores everything under a `Fixtures` directory byte for byte, so a CRLF fixture keeps its line endings. The prose check skips those files because they are input, not prose, while the public-text check still reads them.
 

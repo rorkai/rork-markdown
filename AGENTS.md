@@ -8,7 +8,7 @@ The repository contains no C or C++ of its own. The one exception is the C heade
 
 ## Before you change anything
 
-Run `make setup` once after cloning. It points Git at the hooks in `.githooks` and builds the check tools in `Tools`. `make check` runs everything CI runs, and [CONTRIBUTING.md](CONTRIBUTING.md) lists the other commands.
+Run `make setup` once after cloning. It points Git at the hooks in `.githooks` and builds the check tools in `Tools`. `make check` runs the same lint, tests and documentation build as CI, on one simulator. CI also checks each pull request's title, description and commit messages. [CONTRIBUTING.md](CONTRIBUTING.md) lists the other commands.
 
 Read the documents that cover your change before you edit.
 

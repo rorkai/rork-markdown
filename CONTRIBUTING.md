@@ -16,7 +16,7 @@ Clone the repository and run `make setup` once. It builds the check tools in `To
 | `make build` | Builds the package for the iOS simulator. |
 | `make test` | Runs the tests on the newest iPhone simulator, or on the one `DESTINATION` names. |
 | `make docs` | Builds the DocC documentation and fails on any warning. |
-| `make check` | Runs `lint`, `test-tools`, `test` and `docs`, the same steps as CI. |
+| `make check` | Runs `lint`, `test-tools`, `test` and `docs`. CI runs the same steps and also checks the pull request's title, description and commits. |
 
 The Makefile runs Swift through `xcrun`. A standalone toolchain earlier on `PATH`, such as one installed by swiftly, fails to build against Xcode's SDK (2026-12-09).
 
@@ -75,7 +75,7 @@ xcrun swift run --package-path Tools check-text pull-request --title "<title>" -
 
 ## Review
 
-CI checks every push. Before a pull request is ready, Codex reviews the branch locally against the [review guidelines](AGENTS.md#review-guidelines) in `AGENTS.md`, as the [pull-request](.agents/skills/pull-request/SKILL.md) skill describes. Every finding gets a fix or a reason, in one or two sentences, and so does every comment a person leaves on the pull request. Fix findings in new commits and push them, and never amend or force-push a branch under review, so that reviewers can see what changed since they last looked.
+CI runs on every pull request and every push to `main`. Before a pull request is ready, Codex reviews the branch locally against the [review guidelines](AGENTS.md#review-guidelines) in `AGENTS.md`, as the [pull-request](.agents/skills/pull-request/SKILL.md) skill describes. Every finding gets a fix or a reason, in one or two sentences, and so does every comment a person leaves on the pull request. Fix findings in new commits and push them, and never amend or force-push a branch under review, so that reviewers can see what changed since they last looked.
 
 Once a pull request goes to final review, its scope is frozen. Only its own CI failures, review findings on its own change and merge conflicts go into it. A better idea or an adjacent bug becomes a separate pull request that lands after it.
 

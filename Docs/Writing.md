@@ -12,7 +12,7 @@ Most text that is hard to read is accurate. It is written from inside the work, 
 - Known issues in a pull request holds what a reader will run into or has to decide on, not every gap a review found. A gap in one of the checks goes in the [issue that tracks them](https://github.com/rorkai/rork-markdown/issues/2).
 - Reread the text as someone outside the work, and rewrite any sentence that needs a second reading.
 
-The first version of this repository's first pull request ended with this Known issues section.
+An early draft of this repository's first pull request ended with this Known issues section.
 
 > The Rust comment check comes with the first Rust pull request. The checks still misjudge undocumented public overrides, quotes across lines, inline HTML code, footnotes, hard-break line numbers, four-word labels, custom Git trailers, opening abbreviations, inline markup in word counts, raw HTML in sections, one-column tables, extensions of internal types and front matter between thematic breaks.
 
