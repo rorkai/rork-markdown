@@ -27,13 +27,15 @@ A commit subject follows [Conventional Commits](https://www.conventionalcommits.
 
 The subject says what is different after the commit, with the number that measures it when there is one. `perf: a 300 KB document renders in 310 ms instead of 460 ms` tells a reader more than `perf: cache attribute runs`. The body explains why the change is needed and what you rejected, in plain sentences wrapped at 72 columns, as [Docs/Writing.md](Docs/Writing.md) describes.
 
+A maintainer merges a pull request with a merge commit, so every commit on the branch lands in `main` as it is. Each one stands on its own, with a subject that follows these rules, a body that explains why, and nothing private, as [Docs/CleanRoom.md](Docs/CleanRoom.md#nothing-private) describes.
+
 The `commit-msg` hook checks the subject and the prose. The `pre-push` hook and CI check every commit of a pull request the same way. Never skip a hook with `--no-verify`. If a hook is wrong, fix it in its own pull request.
 
 ## Pull requests
 
 A pull request holds one change that a reviewer can understand in one sitting. A change to agent guidance or tooling does not ride along with a change to the library.
 
-The title follows the commit subject rules, because it becomes the subject of the squash commit on `main`.
+The title follows the commit subject rules, because it becomes the subject of the merge commit on `main`.
 
 The description opens with one sentence of at most 40 words that says what is different after the pull request, with the number that measures it when there is one. Four sections follow under the headings Problem, Change, Testing and Known issues, in that order.
 
@@ -76,11 +78,11 @@ xcrun swift run --package-path Tools check-text pull-request --title "<title>" -
 
 ## Review
 
-CI runs on every pull request and every push to `main`. Before a pull request is ready, Codex reviews the branch locally against the [review guidelines](AGENTS.md#review-guidelines) in `AGENTS.md`, as the [pull-request](.agents/skills/pull-request/SKILL.md) skill describes. Every finding gets a fix or a reason, in one or two sentences, and so does every comment a person leaves on the pull request. Fix findings in new commits and push them, and never amend or force-push a branch under review, so that reviewers can see what changed since they last looked.
+CI runs on every pull request and every push to `main`. Before a pull request is ready, Codex reviews the branch locally against the [review guidelines](AGENTS.md#review-guidelines) in `AGENTS.md`, as the [pull-request](.agents/skills/pull-request/SKILL.md) skill describes. Every finding gets a fix or a reason, in one or two sentences, and so does every comment a person leaves on the pull request. Fix findings in new commits and push them. Once review starts, never amend, rebase or force-push the branch, so that reviewers can see what changed since they last looked.
 
 Once a pull request goes to final review, its scope is frozen. Only its own CI failures, review findings on its own change and merge conflicts go into it. A better idea or an adjacent bug becomes a separate pull request that lands after it.
 
-A maintainer squash-merges the pull request. The squash commit takes the title and the description.
+A maintainer merges the pull request with a merge commit, which takes the pull request's title and description. The commits on the branch land in `main` unchanged.
 
 ## License
 

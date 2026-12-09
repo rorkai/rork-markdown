@@ -29,7 +29,8 @@ The [pull-request](.agents/skills/pull-request/SKILL.md) skill takes a change fr
 - Prove a change on its real surface before you open its pull request. That surface is the demo app on a simulator, the benchmark or the parity harness, as [Docs/Testing.md](Docs/Testing.md) explains. Add a test only when it fails without your change or covers logic nobody can check by reading it.
 - Write no `//` or `/* */` comments in Swift or Rust. A reason a caller needs goes in a doc comment, and the history of a change goes in its commit message. The one exception is a `// SAFETY:` comment on an `unsafe` block in the FFI crate. `make lint` enforces the rule for Swift, and reviewers enforce it for Rust until its check lands with the first crate.
 - Write every text for a reader who has none of your context. The work is the author's, so never write that someone asked for it, that an agent acted for someone, or what was said in a private conversation, and never credit a tool or a model.
-- Never bypass a hook with `--no-verify`, never force-push a branch under review, and never merge a pull request. A maintainer squash-merges it.
+- Never bypass a hook with `--no-verify`, and never merge a pull request. A maintainer merges it with a merge commit, which takes the pull request's title and description.
+- Every commit on a branch lands in `main` as it is, so each one stands on its own. It has a Conventional Commits subject, a message that explains why, and nothing private. Once review starts, never rewrite the branch's commits or force-push it.
 - Freeze a pull request's scope once it goes to final review. After that, only its own CI failures, review findings on its own change and merge conflicts go into it.
 - Give estimates in stars, from ★ for a small change to ★★★★★ for the hardest, never in time.
 
@@ -43,6 +44,7 @@ The [pull-request](.agents/skills/pull-request/SKILL.md) skill takes a change fr
 - Flag a heading or bold on a short text, a list used for an argument, and a fact that only restates the code.
 - An observation of an external tool or service carries the date it was made.
 - No text says that a person or an agent asked for the change, and no commit or pull request credits a tool or a model.
+- Each commit on the branch stands on its own, with a message that explains why, because the merge commit brings every one into `main`.
 
 ### Code
 
