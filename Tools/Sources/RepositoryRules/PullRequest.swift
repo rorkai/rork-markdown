@@ -47,7 +47,7 @@ package enum PullRequest {
             ConventionalCommit.problems(inSubject: title) + PublicText.authorshipProblems(in: title)
         findings += titleProblems.map { Finding(path: "title", line: 1, message: $0) }
         return findings
-            + bodyFindings(MarkdownText.document(parsing: withoutGeneratedSummary(body)))
+            + bodyFindings(MarkdownText.document(parsing: body))
     }
 
     private static func bodyFindings(_ document: Document) -> [Finding] {
@@ -189,13 +189,5 @@ package enum PullRequest {
 
     private static func line(of markup: any Markup) -> Int {
         markup.range?.lowerBound.line ?? 1
-    }
-
-    private static func withoutGeneratedSummary(_ body: String) -> String {
-        body.withUnixLineEndings.replacing(
-            #/<!-- This is an auto-generated comment: release notes by coderabbit\.ai -->[\s\S]*?<!-- end of auto-generated comment: release notes by coderabbit\.ai -->/#
-        ) { match in
-            String(repeating: "\n", count: match.output.filter { $0 == "\n" }.count)
-        }
     }
 }

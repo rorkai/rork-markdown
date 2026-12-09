@@ -30,6 +30,35 @@ The [pull-request](.agents/skills/pull-request/SKILL.md) skill takes a change fr
 - Freeze a pull request's scope once it goes to final review. After that, only its own CI failures, review findings on its own change and merge conflicts go into it.
 - Give estimates in stars, from ★ for a small change to ★★★★★ for the hardest, never in time.
 
+## Code Review Rules
+
+Codex reads this section when it reviews a pull request, and it posts only P0 and P1 findings (2026-12-09). Report a break of any rule below as a P1 finding. The tools in `Tools` and swift-format already check formatting, `//` and `/* */` comments in Swift, missing doc comments on public API and the punctuation rules of [Docs/Writing.md](Docs/Writing.md), so leave those to CI.
+
+### Prose
+
+- Every sentence in a document, a doc comment, a commit message or a pull request reads right the first time, as [Docs/Writing.md](Docs/Writing.md) describes. Flag a coined term, a sentence that needs a second read, a heading or bold on a short text, a list used for an argument and a fact that only restates the code.
+- An observation of an external tool or service carries the date it was made.
+- No text says that a person or an agent asked for the change.
+
+### Swift
+
+- A doc comment states what a caller can rely on and matches the code. That covers units, bounds, what `nil` or an empty result means, the actor a call needs and what it throws.
+- A name describes a role in established terms, not the history of how it came to be.
+- Flag `@unchecked Sendable`, `nonisolated(unsafe)` or `assumeIsolated` without a stated invariant, a fixed delay used to order work, TextKit 1 API such as `NSLayoutManager`, text measured with a different engine than the one that draws it, offsets that mix UTF-16, scalar, UTF-8 and `Character` counts, and ranges that can split a grapheme cluster.
+
+### Clean room and private content
+
+- Flag code that looks copied, ported or translated from another project, as [Docs/CleanRoom.md](Docs/CleanRoom.md) describes.
+- Flag any name of a private product, service, person, customer or internal system, and any link that readers outside the maintainers cannot open.
+
+### Comments outside Swift
+
+- YAML files, shell scripts, the Makefile and the hooks in `.githooks` hold no `#` comments, apart from a shebang line and the version after a pinned action SHA. No tool checks this, so flag every other comment.
+
+### Workflows
+
+- Workflows run only on GitHub-hosted runners, pin every action to a full commit SHA and keep the default token read-only. Flag a self-hosted runner label, a `pull_request_target` trigger and an expression from the event payload used directly inside a `run` script.
+
 ## Reporting
 
 When you report a task as done, compare what you did with everything you were asked to do and give the share achieved as a percentage. Name each part you skipped, narrowed or checked with a cheaper stand-in, such as a code review in place of a simulator run, and say why. Call it done only at 100%. If a step is blocked by a missing permission or approval, say so first.

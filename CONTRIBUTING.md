@@ -75,7 +75,7 @@ xcrun swift run --package-path Tools check-text pull-request --title "<title>" -
 
 ## Review
 
-CI and CodeRabbit review every push. Every finding gets a fix or a reply with the reason, in one or two sentences. Fix findings in new commits and push them, and never amend or force-push a branch under review, so that reviewers can see what changed since they last looked.
+CI checks every push, and Codex reviews the pull request against the rules in the [Code Review Rules](AGENTS.md#code-review-rules) section of `AGENTS.md`. Every finding gets a fix or a reply with the reason, in one or two sentences. Fix findings in new commits and push them, and never amend or force-push a branch under review, so that reviewers can see what changed since they last looked.
 
 Once a pull request goes to final review, its scope is frozen. Only its own CI failures, review findings on its own change and merge conflicts go into it. A better idea or an adjacent bug becomes a separate pull request that lands after it.
 
