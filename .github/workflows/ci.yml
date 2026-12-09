@@ -29,12 +29,14 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: Tools/.build
-          key: tools-xcode-27.2-${{ hashFiles('Tools/Package.swift', 'Tools/Package.resolved', 'Tools/Sources/**') }}
+          key: tools-xcode-27.2-${{ hashFiles('Tools/Package.swift', 'Tools/Package.resolved', 'Tools/Sources/**', 'Tools/Tests/**') }}
           restore-keys: tools-xcode-27.2-
       - name: Show the Xcode version
         run: xcodebuild -version
       - name: Lint
         run: make lint
+      - name: Test the check tools
+        run: make test-tools
 
   test:
     name: Test on iOS ${{ matrix.ios }}
