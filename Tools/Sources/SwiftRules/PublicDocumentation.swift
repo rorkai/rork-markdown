@@ -119,8 +119,10 @@ enum PublicDocumentation {
     private static func hasDocumentation(_ declaration: DeclSyntax) -> Bool {
         declaration.leadingTrivia.contains {
             switch $0 {
-            case .docLineComment, .docBlockComment:
-                true
+            case .docLineComment(let text):
+                text.dropFirst(3).contains { !$0.isWhitespace }
+            case .docBlockComment(let text):
+                text.dropFirst(3).dropLast(2).contains { !$0.isWhitespace && $0 != "*" }
             default:
                 false
             }

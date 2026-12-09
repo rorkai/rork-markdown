@@ -4,9 +4,9 @@ import SwiftSyntax
 /// The comment rules for Swift source.
 ///
 /// A `//` or `/* */` comment is rejected unless it is `// swift-tools-version:` on the first line
-/// or a swift-format directive in one of its exact forms. A doc comment is allowed only directly
-/// before a declaration at file or type scope, and its text follows the prose rules.
-/// `Docs/Writing.md` explains the policy.
+/// of a `Package.swift`, or a swift-format directive in one of its exact forms. A doc comment is
+/// allowed only directly before a declaration at file or type scope, and its text follows the prose
+/// rules. `Docs/Writing.md` explains the policy.
 enum SwiftComments {
     static let commentMessage =
         "Delete this comment. A reason a caller needs goes in the declaration's doc comment, and the "
@@ -60,7 +60,7 @@ enum SwiftComments {
     ) -> [Finding] {
         switch piece {
         case .lineComment(let text), .blockComment(let text):
-            return isAllowed(text, onLine: line)
+            return isAllowed(text, onLine: line, path: path)
                 ? [] : [Finding(path: path, line: line, message: commentMessage)]
         case .docLineComment, .docBlockComment:
             guard canDocument else {
@@ -73,14 +73,14 @@ enum SwiftComments {
         }
     }
 
-    private static func isAllowed(_ comment: String, onLine line: Int) -> Bool {
-        if line == 1,
+    private static func isAllowed(_ comment: String, onLine line: Int, path: String) -> Bool {
+        if line == 1, path == "Package.swift" || path.hasSuffix("/Package.swift"),
             comment.wholeMatch(of: #/\/\/ swift-tools-version: ?[0-9]+(?:\.[0-9]+){0,2}/#) != nil
         {
             return true
         }
         return comment.wholeMatch(
-            of: #/\/\/ swift-format-ignore(?:-file)?(?:: [A-Za-z]+(?:, [A-Za-z]+)*)?/#
+            of: #/\/\/ swift-format-ignore(?:-file)?(?:: *[A-Za-z]+(?:, *[A-Za-z]+)*)?/#
         ) != nil
     }
 
