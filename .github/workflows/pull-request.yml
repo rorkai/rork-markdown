@@ -21,8 +21,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
-      PULL_REQUEST_TITLE: ${{ github.event.pull_request.title }}
-      PULL_REQUEST_BODY: ${{ github.event.pull_request.body }}
       COMMITS: ${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}
     steps:
       - name: Check out the repository
@@ -40,12 +38,18 @@ jobs:
         run: swift build --package-path Tools --product check-text
       - name: Check the title and description
         if: github.event.pull_request.user.type != 'Bot'
+        env:
+          PULL_REQUEST_TITLE: ${{ github.event.pull_request.title }}
+          PULL_REQUEST_BODY: ${{ github.event.pull_request.body }}
         run: swift run --quiet --package-path Tools check-text pull-request
       - name: Check the commit messages
         if: github.event.pull_request.user.type != 'Bot'
         run: swift run --quiet --package-path Tools check-text commits "$COMMITS"
       - name: Check the bot's title, description and commits for private details
         if: github.event.pull_request.user.type == 'Bot'
+        env:
+          PULL_REQUEST_TITLE: ${{ github.event.pull_request.title }}
+          PULL_REQUEST_BODY: ${{ github.event.pull_request.body }}
         run: |
           swift run --quiet --package-path Tools check-text pull-request --public-only
           swift run --quiet --package-path Tools check-text commits --public-only "$COMMITS"
