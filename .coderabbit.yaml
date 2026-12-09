@@ -1,0 +1,31 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-US
+inheritance: true
+tone_instructions: Write each finding as one or two plain sentences that name the problem and the fix. No praise, no headings, no emoji.
+reviews:
+  profile: assertive
+  high_level_summary: false
+  poem: false
+  sequence_diagrams: false
+  changed_files_summary: false
+  estimate_code_review_effort: false
+  suggested_labels: false
+  suggested_reviewers: false
+  collapse_walkthrough: true
+  auto_review:
+    enabled: true
+    drafts: false
+  path_instructions:
+    - path: "**/*.swift"
+      instructions: |
+        Apply Docs/Writing.md, Docs/Engineering.md and Docs/CleanRoom.md. Tools already enforce formatting, the ban on // and /* */ comments, missing public documentation, and punctuation in doc comments, so do not repeat those findings.
+        Review what the tools cannot check. Does each doc comment state what a caller can rely on, such as units, bounds, the meaning of nil or an empty result, the actor a call needs and what it throws, and does it match the code? Do names use established terms and describe a role rather than a history? Flag @unchecked Sendable, nonisolated(unsafe) or assumeIsolated without a stated invariant, fixed delays used to order work, TextKit 1 API such as NSLayoutManager, text measured with a different engine than the one that draws it, offsets that mix UTF-16, scalar, UTF-8 and Character counts, and ranges that can split a grapheme cluster.
+        Flag code that looks copied or translated from another project, and any name of a private product, service, person or customer, as a major finding.
+    - path: "**/*.md"
+      instructions: |
+        Apply Docs/Writing.md. Tools already reject semicolons, dashes used as punctuation, bold lead-ins and "label: explanation" lines, so do not repeat those findings.
+        Flag coined terms, sentences that need a second read, headings or bold on short text, lists used for reasoning, facts that restate the code, observations of external tools or services without a date, and statements that a person or an agent asked for the change.
+        Flag any name of a private product, service, person, customer or internal system, and any link that readers outside the maintainers cannot open, as a major finding.
+    - path: ".github/**"
+      instructions: |
+        Workflows run only on GitHub-hosted runners, pin every action to a full commit SHA, and keep the default token read-only. Flag a self-hosted runner label, a pull_request_target trigger, or an expression from the event payload used directly inside a run script.

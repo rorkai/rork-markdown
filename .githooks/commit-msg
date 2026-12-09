@@ -1,0 +1,3 @@
+#!/bin/sh
+set -eu
+exec xcrun swift run --quiet --package-path Tools check-text commit-message "$1"
