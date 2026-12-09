@@ -56,6 +56,27 @@ struct PublicTextTests {
             lines: [1]
         ),
         Sample(name: "A Linux home directory", text: "Open /home/someone/notes.md.", lines: [1]),
+        Sample(name: "A home directory itself", text: "Run pwd in /Users/example", lines: [1]),
+        Sample(
+            name: "A Codex conversation",
+            text: "See codex://threads/0199a1b2-c3d4.",
+            lines: [1]
+        ),
+        Sample(
+            name: "A ChatGPT conversation",
+            text: "See https://chatgpt.com/c/0199a1b2.",
+            lines: [1]
+        ),
+        Sample(
+            name: "A conversation in a GPT",
+            text: "See chatgpt.com/g/g-abc/c/0199a1b2.",
+            lines: [1]
+        ),
+        Sample(
+            name: "A Claude conversation",
+            text: "See https://claude.ai/chat/0199a1b2.",
+            lines: [1]
+        ),
         Sample(name: "An agent thread ID", text: "Started in thr_abc123def.", lines: [1]),
         Sample(name: "An agent thread mention", text: "Started in @thread:abc.", lines: [1]),
         Sample(
@@ -87,6 +108,14 @@ struct PublicTextTests {
         ),
         Sample(name: "A repository path", text: "Open Docs/Writing.md and Users/Guide.md."),
         Sample(name: "The same letters inside a word", text: "let errorKind = error.kind"),
+        Sample(
+            name: "A Users directory inside a repository path or a URL",
+            text: "Open Examples/Users/Profiles/View.swift and https://example.com/Users/profile."
+        ),
+        Sample(
+            name: "Shared conversations",
+            text: "Read https://chatgpt.com/share/0199a1b2 and https://claude.ai/share/0199a1b2."
+        ),
     ]
 
     @Test("Rejects private names, links and paths", arguments: rejected)

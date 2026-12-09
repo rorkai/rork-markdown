@@ -39,6 +39,6 @@ package enum ConventionalCommit {
     }
 
     private static var pattern: Regex<(Substring, type: Substring, summary: Substring)> {
-        #/(?<type>[a-z]+)(?:\([a-z0-9-]+\))?!?: (?<summary>\S.*)/#
+        #/(?<type>[a-z]+)(?:\([A-Za-z0-9._\/-]+\))?!?: (?<summary>\S.*)/#
     }
 }

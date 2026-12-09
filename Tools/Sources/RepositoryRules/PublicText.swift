@@ -151,6 +151,10 @@ package enum PublicText {
             return first == "project"
         case "app.axiom.co":
             return true
+        case "chatgpt.com", "chat.openai.com":
+            return first == "c" || (first == "g" && path.dropFirst(2).first == "c")
+        case "claude.ai":
+            return ["chat", "project"].contains(first)
         default:
             return host.hasSuffix(".zoom.us") && ["j", "my", "rec", "s", "w"].contains(first)
         }
@@ -164,11 +168,11 @@ package enum PublicText {
     ]
 
     private static var homeDirectory: Regex<Substring> {
-        #/(?:/Users/|/home/)[^/\s]+/|[A-Za-z]:\\Users\\/#
+        #/(?:^|[^\w.~/-])(?:/Users|/home)/[^/\s]+|(?:^|[^\w])[A-Za-z]:\\Users\\[^\\\s]+/#
     }
 
     private static var agentThread: Regex<Substring> {
-        #/\bthr_[a-z0-9]{6,}\b|@thread:/#
+        #/\bthr_[a-z0-9]{6,}\b|@thread:|(?i)\bcodex:///#
             .wordBoundaryKind(.simple)
     }
 

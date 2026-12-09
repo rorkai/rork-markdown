@@ -71,6 +71,7 @@ struct CommitMessageTests {
                 Signed-off-by: Example Author <author@example.com>
                 """
         ),
+        Sample(name: "A scope with capital letters", text: "fix(iOS): a heading keeps its size\n"),
         Sample(
             name: "A merge subject that Git wrote",
             text: "Merge branch 'main' into feature\n"
