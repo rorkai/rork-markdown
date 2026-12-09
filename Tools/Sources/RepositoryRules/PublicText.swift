@@ -65,11 +65,30 @@ package enum PublicText {
             line.ranges(of: /RorkMarkdown\w*/),
         ]
         .flatMap { $0 }
-        return line.ranges(of: /rork/.ignoresCase()).contains { name in
-            !allowed.contains {
-                $0.lowerBound <= name.lowerBound && name.upperBound <= $0.upperBound
-            }
+        return line.ranges(of: /rork(?:ai)?/.ignoresCase()).contains { name in
+            isWholeName(name, in: line)
+                && !allowed.contains {
+                    $0.lowerBound <= name.lowerBound && name.upperBound <= $0.upperBound
+                }
         }
+    }
+
+    private static func isWholeName(_ range: Range<String.Index>, in line: String) -> Bool {
+        let first = line[range.lowerBound]
+        let last = line[line.index(before: range.upperBound)]
+        let startsName =
+            range.lowerBound == line.startIndex
+            || isComponentBoundary(between: line[line.index(before: range.lowerBound)], and: first)
+        let endsName =
+            range.upperBound == line.endIndex
+            || isComponentBoundary(between: last, and: line[range.upperBound])
+        return startsName && endsName
+    }
+
+    private static func isComponentBoundary(between previous: Character, and next: Character)
+        -> Bool
+    {
+        !previous.isLetter || !next.isLetter || (previous.isLowercase && next.isUppercase)
     }
 
     private static func linksIntoPrivateWorkspace(_ line: String) -> Bool {

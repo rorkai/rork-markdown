@@ -8,7 +8,8 @@ import Foundation
 package struct Repository: Sendable {
     /// What a tracked file holds.
     package enum Contents: Sendable {
-        /// UTF-8 text with its line endings unchanged.
+        /// UTF-8 text with its line endings unchanged, or the target of a symbolic link, which is the
+        /// text Git stores for the link.
         case text(String)
 
         /// Bytes that are not UTF-8 text, such as an image or a UTF-16 file.
@@ -49,12 +50,17 @@ package struct Repository: Sendable {
 
     /// Returns what the file at a path holds.
     package func contents(of path: String) -> Contents {
+        if let target = try? FileManager.default.destinationOfSymbolicLink(
+            atPath: location(of: path)
+        ) {
+            return .text(target)
+        }
         guard !isDirectory(path),
             let data = FileManager.default.contents(atPath: location(of: path))
         else {
             return .missing
         }
-        guard !data.contains(0), let text = String(data: data, encoding: .utf8) else {
+        guard let text = String(data: data, encoding: .utf8) else {
             return .binary
         }
         return .text(text)
@@ -128,9 +134,8 @@ package struct Repository: Sendable {
     }
 
     private func isDirectory(_ path: String) -> Bool {
-        var isDirectory: ObjCBool = false
-        return FileManager.default.fileExists(atPath: location(of: path), isDirectory: &isDirectory)
-            && isDirectory.boolValue
+        let attributes = try? FileManager.default.attributesOfItem(atPath: location(of: path))
+        return attributes?[.type] as? FileAttributeType == .typeDirectory
     }
 
     private func git(_ arguments: [String]) throws -> String {

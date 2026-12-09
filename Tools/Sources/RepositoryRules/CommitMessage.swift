@@ -9,10 +9,11 @@ package enum CommitMessage {
     /// - Parameters:
     ///   - message: The text of the commit message, with any line endings.
     ///   - path: The name to report findings under.
-    ///   - isEditorTemplate: Whether the text is the file Git passes to the `commit-msg` hook. Its
-    ///     lines that start with `#` and everything below the scissors line are Git's instructions,
-    ///     which Git removes before it stores the message. A message read from `git log` is checked
-    ///     whole, because all of it is published.
+    ///   - isEditorTemplate: Whether the text is the file Git passes to the `commit-msg` hook.
+    ///     Everything below its scissors line is Git's, so no rule reads it. Its lines that start
+    ///     with `#` skip the style rules, because Git removes them when it opened an editor, but they
+    ///     still get the public-text rules, because `git commit -m` keeps them. A message read from
+    ///     `git log` is checked whole, because all of it is published.
     ///   - publicOnly: Whether to apply only the public-text rules, as for a commit a bot wrote.
     /// - Returns: The findings in the order of the lines they are on.
     package static func findings(
@@ -21,22 +22,21 @@ package enum CommitMessage {
         isEditorTemplate: Bool = false,
         publicOnly: Bool = false
     ) -> [Finding] {
-        var lines: [String] = []
+        var published: [String] = []
         for line in message.lines {
-            guard isEditorTemplate else {
-                lines.append(line)
-                continue
-            }
-            if line.hasPrefix("# ------------------------ >8 ------------------------") {
+            if isEditorTemplate,
+                line.hasPrefix("# ------------------------ >8 ------------------------")
+            {
                 break
             }
-            lines.append(line.hasPrefix("#") ? "" : line)
+            published.append(line)
         }
+        let lines = published.map { isEditorTemplate && $0.hasPrefix("#") ? "" : $0 }
         var findings: [Finding] = []
         func report(_ index: Int, _ problems: [String]) {
             findings += problems.map { Finding(path: path, line: index + 1, message: $0) }
         }
-        for (index, line) in lines.enumerated() {
+        for (index, line) in published.enumerated() {
             report(index, PublicText.problems(in: line))
         }
         guard !publicOnly else {

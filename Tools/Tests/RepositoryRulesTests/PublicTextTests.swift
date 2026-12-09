@@ -4,12 +4,24 @@ import Testing
 
 @Suite("Public text")
 struct PublicTextTests {
+    static let company = "rork-markdown".prefix(4).capitalized
+
     static let rejected = [
         Sample(
             name: "The company name, a workspace link and a home directory",
             text:
-                "See the Rork Agent notes at https://team.slack.com/archives/C1 and /Users/someone/notes.md.",
+                "See the \(company) notes at https://team.slack.com/archives/C1 and /Users/someone/a.md.",
             lines: [1, 1, 1]
+        ),
+        Sample(
+            name: "The company name in an identifier",
+            text: "Call use\(company)().",
+            lines: [1]
+        ),
+        Sample(
+            name: "The organisation alone",
+            text: "See \(company.lowercased())ai/notes.",
+            lines: [1]
         ),
         Sample(
             name: "A Slack workspace",
@@ -74,6 +86,7 @@ struct PublicTextTests {
             text: "Read https://example.org/guides/team.slack.com for the guide."
         ),
         Sample(name: "A repository path", text: "Open Docs/Writing.md and Users/Guide.md."),
+        Sample(name: "The same letters inside a word", text: "let errorKind = error.kind"),
     ]
 
     @Test("Rejects private names, links and paths", arguments: rejected)
@@ -113,7 +126,7 @@ struct PublicTextTests {
         #expect(PublicText.authorshipProblems(in: line).isEmpty)
     }
 
-    @Test("CI reads every line of a stored commit message")
+    @Test("CI reads a stored message whole, and the hook reads it down to the scissors")
     func storedCommitMessage() {
         let message = """
             fix: a heading keeps its size
@@ -130,7 +143,7 @@ struct PublicTextTests {
             publicOnly: true
         )
         #expect(stored.map(\.line) == [3, 5])
-        #expect(template.isEmpty)
+        #expect(template.map(\.line) == [3])
     }
 
     @Test("A merge commit in the range is checked")
@@ -177,6 +190,20 @@ struct PublicTextTests {
         let repository = temporary.repository
         let findings = repository.publicFindings(in: try repository.trackedFiles(matching: []))
         #expect(findings.map(\.path) == ["Tests/Fixtures/example.md"])
+    }
+
+    @Test("A symbolic link is checked by the target Git stores, and a NUL byte is still text")
+    func symbolicLinkAndNul() throws {
+        let temporary = try TemporaryRepository()
+        try FileManager.default.createSymbolicLink(
+            atPath: temporary.url.appending(path: "notes").path,
+            withDestinationPath: "/Users/someone/notes"
+        )
+        try temporary.write("Null \u{0} byte.\n", to: "Tests/Fixtures/nul.md")
+        try temporary.git("add", ".")
+        let repository = temporary.repository
+        let findings = repository.publicFindings(in: try repository.trackedFiles(matching: []))
+        #expect(findings.map(\.path) == ["notes"])
     }
 
     @Test("A path is checked as well as the contents")
