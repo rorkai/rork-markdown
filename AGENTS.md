@@ -1,6 +1,6 @@
 # rork-markdown
 
-rork-markdown is a Markdown rendering library for iOS, written from scratch in Rust and Swift. The repository is public. Its code, documents, commit messages, pull requests and review replies are all written for readers outside the team that maintains it.
+rork-markdown is a native Markdown renderer built for streaming text, written from scratch. The repository is public. Its code, documents, commit messages, pull requests and review replies are all written for readers outside the team that maintains it.
 
 These choices are settled. A Rust core under `crates/` holds the parser, the streaming state and TeX math, and exposes them through a C ABI. The Swift package renders on top of it with TextKit 2, uses Swift 6 with complete strict concurrency checking, supports iOS 26 and later and builds with Swift Package Manager. An Android renderer can use the same core later.
 
@@ -38,7 +38,8 @@ The [pull-request](.agents/skills/pull-request/SKILL.md) skill takes a change fr
 
 ### Prose
 
-- Every sentence in a document, a doc comment, a commit message or a pull request reads right the first time, as [Docs/Writing.md](Docs/Writing.md) describes. Flag a coined term, a sentence that needs a second read, a heading or bold on a short text, a list used for an argument and a fact that only restates the code.
+- Flag text that a reader outside the change cannot follow on the first read, such as an unexplained term, a stack of nouns that hides what happens, or an inline list of more than three items. [Docs/Writing.md](Docs/Writing.md#write-for-the-reader) gives the rules.
+- Flag a heading or bold on a short text, a list used for an argument, and a fact that only restates the code.
 - An observation of an external tool or service carries the date it was made.
 - No text says that a person or an agent asked for the change.
 
@@ -46,7 +47,13 @@ The [pull-request](.agents/skills/pull-request/SKILL.md) skill takes a change fr
 
 - A doc comment, DocC in Swift and rustdoc in Rust, states what a caller can rely on and matches the code. That covers units, bounds, what an empty result means, the actor or thread a call needs, and what it throws, returns as an error or panics on.
 - A name describes a role in established terms, not the history of how it came to be.
-- Flag `@unchecked Sendable`, `nonisolated(unsafe)` or `assumeIsolated` without a stated invariant, a fixed delay used to order work, TextKit 1 API such as `NSLayoutManager`, text measured with a different engine than the one that draws it, offsets that mix UTF-16, scalar, UTF-8 and `Character` counts, and ranges that can split a grapheme cluster.
+- In Swift, flag each of these.
+  - `@unchecked Sendable`, `nonisolated(unsafe)` or `assumeIsolated` without a stated invariant.
+  - A fixed delay used to order work.
+  - TextKit 1 API, such as `NSLayoutManager`.
+  - Text measured with a different engine than the one that draws it.
+  - Offsets that mix UTF-16, scalar, UTF-8 and `Character` counts.
+  - A range that can split a grapheme cluster.
 - Flag C or C++ source other than the header cbindgen generates, and a Rust build dependency on C such as `cc`, `cmake` or `bindgen`.
 
 ### Clean room and private content

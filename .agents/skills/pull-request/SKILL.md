@@ -20,7 +20,7 @@ description: Takes a change in rork-markdown from a branch to a pull request tha
    xcrun swift run --package-path Tools check-text commits origin/main..HEAD
    ```
 
-5. Run `codex review --base origin/main`. It reads [AGENTS.md](../../../AGENTS.md#review-guidelines) and reviews the branch against `main`. Fix each finding in a new commit, or decline it with a reason that goes in Known issues when a reader needs it. Run the review again after the fixes, and repeat until a round on the head comes back clean, which means it reports nothing you have not fixed or declined.
+5. Run `codex review --base origin/main`. It reads [AGENTS.md](../../../AGENTS.md#review-guidelines) and reviews the branch against `main`. Fix each finding in a new commit, or decline it with a reason. A declined finding that is an edge case of a check goes in [issue #2](https://github.com/rorkai/rork-markdown/issues/2), not in the pull request. Run the review again after the fixes, and repeat until a round on the head comes back clean, which means it reports nothing you have not fixed or declined.
 6. Push with `git push -u origin HEAD` and open the pull request, ready for review, with `gh pr create --title "<title>" --body-file <file>`.
 7. Wait until CI finishes on the head commit. Answer every comment a person leaves. Fix it in a new commit and reply `Fixed in <sha>` with what changed, or reply with the reason you did not change it. Resolve a thread only after GitHub shows the fixing commit as the head, and leave a thread you declined open for the person who started it.
 8. Before every later push, repeat step 5 on the new head. When the change no longer matches the description, update the description and check it again.

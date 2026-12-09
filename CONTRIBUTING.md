@@ -39,7 +39,7 @@ The description opens with one sentence of at most 40 words that says what is di
 - Problem says what was wrong and how someone would notice.
 - Change says what the pull request does about it, starting with what changes for apps that use the library.
 - Testing says what you ran on the real surface and what it showed, as [Docs/Testing.md](Docs/Testing.md) describes. Quote only the lines of output that prove the point, in a code block.
-- Known issues says what is still unverified or left for later. Write "None." when nothing is.
+- Known issues says what a reader will run into or has to decide on, such as a step that is still unverified. A gap that a review found in one of the checks goes in [issue #2](https://github.com/rorkai/rork-markdown/issues/2) instead. Write "None." when nothing is.
 
 Each section needs text a reader can see, so a section that holds only an HTML comment or an empty code block fails the check. Use a table only for data with columns, such as before and after screenshots or benchmark numbers, and do not fold text away in a `<details>` block.
 

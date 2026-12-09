@@ -14,4 +14,4 @@
 
 ## Known issues
 
-<!-- What is still unverified or left for later. Write "None." when nothing is. -->
+<!-- What a reader will run into or has to decide on. Write "None." when nothing is. -->

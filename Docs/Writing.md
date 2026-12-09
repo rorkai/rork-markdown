@@ -2,6 +2,24 @@
 
 Everything in this repository is read by someone who has none of the author's context. That covers doc comments, documents, commit messages, pull request descriptions, review replies, issues and the messages the library prints or throws. The reader is a careful engineer who decides from the first screen whether to read on, so write for one pass.
 
+## Write for the reader
+
+Most text that is hard to read is accurate. It is written from inside the work, so it uses words only the author knows and packs several facts into one sentence. These rules follow GOV.UK's [writing guidelines](https://guidance.publishing.service.gov.uk/writing-to-gov-uk-standards/writing-guidelines/), Google's [developer documentation style guide](https://developers.google.com/style) and the US government's [plain language guides](https://digital.gov/guides/plain-language/) (2026-12-09).
+
+- Before you write, name who reads the text and what they decide or do with it, and keep only what serves that. A reviewer decides whether to merge a pull request, and the reader of a bug report decides whether it affects them.
+- Use words that reader already knows. Say what happens, with a verb, instead of compressing it into a stack of nouns. Explain a term the reader may not know where it first appears, or write around it.
+- Put more than three items in a bulleted list, one full thought per line. A run of short, familiar names, such as the iOS versions CI tests, can stay in the sentence. A list too long to read in one pass belongs in an issue, and the text links to it.
+- Known issues in a pull request holds what a reader will run into or has to decide on, not every gap a review found. A gap in one of the checks goes in the [issue that tracks them](https://github.com/rorkai/rork-markdown/issues/2).
+- Reread the text as someone outside the work, and rewrite any sentence that needs a second reading.
+
+The first version of this repository's first pull request ended with this Known issues section.
+
+> The Rust comment check comes with the first Rust pull request. The checks still misjudge undocumented public overrides, quotes across lines, inline HTML code, footnotes, hard-break line numbers, four-word labels, custom Git trailers, opening abbreviations, inline markup in word counts, raw HTML in sections, one-column tables, extensions of internal types and front matter between thematic breaks.
+
+A reviewer who has to decide whether to merge cannot tell which of these gaps matter, or what "hard-break line numbers" means. The rewrite keeps the two facts that reviewer needs and moves each gap, with an example, into an issue.
+
+> The check for comments in Rust code lands with the first Rust code. The checks also have known gaps, which an issue lists with an example of each.
+
 ## Sentences
 
 Write plain, complete sentences, the way a careful engineer explains something to a colleague. Give each sentence one subject and one idea. Put a condition first, as in "If the document is empty, the view shows nothing", instead of folding it into the subject. Use the words the platform and the field already use, such as grapheme cluster, line fragment, Dynamic Type, main actor and p95. If a concept truly needs a new word, define it where it first appears.
