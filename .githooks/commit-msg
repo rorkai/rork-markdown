@@ -1,3 +1,6 @@
 #!/bin/sh
 set -eu
-exec xcrun swift run --quiet --package-path Tools check-text commit-message "$1"
+snapshot=$(mktemp -d)
+trap 'rm -rf "$snapshot"' EXIT
+git checkout-index --all --prefix="$snapshot/"
+make -s -f "$snapshot/Makefile" check-message MESSAGE="$1" TOOLS_PACKAGE="$snapshot/Tools" TOOLS_BUILD="$PWD/Tools/.build"

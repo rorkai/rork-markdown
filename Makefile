@@ -10,7 +10,7 @@ NEWEST_IPHONE = $(shell xcrun simctl list devices available iPhone | grep -Eo '[
 DESTINATION ?= platform=iOS Simulator,id=$(NEWEST_IPHONE)
 ROOT ?= .
 
-.PHONY: setup format lint test-tools build test docs check
+.PHONY: setup format lint check-message test-tools build test docs check
 
 setup:
 	$(SWIFT) build --package-path Tools
@@ -23,6 +23,9 @@ lint:
 	cd "$(ROOT)" && $(SWIFT_FORMAT) lint --strict --recursive --parallel $(SWIFT_SOURCES)
 	$(TOOLS) check-swift --root "$(ROOT)"
 	$(TOOLS) check-text all --root "$(ROOT)"
+
+check-message:
+	$(TOOLS) check-text commit-message "$(MESSAGE)"
 
 test-tools:
 	$(SWIFT) test --package-path Tools
