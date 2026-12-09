@@ -5,9 +5,10 @@
 //! buffer that owns its bytes until the host releases it.
 //!
 //! Every export except `rmd_abi_version` returns a status code. Before an export does anything
-//! else, it sets each output parameter to null or zero, so an output the call did not produce is
-//! always empty. `rmd_buffer_release` and `rmd_free` take the address of the caller's pointer
-//! instead, and they set that pointer to null.
+//! else, it sets each output pointer and length to null or zero, so an output the call did not
+//! produce is always empty. `rmd_buffer_release` and `rmd_free` take the address of the caller's
+//! pointer instead, and they set that pointer to null. The byte array that a caller passes to
+//! `rmd_last_error` is written only when the whole message fits.
 //!
 //! Each export catches a panic inside itself and returns `RMD_PANIC` with empty outputs, so a
 //! panic never unwinds into the caller. A parser is not thread-safe. The host calls it from one
@@ -34,10 +35,9 @@ pub const RMD_NO_CHANGE: RmdStatus = 1_u32;
 /// empty.
 pub const RMD_BUSY: RmdStatus = 2_u32;
 
-/// An argument is invalid. The parser is unchanged, and every output the caller passed is empty.
-///
-/// That covers a null pointer, a range outside the source, a generation that is not newer than
-/// the parser's, an append after finish and an export format that this ABI does not define.
+/// An argument is invalid, such as a null pointer where a call needs a value. Each export lists
+/// its other invalid cases. The parser is unchanged, and the call's output pointers and lengths
+/// are empty.
 pub const RMD_INVALID: RmdStatus = 3_u32;
 
 /// The parser already served a snapshot at its current revision.
@@ -121,7 +121,13 @@ pub unsafe extern "C" fn rmd_create(
 /// Appends UTF-8 bytes to the reply and returns a patch for what changed.
 ///
 /// An append that changes nothing visible, including an empty one, returns `RMD_NO_CHANGE` and no
-/// buffer. `bytes` may be null when `len` is 0.
+/// buffer. `bytes` may be null when `len` is 0. An append after `rmd_finish` returns
+/// `RMD_INVALID`.
+///
+/// The bytes may end inside a UTF-8 sequence or between a CR and an LF. The parser keeps those
+/// trailing bytes, at most three, until the next append or the finish, so the host passes each
+/// transport chunk as it arrives. Malformed UTF-8 does not fail the call. Each maximal invalid
+/// subpart reads as U+FFFD, and the patch flags that it replaced input.
 ///
 /// # Safety
 ///
@@ -146,8 +152,10 @@ pub unsafe extern "C" fn rmd_append(
 
 /// Ends the reply and returns a patch that resolves every marker the parser still withholds.
 ///
-/// After this call, the visible model equals a fresh parse of the whole reply, unless a budget
-/// tripped earlier. A finish that changes nothing visible returns `RMD_NO_CHANGE`.
+/// After this call, the visible model equals a fresh parse of the whole reply. If an input limit
+/// tripped earlier, the text it covers keeps the plain-text form that earlier patches gave it, and
+/// the rest of the reply follows a fresh parse. A finish that changes nothing visible returns
+/// `RMD_NO_CHANGE`.
 ///
 /// # Safety
 ///
@@ -232,7 +240,8 @@ pub unsafe extern "C" fn rmd_snapshot(
 /// never splits one.
 ///
 /// A host maps a selection to these offsets through the source map of each block it touches.
-/// `format` is `RMD_EXPORT_PLAIN_TEXT` or `RMD_EXPORT_HTML`, and the buffer holds UTF-8.
+/// `format` is `RMD_EXPORT_PLAIN_TEXT` or `RMD_EXPORT_HTML`, and any other value returns
+/// `RMD_INVALID`. The buffer holds UTF-8.
 ///
 /// # Safety
 ///

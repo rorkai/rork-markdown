@@ -61,10 +61,9 @@ typedef uint32_t RmdStatus;
 #define RMD_BUSY 2u
 
 /**
- * An argument is invalid. The parser is unchanged, and every output the caller passed is empty.
- *
- * That covers a null pointer, a range outside the source, a generation that is not newer than
- * the parser's, an append after finish and an export format that this ABI does not define.
+ * An argument is invalid, such as a null pointer where a call needs a value. Each export lists
+ * its other invalid cases. The parser is unchanged, and the call's output pointers and lengths
+ * are empty.
  */
 #define RMD_INVALID 3u
 
@@ -122,7 +121,13 @@ RmdStatus rmd_create(uint32_t flags, RmdParser **out_parser);
  * Appends UTF-8 bytes to the reply and returns a patch for what changed.
  *
  * An append that changes nothing visible, including an empty one, returns `RMD_NO_CHANGE` and no
- * buffer. `bytes` may be null when `len` is 0.
+ * buffer. `bytes` may be null when `len` is 0. An append after `rmd_finish` returns
+ * `RMD_INVALID`.
+ *
+ * The bytes may end inside a UTF-8 sequence or between a CR and an LF. The parser keeps those
+ * trailing bytes, at most three, until the next append or the finish, so the host passes each
+ * transport chunk as it arrives. Malformed UTF-8 does not fail the call. Each maximal invalid
+ * subpart reads as U+FFFD, and the patch flags that it replaced input.
  *
  * # Safety
  *
@@ -135,8 +140,10 @@ RmdStatus rmd_append(RmdParser *parser, const uint8_t *bytes, size_t len, RmdBuf
 /**
  * Ends the reply and returns a patch that resolves every marker the parser still withholds.
  *
- * After this call, the visible model equals a fresh parse of the whole reply, unless a budget
- * tripped earlier. A finish that changes nothing visible returns `RMD_NO_CHANGE`.
+ * After this call, the visible model equals a fresh parse of the whole reply. If an input limit
+ * tripped earlier, the text it covers keeps the plain-text form that earlier patches gave it, and
+ * the rest of the reply follows a fresh parse. A finish that changes nothing visible returns
+ * `RMD_NO_CHANGE`.
  *
  * # Safety
  *
@@ -188,7 +195,8 @@ RmdStatus rmd_snapshot(RmdParser *parser, RmdBuffer **out_buffer);
  * never splits one.
  *
  * A host maps a selection to these offsets through the source map of each block it touches.
- * `format` is `RMD_EXPORT_PLAIN_TEXT` or `RMD_EXPORT_HTML`, and the buffer holds UTF-8.
+ * `format` is `RMD_EXPORT_PLAIN_TEXT` or `RMD_EXPORT_HTML`, and any other value returns
+ * `RMD_INVALID`. The buffer holds UTF-8.
  *
  * # Safety
  *
