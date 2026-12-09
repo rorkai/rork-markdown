@@ -1,0 +1,42 @@
+name: Bug report
+description: A document renders, measures or behaves wrong.
+labels:
+  - bug
+body:
+  - type: textarea
+    id: markdown
+    attributes:
+      label: Markdown input
+      description: The smallest Markdown that shows the problem. Write a neutral sample instead of pasting private content.
+      render: markdown
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What you expected and what happened
+      description: A screenshot or a screen recording helps most.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: iOS version and device
+      placeholder: iOS 26.5 on an iPhone 17 simulator
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Library version or commit
+  - type: checkboxes
+    id: conditions
+    attributes:
+      label: Conditions that apply
+      options:
+        - label: Dark appearance
+        - label: A text size other than the default
+        - label: Bold Text, Increase Contrast, Reduce Motion or VoiceOver
+        - label: Text that streams in while it renders
+        - label: Right-to-left text, CJK or another complex script
+        - label: Emoji

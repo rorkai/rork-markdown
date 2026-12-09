@@ -1,0 +1,46 @@
+name: Pull request
+
+on:
+  pull_request:
+    types:
+      - opened
+      - edited
+      - reopened
+      - synchronize
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pull-request-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  text:
+    name: Title and description
+    if: github.event.pull_request.user.type != 'Bot'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      COMMITS: ${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Restore the check tools
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: Tools/.build
+          key: tools-linux-${{ hashFiles('Tools/Package.swift', 'Tools/Package.resolved', 'Tools/Sources/**') }}
+          restore-keys: tools-linux-
+      - name: Build the check tools
+        run: swift build --package-path Tools --product check-text
+      - name: Check the title and description
+        env:
+          PULL_REQUEST_TITLE: ${{ github.event.pull_request.title }}
+          PULL_REQUEST_BODY: ${{ github.event.pull_request.body }}
+        run: swift run --quiet --package-path Tools check-text pull-request
+      - name: Check the commit messages
+        run: swift run --quiet --package-path Tools check-text commits "$COMMITS"

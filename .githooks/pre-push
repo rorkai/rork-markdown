@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+while read -r _ local_oid _ _; do
+    case $local_oid in
+    *[!0]*) make -s check-commits REVISIONS="$local_oid --not --remotes" </dev/null ;;
+    esac
+done
