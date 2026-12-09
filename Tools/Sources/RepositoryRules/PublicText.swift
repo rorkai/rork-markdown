@@ -168,7 +168,7 @@ package enum PublicText {
     ]
 
     private static var homeDirectory: Regex<Substring> {
-        #/(?:^|[^\w.~/-])(?:/Users|/home)/[^/\s]+|(?:^|[^\w])[A-Za-z]:\\Users\\[^\\\s]+/#
+        #/(?:^|[^\w.~/-]|file://)(?:/Users|/home)/[^/\s]+|(?:^|[^\w])[A-Za-z]:\\Users\\[^\\\s]+/#
     }
 
     private static var agentThread: Regex<Substring> {

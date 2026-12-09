@@ -57,6 +57,7 @@ struct PublicTextTests {
         ),
         Sample(name: "A Linux home directory", text: "Open /home/someone/notes.md.", lines: [1]),
         Sample(name: "A home directory itself", text: "Run pwd in /Users/example", lines: [1]),
+        Sample(name: "A file URL", text: "See file:///Users/example/Notes.md.", lines: [1]),
         Sample(
             name: "A Codex conversation",
             text: "See codex://threads/0199a1b2-c3d4.",
