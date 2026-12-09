@@ -37,6 +37,8 @@ jobs:
         run: make lint
       - name: Test the check tools
         run: make test-tools
+      - name: Check that Swift imports the C header
+        run: make check-header-import
 
   rust:
     name: Rust

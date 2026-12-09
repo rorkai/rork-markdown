@@ -21,7 +21,8 @@ Clone the repository and run `make setup` once. It builds the check tools in `To
 | `make docs` | Builds the DocC documentation and fails on any warning. |
 | `make header` | Regenerates the C header of the FFI crate with cbindgen. |
 | `make check-rust` | Checks Rust formatting, runs Clippy and the Rust tests, and fails if the C header does not match the FFI crate. |
-| `make check` | Runs `lint`, `check-rust`, `test-tools`, `test` and `docs`. CI runs the same steps and also checks the pull request's title, description and commits. |
+| `make check-header-import` | Type-checks a Swift file that uses every export and constant of the C header, so a header that Swift imports with the wrong types fails. |
+| `make check` | Runs `lint`, `check-rust`, `check-header-import`, `test-tools`, `test` and `docs`. CI runs the same steps and also checks the pull request's title, description and commits. |
 
 The Makefile runs Swift through `xcrun`. A standalone toolchain earlier on `PATH`, such as one installed by swiftly, fails to build against Xcode's SDK (2026-12-09).
 
