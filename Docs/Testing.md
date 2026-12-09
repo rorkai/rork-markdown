@@ -1,0 +1,57 @@
+# Testing
+
+## Prove the change on its real surface
+
+A change is proven by running it where people meet it, before its pull request opens. Unit tests you wrote are not that run.
+
+- A change to how something looks or behaves runs in the demo app on a simulator. The pull request shows a screenshot or a recording of each changed state.
+- A change that claims a speedup, or touches code that runs for every streamed update, runs the benchmark before and after.
+- A change to what the library renders for some input runs the parity harness against the fork on the shared documents. The pull request names each difference it keeps on purpose.
+- A change to tooling, configuration or documentation is proven by running it. A new check, for example, rejects a bad sample and accepts a good one.
+
+The demo app, the benchmark and the parity harness are built along with the library. Until a surface exists, the pull request says what stood in for it.
+
+Run on iOS 26, the oldest supported version, and on the newest version that CI tests. Text layout differs between iOS releases, and a fix verified on one can fail on the other.
+
+## When a test earns its place
+
+Add a test when it fails without your change, such as a regression test for a bug you fixed, or when it covers logic with branches or state that nobody can check by reading it. Do not add a test for coverage, to mirror a neighbouring file, or because a review bot asked for one. A test that cannot fail for a reason someone could ship costs time on every run and protects nothing.
+
+Tests use Swift Testing and are deterministic. A test never waits for a fixed time. Inject the clock or the queue that the code uses instead. A test's name states the behaviour it protects, such as `@Test("A tap on the last column of a link in a table cell opens the link")`.
+
+## Test categories
+
+The fork this library replaces, rorkai/enriched-markdown-ios, needed about sixty follow-up fixes across its pull requests 1 to 16 (2026-12). Almost every fix falls into one of the categories below. A change that touches one of these areas adds to the tests of its category, on the surface named for it.
+
+| Category | What the test does | Surface |
+| --- | --- | --- |
+| Measuring and drawing | Compares each line's position and the reserved frame with an unclipped reference drawing. | Pixel comparison |
+| Line height and Dynamic Type | Renders every block type at the smallest, the default and the largest text size, checks baseline distances against the theme, and counts ink that overlaps the next line. | Unit test and pixel count |
+| Scripts and fallback fonts | Runs the text-correctness corpus through every other category. | Pixel comparison |
+| Offsets and text identity | Runs each offset conversion over surrogate pairs, clusters and glyphs that span a boundary, and compares text by scalars. | Unit test |
+| Colours and traits | Switches an installed view between light, dark and Increase Contrast, changes its size class, and expects new colours without a new render. | Simulator test |
+| Streaming | Replays recorded streams in 80 ms chunks and checks that text shown earlier stays where it was, across links, tables, escapes and CRLF. | Unit test and simulator replay |
+| Long code blocks | Jumps through 1,000 highlighted lines and checks each visible line against the reference. | Pixel comparison and benchmark |
+| Hit-testing | Taps every painted pixel of each link, edge columns included, in text and in table cells, and checks that plain text next to a link opens nothing. | Unit test |
+| Tables | Covers image cells, empty cells, right-to-left alignment and 1,000 rows. | Pixel comparison and benchmark |
+| Animation and scrolling | Grows content inside a spring animation and while scrolling, and checks that decorations do not animate with it. | Unit test and recording |
+| Scheduling | Schedules renders out of order, taps during a pending render, and sends an empty document mid-render, all on injected queues. | Unit test |
+| Memory and lifetime | Checks that earlier renders are freed after 20 streamed updates and that peak memory stays proportional to the document. | Unit test and benchmark |
+| Scaling | Checks that ten times the input takes about ten times as long. | Benchmark |
+| Copy and export | Compares the copied text of selections over a set of documents with the expected text. | Unit test |
+| Parser conformance | Compares parsing with a reference parser on the shared documents and the specification examples. | Unit test |
+| Accessibility | Checks VoiceOver elements, traits and reading order, and the behaviour under Reduce Motion, Bold Text and Smart Invert. | Simulator test |
+
+The text-correctness corpus holds CJK, Burmese, Devanagari, Thai, Tibetan, Arabic with lām-alif ligatures, Hebrew, Persian with ZWNJ, emoji with U+FE0E and U+FE0F, ZWJ sequences, skin tones, flags, keycaps, stacked combining marks, U+2028, U+0085, form feeds and tabs. Its text follows the fixture rules in [CleanRoom.md](CleanRoom.md#nothing-private).
+
+Pixel comparisons depend on the simulator model, the iOS version and the fonts it ships, so each reference image names the simulator and runtime that produced it.
+
+## Benchmarks
+
+Performance numbers in a pull request come from the benchmark, measured this way.
+
+- Build in the Release configuration, and run on the same named device or simulator and iOS version before and after the change.
+- Alternate the before and after builds instead of running one after the other. Run at least five pairs and report the median and the range.
+- Measure on an otherwise idle machine, and say so in the pull request when the machine was busy.
+
+A timing from a simulator compares two versions of the code. It says nothing about how fast a phone is, so name the hardware with every number.

@@ -1,0 +1,83 @@
+# Engineering
+
+This document holds the standards that every change meets. It records what is settled. How the library is built from these parts is a design decision that lives in the code and its pull requests.
+
+## Language and platform
+
+- The library uses the Swift 6 language mode with complete strict concurrency checking, and every warning is an error. `Package.swift` also turns on `ExistentialAny`, `MemberImportVisibility` and `InternalImportsByDefault`.
+- iOS 26 is the minimum. Code needs no availability checks for older systems.
+- Swift Package Manager builds the library, and the library ships no Xcode project.
+- The repository contains no C, C++ or Objective-C of its own.
+- Text layout uses TextKit 2 only. Reading the `layoutManager` of a `UITextView` switches that view to TextKit 1 for good (2026-12-09), so the library never touches `NSLayoutManager` or other TextKit 1 API.
+
+## Safety
+
+- Force unwraps, `try!` and implicitly unwrapped optionals are not allowed, and swift-format rejects them. State an invariant with `guard` and handle the failure. Use `preconditionFailure` only for a programming error inside the library, with a message that names the broken assumption.
+- No input crashes or hangs the library. A document of any size or nesting depth renders in time and memory that grow in proportion to its length. [SECURITY.md](../SECURITY.md) lists what counts as a vulnerability.
+
+## Concurrency
+
+- Types that touch UIKit or TextKit are isolated to the main actor. Work that moves off the main actor operates on `Sendable` values.
+- `@unchecked Sendable`, `nonisolated(unsafe)` and `assumeIsolated` need a doc comment on the declaration that states the invariant that makes them safe. They never exist only to silence a diagnostic.
+- Work is never ordered with fixed delays such as `Task.sleep` or `asyncAfter`. An order that depends on timing breaks on a busy device, and tests cannot control it. Inject the clock or the queue instead.
+- A result computed for older input never replaces the result for newer input.
+
+## Text layout
+
+- The engine that measures text is the engine that draws it. In the fork this library replaces, the most common bug was a frame measured with one engine, such as `boundingRect` or Core Text, and drawn with TextKit 2, which misplaced lines and clipped glyphs. If two engines are unavoidable, a test compares their results on the text-correctness corpus.
+- Every offset names its unit. UTF-16 offsets, as in `NSRange` and TextKit, Unicode scalar offsets, UTF-8 offsets and `Character` offsets differ for any text outside ASCII. Convert at one boundary, and test the conversion with emoji, combining marks and CJK.
+- A range never splits a grapheme cluster. Streamed chunks, animated ranges, style runs and hit-test results start and end on cluster boundaries.
+- Text identity is compared by Unicode scalars. Swift's `==` on `String` uses canonical equivalence, so some distinct characters compare equal.
+- A change of appearance, contrast or size class updates colours without parsing or laying out the document again.
+- Line height comes from the theme and scales with Dynamic Type. Fallback fonts for scripts such as Burmese, Tibetan and Devanagari are taller than the primary font, and their lines must neither overlap nor clip.
+
+## Dependencies
+
+Each dependency costs supply chain risk, an API that can break, build time in every app that uses the library, and a licence obligation. The library therefore has few, and each one earns its place.
+
+- A new dependency arrives in its own pull request. The description says what it does, why the platform or a small amount of our own code cannot do it, its licence, and how it changes build time and binary size.
+- Its licence is compatible with Apache 2.0, such as MIT, BSD or Apache 2.0.
+- Public API never exposes a dependency's types. `InternalImportsByDefault` makes each import internal unless it is marked otherwise.
+- The library depends on other packages through a semantic version range, so apps can resolve them next to their own dependencies.
+- Tools that only maintainers run live in the `Tools` package and pin exact versions.
+
+The library has no dependencies today. The `Tools` package depends on swift-syntax to parse Swift for the comment check.
+
+## Public API
+
+- Names follow the [Swift API Design Guidelines](https://www.swift.org/documentation/api-design-guidelines/). A call site reads as plain English, and argument labels make the role of each argument clear.
+- The public surface stays small. `package` access shares code between modules of this package without making it public.
+- Every public declaration is documented, as [Writing.md](Writing.md#doc-comments) describes.
+- Before 1.0, a breaking change is allowed and the pull request says so. From 1.0 on, a breaking change waits for a major version, and each release is compared with the previous one for breaking changes.
+
+## Performance
+
+Language models stream about 300 to 530 characters per second, in updates about 80 ms apart (measured in the fork, 2026-12). The renderer keeps up on the main thread while the reader scrolls, so these budgets apply to every change.
+
+- No main-thread stall is longer than one frame while text streams in or scrolls, which is 8.3 ms on a 120 Hz display.
+- The work for a streamed update grows with the size of the update, not the size of the document.
+- Time and memory grow linearly with the input. Ten times the input takes about ten times as long.
+- Memory from an earlier render is released once a newer render replaces it.
+- On the shared benchmark documents, rork-markdown is never slower than the rorkai/enriched-markdown-ios fork, measured the same way on the same device.
+
+Absolute numbers for each benchmark document arrive with the benchmark itself. A pull request that claims a speedup or touches code that runs for every streamed update shows before and after numbers, measured as [Testing.md](Testing.md#benchmarks) describes.
+
+## Accessibility
+
+Every feature works with these settings, and a pull request that changes rendering says which of them it checked.
+
+- Dynamic Type at every size, from the smallest to the largest accessibility size. Text, line heights, spacing and images scale together.
+- VoiceOver. Headings are headings, links can be activated, lists and tables can be navigated, images read their alternative text, and code reads as text.
+- Bold Text, Increase Contrast, Reduce Motion and Smart Invert. Animations such as fading in streamed text stop when Reduce Motion is on, and images keep their colours under Smart Invert.
+- Light and dark appearance, switched while the view is on screen.
+- Selection and copy, which return the text the reader sees.
+
+## Text correctness
+
+The renderer is correct for all the text people write, not only English. Every rendering change holds for these cases, and [Testing.md](Testing.md#test-categories) turns them into tests.
+
+- CJK text, with line breaks that follow Chinese and Japanese rules, alone and mixed with Latin text.
+- Complex scripts such as Burmese, Devanagari, Thai and Tibetan, whose glyphs stack and reach above and below the Latin line height.
+- Right-to-left text in Arabic, Hebrew and Persian, mixed with left-to-right runs. A paragraph takes its direction from its first strong character, and code stays left to right.
+- Emoji with the variation selectors U+FE0E and U+FE0F, ZWJ sequences, skin tone modifiers, flags and keycaps.
+- Combining marks, tabs, CRLF line endings, the separators U+2028 and U+2029, and very long lines.

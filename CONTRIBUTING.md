@@ -1,0 +1,83 @@
+# Contributing
+
+Thank you for helping. The library is in early development, so open an issue before a large change and describe what you want to change and why. A small fix can go straight to a pull request.
+
+## Set up
+
+You need a Mac with Xcode 27.2 and an iOS 26 or later simulator runtime. CI lints with Xcode 27.2. swift-format ships with Xcode and its output can change between versions, so format with the same Xcode.
+
+Clone the repository and run `make setup` once. It sets Git's `core.hooksPath` to `.githooks`, so every commit runs `make lint` and checks its message, and it builds the check tools in `Tools`.
+
+| Command | What it does |
+| --- | --- |
+| `make format` | Formats the Swift sources in place. |
+| `make lint` | Runs swift-format, then checks comments, prose and public text. |
+| `make build` | Builds the package for the iOS simulator. |
+| `make test` | Runs the tests on the newest iPhone simulator, or on the one `DESTINATION` names. |
+| `make docs` | Builds the DocC documentation and fails on any warning. |
+| `make check` | Runs `lint`, `test` and `docs`, the same steps as CI. |
+
+The Makefile runs Swift through `xcrun`. A standalone toolchain earlier on `PATH`, such as one installed by swiftly, fails to build against Xcode's SDK (2026-12-09).
+
+## Commits
+
+A commit subject follows [Conventional Commits](https://www.conventionalcommits.org). It starts with one of the types `build`, `chore`, `ci`, `docs`, `feat`, `fix`, `perf`, `refactor`, `revert`, `style` or `test`, and a scope in parentheses is optional. The subject has at most 72 characters and no full stop at the end.
+
+The subject says what is different after the commit, with the number that measures it when there is one. `perf: a 300 KB document renders in 310 ms instead of 460 ms` tells a reader more than `perf: cache attribute runs`. The body explains why the change is needed and what you rejected, in plain sentences wrapped at 72 columns, as [Docs/Writing.md](Docs/Writing.md) describes.
+
+The `commit-msg` hook checks the subject, the prose and the public-text rules. Never skip a hook with `--no-verify`. If a hook is wrong, fix it in its own pull request.
+
+## Pull requests
+
+A pull request holds one change that a reviewer can understand in one sitting. A change to agent guidance or tooling does not ride along with a change to the library.
+
+The title follows the commit subject rules, because it becomes the subject of the squash commit on `main`.
+
+The description opens with one sentence that says what is different after the pull request, with the number that measures it when there is one. Four sections follow under the headings Problem, Change, Testing and Known issues, in that order.
+
+- Problem says what was wrong and how someone would notice.
+- Change says what the pull request does about it, starting with what changes for apps that use the library.
+- Testing says what you ran on the real surface and what it showed, as [Docs/Testing.md](Docs/Testing.md) describes. Put command output in a code block.
+- Known issues says what is still unverified or left for later. Write "None." when nothing is.
+
+Keep the description to 250 words, not counting code blocks and pictures. Most need half that. Leave out the steps you tried along the way, the file-by-file walk through the diff and anything else the reader would not miss. The template in `.github/pull_request_template.md` has this shape.
+
+```md
+A 300 KB document renders in 310 ms instead of 460 ms on an iPhone 17 simulator with iOS 26.5.
+
+## Problem
+
+Rendering recomputed the attributes of every text run, so a 300 KB document took 460 ms and froze scrolling when it arrived.
+
+## Change
+
+Runs that share a style now share one attribute dictionary. The rendered text and its layout do not change.
+
+## Testing
+
+The benchmark rendered the document in five alternating pairs of runs, with a median of 460 ms before and 310 ms after. The parity harness shows no differences on the shared documents.
+
+## Known issues
+
+None.
+```
+
+A change to how something looks carries screenshots of each changed state, in light and dark appearance and at a large text size. A performance claim carries before and after numbers from the benchmark.
+
+CI runs the same check on every pull request. Run it before you push.
+
+```sh
+xcrun swift run --package-path Tools check-text pull-request --title "<title>" --body-file <file>
+```
+
+## Review
+
+CI and CodeRabbit review every push. Every finding gets a fix or a reply with the reason, in one or two sentences. Fix findings in new commits and push them, and never amend or force-push a branch under review, so that reviewers can see what changed since they last looked.
+
+Once a pull request goes to final review, its scope is frozen. Only its own CI failures, review findings on its own change and merge conflicts go into it. A better idea or an adjacent bug becomes a separate pull request that lands after it.
+
+A maintainer squash-merges the pull request. The squash commit takes the title and the description.
+
+## License
+
+By contributing, you agree that your contribution is licensed under the Apache License 2.0, as section 5 of the [license](LICENSE) states.

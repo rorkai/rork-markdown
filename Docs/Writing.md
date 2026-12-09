@@ -1,0 +1,67 @@
+# Writing
+
+Everything in this repository is read by someone who has none of the author's context. That covers doc comments, documents, commit messages, pull request descriptions, review replies, issues and the messages the library prints or throws. The reader is a careful engineer who decides from the first screen whether to read on, so write for one pass.
+
+## Sentences
+
+Write plain, complete sentences, the way a careful engineer explains something to a colleague. Give each sentence one subject and one idea. Put a condition first, as in "If the document is empty, the view shows nothing", instead of folding it into the subject. Use the words the platform and the field already use, such as grapheme cluster, line fragment, Dynamic Type, main actor and p95. If a concept truly needs a new word, define it where it first appears.
+
+Some shapes turn sentences into notes that the reader has to rebuild, so they stay out of every text.
+
+- A "label: explanation" pair in place of a sentence.
+- Clauses chained with semicolons.
+- Dashes that join or list thoughts, whether an em dash or a hyphen or en dash with spaces around it. An en dash without spaces is fine between numbers, as in 1–16.
+- Bold or headings on a short text. A heading helps someone navigate a long document, and bold marks a term where it is defined or a warning, not the start of every point.
+- Lists for an argument. Use a list for parallel, independent items, a table for data with columns, and paragraphs for reasoning.
+
+| Instead of | Write |
+| --- | --- |
+| `Streaming: append-only; earlier blocks never reflow.` | A streamed update appends text. Blocks above the last one keep their layout. |
+| `The run (whose style the theme supplies) is cached — once.` | The theme supplies the style of each run, and the renderer caches it once. |
+| `**Fix:** table links tappable again.` | A link in a table cell opens on the first tap. |
+
+`make lint` and the pull request check reject semicolons, dashes, bold lead-ins and label pairs. Whether a sentence reads well in one pass is for the author and the reviewer.
+
+## Doc comments
+
+Every public declaration has a DocC comment, and swift-format fails the lint without one. A doc comment tells a caller what they can rely on.
+
+- The summary is one sentence. For a type or a property, it is a noun phrase that says what the thing is. For a function, it is a verb phrase that says what the call does for the caller. It says something the name and the signature do not.
+- The discussion gives the contract. It names units, such as points, UTF-16 offsets or characters, and bounds. It says what `nil` or an empty result means, which actor a call needs, how the cost grows with the size of the document when it does, and what happens on invalid input.
+- `- Parameters:`, `- Returns:` and `- Throws:` cover every parameter, result and error whose meaning the summary leaves open. swift-format checks that they match the signature.
+- A short code example shows the call when the correct use is not obvious from the signature.
+- Links to other symbols use double backticks, so DocC can check them. A link that does not resolve fails the documentation build.
+
+Do not echo the name. `/// The text.` above a property named `text` tells the reader nothing.
+
+An internal or private declaration gets a doc comment only when it carries a contract or a reason that the code cannot show. A doc comment documents a declaration at file or type scope, so `check-swift` rejects one inside a function body.
+
+## Comments
+
+Swift files, YAML files, shell scripts and the Makefile contain no `//`, `/* */` or `#` comments, and `make lint` rejects them. The only exceptions are tool directives such as `// swift-tools-version:` and `// swift-format-ignore`, the version after a pinned action SHA, and a licence notice in code adapted under another licence.
+
+The rule is strict because a rule that allows good comments cannot be checked, and in practice it lets every comment through. Most comments restate the code, drift away from it, or excuse a workaround that should have been fixed. The reason behind the code still has a place.
+
+- A reason a caller needs goes in the declaration's doc comment.
+- A workaround becomes a function whose name says what it works around. Its doc comment says why it exists and when it can go, such as the iOS version that fixes the underlying bug.
+- A behaviour that must not regress gets a test whose name states the behaviour.
+- The story of a change, the alternatives you rejected and how you measured them go in the commit message and the pull request.
+
+## Messages the library prints or throws
+
+An error description, a precondition message or a log line names what failed, the value involved and what to change. It uses the words of someone who never read the implementation. "The heading level is 7. Use a level from 1 to 6." helps the reader, and "invalid level" does not.
+
+## Commits, pull requests and review replies
+
+[CONTRIBUTING.md](../CONTRIBUTING.md) gives the shape of commits and pull requests. These rules cover how they read.
+
+- Open with the outcome and the number that measures it, such as "A 300 KB document renders in 310 ms instead of 460 ms on an iPhone 17 simulator."
+- Write in English on GitHub.
+- The work is the author's. Never write that someone asked for a change, that an agent acted on someone's behalf, or what was said in a private conversation, and never add a line that credits a tool or a model. Describe the task, the code and the result.
+- Leave out what the reader would not miss, such as the steps you tried along the way or a list of every command you ran.
+- Answer a review finding in one or two sentences. Say what you changed and in which commit, or why you did not change it.
+- Give estimates in stars, from ★ for a small change to ★★★★★ for the hardest. Never estimate in hours, days or weeks, because effort does not map to calendar time.
+
+## Documents
+
+Write a document only for what the code, its tests and its doc comments cannot hold. That is why a decision was made, a constraint set outside the repository, or an observation of an external tool or service. Date every observation, as in "(2026-12-09)", so a reader knows when to check it again. Say each thing once, in the document that owns it, and link to it from elsewhere. Plans, status reports and hand-off notes belong in issues and pull requests, not in documents.

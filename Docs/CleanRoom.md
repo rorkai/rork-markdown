@@ -1,0 +1,35 @@
+# Clean room and privacy
+
+## The code is ours
+
+rork-markdown is written from scratch. Its source, tests, fixtures and documentation are original work, licensed under the Apache License 2.0.
+
+You may study other projects to learn how Markdown should behave, which cases break renderers and how fast a renderer can be. That includes enriched-markdown and its fork at rorkai/enriched-markdown-ios, both under the MIT license, as well as Apple's frameworks and their documentation, swift-markdown, the CommonMark and GitHub Flavored Markdown specifications, and other open-source renderers. Running another renderer on the same input and comparing the result is the main way to check behaviour, and the parity harness does exactly that.
+
+You may not copy, port or translate another project's source into this repository, in whole or in pieces. Renaming identifiers or reordering lines does not make copied code original. The same holds for comments, documentation and test fixtures. When you learned a behaviour from another project, write the code from the behaviour, and say in the pull request where the behaviour came from.
+
+A dependency is used through its public API, never copied. [Engineering.md](Engineering.md#dependencies) says which dependencies are allowed.
+
+## Adapting code under its licence
+
+Adapting another project's code is a deliberate decision made in its own pull request, never a shortcut inside another change. The pull request says what was adapted and why writing it from scratch was worse. The adapted file keeps the project's copyright and licence notice, and a `NOTICE` file at the repository root gets an entry with the project's name, link, version and licence. The repository has no `NOTICE` file yet because nothing has been adapted.
+
+Data has licences too. The CommonMark specification and its examples are under CC BY-SA 4.0 (2026-12-09). Examples copied into the repository keep that licence and need a `NOTICE` entry, so prefer reading them from a pinned copy outside the repository.
+
+## Nothing private
+
+The repository is public, and so is everything attached to it. Code, documentation, fixtures, the demo app, commit messages, pull requests, issues and review replies never contain any of these.
+
+- The names or descriptions of the maintainers' internal products, services, infrastructure or tools.
+- The names of people, customers or companies who reported or ran into a problem.
+- Private conversations, tickets, dashboards or analytics, or links to them.
+- User data of any kind, including chat transcripts, model replies and documents, even with names removed.
+- Local paths, machine names, credentials or tokens.
+
+The company that maintains the library appears only as part of the package name.
+
+Describe a bug through the library. Give the input that triggers it, the iOS version, the device, the text size and the script, and leave out the app where it showed up. "A table cell with Arabic text clips its last line at the largest accessibility text size" is a complete bug report.
+
+Fixtures and demo content are neutral. Write them yourself, or use text that is in the public domain or under a licence recorded in `NOTICE`. When a bug came from a real document, write a synthetic document with the same structure, length and scripts. Keep samples free of politics, religion, brands and anything a reader could take as a statement by the maintainers.
+
+`check-text public` rejects the company name outside the package name, links to private workspaces such as Slack or Notion, home directory paths and references to private agent conversations. Reviewers check the rest.
