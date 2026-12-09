@@ -3,4 +3,4 @@ set -eu
 snapshot=$(mktemp -d)
 trap 'rm -rf "$snapshot"' EXIT
 git checkout-index --all --prefix="$snapshot/"
-make lint ROOT="$snapshot"
+make -f "$snapshot/Makefile" lint ROOT="$snapshot" TOOLS_PACKAGE="$snapshot/Tools" TOOLS_BUILD="$PWD/Tools/.build"

@@ -1,6 +1,8 @@
 SWIFT := xcrun swift
 SWIFT_FORMAT := xcrun swift-format
-TOOLS := $(SWIFT) run --quiet --package-path Tools
+TOOLS_PACKAGE ?= Tools
+TOOLS_BUILD ?= $(TOOLS_PACKAGE)/.build
+TOOLS = $(SWIFT) run --quiet --package-path "$(TOOLS_PACKAGE)" --scratch-path "$(TOOLS_BUILD)"
 SWIFT_SOURCES := Package.swift Sources Tests Tools/Package.swift Tools/Sources Tools/Tests
 SCHEME := rork-markdown
 DERIVED_DATA := .build/xcode
