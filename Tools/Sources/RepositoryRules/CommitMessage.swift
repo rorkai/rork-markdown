@@ -2,21 +2,31 @@
 package enum CommitMessage {
     /// Returns the problems in a commit message, or an empty array.
     ///
-    /// Lines that start with `#` are Git's own instructions and are skipped, and so is everything
-    /// below the scissors line that `git commit --verbose` adds. Subjects that Git writes itself,
-    /// such as those of merges, reverts and fixups, skip the Conventional Commits rule. The body is
-    /// read as Markdown, so indented and fenced code is not prose.
+    /// Subjects that Git writes itself, such as those of merges, reverts and fixups, skip the
+    /// Conventional Commits rule. The body is read as Markdown, so indented and fenced code is not
+    /// prose.
     ///
     /// - Parameters:
-    ///   - message: The full text of the commit message, with any line endings.
+    ///   - message: The text of the commit message, with any line endings.
     ///   - path: The name to report findings under.
+    ///   - isEditorTemplate: Whether the text is the file Git passes to the `commit-msg` hook. Its
+    ///     lines that start with `#` and everything below the scissors line are Git's instructions,
+    ///     which Git removes before it stores the message. A message read from `git log` is checked
+    ///     whole, because all of it is published.
     ///   - publicOnly: Whether to apply only the public-text rules, as for a commit a bot wrote.
     /// - Returns: The findings in the order of the lines they are on.
-    package static func findings(message: String, path: String, publicOnly: Bool = false)
-        -> [Finding]
-    {
+    package static func findings(
+        message: String,
+        path: String,
+        isEditorTemplate: Bool = false,
+        publicOnly: Bool = false
+    ) -> [Finding] {
         var lines: [String] = []
         for line in message.lines {
+            guard isEditorTemplate else {
+                lines.append(line)
+                continue
+            }
             if line.hasPrefix("# ------------------------ >8 ------------------------") {
                 break
             }

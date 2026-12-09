@@ -49,50 +49,6 @@ struct Arguments {
     }
 }
 
-let markdownPathspecs = ["*.md", ":(exclude,glob)**/Fixtures/**"]
-
-func markdownFindings(_ paths: [String], in repository: Repository) -> [Finding] {
-    paths.flatMap { path -> [Finding] in
-        switch repository.text(of: path) {
-        case .success(let text):
-            let document = MarkdownText.document(parsing: text, allowsFrontMatter: true)
-            return Prose.findings(
-                in: MarkdownText.proseBlocks(in: document),
-                kind: .markdown,
-                path: path
-            )
-        case .failure(let finding):
-            return [finding]
-        }
-    }
-}
-
-func publicFindings(_ paths: [String], in repository: Repository) -> [Finding] {
-    paths.flatMap { path -> [Finding] in
-        var findings = PublicText.problems(in: path).map {
-            Finding(path: path, line: 1, message: "The path of this file breaks a rule. \($0)")
-        }
-        guard path != PublicText.rulesPath else {
-            return findings
-        }
-        switch repository.contents(of: path) {
-        case .text(let text):
-            for (index, line) in text.lines.enumerated() {
-                findings += PublicText.problems(in: line).map {
-                    Finding(path: path, line: index + 1, message: $0)
-                }
-            }
-        case .binary:
-            break
-        case .missing:
-            findings.append(
-                Finding(path: path, line: 1, message: "The file does not exist or cannot be read.")
-            )
-        }
-        return findings
-    }
-}
-
 func run(_ arguments: Arguments) throws -> Int32 {
     let repository = Repository(root: arguments.options["--root"] ?? ".")
     let publicOnly = arguments.flags.contains("--public-only")
@@ -102,22 +58,22 @@ func run(_ arguments: Arguments) throws -> Int32 {
     }
     switch arguments.command {
     case "markdown":
-        let paths = try files(default: markdownPathspecs)
+        let paths = try files(default: Repository.markdownPathspecs)
         return Repository.report(
-            markdownFindings(paths, in: repository),
+            repository.markdownFindings(in: paths),
             checked: "\(paths.count) Markdown files"
         )
     case "public":
         let paths = try files(default: ["."])
         return Repository.report(
-            publicFindings(paths, in: repository),
+            repository.publicFindings(in: paths),
             checked: "\(paths.count) files"
         )
     case "all":
-        let markdown = try repository.trackedFiles(matching: markdownPathspecs)
+        let markdown = try repository.trackedFiles(matching: Repository.markdownPathspecs)
         let all = try repository.trackedFiles(matching: ["."])
         let findings =
-            markdownFindings(markdown, in: repository) + publicFindings(all, in: repository)
+            repository.markdownFindings(in: markdown) + repository.publicFindings(in: all)
         return Repository.report(findings, checked: "\(all.count) files")
     case "pull-request":
         let environment = ProcessInfo.processInfo.environment
@@ -145,6 +101,7 @@ func run(_ arguments: Arguments) throws -> Int32 {
             CommitMessage.findings(
                 message: message,
                 path: "commit message",
+                isEditorTemplate: true,
                 publicOnly: publicOnly
             ),
             checked: "the commit message"
@@ -154,7 +111,7 @@ func run(_ arguments: Arguments) throws -> Int32 {
             Repository.printError(usage)
             return 2
         }
-        let commits = try Repository.commits(in: range)
+        let commits = try repository.commits(in: range)
         let findings = commits.flatMap {
             CommitMessage.findings(
                 message: $0.message,

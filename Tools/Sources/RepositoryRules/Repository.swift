@@ -18,13 +18,20 @@ package struct Repository: Sendable {
         case missing
     }
 
-    /// The directory that file contents are read from.
+    /// The directory that Git commands run in.
+    package var directory: String
+
+    /// The directory that file contents are read from, relative to ``directory`` or absolute.
     package var root: String
 
-    /// Creates a repository that reads file contents from a directory.
+    /// Creates a repository that runs Git in one directory and reads file contents from another.
     ///
-    /// - Parameter root: The directory, relative to the current directory or absolute.
-    package init(root: String = ".") {
+    /// - Parameters:
+    ///   - directory: The directory that Git commands run in.
+    ///   - root: The directory that file contents are read from, relative to `directory` or
+    ///     absolute.
+    package init(directory: String = ".", root: String = ".") {
+        self.directory = directory
         self.root = root
     }
 
@@ -34,7 +41,7 @@ package struct Repository: Sendable {
     /// - Throws: ``RepositoryError/gitFailed(_:_:)`` when Git cannot list the files, such as
     ///   outside a repository.
     package func trackedFiles(matching pathspecs: [String]) throws -> [String] {
-        try Self.git(["ls-files", "-z", "--"] + pathspecs)
+        try git(["ls-files", "-z", "--"] + pathspecs)
             .split(separator: "\0")
             .map(String.init)
             .filter { !isDirectory($0) }
@@ -67,13 +74,13 @@ package struct Repository: Sendable {
         }
     }
 
-    /// Returns the commits in a revision range, oldest first, without merge commits.
+    /// Returns the commits in a revision range, oldest first, merge commits included.
     ///
     /// - Parameter range: A range that `git log` accepts, such as `origin/main..HEAD`.
     /// - Returns: The abbreviated commit ID and the full message of each commit.
     /// - Throws: ``RepositoryError/gitFailed(_:_:)`` when Git cannot read the range.
-    package static func commits(in range: String) throws -> [(id: String, message: String)] {
-        let fields = try git(["log", "-z", "--reverse", "--no-merges", "--format=%h%x00%B", range])
+    package func commits(in range: String) throws -> [(id: String, message: String)] {
+        let fields = try git(["log", "-z", "--reverse", "--format=%h%x00%B", range])
             .split(separator: "\0", omittingEmptySubsequences: false)
             .map(String.init)
         return stride(from: 0, to: fields.count - 1, by: 2).map { (fields[$0], fields[$0 + 1]) }
@@ -113,7 +120,11 @@ package struct Repository: Sendable {
     }
 
     private func location(of path: String) -> String {
-        root == "." || path.hasPrefix("/") ? path : root + "/" + path
+        if path.hasPrefix("/") {
+            return path
+        }
+        let base = root.hasPrefix("/") || directory == "." ? root : directory + "/" + root
+        return base == "." ? path : base + "/" + path
     }
 
     private func isDirectory(_ path: String) -> Bool {
@@ -122,9 +133,10 @@ package struct Repository: Sendable {
             && isDirectory.boolValue
     }
 
-    private static func git(_ arguments: [String]) throws -> String {
+    private func git(_ arguments: [String]) throws -> String {
         let process = Process()
         let output = Pipe()
+        process.currentDirectoryURL = URL(fileURLWithPath: directory)
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = ["git"] + arguments
         process.standardOutput = output
