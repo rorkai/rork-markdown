@@ -57,9 +57,9 @@ flowchart LR
 
 The app hands the core each new piece of text, so the core only ever receives appends. In return it hands out patches. A patch inserts or removes a block, or replaces or updates one in place, and gives its positions as UTF-16 offsets, the unit TextKit uses.
 
-An append can end in the middle of syntax, such as the opening `**` of bold text or a link without its target. The core holds those markers back until later text shows what they are, so the reader never sees raw syntax that is about to turn into formatting.
+An append can end in the middle of syntax, such as the opening `**` of bold text or a link without its target. The core holds those markers back briefly while later text shows what they are, so raw syntax rarely flashes on screen before it becomes formatting.
 
-The core has hard limits on the input it parses. Past one of them it falls back to plain text, so no document can stall or crash the app.
+The core has hard limits on the input it parses. A document past one of them shows as plain text instead of stalling the app.
 
 ## Requirements
 
