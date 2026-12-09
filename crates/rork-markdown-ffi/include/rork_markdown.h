@@ -12,17 +12,17 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 1
+#define RMD_ABI_VERSION 1u
 
 /**
  * The export format for the plain text that a reader sees.
  */
-#define RMD_EXPORT_PLAIN_TEXT 0
+#define RMD_EXPORT_PLAIN_TEXT 0u
 
 /**
  * The export format for HTML that escapes all text and attributes and leaves out raw HTML.
  */
-#define RMD_EXPORT_HTML 1
+#define RMD_EXPORT_HTML 1u
 
 /**
  * Bytes that a parser returns, such as a patch or an export.
@@ -47,17 +47,17 @@ typedef uint32_t RmdStatus;
 /**
  * The call succeeded and its outputs are set.
  */
-#define RMD_OK 0
+#define RMD_OK 0u
 
 /**
  * Nothing visible changed. No buffer comes back, and the revision stays the same.
  */
-#define RMD_NO_CHANGE 1
+#define RMD_NO_CHANGE 1u
 
 /**
  * A buffer from this parser is still out, and the call changed nothing.
  */
-#define RMD_BUSY 2
+#define RMD_BUSY 2u
 
 /**
  * An argument is invalid, and the call changed nothing.
@@ -65,29 +65,33 @@ typedef uint32_t RmdStatus;
  * That covers a null pointer, a range outside the source, a generation that is not newer than
  * the parser's, an append after finish and an export format that this ABI does not define.
  */
-#define RMD_INVALID 3
+#define RMD_INVALID 3u
 
 /**
  * The parser already served a snapshot at its current revision.
  */
-#define RMD_SNAPSHOT_SERVED 4
+#define RMD_SNAPSHOT_SERVED 4u
 
 /**
  * An earlier panic poisoned the parser.
  *
  * Every later call on the parser returns this, except `rmd_last_error` and `rmd_free`.
  */
-#define RMD_POISONED 5
+#define RMD_POISONED 5u
 
 /**
  * The call caught a panic, and its outputs are empty.
  */
-#define RMD_PANIC 6
+#define RMD_PANIC 6u
 
 /**
  * This build does not implement the export or the option.
  */
-#define RMD_UNSUPPORTED 7
+#define RMD_UNSUPPORTED 7u
+
+#ifdef __cplusplus
+extern "C" {
+#endif // __cplusplus
 
 /**
  * Returns the version of this C ABI.
@@ -102,11 +106,12 @@ uint32_t rmd_abi_version(void);
  * Creates a parser at generation 1.
  *
  * No option flags are defined yet, so `flags` must be 0. A flag that this build does not know
- * returns `RMD_UNSUPPORTED`.
+ * returns `RMD_UNSUPPORTED`. This build has no parser yet either, so until the parser lands the
+ * call returns `RMD_UNSUPPORTED` for every value of `flags` and leaves `out_parser` null.
  *
  * # Safety
  *
- * `out_parser` is null or points to a pointer that the call may overwrite.
+ * `out_parser` is null or points to aligned storage for a pointer, which may be uninitialized.
  */
 RmdStatus rmd_create(uint32_t flags, RmdParser **out_parser);
 
@@ -119,8 +124,8 @@ RmdStatus rmd_create(uint32_t flags, RmdParser **out_parser);
  * # Safety
  *
  * `parser` is null or a parser from `rmd_create` that no other thread is using. `bytes` points
- * to `len` readable bytes unless `len` is 0. `out_buffer` is null or points to a pointer that the
- * call may overwrite.
+ * to `len` readable bytes unless `len` is 0. `out_buffer` is null or points to aligned storage
+ * for a pointer, which may be uninitialized.
  */
 RmdStatus rmd_append(RmdParser *parser, const uint8_t *bytes, size_t len, RmdBuffer **out_buffer);
 
@@ -133,7 +138,7 @@ RmdStatus rmd_append(RmdParser *parser, const uint8_t *bytes, size_t len, RmdBuf
  * # Safety
  *
  * `parser` is null or a parser from `rmd_create` that no other thread is using. `out_buffer` is
- * null or points to a pointer that the call may overwrite.
+ * null or points to aligned storage for a pointer, which may be uninitialized.
  */
 RmdStatus rmd_finish(RmdParser *parser, RmdBuffer **out_buffer);
 
@@ -147,8 +152,8 @@ RmdStatus rmd_finish(RmdParser *parser, RmdBuffer **out_buffer);
  * # Safety
  *
  * `parser` is null or a parser from `rmd_create` that no other thread is using. `bytes` points
- * to `len` readable bytes unless `len` is 0. `out_buffer` is null or points to a pointer that the
- * call may overwrite.
+ * to `len` readable bytes unless `len` is 0. `out_buffer` is null or points to aligned storage
+ * for a pointer, which may be uninitialized.
  */
 RmdStatus rmd_reset(RmdParser *parser,
                     uint64_t generation,
@@ -166,22 +171,26 @@ RmdStatus rmd_reset(RmdParser *parser,
  * # Safety
  *
  * `parser` is null or a parser from `rmd_create` that no other thread is using. `out_buffer` is
- * null or points to a pointer that the call may overwrite.
+ * null or points to aligned storage for a pointer, which may be uninitialized.
  */
 RmdStatus rmd_snapshot(RmdParser *parser, RmdBuffer **out_buffer);
 
 /**
  * Exports a range of the reply as plain text or HTML.
  *
- * `start` and `end` are UTF-16 offsets into the reply's source text, with `start` at most
- * `end`. A host maps a selection to these offsets through the source map of each block it
- * touches. `format` is `RMD_EXPORT_PLAIN_TEXT` or `RMD_EXPORT_HTML`, and the buffer holds
- * UTF-8.
+ * `start` and `end` are UTF-16 offsets into the reply's source text. The range is half-open, so
+ * it covers `start` up to but not including `end`, and an empty range exports nothing. If `start`
+ * is greater than `end` or `end` is past the end of the source, the call returns `RMD_INVALID`.
+ * An endpoint inside a grapheme cluster moves outward to the edge of that cluster, so an export
+ * never splits one.
+ *
+ * A host maps a selection to these offsets through the source map of each block it touches.
+ * `format` is `RMD_EXPORT_PLAIN_TEXT` or `RMD_EXPORT_HTML`, and the buffer holds UTF-8.
  *
  * # Safety
  *
  * `parser` is null or a parser from `rmd_create` that no other thread is using. `out_buffer` is
- * null or points to a pointer that the call may overwrite.
+ * null or points to aligned storage for a pointer, which may be uninitialized.
  */
 RmdStatus rmd_export(RmdParser *parser,
                      uint32_t start,
@@ -197,7 +206,7 @@ RmdStatus rmd_export(RmdParser *parser,
  * # Safety
  *
  * `buffer` is null or a buffer from this library that has not been released. `out_bytes` and
- * `out_len` are null or point to values that the call may overwrite.
+ * `out_len` are null or point to aligned storage for their types, which may be uninitialized.
  */
 RmdStatus rmd_buffer_bytes(const RmdBuffer *buffer, const uint8_t **out_bytes, size_t *out_len);
 
@@ -209,8 +218,9 @@ RmdStatus rmd_buffer_bytes(const RmdBuffer *buffer, const uint8_t **out_bytes, s
  *
  * # Safety
  *
- * `buffer` is null or points to a pointer that is null or holds a buffer from this library that
- * nothing else releases.
+ * `buffer` is null or points to a pointer that is null or holds a buffer from this library. No
+ * other thread is using that buffer, nothing else releases it, and no pointer from
+ * `rmd_buffer_bytes` is read once the release begins.
  */
 RmdStatus rmd_buffer_release(RmdBuffer **buffer);
 
@@ -224,8 +234,8 @@ RmdStatus rmd_buffer_release(RmdBuffer **buffer);
  * # Safety
  *
  * `parser` is null or a parser from `rmd_create` that no other thread is using. `out_message`
- * points to `capacity` writable bytes unless `capacity` is 0. `out_len` is null or points to a
- * value that the call may overwrite.
+ * points to `capacity` writable bytes unless `capacity` is 0. `out_len` is null or points to
+ * aligned storage for a `size_t`, which may be uninitialized.
  */
 RmdStatus rmd_last_error(const RmdParser *parser,
                          uint8_t *out_message,
@@ -245,5 +255,9 @@ RmdStatus rmd_last_error(const RmdParser *parser,
  * no other thread is using and nothing else frees.
  */
 RmdStatus rmd_free(RmdParser **parser);
+
+#ifdef __cplusplus
+}  // extern "C"
+#endif  // __cplusplus
 
 #endif  /* RORK_MARKDOWN_H */

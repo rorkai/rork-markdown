@@ -17,6 +17,7 @@
 //! parser check their arguments and then return `RMD_UNSUPPORTED`.
 
 use std::any::Any;
+use std::mem::MaybeUninit;
 use std::panic::{self, AssertUnwindSafe};
 use std::ptr;
 
@@ -24,45 +25,45 @@ use std::ptr;
 pub type RmdStatus = u32;
 
 /// The call succeeded and its outputs are set.
-pub const RMD_OK: RmdStatus = 0;
+pub const RMD_OK: RmdStatus = 0_u32;
 
 /// Nothing visible changed. No buffer comes back, and the revision stays the same.
-pub const RMD_NO_CHANGE: RmdStatus = 1;
+pub const RMD_NO_CHANGE: RmdStatus = 1_u32;
 
 /// A buffer from this parser is still out, and the call changed nothing.
-pub const RMD_BUSY: RmdStatus = 2;
+pub const RMD_BUSY: RmdStatus = 2_u32;
 
 /// An argument is invalid, and the call changed nothing.
 ///
 /// That covers a null pointer, a range outside the source, a generation that is not newer than
 /// the parser's, an append after finish and an export format that this ABI does not define.
-pub const RMD_INVALID: RmdStatus = 3;
+pub const RMD_INVALID: RmdStatus = 3_u32;
 
 /// The parser already served a snapshot at its current revision.
-pub const RMD_SNAPSHOT_SERVED: RmdStatus = 4;
+pub const RMD_SNAPSHOT_SERVED: RmdStatus = 4_u32;
 
 /// An earlier panic poisoned the parser.
 ///
 /// Every later call on the parser returns this, except `rmd_last_error` and `rmd_free`.
-pub const RMD_POISONED: RmdStatus = 5;
+pub const RMD_POISONED: RmdStatus = 5_u32;
 
 /// The call caught a panic, and its outputs are empty.
-pub const RMD_PANIC: RmdStatus = 6;
+pub const RMD_PANIC: RmdStatus = 6_u32;
 
 /// This build does not implement the export or the option.
-pub const RMD_UNSUPPORTED: RmdStatus = 7;
+pub const RMD_UNSUPPORTED: RmdStatus = 7_u32;
 
 /// The version of this C ABI, which `rmd_abi_version` returns.
 ///
 /// The version changes whenever an export's signature or meaning changes. It is never 0, because
 /// `rmd_abi_version` returns 0 only when it fails.
-pub const RMD_ABI_VERSION: u32 = 1;
+pub const RMD_ABI_VERSION: u32 = 1_u32;
 
 /// The export format for the plain text that a reader sees.
-pub const RMD_EXPORT_PLAIN_TEXT: u32 = 0;
+pub const RMD_EXPORT_PLAIN_TEXT: u32 = 0_u32;
 
 /// The export format for HTML that escapes all text and attributes and leaves out raw HTML.
-pub const RMD_EXPORT_HTML: u32 = 1;
+pub const RMD_EXPORT_HTML: u32 = 1_u32;
 
 /// A streaming parser for one reply.
 ///
@@ -92,21 +93,21 @@ pub extern "C" fn rmd_abi_version() -> u32 {
 /// Creates a parser at generation 1.
 ///
 /// No option flags are defined yet, so `flags` must be 0. A flag that this build does not know
-/// returns `RMD_UNSUPPORTED`.
+/// returns `RMD_UNSUPPORTED`. This build has no parser yet either, so until the parser lands the
+/// call returns `RMD_UNSUPPORTED` for every value of `flags` and leaves `out_parser` null.
 ///
 /// # Safety
 ///
-/// `out_parser` is null or points to a pointer that the call may overwrite.
+/// `out_parser` is null or points to aligned storage for a pointer, which may be uninitialized.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_create(
     flags: u32,
-    out_parser: Option<&mut *mut RmdParser>,
+    out_parser: Option<&mut MaybeUninit<*mut RmdParser>>,
 ) -> RmdStatus {
     guarded(RMD_PANIC, || {
-        let Some(out_parser) = out_parser else {
+        if clear(out_parser, ptr::null_mut()).is_none() {
             return RMD_INVALID;
-        };
-        *out_parser = ptr::null_mut();
+        }
         if flags != 0 {
             return RMD_UNSUPPORTED;
         }
@@ -122,17 +123,17 @@ pub unsafe extern "C" fn rmd_create(
 /// # Safety
 ///
 /// `parser` is null or a parser from `rmd_create` that no other thread is using. `bytes` points
-/// to `len` readable bytes unless `len` is 0. `out_buffer` is null or points to a pointer that the
-/// call may overwrite.
+/// to `len` readable bytes unless `len` is 0. `out_buffer` is null or points to aligned storage
+/// for a pointer, which may be uninitialized.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_append(
     parser: Option<&mut RmdParser>,
     bytes: *const u8,
     len: usize,
-    out_buffer: Option<&mut *mut RmdBuffer>,
+    out_buffer: Option<&mut MaybeUninit<*mut RmdBuffer>>,
 ) -> RmdStatus {
     guarded(RMD_PANIC, || {
-        let out_buffer = clear(out_buffer);
+        let out_buffer = clear(out_buffer, ptr::null_mut());
         if parser.is_none() || out_buffer.is_none() || (bytes.is_null() && len > 0) {
             return RMD_INVALID;
         }
@@ -148,14 +149,14 @@ pub unsafe extern "C" fn rmd_append(
 /// # Safety
 ///
 /// `parser` is null or a parser from `rmd_create` that no other thread is using. `out_buffer` is
-/// null or points to a pointer that the call may overwrite.
+/// null or points to aligned storage for a pointer, which may be uninitialized.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_finish(
     parser: Option<&mut RmdParser>,
-    out_buffer: Option<&mut *mut RmdBuffer>,
+    out_buffer: Option<&mut MaybeUninit<*mut RmdBuffer>>,
 ) -> RmdStatus {
     guarded(RMD_PANIC, || {
-        let out_buffer = clear(out_buffer);
+        let out_buffer = clear(out_buffer, ptr::null_mut());
         if parser.is_none() || out_buffer.is_none() {
             return RMD_INVALID;
         }
@@ -172,18 +173,18 @@ pub unsafe extern "C" fn rmd_finish(
 /// # Safety
 ///
 /// `parser` is null or a parser from `rmd_create` that no other thread is using. `bytes` points
-/// to `len` readable bytes unless `len` is 0. `out_buffer` is null or points to a pointer that the
-/// call may overwrite.
+/// to `len` readable bytes unless `len` is 0. `out_buffer` is null or points to aligned storage
+/// for a pointer, which may be uninitialized.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_reset(
     parser: Option<&mut RmdParser>,
     generation: u64,
     bytes: *const u8,
     len: usize,
-    out_buffer: Option<&mut *mut RmdBuffer>,
+    out_buffer: Option<&mut MaybeUninit<*mut RmdBuffer>>,
 ) -> RmdStatus {
     guarded(RMD_PANIC, || {
-        let out_buffer = clear(out_buffer);
+        let out_buffer = clear(out_buffer, ptr::null_mut());
         if parser.is_none()
             || out_buffer.is_none()
             || (bytes.is_null() && len > 0)
@@ -204,14 +205,14 @@ pub unsafe extern "C" fn rmd_reset(
 /// # Safety
 ///
 /// `parser` is null or a parser from `rmd_create` that no other thread is using. `out_buffer` is
-/// null or points to a pointer that the call may overwrite.
+/// null or points to aligned storage for a pointer, which may be uninitialized.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_snapshot(
     parser: Option<&mut RmdParser>,
-    out_buffer: Option<&mut *mut RmdBuffer>,
+    out_buffer: Option<&mut MaybeUninit<*mut RmdBuffer>>,
 ) -> RmdStatus {
     guarded(RMD_PANIC, || {
-        let out_buffer = clear(out_buffer);
+        let out_buffer = clear(out_buffer, ptr::null_mut());
         if parser.is_none() || out_buffer.is_none() {
             return RMD_INVALID;
         }
@@ -221,25 +222,29 @@ pub unsafe extern "C" fn rmd_snapshot(
 
 /// Exports a range of the reply as plain text or HTML.
 ///
-/// `start` and `end` are UTF-16 offsets into the reply's source text, with `start` at most
-/// `end`. A host maps a selection to these offsets through the source map of each block it
-/// touches. `format` is `RMD_EXPORT_PLAIN_TEXT` or `RMD_EXPORT_HTML`, and the buffer holds
-/// UTF-8.
+/// `start` and `end` are UTF-16 offsets into the reply's source text. The range is half-open, so
+/// it covers `start` up to but not including `end`, and an empty range exports nothing. If `start`
+/// is greater than `end` or `end` is past the end of the source, the call returns `RMD_INVALID`.
+/// An endpoint inside a grapheme cluster moves outward to the edge of that cluster, so an export
+/// never splits one.
+///
+/// A host maps a selection to these offsets through the source map of each block it touches.
+/// `format` is `RMD_EXPORT_PLAIN_TEXT` or `RMD_EXPORT_HTML`, and the buffer holds UTF-8.
 ///
 /// # Safety
 ///
 /// `parser` is null or a parser from `rmd_create` that no other thread is using. `out_buffer` is
-/// null or points to a pointer that the call may overwrite.
+/// null or points to aligned storage for a pointer, which may be uninitialized.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_export(
     parser: Option<&mut RmdParser>,
     start: u32,
     end: u32,
     format: u32,
-    out_buffer: Option<&mut *mut RmdBuffer>,
+    out_buffer: Option<&mut MaybeUninit<*mut RmdBuffer>>,
 ) -> RmdStatus {
     guarded(RMD_PANIC, || {
-        let out_buffer = clear(out_buffer);
+        let out_buffer = clear(out_buffer, ptr::null_mut());
         if parser.is_none() || out_buffer.is_none() || start > end {
             return RMD_INVALID;
         }
@@ -257,22 +262,16 @@ pub unsafe extern "C" fn rmd_export(
 /// # Safety
 ///
 /// `buffer` is null or a buffer from this library that has not been released. `out_bytes` and
-/// `out_len` are null or point to values that the call may overwrite.
+/// `out_len` are null or point to aligned storage for their types, which may be uninitialized.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_buffer_bytes(
     buffer: Option<&RmdBuffer>,
-    out_bytes: Option<&mut *const u8>,
-    out_len: Option<&mut usize>,
+    out_bytes: Option<&mut MaybeUninit<*const u8>>,
+    out_len: Option<&mut MaybeUninit<usize>>,
 ) -> RmdStatus {
     guarded(RMD_PANIC, || {
-        let out_bytes = out_bytes.map(|slot| {
-            *slot = ptr::null();
-            slot
-        });
-        let out_len = out_len.map(|slot| {
-            *slot = 0;
-            slot
-        });
+        let out_bytes = clear(out_bytes, ptr::null());
+        let out_len = clear(out_len, 0);
         let (Some(buffer), Some(out_bytes), Some(out_len)) = (buffer, out_bytes, out_len) else {
             return RMD_INVALID;
         };
@@ -289,8 +288,9 @@ pub unsafe extern "C" fn rmd_buffer_bytes(
 ///
 /// # Safety
 ///
-/// `buffer` is null or points to a pointer that is null or holds a buffer from this library that
-/// nothing else releases.
+/// `buffer` is null or points to a pointer that is null or holds a buffer from this library. No
+/// other thread is using that buffer, nothing else releases it, and no pointer from
+/// `rmd_buffer_bytes` is read once the release begins.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_buffer_release(buffer: Option<&mut *mut RmdBuffer>) -> RmdStatus {
     guarded(RMD_PANIC, || {
@@ -299,8 +299,9 @@ pub unsafe extern "C" fn rmd_buffer_release(buffer: Option<&mut *mut RmdBuffer>)
         };
         let raw = std::mem::replace(slot, ptr::null_mut());
         if !raw.is_null() {
-            // SAFETY: The caller guarantees that `raw` came from `Box::into_raw` in this library
-            // and that nothing else releases it, and the caller's pointer is already null.
+            // SAFETY: The caller guarantees that `raw` came from `Box::into_raw` in this library,
+            // that nothing else releases it and that nothing still reads its bytes. The caller's
+            // pointer is already null.
             drop(unsafe { Box::from_raw(raw) });
         }
         RMD_OK
@@ -316,20 +317,17 @@ pub unsafe extern "C" fn rmd_buffer_release(buffer: Option<&mut *mut RmdBuffer>)
 /// # Safety
 ///
 /// `parser` is null or a parser from `rmd_create` that no other thread is using. `out_message`
-/// points to `capacity` writable bytes unless `capacity` is 0. `out_len` is null or points to a
-/// value that the call may overwrite.
+/// points to `capacity` writable bytes unless `capacity` is 0. `out_len` is null or points to
+/// aligned storage for a `size_t`, which may be uninitialized.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_last_error(
     parser: Option<&RmdParser>,
     out_message: *mut u8,
     capacity: usize,
-    out_len: Option<&mut usize>,
+    out_len: Option<&mut MaybeUninit<usize>>,
 ) -> RmdStatus {
     guarded(RMD_PANIC, || {
-        let out_len = out_len.map(|slot| {
-            *slot = 0;
-            slot
-        });
+        let out_len = clear(out_len, 0);
         if parser.is_none() || out_len.is_none() || (out_message.is_null() && capacity > 0) {
             return RMD_INVALID;
         }
@@ -363,12 +361,12 @@ pub unsafe extern "C" fn rmd_free(parser: Option<&mut *mut RmdParser>) -> RmdSta
     })
 }
 
-/// Sets an output pointer to null and hands it back for the call to fill in.
-fn clear<T>(slot: Option<&mut *mut T>) -> Option<&mut *mut T> {
-    slot.map(|slot| {
-        *slot = ptr::null_mut();
-        slot
-    })
+/// Writes the empty value into an output and hands the output back for the call to fill in.
+///
+/// An output may point to uninitialized storage, so it arrives as `MaybeUninit` and is written
+/// before anything reads it. A null output stays `None`.
+fn clear<T>(output: Option<&mut MaybeUninit<T>>, empty: T) -> Option<&mut T> {
+    output.map(|output| output.write(empty))
 }
 
 /// Runs `body`, or returns `on_panic` if it panics.

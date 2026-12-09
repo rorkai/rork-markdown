@@ -7,3 +7,4 @@ documentation = true
 documentation_style = "doxy"
 usize_is_size_t = true
 style = "type"
+cpp_compat = true
