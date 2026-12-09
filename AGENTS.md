@@ -1,8 +1,10 @@
 # rork-markdown
 
-rork-markdown is a Markdown rendering library for iOS, written from scratch in Swift. The repository is public. Its code, documents, commit messages, pull requests and review replies are all written for readers outside the team that maintains it.
+rork-markdown is a Markdown rendering library for iOS, written from scratch in Rust and Swift. The repository is public. Its code, documents, commit messages, pull requests and review replies are all written for readers outside the team that maintains it.
 
-These choices are settled. The library uses Swift 6 with complete strict concurrency checking, supports iOS 26 and later, lays out text with TextKit 2, builds with Swift Package Manager, and contains no C or C++ of its own. Its architecture is not settled yet, so treat the current package layout as a placeholder, not a design.
+These choices are settled. A Rust core under `crates/` holds the parser, the streaming state and TeX math, and exposes them through a C ABI. The Swift package renders on top of it with TextKit 2, uses Swift 6 with complete strict concurrency checking, supports iOS 26 and later and builds with Swift Package Manager. An Android renderer can use the same core later.
+
+The repository contains no C or C++ of its own. The one exception is the C header that cbindgen generates for the core, which holds only declarations. Rust crates take no build dependency on C either, such as `cc`, `cmake` or `bindgen`. Beyond these choices the architecture is open, so treat the current layout as a placeholder, not a design.
 
 ## Before you change anything
 
@@ -11,7 +13,7 @@ Run `make setup` once after cloning. It points Git at the hooks in `.githooks` a
 Read the documents that cover your change before you edit.
 
 - [Docs/Writing.md](Docs/Writing.md) covers every comment, doc comment, document, commit message, pull request and review reply.
-- [Docs/Engineering.md](Docs/Engineering.md) covers Swift, concurrency, TextKit 2, dependencies, performance, accessibility and text correctness.
+- [Docs/Engineering.md](Docs/Engineering.md) covers Rust, Swift, concurrency, TextKit 2, dependencies, performance, accessibility and text correctness.
 - [Docs/Testing.md](Docs/Testing.md) covers how to prove a change and when a test earns its place.
 - [Docs/CleanRoom.md](Docs/CleanRoom.md) covers what you may study and copy, and what must never enter the repository.
 - [CONTRIBUTING.md](CONTRIBUTING.md) covers commits, pull requests and review.
@@ -24,7 +26,7 @@ The [pull-request](.agents/skills/pull-request/SKILL.md) skill takes a change fr
 - Keep everything private out. The repository never names the maintainers' internal products, services, infrastructure, people, customers or conversations, and never holds user data or internal links. The company name appears only as part of the package name.
 - Fix the cause, not the place where the symptom showed up. Nearby code is not a specification, so do not copy a workaround because it is already there.
 - Prove a change on its real surface before you open its pull request. That surface is the demo app on a simulator, the benchmark or the parity harness, as [Docs/Testing.md](Docs/Testing.md) explains. Add a test only when it fails without your change or covers logic nobody can check by reading it.
-- Write no `//` or `/* */` comments. A reason a caller needs goes in a doc comment, and the history of a change goes in its commit message. `make lint` enforces this.
+- Write no `//` or `/* */` comments in Swift or Rust. A reason a caller needs goes in a doc comment, and the history of a change goes in its commit message. The one exception is a `// SAFETY:` comment on an `unsafe` block in the FFI crate. `make lint` enforces the rule for Swift, and reviewers enforce it for Rust until its check lands with the first crate.
 - Write every text for a reader who has none of your context. The work is the author's, so never write that someone asked for it, that an agent acted for someone, or what was said in a private conversation.
 - Never bypass a hook with `--no-verify`, never force-push a branch under review, and never merge a pull request. A maintainer squash-merges it.
 - Freeze a pull request's scope once it goes to final review. After that, only its own CI failures, review findings on its own change and merge conflicts go into it.
@@ -40,20 +42,22 @@ Codex reads this section when it reviews a pull request, and it posts only P0 an
 - An observation of an external tool or service carries the date it was made.
 - No text says that a person or an agent asked for the change.
 
-### Swift
+### Code
 
-- A doc comment states what a caller can rely on and matches the code. That covers units, bounds, what `nil` or an empty result means, the actor a call needs and what it throws.
+- A doc comment, DocC in Swift and rustdoc in Rust, states what a caller can rely on and matches the code. That covers units, bounds, what an empty result means, the actor or thread a call needs, and what it throws, returns as an error or panics on.
 - A name describes a role in established terms, not the history of how it came to be.
 - Flag `@unchecked Sendable`, `nonisolated(unsafe)` or `assumeIsolated` without a stated invariant, a fixed delay used to order work, TextKit 1 API such as `NSLayoutManager`, text measured with a different engine than the one that draws it, offsets that mix UTF-16, scalar, UTF-8 and `Character` counts, and ranges that can split a grapheme cluster.
+- Flag C or C++ source other than the header cbindgen generates, and a Rust build dependency on C such as `cc`, `cmake` or `bindgen`.
 
 ### Clean room and private content
 
 - Flag code that looks copied, ported or translated from another project, as [Docs/CleanRoom.md](Docs/CleanRoom.md) describes.
 - Flag any name of a private product, service, person, customer or internal system, and any link that readers outside the maintainers cannot open.
 
-### Comments outside Swift
+### Comments that no tool checks
 
-- YAML files, shell scripts, the Makefile and the hooks in `.githooks` hold no `#` comments, apart from a shebang line and the version after a pinned action SHA. No tool checks this, so flag every other comment.
+- Rust files hold no `//` or `/* */` comments, apart from a `// SAFETY:` comment on an `unsafe` block in the FFI crate. A public Rust item has a `///` or `//!` rustdoc comment.
+- YAML files, shell scripts, the Makefile and the hooks in `.githooks` hold no `#` comments, apart from a shebang line and the version after a pinned action SHA.
 
 ### Workflows
 

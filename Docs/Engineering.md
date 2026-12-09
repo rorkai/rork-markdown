@@ -4,10 +4,12 @@ This document holds the standards that every change meets. It records what is se
 
 ## Language and platform
 
-- The library uses the Swift 6 language mode with complete strict concurrency checking, and every warning is an error. `Package.swift` also turns on `ExistentialAny`, `MemberImportVisibility` and `InternalImportsByDefault`.
+- A Rust core in the crates under `crates/` holds the parser, the streaming state and TeX math. One of those crates exposes the core through a C ABI, and the Swift package calls it. Rendering stays in Swift with TextKit 2, and an Android renderer can use the same core later.
+- The Swift package uses the Swift 6 language mode with complete strict concurrency checking, and every warning is an error. `Package.swift` also turns on `ExistentialAny`, `MemberImportVisibility` and `InternalImportsByDefault`.
 - iOS 26 is the minimum. Code needs no availability checks for older systems.
-- Swift Package Manager builds the library, and the library ships no Xcode project.
-- The repository contains no C, C++ or Objective-C of its own.
+- Swift Package Manager builds the Swift package, Cargo builds the crates, and the library ships no Xcode project.
+- The repository contains no C, C++ or Objective-C of its own. The one exception is the C header that cbindgen generates from the FFI crate, which holds only declarations.
+- No crate has a build dependency that compiles C or generates bindings from it, such as `cc`, `cmake` or `bindgen`. A dependency that bundles C code breaks the rule as well.
 - Text layout uses TextKit 2 only. Reading the `layoutManager` of a `UITextView` switches that view to TextKit 1 for good (2026-12-09), so the library never touches `NSLayoutManager` or other TextKit 1 API.
 
 ## Safety
