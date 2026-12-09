@@ -201,12 +201,32 @@ struct PublicTextTests {
             "-m",
             "Notes in /Users/example/notes"
         )
-        let commits = try temporary.repository.commits(in: "main~1..feature")
+        let commits = try temporary.repository.commits(in: ["main~1..feature"])
         let findings = commits.flatMap {
             CommitMessage.findings(message: $0.message, path: "commit \($0.id)")
         }
         #expect(commits.count == 3)
         #expect(findings.map(\.line) == [3])
+    }
+
+    @Test("A private detail that one commit adds and a later commit removes is still found")
+    func commitHistory() throws {
+        let temporary = try TemporaryRepository()
+        try temporary.write("One line.\n", to: "README.md")
+        try temporary.git("add", ".")
+        try temporary.git("commit", "--quiet", "-m", "docs: start")
+        try temporary.write("Notes in /Users/example/notes\n", to: "Notes.md")
+        try temporary.git("add", ".")
+        try temporary.git("commit", "--quiet", "-m", "docs: add notes")
+        try temporary.git("rm", "--quiet", "Notes.md")
+        try temporary.git("commit", "--quiet", "-m", "docs: drop notes")
+        let added = try temporary.git("rev-parse", "--short", "HEAD~1")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let repository = temporary.repository
+        #expect(repository.publicFindings(in: try repository.trackedFiles(matching: [])).isEmpty)
+        let findings = try repository.publicFindings(inCommits: ["main"])
+        #expect(findings.map(\.path) == ["\(added):Notes.md"])
+        #expect(findings.map(\.line) == [1])
     }
 
     @Test("A text file that is not UTF-8 fails, and a binary asset does not")

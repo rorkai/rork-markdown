@@ -12,8 +12,9 @@ let usage = """
       pull-request              Check a pull request title and description. Pass --title and
                                 --body-file, or set PULL_REQUEST_TITLE and PULL_REQUEST_BODY.
       commit-message <file>     Check a commit message, as the commit-msg hook does.
-      commits <range>           Check the message of every commit in a range, such as
-                                origin/main..HEAD.
+      commits <revisions...>    Check every commit that the revisions select, such as
+                                origin/main..HEAD. Checks each message, and checks each file
+                                the commit adds or changes for private context.
 
     Options:
       --root <directory>        Read file contents from this directory instead of the working
@@ -107,19 +108,26 @@ func run(_ arguments: Arguments) throws -> Int32 {
             checked: "the commit message"
         )
     case "commits":
-        guard let range = arguments.positional.first else {
+        let revisions = arguments.positional
+        guard !revisions.isEmpty else {
             Repository.printError(usage)
             return 2
         }
-        let commits = try repository.commits(in: range)
-        let findings = commits.flatMap {
+        let commits = try repository.commits(in: revisions)
+        let messageFindings = commits.flatMap {
             CommitMessage.findings(
                 message: $0.message,
                 path: "commit \($0.id)",
                 publicOnly: publicOnly
             )
         }
-        return Repository.report(findings, checked: "\(commits.count) commit messages")
+        let fileFindings = try repository.publicFindings(inCommits: revisions)
+        return Repository.report(
+            messageFindings + fileFindings,
+            checked: commits.count == 1
+                ? "1 commit and the files it changes"
+                : "\(commits.count) commits and the files they change"
+        )
     default:
         Repository.printError(usage)
         return 2

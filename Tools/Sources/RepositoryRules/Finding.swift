@@ -2,6 +2,9 @@
 package struct Finding: Error, Equatable, Sendable, CustomStringConvertible {
     /// The path of the file relative to the repository root, `title` or `body` for the text of a
     /// pull request, or a name with a space, such as `commit 1a2b3c4`, for a commit message.
+    ///
+    /// A file as an earlier commit left it is named the way Git names it, as in
+    /// `1a2b3c4:Docs/Notes.md`.
     package var path: String
 
     /// The line of the problem, counted from 1.

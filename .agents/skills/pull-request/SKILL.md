@@ -14,10 +14,10 @@ description: Takes a change in rork-markdown from a branch to a pull request tha
    xcrun swift run --package-path Tools check-text pull-request --title "<title>" --body-file <file>
    ```
 
-   Then read the description once as the reviewer will. The check catches the shape, not whether the outcome you lead with is the one that matters. Check every commit message on the branch as well, because a message cannot change after the push without a force-push.
+   Then read the description once as the reviewer will. The check catches the shape, not whether the outcome you lead with is the one that matters. Check every commit on the branch as well, its message and the files it changes, because neither can change after the push without a force-push. The `pre-push` hook runs the same check on every push.
 
    ```sh
-   xcrun swift run --package-path Tools check-text commits origin/main..HEAD
+   make check-commits
    ```
 
 5. Run `codex review --base origin/main`. It reads [AGENTS.md](../../../AGENTS.md#review-guidelines) and reviews the branch against `main`. Fix each finding in a new commit, or decline it with a reason. A declined finding that is an edge case of a check goes in [issue #2](https://github.com/rorkai/rork-markdown/issues/2), not in the pull request. Run the review again after the fixes, and repeat until a round on the head comes back clean, which means it reports nothing you have not fixed or declined.

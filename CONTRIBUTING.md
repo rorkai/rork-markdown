@@ -6,12 +6,13 @@ Thank you for helping. The library is in early development, so open an issue bef
 
 You need a Mac with Xcode 27.2 and an iOS 26 or later simulator runtime. CI lints with Xcode 27.2. swift-format ships with Xcode and its output can change between versions, so format with the same Xcode.
 
-Clone the repository and run `make setup` once. It builds the check tools in `Tools`, then sets Git's `core.hooksPath` to `.githooks`. From then on, every commit lints the files as they are staged, not as they are in the working tree, and checks the commit message.
+Clone the repository and run `make setup` once. It builds the check tools in `Tools`, then sets Git's `core.hooksPath` to `.githooks`. From then on, every commit lints the files as they are staged, not as they are in the working tree, and checks the commit message. Every push checks each commit it sends, because a push publishes every commit and not only the last one.
 
 | Command | What it does |
 | --- | --- |
 | `make format` | Formats the Swift sources in place. |
 | `make lint` | Runs swift-format, then checks Swift comments and documentation, Markdown prose and public text. |
+| `make check-commits` | Checks the message of each commit on the branch that is not on `main`, and each file the commit adds or changes for private details. |
 | `make test-tools` | Runs the tests of the check tools. |
 | `make build` | Builds the package for the iOS simulator. |
 | `make test` | Runs the tests on the newest iPhone simulator, or on the one `DESTINATION` names. |
@@ -26,7 +27,7 @@ A commit subject follows [Conventional Commits](https://www.conventionalcommits.
 
 The subject says what is different after the commit, with the number that measures it when there is one. `perf: a 300 KB document renders in 310 ms instead of 460 ms` tells a reader more than `perf: cache attribute runs`. The body explains why the change is needed and what you rejected, in plain sentences wrapped at 72 columns, as [Docs/Writing.md](Docs/Writing.md) describes.
 
-The `commit-msg` hook checks the subject, the prose and the public-text rules, and CI checks every commit of a pull request the same way. Never skip a hook with `--no-verify`. If a hook is wrong, fix it in its own pull request.
+The `commit-msg` hook checks the subject, the prose and the public-text rules. The `pre-push` hook and CI check every commit of a pull request the same way, and check the files each commit adds or changes for private details. Never skip a hook with `--no-verify`. If a hook is wrong, fix it in its own pull request.
 
 ## Pull requests
 
