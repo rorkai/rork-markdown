@@ -6,6 +6,17 @@ These choices are settled. A Rust core under `crates/` holds the parser, the str
 
 The repository contains no C or C++ of its own. The one exception is the C header that cbindgen generates for the core, which holds only declarations. Rust crates take no build dependency on C either, such as `cc`, `cmake` or `bindgen`. Beyond these choices the architecture is open, so treat the current layout as a placeholder, not a design.
 
+## Nothing internal
+
+Nothing internal to the maintainers ever appears in this repository. That covers code, tests, examples, fixtures, documents, commit messages, pull request text, issues and review replies, and it rules out all of these.
+
+- Internal products, services, vendors, infrastructure and stack.
+- People, conversations and customer data.
+- Thread IDs, machine paths and regions.
+- The maintainers' history, such as earlier projects, incidents and decisions.
+
+Use invented names such as `example.com` and Acme, and name the company only as part of the package name. Before you push, search everything you are about to publish for internal names.
+
 ## Before you change anything
 
 Run `make setup` once after cloning. It points Git at the hooks in `.githooks` and builds the check tools in `Tools`. `make check` runs the same lint, tests and documentation build as CI, on one simulator. CI also checks each pull request's title and description, and the message of each of its commits. [CONTRIBUTING.md](CONTRIBUTING.md) lists the other commands.
@@ -23,14 +34,12 @@ The [pull-request](.agents/skills/pull-request/SKILL.md) skill takes a change fr
 ## Rules for every change
 
 - Write the code from scratch. Study other renderers for behaviour, test cases and benchmarks, but never copy, port or translate their source. The only exception is a dedicated pull request that a maintainer approves first, which adapts code under its licence and adds a `NOTICE` entry, as [Docs/CleanRoom.md](Docs/CleanRoom.md) describes.
-- Keep everything private out. The repository never names the maintainers' internal products, services, infrastructure, people, customers or conversations, and never holds user data or internal links. The company name appears only as part of the package name.
-- Examples and test data, in code and in docs, use invented names and `example.com`. They never use a real product, service or company, or the project's internal history.
 - Fix the cause, not the place where the symptom showed up. Nearby code is not a specification, so do not copy a workaround because it is already there.
 - Prove a change on its real surface before you open its pull request. That surface is the demo app on a simulator, the benchmark or the parity harness, as [Docs/Testing.md](Docs/Testing.md) explains. Add a test only when it fails without your change or covers logic nobody can check by reading it.
 - Write no `//` or `/* */` comments in Swift or Rust. A reason a caller needs goes in a doc comment, and the history of a change goes in its commit message. The one exception is a `// SAFETY:` comment on an `unsafe` block in the FFI crate. `make lint` enforces the rule for Swift, and reviewers enforce it for Rust until its check lands with the first crate.
 - Write every text for a reader who has none of your context. The work is the author's, so never write that someone asked for it, that an agent acted for someone, or what was said in a private conversation, and never credit a tool or a model.
 - Never bypass a hook with `--no-verify`, and never merge a pull request. A maintainer merges it with a merge commit, which takes the pull request's title and description.
-- Every commit on a branch lands in `main` as it is, so each one stands on its own. It has a Conventional Commits subject, a message that explains why, and nothing private. Once review starts, never rewrite the branch's commits or force-push it.
+- Every commit on a branch lands in `main` as it is, so each one stands on its own. It has a Conventional Commits subject, a message that explains why, and nothing internal. Once review starts, never rewrite the branch's commits or force-push it.
 - Freeze a pull request's scope once it goes to final review. After that, only its own CI failures, review findings on its own change and merge conflicts go into it.
 - Give estimates in stars, from ★ for a small change to ★★★★★ for the hardest, never in time.
 
@@ -59,11 +68,10 @@ The [pull-request](.agents/skills/pull-request/SKILL.md) skill takes a change fr
   - A range that can split a grapheme cluster.
 - Flag C or C++ source other than the header cbindgen generates, and a Rust build dependency on C such as `cc`, `cmake` or `bindgen`.
 
-### Clean room and private content
+### Nothing internal and clean room
 
+- Flag as a P1 anything internal to the maintainers, as [Nothing internal](#nothing-internal) defines it, in the diff, a commit message or the pull request text. That includes a link that readers outside the maintainers cannot open, and an example that uses a real name where an invented one such as `example.com` or Acme would do.
 - Flag code that looks copied, ported or translated from another project, as [Docs/CleanRoom.md](Docs/CleanRoom.md) describes.
-- Flag any name of a private product, service, person, customer or internal system, and any link that readers outside the maintainers cannot open.
-- Flag an example or a test sample that uses a real product, service or company, or the project's internal history, in place of an invented name or `example.com`.
 
 ### Comments that no tool checks
 

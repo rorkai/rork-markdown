@@ -16,20 +16,21 @@ The only exception to writing from scratch is a dedicated pull request that a ma
 
 Data has licences too. The CommonMark specification and its examples are under CC BY-SA 4.0 (2026-12-09). Examples copied into the repository keep that licence and need a `NOTICE` entry, so prefer reading them from a pinned copy outside the repository.
 
-## Nothing private
+## Nothing internal
 
-The repository is public, and so is everything attached to it. Code, documentation, fixtures, the demo app, commit messages, pull requests, issues and review replies never contain any of these.
+The repository is public, and so is everything attached to it. Code, tests, examples, fixtures, documentation, the demo app, commit messages, pull requests, issues and review replies never contain any of these.
 
-- The names or descriptions of the maintainers' internal products, services, infrastructure or tools.
+- The names or descriptions of the maintainers' internal products, services, vendors, infrastructure, stack or tools.
 - The names of people, customers or companies who reported or ran into a problem.
-- Private conversations, tickets, dashboards or analytics, or links to them.
+- Private conversations, thread IDs, tickets, dashboards or analytics, or links to them.
 - User data of any kind, including chat transcripts, model replies and documents, even with names removed.
-- Local paths, machine names, credentials or tokens.
+- Local paths, machine names, regions, credentials or tokens.
+- The maintainers' history, such as earlier projects, incidents and decisions.
 
 The company that maintains the library appears only as part of the package name.
 
 Describe a bug through the library. Give the input that triggers it, the iOS version, the device, the text size and the script, and leave out the app where it showed up. "A table cell with Arabic text clips its last line at the largest accessibility text size" is a complete bug report.
 
-Fixtures and demo content are neutral. Write them yourself, or use text that is in the public domain or under a licence recorded in `NOTICE`. When a bug came from a real document, write a synthetic document with the same structure, length and scripts. Keep samples free of politics, religion, brands and anything a reader could take as a statement by the maintainers. Examples and test data use invented names and `example.com` in place of a real product, service or company, and never draw on the project's internal history.
+Fixtures and demo content are neutral. Write them yourself, or use text that is in the public domain or under a licence recorded in `NOTICE`. When a bug came from a real document, write a synthetic document with the same structure, length and scripts. Keep samples free of politics, religion, brands and anything a reader could take as a statement by the maintainers. Examples and test data use invented names such as `example.com` and Acme in place of a real product, service or company, and never draw on the maintainers' history.
 
-No tool checks for private content. Authors keep it out, and the [review guidelines](../AGENTS.md#review-guidelines) ask every review to flag a private name, a link that readers outside the maintainers cannot open, a local path and a reference to a private conversation.
+No tool checks for internal content. Authors keep it out and search what they are about to publish before every push, and the [review guidelines](../AGENTS.md#review-guidelines) ask every review to flag it as a P1.
