@@ -46,6 +46,11 @@ let package = Package(
             swiftSettings: swiftSettings
         ),
         .testTarget(
+            name: "RepositoryRulesTests",
+            dependencies: ["RepositoryRules"],
+            swiftSettings: swiftSettings
+        ),
+        .testTarget(
             name: "SwiftRulesTests",
             dependencies: ["RepositoryRules", "SwiftRules"],
             swiftSettings: swiftSettings
