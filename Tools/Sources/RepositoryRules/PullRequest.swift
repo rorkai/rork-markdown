@@ -19,34 +19,16 @@ package enum PullRequest {
 
     /// Returns the problems in a pull request title and description, or an empty array.
     ///
-    /// The public-text rules read the title and description exactly as GitHub stores them, HTML
-    /// comments and generated sections included, because all of it is published. The other rules
-    /// read the description as GitHub renders it.
+    /// The rules read the description as GitHub renders it.
     ///
     /// - Parameters:
     ///   - title: The pull request title.
     ///   - body: The pull request description, with any line endings.
-    ///   - publicOnly: Whether to apply only the public-text rules, as for a pull request a bot
-    ///     opened.
     /// - Returns: The findings, title first.
-    package static func findings(title: String, body: String, publicOnly: Bool = false)
-        -> [Finding]
-    {
-        var findings = PublicText.problems(in: title).map {
+    package static func findings(title: String, body: String) -> [Finding] {
+        ConventionalCommit.problems(inSubject: title).map {
             Finding(path: "title", line: 1, message: $0)
         }
-        for (index, line) in body.lines.enumerated() {
-            findings += PublicText.problems(in: line).map {
-                Finding(path: "body", line: index + 1, message: $0)
-            }
-        }
-        guard !publicOnly else {
-            return findings
-        }
-        let titleProblems =
-            ConventionalCommit.problems(inSubject: title) + PublicText.authorshipProblems(in: title)
-        findings += titleProblems.map { Finding(path: "title", line: 1, message: $0) }
-        return findings
             + bodyFindings(MarkdownText.document(parsing: body))
     }
 
@@ -117,11 +99,6 @@ package enum PullRequest {
 
         let prose = MarkdownText.proseBlocks(in: document)
         findings += Prose.findings(in: prose, kind: .markdown, path: "body")
-        for line in prose.flatMap(\.lines) {
-            for problem in PublicText.authorshipProblems(in: line.text) {
-                report(line.number, problem)
-            }
-        }
         return findings.sorted { $0.line < $1.line }
     }
 

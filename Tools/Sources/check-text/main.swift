@@ -7,26 +7,21 @@ let usage = """
     Commands:
       markdown [paths...]       Check prose in Markdown files. Defaults to every tracked .md file
                                 outside Fixtures directories.
-      public [paths...]         Check tracked files and their paths for private context.
-      all                       Run markdown and public over the repository.
       pull-request              Check a pull request title and description. Pass --title and
                                 --body-file, or set PULL_REQUEST_TITLE and PULL_REQUEST_BODY.
       commit-message <file>     Check a commit message, as the commit-msg hook does.
-      commits <revisions...>    Check every commit that the revisions select, such as
-                                origin/main..HEAD. Checks each message, and checks each file
-                                the commit adds or changes for private context.
+      commits <revisions...>    Check the message of every commit that the revisions select,
+                                such as origin/main..HEAD.
 
     Options:
       --root <directory>        Read file contents from this directory instead of the working
                                 tree. The pre-commit hook passes a snapshot of the index.
-      --public-only             Apply only the public-text rules, for text a bot wrote.
     """
 
 struct Arguments {
     var command: String
     var positional: [String] = []
     var options: [String: String] = [:]
-    var flags: Set<String> = []
 
     init?(_ arguments: [String]) {
         guard let command = arguments.first else {
@@ -41,8 +36,6 @@ struct Arguments {
                     return nil
                 }
                 options[argument] = value
-            case "--public-only":
-                flags.insert(argument)
             default:
                 positional.append(argument)
             }
@@ -52,7 +45,6 @@ struct Arguments {
 
 func run(_ arguments: Arguments) throws -> Int32 {
     let repository = Repository(root: arguments.options["--root"] ?? ".")
-    let publicOnly = arguments.flags.contains("--public-only")
     func files(default pathspecs: [String]) throws -> [String] {
         arguments.positional.isEmpty
             ? try repository.trackedFiles(matching: pathspecs) : arguments.positional
@@ -64,18 +56,6 @@ func run(_ arguments: Arguments) throws -> Int32 {
             repository.markdownFindings(in: paths),
             checked: "\(paths.count) Markdown files"
         )
-    case "public":
-        let paths = try files(default: ["."])
-        return Repository.report(
-            repository.publicFindings(in: paths),
-            checked: "\(paths.count) files"
-        )
-    case "all":
-        let markdown = try repository.trackedFiles(matching: Repository.markdownPathspecs)
-        let all = try repository.trackedFiles(matching: ["."])
-        let findings =
-            repository.markdownFindings(in: markdown) + repository.publicFindings(in: all)
-        return Repository.report(findings, checked: "\(all.count) files")
     case "pull-request":
         let environment = ProcessInfo.processInfo.environment
         let title = arguments.options["--title"] ?? environment["PULL_REQUEST_TITLE"]
@@ -89,7 +69,7 @@ func run(_ arguments: Arguments) throws -> Int32 {
             return 2
         }
         return Repository.report(
-            PullRequest.findings(title: title, body: body, publicOnly: publicOnly),
+            PullRequest.findings(title: title, body: body),
             checked: "the pull request title and description"
         )
     case "commit-message":
@@ -102,8 +82,7 @@ func run(_ arguments: Arguments) throws -> Int32 {
             CommitMessage.findings(
                 message: message,
                 path: "commit message",
-                isEditorTemplate: true,
-                publicOnly: publicOnly
+                isEditorTemplate: true
             ),
             checked: "the commit message"
         )
@@ -114,19 +93,12 @@ func run(_ arguments: Arguments) throws -> Int32 {
             return 2
         }
         let commits = try repository.commits(in: revisions)
-        let messageFindings = commits.flatMap {
-            CommitMessage.findings(
-                message: $0.message,
-                path: "commit \($0.id)",
-                publicOnly: publicOnly
-            )
+        let findings = commits.flatMap {
+            CommitMessage.findings(message: $0.message, path: "commit \($0.id)")
         }
-        let fileFindings = try repository.publicFindings(inCommits: revisions)
         return Repository.report(
-            messageFindings + fileFindings,
-            checked: commits.count == 1
-                ? "1 commit and the files it changes"
-                : "\(commits.count) commits and the files they change"
+            findings,
+            checked: commits.count == 1 ? "1 commit message" : "\(commits.count) commit messages"
         )
     default:
         Repository.printError(usage)

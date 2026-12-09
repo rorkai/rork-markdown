@@ -1,13 +1,7 @@
 #!/bin/sh
 set -eu
-advertised=$(git ls-remote "$2" </dev/null)
-published=$(printf '%s\n' "$advertised" | while read -r oid _; do
-    if git cat-file -e "$oid^{commit}" 2>/dev/null; then
-        printf '%s ' "$oid"
-    fi
-done)
 while read -r _ local_oid _ _; do
     case $local_oid in
-    *[!0]*) make -s check-commits REVISIONS="$local_oid --not $published" </dev/null ;;
+    *[!0]*) make -s check-commits REVISIONS="$local_oid --not --remotes" </dev/null ;;
     esac
 done

@@ -8,7 +8,7 @@ The repository contains no C or C++ of its own. The one exception is the C heade
 
 ## Before you change anything
 
-Run `make setup` once after cloning. It points Git at the hooks in `.githooks` and builds the check tools in `Tools`. `make check` runs the same lint, tests and documentation build as CI, on one simulator. CI also checks each pull request's title and description, and each commit with the files it changes. [CONTRIBUTING.md](CONTRIBUTING.md) lists the other commands.
+Run `make setup` once after cloning. It points Git at the hooks in `.githooks` and builds the check tools in `Tools`. `make check` runs the same lint, tests and documentation build as CI, on one simulator. CI also checks each pull request's title and description, and the message of each of its commits. [CONTRIBUTING.md](CONTRIBUTING.md) lists the other commands.
 
 Read the documents that cover your change before you edit.
 
@@ -27,7 +27,7 @@ The [pull-request](.agents/skills/pull-request/SKILL.md) skill takes a change fr
 - Fix the cause, not the place where the symptom showed up. Nearby code is not a specification, so do not copy a workaround because it is already there.
 - Prove a change on its real surface before you open its pull request. That surface is the demo app on a simulator, the benchmark or the parity harness, as [Docs/Testing.md](Docs/Testing.md) explains. Add a test only when it fails without your change or covers logic nobody can check by reading it.
 - Write no `//` or `/* */` comments in Swift or Rust. A reason a caller needs goes in a doc comment, and the history of a change goes in its commit message. The one exception is a `// SAFETY:` comment on an `unsafe` block in the FFI crate. `make lint` enforces the rule for Swift, and reviewers enforce it for Rust until its check lands with the first crate.
-- Write every text for a reader who has none of your context. The work is the author's, so never write that someone asked for it, that an agent acted for someone, or what was said in a private conversation.
+- Write every text for a reader who has none of your context. The work is the author's, so never write that someone asked for it, that an agent acted for someone, or what was said in a private conversation, and never credit a tool or a model.
 - Never bypass a hook with `--no-verify`, never force-push a branch under review, and never merge a pull request. A maintainer squash-merges it.
 - Freeze a pull request's scope once it goes to final review. After that, only its own CI failures, review findings on its own change and merge conflicts go into it.
 - Give estimates in stars, from ★ for a small change to ★★★★★ for the hardest, never in time.
@@ -41,7 +41,7 @@ The [pull-request](.agents/skills/pull-request/SKILL.md) skill takes a change fr
 - Flag text that a reader outside the change cannot follow on the first read, such as an unexplained term, a stack of nouns that hides what happens, or an inline list of more than three items. [Docs/Writing.md](Docs/Writing.md#write-for-the-reader) gives the rules.
 - Flag a heading or bold on a short text, a list used for an argument, and a fact that only restates the code.
 - An observation of an external tool or service carries the date it was made.
-- No text says that a person or an agent asked for the change.
+- No text says that a person or an agent asked for the change, and no commit or pull request credits a tool or a model.
 
 ### Code
 

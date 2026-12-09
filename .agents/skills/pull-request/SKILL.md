@@ -14,7 +14,7 @@ description: Takes a change in rork-markdown from a branch to a pull request tha
    xcrun swift run --package-path Tools check-text pull-request --title "<title>" --body-file <file>
    ```
 
-   Then read the description once as the reviewer will. The check catches the shape, not whether the outcome you lead with is the one that matters. Check every commit on the branch as well, its message and the files it changes, because neither can change after the push without a force-push. The `pre-push` hook runs the same check on every push.
+   Then read the description once as the reviewer will. The check catches the shape, not whether the outcome you lead with is the one that matters. Check the message of every commit on the branch as well, because a message cannot change after the push without a force-push. The `pre-push` hook runs the same check on every push.
 
    ```sh
    make check-commits

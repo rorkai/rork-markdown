@@ -5,15 +5,13 @@ import Testing
 struct CommitMessageTests {
     static let rejected = [
         Sample(
-            name: "A subject without a type, a request and a tool credit",
+            name: "A subject without a type and a semicolon in the body",
             text: """
                 Added rendering.
 
-                As requested, this adds rendering; it is fast.
-
-                Co-Authored-By: Claude <noreply@anthropic.com>
+                This adds rendering; it is fast.
                 """,
-            lines: [1, 3, 3, 5]
+            lines: [1, 3]
         ),
         Sample(
             name: "A semicolon in the subject and a label in the body",
@@ -103,5 +101,38 @@ struct CommitMessageTests {
                 .isEmpty
         )
         #expect(!CommitMessage.findings(message: message, path: "message").isEmpty)
+    }
+
+    @Test("A merge commit in the range is checked")
+    func mergeCommit() throws {
+        let temporary = try TemporaryRepository()
+        try temporary.write("A\n", to: "a.txt")
+        try temporary.git("add", ".")
+        try temporary.git("commit", "--quiet", "-m", "feat: a")
+        try temporary.git("switch", "--quiet", "-c", "feature")
+        try temporary.write("B\n", to: "b.txt")
+        try temporary.git("add", ".")
+        try temporary.git("commit", "--quiet", "-m", "feat: b")
+        try temporary.git("switch", "--quiet", "main")
+        try temporary.write("C\n", to: "c.txt")
+        try temporary.git("add", ".")
+        try temporary.git("commit", "--quiet", "-m", "feat: c")
+        try temporary.git("switch", "--quiet", "feature")
+        try temporary.git(
+            "merge",
+            "--quiet",
+            "--no-ff",
+            "main",
+            "-m",
+            "Merge branch 'main' into feature",
+            "-m",
+            "The merge keeps both files; neither changes."
+        )
+        let commits = try temporary.repository.commits(in: ["main~1..feature"])
+        let findings = commits.flatMap {
+            CommitMessage.findings(message: $0.message, path: "commit \($0.id)")
+        }
+        #expect(commits.count == 3)
+        #expect(findings.map(\.line) == [3])
     }
 }

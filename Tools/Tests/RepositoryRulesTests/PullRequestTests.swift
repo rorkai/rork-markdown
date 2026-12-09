@@ -20,9 +20,6 @@ struct PullRequestTests {
         | --- | --- |
         | Samples | Pass |
 
-        As discussed in the CommonMark specification, both forms match. See
-        https://api.slack.com/methods and https://docs.sentry.io/platforms/apple/.
-
         ## Known issues
 
         None.
@@ -41,18 +38,18 @@ struct PullRequestTests {
         #expect(PullRequest.findings(title: "fix: a heading keeps its size", body: body).isEmpty)
     }
 
-    @Test("Rejects a title without a type, other headings and a request")
+    @Test("Rejects a title without a type and other headings")
     func rejectsShape() {
         let body = """
             Adds rendering.
 
             ## Summary
 
-            This adds rendering, as requested.
+            This adds rendering.
             """
         let findings = PullRequest.findings(title: "Added rendering.", body: body)
-        #expect(findings.map(\.path) == ["title", "body", "body"])
-        #expect(findings.map(\.line) == [1, 3, 5])
+        #expect(findings.map(\.path) == ["title", "body"])
+        #expect(findings.map(\.line) == [1, 3])
     }
 
     @Test("Rejects sections that hold nothing a reader can see")
@@ -118,20 +115,5 @@ struct PullRequestTests {
         let body = Self.goodBody.replacing("A change.", with: "\(listed)\n\n\(quoted)")
         let findings = PullRequest.findings(title: "fix: a heading keeps its size", body: body)
         #expect(findings.map(\.line) == [11])
-    }
-
-    @Test("A bot's description gets only the public-text rules")
-    func botDescription() {
-        let body = """
-            Bumps the actions group with 1 update: [checkout](https://github.com/actions/checkout).
-
-            <details>
-            <summary>Release notes</summary>
-            Updates `actions/checkout` from 7.0.0 to 7.0.1.
-            </details>
-            """
-        let title = "Bump actions/checkout from 7.0.0 to 7.0.1"
-        #expect(PullRequest.findings(title: title, body: body, publicOnly: true).isEmpty)
-        #expect(!PullRequest.findings(title: title, body: body).isEmpty)
     }
 }

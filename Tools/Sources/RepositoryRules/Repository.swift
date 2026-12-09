@@ -8,8 +8,7 @@ import Foundation
 package struct Repository: Sendable {
     /// What a tracked file holds.
     package enum Contents: Sendable {
-        /// UTF-8 text with its line endings unchanged, or the target of a symbolic link, which is the
-        /// text Git stores for the link.
+        /// UTF-8 text with its line endings unchanged.
         case text(String)
 
         /// Bytes that are not UTF-8 text, such as an image or a UTF-16 file.
@@ -17,18 +16,6 @@ package struct Repository: Sendable {
 
         /// A path that does not name a readable file.
         case missing
-    }
-
-    /// A file as one commit left it.
-    package struct CommittedFile: Sendable {
-        /// The abbreviated ID of the commit.
-        package var commit: String
-
-        /// The path of the file relative to the repository root.
-        package var path: String
-
-        /// What the file holds in that commit.
-        package var contents: Contents
     }
 
     /// The directory that Git commands run in.
@@ -62,11 +49,6 @@ package struct Repository: Sendable {
 
     /// Returns what the file at a path holds.
     package func contents(of path: String) -> Contents {
-        if let target = try? FileManager.default.destinationOfSymbolicLink(
-            atPath: location(of: path)
-        ) {
-            return .text(target)
-        }
         guard !isDirectory(path),
             let data = FileManager.default.contents(atPath: location(of: path))
         else {
@@ -95,52 +77,15 @@ package struct Repository: Sendable {
     /// Returns the commits that revisions select, oldest first, merge commits included.
     ///
     /// - Parameter revisions: Revisions that `git log` accepts, such as `["origin/main..HEAD"]` or
-    ///   `["HEAD", "--not", "--remotes=origin"]`.
+    ///   `["HEAD", "--not", "--remotes"]`.
     /// - Returns: The abbreviated commit ID and the full message of each commit.
     /// - Throws: ``RepositoryError/gitFailed(_:_:)`` when Git cannot read the revisions.
     package func commits(in revisions: [String]) throws -> [(id: String, message: String)] {
-        let fields = try gitText(
-            ["log", "--no-show-signature", "-z", "--reverse", "--format=%h%x00%B"] + revisions + [
-                "--"
-            ]
-        )
-        .split(separator: "\0", omittingEmptySubsequences: false)
-        .map(String.init)
-        return stride(from: 0, to: fields.count - 1, by: 2).map { (fields[$0], fields[$0 + 1]) }
-    }
-
-    /// Returns each file that the selected commits add or change, as each commit left it.
-    ///
-    /// A merge commit lists the files that differ from its first parent. Deleted files are left
-    /// out, and so are submodules, as ``trackedFiles(matching:)`` leaves them out.
-    ///
-    /// - Parameter revisions: Revisions that `git log` accepts, as in ``commits(in:)``.
-    /// - Returns: The files, oldest commit first.
-    /// - Throws: ``RepositoryError/gitFailed(_:_:)`` when Git cannot read the revisions.
-    package func changedFiles(in revisions: [String]) throws -> [CommittedFile] {
-        let commits = try gitText(
-            ["log", "--no-show-signature", "--reverse", "--format=%H %h"] + revisions + ["--"]
-        )
-        .split(separator: "\n")
-        .map { $0.split(separator: " ").map(String.init) }
-        return try commits.flatMap { ids in
-            let fields = try gitText([
-                "diff-tree", "-r", "-z", "--root", "--no-renames", "--no-commit-id",
-                "--diff-filter=d", "--diff-merges=first-parent", ids[0],
-            ])
-            .split(separator: "\0")
+        let log = ["log", "--no-show-signature", "-z", "--reverse", "--format=%h%x00%B"]
+        let fields = try gitText(log + revisions + ["--"])
+            .split(separator: "\0", omittingEmptySubsequences: false)
             .map(String.init)
-            return try stride(from: 0, to: fields.count - 1, by: 2).compactMap {
-                index -> CommittedFile? in
-                let status = fields[index].split(separator: " ")
-                guard status[1] != "160000" else {
-                    return nil
-                }
-                let data = try git(["cat-file", "blob", String(status[3])])
-                let contents = String(data: data, encoding: .utf8).map(Contents.text) ?? .binary
-                return CommittedFile(commit: ids[1], path: fields[index + 1], contents: contents)
-            }
-        }
+        return stride(from: 0, to: fields.count - 1, by: 2).map { (fields[$0], fields[$0 + 1]) }
     }
 
     /// Prints each finding, then a summary, and returns the exit status for the check.
@@ -159,7 +104,6 @@ package struct Repository: Sendable {
             if annotate {
                 let isFile =
                     !["title", "body"].contains(finding.path) && !finding.path.contains(" ")
-                    && FileManager.default.fileExists(atPath: finding.path)
                 let location = isFile ? "file=\(finding.path),line=\(finding.line)," : ""
                 print("::error \(location)title=Repository check::\(escaped(finding.message))")
             }
