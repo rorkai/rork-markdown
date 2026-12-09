@@ -55,12 +55,13 @@ typedef uint32_t RmdStatus;
 #define RMD_NO_CHANGE 1u
 
 /**
- * A buffer from this parser is still out, and the call changed nothing.
+ * A buffer from this parser is still out. The parser is unchanged, and the call's outputs are
+ * empty.
  */
 #define RMD_BUSY 2u
 
 /**
- * An argument is invalid, and the call changed nothing.
+ * An argument is invalid. The parser is unchanged, and every output the caller passed is empty.
  *
  * That covers a null pointer, a range outside the source, a generation that is not newer than
  * the parser's, an append after finish and an export format that this ABI does not define.
@@ -216,8 +217,10 @@ RmdStatus rmd_buffer_bytes(const RmdBuffer *buffer, const uint8_t **out_bytes, s
 /**
  * Releases a buffer and sets the caller's pointer to null.
  *
- * Releasing a null pointer does nothing, so a second release of the same pointer is safe. If
- * freeing the buffer panics, the call returns `RMD_PANIC` and the rest of the buffer leaks.
+ * If `buffer` itself is null, the call returns `RMD_INVALID`. If it points to a null pointer, the
+ * call does nothing and returns `RMD_OK`, so releasing again through the same cleared pointer is
+ * safe. If freeing the buffer panics, the call returns `RMD_PANIC` and the rest of the buffer
+ * leaks.
  *
  * # Safety
  *
@@ -251,8 +254,10 @@ RmdStatus rmd_last_error(const RmdParser *parser,
 /**
  * Destroys a parser and sets the caller's pointer to null.
  *
- * Freeing a null pointer does nothing. The call consumes the parser in every outcome, including a
- * poisoned parser and a panic while the parser is dropped, in which case the rest of it leaks.
+ * If `parser` itself is null, the call returns `RMD_INVALID`. If it points to a null pointer, the
+ * call does nothing and returns `RMD_OK`, so freeing again through the same cleared pointer is
+ * safe. Otherwise the call consumes the parser in every outcome, including a poisoned parser and
+ * a panic while the parser is dropped, in which case the rest of it leaks.
  * Buffers that the parser returned stay valid until they are released.
  *
  * # Safety
