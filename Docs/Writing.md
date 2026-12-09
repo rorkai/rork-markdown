@@ -20,15 +20,15 @@ Some shapes turn sentences into notes that the reader has to rebuild, so they st
 | `The run (whose style the theme supplies) is cached — once.` | The theme supplies the style of each run, and the renderer caches it once. |
 | `**Fix:** table links tappable again.` | A link in a table cell opens on the first tap. |
 
-`make lint` and the pull request check reject semicolons, dashes, bold lead-ins and label pairs. Whether a sentence reads well in one pass is for the author and the reviewer.
+`make lint` and the pull request check reject semicolons, dashes, bold lead-ins and label pairs. They parse the Markdown and read only the text a reader sees, so code, link destinations and HTML never trip them. Someone else's words keep their own punctuation when you put them in quotation marks or a block quote. Whether a sentence reads well in one pass is for the author and the reviewer.
 
 ## Doc comments
 
-Every public declaration has a DocC comment, and swift-format fails the lint without one. A doc comment tells a caller what they can rely on.
+Every public declaration has a DocC comment, and `check-swift` fails the lint without one. That includes declarations that are public without the keyword, which are the requirements of a public protocol, the members of a `public extension` and the cases of a public enum. A doc comment tells a caller what they can rely on.
 
 - The summary is one sentence. For a type or a property, it is a noun phrase that says what the thing is. For a function, it is a verb phrase that says what the call does for the caller. It says something the name and the signature do not.
 - The discussion gives the contract. It names units, such as points, UTF-16 offsets or characters, and bounds. It says what `nil` or an empty result means, which actor a call needs, how the cost grows with the size of the document when it does, and what happens on invalid input.
-- `- Parameters:`, `- Returns:` and `- Throws:` cover every parameter, result and error whose meaning the summary leaves open. swift-format checks that they match the signature.
+- `- Parameters:`, `- Returns:` and `- Throws:` cover every parameter, result and error whose meaning the summary leaves open. swift-format checks that they match the signature, and for a function with one parameter it wants the singular `- Parameter name:` instead of a `- Parameters:` list.
 - A short code example shows the call when the correct use is not obvious from the signature.
 - Links to other symbols use double backticks, so DocC can check them. A link that does not resolve fails the documentation build.
 
@@ -38,7 +38,9 @@ An internal or private declaration gets a doc comment only when it carries a con
 
 ## Comments
 
-Swift files, YAML files, shell scripts and the Makefile contain no `//`, `/* */` or `#` comments, and `make lint` rejects them. The only exceptions are tool directives such as `// swift-tools-version:` and `// swift-format-ignore`, the version after a pinned action SHA, and a licence notice in code adapted under another licence.
+Swift files contain no `//` or `/* */` comments, and `make lint` rejects them. Two kinds of line stay because tools read them. One is `// swift-tools-version:` on the first line of a package manifest. The other is a swift-format directive written exactly as swift-format documents it, which is `// swift-format-ignore` or `// swift-format-ignore-file`, optionally followed by a colon and the names of rules. No file carries a licence header, because the `LICENSE` file covers the whole repository.
+
+YAML files, shell scripts and the Makefile contain no `#` comments either, apart from the version after a pinned action SHA. No tool can tell a comment from data reliably in those languages, so reviewers check this rule.
 
 The rule is strict because a rule that allows good comments cannot be checked, and in practice it lets every comment through. Most comments restate the code, drift away from it, or excuse a workaround that should have been fixed. The reason behind the code still has a place.
 

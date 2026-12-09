@@ -26,6 +26,9 @@ reviews:
         Apply Docs/Writing.md. Tools already reject semicolons, dashes used as punctuation, bold lead-ins and "label: explanation" lines, so do not repeat those findings.
         Flag coined terms, sentences that need a second read, headings or bold on short text, lists used for reasoning, facts that restate the code, observations of external tools or services without a date, and statements that a person or an agent asked for the change.
         Flag any name of a private product, service, person, customer or internal system, and any link that readers outside the maintainers cannot open, as a major finding.
+    - path: "{**/*.yml,**/*.yaml,**/*.sh,**/Makefile,.githooks/*}"
+      instructions: |
+        These files contain no # comments, apart from the version after a pinned action SHA. No tool checks this rule, so flag every other comment.
     - path: ".github/**"
       instructions: |
         Workflows run only on GitHub-hosted runners, pin every action to a full commit SHA, and keep the default token read-only. Flag a self-hosted runner label, a pull_request_target trigger, or an expression from the event payload used directly inside a run script.

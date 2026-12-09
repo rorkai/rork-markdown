@@ -20,7 +20,7 @@ The [pull-request](.agents/skills/pull-request/SKILL.md) skill takes a change fr
 
 ## Rules for every change
 
-- Write the code from scratch. Study other renderers for behaviour, test cases and benchmarks, but never copy, port or translate their source.
+- Write the code from scratch. Study other renderers for behaviour, test cases and benchmarks, but never copy, port or translate their source. The only exception is a dedicated pull request that a maintainer approves first, which adapts code under its licence and adds a `NOTICE` entry, as [Docs/CleanRoom.md](Docs/CleanRoom.md) describes.
 - Keep everything private out. The repository never names the maintainers' internal products, services, infrastructure, people, customers or conversations, and never holds user data or internal links. The company name appears only as part of the package name.
 - Fix the cause, not the place where the symptom showed up. Nearby code is not a specification, so do not copy a workaround because it is already there.
 - Prove a change on its real surface before you open its pull request. That surface is the demo app on a simulator, the benchmark or the parity harness, as [Docs/Testing.md](Docs/Testing.md) explains. Add a test only when it fails without your change or covers logic nobody can check by reading it.

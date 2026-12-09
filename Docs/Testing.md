@@ -44,6 +44,8 @@ The fork this library replaces, rorkai/enriched-markdown-ios, needed about sixty
 
 The text-correctness corpus holds CJK, Burmese, Devanagari, Thai, Tibetan, Arabic with lām-alif ligatures, Hebrew, Persian with ZWNJ, emoji with U+FE0E and U+FE0F, ZWJ sequences, skin tones, flags, keycaps, stacked combining marks, U+2028, U+0085, form feeds and tabs. Its text follows the fixture rules in [CleanRoom.md](CleanRoom.md#nothing-private).
 
+Fixtures live in a `Fixtures` directory next to the tests that read them. Git stores everything under a `Fixtures` directory byte for byte, so a CRLF fixture keeps its line endings. The prose check skips those files because they are input, not prose, while the public-text check still reads them.
+
 Pixel comparisons depend on the simulator model, the iOS version and the fonts it ships, so each reference image names the simulator and runtime that produced it.
 
 ## Benchmarks

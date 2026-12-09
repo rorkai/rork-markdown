@@ -6,16 +6,17 @@ Thank you for helping. The library is in early development, so open an issue bef
 
 You need a Mac with Xcode 27.2 and an iOS 26 or later simulator runtime. CI lints with Xcode 27.2. swift-format ships with Xcode and its output can change between versions, so format with the same Xcode.
 
-Clone the repository and run `make setup` once. It sets Git's `core.hooksPath` to `.githooks`, so every commit runs `make lint` and checks its message, and it builds the check tools in `Tools`.
+Clone the repository and run `make setup` once. It builds the check tools in `Tools`, then sets Git's `core.hooksPath` to `.githooks`. From then on, every commit lints the files as they are staged, not as they are in the working tree, and checks the commit message.
 
 | Command | What it does |
 | --- | --- |
 | `make format` | Formats the Swift sources in place. |
-| `make lint` | Runs swift-format, then checks comments, prose and public text. |
+| `make lint` | Runs swift-format, then checks Swift comments and documentation, Markdown prose and public text. |
+| `make test-tools` | Runs the tests of the check tools. |
 | `make build` | Builds the package for the iOS simulator. |
 | `make test` | Runs the tests on the newest iPhone simulator, or on the one `DESTINATION` names. |
 | `make docs` | Builds the DocC documentation and fails on any warning. |
-| `make check` | Runs `lint`, `test` and `docs`, the same steps as CI. |
+| `make check` | Runs `lint`, `test-tools`, `test` and `docs`, the same steps as CI. |
 
 The Makefile runs Swift through `xcrun`. A standalone toolchain earlier on `PATH`, such as one installed by swiftly, fails to build against Xcode's SDK (2026-12-09).
 
@@ -25,7 +26,7 @@ A commit subject follows [Conventional Commits](https://www.conventionalcommits.
 
 The subject says what is different after the commit, with the number that measures it when there is one. `perf: a 300 KB document renders in 310 ms instead of 460 ms` tells a reader more than `perf: cache attribute runs`. The body explains why the change is needed and what you rejected, in plain sentences wrapped at 72 columns, as [Docs/Writing.md](Docs/Writing.md) describes.
 
-The `commit-msg` hook checks the subject, the prose and the public-text rules. Never skip a hook with `--no-verify`. If a hook is wrong, fix it in its own pull request.
+The `commit-msg` hook checks the subject, the prose and the public-text rules, and CI checks every commit of a pull request the same way. Never skip a hook with `--no-verify`. If a hook is wrong, fix it in its own pull request.
 
 ## Pull requests
 
@@ -33,12 +34,14 @@ A pull request holds one change that a reviewer can understand in one sitting. A
 
 The title follows the commit subject rules, because it becomes the subject of the squash commit on `main`.
 
-The description opens with one sentence that says what is different after the pull request, with the number that measures it when there is one. Four sections follow under the headings Problem, Change, Testing and Known issues, in that order.
+The description opens with one sentence of at most 40 words that says what is different after the pull request, with the number that measures it when there is one. Four sections follow under the headings Problem, Change, Testing and Known issues, in that order.
 
 - Problem says what was wrong and how someone would notice.
 - Change says what the pull request does about it, starting with what changes for apps that use the library.
 - Testing says what you ran on the real surface and what it showed, as [Docs/Testing.md](Docs/Testing.md) describes. Put command output in a code block.
 - Known issues says what is still unverified or left for later. Write "None." when nothing is.
+
+Each section needs text a reader can see, so a section that holds only an HTML comment or an empty code block fails the check. Use a table only for data with columns, such as before and after screenshots or benchmark numbers, and do not fold text away in a `<details>` block.
 
 Keep the description to 250 words, not counting code blocks and pictures. Most need half that. Leave out the steps you tried along the way, the file-by-file walk through the diff and anything else the reader would not miss. The template in `.github/pull_request_template.md` has this shape.
 
@@ -64,7 +67,7 @@ None.
 
 A change to how something looks carries screenshots of each changed state, in light and dark appearance and at a large text size. A performance claim carries before and after numbers from the benchmark.
 
-CI runs the same check on every pull request. Run it before you push.
+CI runs the same check on every pull request. A pull request that a bot opens, such as a Dependabot update, gets only the public-text rules on its title, description and commits. Run the check before you push.
 
 ```sh
 xcrun swift run --package-path Tools check-text pull-request --title "<title>" --body-file <file>

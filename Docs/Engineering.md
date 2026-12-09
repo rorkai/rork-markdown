@@ -41,7 +41,7 @@ Each dependency costs supply chain risk, an API that can break, build time in ev
 - The library depends on other packages through a semantic version range, so apps can resolve them next to their own dependencies.
 - Tools that only maintainers run live in the `Tools` package and pin exact versions.
 
-The library has no dependencies today. The `Tools` package depends on swift-syntax to parse Swift for the comment check.
+The library has no dependencies today. The `Tools` package depends on swift-syntax and swift-markdown to parse Swift and Markdown for the checks. Those tools never ship to apps that use the library, so the rule against C covers only the library, and the C parser inside swift-markdown is fine in `Tools`.
 
 ## Public API
 
