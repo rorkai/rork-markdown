@@ -4,8 +4,8 @@ import SwiftSyntax
 ///
 /// A declaration is public when it says so, and also when it inherits public access without the
 /// keyword. That covers the requirements of a public protocol, the members of a `public extension`
-/// and the cases of a public enum. swift-format's documentation rule sees only the keyword, so
-/// this rule replaces it.
+/// and the cases of a public enum. swift-format's documentation rule sees only the keyword, as
+/// observed with Xcode 27.2 on 2026-12-09, so this rule replaces it.
 enum PublicDocumentation {
     static let message =
         "This declaration is public, so it needs a doc comment that says what a caller can rely on, "

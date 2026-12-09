@@ -1,6 +1,6 @@
 ---
 name: pull-request
-description: Takes a change in rork-markdown from a branch to a pull request that is ready to merge, through the local checks, the description check, CI and Codex review. Use when asked to open, update or finish a pull request, or to answer review findings on one.
+description: Takes a change in rork-markdown from a branch to a pull request that is ready to merge, through the local checks, local Codex review rounds, the description check and CI. Use when asked to open, update or finish a pull request, or to answer review findings on one.
 ---
 
 # Pull request
@@ -14,20 +14,24 @@ description: Takes a change in rork-markdown from a branch to a pull request tha
    xcrun swift run --package-path Tools check-text pull-request --title "<title>" --body-file <file>
    ```
 
-   Then read the description once as the reviewer will. The check catches the shape, not whether the outcome you lead with is the one that matters.
-5. Run `codex review --base origin/main` and fix each finding it reports, in a new commit. When you decide a finding is wrong, keep the reason, because the same finding can come back on the pull request.
-6. Push with `git push -u origin HEAD` and open the pull request, ready for review, with `gh pr create --title "<title>" --body-file <file>`. Then comment `@codex review` on it. Codex adds an eyes reaction to the comment when it starts, then posts its review (2026-12-09).
-7. Wait until CI finishes and Codex has posted its review of the head commit. Read the inline threads and the review body.
-8. Answer every finding. Fix it in a new commit, push, and reply `Fixed in <sha>` with what changed, or reply with the reason you did not change it. Resolve a thread only after GitHub shows the fixing commit as the head. Leave the thread of a finding you declined open for a maintainer.
-9. After every push, run `codex review --base origin/main` again, comment `@codex review`, and repeat steps 7 and 8. When the change no longer matches the description, update the description and check it again.
+   Then read the description once as the reviewer will. The check catches the shape, not whether the outcome you lead with is the one that matters. Check every commit message on the branch as well, because a message cannot change after the push without a force-push.
+
+   ```sh
+   xcrun swift run --package-path Tools check-text commits origin/main..HEAD
+   ```
+
+5. Run `codex review --base origin/main`. It reads [AGENTS.md](../../../AGENTS.md#review-guidelines) and reviews the branch against `main`. Fix each finding in a new commit, or decline it with a reason that goes in Known issues when a reader needs it. Run the review again after the fixes, and repeat until a round on the head comes back clean, which means it reports nothing you have not fixed or declined.
+6. Push with `git push -u origin HEAD` and open the pull request, ready for review, with `gh pr create --title "<title>" --body-file <file>`.
+7. Wait until CI finishes on the head commit. Answer every comment a person leaves. Fix it in a new commit and reply `Fixed in <sha>` with what changed, or reply with the reason you did not change it. Resolve a thread only after GitHub shows the fixing commit as the head, and leave a thread you declined open for the person who started it.
+8. Before every later push, repeat step 5 on the new head. When the change no longer matches the description, update the description and check it again.
 
 ## Ready
 
 A pull request is ready when all of these hold on its head commit.
 
 - CI is green, including the check of the title, the description and every commit message.
-- Codex has reviewed the head, and every finding is fixed or answered.
-- No review thread is open, except declined findings that wait for a maintainer.
+- The last round of `codex review --base origin/main` on the head came back clean.
+- No review thread is open, except declined comments that wait for the person who started them.
 - The description matches the head.
 
 ## Report

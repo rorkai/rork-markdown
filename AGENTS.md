@@ -32,9 +32,9 @@ The [pull-request](.agents/skills/pull-request/SKILL.md) skill takes a change fr
 - Freeze a pull request's scope once it goes to final review. After that, only its own CI failures, review findings on its own change and merge conflicts go into it.
 - Give estimates in stars, from ★ for a small change to ★★★★★ for the hardest, never in time.
 
-## Code Review Rules
+## Review guidelines
 
-Codex reads this section when it reviews a pull request, and it posts only P0 and P1 findings (2026-12-09). Report a break of any rule below as a P1 finding. The tools in `Tools` and swift-format already check formatting, `//` and `/* */` comments in Swift, missing doc comments on public API and the punctuation rules of [Docs/Writing.md](Docs/Writing.md), so leave those to CI.
+`codex review` reads this file when it reviews a branch, as the [pull-request](.agents/skills/pull-request/SKILL.md) skill describes. Judge a change against these rules. The tools in `Tools` and swift-format already check formatting, `//` and `/* */` comments in Swift, missing doc comments on public API and the punctuation rules of [Docs/Writing.md](Docs/Writing.md), so leave those to CI.
 
 ### Prose
 
