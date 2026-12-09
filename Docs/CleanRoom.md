@@ -4,7 +4,7 @@
 
 rork-markdown is written from scratch. Its source, tests, fixtures and documentation are original work, licensed under the Apache License 2.0.
 
-You may study other projects to learn how Markdown should behave, which cases break renderers and how fast a renderer can be. That includes enriched-markdown and its fork at rorkai/enriched-markdown-ios, both under the MIT license, as well as Apple's frameworks and their documentation, swift-markdown, the CommonMark and GitHub Flavored Markdown specifications, and other open-source renderers. Running another renderer on the same input and comparing the result is the main way to check behaviour, and the parity harness does exactly that.
+You may study other projects to learn how Markdown should behave, which cases break renderers and how fast a renderer can be. That includes enriched-markdown, under the MIT license, as well as Apple's frameworks and their documentation, swift-markdown, the CommonMark and GitHub Flavored Markdown specifications, and other open-source renderers. Running another renderer on the same input and comparing the result is the main way to check behaviour, and the parity harness does exactly that.
 
 You may not copy, port or translate another project's source into this repository, in whole or in pieces, except through the dedicated pull request described below. Renaming identifiers or reordering lines does not make copied code original. The same holds for comments, documentation and test fixtures. When you learned a behaviour from another project, write the code from the behaviour, and say in the pull request where the behaviour came from.
 
@@ -30,6 +30,6 @@ The company that maintains the library appears only as part of the package name.
 
 Describe a bug through the library. Give the input that triggers it, the iOS version, the device, the text size and the script, and leave out the app where it showed up. "A table cell with Arabic text clips its last line at the largest accessibility text size" is a complete bug report.
 
-Fixtures and demo content are neutral. Write them yourself, or use text that is in the public domain or under a licence recorded in `NOTICE`. When a bug came from a real document, write a synthetic document with the same structure, length and scripts. Keep samples free of politics, religion, brands and anything a reader could take as a statement by the maintainers.
+Fixtures and demo content are neutral. Write them yourself, or use text that is in the public domain or under a licence recorded in `NOTICE`. When a bug came from a real document, write a synthetic document with the same structure, length and scripts. Keep samples free of politics, religion, brands and anything a reader could take as a statement by the maintainers. Examples and test data use invented names and `example.com` in place of a real product, service or company, and never draw on the project's internal history.
 
 No tool checks for private content. Authors keep it out, and the [review guidelines](../AGENTS.md#review-guidelines) ask every review to flag a private name, a link that readers outside the maintainers cannot open, a local path and a reference to a private conversation.

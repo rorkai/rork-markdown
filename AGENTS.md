@@ -24,6 +24,7 @@ The [pull-request](.agents/skills/pull-request/SKILL.md) skill takes a change fr
 
 - Write the code from scratch. Study other renderers for behaviour, test cases and benchmarks, but never copy, port or translate their source. The only exception is a dedicated pull request that a maintainer approves first, which adapts code under its licence and adds a `NOTICE` entry, as [Docs/CleanRoom.md](Docs/CleanRoom.md) describes.
 - Keep everything private out. The repository never names the maintainers' internal products, services, infrastructure, people, customers or conversations, and never holds user data or internal links. The company name appears only as part of the package name.
+- Examples and test data, in code and in docs, use invented names and `example.com`. They never use a real product, service or company, or the project's internal history.
 - Fix the cause, not the place where the symptom showed up. Nearby code is not a specification, so do not copy a workaround because it is already there.
 - Prove a change on its real surface before you open its pull request. That surface is the demo app on a simulator, the benchmark or the parity harness, as [Docs/Testing.md](Docs/Testing.md) explains. Add a test only when it fails without your change or covers logic nobody can check by reading it.
 - Write no `//` or `/* */` comments in Swift or Rust. A reason a caller needs goes in a doc comment, and the history of a change goes in its commit message. The one exception is a `// SAFETY:` comment on an `unsafe` block in the FFI crate. `make lint` enforces the rule for Swift, and reviewers enforce it for Rust until its check lands with the first crate.
@@ -60,6 +61,7 @@ The [pull-request](.agents/skills/pull-request/SKILL.md) skill takes a change fr
 
 - Flag code that looks copied, ported or translated from another project, as [Docs/CleanRoom.md](Docs/CleanRoom.md) describes.
 - Flag any name of a private product, service, person, customer or internal system, and any link that readers outside the maintainers cannot open.
+- Flag an example or a test sample that uses a real product, service or company, or the project's internal history, in place of an invented name or `example.com`.
 
 ### Comments that no tool checks
 

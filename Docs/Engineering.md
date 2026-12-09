@@ -26,7 +26,7 @@ This document holds the standards that every change meets. It records what is se
 
 ## Text layout
 
-- The engine that measures text is the engine that draws it. In the fork this library replaces, the most common bug was a frame measured with one engine, such as `boundingRect` or Core Text, and drawn with TextKit 2, which misplaced lines and clipped glyphs. If two engines are unavoidable, a test compares their results on the text-correctness corpus.
+- The engine that measures text is the engine that draws it. A frame measured with one engine, such as `boundingRect` or Core Text, and drawn with TextKit 2 misplaces lines and clips glyphs. If two engines are unavoidable, a test compares their results on the text-correctness corpus.
 - Every offset names its unit. UTF-16 offsets, as in `NSRange` and TextKit, Unicode scalar offsets, UTF-8 offsets and `Character` offsets differ for any text outside ASCII. Convert at one boundary, and test the conversion with emoji, combining marks and CJK.
 - A range never splits a grapheme cluster. Streamed chunks, animated ranges, style runs and hit-test results start and end on cluster boundaries.
 - Text identity is compared by Unicode scalars. Swift's `==` on `String` uses canonical equivalence, so some distinct characters compare equal.
@@ -54,13 +54,13 @@ The library has no dependencies today. The `Tools` package depends on swift-synt
 
 ## Performance
 
-Language models stream about 300 to 530 characters per second, in updates about 80 ms apart (measured in the fork, 2026-12). The renderer keeps up on the main thread while the reader scrolls, so these budgets apply to every change.
+Language models stream about 300 to 530 characters per second, in updates about 80 ms apart (measured 2026-12). The renderer keeps up on the main thread while the reader scrolls, so these budgets apply to every change.
 
 - No main-thread stall is longer than one frame while text streams in or scrolls, which is 8.3 ms on a 120 Hz display.
 - The work for a streamed update grows with the size of the update, not the size of the document.
 - Time and memory grow linearly with the input. Ten times the input takes about ten times as long.
 - Memory from an earlier render is released once a newer render replaces it.
-- On the shared benchmark documents, rork-markdown is never slower than the rorkai/enriched-markdown-ios fork, measured the same way on the same device.
+- On the shared benchmark documents, rork-markdown is never slower than the renderers the benchmark compares it with, measured the same way on the same device.
 
 Absolute numbers for each benchmark document arrive with the benchmark itself. A pull request that claims a speedup or touches code that runs for every streamed update shows before and after numbers, measured as [Testing.md](Testing.md#benchmarks) describes.
 
