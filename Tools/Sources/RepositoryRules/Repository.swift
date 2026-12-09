@@ -100,7 +100,9 @@ package struct Repository: Sendable {
     /// - Throws: ``RepositoryError/gitFailed(_:_:)`` when Git cannot read the revisions.
     package func commits(in revisions: [String]) throws -> [(id: String, message: String)] {
         let fields = try gitText(
-            ["log", "-z", "--reverse", "--format=%h%x00%B"] + revisions + ["--"]
+            ["log", "--no-show-signature", "-z", "--reverse", "--format=%h%x00%B"] + revisions + [
+                "--"
+            ]
         )
         .split(separator: "\0", omittingEmptySubsequences: false)
         .map(String.init)
@@ -116,9 +118,11 @@ package struct Repository: Sendable {
     /// - Returns: The files, oldest commit first.
     /// - Throws: ``RepositoryError/gitFailed(_:_:)`` when Git cannot read the revisions.
     package func changedFiles(in revisions: [String]) throws -> [CommittedFile] {
-        let commits = try gitText(["log", "--reverse", "--format=%H %h"] + revisions + ["--"])
-            .split(separator: "\n")
-            .map { $0.split(separator: " ").map(String.init) }
+        let commits = try gitText(
+            ["log", "--no-show-signature", "--reverse", "--format=%H %h"] + revisions + ["--"]
+        )
+        .split(separator: "\n")
+        .map { $0.split(separator: " ").map(String.init) }
         return try commits.flatMap { ids in
             let fields = try gitText([
                 "diff-tree", "-r", "-z", "--root", "--no-renames", "--no-commit-id",
