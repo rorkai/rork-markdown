@@ -44,8 +44,6 @@ jobs:
     name: Rust
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    env:
-      CBINDGEN_VERSION: 0.29.4
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -53,17 +51,12 @@ jobs:
           persist-credentials: false
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
-      - name: Restore cbindgen
-        id: cbindgen
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Install the tools that mise.toml pins
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          path: ~/.cbindgen
-          key: cbindgen-${{ env.CBINDGEN_VERSION }}-ubuntu-24.04
-      - name: Install cbindgen
-        if: steps.cbindgen.outputs.cache-hit != 'true'
-        run: cargo install --locked cbindgen --version "$CBINDGEN_VERSION" --root ~/.cbindgen
+          version: 2026.11.14
       - name: Check the crates and the C header
-        run: make check-rust CBINDGEN="$HOME/.cbindgen/bin/cbindgen"
+        run: make check-rust
 
   test:
     name: Test on iOS ${{ matrix.ios }}

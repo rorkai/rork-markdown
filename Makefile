@@ -11,15 +11,15 @@ DESTINATION ?= platform=iOS Simulator,id=$(NEWEST_IPHONE)
 ROOT ?= .
 REVISIONS ?= origin/main..HEAD
 CARGO := cargo
-CBINDGEN ?= cbindgen
-CBINDGEN_VERSION := 0.29.4
+CBINDGEN ?= mise exec -- cbindgen
 FFI_CRATE := rork-markdown-ffi
 HEADER := crates/$(FFI_CRATE)/include/rork_markdown.h
 CBINDGEN_ARGUMENTS = --config crates/$(FFI_CRATE)/cbindgen.toml --crate $(FFI_CRATE)
 
-.PHONY: setup format lint check-message check-commits test-tools build test docs check-cbindgen header check-rust check-header-import check
+.PHONY: setup format lint check-message check-commits test-tools build test docs header check-rust check-header-import check
 
 setup:
+	mise install
 	$(SWIFT) build --package-path Tools
 	git config core.hooksPath .githooks
 
@@ -50,17 +50,14 @@ test:
 docs:
 	xcodebuild docbuild -quiet -scheme $(SCHEME) -destination 'generic/platform=iOS Simulator' -derivedDataPath $(DERIVED_DATA) OTHER_DOCC_FLAGS=--warnings-as-errors
 
-check-cbindgen:
-	@test "$$("$(CBINDGEN)" --version)" = "cbindgen $(CBINDGEN_VERSION)" || { echo "The header needs cbindgen $(CBINDGEN_VERSION). Install it with cargo install --locked cbindgen --version $(CBINDGEN_VERSION)." >&2; exit 1; }
+header:
+	$(CBINDGEN) $(CBINDGEN_ARGUMENTS) --output $(HEADER)
 
-header: check-cbindgen
-	"$(CBINDGEN)" $(CBINDGEN_ARGUMENTS) --output $(HEADER)
-
-check-rust: check-cbindgen
+check-rust:
 	$(CARGO) fmt --all --check
 	$(CARGO) clippy --workspace --all-targets --locked -- -D warnings
 	$(CARGO) test --workspace --locked
-	@expected=$$(mktemp) && trap 'rm -f "$$expected"' EXIT && "$(CBINDGEN)" $(CBINDGEN_ARGUMENTS) --output "$$expected" && cmp -s "$$expected" $(HEADER) || { echo "$(HEADER) does not match the FFI crate. Run make header and commit the result." >&2; exit 1; }
+	@expected=$$(mktemp) && trap 'rm -f "$$expected"' EXIT && $(CBINDGEN) $(CBINDGEN_ARGUMENTS) --output "$$expected" && cmp -s "$$expected" $(HEADER) || { echo "$(HEADER) does not match the FFI crate. Run make header and commit the result." >&2; exit 1; }
 
 check-header-import:
 	xcrun swiftc -typecheck -warnings-as-errors -import-objc-header $(HEADER) crates/$(FFI_CRATE)/swift/HeaderImport.swift

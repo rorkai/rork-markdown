@@ -19,7 +19,7 @@ Use invented names such as `example.com` and Acme, and name the company only as 
 
 ## Before you change anything
 
-Run `make setup` once after cloning. It points Git at the hooks in `.githooks` and builds the check tools in `Tools`. `make check` runs the same lint, tests and documentation build as CI, on one simulator. CI also checks each pull request's title and description, and the message of each of its commits. [CONTRIBUTING.md](CONTRIBUTING.md) lists the other commands.
+Run `make setup` once after cloning. It installs the tools that `mise.toml` pins, points Git at the hooks in `.githooks` and builds the check tools in `Tools`. `make check` runs the same lint, tests and documentation build as CI, on one simulator. CI also checks each pull request's title and description, and the message of each of its commits. [CONTRIBUTING.md](CONTRIBUTING.md) lists the other commands.
 
 Read the documents that cover your change before you edit.
 

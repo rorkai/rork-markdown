@@ -6,9 +6,9 @@ Thank you for helping. The library is in early development, so open an issue bef
 
 You need a Mac with Xcode 27.2 and an iOS 26 or later simulator runtime. CI lints with Xcode 27.2. swift-format ships with Xcode and its output can change between versions, so format with the same Xcode.
 
-The Rust crates also need rustup, which installs the toolchain that `rust-toolchain.toml` pins the first time Cargo runs. Install cbindgen 0.29.4 with `cargo install --locked cbindgen --version 0.29.4`. It generates the C header, and a different version can generate a different header.
+The Rust crates also need rustup, which installs the toolchain that `rust-toolchain.toml` pins the first time Cargo runs. Every other command-line tool comes from [mise](https://mise.jdx.dev), which `mise.toml` configures and `mise.lock` pins to exact versions with their checksums. Install mise 2026.11.14 or later. Swift and swift-format still come from Xcode.
 
-Clone the repository and run `make setup` once. It builds the check tools in `Tools`, then sets Git's `core.hooksPath` to `.githooks`. From then on, every commit lints the files as they are staged, not as they are in the working tree, and checks the commit message. Every push checks the message of each commit it sends, because a message cannot change after the push without a force-push.
+Clone the repository and run `make setup` once. It installs the pinned tools with mise, which asks you once to trust the repository's `mise.toml`. It then builds the check tools in `Tools` and sets Git's `core.hooksPath` to `.githooks`. The Makefile runs each pinned tool through `mise exec`, so you never need a version of your own. On Linux mise downloads cbindgen and checks it against the lockfile. On macOS, where cbindgen publishes no binary, mise builds it from source with `cargo install --locked`. From then on, every commit lints the files as they are staged, not as they are in the working tree, and checks the commit message. Every push checks the message of each commit it sends, because a message cannot change after the push without a force-push.
 
 | Command | What it does |
 | --- | --- |
