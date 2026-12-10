@@ -3,7 +3,7 @@ SWIFT_FORMAT := xcrun swift-format
 TOOLS_PACKAGE ?= Tools
 TOOLS_BUILD ?= $(TOOLS_PACKAGE)/.build
 TOOLS = $(SWIFT) run --quiet --package-path "$(TOOLS_PACKAGE)" --scratch-path "$(TOOLS_BUILD)"
-SWIFT_SOURCES := Package.swift Sources Tests Tools/Package.swift Tools/Sources Tools/Tests crates/rork-markdown-ffi/swift
+SWIFT_SOURCES := Package.swift ios Tools/Package.swift Tools/Sources Tools/Tests
 SCHEME := rork-markdown
 DERIVED_DATA := .build/xcode
 NEWEST_IPHONE = $(shell xcrun simctl list devices available iPhone | grep -Eo '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}' | tail -1)
@@ -12,11 +12,12 @@ ROOT ?= .
 REVISIONS ?= origin/main..HEAD
 CARGO := cargo
 CBINDGEN ?= mise exec -- cbindgen
+GRADLE := mise exec -- android/gradlew --project-dir android
 FFI_CRATE := rork-markdown-ffi
 HEADER := crates/$(FFI_CRATE)/include/rork_markdown.h
 CBINDGEN_ARGUMENTS = --config crates/$(FFI_CRATE)/cbindgen.toml --crate $(FFI_CRATE)
 
-.PHONY: setup format lint check-message check-commits test-tools build test docs header check-rust check-header-import check
+.PHONY: setup format lint check-message check-commits test-tools build test docs header check-rust check-header-import check-android check
 
 setup:
 	mise install
@@ -60,6 +61,9 @@ check-rust:
 	@expected=$$(mktemp) && trap 'rm -f "$$expected"' EXIT && $(CBINDGEN) $(CBINDGEN_ARGUMENTS) --output "$$expected" && cmp -s "$$expected" $(HEADER) || { echo "$(HEADER) does not match the FFI crate. Run make header and commit the result." >&2; exit 1; }
 
 check-header-import:
-	xcrun swiftc -typecheck -warnings-as-errors -import-objc-header $(HEADER) crates/$(FFI_CRATE)/swift/HeaderImport.swift
+	xcrun swiftc -typecheck -warnings-as-errors -import-objc-header $(HEADER) ios/HeaderImport/HeaderImport.swift
 
-check: lint check-rust check-header-import test-tools test docs
+check-android:
+	$(GRADLE) build
+
+check: lint check-rust check-header-import check-android test-tools test docs

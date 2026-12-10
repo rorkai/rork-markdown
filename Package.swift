@@ -16,10 +16,15 @@ let package = Package(
         .library(name: "RorkMarkdown", targets: ["RorkMarkdown"])
     ],
     targets: [
-        .target(name: "RorkMarkdown", swiftSettings: swiftSettings),
+        .target(
+            name: "RorkMarkdown",
+            path: "ios/Sources/RorkMarkdown",
+            swiftSettings: swiftSettings
+        ),
         .testTarget(
             name: "RorkMarkdownTests",
             dependencies: ["RorkMarkdown"],
+            path: "ios/Tests/RorkMarkdownTests",
             swiftSettings: swiftSettings
         ),
     ],
