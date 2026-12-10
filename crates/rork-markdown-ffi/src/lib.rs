@@ -51,7 +51,8 @@ pub const RMD_POISONED: RmdStatus = 5_u32;
 /// The call caught a panic, and its outputs are empty.
 pub const RMD_PANIC: RmdStatus = 6_u32;
 
-/// This build does not implement the export or the option.
+/// This build does not implement the export or the option. The parser is unchanged, and the call's
+/// output pointers and lengths are empty.
 pub const RMD_UNSUPPORTED: RmdStatus = 7_u32;
 
 /// The version of this C ABI, which `rmd_abi_version` returns.
@@ -95,9 +96,6 @@ pub extern "C" fn rmd_abi_version() -> u32 {
 ///
 /// No option flags are defined yet, so `flags` must be 0. A flag that this build does not know
 /// returns `RMD_UNSUPPORTED`. A null `out_parser` returns `RMD_INVALID`.
-///
-/// This build has no parser yet. Until the parser lands, a call with a valid `out_parser` returns
-/// `RMD_UNSUPPORTED` for every value of `flags` and leaves `out_parser` null.
 ///
 /// # Safety
 ///

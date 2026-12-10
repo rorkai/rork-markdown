@@ -85,7 +85,8 @@ typedef uint32_t RmdStatus;
 #define RMD_PANIC 6u
 
 /**
- * This build does not implement the export or the option.
+ * This build does not implement the export or the option. The parser is unchanged, and the call's
+ * output pointers and lengths are empty.
  */
 #define RMD_UNSUPPORTED 7u
 
@@ -107,9 +108,6 @@ uint32_t rmd_abi_version(void);
  *
  * No option flags are defined yet, so `flags` must be 0. A flag that this build does not know
  * returns `RMD_UNSUPPORTED`. A null `out_parser` returns `RMD_INVALID`.
- *
- * This build has no parser yet. Until the parser lands, a call with a valid `out_parser` returns
- * `RMD_UNSUPPORTED` for every value of `flags` and leaves `out_parser` null.
  *
  * # Safety
  *
