@@ -55,3 +55,20 @@ url = "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0
 [tools.java."platforms.macos-x64"]
 checksum = "sha256:1b5eff1741bb83d32e2e19aade71452bb42e40f047c01d3e178d438304c9a26d"
 url = "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_mac_hotspot_21.0.13.1_2.tar.gz"
+
+[[tools.tuist]]
+version = "4.214.1"
+backend = "aqua:tuist/tuist"
+specifiers = ["4.214.1"]
+
+[tools.tuist."platforms.macos-arm64"]
+checksum = "sha256:c9fb90582126d30380e9348da2c84d9c4ab08d59cded454f6bd8ef60bd93c759"
+checksum_source = "mise-versions"
+url = "https://github.com/tuist/tuist/releases/download/4.214.1/tuist.zip"
+url_api = "https://api.github.com/repos/tuist/tuist/releases/assets/691940861"
+
+[tools.tuist."platforms.macos-x64"]
+checksum = "sha256:c9fb90582126d30380e9348da2c84d9c4ab08d59cded454f6bd8ef60bd93c759"
+checksum_source = "mise-versions"
+url = "https://github.com/tuist/tuist/releases/download/4.214.1/tuist.zip"
+url_api = "https://api.github.com/repos/tuist/tuist/releases/assets/691940861"
