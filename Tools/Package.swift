@@ -15,6 +15,7 @@ let package = Package(
     products: [
         .executable(name: "check-swift", targets: ["check-swift"]),
         .executable(name: "check-text", targets: ["check-text"]),
+        .executable(name: "check-rust-source", targets: ["check-rust-source"]),
     ],
     dependencies: [
         .package(url: "https://github.com/swiftlang/swift-markdown.git", exact: "0.9.0"),
@@ -35,6 +36,11 @@ let package = Package(
             ],
             swiftSettings: swiftSettings
         ),
+        .target(
+            name: "RustRules",
+            dependencies: ["RepositoryRules"],
+            swiftSettings: swiftSettings
+        ),
         .executableTarget(
             name: "check-text",
             dependencies: ["RepositoryRules"],
@@ -45,9 +51,19 @@ let package = Package(
             dependencies: ["RepositoryRules", "SwiftRules"],
             swiftSettings: swiftSettings
         ),
+        .executableTarget(
+            name: "check-rust-source",
+            dependencies: ["RepositoryRules", "RustRules"],
+            swiftSettings: swiftSettings
+        ),
         .testTarget(
             name: "RepositoryRulesTests",
             dependencies: ["RepositoryRules"],
+            swiftSettings: swiftSettings
+        ),
+        .testTarget(
+            name: "RustRulesTests",
+            dependencies: ["RepositoryRules", "RustRules"],
             swiftSettings: swiftSettings
         ),
         .testTarget(

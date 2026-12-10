@@ -13,7 +13,7 @@ Clone the repository and run `make setup` once. It builds the check tools in `To
 | Command | What it does |
 | --- | --- |
 | `make format` | Formats the Swift sources in place. |
-| `make lint` | Runs swift-format, then checks Swift comments and documentation and Markdown prose. |
+| `make lint` | Runs swift-format, then checks comments and documentation in Swift and Rust, and Markdown prose. |
 | `make check-commits` | Checks the message of each commit on the branch that is not on `main`. |
 | `make test-tools` | Runs the tests of the check tools. |
 | `make build` | Builds the package for the iOS simulator. |

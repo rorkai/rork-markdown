@@ -29,6 +29,7 @@ format:
 lint:
 	cd "$(ROOT)" && $(SWIFT_FORMAT) lint --strict --recursive --parallel $(SWIFT_SOURCES)
 	$(TOOLS) check-swift --root "$(ROOT)"
+	$(TOOLS) check-rust-source --root "$(ROOT)"
 	$(TOOLS) check-text markdown --root "$(ROOT)"
 
 check-message:

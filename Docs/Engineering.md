@@ -16,6 +16,7 @@ This document holds the standards that every change meets. It records what is se
 
 - Force unwraps, `try!` and implicitly unwrapped optionals are not allowed, and swift-format rejects them. State an invariant with `guard` and handle the failure. Use `preconditionFailure` only for a programming error inside the library, with a message that names the broken assumption.
 - No input crashes or hangs the library. A document of any size or nesting depth renders in time and memory that grow in proportion to its length. [SECURITY.md](../SECURITY.md) lists what counts as a vulnerability.
+- Only a crate that exports functions to another language, such as the FFI crate behind the C ABI, holds `unsafe` code. Every other crate starts with `#![forbid(unsafe_code)]`.
 
 ## Concurrency
 
