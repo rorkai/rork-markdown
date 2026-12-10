@@ -5,5 +5,5 @@ locked = true
 cargo.binstall = false
 
 [tools]
-"github:mozilla/cbindgen" = { version = "0.29.4", os = ["linux"], platforms = { linux-x64 = { asset_pattern = "cbindgen-ubuntu22.04" }, linux-arm64 = { asset_pattern = "cbindgen-ubuntu22.04-aarch64" } } }
+"github:mozilla/cbindgen" = { version = "0.29.4", os = ["linux"], rename_exe = "cbindgen", platforms = { linux-x64 = { asset_pattern = "cbindgen-ubuntu22.04" }, linux-arm64 = { asset_pattern = "cbindgen-ubuntu22.04-aarch64" } } }
 "cargo:cbindgen" = { version = "0.29.4", os = ["macos"] }
