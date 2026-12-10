@@ -63,3 +63,11 @@ Performance numbers in a pull request come from the benchmark, measured this way
 - Measure on an otherwise idle machine, and say so in the pull request when the machine was busy.
 
 A timing from a simulator compares two versions of the code. It says nothing about how fast a phone is, so name the hardware with every number.
+
+## Panics
+
+Each export of the C ABI catches a panic inside itself and leaves a defined state behind. A panic in a call that takes a parser poisons that parser, an export never leaves an output set after a panic, and `rmd_buffer_release` and `rmd_free` clear the caller's pointer before anything can panic. `make check-panics` proves this on a Release build of the stub core in `crates/rork-markdown-stub`. It links the stub into the Swift program in `ios/PanicChecks`, makes each export panic once, and prints one line per export with every promise the export broke.
+
+The stub's `panic-injection` feature makes an export panic while the `RMD_INJECT_PANIC` environment variable holds its name, such as `rmd_append`. The program sets the variable right before one call and removes it right after. A build without the feature holds no injection code, so a size measured without it is the size an app ships. Another crate behind the C ABI, such as the FFI crate, can take the same feature, and the same program then checks it.
+
+The stub declares the same exports and constants as the FFI crate. `make check-stub-abi` generates both crates' declarations with cbindgen, leaving out the documentation, and fails if they differ.

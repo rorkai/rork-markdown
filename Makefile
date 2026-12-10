@@ -16,8 +16,12 @@ GRADLE := mise exec -- android/gradlew --project-dir android
 FFI_CRATE := rork-markdown-ffi
 HEADER := crates/$(FFI_CRATE)/include/rork_markdown.h
 CBINDGEN_ARGUMENTS = --config crates/$(FFI_CRATE)/cbindgen.toml --crate $(FFI_CRATE)
+STUB_CRATE := rork-markdown-stub
+STUB_DECLARATIONS = $(CBINDGEN) --quiet --config crates/$(STUB_CRATE)/cbindgen.toml
+STUB_BUILD := .build/stub
+PANIC_CHECKS := ios/PanicChecks
 
-.PHONY: setup format lint check-message check-commits test-tools build test docs header check-rust check-header-import check-android check
+.PHONY: setup format lint check-message check-commits test-tools build test docs header check-rust check-stub-abi check-header-import check-panics check-android check
 
 setup:
 	mise install
@@ -54,16 +58,28 @@ docs:
 header:
 	$(CBINDGEN) $(CBINDGEN_ARGUMENTS) --output $(HEADER)
 
-check-rust:
+check-rust: check-stub-abi
 	$(CARGO) fmt --all --check
 	$(CARGO) clippy --workspace --all-targets --locked -- -D warnings
+	$(CARGO) clippy -p $(STUB_CRATE) --all-targets --locked --features panic-injection -- -D warnings
 	$(CARGO) test --workspace --locked
 	@expected=$$(mktemp) && trap 'rm -f "$$expected"' EXIT && $(CBINDGEN) $(CBINDGEN_ARGUMENTS) --output "$$expected" && cmp -s "$$expected" $(HEADER) || { echo "$(HEADER) does not match the FFI crate. Run make header and commit the result." >&2; exit 1; }
+
+check-stub-abi:
+	@ffi=$$(mktemp) && stub=$$(mktemp) && trap 'rm -f "$$ffi" "$$stub"' EXIT && $(STUB_DECLARATIONS) --crate $(FFI_CRATE) --output "$$ffi" && $(STUB_DECLARATIONS) --crate $(STUB_CRATE) --output "$$stub" && diff -u "$$ffi" "$$stub" || { echo "The exports or constants of crates/$(STUB_CRATE) differ from the C ABI in $(HEADER). Give the stub the same declarations as the FFI crate." >&2; exit 1; }
 
 check-header-import:
 	xcrun swiftc -typecheck -warnings-as-errors -import-objc-header $(HEADER) ios/HeaderImport/HeaderImport.swift
 
+check-panics:
+	$(CARGO) build --release --locked -p $(STUB_CRATE) --features panic-injection --target-dir $(STUB_BUILD)/target
+	mkdir -p $(STUB_BUILD)/include
+	cp $(HEADER) $(STUB_BUILD)/include/
+	printf 'module CRorkMarkdown {\n    header "rork_markdown.h"\n    export *\n}\n' > $(STUB_BUILD)/include/module.modulemap
+	xcrun swiftc -O -swift-version 6 -warnings-as-errors -I $(STUB_BUILD)/include $(PANIC_CHECKS)/PanicChecks.swift $(PANIC_CHECKS)/main.swift $(STUB_BUILD)/target/release/librork_markdown_stub.a -o $(STUB_BUILD)/panic-checks
+	$(STUB_BUILD)/panic-checks
+
 check-android:
 	$(GRADLE) build
 
-check: lint check-rust check-header-import check-android test-tools test docs
+check: lint check-rust check-header-import check-panics check-android test-tools test docs

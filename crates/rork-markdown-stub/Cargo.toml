@@ -1,0 +1,18 @@
+[package]
+name = "rork-markdown-stub"
+description = "A stand-in for the rork-markdown core behind the same C ABI, for packaging and panic tests."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+panic-injection = []
+
+[lints]
+workspace = true
+
+[lib]
+crate-type = ["staticlib"]
