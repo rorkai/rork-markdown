@@ -96,9 +96,6 @@ pub extern "C" fn rmd_abi_version() -> u32 {
 /// No option flags are defined yet, so `flags` must be 0. A flag that this build does not know
 /// returns `RMD_UNSUPPORTED`. A null `out_parser` returns `RMD_INVALID`.
 ///
-/// This build has no parser yet. Until the parser lands, a call with a valid `out_parser` returns
-/// `RMD_UNSUPPORTED` for every value of `flags` and leaves `out_parser` null.
-///
 /// # Safety
 ///
 /// `out_parser` is null or points to aligned storage for a pointer, which may be uninitialized.
