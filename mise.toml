@@ -1,7 +1,6 @@
 min_version = "2026.11.14"
 
 [settings]
-locked = true
 cargo.binstall = false
 
 [tools]
