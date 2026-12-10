@@ -85,7 +85,8 @@ typedef uint32_t RmdStatus;
 #define RMD_PANIC 6u
 
 /**
- * This build does not implement the export or the option.
+ * This build does not implement the export or the option. The parser is unchanged, and the call's
+ * output pointers and lengths are empty.
  */
 #define RMD_UNSUPPORTED 7u
 
