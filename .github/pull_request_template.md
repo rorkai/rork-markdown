@@ -1,17 +1,17 @@
-<!-- Replace this line with one sentence that says what is different after this pull request, with the number that measures it when there is one. -->
+<!-- Replace this line with one or two sentences of at most 40 words that say what this pull request does, with the number that measures it when there is one. -->
 
 ## Problem
 
-<!-- What was wrong, and how would someone notice? -->
+<!-- What went wrong or was missing, and for whom. Link where it showed up, and say enough that the text stands without the link. -->
 
-## Change
+## Solution
 
-<!-- What this pull request does about it, starting with what changes for apps that use the library. -->
+<!-- What changed and why it is done this way, starting with what changes for apps that use the library. Name the alternative you rejected when a reviewer needs it to decide. -->
 
-## Testing
+## Verification
 
-<!-- What you ran on the real surface and what it showed. Quote only the output lines that prove it. -->
+<!-- Where you ran the change, such as the demo app on a simulator, the benchmark or the parity harness, and what it showed. Screenshots and recordings go here. -->
 
-## Known issues
+## Notes
 
-<!-- What a reader will run into or has to decide on. Write "None." when nothing is. -->
+<!-- Optional. Follow-up pull requests and known limits of the change, one sentence each. Delete this section when there is nothing to note. -->

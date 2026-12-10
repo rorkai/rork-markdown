@@ -140,11 +140,12 @@ struct ProseTests {
     func readmeFeatureList() {
         let text = """
             - **Streaming first.** An update changes only the blocks it touches.
+            - **Streaming:** An update changes only the blocks it touches.
 
             **Streaming first.** An update changes only the blocks it touches.
             """
-        #expect(markdownProblemLines(text, kind: .readme) == [3])
-        #expect(markdownProblemLines(text) == [1, 3])
+        #expect(markdownProblemLines(text, kind: .readme) == [4])
+        #expect(markdownProblemLines(text) == [1, 2, 4])
     }
 
     @Test("A Markdown file with Windows line endings reports the same lines")
