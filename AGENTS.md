@@ -36,7 +36,7 @@ The [pull-request](.agents/skills/pull-request/SKILL.md) skill takes a change fr
 - Write the code from scratch. Study other renderers for behaviour, test cases and benchmarks, but never copy, port or translate their source. The only exception is a dedicated pull request that a maintainer approves first, which adapts code under its licence and adds a `NOTICE` entry, as [Docs/CleanRoom.md](Docs/CleanRoom.md) describes.
 - Fix the cause, not the place where the symptom showed up. Nearby code is not a specification, so do not copy a workaround because it is already there.
 - Prove a change on its real surface before you open its pull request. That surface is the demo app on a simulator, the benchmark or the parity harness, as [Docs/Testing.md](Docs/Testing.md) explains. Add a test only when it fails without your change or covers logic nobody can check by reading it.
-- Write no `//` or `/* */` comments in Swift or Rust. A reason a caller needs goes in a doc comment, and the history of a change goes in its commit message. The one exception is a `// SAFETY:` comment on an `unsafe` block in the FFI crate. `make lint` enforces the rule for Swift, and reviewers enforce it for Rust until its check lands with the first crate.
+- Write no `//` or `/* */` comments in Swift or Rust. A reason a caller needs goes in a doc comment, and the history of a change goes in its commit message. The one exception is a `// SAFETY:` comment directly above the `unsafe` code it justifies. `make lint` enforces the rule in both languages.
 - Write every text for a reader who has none of your context. The work is the author's, so never write that someone asked for it, that an agent acted for someone, or what was said in a private conversation, and never credit a tool or a model.
 - Never bypass a hook with `--no-verify`, and never merge a pull request. A maintainer merges it with a merge commit, which takes the pull request's title and description.
 - Every commit on a branch lands in `main` as it is, so each one stands on its own. It has a Conventional Commits subject, a message that explains why, and nothing internal. Once review starts, never rewrite the branch's commits or force-push it.
@@ -45,7 +45,7 @@ The [pull-request](.agents/skills/pull-request/SKILL.md) skill takes a change fr
 
 ## Review guidelines
 
-`codex review` reads this file when it reviews a branch, as the [pull-request](.agents/skills/pull-request/SKILL.md) skill describes. Judge a change against these rules. The tools in `Tools` and swift-format already check formatting, `//` and `/* */` comments in Swift, missing doc comments on public API and the punctuation rules of [Docs/Writing.md](Docs/Writing.md), so leave those to CI.
+`codex review` reads this file when it reviews a branch, as the [pull-request](.agents/skills/pull-request/SKILL.md) skill describes. Judge a change against these rules. The tools in `Tools` and swift-format already check formatting, `//` and `/* */` comments in Swift and Rust, missing doc comments on public API and the punctuation rules of [Docs/Writing.md](Docs/Writing.md), so leave those to CI.
 
 ### Prose
 
@@ -75,8 +75,7 @@ The [pull-request](.agents/skills/pull-request/SKILL.md) skill takes a change fr
 
 ### Comments that no tool checks
 
-- Rust files hold no `//` or `/* */` comments, apart from a `// SAFETY:` comment on an `unsafe` block in the FFI crate. A public Rust item has a `///` or `//!` rustdoc comment.
-- YAML files, shell scripts, the Makefile and the hooks in `.githooks` hold no `#` comments, apart from a shebang line and the version after a pinned action SHA.
+YAML files, shell scripts, the Makefile and the hooks in `.githooks` hold no `#` comments, apart from a shebang line and the version after a pinned action SHA.
 
 ### Workflows
 
