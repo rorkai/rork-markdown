@@ -94,7 +94,6 @@ static STRAIGHT_QUOTE: LazyLock<Regex> = LazyLock::new(|| text::pattern(r#""[^"]
 static CURLY_QUOTE: LazyLock<Regex> = LazyLock::new(|| text::pattern("“[^”]*”"));
 static LOW_QUOTE: LazyLock<Regex> = LazyLock::new(|| text::pattern("„[^“”]*[“”]"));
 static GUILLEMETS: LazyLock<Regex> = LazyLock::new(|| text::pattern("«[^»]*»"));
-static EN_DASH_BETWEEN_DIGITS: LazyLock<Regex> = LazyLock::new(|| text::pattern(r"\d–\d"));
 static PARAMETER_FIELD: LazyLock<Regex> = LazyLock::new(|| text::pattern(r"(?i)^Parameter \S+$"));
 static TRAILER_LABEL: LazyLock<Regex> =
     LazyLock::new(|| text::pattern("^[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)+$"));
@@ -157,7 +156,7 @@ pub fn documentation_findings(markdown: &str, path: &str, first_line: usize) -> 
 pub fn punctuation_problems(line: &str) -> Vec<&'static str> {
     let text = without_quoted_material(line);
     let mut problems = Vec::new();
-    if text.contains('—') || text.contains('―') {
+    if text::contains_characters(&text, "—") || text::contains_characters(&text, "―") {
         problems.push(EM_DASH_MESSAGE);
     }
     if has_spaced_dash(&text) {
@@ -239,10 +238,29 @@ fn without_quoted_material(text: &str) -> String {
 }
 
 fn has_spaced_dash(text: &str) -> bool {
-    if text.contains(" - ") || text.contains(" -- ") || text.contains(" – ") {
+    if [" - ", " -- ", " – "]
+        .iter()
+        .any(|dash| text::contains_characters(text, dash))
+    {
         return true;
     }
-    EN_DASH_BETWEEN_DIGITS.replace_all(text, "").contains('–')
+    let characters: Vec<&str> = text.graphemes(true).collect();
+    let mut index = 0;
+    while let Some(&character) = characters.get(index) {
+        let is_number_range = text::is_number(character)
+            && characters.get(index + 1) == Some(&"–")
+            && characters
+                .get(index + 2)
+                .is_some_and(|next| text::is_number(next));
+        if is_number_range {
+            index += 3;
+        } else if character == "–" {
+            return true;
+        } else {
+            index += 1;
+        }
+    }
+    false
 }
 
 fn chains_clauses(text: &str) -> bool {
@@ -262,7 +280,7 @@ fn ends_english_clause(character: &str) -> bool {
     let Some(scalar) = character.chars().next() else {
         return false;
     };
-    if scalar.is_numeric() || ")]}\"'’”%".contains(character) {
+    if text::is_number(character) || ")]}\"'’”%".contains(character) {
         return true;
     }
     scalar.is_alphabetic()
@@ -349,7 +367,7 @@ mod tests {
         },
     ];
 
-    const ACCEPTED: [Sample; 2] = [
+    const ACCEPTED: [Sample; 3] = [
         Sample {
             name: "Plain sentences",
             text: indoc! {"
@@ -402,6 +420,12 @@ mod tests {
 
                 Sizes 1–16 render, and https://example.org/a;b stays a link.
             "#},
+            lines: &[],
+        },
+        Sample {
+            name: "Ranges of any numerals and dashes with a mark joined to them",
+            text: "Pages ①–③, Ⅰ–Ⅳ, ²–³, ½–¾, 一–三 and 1\u{301}–2 render.\n\n\
+                   The mark x \u{2013}\u{301} y and x \u{2014}\u{301} y joins no clauses.\n",
             lines: &[],
         },
     ];
