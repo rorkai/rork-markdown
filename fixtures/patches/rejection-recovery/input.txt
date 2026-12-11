@@ -1,0 +1,12 @@
+append "One"
+patch 1.bin
+append "\n\nTwo"
+patch 2.bin
+append "\n\nThree"
+patch 3.bin
+patch 4.bin
+append "\n\nFour"
+patch 5.bin
+patch 6.bin
+append "\n\nFive"
+patch 7.bin

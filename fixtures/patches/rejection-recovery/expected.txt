@@ -1,0 +1,71 @@
+> append "One"
+> patch 1.bin
+applied
+model generation=1 revision=1
+block 1
+  paragraph 0..3
+    text 0..3 "One"
+> append "\n\nTwo"
+> patch 2.bin
+rejected missing-block
+request snapshot
+model generation=1 revision=1 awaiting-snapshot
+block 1
+  paragraph 0..3
+    text 0..3 "One"
+> append "\n\nThree"
+> patch 3.bin
+ignored awaiting-snapshot
+model generation=1 revision=1 awaiting-snapshot
+block 1
+  paragraph 0..3
+    text 0..3 "One"
+> patch 4.bin
+rejected duplicate-block
+plain text
+model generation=1 revision=1 plain-text
+block 1
+  paragraph 0..3
+    text 0..3 "One"
+> append "\n\nFour"
+> patch 5.bin
+ignored awaiting-snapshot
+request snapshot
+model generation=1 revision=1 awaiting-snapshot plain-text
+block 1
+  paragraph 0..3
+    text 0..3 "One"
+> patch 6.bin
+applied
+model generation=1 revision=4
+block 1
+  paragraph 0..3
+    text 0..3 "One"
+block 2
+  paragraph 5..8
+    text 5..8 "Two"
+block 3
+  paragraph 10..15
+    text 10..15 "Three"
+block 4
+  paragraph 17..21
+    text 17..21 "Four"
+> append "\n\nFive"
+> patch 7.bin
+applied
+model generation=1 revision=5
+block 1
+  paragraph 0..3
+    text 0..3 "One"
+block 2
+  paragraph 5..8
+    text 5..8 "Two"
+block 3
+  paragraph 10..15
+    text 10..15 "Three"
+block 4
+  paragraph 17..21
+    text 17..21 "Four"
+block 5
+  paragraph 23..27
+    text 23..27 "Five"

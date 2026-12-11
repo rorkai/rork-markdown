@@ -1,0 +1,37 @@
+> append "One\n\nTwo\n"
+> patch 1.bin
+applied
+model generation=1 revision=1
+block 1
+  paragraph 0..3
+    text 0..3 "One"
+> patch 2.bin
+applied
+model generation=1 revision=2
+block 1
+  paragraph 0..3
+    text 0..3 "One"
+block 2
+  paragraph 5..8
+    text 5..8 "Two"
+> patch 3.bin
+applied
+model generation=1 revision=2
+block 1
+  paragraph 0..3
+    text 0..3 "One"
+block 2
+  heading 5..8 values=2,0,0,0
+    text 5..8 "Two"
+> patch 4.bin
+applied
+model generation=1 revision=3
+block 2
+  heading 5..8 values=2,0,0,0
+    text 5..8 "Two"
+> patch 5.bin
+dropped older-revision
+model generation=1 revision=3
+block 2
+  heading 5..8 values=2,0,0,0
+    text 5..8 "Two"

@@ -1,0 +1,6 @@
+append "One\n\nTwo\n"
+patch 1.bin
+patch 2.bin
+patch 3.bin
+patch 4.bin
+patch 5.bin

@@ -1,0 +1,14 @@
+> append "Title"
+> patch 1.bin
+applied
+model generation=1 revision=1
+block 1
+  paragraph 0..5
+    text 0..5 "Title"
+> append "\n==="
+> patch 2.bin
+applied
+model generation=1 revision=2
+block 1
+  heading 0..9 flags=1 values=1,0,0,0
+    text 0..5 "Title"

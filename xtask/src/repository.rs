@@ -11,8 +11,13 @@ use crate::prose::{self, ProseKind};
 
 /// The pathspecs of the Markdown files that the prose check reads by default.
 ///
-/// Files under a `Fixtures` directory are input for tests, not prose, so they are left out.
-pub const MARKDOWN_PATHSPECS: [&str; 2] = ["*.md", ":(exclude,glob)**/Fixtures/**"];
+/// Files under a `Fixtures` directory or the root `fixtures` directory are input for tests, not
+/// prose, so they are left out.
+pub const MARKDOWN_PATHSPECS: [&str; 3] = [
+    "*.md",
+    ":(exclude,glob)**/Fixtures/**",
+    ":(exclude,glob)fixtures/**",
+];
 
 /// What a tracked file holds.
 pub enum Contents {
@@ -273,6 +278,7 @@ mod tests {
     fn markdown_under_a_fixtures_directory_is_test_input_not_prose() {
         let temporary = TemporaryRepository::new();
         temporary.write("Two clauses; one line.\n", "Tests/Fixtures/sample.md");
+        temporary.write("Two clauses; one line.\n", "fixtures/cases/sample.md");
         temporary.write("One clause.\n", "README.md");
         temporary.git(&["add", "."]);
         let paths = temporary

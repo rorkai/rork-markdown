@@ -269,6 +269,10 @@ name = "rork-markdown-ffi"
 version = "0.1.0"
 
 [[package]]
+name = "rork-markdown-oracle"
+version = "0.1.0"
+
+[[package]]
 name = "rork-markdown-stub"
 version = "0.1.0"
 

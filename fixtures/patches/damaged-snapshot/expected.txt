@@ -1,0 +1,69 @@
+> append "A\n\nB\n\nC"
+> patch 1.bin
+applied
+model generation=1 revision=1
+block 1
+  paragraph 0..1
+    text 0..1 "A"
+> patch 2.bin
+gap
+request snapshot
+model generation=1 revision=1 awaiting-snapshot
+block 1
+  paragraph 0..1
+    text 0..1 "A"
+> patch 3.bin
+rejected truncated
+request snapshot
+model generation=1 revision=1 awaiting-snapshot
+block 1
+  paragraph 0..1
+    text 0..1 "A"
+> no-snapshot
+plain text
+model generation=1 revision=1 plain-text
+block 1
+  paragraph 0..1
+    text 0..1 "A"
+> append "\n\nD"
+> patch 4.bin
+ignored awaiting-snapshot
+request snapshot
+model generation=1 revision=1 awaiting-snapshot plain-text
+block 1
+  paragraph 0..1
+    text 0..1 "A"
+> patch 5.bin
+applied
+model generation=1 revision=4
+block 1
+  paragraph 0..1
+    text 0..1 "A"
+block 2
+  paragraph 3..4
+    text 3..4 "B"
+block 3
+  paragraph 6..7
+    text 6..7 "C"
+block 4
+  paragraph 9..10
+    text 9..10 "D"
+> append "\n\nE"
+> patch 6.bin
+applied
+model generation=1 revision=5
+block 1
+  paragraph 0..1
+    text 0..1 "A"
+block 2
+  paragraph 3..4
+    text 3..4 "B"
+block 3
+  paragraph 6..7
+    text 6..7 "C"
+block 4
+  paragraph 9..10
+    text 9..10 "D"
+block 5
+  paragraph 12..13
+    text 12..13 "E"

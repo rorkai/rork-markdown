@@ -1,0 +1,97 @@
+> append "A\n\nB\n\nC\n\nD"
+> patch 1.bin
+applied
+model generation=1 revision=1
+block 1
+  paragraph 0..1
+    text 0..1 "A"
+> patch 2.bin
+applied
+model generation=1 revision=2
+block 1
+  paragraph 0..1
+    text 0..1 "A"
+block 2
+  paragraph 3..4
+    text 3..4 "B"
+> patch 3.bin
+gap
+request snapshot
+model generation=1 revision=2 awaiting-snapshot
+block 1
+  paragraph 0..1
+    text 0..1 "A"
+block 2
+  paragraph 3..4
+    text 3..4 "B"
+> append "\n\nE"
+> patch 4.bin
+ignored awaiting-snapshot
+model generation=1 revision=2 awaiting-snapshot
+block 1
+  paragraph 0..1
+    text 0..1 "A"
+block 2
+  paragraph 3..4
+    text 3..4 "B"
+> patch 5.bin
+applied
+model generation=1 revision=5
+block 1
+  paragraph 0..1
+    text 0..1 "A"
+block 2
+  paragraph 3..4
+    text 3..4 "B"
+block 3
+  paragraph 6..7
+    text 6..7 "C"
+block 4
+  paragraph 9..10
+    text 9..10 "D"
+block 5
+  paragraph 12..13
+    text 12..13 "E"
+> append "\n\nF"
+> patch 6.bin
+applied
+model generation=1 revision=6
+block 1
+  paragraph 0..1
+    text 0..1 "A"
+block 2
+  paragraph 3..4
+    text 3..4 "B"
+block 3
+  paragraph 6..7
+    text 6..7 "C"
+block 4
+  paragraph 9..10
+    text 9..10 "D"
+block 5
+  paragraph 12..13
+    text 12..13 "E"
+block 6
+  paragraph 15..16
+    text 15..16 "F"
+> patch 7.bin
+dropped older-revision
+model generation=1 revision=6
+block 1
+  paragraph 0..1
+    text 0..1 "A"
+block 2
+  paragraph 3..4
+    text 3..4 "B"
+block 3
+  paragraph 6..7
+    text 6..7 "C"
+block 4
+  paragraph 9..10
+    text 9..10 "D"
+block 5
+  paragraph 12..13
+    text 12..13 "E"
+block 6
+  paragraph 15..16
+    text 15..16 "F"

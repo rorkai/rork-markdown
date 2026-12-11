@@ -1,0 +1,8 @@
+> append "Hello world"
+> patch 1.bin
+applied
+model generation=1 revision=1
+block 1
+  paragraph 0..11
+    text 0..6 "Hello "
+    unknown kind=200 6..11 "world"

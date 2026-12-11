@@ -1,0 +1,23 @@
+> append "Hel"
+> patch 1.bin
+applied
+model generation=1 revision=1
+block 1
+  paragraph 0..3
+    text 0..3 "Hel"
+> append "lo, wor"
+> patch 2.bin
+applied
+model generation=1 revision=2
+block 1
+  paragraph 0..10
+    text 0..10 "Hello, wor"
+> append "ld **ok**"
+> patch 3.bin
+applied
+model generation=1 revision=3
+block 1
+  paragraph 0..19
+    text 0..13 "Hello, world "
+    strong 13..19
+      text 15..17 "ok"

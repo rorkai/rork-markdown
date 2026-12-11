@@ -23,7 +23,7 @@ STUB_DECLARATIONS = $(CBINDGEN) --quiet --config crates/$(STUB_CRATE)/cbindgen.t
 STUB_BUILD := .build/stub
 PANIC_CHECKS := ios/PanicChecks
 
-.PHONY: setup format lint check-message check-commits test-tools build test docs header check-rust check-stub-abi check-header-import check-panics check-android check
+.PHONY: setup format lint check-message check-commits test-tools build test docs header fixtures check-rust check-stub-abi check-header-import check-panics check-android check
 
 setup:
 	mise install
@@ -62,6 +62,9 @@ docs:
 
 header:
 	$(CBINDGEN) $(CBINDGEN_ARGUMENTS) --output $(HEADER)
+
+fixtures:
+	$(CARGO) run --quiet --locked --package rork-markdown-oracle --bin fixtures
 
 check-rust: check-stub-abi
 	$(CARGO) fmt --all --check

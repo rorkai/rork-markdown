@@ -1,0 +1,7 @@
+append "Old"
+patch 1.bin
+reset 2 "New text"
+patch 2.bin
+patch 3.bin
+patch 4.bin
+patch 5.bin

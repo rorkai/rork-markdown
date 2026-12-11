@@ -1,0 +1,4 @@
+append "Title"
+patch 1.bin
+append "\n==="
+patch 2.bin

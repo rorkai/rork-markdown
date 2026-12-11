@@ -1,0 +1,6 @@
+append "- a\n- b\n"
+patch 1.bin
+append "\n- *c"
+patch 2.bin
+append "*\n"
+patch 3.bin

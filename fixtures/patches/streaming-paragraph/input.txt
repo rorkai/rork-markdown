@@ -1,0 +1,6 @@
+append "Hel"
+patch 1.bin
+append "lo, wor"
+patch 2.bin
+append "ld **ok**"
+patch 3.bin

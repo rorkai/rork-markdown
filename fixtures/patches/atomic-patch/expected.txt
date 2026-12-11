@@ -1,0 +1,14 @@
+> append "One\n\nTwo"
+> patch 1.bin
+applied
+model generation=1 revision=1
+block 1
+  paragraph 0..3
+    text 0..3 "One"
+> patch 2.bin
+rejected missing-block
+request snapshot
+model generation=1 revision=1 awaiting-snapshot
+block 1
+  paragraph 0..3
+    text 0..3 "One"

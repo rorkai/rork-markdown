@@ -1,0 +1,5 @@
+> append "Hello"
+> patch 1.bin
+rejected duplicate-section
+request snapshot
+model generation=1 revision=0 awaiting-snapshot

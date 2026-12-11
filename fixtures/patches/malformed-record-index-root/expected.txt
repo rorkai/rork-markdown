@@ -1,0 +1,14 @@
+> append "Hello"
+> patch 1.bin
+applied
+model generation=1 revision=1
+block 1
+  paragraph 0..5
+    text 0..5 "Hello"
+> patch 2.bin
+rejected record-index
+request snapshot
+model generation=1 revision=1 awaiting-snapshot
+block 1
+  paragraph 0..5
+    text 0..5 "Hello"
