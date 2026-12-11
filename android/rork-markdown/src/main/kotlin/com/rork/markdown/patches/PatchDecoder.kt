@@ -266,6 +266,8 @@ private class OperationReader(
     private val sections: Sections,
     private val isFullReplacement: Boolean,
 ) {
+    private val pooledStrings = HashMap<Long, String>()
+
     fun operations(): List<PatchOperation> {
         val end = sections.operations.end
         var at = sections.operations.offset
@@ -424,12 +426,15 @@ private class OperationReader(
             }
         }
         return List(kind.referenceCount) { reference ->
-            val from = pool.offset + values[reference * 2].toInt()
-            val length = values[reference * 2 + 1].toInt()
-            if (!isWellFormedUtf8(patch, from, from + length)) {
-                reject(PatchFailure.UTF8)
+            val offset = values[reference * 2]
+            val length = values[reference * 2 + 1]
+            pooledStrings.getOrPut((offset shl 32) or length) {
+                val from = pool.offset + offset.toInt()
+                if (!isWellFormedUtf8(patch, from, from + length.toInt())) {
+                    reject(PatchFailure.UTF8)
+                }
+                String(patch, from, length.toInt(), Charsets.UTF_8)
             }
-            String(patch, from, length, Charsets.UTF_8)
         }
     }
 
