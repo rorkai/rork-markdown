@@ -87,8 +87,23 @@ struct BlockText {
         var destination: String?
     }
 
+    /// The depth below the block's root from which records lose their structure.
+    ///
+    /// The text of a record at this depth or deeper shows as plain text, so that the recursion
+    /// over the records stays shallow at any nesting depth.
+    static let maximumDepth: UInt16 = 32
+
     private mutating func appendBlock(at index: Int, context: Context) {
         let record = records[index]
+        guard record.depth < Self.maximumDepth else {
+            appendParagraph(context: context) { text in
+                text.append(
+                    text.segmentText(of: index),
+                    attributes: text.runAttributes(Inline(), context.text)
+                )
+            }
+            return
+        }
         switch record.kind {
         case .paragraph:
             appendParagraph(context: context) { text in
@@ -307,6 +322,10 @@ struct BlockText {
         for child in children(of: parent) {
             let record = records[child]
             var nested = inline
+            guard record.depth < Self.maximumDepth || record.size == 1 else {
+                append(segmentText(of: child), attributes: runAttributes(inline, text))
+                continue
+            }
             switch record.kind {
             case .text:
                 appendSource(of: record, attributes: runAttributes(inline, text))

@@ -162,3 +162,53 @@ func drawingResolvesColoursWithTraits() throws {
     #expect(lightInk < 64, "Text in light appearance is not dark, its brightness is \(lightInk).")
     #expect(darkInk > 192, "Text in dark appearance is not light, its brightness is \(darkInk).")
 }
+
+@Test(
+    "A block nested twenty thousand levels deep lays out and draws its text",
+    arguments: [RecordKind.quote, .emphasis]
+)
+func deeplyNestedBlockLaysOut(kind: RecordKind) throws {
+    let depth = 20_000
+    let text = "Deep text"
+    let marker = kind == .quote ? "> " : "_"
+    let source = Array((String(repeating: marker, count: depth) + text).utf16)
+    let end = UInt32(source.count)
+    let textStart = end - UInt32(text.utf16.count)
+    func record(_ kind: RecordKind, depth: Int, size: Int, start: UInt32) -> PatchRecord {
+        PatchRecord(
+            kind: kind,
+            flags: 0,
+            depth: UInt16(depth),
+            size: UInt32(size),
+            start: start,
+            end: end,
+            values: [0, 0, 0, 0],
+            strings: []
+        )
+    }
+    var records: [PatchRecord] = []
+    if kind == .emphasis {
+        records.append(record(.paragraph, depth: 0, size: depth + 2, start: 0))
+    }
+    let offset = records.count
+    for level in 0..<depth {
+        let start = UInt32(level * marker.utf16.count)
+        records.append(record(kind, depth: level + offset, size: depth - level + 1, start: start))
+    }
+    if kind == .quote {
+        records.append(record(.paragraph, depth: depth, size: 2, start: textStart))
+        records[0].size += 1
+        for index in 1..<depth {
+            records[index].size += 1
+        }
+    }
+    records.append(record(.text, depth: records.count, size: 1, start: textStart))
+    let layout = BlockLayout(
+        block: PatchBlock(id: 1, records: records),
+        source: source,
+        style: TextSize.standard.style,
+        width: LayoutSample.width
+    )
+    #expect(!layout.lines.isEmpty)
+    #expect(InkCanvas(layout).inkBounds != nil, "The nested text draws nothing.")
+}
