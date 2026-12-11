@@ -74,6 +74,8 @@ The core has hard limits on the input it parses. A document past one of them sho
 - iOS 26 or later
 - Xcode 26 or later
 
+The package builds for Mac Catalyst, but nothing tests it there yet.
+
 ## Contributing
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) before you open an issue or a pull request.
