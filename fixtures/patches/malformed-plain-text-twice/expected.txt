@@ -1,0 +1,14 @@
+> append "Hello world"
+> patch 1.bin
+applied
+model generation=1 revision=1 plain-text-from=5
+block 1
+  paragraph 0..5
+    text 0..5 "Hello"
+> patch 2.bin
+rejected plain-text-offset
+request snapshot
+model generation=1 revision=1 plain-text-from=5 awaiting-snapshot
+block 1
+  paragraph 0..5
+    text 0..5 "Hello"

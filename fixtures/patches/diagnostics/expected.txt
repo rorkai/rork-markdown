@@ -1,0 +1,9 @@
+> append "a�b"
+> patch 1.bin
+applied
+replaced-input
+diagnostic replaced-input 1..2 value=0
+model generation=1 revision=1
+block 1
+  paragraph 0..3
+    text 0..3 "a�b"

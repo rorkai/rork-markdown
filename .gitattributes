@@ -1,4 +1,5 @@
 * text=auto eol=lf
 **/Fixtures/** -text
+/fixtures/** -text
 /android/gradlew.bat text eol=crlf
 *.jar binary

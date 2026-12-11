@@ -1,0 +1,5 @@
+append "Para\n\ntail"
+patch 1.bin
+patch 2.bin
+append " that the platform shows as it is"
+patch 3.bin

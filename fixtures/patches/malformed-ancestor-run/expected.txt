@@ -1,0 +1,24 @@
+> append "- a\n- b\n"
+> patch 1.bin
+applied
+model generation=1 revision=1
+block 1
+  list 0..7
+    item 0..3
+      paragraph 2..3
+        text 2..3 "a"
+    item 4..7
+      paragraph 6..7
+        text 6..7 "b"
+> patch 2.bin
+rejected ancestor
+request snapshot
+model generation=1 revision=1 awaiting-snapshot
+block 1
+  list 0..7
+    item 0..3
+      paragraph 2..3
+        text 2..3 "a"
+    item 4..7
+      paragraph 6..7
+        text 6..7 "b"

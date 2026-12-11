@@ -1,0 +1,2 @@
+append "Hello world"
+patch 1.bin

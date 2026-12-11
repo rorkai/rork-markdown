@@ -1,0 +1,49 @@
+> append "Intro\n\n# Title\n\nHello\n"
+> patch 1.bin
+applied
+model generation=1 revision=1
+block 1
+  paragraph 16..21
+    text 16..21 "Hello"
+> patch 2.bin
+applied
+model generation=1 revision=2
+block 2
+  heading 7..14 values=1,0,0,0
+    text 9..14 "Title"
+block 1
+  paragraph 16..21
+    text 16..21 "Hello"
+> patch 3.bin
+applied
+model generation=1 revision=3
+block 3
+  paragraph 0..5
+    text 0..5 "Intro"
+block 2
+  heading 7..14 values=1,0,0,0
+    text 9..14 "Title"
+block 1
+  paragraph 16..21
+    text 16..21 "Hello"
+> patch 4.bin
+applied
+model generation=1 revision=4
+block 3
+  paragraph 0..5
+    text 0..5 "Intro"
+block 1
+  paragraph 16..21
+    text 16..21 "Hello"
+> patch 5.bin
+applied
+model generation=1 revision=5
+block 3
+  paragraph 0..5
+    text 0..5 "Intro"
+block 4
+  heading 7..14 values=2,0,0,0
+    text 9..14 "Title"
+block 1
+  paragraph 16..21
+    text 16..21 "Hello"

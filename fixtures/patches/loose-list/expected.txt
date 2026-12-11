@@ -1,0 +1,43 @@
+> append "- a\n- b\n"
+> patch 1.bin
+applied
+model generation=1 revision=1
+block 1
+  list 0..7
+    item 0..3
+      paragraph 2..3
+        text 2..3 "a"
+    item 4..7
+      paragraph 6..7
+        text 6..7 "b"
+> append "\n- *c"
+> patch 2.bin
+applied
+model generation=1 revision=2
+block 1
+  list 0..13 flags=2
+    item 0..3
+      paragraph 2..3
+        text 2..3 "a"
+    item 4..7
+      paragraph 6..7
+        text 6..7 "b"
+    item 9..13
+      paragraph 11..13
+        text 12..13 "c"
+> append "*\n"
+> patch 3.bin
+applied
+model generation=1 revision=3
+block 1
+  list 0..14 flags=2
+    item 0..3
+      paragraph 2..3
+        text 2..3 "a"
+    item 4..7
+      paragraph 6..7
+        text 6..7 "b"
+    item 9..14
+      paragraph 11..14
+        emphasis 11..14
+          text 12..13 "c"

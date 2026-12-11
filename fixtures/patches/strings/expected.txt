@@ -1,0 +1,17 @@
+> append "See [docs](https://example.com \"Docs\") &amp; `code`\n\n```rust\nlet x = 1;\n```\n"
+> patch 1.bin
+applied
+model generation=1 revision=1
+block 1
+  paragraph 0..51
+    text 0..4 "See "
+    link 4..38 destination="https://example.com" title="Docs"
+      text 5..9 "docs"
+    text 38..39 " "
+    replaced 39..44 "&"
+    text 44..45 " "
+    code-span 45..51
+      text 46..50 "code"
+block 2
+  code 53..75 flags=1 info="rust"
+    text 61..72 "let x = 1;\n"

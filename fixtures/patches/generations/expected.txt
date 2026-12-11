@@ -1,0 +1,31 @@
+> append "Old"
+> patch 1.bin
+applied
+model generation=1 revision=1
+block 1
+  paragraph 0..3
+    text 0..3 "Old"
+> reset 2 "New text"
+model generation=2 revision=0
+> patch 2.bin
+dropped older-generation
+model generation=2 revision=0
+> patch 3.bin
+applied
+model generation=2 revision=1
+block 1
+  paragraph 0..8
+    text 0..8 "New text"
+> patch 4.bin
+rejected generation
+request snapshot
+model generation=2 revision=1 awaiting-snapshot
+block 1
+  paragraph 0..8
+    text 0..8 "New text"
+> patch 5.bin
+applied
+model generation=2 revision=1
+block 1
+  paragraph 0..8
+    text 0..8 "New text"

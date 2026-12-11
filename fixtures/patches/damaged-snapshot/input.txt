@@ -1,0 +1,10 @@
+append "A\n\nB\n\nC"
+patch 1.bin
+patch 2.bin
+patch 3.bin
+no-snapshot
+append "\n\nD"
+patch 4.bin
+patch 5.bin
+append "\n\nE"
+patch 6.bin

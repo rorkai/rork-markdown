@@ -1,0 +1,20 @@
+> append "Para\n\ntail"
+> patch 1.bin
+applied
+model generation=1 revision=1
+block 1
+  paragraph 0..4
+    text 0..4 "Para"
+> patch 2.bin
+applied
+model generation=1 revision=2 plain-text-from=6
+block 1
+  paragraph 0..4
+    text 0..4 "Para"
+> append " that the platform shows as it is"
+> patch 3.bin
+applied
+model generation=1 revision=2 plain-text-from=6
+block 1
+  paragraph 0..4
+    text 0..4 "Para"

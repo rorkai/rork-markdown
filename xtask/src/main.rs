@@ -30,7 +30,7 @@ Usage: cargo xtask <command> [options] [arguments...]
 
 Commands:
   markdown [paths...]       Check prose in Markdown files. Defaults to every tracked .md file
-                            outside Fixtures directories.
+                            outside fixture directories.
   pull-request              Check a pull request title and description. Pass --title and
                             --body-file, or set PULL_REQUEST_TITLE and PULL_REQUEST_BODY.
   commit-message <file>     Check a commit message, as the commit-msg hook does.

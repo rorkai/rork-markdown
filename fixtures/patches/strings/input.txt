@@ -1,0 +1,2 @@
+append "See [docs](https://example.com \"Docs\") &amp; `code`\n\n```rust\nlet x = 1;\n```\n"
+patch 1.bin
