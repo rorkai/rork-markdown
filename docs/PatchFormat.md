@@ -18,7 +18,7 @@ No segment covers the marker that a quote takes from the start of a line, such a
 - Spaces before the line ending of a soft or hard break.
 - The backslash of a hard break.
 
-A soft break keeps its line ending in a text segment as the source has it, so a CRLF stays `\r\n` and a lone CR stays `\r`. A hard break is a `replaced` segment that covers only the line ending and shows `\n`, so a reader tells the two apart by the kind of the segment.
+A soft break keeps its line ending in a text segment as the source has it, so a CRLF stays `\r\n` and a lone CR stays `\r`. A hard break is a `replaced` segment that covers only the line ending and shows `\n`, so a reader tells the two apart by the kind of the segment. A line ending inside a code span is neither, and a `replaced` segment shows it as a space.
 
 Each line of an `html` block and each content line of a `code` block has segments of its own, and no segment spans two lines. The fence lines of a fenced code block are not content, so no segment covers them. The last segment of a line ends after its line ending, or at the end of the source while the line has none. Indentation that the block or its containers strip stays outside every segment. A tab that they strip only in part becomes a `replaced` segment that shows one space for each column the tab keeps.
 
