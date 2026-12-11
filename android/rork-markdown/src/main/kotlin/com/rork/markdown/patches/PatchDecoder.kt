@@ -268,6 +268,10 @@ private class OperationReader(
 ) {
     private val pooledStrings = HashMap<Long, String>()
 
+    private companion object {
+        const val MINIMUM_POOLED_LENGTH = 256L
+    }
+
     fun operations(): List<PatchOperation> {
         val end = sections.operations.end
         var at = sections.operations.offset
@@ -428,14 +432,20 @@ private class OperationReader(
         return List(kind.referenceCount) { reference ->
             val offset = values[reference * 2]
             val length = values[reference * 2 + 1]
-            pooledStrings.getOrPut((offset shl 32) or length) {
-                val from = pool.offset + offset.toInt()
-                if (!isWellFormedUtf8(patch, from, from + length.toInt())) {
-                    reject(PatchFailure.UTF8)
-                }
-                String(patch, from, length.toInt(), Charsets.UTF_8)
+            if (length >= MINIMUM_POOLED_LENGTH) {
+                pooledStrings.getOrPut((offset shl 32) or length) { string(pool, offset, length) }
+            } else {
+                string(pool, offset, length)
             }
         }
+    }
+
+    private fun string(pool: Section, offset: Long, length: Long): String {
+        val from = pool.offset + offset.toInt()
+        if (!isWellFormedUtf8(patch, from, from + length.toInt())) {
+            reject(PatchFailure.UTF8)
+        }
+        return String(patch, from, length.toInt(), Charsets.UTF_8)
     }
 
     private fun checkSubtree(
