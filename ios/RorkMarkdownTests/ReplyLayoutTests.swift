@@ -1,0 +1,143 @@
+import CoreGraphics
+import RorkMarkdown
+import Testing
+
+private let mixedDocument = TestDocument([
+    .heading(1, [.text("Release notes")]),
+    .paragraph([
+        .text("The build now "), .strong([.text("caches")]), .text(" its inputs. See "),
+        .link("https://example.com/notes", [.text("the notes")]), .text(" for details."),
+    ]),
+    .list(
+        TestList(items: (1...12).map { (nil, [.paragraph([.text("Step \($0) of the guide")])]) })
+    ),
+    .list(
+        TestList(
+            isOrdered: true,
+            items: (1...11).map { (nil, [.paragraph([.text("Numbered item \($0)")])]) }
+        )
+    ),
+    .list(
+        TestList(
+            isLoose: true,
+            items: [
+                (
+                    nil,
+                    [.paragraph([.text("Loose first")]), .paragraph([.text("Second paragraph")])]
+                ),
+                (true, [.paragraph([.text("Done task")])]),
+            ]
+        )
+    ),
+    .code(info: "swift", lines: (1...70).map { "let value\($0) = scale(\($0), by: 2)" }),
+    .quote([.paragraph([.text("A quoted line that wraps onto a second line at this width.")])]),
+    .table(
+        (0..<6).map { row in
+            (0..<3).map { column in [.text(row == 0 ? "Head \(column)" : "Cell \(row).\(column)")] }
+        }
+    ),
+    .paragraph([.text("日本語の文章は、行の折り返しが単語の区切りではなく文字の単位で行われます。")]),
+    .paragraph([.text("မြန်မာဘာသာစကားသည် အပေါ်နှင့်အောက်သို့ ရောက်သော အက္ခရာများ ပါဝင်သည်။")]),
+])
+
+@MainActor
+private func lines(of reply: ReplyLayout) -> [CGFloat] {
+    reply.allUnits().flatMap { unit in unit.layout.lines.map { unit.top + $0.baseline } }
+}
+
+@MainActor
+private func unlaidOut(_ document: TestDocument) -> ReplyLayout {
+    let reply = ReplyLayout(width: LayoutSample.width, style: TextSize.standard.style)
+    var replacement = PatchChanges()
+    replacement.isFullReplacement = true
+    reply.apply(replacement, blocks: document.blocks, source: document.source, plainTextFrom: nil)
+    return reply
+}
+
+@MainActor
+private func laidOutAtOnce(_ document: TestDocument) async -> ReplyLayout {
+    let reply = unlaidOut(document)
+    await reply.laidOut()
+    return reply
+}
+
+@MainActor
+@Test(
+    "A reply that streams in a few characters at a time puts every line where a reply laid out at once does",
+    arguments: [1, 4]
+)
+func streamedReplyMatchesWholeReply(patchesPerJob: Int) async {
+    let streamed = ReplyLayout(width: LayoutSample.width, style: TextSize.standard.style)
+    var stream = StreamedDocument(mixedDocument)
+    var step = 0
+    while !stream.isComplete {
+        let changes = stream.reveal(upTo: stream.length + 23)
+        streamed.apply(changes, blocks: stream.blocks, source: stream.source, plainTextFrom: nil)
+        step += 1
+        if step % patchesPerJob == 0 {
+            await streamed.laidOut()
+        }
+    }
+    await streamed.laidOut()
+    let whole = await laidOutAtOnce(mixedDocument)
+    #expect(streamed.allUnits().map(\.layout.text) == whole.allUnits().map(\.layout.text))
+    let streamedLines = lines(of: streamed)
+    let wholeLines = lines(of: whole)
+    #expect(streamedLines.count == wholeLines.count)
+    let largestDifference = zip(streamedLines, wholeLines).map { abs($0 - $1) }.max() ?? 0
+    #expect(largestDifference < 0.01, "A streamed line sits \(largestDifference) points off.")
+    #expect(abs(streamed.height - whole.height) < 0.01)
+}
+
+@MainActor
+@Test("A block that grows above the anchor reports how far the content at the anchor moved")
+func growthAboveAnchorMovesIt() async throws {
+    let short = TestDocument([
+        .paragraph([.text("Short opening.")]),
+        .list(TestList(items: (1...30).map { (nil, [.paragraph([.text("Item number \($0)")])]) })),
+    ])
+    let long = TestDocument([
+        .paragraph([.text(String(repeating: "A much longer opening that wraps. ", count: 8))]),
+        .list(TestList(items: (1...30).map { (nil, [.paragraph([.text("Item number \($0)")])]) })),
+    ])
+    let reply = await laidOutAtOnce(short)
+    let anchored = try #require(
+        reply.allUnits().first { $0.layout.text.hasSuffix("Item number 20") }
+    )
+    reply.anchor = anchored.top + 3
+    var shifts: [CGFloat] = []
+    reply.onChange = { shifts.append($0) }
+    var changes = PatchChanges()
+    changes.changedBlocks[1] = 1
+    changes.changedBlocks[2] = 1
+    reply.apply(changes, blocks: long.blocks, source: long.source, plainTextFrom: nil)
+    await reply.laidOut()
+    let moved = try #require(reply.allUnits().first { $0.layout.text.hasSuffix("Item number 20") })
+    #expect(moved.top > anchored.top)
+    #expect(shifts.reduce(0, +) == moved.top - anchored.top)
+}
+
+@MainActor
+@Test(
+    "The first screen of a long list shows its visible items at once and keeps them when the rest arrive"
+)
+func firstScreenKeepsItsUnits() async throws {
+    let document = TestDocument([
+        .paragraph([.text("An opening line.")]),
+        .list(TestList(items: (1...400).map { (nil, [.paragraph([.text("Item number \($0)")])]) })),
+    ])
+    let reply = unlaidOut(document)
+    reply.synchronousBudget = .zero
+    try #require(reply.needsFirstLayout)
+    reply.layOutFirstScreen(in: 0..<300)
+    let firstScreen = reply.allUnits()
+    let bottom = try #require(firstScreen.last.map { $0.top + $0.layout.height })
+    #expect(bottom >= 300)
+    #expect(firstScreen.count < 50)
+    await reply.laidOut()
+    #expect(reply.allUnits().prefix(firstScreen.count).map(\.serial) == firstScreen.map(\.serial))
+    let whole = await laidOutAtOnce(document)
+    #expect(reply.allUnits().map(\.layout.text) == whole.allUnits().map(\.layout.text))
+    #expect(lines(of: reply) == lines(of: whole))
+    #expect(reply.height == whole.height)
+}
