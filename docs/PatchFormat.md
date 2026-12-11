@@ -21,7 +21,7 @@ Outside `code` and `html` blocks, no segment covers any of these.
 
 A soft break keeps its line ending in a text segment as the source has it, so a CRLF stays `\r\n` and a lone CR stays `\r`. A hard break is a `replaced` segment that covers only the line ending and shows `\n`, so a reader tells the two apart by the kind of the segment.
 
-Each line of a `code` or `html` block has segments of its own, and no segment spans two lines. The last segment of a line ends after its line ending, or at the end of the source while the line has none. Indentation that the block or its containers strip stays outside every segment. A tab that they strip only in part becomes a `replaced` segment that shows one space for each column the tab keeps.
+Each line of an `html` block and each content line of a `code` block has segments of its own, and no segment spans two lines. The fence lines of a fenced code block are not content, so no segment covers them. The last segment of a line ends after its line ending, or at the end of the source while the line has none. Indentation that the block or its containers strip stays outside every segment. A tab that they strip only in part becomes a `replaced` segment that shows one space for each column the tab keeps.
 
 ## Layout
 
@@ -107,7 +107,7 @@ Each ancestor entry follows in 12 bytes.
 
 The entries run from the block's root down to the parent of the run, so the first has index 0 and each one after it is a child of the one before. The removed records form whole subtrees whose roots are children of that parent, and so do the inserted records. If no records are removed, the inserted records go before the record at the given index. If that index is one past the end of the parent's subtree, they go after the parent's last child. The ancestor entries let a reader check the tree around the run without walking the whole block.
 
-A writer removes and inserts only the records that change, under the deepest parent that holds them all. The records before the run stay as they were, apart from the sizes and range ends that the ancestor entries give, so a reader can lay out a block again from the start of the run.
+A writer removes and inserts only the records that change, under the deepest parent that holds them all. If that parent lies deeper than 64 ancestor entries reach, the writer replaces the whole subtree 64 levels below the root that holds the change instead. The records before the run stay as they were, apart from the sizes and range ends that the ancestor entries give. Text before the run can still move, because a reader lays out whole lines, and because an Update in the same patch can change an earlier record, such as a list that turns loose.
 
 Update, opcode 3, takes 40 bytes. It changes the kind, flags and values of one record, and it changes neither the tree nor any range.
 
