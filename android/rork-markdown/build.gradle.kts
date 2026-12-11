@@ -2,6 +2,15 @@ plugins {
     alias(libs.plugins.android.library)
 }
 
+abstract class PatchFixtures : CommandLineArgumentProvider {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val directory: DirectoryProperty
+
+    override fun asArguments(): Iterable<String> =
+        listOf("-Drork.markdown.patchFixtures=${directory.get().asFile.absolutePath}")
+}
+
 android {
     namespace = "com.rork.markdown"
     compileSdk = 37
@@ -11,7 +20,14 @@ android {
     }
 
     testOptions {
-        unitTests.all { it.useJUnitPlatform() }
+        unitTests.all {
+            it.useJUnitPlatform()
+            it.jvmArgumentProviders.add(
+                objects.newInstance<PatchFixtures>().apply {
+                    directory = layout.projectDirectory.dir("../../fixtures/patches")
+                },
+            )
+        }
     }
 }
 
