@@ -5,7 +5,7 @@ import UIKit
 
 /// What a harness script asked a packaging app to do, read from its launch arguments.
 ///
-/// A script passes `-mode launch` to measure a cold launch, `-mode gate` to run the panic,
+/// A script passes `-mode launch` to time a launch, `-mode gate` to run the panic,
 /// session and stream sequence, `-mode panics` to run the panic checks and `-mode bench` to time
 /// the bare call and the empty append. Each mode prints its result on one line of standard output
 /// and ends the process, so the script reads the line once the launch returns.
