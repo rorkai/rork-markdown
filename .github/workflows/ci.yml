@@ -106,22 +106,19 @@ jobs:
           persist-credentials: false
       - name: Show the Xcode version
         run: xcodebuild -version
-      - name: Boot the iPhone 17 simulator
+      - name: Wait for the iPhone 17 simulator
         run: |
           runtime="com.apple.CoreSimulator.SimRuntime.iOS-${IOS//./-}"
-          for waited in $(seq 0 10 300); do
-            udid=$(xcrun simctl list devices available --json | jq -r --arg runtime "$runtime" '[.devices[$runtime][]? | select(.name == "iPhone 17")][0].udid // empty')
-            if [ -n "$udid" ]; then
-              echo "The iPhone 17 simulator on iOS $IOS was listed after $waited seconds."
-              xcrun simctl bootstatus "$udid" -b
-              echo "DESTINATION=platform=iOS Simulator,id=$udid" >> "$GITHUB_ENV"
-              exit 0
+          until udid=$(xcrun simctl list devices available --json | jq -r --arg runtime "$runtime" '[.devices[$runtime][]? | select(.name == "iPhone 17")][0].udid // empty') && [ -n "$udid" ]; do
+            if [ "$SECONDS" -ge 300 ]; then
+              xcrun simctl runtime list
+              echo "No iPhone 17 simulator on iOS $IOS was listed within $SECONDS seconds." >&2
+              exit 1
             fi
             sleep 10
           done
-          xcrun simctl runtime list
-          echo "No iPhone 17 simulator on iOS $IOS was listed within 300 seconds." >&2
-          exit 1
+          echo "The iPhone 17 simulator on iOS $IOS was listed after $SECONDS seconds."
+          echo "DESTINATION=platform=iOS Simulator,id=$udid" >> "$GITHUB_ENV"
       - name: Test
         run: make test
       - name: Build the documentation
