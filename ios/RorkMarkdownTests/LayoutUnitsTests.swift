@@ -11,7 +11,7 @@ private func units(ofList count: Int, isOrdered: Bool) throws -> (LayoutUnits, P
         )
     ])
     let block = try #require(document.blocks.first)
-    return (LayoutUnits(of: block, source: document.source), block)
+    return (LayoutUnits(of: block, source: SourceSpan(document.source)), block)
 }
 
 @Test("A change inside a list lays out again from the item that holds it")
@@ -50,7 +50,10 @@ func codeSplitsIntoRunsOfWholeLines() throws {
         records += [head, tail]
     }
     records[0].size = UInt32(records.count)
-    let units = LayoutUnits(of: PatchBlock(id: 1, records: records), source: document.source)
+    let units = LayoutUnits(
+        of: PatchBlock(id: 1, records: records),
+        source: SourceSpan(document.source)
+    )
     #expect(units.count == 2)
     #expect(units.children(ofUnit: 0) == 0..<64)
     #expect(units.children(ofUnit: 1) == 64..<80)

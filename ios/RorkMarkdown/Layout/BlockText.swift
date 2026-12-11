@@ -44,7 +44,7 @@ package struct BlockText {
     private(set) var leadingSpacing: CGFloat = 0
 
     private let records: [PatchRecord]
-    private let source: [UInt16]
+    private let source: SourceSpan
     private let style: LayoutStyle
 
     /// The largest distance in points from the block's leading edge to nested text.
@@ -66,7 +66,7 @@ package struct BlockText {
     ///     build part of their children. Items keep their numbers and markers.
     package init(
         block: PatchBlock,
-        source: [UInt16],
+        source: SourceSpan,
         style: LayoutStyle,
         width: CGFloat,
         children: Range<Int>? = nil
@@ -556,9 +556,7 @@ package struct BlockText {
     }
 
     private func sourceText(_ start: UInt32, _ end: UInt32) -> String {
-        let lower = min(Int(start), source.count)
-        let upper = min(max(Int(end), lower), source.count)
-        return String(decoding: source[lower..<upper], as: UTF16.self)
+        source.text(from: start, to: end)
     }
 
     private func builds(_ position: Int, ofChildrenOf index: Int) -> Bool {

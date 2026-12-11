@@ -46,7 +46,7 @@ package struct LayoutUnits: Equatable, Sendable {
     ///   - block: The block to split.
     ///   - source: The reply's source as UTF-16 code units, which tells where each line of code
     ///     ends.
-    package init(of block: PatchBlock, source: [UInt16]) {
+    package init(of block: PatchBlock, source: SourceSpan) {
         guard let root = block.records.first else {
             childRanges = []
             firstRecords = [0]
@@ -99,7 +99,7 @@ package struct LayoutUnits: Equatable, Sendable {
     ///
     /// A line can hold more than one segment, such as a tab that indentation took only in part
     /// followed by the rest of the line, so a run ends only after a segment that ends a line.
-    private static func lineRunStarts(of segments: [PatchRecord], source: [UInt16]) -> [Int] {
+    private static func lineRunStarts(of segments: [PatchRecord], source: SourceSpan) -> [Int] {
         var starts = [0]
         var lines = 0
         for (position, segment) in segments.enumerated() {
@@ -114,18 +114,22 @@ package struct LayoutUnits: Equatable, Sendable {
         return starts
     }
 
-    private static func endsLine(_ segment: PatchRecord, source: [UInt16]) -> Bool {
+    private static func endsLine(_ segment: PatchRecord, source: SourceSpan) -> Bool {
         let last: UInt16?
         switch segment.kind {
         case .text:
-            let end = Int(segment.end)
-            last = end > Int(segment.start) && end <= source.count ? source[end - 1] : nil
+            last = segment.end > segment.start ? source.unit(before: segment.end) : nil
         case .replaced:
             last = segment.strings.first?.utf16.last
         default:
             last = nil
         }
         return last == 0x0A || last == 0x0D
+    }
+
+    /// Returns the index of a unit's first record.
+    package func firstRecord(ofUnit unit: Int) -> Int {
+        firstRecords[unit]
     }
 
     /// Returns the positions among the root's children that a unit covers, or `nil` when the

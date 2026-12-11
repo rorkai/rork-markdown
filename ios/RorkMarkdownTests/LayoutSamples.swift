@@ -39,7 +39,12 @@ struct LayoutSample: Sendable, CustomTestStringConvertible {
     /// Lays out every block of the sample.
     func layouts(style: LayoutStyle) -> [BlockLayout] {
         document.blocks.map { block in
-            BlockLayout(block: block, source: document.source, style: style, width: Self.width)
+            BlockLayout(
+                block: block,
+                source: SourceSpan(document.source),
+                style: style,
+                width: Self.width
+            )
         }
     }
 }
