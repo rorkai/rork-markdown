@@ -1,0 +1,21 @@
+[package]
+name = "xtask"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+comrak = { version = "1.4.0", default-features = false }
+ra-ap-rustc_lexer = "0.189.0"
+regex = "1.13.2"
+unicode-segmentation = "1.14.0"
+
+[dev-dependencies]
+indoc = "2.0.8"
+tempfile = "3.27.0"
+
+[lints]
+workspace = true

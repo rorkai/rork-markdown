@@ -1,0 +1,213 @@
+//! Runs the repository checks that every platform shares, as `cargo xtask <command>`.
+//!
+//! Each command prints one line for each problem it finds, then a summary, and exits with status 1
+//! when it found a problem or 2 when it could not run. Running `cargo xtask` without a command
+//! lists the commands, and `Docs/Writing.md` explains the rules they check.
+
+#![forbid(unsafe_code)]
+
+mod commit_message;
+mod conventional_commit;
+mod finding;
+mod markdown;
+mod prose;
+mod pull_request;
+mod repository;
+mod rust_source;
+#[cfg(test)]
+mod test_support;
+mod text;
+
+use std::collections::HashMap;
+use std::process::ExitCode;
+use std::{env, fs};
+
+use finding::Finding;
+use repository::{MARKDOWN_PATHSPECS, Repository, report};
+
+const USAGE: &str = "\
+Usage: cargo xtask <command> [options] [arguments...]
+
+Commands:
+  markdown [paths...]       Check prose in Markdown files. Defaults to every tracked .md file
+                            outside Fixtures directories.
+  pull-request              Check a pull request title and description. Pass --title and
+                            --body-file, or set PULL_REQUEST_TITLE and PULL_REQUEST_BODY.
+  commit-message <file>     Check a commit message, as the commit-msg hook does.
+  commits <revisions...>    Check the message of every commit that the revisions select,
+                            such as origin/main..HEAD.
+  rust-source [paths...]    Check comments and rustdoc in Rust files. Defaults to every
+                            tracked .rs file.
+  doc-comments <file>       Check the prose of the Swift doc comments that check-swift wrote
+                            to a file.
+
+Options:
+  --root <directory>        Read file contents from this directory instead of the working
+                            tree. The pre-commit hook passes a snapshot of the index.";
+
+struct Arguments {
+    command: String,
+    positional: Vec<String>,
+    options: HashMap<String, String>,
+}
+
+impl Arguments {
+    fn parse(arguments: impl IntoIterator<Item = String>) -> Option<Self> {
+        let mut arguments = arguments.into_iter();
+        let command = arguments.next()?;
+        let mut positional = Vec::new();
+        let mut options = HashMap::new();
+        while let Some(argument) = arguments.next() {
+            if matches!(argument.as_str(), "--root" | "--title" | "--body-file") {
+                options.insert(argument, arguments.next()?);
+            } else {
+                positional.push(argument);
+            }
+        }
+        Some(Self {
+            command,
+            positional,
+            options,
+        })
+    }
+}
+
+fn main() -> ExitCode {
+    let Some(arguments) = Arguments::parse(env::args().skip(1)) else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    };
+    match run(&arguments) {
+        Ok(status) => ExitCode::from(status),
+        Err(message) => {
+            eprintln!("{message}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn run(arguments: &Arguments) -> Result<u8, String> {
+    let root = arguments.options.get("--root").map_or(".", String::as_str);
+    let repository = Repository::new(".", root);
+    let paths = &arguments.positional;
+    match arguments.command.as_str() {
+        "markdown" => {
+            let paths = files(&repository, paths, &MARKDOWN_PATHSPECS)?;
+            Ok(report(
+                &repository.markdown_findings(&paths),
+                &format!("{} Markdown files", paths.len()),
+            ))
+        }
+        "pull-request" => check_pull_request(arguments),
+        "commit-message" => {
+            let message = read_text(paths.first().ok_or(USAGE)?)?;
+            Ok(report(
+                &commit_message::findings(&message, "commit message", true),
+                "the commit message",
+            ))
+        }
+        "commits" => check_commits(&repository, paths),
+        "rust-source" => check_rust_source(&repository, paths),
+        "doc-comments" => check_doc_comments(paths.first().ok_or(USAGE)?),
+        _ => Err(USAGE.to_owned()),
+    }
+}
+
+fn files(
+    repository: &Repository,
+    paths: &[String],
+    pathspecs: &[&str],
+) -> Result<Vec<String>, String> {
+    if paths.is_empty() {
+        repository
+            .tracked_files(pathspecs)
+            .map_err(|error| error.to_string())
+    } else {
+        Ok(paths.to_vec())
+    }
+}
+
+fn check_pull_request(arguments: &Arguments) -> Result<u8, String> {
+    let title = arguments
+        .options
+        .get("--title")
+        .cloned()
+        .or_else(|| env::var("PULL_REQUEST_TITLE").ok());
+    let body = match arguments.options.get("--body-file") {
+        Some(path) => Some(read_text(path)?),
+        None => env::var("PULL_REQUEST_BODY").ok(),
+    };
+    let (Some(title), Some(body)) = (title, body) else {
+        return Err(USAGE.to_owned());
+    };
+    Ok(report(
+        &pull_request::findings(&title, &body),
+        "the pull request title and description",
+    ))
+}
+
+fn check_commits(repository: &Repository, revisions: &[String]) -> Result<u8, String> {
+    if revisions.is_empty() {
+        return Err(USAGE.to_owned());
+    }
+    let commits = repository
+        .commits(revisions)
+        .map_err(|error| error.to_string())?;
+    let findings: Vec<Finding> = commits
+        .iter()
+        .flat_map(|(id, message)| commit_message::findings(message, &format!("commit {id}"), false))
+        .collect();
+    Ok(report(
+        &findings,
+        &counted(commits.len(), "commit message", "commit messages"),
+    ))
+}
+
+fn check_rust_source(repository: &Repository, paths: &[String]) -> Result<u8, String> {
+    let paths = files(repository, paths, &["*.rs"])?;
+    let mut findings = Vec::new();
+    for path in &paths {
+        match repository.text(path) {
+            Ok(source) => findings.extend(rust_source::findings(&source, path)),
+            Err(finding) => findings.push(finding),
+        }
+    }
+    Ok(report(
+        &findings,
+        &counted(paths.len(), "Rust file", "Rust files"),
+    ))
+}
+
+fn check_doc_comments(path: &str) -> Result<u8, String> {
+    let records = read_text(path)?;
+    let fields: Vec<&str> = records.split('\0').collect();
+    let (records, _) = fields.as_chunks::<3>();
+    let mut findings = Vec::new();
+    for [path_in_record, line, markdown] in records {
+        let line = line.parse::<usize>().map_err(|_| {
+            format!("{path} is not a file that check-swift wrote. Run check-swift again.")
+        })?;
+        findings.extend(prose::documentation_findings(
+            markdown,
+            path_in_record,
+            line,
+        ));
+    }
+    Ok(report(
+        &findings,
+        &counted(records.len(), "Swift doc comment", "Swift doc comments"),
+    ))
+}
+
+fn counted(count: usize, singular: &str, plural: &str) -> String {
+    if count == 1 {
+        format!("1 {singular}")
+    } else {
+        format!("{count} {plural}")
+    }
+}
+
+fn read_text(path: &str) -> Result<String, String> {
+    fs::read_to_string(path)
+        .map_err(|error| format!("{path} cannot be read as UTF-8 text: {error}"))
+}

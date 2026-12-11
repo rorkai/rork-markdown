@@ -19,14 +19,6 @@ struct SwiftSourceTests {
             lines: [3, 5]
         ),
         SwiftSample(
-            name: "Notes in a doc comment",
-            source: """
-                /// Renders a document — fast; streaming: supported.
-                public func render() {}
-                """,
-            lines: [1, 1]
-        ),
-        SwiftSample(
             name: "A licence header, a directive look-alike and undocumented members",
             source: """
                 // Copyright 2026 Example Authors
@@ -77,16 +69,6 @@ struct SwiftSourceTests {
             source: "\n// swift-tools-version: 6.2\n",
             path: "Package.swift",
             lines: [2]
-        ),
-        SwiftSample(
-            name: "A label in a doc comment that is not a DocC field",
-            source: """
-                /// Renders a document.
-                ///
-                /// - Speed: one pass
-                public func render() {}
-                """,
-            lines: [3]
         ),
     ]
 
@@ -142,13 +124,47 @@ struct SwiftSourceTests {
     @Test("Rejects comments and missing documentation", arguments: rejected)
     func rejects(_ sample: SwiftSample) {
         #expect(
-            SwiftSource.findings(in: sample.source, path: sample.path).map(\.line) == sample.lines
+            SwiftSource.check(sample.source, path: sample.path).findings.map(\.line)
+                == sample.lines
         )
     }
 
     @Test("Accepts documented code without comments", arguments: accepted)
     func accepts(_ sample: SwiftSample) {
-        #expect(SwiftSource.findings(in: sample.source, path: sample.path).isEmpty)
+        #expect(SwiftSource.check(sample.source, path: sample.path).findings.isEmpty)
+    }
+
+    @Test("Hands the prose check each doc comment with its first source line")
+    func docComments() {
+        let source = """
+            /// Renders a document — fast; streaming: supported.
+            ///
+            /// - Speed: one pass
+            public func render() {}
+
+            /**
+             * Reads a value.
+             *
+             * - Returns: The value.
+             */
+            public func read() -> Int {
+                /// Trims the text.
+                return 0
+            }
+            """
+        #expect(
+            SwiftSource.check(source, path: "Sample.swift").docComments == [
+                DocComment(
+                    line: 1,
+                    markdown: " Renders a document — fast; streaming: supported.\n\n"
+                        + " - Speed: one pass"
+                ),
+                DocComment(
+                    line: 6,
+                    markdown: "\n Reads a value.\n\n - Returns: The value.\n"
+                ),
+            ]
+        )
     }
 }
 

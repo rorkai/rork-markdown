@@ -8,19 +8,19 @@ You need a Mac with Xcode 27.2 and an iOS 26 or later simulator runtime. The And
 
 The Rust crates also need rustup, which installs the toolchain that `rust-toolchain.toml` pins the first time Cargo runs. Every other command-line tool, including the JDK that Gradle runs on, comes from [mise](https://mise.jdx.dev), which `mise.toml` configures and `mise.lock` pins to exact versions with their checksums. Install mise 2026.11.14 or later. Swift and swift-format still come from Xcode. Gradle comes from the wrapper in `android/`, which downloads the pinned version the first time it runs and checks it against the SHA-256 in `gradle-wrapper.properties`.
 
-Clone the repository, read `mise.toml`, and run `make setup` once. It installs the tools that `mise.toml` lists, then builds the check tools in `Tools` and sets Git's `core.hooksPath` to `.githooks`. The Makefile runs each pinned tool through `mise exec`, so you never need a version of your own. On Linux mise downloads cbindgen and checks it against the lockfile. Tools from your own global mise configuration need no entry in `mise.lock`, because only CI installs in locked mode, where a tool or platform that the lockfile lacks fails the build. cbindgen publishes no macOS binary (2026-12-10), so on macOS mise builds it from source with `cargo install --locked`, and Cargo checks the crate's checksum against the crates.io index instead of `mise.lock`. From then on, every commit lints the files as they are staged, not as they are in the working tree, and checks the commit message. Every push checks the message of each commit it sends, because a message cannot change after the push without a force-push.
+Clone the repository, read `mise.toml`, and run `make setup` once. It installs the tools that `mise.toml` lists, then builds the checks and sets Git's `core.hooksPath` to `.githooks`. The checks that every platform shares, for commit messages, pull requests, Markdown prose and Rust comments, live in the `xtask` crate and run as `cargo xtask <command>`. The checks of Swift comments and documentation live in the Swift package in `Tools`, because they parse Swift with swift-syntax. The Makefile runs each pinned tool through `mise exec`, so you never need a version of your own. On Linux mise downloads cbindgen and checks it against the lockfile. Tools from your own global mise configuration need no entry in `mise.lock`, because only CI installs in locked mode, where a tool or platform that the lockfile lacks fails the build. cbindgen publishes no macOS binary (2026-12-10), so on macOS mise builds it from source with `cargo install --locked`, and Cargo checks the crate's checksum against the crates.io index instead of `mise.lock`. From then on, every commit lints the files as they are staged, not as they are in the working tree, and checks the commit message. Every push checks the message of each commit it sends, because a message cannot change after the push without a force-push.
 
 | Command | What it does |
 | --- | --- |
 | `make format` | Formats the Swift sources in place. |
 | `make lint` | Runs swift-format, then checks comments and documentation in Swift and Rust, and Markdown prose. |
 | `make check-commits` | Checks the message of each commit on the branch that is not on `main`. |
-| `make test-tools` | Runs the tests of the check tools. |
+| `make test-tools` | Runs the tests of the Swift checks in `Tools`. |
 | `make build` | Builds the package for the iOS simulator. |
 | `make test` | Runs the tests on the newest iPhone simulator, or on the one `DESTINATION` names. |
 | `make docs` | Builds the DocC documentation and fails on any warning. |
 | `make header` | Regenerates the C header of the FFI crate with cbindgen. |
-| `make check-rust` | Checks Rust formatting, runs Clippy and the Rust tests, and fails if the C header does not match the FFI crate or the stub core declares something else. |
+| `make check-rust` | Checks Rust formatting, runs Clippy and the Rust tests, the tests of the `xtask` checks included, and fails if the C header does not match the FFI crate or the stub core declares something else. |
 | `make check-stub-abi` | Fails if the stub core in `crates/rork-markdown-stub` declares other exports or constants than the FFI crate. |
 | `make check-android` | Builds the Android library with Gradle, then runs its unit tests and Android lint. |
 | `make check-header-import` | Type-checks a Swift file that uses every export and constant of the C header, so a header that Swift imports with the wrong types fails. |
@@ -83,7 +83,7 @@ A change to how something looks carries screenshots of each changed state, in li
 CI runs the same check on every pull request. A pull request that a bot opens skips the check. Run the check before you push.
 
 ```sh
-xcrun swift run --package-path Tools check-text pull-request --title "<title>" --body-file <file>
+cargo xtask pull-request --title "<title>" --body-file <file>
 ```
 
 ## Review

@@ -13,18 +13,14 @@ let package = Package(
     name: "rork-markdown-tools",
     platforms: [.macOS(.v15)],
     products: [
-        .executable(name: "check-swift", targets: ["check-swift"]),
-        .executable(name: "check-text", targets: ["check-text"]),
-        .executable(name: "check-rust-source", targets: ["check-rust-source"]),
+        .executable(name: "check-swift", targets: ["check-swift"])
     ],
     dependencies: [
-        .package(url: "https://github.com/swiftlang/swift-markdown.git", exact: "0.9.0"),
-        .package(url: "https://github.com/swiftlang/swift-syntax.git", exact: "604.0.0"),
+        .package(url: "https://github.com/swiftlang/swift-syntax.git", exact: "604.0.0")
     ],
     targets: [
         .target(
             name: "RepositoryRules",
-            dependencies: [.product(name: "Markdown", package: "swift-markdown")],
             swiftSettings: swiftSettings
         ),
         .target(
@@ -36,34 +32,9 @@ let package = Package(
             ],
             swiftSettings: swiftSettings
         ),
-        .target(
-            name: "RustRules",
-            dependencies: ["RepositoryRules"],
-            swiftSettings: swiftSettings
-        ),
-        .executableTarget(
-            name: "check-text",
-            dependencies: ["RepositoryRules"],
-            swiftSettings: swiftSettings
-        ),
         .executableTarget(
             name: "check-swift",
             dependencies: ["RepositoryRules", "SwiftRules"],
-            swiftSettings: swiftSettings
-        ),
-        .executableTarget(
-            name: "check-rust-source",
-            dependencies: ["RepositoryRules", "RustRules"],
-            swiftSettings: swiftSettings
-        ),
-        .testTarget(
-            name: "RepositoryRulesTests",
-            dependencies: ["RepositoryRules"],
-            swiftSettings: swiftSettings
-        ),
-        .testTarget(
-            name: "RustRulesTests",
-            dependencies: ["RepositoryRules", "RustRules"],
             swiftSettings: swiftSettings
         ),
         .testTarget(

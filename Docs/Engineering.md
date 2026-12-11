@@ -43,10 +43,10 @@ Each dependency costs supply chain risk, an API that can break, build time in ev
 - Its licence is compatible with Apache 2.0, such as MIT, BSD or Apache 2.0.
 - Public API never exposes a dependency's types. `InternalImportsByDefault` makes each import internal unless it is marked otherwise.
 - The library depends on other packages through a semantic version range, so apps can resolve them next to their own dependencies.
-- Tools that only maintainers run live in the `Tools` package and pin exact versions.
+- Tools that only maintainers run live in the `xtask` crate and the `Tools` package, and their lockfiles pin exact versions.
 - Command-line tools that the build runs, such as cbindgen, are pinned in `mise.toml`, and `mise.lock` records the checksum of each download. A new tool or version changes both files in one pull request, because CI installs in locked mode and fails on a tool or platform that the lockfile lacks. Rust comes from `rust-toolchain.toml` and Swift from Xcode instead. Gradle comes from the wrapper in `android/gradle/wrapper`, which pins its version and the SHA-256 of its download, and the Android Gradle Plugin's version lives in `android/gradle/libs.versions.toml`.
 
-The Swift package has no dependencies today. The Android library depends only on the Kotlin standard library, which the Android Gradle Plugin adds to every Kotlin module. The `Tools` package depends on swift-syntax and swift-markdown to parse Swift and Markdown for the checks. Those tools never ship to apps that use the library, so the rule against C covers only the library, and the C parser inside swift-markdown is fine in `Tools`.
+The Swift package has no dependencies today. The Android library depends only on the Kotlin standard library, which the Android Gradle Plugin adds to every Kotlin module. The checks parse what they read with maintained parsers. The `xtask` crate depends on comrak for Markdown and on the lexer of the Rust compiler, which ra-ap-rustc_lexer publishes, for Rust. The `Tools` package depends on swift-syntax for Swift. None of them ship to apps that use the library.
 
 ## Public API
 

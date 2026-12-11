@@ -3,4 +3,4 @@ set -eu
 snapshot=$(mktemp -d)
 trap 'rm -rf "$snapshot"' EXIT
 git checkout-index --all --prefix="$snapshot/"
-make -s -f "$snapshot/Makefile" check-message MESSAGE="$1" TOOLS_PACKAGE="$snapshot/Tools" TOOLS_BUILD="$PWD/Tools/.build"
+CARGO_TARGET_DIR="$PWD/target" make -s -f "$snapshot/Makefile" check-message MESSAGE="$1" XTASK_MANIFEST="$snapshot/Cargo.toml"
