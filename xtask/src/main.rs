@@ -4,6 +4,8 @@
 //! when it found a problem or 2 when it could not run. Running `cargo xtask` without a command
 //! lists the commands, and `Docs/Writing.md` explains the rules they check.
 
+#![forbid(unsafe_code)]
+
 mod commit_message;
 mod conventional_commit;
 mod finding;
