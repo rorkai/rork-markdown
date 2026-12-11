@@ -12,7 +12,7 @@ Every record covers a range of the reply's source text. A range counts UTF-16 co
 
 A record that holds text is a segment, and it has no children. A text segment shows its source range unchanged. A replaced segment shows a string from the patch instead, such as `&` for the entity `&amp;`. Source that no segment covers shows nothing, as with a `**` delimiter or the `> ` at the start of a quoted line. The rendered text of a block is the text of its segments in order, so a position in that text maps back to the source through the segment that holds it.
 
-No segment covers the marker that a quote takes from the start of a line, such as `> `, even inside a `code` or `html` block. Outside those two kinds of block, no segment covers any of these either.
+No segment covers the marker that a quote takes from the start of a line, such as `> `, even inside a `code` or `html` block. A tab that the marker takes only in part is the exception there, because the rest of it belongs to the line, so the rules for code and HTML lines below turn it into a `replaced` segment. Outside those two kinds of block, no segment covers any of these either.
 
 - Spaces and tabs at the start of a line, including the indentation that a list item strips. This holds inside a code span too, because a paragraph or heading drops them from each of its lines before it parses inlines.
 - Spaces and tabs before the line ending of a soft or hard break.
