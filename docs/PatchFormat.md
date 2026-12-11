@@ -108,7 +108,7 @@ The entries run from the block's root down to the parent of the run, so the firs
 
 A writer keeps each operation as small as the format allows. An Update carries a new kind, new flags or new values. The ancestor entries of a Replace carry the new subtree sizes and range ends of records that are not segments. Every other change goes into the run of a Replace, such as a record that appears or disappears, a record whose start moves, or a segment whose end moves. A run never holds a block's root, so when the root's start moves, the writer removes the block and inserts it again.
 
-An Update in the same patch and the ancestor entries carry their own changes, so only the records that appear, disappear or move decide where runs go. A record moves when its start moves, or when it is a segment and its end moves. A writer places the runs in five steps.
+An Update in the same patch and the ancestor entries carry their own changes, so only the records that appear, disappear or move decide where runs go. A record moves when its start moves, or when it is a segment and its end moves. A record that ends up under another parent disappears from its old parent and appears under the new one, even when its range stays the same. A writer places the runs in five steps.
 
 1. A record more than 64 levels below the root that appears, disappears or moves, or whose range end moves, makes its ancestor 64 levels below the root count as moving instead, because ancestor entries name records only down to 63 levels below the root. A record 64 levels below the root whose range end moves counts as moving for the same reason.
 2. A record that lies inside another record that appears, disappears or moves needs no run of its own.
