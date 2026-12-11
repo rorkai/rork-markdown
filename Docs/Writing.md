@@ -62,7 +62,9 @@ An internal or private declaration gets a doc comment only when it carries a con
 
 Swift and Rust files contain no `//` or `/* */` comments, and `make lint` rejects them. In Rust, the one exception is a `// SAFETY:` comment on its own lines directly above the `unsafe` code it justifies, which states why that code is sound. Rustdoc is written as `///` and `//!` lines, never as a block comment. In Swift, two kinds of line stay because tools read them. One is `// swift-tools-version:` on the first line of a package manifest. The other is a swift-format directive written exactly as swift-format documents it, which is `// swift-format-ignore` or `// swift-format-ignore-file`, optionally followed by a colon and the names of rules. No file carries a licence header, because the `LICENSE` file covers the whole repository.
 
-YAML files, shell scripts and the Makefile contain no `#` comments either, apart from the version after a pinned action SHA. No tool can tell a comment from data reliably in those languages, so reviewers check this rule.
+YAML files, shell scripts and the Makefile contain no `#` comments either, apart from the version after a pinned action SHA. No tool can tell a comment from data reliably in those languages, so reviewers check this rule. The Gradle wrapper scripts stay as Gradle generates them.
+
+Kotlin files and Gradle build scripts contain no `//` or `/* */` comments, and reviewers check that until a tool does. A public Kotlin declaration has a KDoc comment held to the same standard as DocC.
 
 The rule is strict because a rule that allows good comments cannot be checked, and in practice it lets every comment through. Most comments restate the code, drift away from it, or excuse a workaround that should have been fixed. The reason behind the code still has a place.
 

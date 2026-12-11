@@ -7,3 +7,7 @@ xcuserdata/
 *.xcuserstate
 .claude/settings.local.json
 /target/
+/android/.gradle/
+/android/.kotlin/
+/android/local.properties
+/android/**/build/

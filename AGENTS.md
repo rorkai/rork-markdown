@@ -2,9 +2,9 @@
 
 rork-markdown is a native Markdown renderer for streaming text on iOS and Android, written from scratch. The repository is public. Its code, documents, commit messages, pull requests and review replies are all written for readers outside the team that maintains it.
 
-These choices are settled. A Rust core under `crates/` holds the parser, the streaming state and TeX math, and exposes them through a C ABI. The Swift package renders on top of it with TextKit 2, uses Swift 6 with complete strict concurrency checking, supports iOS 26 and later and builds with Swift Package Manager. An Android renderer can use the same core later.
+These choices are settled. A Rust core under `crates/` holds the parser, the streaming state and TeX math, and exposes them through a C ABI. The Swift package renders on top of it with TextKit 2, uses Swift 6 with complete strict concurrency checking, supports iOS 26 and later and builds with Swift Package Manager. The Android library builds with Gradle and the Android Gradle Plugin into an AAR, and its renderer can use the same core later.
 
-The repository contains no C or C++ of its own. The one exception is the C header that cbindgen generates for the core, which holds only declarations. Rust crates take no build dependency on C either, such as `cc`, `cmake` or `bindgen`. Beyond these choices the architecture is open, so treat the current layout as a placeholder, not a design.
+The repository contains no C or C++ of its own. The one exception is the C header that cbindgen generates for the core, which holds only declarations. Rust crates take no build dependency on C either, such as `cc`, `cmake` or `bindgen`. The top-level folders are settled too. `crates/` holds only Rust, `ios/` holds the Swift package's sources, tests and demo apps, and `android/` holds the Gradle project. `Package.swift` stays at the root, because Swift Package Manager installs a package by URL only from there. Beyond these choices the architecture is open, so treat the code inside these folders as a placeholder, not a design.
 
 ## Nothing internal
 
@@ -19,7 +19,7 @@ Use invented names such as `example.com` and Acme, and name the company only as 
 
 ## Before you change anything
 
-Run `make setup` once after cloning. It points Git at the hooks in `.githooks` and builds the check tools in `Tools`. `make check` runs the same lint, tests and documentation build as CI, on one simulator. CI also checks each pull request's title and description, and the message of each of its commits. [CONTRIBUTING.md](CONTRIBUTING.md) lists the other commands.
+Run `make setup` once after cloning. It installs the tools that `mise.toml` pins, points Git at the hooks in `.githooks` and builds the check tools in `Tools`. `make check` runs the same lint, builds, tests and documentation build as CI, with the iOS tests on one simulator. CI also checks each pull request's title and description, and the message of each of its commits. [CONTRIBUTING.md](CONTRIBUTING.md) lists the other commands.
 
 Read the documents that cover your change before you edit.
 
@@ -36,7 +36,7 @@ The [pull-request](.agents/skills/pull-request/SKILL.md) skill takes a change fr
 - Write the code from scratch. Study other renderers for behaviour, test cases and benchmarks, but never copy, port or translate their source. The only exception is a dedicated pull request that a maintainer approves first, which adapts code under its licence and adds a `NOTICE` entry, as [Docs/CleanRoom.md](Docs/CleanRoom.md) describes.
 - Fix the cause, not the place where the symptom showed up. Nearby code is not a specification, so do not copy a workaround because it is already there.
 - Prove a change on its real surface before you open its pull request. That surface is the demo app on a simulator, the benchmark or the parity harness, as [Docs/Testing.md](Docs/Testing.md) explains. Add a test only when it fails without your change or covers logic nobody can check by reading it.
-- Write no `//` or `/* */` comments in Swift or Rust. A reason a caller needs goes in a doc comment, and the history of a change goes in its commit message. The one exception is a `// SAFETY:` comment directly above the `unsafe` code it justifies. `make lint` enforces the rule in both languages.
+- Write no `//` or `/* */` comments in Swift, Rust or Kotlin. A reason a caller needs goes in a doc comment, and the history of a change goes in its commit message. The one exception is a `// SAFETY:` comment directly above the `unsafe` code it justifies. `make lint` enforces the rule in Swift and Rust, and reviewers enforce it in Kotlin.
 - Write every text for a reader who has none of your context. The work is the author's, so never write that someone asked for it, that an agent acted for someone, or what was said in a private conversation, and never credit a tool or a model.
 - Never bypass a hook with `--no-verify`, and never merge a pull request. A maintainer merges it with a merge commit, which takes the pull request's title and description.
 - Every commit on a branch lands in `main` as it is, so each one stands on its own. It has a Conventional Commits subject, a message that explains why, and nothing internal. Once review starts, never rewrite the branch's commits or force-push it.
@@ -75,7 +75,8 @@ The [pull-request](.agents/skills/pull-request/SKILL.md) skill takes a change fr
 
 ### Comments that no tool checks
 
-YAML files, shell scripts, the Makefile and the hooks in `.githooks` hold no `#` comments, apart from a shebang line and the version after a pinned action SHA.
+- YAML files, shell scripts, the Makefile and the hooks in `.githooks` hold no `#` comments, apart from a shebang line and the version after a pinned action SHA. The Gradle wrapper scripts `gradlew` and `gradlew.bat` stay as Gradle generates them.
+- Kotlin files and Gradle build scripts hold no `//` or `/* */` comments. A public Kotlin declaration has a KDoc comment.
 
 ### Workflows
 

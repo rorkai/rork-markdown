@@ -4,10 +4,11 @@ This document holds the standards that every change meets. It records what is se
 
 ## Language and platform
 
-- A Rust core in the crates under `crates/` holds the parser, the streaming state and TeX math. One of those crates exposes the core through a C ABI, and the Swift package calls it. Rendering stays in Swift with TextKit 2, and an Android renderer can use the same core later.
+- A Rust core in the crates under `crates/` holds the parser, the streaming state and TeX math. One of those crates exposes the core through a C ABI, and the Swift package under `ios/` calls it. Rendering stays in Swift with TextKit 2, and the Android library under `android/` can use the same core later.
 - The Swift package uses the Swift 6 language mode with complete strict concurrency checking, and every warning is an error. `Package.swift` also turns on `ExistentialAny`, `MemberImportVisibility` and `InternalImportsByDefault`.
 - iOS 26 is the minimum. Code needs no availability checks for older systems.
-- Swift Package Manager builds the Swift package, Cargo builds the crates, and the library ships no Xcode project.
+- Swift Package Manager builds the Swift package from the `Package.swift` at the root, Cargo builds the crates, and Gradle with the Android Gradle Plugin builds the Android library into an AAR. The library ships no Xcode project.
+- The Android library uses Kotlin's explicit API mode, so every public declaration states its visibility, and every Kotlin warning is an error.
 - The repository contains no C, C++ or Objective-C of its own. The one exception is the C header that cbindgen generates from the FFI crate, which holds only declarations.
 - No crate has a build dependency that compiles C or generates bindings from it, such as `cc`, `cmake` or `bindgen`. A dependency that bundles C code breaks the rule as well.
 - Text layout uses TextKit 2 only. Reading the `layoutManager` of a `UITextView` switches that view to TextKit 1 for good (2026-12-09), so the library never touches `NSLayoutManager` or other TextKit 1 API.
@@ -43,8 +44,9 @@ Each dependency costs supply chain risk, an API that can break, build time in ev
 - Public API never exposes a dependency's types. `InternalImportsByDefault` makes each import internal unless it is marked otherwise.
 - The library depends on other packages through a semantic version range, so apps can resolve them next to their own dependencies.
 - Tools that only maintainers run live in the `Tools` package and pin exact versions.
+- Command-line tools that the build runs, such as cbindgen, are pinned in `mise.toml`, and `mise.lock` records the checksum of each download. A new tool or version changes both files in one pull request, because CI installs in locked mode and fails on a tool or platform that the lockfile lacks. Rust comes from `rust-toolchain.toml` and Swift from Xcode instead. Gradle comes from the wrapper in `android/gradle/wrapper`, which pins its version and the SHA-256 of its download, and the Android Gradle Plugin's version lives in `android/gradle/libs.versions.toml`.
 
-The library has no dependencies today. The `Tools` package depends on swift-syntax and swift-markdown to parse Swift and Markdown for the checks. Those tools never ship to apps that use the library, so the rule against C covers only the library, and the C parser inside swift-markdown is fine in `Tools`.
+The Swift package has no dependencies today. The Android library depends only on the Kotlin standard library, which the Android Gradle Plugin adds to every Kotlin module. The `Tools` package depends on swift-syntax and swift-markdown to parse Swift and Markdown for the checks. Those tools never ship to apps that use the library, so the rule against C covers only the library, and the C parser inside swift-markdown is fine in `Tools`.
 
 ## Public API
 
