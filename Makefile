@@ -22,8 +22,13 @@ STUB_CRATE := rork-markdown-stub
 STUB_DECLARATIONS = $(CBINDGEN) --quiet --config crates/$(STUB_CRATE)/cbindgen.toml
 STUB_BUILD := .build/stub
 PANIC_CHECKS := ios/PanicChecks
+BENCHMARK_PROJECT := ios/Benchmark/Benchmark.xcodeproj
+BENCHMARK_DATA := .build/benchmark
+BENCHMARK_APP := $(BENCHMARK_DATA)/Build/Products/Release-iphonesimulator/RorkMarkdownBenchmark.app
+SIMULATOR ?= $(NEWEST_IPHONE)
+BENCHMARK_ARGUMENTS ?=
 
-.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures check-rust check-stub-abi check-header-import check-panics check-android check
+.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures check-rust check-stub-abi check-header-import check-panics check-android check benchmark-build benchmark
 
 setup:
 	mise install
@@ -56,6 +61,14 @@ build:
 
 test:
 	xcodebuild test -quiet -scheme $(SCHEME) -destination '$(DESTINATION)' -derivedDataPath $(DERIVED_DATA)
+
+benchmark-build:
+	xcodebuild build -quiet -project $(BENCHMARK_PROJECT) -scheme RorkMarkdownBenchmark -configuration Release -destination 'generic/platform=iOS Simulator' -derivedDataPath $(BENCHMARK_DATA)
+
+benchmark: benchmark-build
+	xcrun simctl bootstatus $(SIMULATOR) -b
+	xcrun simctl install $(SIMULATOR) $(BENCHMARK_APP)
+	xcrun simctl launch --console-pty --terminate-running-process $(SIMULATOR) com.example.RorkMarkdownBenchmark $(BENCHMARK_ARGUMENTS) | grep '^BENCHMARK'
 
 docs:
 	xcodebuild docbuild -quiet -scheme $(SCHEME) -destination 'generic/platform=iOS Simulator' -derivedDataPath $(DERIVED_DATA) OTHER_DOCC_FLAGS=--warnings-as-errors

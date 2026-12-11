@@ -1,0 +1,63 @@
+import Foundation
+
+/// One run of the benchmark.
+struct Scenario {
+    /// What a run streams or scrolls through.
+    enum Kind: String, CaseIterable {
+        /// Streams the last part of a 318 KB reply after 20 short messages, following the end.
+        case streamLong = "stream-long"
+
+        /// Streams a reply that holds a code block of 400 lines.
+        case streamCode = "stream-code"
+
+        /// Streams Japanese and Burmese paragraphs.
+        case streamScripts = "stream-scripts"
+
+        /// Streams a table of 50 rows and 8 columns.
+        case streamTable = "stream-table"
+
+        /// Scrolls down and back up through a conversation of 200 finished messages.
+        case scrollTranscript = "scroll-transcript"
+
+        /// Scrolls down and back up through a finished 318 KB reply.
+        case scrollLong = "scroll-long"
+    }
+
+    var kind: Kind
+
+    /// The longest time in seconds that the run streams or scrolls.
+    var seconds: Double
+
+    /// The UTF-16 code units that each streamed update adds, 40 units every 80 ms, about 500
+    /// characters per second.
+    static let unitsPerUpdate = 40
+
+    /// The time between two streamed updates.
+    static let updateInterval: TimeInterval = 0.08
+
+    /// The scrolling speed in points per second.
+    static let scrollSpeed: CGFloat = 2_400
+
+    /// Reads the runs from launch arguments such as `-scenario stream-code -seconds 20`.
+    ///
+    /// Without `-scenario`, every kind runs once. `-scenario` takes a comma-separated list.
+    static func parse(_ arguments: [String]) -> [Scenario] {
+        var seconds = 30.0
+        var kinds = Kind.allCases
+        var index = arguments.startIndex
+        while index + 1 < arguments.endIndex {
+            switch arguments[index] {
+            case "-seconds":
+                seconds = Double(arguments[index + 1]) ?? seconds
+            case "-scenario":
+                kinds = arguments[index + 1].split(separator: ",").compactMap {
+                    Kind(rawValue: String($0))
+                }
+            default:
+                break
+            }
+            index += 1
+        }
+        return kinds.map { Scenario(kind: $0, seconds: seconds) }
+    }
+}

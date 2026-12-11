@@ -1,0 +1,235 @@
+import Foundation
+import RorkMarkdown
+import UIKit
+
+/// Runs each scenario in a collection view of messages and prints what it measured.
+///
+/// Each result is one line that starts with `BENCHMARK` and holds JSON. After the last scenario
+/// the app prints `BENCHMARK done` and exits.
+final class BenchmarkViewController: UIViewController, UICollectionViewDataSource,
+    UICollectionViewDataSourcePrefetching
+{
+    private let scenarios: [Scenario]
+    private var current = -1
+    private var messages: [Message] = []
+    private let collectionView: UICollectionView
+    private var meter = FrameMeter()
+    private var updateTimer: Timer?
+    private var followsEnd = false
+    private var scrollDirection: CGFloat = 0
+    private var startTime: CFTimeInterval = 0
+    private var style = LayoutStyle.standard(for: UITraitCollection.current)
+
+    private static let inset: CGFloat = 16
+
+    init(scenarios: [Scenario]) {
+        self.scenarios = scenarios
+        collectionView = UICollectionView(frame: .zero, collectionViewLayout: Self.makeLayout())
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("BenchmarkViewController is created in code only.")
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .systemBackground
+        collectionView.backgroundColor = .systemBackground
+        collectionView.register(MessageCell.self, forCellWithReuseIdentifier: "message")
+        collectionView.dataSource = self
+        collectionView.prefetchDataSource = self
+        collectionView.selfSizingInvalidation = .enabledIncludingConstraints
+        collectionView.frame = view.bounds
+        collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(collectionView)
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if current < 0 {
+            runNext()
+        }
+    }
+
+    private static func makeLayout() -> UICollectionViewLayout {
+        let size = NSCollectionLayoutSize(
+            widthDimension: .fractionalWidth(1),
+            heightDimension: .estimated(200)
+        )
+        let group = NSCollectionLayoutGroup.vertical(
+            layoutSize: size,
+            subitems: [NSCollectionLayoutItem(layoutSize: size)]
+        )
+        let section = NSCollectionLayoutSection(group: group)
+        section.interGroupSpacing = inset
+        section.contentInsets = NSDirectionalEdgeInsets(
+            top: inset,
+            leading: inset,
+            bottom: inset,
+            trailing: inset
+        )
+        return UICollectionViewCompositionalLayout(section: section)
+    }
+
+    private var replyWidth: CGFloat {
+        collectionView.bounds.width - 2 * Self.inset
+    }
+
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int)
+        -> Int
+    {
+        messages.count
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        cellForItemAt indexPath: IndexPath
+    ) -> UICollectionViewCell {
+        let cell = collectionView.dequeueReusableCell(
+            withReuseIdentifier: "message",
+            for: indexPath
+        )
+        if let cell = cell as? MessageCell {
+            cell.surface.reply = messages[indexPath.item].reply(width: replyWidth, style: style)
+        }
+        return cell
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        prefetchItemsAt indexPaths: [IndexPath]
+    ) {
+        for indexPath in indexPaths {
+            _ = messages[indexPath.item].reply(width: replyWidth, style: style)
+        }
+    }
+
+    private func runNext() {
+        current += 1
+        guard current < scenarios.count else {
+            print("BENCHMARK done")
+            exit(0)
+        }
+        let scenario = scenarios[current]
+        style = LayoutStyle.standard(for: traitCollection)
+        messages = Self.messages(for: scenario)
+        collectionView.reloadData()
+        collectionView.layoutIfNeeded()
+        followsEnd = scenario.kind.rawValue.hasPrefix("stream")
+        scrollDirection = followsEnd ? 0 : 1
+        collectionView.contentOffset.y = -collectionView.adjustedContentInset.top
+        meter = FrameMeter()
+        meter.onFrame = { [weak self] link in
+            self?.frame(link)
+        }
+        startTime = CACurrentMediaTime()
+        meter.start(warmUp: 1)
+        if followsEnd {
+            updateTimer = Timer(timeInterval: Scenario.updateInterval, repeats: true) {
+                [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.messages.last?.streamNextUpdate()
+                }
+            }
+            if let updateTimer {
+                RunLoop.main.add(updateTimer, forMode: .common)
+            }
+        }
+    }
+
+    private static func messages(for scenario: Scenario) -> [Message] {
+        let streamed = Int(scenario.seconds / Scenario.updateInterval) * Scenario.unitsPerUpdate
+        func earlier() -> [Message] {
+            BenchmarkDocuments.transcript(messages: 20).map(Message.init)
+        }
+        switch scenario.kind {
+        case .streamLong:
+            let reply = BenchmarkDocuments.longReply()
+            return earlier()
+                + [Message(reply, streamingFrom: max(0, reply.source.count - streamed))]
+        case .streamCode:
+            return earlier() + [Message(BenchmarkDocuments.codeReply(), streamingFrom: 0)]
+        case .streamScripts:
+            return earlier() + [Message(BenchmarkDocuments.scriptsReply(), streamingFrom: 0)]
+        case .streamTable:
+            return earlier() + [Message(BenchmarkDocuments.tableReply(), streamingFrom: 0)]
+        case .scrollTranscript:
+            return BenchmarkDocuments.transcript().map(Message.init)
+        case .scrollLong:
+            return [Message(BenchmarkDocuments.longReply())]
+        }
+    }
+
+    private func frame(_ link: CADisplayLink) {
+        let scenario = scenarios[current]
+        let elapsed = link.timestamp - startTime
+        let top = -collectionView.adjustedContentInset.top
+        let bottom = max(
+            top,
+            collectionView.contentSize.height + collectionView.adjustedContentInset.bottom
+                - collectionView.bounds.height
+        )
+        if followsEnd {
+            if abs(collectionView.contentOffset.y - bottom) > 0.5 {
+                collectionView.contentOffset.y = bottom
+            }
+            if messages.last?.isComplete ?? true || elapsed > scenario.seconds + 1 {
+                finish()
+            }
+            return
+        }
+        let step = Scenario.scrollSpeed * CGFloat(link.targetTimestamp - link.timestamp)
+        var offset = collectionView.contentOffset.y + scrollDirection * step
+        if scrollDirection > 0, offset >= bottom, elapsed > 1 {
+            offset = bottom
+            scrollDirection = -1
+        }
+        collectionView.contentOffset.y = min(max(top, offset), bottom)
+        if (scrollDirection < 0 && offset <= top) || elapsed > scenario.seconds + 1 {
+            finish()
+        }
+    }
+
+    private func finish() {
+        updateTimer?.invalidate()
+        updateTimer = nil
+        meter.onFrame = nil
+        let result = meter.stop(
+            maximumFramesPerSecond: view.window?.windowScene?.screen.maximumFramesPerSecond ?? 0
+        )
+        let report = Report(
+            scenario: scenarios[current].kind.rawValue,
+            device: Self.deviceName,
+            system: UIDevice.current.systemVersion,
+            result: result
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        if let data = try? encoder.encode(report) {
+            print("BENCHMARK " + String(decoding: data, as: UTF8.self))
+        }
+        DispatchQueue.main.async { [weak self] in
+            self?.runNext()
+        }
+    }
+
+    private struct Report: Encodable {
+        var scenario: String
+        var device: String
+        var system: String
+        var result: FrameMeter.Result
+    }
+
+    private static var deviceName: String {
+        if let model = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] {
+            return "Simulator \(model)"
+        }
+        var info = utsname()
+        uname(&info)
+        return withUnsafeBytes(of: info.machine) { bytes in
+            String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
+        }
+    }
+}
