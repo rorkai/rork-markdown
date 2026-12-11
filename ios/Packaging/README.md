@@ -38,7 +38,7 @@ scripts/make-test-video.sh
 cargo run --release -p test-sender -- --fps 30 build/sample-30fps.h264
 ```
 
-The sender's build compiles a Swift bridge with the `swiftc` it finds first on `PATH`, which has to be Xcode's. A simulator reaches it at `http://127.0.0.1:8080/offer`. For a device, start it with `--listen 0.0.0.0:8080 --ip` and the Mac's address on the network the device shares, and pass that URL to the runner.
+The sender's build compiles a Swift bridge with the `swiftc` it finds first on `PATH`, which has to be Xcode's. A simulator reaches it at `http://127.0.0.1:8080/offer`. For a device, start it with `--listen 0.0.0.0:8080 --ip` and the Mac's address on the network the device shares, and pass that URL to the runner. On a device, a gate run first waits up to 60 seconds for local network access, so someone at the phone can tap Allow the first time each app asks.
 
 ```sh
 scripts/build-frameworks.sh injection

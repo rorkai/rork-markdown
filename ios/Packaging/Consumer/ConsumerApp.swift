@@ -57,6 +57,13 @@ final class ConsumerModel {
             finish(with: "GATE app=\(Harness.app) error=missing-sender")
             return
         }
+        if !["127.0.0.1", "localhost"].contains(sender.host() ?? "") {
+            status = "Waiting for local network access"
+            guard await LocalNetworkAccess.wait(for: sender, timeout: .seconds(60)) else {
+                finish(with: "GATE app=\(Harness.app) error=sender-unreachable")
+                return
+            }
+        }
         let seconds = defaults.double(forKey: "seconds")
         var fields = ["GATE app=\(Harness.app)", "panic=\(CoreRun.panicAndRecover())"]
         fields += await StreamRun(view: videoView).run(
