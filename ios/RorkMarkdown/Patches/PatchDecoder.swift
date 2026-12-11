@@ -56,6 +56,27 @@ package struct PatchRecord: Sendable {
 
     /// The strings that the values reference, in the order of the values.
     package var strings: [String]
+
+    /// Creates a record.
+    package init(
+        kind: RecordKind,
+        flags: UInt16,
+        depth: UInt16,
+        size: UInt32,
+        start: UInt32,
+        end: UInt32,
+        values: [UInt32],
+        strings: [String]
+    ) {
+        self.kind = kind
+        self.flags = flags
+        self.depth = depth
+        self.size = size
+        self.start = start
+        self.end = end
+        self.values = values
+        self.strings = strings
+    }
 }
 
 /// An ancestor entry of a Replace, which gives the ancestor's subtree after the change.

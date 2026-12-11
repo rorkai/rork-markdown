@@ -6,6 +6,12 @@ package struct PatchBlock: Sendable {
     /// The records in preorder, with the block's root first.
     package var records: [PatchRecord]
 
+    /// Creates a block.
+    package init(id: UInt64, records: [PatchRecord]) {
+        self.id = id
+        self.records = records
+    }
+
     /// The range of the block's root in UTF-16 code units of the source.
     var range: (start: UInt32, end: UInt32) {
         guard let root = records.first else {

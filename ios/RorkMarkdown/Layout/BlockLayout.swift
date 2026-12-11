@@ -1,0 +1,613 @@
+import CoreText
+package import UIKit
+
+/// One line of a laid-out block, in the block's coordinates.
+package struct LaidOutLine: Equatable, Sendable {
+    /// The line's box, with the space that its line height adds above and below the glyphs.
+    ///
+    /// The boxes of consecutive lines in one paragraph touch.
+    package var bounds: CGRect
+
+    /// The distance in points from the top of the block to the line's baseline.
+    package var baseline: CGFloat
+}
+
+/// One block laid out by TextKit 2 at a fixed width, ready to draw.
+///
+/// You can build and draw a layout on any thread, but only one thread may use it at a time. Each
+/// layout owns its TextKit objects and shares nothing with other layouts, so many layouts can be
+/// built at once. The time to build one grows with the length of the block's text.
+///
+/// TextKit sizes a line only from the fonts in its text. Before layout, each character that the
+/// style's font cannot show gets the font that the system draws it with. Glyphs from those fonts,
+/// and combining marks, can still reach beyond their line, so the layout measures the ink of each
+/// paragraph that holds them. If the ink reaches past a line, the paragraph gets taller lines. No
+/// ink then reaches into the next line or above or below the block.
+///
+/// Nested quotes and lists stop indenting at half the width, so deeply nested text stays inside
+/// the block.
+package final class BlockLayout {
+    /// The width in points that the text wraps at.
+    package let width: CGFloat
+
+    /// The height in points, which holds every line and its ink.
+    package private(set) var height: CGFloat = 0
+
+    /// The lines from top to bottom.
+    package private(set) var lines: [LaidOutLine] = []
+
+    /// The rectangle that drawing the block may paint, in the block's coordinates.
+    ///
+    /// It spans the block's height and can reach a few points past its sides, where glyphs at the
+    /// start or end of a line hang beyond their advance.
+    package private(set) var drawingBounds: CGRect = .zero
+
+    private let style: LayoutStyle
+    private let contentStorage = NSTextContentStorage()
+    private let layoutManager = NSTextLayoutManager()
+    private var lineFragments: [(fragment: NSTextLayoutFragment, index: Int)] = []
+    private var lineParagraphs: [LineParagraph] = []
+    private var quoteRules: [CGRect] = []
+    private var quoteRulesByLine: [[Int]] = []
+    private var taskBoxes: [(frame: CGRect, isChecked: Bool, line: Int)] = []
+
+    /// Where the paragraph that holds a line starts.
+    private struct LineParagraph {
+        /// The UTF-16 offset of the paragraph's first character in the block's text.
+        var start: Int
+
+        /// The UTF-16 offset of the line's first character in the block's text.
+        var lineStart: Int
+
+        var location: any NSTextLocation
+        var isRightToLeft: Bool
+    }
+
+    /// Lays out a block.
+    ///
+    /// - Parameters:
+    ///   - block: The block. Its ranges count UTF-16 code units of `source`.
+    ///   - source: The reply's source as UTF-16 code units.
+    ///   - style: The fonts, colours and spacing of the block.
+    ///   - width: The width in points that the text wraps at.
+    package init(block: PatchBlock, source: [UInt16], style: LayoutStyle, width: CGFloat) {
+        self.width = width
+        self.style = style
+        let text = BlockText(block: block, source: source, style: style, width: width)
+        let string = text.string
+        let fullRange = NSRange(location: 0, length: string.length)
+        var styleFonts: Set<String> = []
+        string.enumerateAttribute(.font, in: fullRange) { font, _, _ in
+            if let font = font as? UIFont {
+                styleFonts.insert(font.fontName)
+            }
+        }
+        string.fixAttributes(in: fullRange)
+        let inkChecked = Self.paragraphsToCheckForInk(in: string, styleFonts: styleFonts)
+        let container = NSTextContainer(size: CGSize(width: width, height: 0))
+        container.lineFragmentPadding = 0
+        contentStorage.addTextLayoutManager(layoutManager)
+        layoutManager.textContainer = container
+        contentStorage.attributedString = string
+        layoutManager.ensureLayout(for: layoutManager.documentRange)
+        for _ in 0..<2 where !inkChecked.isEmpty {
+            guard raiseLinesToHoldInk(of: string, in: inkChecked) else {
+                break
+            }
+            contentStorage.attributedString = string
+            layoutManager.ensureLayout(for: layoutManager.documentRange)
+        }
+        measure()
+        placeDecorations(text)
+    }
+
+    /// Draws the block with its top-left corner at the origin of a context.
+    ///
+    /// The context's y axis points down, as in a UIKit drawing context. Dynamic colours resolve
+    /// with `traits`, so the same layout draws in light and dark appearance.
+    ///
+    /// - Parameters:
+    ///   - context: The context to draw into.
+    ///   - traits: The traits that dynamic colours resolve with.
+    package func draw(in context: CGContext, for traits: UITraitCollection) {
+        traits.performAsCurrent {
+            layoutManager.enumerateTextLayoutFragments(
+                from: layoutManager.documentRange.location,
+                options: []
+            ) { fragment in
+                fragment.draw(at: fragment.layoutFragmentFrame.origin, in: context)
+                return true
+            }
+        }
+        drawDecorations(
+            in: context,
+            for: traits,
+            rules: Array(quoteRules.indices),
+            boxes: Array(taskBoxes.indices),
+            between: 0,
+            and: height
+        )
+    }
+
+    /// Draws some of the block's lines, with the parts of quote rules and task boxes beside them.
+    ///
+    /// Each line draws where ``draw(in:for:)`` draws it, so a tall block can draw only the lines
+    /// that are on screen.
+    ///
+    /// - Parameters:
+    ///   - range: The indices in ``lines`` to draw. Indices outside ``lines`` draw nothing.
+    ///   - context: The context to draw into, with its y axis pointing down.
+    ///   - traits: The traits that dynamic colours resolve with.
+    package func draw(lines range: Range<Int>, in context: CGContext, for traits: UITraitCollection)
+    {
+        let range = range.clamped(to: lineFragments.indices)
+        guard let first = range.first, let last = range.last else {
+            return
+        }
+        traits.performAsCurrent {
+            for position in range {
+                let (fragment, index) = lineFragments[position]
+                let line = fragment.textLineFragments[index]
+                let frame = fragment.layoutFragmentFrame
+                let origin = CGPoint(
+                    x: frame.minX + line.typographicBounds.minX,
+                    y: frame.minY + line.typographicBounds.minY
+                )
+                line.draw(at: origin, in: context)
+            }
+        }
+        let top = Self.pixelAligned(first == 0 ? 0 : lines[first].bounds.minY, in: context)
+        let bottom = Self.pixelAligned(
+            last + 1 < lines.count ? lines[last + 1].bounds.minY : height,
+            in: context
+        )
+        var rules: Set<Int> = []
+        for line in range where line < quoteRulesByLine.count {
+            rules.formUnion(quoteRulesByLine[line])
+        }
+        var box = taskBoxes.partitioningIndex { $0.line >= first }
+        var boxes: [Int] = []
+        while box < taskBoxes.count, taskBoxes[box].line <= last {
+            boxes.append(box)
+            box += 1
+        }
+        drawDecorations(
+            in: context,
+            for: traits,
+            rules: rules.sorted(),
+            boxes: boxes,
+            between: top,
+            and: bottom
+        )
+    }
+
+    /// Returns a y coordinate moved to the nearest pixel boundary of a context, so that the
+    /// decorations of consecutive line ranges meet without overlapping pixels.
+    private static func pixelAligned(_ y: CGFloat, in context: CGContext) -> CGFloat {
+        let device = context.convertToDeviceSpace(CGPoint(x: 0, y: y))
+        return context.convertToUserSpace(CGPoint(x: device.x, y: device.y.rounded())).y
+    }
+
+    private func drawDecorations(
+        in context: CGContext,
+        for traits: UITraitCollection,
+        rules: [Int],
+        boxes: [Int],
+        between top: CGFloat,
+        and bottom: CGFloat
+    ) {
+        context.setFillColor(style.quoteRuleColor.resolvedColor(with: traits).cgColor)
+        for index in rules {
+            let rule = quoteRules[index]
+            let visible = rule.intersection(
+                CGRect(x: rule.minX, y: top, width: rule.width, height: bottom - top)
+            )
+            if !visible.isEmpty {
+                context.fill(visible)
+            }
+        }
+        for index in boxes {
+            let box = taskBoxes[index]
+            drawTaskBox(box.frame, isChecked: box.isChecked, in: context, for: traits)
+        }
+    }
+
+    private func drawTaskBox(
+        _ frame: CGRect,
+        isChecked: Bool,
+        in context: CGContext,
+        for traits: UITraitCollection
+    ) {
+        let box = style.taskBox
+        let radius = min(box.cornerRadius, frame.width / 2)
+        let outline = CGPath(
+            roundedRect: isChecked ? frame : frame.insetBy(dx: 0.5, dy: 0.5),
+            cornerWidth: radius,
+            cornerHeight: radius,
+            transform: nil
+        )
+        context.saveGState()
+        context.addPath(outline)
+        guard isChecked else {
+            context.setStrokeColor(box.borderColor.resolvedColor(with: traits).cgColor)
+            context.setLineWidth(1)
+            context.strokePath()
+            context.restoreGState()
+            return
+        }
+        context.setFillColor(box.fillColor.resolvedColor(with: traits).cgColor)
+        context.fillPath()
+        let check = CGMutablePath()
+        check.move(to: CGPoint(x: frame.minX + frame.width * 0.27, y: frame.midY))
+        check.addLine(
+            to: CGPoint(x: frame.minX + frame.width * 0.44, y: frame.maxY - frame.height * 0.29)
+        )
+        check.addLine(
+            to: CGPoint(x: frame.maxX - frame.width * 0.25, y: frame.minY + frame.height * 0.3)
+        )
+        context.addPath(check)
+        context.setStrokeColor(box.checkColor.resolvedColor(with: traits).cgColor)
+        context.setLineWidth(max(1.5, frame.width / 8))
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+        context.strokePath()
+        context.restoreGState()
+    }
+
+    /// Reads the lines and the height from TextKit.
+    ///
+    /// TextKit leaves the space below a line out of the line's bounds. It adds a paragraph's line
+    /// spacing only between the paragraph's own lines, adds its paragraph spacing after its last
+    /// line, and adds nothing after the block's last line. Each line's box here reaches down by
+    /// the space below it, up to the next line. A paragraph's last line counts both kinds of
+    /// spacing, so the block's last line keeps the space that its line height asks for.
+    private func measure() {
+        var typographic: [(bounds: CGRect, baseline: CGFloat, spacing: CGFloat)] = []
+        var lineFragments: [(fragment: NSTextLayoutFragment, index: Int)] = []
+        var surface = CGRect(x: 0, y: 0, width: width, height: 0)
+        var lineParagraphs: [LineParagraph] = []
+        var paragraphStart = 0
+        layoutManager.enumerateTextLayoutFragments(
+            from: layoutManager.documentRange.location,
+            options: [.ensuresLayout]
+        ) { fragment in
+            let frame = fragment.layoutFragmentFrame
+            surface = surface.union(
+                fragment.renderingSurfaceBounds.offsetBy(dx: frame.minX, dy: frame.minY)
+            )
+            let paragraphStyle = Self.paragraphStyle(of: fragment)
+            let lineSpacing = paragraphStyle?.lineSpacing ?? 0
+            let paragraphSpacing = paragraphStyle?.paragraphSpacing ?? 0
+            let location = fragment.rangeInElement.location
+            let isRightToLeft = layoutManager.baseWritingDirection(at: location) == .rightToLeft
+            let lastIndex = fragment.textLineFragments.count - 1
+            for (index, line) in fragment.textLineFragments.enumerated() {
+                lineFragments.append((fragment, index))
+                lineParagraphs.append(
+                    LineParagraph(
+                        start: paragraphStart,
+                        lineStart: paragraphStart + line.characterRange.location,
+                        location: location,
+                        isRightToLeft: isRightToLeft
+                    )
+                )
+                let bounds = line.typographicBounds.offsetBy(dx: frame.minX, dy: frame.minY)
+                let spacing = index == lastIndex ? lineSpacing + paragraphSpacing : lineSpacing
+                typographic.append((bounds, bounds.minY + line.glyphOrigin.y, spacing))
+            }
+            paragraphStart +=
+                (fragment.textElement as? NSTextParagraph)?.attributedString.length ?? 0
+            return true
+        }
+        lines = typographic.indices.map { index in
+            var bounds = typographic[index].bounds
+            var bottom = bounds.maxY + typographic[index].spacing
+            if index + 1 < typographic.count {
+                bottom = min(bottom, typographic[index + 1].bounds.minY)
+            }
+            bounds.size.height = max(bounds.height, bottom - bounds.minY)
+            return LaidOutLine(bounds: bounds, baseline: typographic[index].baseline)
+        }
+        self.lineFragments = lineFragments
+        self.lineParagraphs = lineParagraphs
+        height = (lines.last?.bounds.maxY ?? 0).rounded(.up)
+        drawingBounds = CGRect(
+            x: min(0, surface.minX),
+            y: 0,
+            width: max(width, surface.maxX) - min(0, surface.minX),
+            height: height
+        )
+    }
+
+    private static func paragraphStyle(of fragment: NSTextLayoutFragment) -> NSParagraphStyle? {
+        guard let paragraph = fragment.textElement as? NSTextParagraph,
+            paragraph.attributedString.length > 0
+        else {
+            return nil
+        }
+        return paragraph.attributedString.attribute(.paragraphStyle, at: 0, effectiveRange: nil)
+            as? NSParagraphStyle
+    }
+
+    /// Returns the UTF-16 ranges of the paragraphs that hold a combining mark or a character
+    /// drawn in a font that the style did not ask for.
+    private static func paragraphsToCheckForInk(
+        in string: NSAttributedString,
+        styleFonts: Set<String>
+    ) -> [NSRange] {
+        var fallbackRuns: [NSRange] = []
+        string.enumerateAttribute(
+            .font,
+            in: NSRange(location: 0, length: string.length)
+        ) { font, range, _ in
+            if let font = font as? UIFont, !styleFonts.contains(font.fontName) {
+                fallbackRuns.append(range)
+            }
+        }
+        var paragraphs: [NSRange] = []
+        var nextRun = 0
+        let text = string.string as NSString
+        text.enumerateSubstrings(
+            in: NSRange(location: 0, length: text.length),
+            options: [.byParagraphs, .substringNotRequired]
+        ) { _, range, _, _ in
+            let hasFallback = Self.advance(&nextRun, in: fallbackRuns, toOverlap: range)
+            if hasFallback || hasMarks(text.substring(with: range)) {
+                paragraphs.append(range)
+            }
+        }
+        return paragraphs
+    }
+
+    /// How far in points antialiasing can paint beyond a glyph's outline, which is one pixel at
+    /// a scale of 2.
+    private static let antialiasing: CGFloat = 0.5
+
+    /// Moves an index past the ranges that end before `range` starts and returns whether the
+    /// range at the index then overlaps `range`.
+    ///
+    /// The ranges are sorted and do not overlap, and the calls come in order of `range`, so a
+    /// whole pass costs time in proportion to the number of ranges.
+    private static func advance(
+        _ index: inout Int,
+        in ranges: [NSRange],
+        toOverlap range: NSRange
+    ) -> Bool {
+        while index < ranges.count, NSMaxRange(ranges[index]) <= range.location {
+            index += 1
+        }
+        return index < ranges.count && NSIntersectionRange(ranges[index], range).length > 0
+    }
+
+    private static func hasMarks(_ text: String) -> Bool {
+        text.unicodeScalars.contains { scalar in
+            switch scalar.properties.generalCategory {
+            case .nonspacingMark, .enclosingMark:
+                true
+            default:
+                false
+            }
+        }
+    }
+
+    /// Gives each checked paragraph whose ink reaches past its lines enough space above and below
+    /// its glyphs to hold the ink.
+    ///
+    /// Ink below a paragraph's last line gets paragraph spacing rather than line spacing, because
+    /// TextKit puts line spacing only between the paragraph's own lines.
+    ///
+    /// The ink comes from Core Text, which TextKit shapes lines with. The measuring tests compare
+    /// the result with what TextKit draws.
+    ///
+    /// - Parameters:
+    ///   - string: The block's text, whose paragraph styles change.
+    ///   - paragraphs: The UTF-16 ranges of the paragraphs to check.
+    /// - Returns: Whether any paragraph changed, in which case the text needs a new layout.
+    private func raiseLinesToHoldInk(
+        of string: NSMutableAttributedString,
+        in paragraphs: [NSRange]
+    ) -> Bool {
+        guard
+            let measuring = CGContext(
+                data: nil,
+                width: 1,
+                height: 1,
+                bitsPerComponent: 8,
+                bytesPerRow: 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )
+        else {
+            return false
+        }
+        var changes:
+            [(range: NSRange, minimum: CGFloat, belowLine: CGFloat, belowParagraph: CGFloat)] = []
+        var nextParagraph = 0
+        let documentStart = layoutManager.documentRange.location
+        layoutManager.enumerateTextLayoutFragments(from: documentStart, options: [.ensuresLayout]) {
+            fragment in
+            guard let elementRange = fragment.textElement?.elementRange else {
+                return true
+            }
+            let range = NSRange(
+                location: contentStorage.offset(from: documentStart, to: elementRange.location),
+                length: contentStorage.offset(
+                    from: elementRange.location,
+                    to: elementRange.endLocation
+                )
+            )
+            guard Self.advance(&nextParagraph, in: paragraphs, toOverlap: range) else {
+                return true
+            }
+            let paragraphStyle = Self.paragraphStyle(of: fragment)
+            let lineSpacing = paragraphStyle?.lineSpacing ?? 0
+            let paragraphSpacing = paragraphStyle?.paragraphSpacing ?? 0
+            let isLastParagraph =
+                elementRange.endLocation.compare(layoutManager.documentRange.endLocation)
+                != .orderedAscending
+            let lastIndex = fragment.textLineFragments.count - 1
+            var minimum: CGFloat = 0
+            var belowLine: CGFloat = 0
+            var belowParagraph: CGFloat = 0
+            for (index, line) in fragment.textLineFragments.enumerated() {
+                let text = line.attributedString.attributedSubstring(from: line.characterRange)
+                let ctLine = CTLineCreateWithAttributedString(text as CFAttributedString)
+                let outline = CTLineGetImageBounds(ctLine, measuring)
+                guard !outline.isNull else {
+                    continue
+                }
+                let ink = outline.insetBy(dx: 0, dy: -Self.antialiasing)
+                var ascent: CGFloat = 0
+                var descent: CGFloat = 0
+                var leading: CGFloat = 0
+                CTLineGetTypographicBounds(ctLine, &ascent, &descent, &leading)
+                let origin = line.glyphOrigin.y
+                if ink.maxY > origin {
+                    minimum = max(minimum, ink.maxY + descent)
+                }
+                let belowBaseline = line.typographicBounds.height - origin
+                if index < lastIndex {
+                    belowLine = max(belowLine, -ink.minY - belowBaseline - lineSpacing)
+                } else {
+                    let space = paragraphSpacing + (isLastParagraph ? lineSpacing : 0)
+                    belowParagraph = max(belowParagraph, -ink.minY - belowBaseline - space)
+                }
+            }
+            if minimum > 0 || belowLine > 0 || belowParagraph > 0 {
+                changes.append((range, minimum, max(0, belowLine), max(0, belowParagraph)))
+            }
+            return true
+        }
+        var hasChanged = false
+        for change in changes {
+            guard
+                let current = string.attribute(
+                    .paragraphStyle,
+                    at: change.range.location,
+                    effectiveRange: nil
+                ) as? NSParagraphStyle,
+                let paragraph = current.mutableCopy() as? NSMutableParagraphStyle
+            else {
+                continue
+            }
+            paragraph.minimumLineHeight = max(
+                paragraph.minimumLineHeight,
+                change.minimum.rounded(.up)
+            )
+            if change.belowLine > 0 {
+                paragraph.lineSpacing = (paragraph.lineSpacing + change.belowLine).rounded(.up)
+            }
+            if change.belowParagraph > 0 {
+                paragraph.paragraphSpacing = (paragraph.paragraphSpacing + change.belowParagraph)
+                    .rounded(.up)
+            }
+            guard paragraph != current else {
+                continue
+            }
+            hasChanged = true
+            string.addAttribute(.paragraphStyle, value: paragraph, range: change.range)
+        }
+        return hasChanged
+    }
+
+    /// Places quote rules and task boxes, finding the lines of each one with a binary search.
+    private func placeDecorations(_ text: BlockText) {
+        quoteRules = []
+        quoteRulesByLine = []
+        for quote in text.quotes {
+            guard quote.range.length > 0,
+                let first = line(containing: quote.range.location),
+                let last = line(containing: NSMaxRange(quote.range) - 1)
+            else {
+                continue
+            }
+            let x =
+                lineParagraphs[first].isRightToLeft
+                ? width - quote.inset - style.quoteRuleWidth : quote.inset
+            let top = lines[first].bounds.minY
+            let rule = CGRect(
+                x: x,
+                y: top,
+                width: style.quoteRuleWidth,
+                height: lines[last].bounds.maxY - top
+            )
+            if quoteRulesByLine.isEmpty {
+                quoteRulesByLine = Array(repeating: [], count: lines.count)
+            }
+            for index in first...last {
+                quoteRulesByLine[index].append(quoteRules.count)
+            }
+            quoteRules.append(rule)
+        }
+        taskBoxes = text.taskBoxes.compactMap { task in
+            guard let index = line(containing: task.location),
+                let segment = segmentFrame(of: task.location, onLine: index)
+            else {
+                return nil
+            }
+            let side = style.taskBox.side
+            let font =
+                contentStorage.attributedString?.attribute(
+                    .font,
+                    at: task.location,
+                    effectiveRange: nil
+                ) as? UIFont
+            let center = lines[index].baseline - (font?.xHeight ?? side) / 2
+            let x = lineParagraphs[index].isRightToLeft ? segment.maxX - side : segment.minX
+            let frame = CGRect(x: x, y: (center - side / 2).rounded(), width: side, height: side)
+            return (frame, task.isChecked, index)
+        }
+    }
+
+    /// Returns the index of the line that holds a UTF-16 offset of the block's text.
+    private func line(containing offset: Int) -> Int? {
+        guard offset >= 0, !lineParagraphs.isEmpty else {
+            return nil
+        }
+        let next = lineParagraphs.partitioningIndex { $0.lineStart > offset }
+        return next > 0 ? next - 1 : nil
+    }
+
+    /// Returns the frame of one character on a line, in the block's coordinates.
+    private func segmentFrame(of offset: Int, onLine line: Int) -> CGRect? {
+        let paragraph = lineParagraphs[line]
+        guard
+            let start = contentStorage.location(
+                paragraph.location,
+                offsetBy: offset - paragraph.start
+            ),
+            let end = contentStorage.location(start, offsetBy: 1),
+            let range = NSTextRange(location: start, end: end)
+        else {
+            return nil
+        }
+        var frame: CGRect?
+        layoutManager.enumerateTextSegments(
+            in: range,
+            type: .standard,
+            options: []
+        ) { _, segment, _, _ in
+            frame = frame.map { $0.union(segment) } ?? segment
+            return true
+        }
+        return frame
+    }
+}
+
+extension Array {
+    /// Returns the index of the first element for which a predicate holds, in a collection where
+    /// the predicate is false for a prefix and true for the rest.
+    fileprivate func partitioningIndex(where belongsInSecondPartition: (Element) -> Bool) -> Int {
+        var low = 0
+        var high = count
+        while low < high {
+            let middle = (low + high) / 2
+            if belongsInSecondPartition(self[middle]) {
+                high = middle
+            } else {
+                low = middle + 1
+            }
+        }
+        return low
+    }
+}

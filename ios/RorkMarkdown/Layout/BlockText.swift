@@ -1,0 +1,556 @@
+import CoreText
+package import UIKit
+
+extension NSAttributedString.Key {
+    /// The destination of a link as the source wrote it.
+    ///
+    /// Links use this key instead of `.link`. The layout manager draws text under `.link` with its
+    /// own link rendering attributes, which would hide the style's colour.
+    static let markdownLinkDestination = NSAttributedString.Key("MarkdownLinkDestination")
+}
+
+/// A quote inside a block, with the text it holds.
+struct QuoteSpan {
+    /// The UTF-16 range of the quote's text in ``BlockText/string``.
+    var range: NSRange
+
+    /// The distance in points from the block's leading edge to the quote's rule.
+    var inset: CGFloat
+}
+
+/// The box of a task in a list, which the layout draws in place of a bullet.
+struct TaskBoxSpan {
+    /// The UTF-16 offset in ``BlockText/string`` of the tab that holds the box's place.
+    var location: Int
+
+    var isChecked: Bool
+}
+
+/// The text of one block as TextKit lays it out, with what the layout draws around the text.
+///
+/// Each paragraph, heading, code line and table row of the block becomes one paragraph of
+/// ``string``, and so does each paragraph inside a list item or a quote. A line break inside a
+/// paragraph becomes U+2028, so it breaks the line without ending the paragraph.
+package struct BlockText {
+    /// The text with its fonts, colours, paragraph styles and link destinations.
+    package private(set) var string = NSMutableAttributedString()
+    private(set) var quotes: [QuoteSpan] = []
+    private(set) var taskBoxes: [TaskBoxSpan] = []
+
+    private let records: [PatchRecord]
+    private let source: [UInt16]
+    private let style: LayoutStyle
+
+    /// The largest distance in points from the block's leading edge to nested text.
+    private let maximumIndent: CGFloat
+
+    /// Builds the text of a block from the reply's source.
+    ///
+    /// - Parameters:
+    ///   - block: The block, whose ranges count UTF-16 code units of `source`.
+    ///   - source: The reply's source as UTF-16 code units.
+    ///   - style: The fonts, colours and spacing of the text.
+    ///   - width: The width in points that the text wraps at. Nested quotes and lists stop
+    ///     indenting at half of it, so deeply nested text still has room.
+    package init(block: PatchBlock, source: [UInt16], style: LayoutStyle, width: CGFloat) {
+        records = block.records
+        self.source = source
+        self.style = style
+        maximumIndent = max(0, width / 2)
+        if !records.isEmpty {
+            appendBlock(at: 0, context: Context(text: style.body))
+        }
+        alignRunsToClusters()
+    }
+
+    /// Gives each grapheme cluster that two style runs share the attributes of its first character.
+    ///
+    /// A segment can end inside a cluster, for example when a link's text is a letter and the
+    /// text after the link starts with a combining accent. Without this pass, the accent would sit
+    /// outside the link and outside its style. The pass walks Swift's grapheme clusters and the
+    /// starts of the runs together, so its time grows with the length of the text.
+    private mutating func alignRunsToClusters() {
+        var runStarts: [Int] = []
+        string.enumerateAttributes(in: NSRange(location: 0, length: string.length)) { _, run, _ in
+            runStarts.append(run.location)
+        }
+        var clusters: [NSRange] = []
+        var nextRun = 0
+        var clusterStart = 0
+        for character in string.string {
+            let clusterEnd = clusterStart + character.utf16.count
+            while nextRun < runStarts.count, runStarts[nextRun] <= clusterStart {
+                nextRun += 1
+            }
+            if nextRun < runStarts.count, runStarts[nextRun] < clusterEnd {
+                clusters.append(NSRange(location: clusterStart, length: clusterEnd - clusterStart))
+            }
+            clusterStart = clusterEnd
+        }
+        for cluster in clusters {
+            string.setAttributes(
+                string.attributes(at: cluster.location, effectiveRange: nil),
+                range: cluster
+            )
+        }
+    }
+
+    /// Where a block sits and how its first paragraph starts.
+    private struct Context {
+        var text: TextStyle
+        var listLevel = 0
+        var isQuoted = false
+
+        /// The distance in points from the block's leading edge to the text.
+        var indent: CGFloat = 0
+
+        /// The width in points of the space before the text that holds the list marker.
+        var gutter: CGFloat = 0
+
+        var spacingBefore: CGFloat = 0
+
+        /// The marker of the list item whose first paragraph comes next, if any.
+        var marker: Marker?
+    }
+
+    private enum Marker {
+        case text(String)
+        case task(isChecked: Bool)
+    }
+
+    /// What the inline elements around a run of text change about it.
+    private struct Inline {
+        var isBold = false
+        var isItalic = false
+        var isStruck = false
+        var isCode = false
+        var destination: String?
+    }
+
+    /// The depth below the block's root from which records lose their structure.
+    ///
+    /// The text of a record at this depth or deeper shows as plain text, so that the recursion
+    /// over the records stays shallow at any nesting depth.
+    static let maximumDepth: UInt16 = 32
+
+    private mutating func appendBlock(at index: Int, context: Context) {
+        let record = records[index]
+        guard record.depth < Self.maximumDepth else {
+            appendParagraph(context: context) { text in
+                text.append(
+                    text.segmentText(of: index),
+                    attributes: text.runAttributes(Inline(), context.text)
+                )
+            }
+            return
+        }
+        switch record.kind {
+        case .paragraph:
+            appendParagraph(context: context) { text in
+                text.appendInlines(of: index, inline: Inline(), style: context.text)
+            }
+        case .heading:
+            var heading = context
+            heading.text = style.heading(level: Int(record.values.first ?? 1))
+            if context.isQuoted {
+                heading.text.color = context.text.color
+            }
+            appendParagraph(context: heading) { text in
+                text.appendInlines(of: index, inline: Inline(), style: heading.text)
+            }
+        case .quote:
+            appendQuote(at: index, context: context)
+        case .list:
+            appendList(at: index, context: context)
+        case .code, .math:
+            appendCode(at: index, context: context)
+        case .table:
+            appendTable(at: index, context: context)
+        default:
+            appendParagraph(context: context) { text in
+                text.appendSource(
+                    of: record,
+                    attributes: text.runAttributes(Inline(), context.text)
+                )
+            }
+        }
+    }
+
+    private mutating func appendQuote(at index: Int, context: Context) {
+        let inset = context.indent
+        var inner = context
+        inner.isQuoted = true
+        inner.indent = min(context.indent + style.quoteIndent, maximumIndent)
+        inner.text.color = style.quoteTextColor
+        let start = string.length == 0 ? 0 : string.length + 1
+        var isFirst = true
+        for child in children(of: index) {
+            appendBlock(at: child, context: inner)
+            if isFirst {
+                inner.marker = nil
+                inner.spacingBefore = style.paragraphSpacing
+                isFirst = false
+            }
+        }
+        if isFirst {
+            appendParagraph(context: inner) { _ in }
+        }
+        quotes.append(
+            QuoteSpan(
+                range: NSRange(location: start, length: string.length - start),
+                inset: inset
+            )
+        )
+    }
+
+    private mutating func appendList(at index: Int, context: Context) {
+        let list = records[index]
+        let isOrdered = list.flags & 1 != 0
+        let isLoose = list.flags & 2 != 0
+        let first = Int(list.values.first ?? 1)
+        let delimiter = list.values.count > 1 && list.values[1] == 0x29 ? ")" : "."
+        let items = children(of: index)
+        var gutter = style.listIndent
+        if isOrdered {
+            let widest = "\(first + max(0, items.count - 1))\(delimiter)"
+            let font = Self.monospacedDigits(context.text.font)
+            gutter = max(
+                gutter,
+                (Self.width(of: widest, font: font) + style.markerSpacing).rounded(.up)
+            )
+        }
+        for (position, item) in items.enumerated() {
+            var itemContext = context
+            itemContext.listLevel += 1
+            itemContext.indent = min(context.indent + gutter, maximumIndent)
+            itemContext.gutter = gutter
+            if position > 0 {
+                itemContext.spacingBefore = isLoose ? style.paragraphSpacing : 0
+            }
+            if records[item].flags & 1 != 0 {
+                itemContext.marker = .task(isChecked: records[item].flags & 2 != 0)
+            } else if isOrdered {
+                itemContext.marker = .text("\(first + position)\(delimiter)")
+            } else {
+                itemContext.marker = .text(Self.bullets[(itemContext.listLevel - 1) % 3])
+            }
+            var isFirst = true
+            for child in children(of: item) {
+                appendBlock(at: child, context: itemContext)
+                if isFirst {
+                    itemContext.marker = nil
+                    itemContext.spacingBefore = isLoose ? style.paragraphSpacing : 0
+                    isFirst = false
+                }
+            }
+            if isFirst {
+                appendParagraph(context: itemContext) { _ in }
+            }
+        }
+    }
+
+    private static let bullets = ["•", "◦", "▪︎"]
+
+    private mutating func appendCode(at index: Int, context: Context) {
+        var code = context
+        code.text = style.code
+        var isFirst = true
+        for line in Self.lines(of: segmentText(of: index)) {
+            appendParagraph(context: code) { text in
+                text.string.append(
+                    NSAttributedString(
+                        string: line,
+                        attributes: text.runAttributes(Inline(), code.text)
+                    )
+                )
+            }
+            if isFirst {
+                code.marker = nil
+                code.spacingBefore = 0
+                isFirst = false
+            }
+        }
+    }
+
+    private mutating func appendTable(at index: Int, context: Context) {
+        var row = context
+        for rowIndex in children(of: index) {
+            let isHeader = records[rowIndex].flags & 1 != 0
+            appendParagraph(context: row) { text in
+                var isFirst = true
+                for cell in text.children(of: rowIndex) {
+                    if !isFirst {
+                        text.string.append(
+                            NSAttributedString(
+                                string: "\t",
+                                attributes: text.runAttributes(Inline(), row.text)
+                            )
+                        )
+                    }
+                    text.appendInlines(of: cell, inline: Inline(isBold: isHeader), style: row.text)
+                    isFirst = false
+                }
+            }
+            row.marker = nil
+            row.spacingBefore = 0
+        }
+    }
+
+    /// Appends one paragraph, ending the paragraph before it, and gives it its paragraph style.
+    private mutating func appendParagraph(
+        context: Context,
+        content: (inout BlockText) -> Void
+    ) {
+        if string.length > 0 {
+            let previous = string.attributes(at: string.length - 1, effectiveRange: nil)
+            string.append(NSAttributedString(string: "\n", attributes: previous))
+        }
+        let start = string.length
+        let indent = context.indent
+        switch context.marker {
+        case let .text(marker):
+            var attributes = runAttributes(Inline(), context.text)
+            attributes[.foregroundColor] = style.markerColor
+            attributes[.font] = Self.monospacedDigits(context.text.font)
+            string.append(NSAttributedString(string: "\(marker)\t", attributes: attributes))
+        case let .task(isChecked):
+            taskBoxes.append(TaskBoxSpan(location: start, isChecked: isChecked))
+            string.append(
+                NSAttributedString(string: "\t", attributes: runAttributes(Inline(), context.text))
+            )
+        case nil:
+            break
+        }
+        content(&self)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.headIndent = indent
+        paragraph.firstLineHeadIndent =
+            context.marker == nil ? indent : max(0, indent - context.gutter)
+        paragraph.tabStops = [NSTextTab(textAlignment: .natural, location: indent)]
+        paragraph.defaultTabInterval = style.listIndent
+        paragraph.paragraphSpacingBefore = context.spacingBefore
+        paragraph.baseWritingDirection = .natural
+        paragraph.lineBreakStrategy = .standard
+        Self.applyLineHeight(context.text, to: paragraph)
+        let range = NSRange(location: start, length: string.length - start)
+        if range.length > 0 {
+            string.addAttribute(.paragraphStyle, value: paragraph, range: range)
+        } else {
+            var attributes = runAttributes(Inline(), context.text)
+            attributes[.paragraphStyle] = paragraph
+            string.append(NSAttributedString(string: "\u{200B}", attributes: attributes))
+        }
+    }
+
+    /// Sets the space around each line of a paragraph so that consecutive baselines are as far
+    /// apart as the text style asks, with half of the added space above the glyphs and half below.
+    ///
+    /// The natural distance is the font's ascent and descent plus its leading when the leading is
+    /// positive. A minimum line height of at least the font's line height keeps every line that
+    /// tall, even a line drawn entirely in a fallback font, and drops the negative leading of the
+    /// largest text sizes, which would let the glyph boxes of two lines overlap. TextKit adds the
+    /// height that the minimum asks for above the glyphs and puts the line spacing below them.
+    static func applyLineHeight(_ text: TextStyle, to paragraph: NSMutableParagraphStyle) {
+        let font = text.font
+        let natural = font.lineHeight + max(0, font.leading)
+        let distance = max(natural, text.lineHeight.requestedDistance(for: font) ?? natural)
+        let extra = distance - natural
+        paragraph.minimumLineHeight = font.lineHeight + extra / 2
+        paragraph.lineSpacing = extra / 2
+    }
+
+    private mutating func appendInlines(of parent: Int, inline: Inline, style text: TextStyle) {
+        for child in children(of: parent) {
+            let record = records[child]
+            var nested = inline
+            guard record.depth < Self.maximumDepth || record.size == 1 else {
+                append(segmentText(of: child), attributes: runAttributes(inline, text))
+                continue
+            }
+            switch record.kind {
+            case .text:
+                appendSource(of: record, attributes: runAttributes(inline, text))
+            case .replaced:
+                append(record.strings.first ?? "", attributes: runAttributes(inline, text))
+            case .emphasis:
+                nested.isItalic = true
+                appendInlines(of: child, inline: nested, style: text)
+            case .strong:
+                nested.isBold = true
+                appendInlines(of: child, inline: nested, style: text)
+            case .strikethrough:
+                nested.isStruck = true
+                appendInlines(of: child, inline: nested, style: text)
+            case .codeSpan:
+                nested.isCode = true
+                appendInlines(of: child, inline: nested, style: text)
+            case .link:
+                nested.destination = record.strings.first
+                appendInlines(of: child, inline: nested, style: text)
+            case .image:
+                appendInlines(of: child, inline: nested, style: text)
+            case .inlineMath:
+                nested.isCode = true
+                appendSource(of: record, attributes: runAttributes(nested, text))
+            default:
+                appendSource(of: record, attributes: runAttributes(inline, text))
+            }
+        }
+    }
+
+    /// Returns the attributes of a run of text inside some inline elements.
+    private func runAttributes(
+        _ inline: Inline,
+        _ text: TextStyle
+    ) -> [NSAttributedString.Key: Any] {
+        var font = text.font
+        var color = text.color
+        var attributes: [NSAttributedString.Key: Any] = [:]
+        if inline.isCode {
+            font = style.codeSpan.font ?? font
+            color = style.codeSpan.color ?? color
+            if let background = style.codeSpan.background {
+                attributes[.backgroundColor] = background
+            }
+        }
+        var traits = font.fontDescriptor.symbolicTraits
+        if inline.isBold {
+            traits.insert(.traitBold)
+        }
+        if inline.isItalic {
+            traits.insert(.traitItalic)
+        }
+        if traits != font.fontDescriptor.symbolicTraits,
+            let descriptor = font.fontDescriptor.withSymbolicTraits(traits)
+        {
+            font = UIFont(descriptor: descriptor, size: font.pointSize)
+        }
+        if inline.isStruck {
+            attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+        }
+        if let destination = inline.destination {
+            attributes[.markdownLinkDestination] = destination
+            color = style.link.color ?? color
+            if style.link.isUnderlined {
+                attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
+            }
+        }
+        attributes[.font] = font
+        attributes[.foregroundColor] = color
+        return attributes
+    }
+
+    private mutating func appendSource(
+        of record: PatchRecord,
+        attributes: [NSAttributedString.Key: Any]
+    ) {
+        append(sourceText(record.start, record.end), attributes: attributes)
+    }
+
+    /// Appends text, turning each line break into U+2028 so that it stays inside the paragraph.
+    private mutating func append(_ text: String, attributes: [NSAttributedString.Key: Any]) {
+        var text = text
+        if text.unicodeScalars.contains(where: Self.breaksLine) {
+            text = text.replacingOccurrences(of: "\r\n", with: "\u{2028}")
+            text = String(
+                String.UnicodeScalarView(
+                    text.unicodeScalars.map { Self.breaksLine($0) ? "\u{2028}" : $0 }
+                )
+            )
+        }
+        string.append(NSAttributedString(string: text, attributes: attributes))
+    }
+
+    /// Splits text at each CRLF, LF or lone CR.
+    ///
+    /// A line ending at the very end starts no new line.
+    private static func lines(of text: String) -> [String] {
+        var lines: [String] = []
+        var line = String.UnicodeScalarView()
+        var afterCarriageReturn = false
+        var endsWithBreak = false
+        for scalar in text.unicodeScalars {
+            if scalar == "\n", afterCarriageReturn {
+                afterCarriageReturn = false
+                continue
+            }
+            afterCarriageReturn = scalar == "\r"
+            endsWithBreak = scalar == "\n" || scalar == "\r"
+            if endsWithBreak {
+                lines.append(String(line))
+                line = String.UnicodeScalarView()
+            } else {
+                line.append(scalar)
+            }
+        }
+        if !line.isEmpty || !endsWithBreak {
+            lines.append(String(line))
+        }
+        return lines
+    }
+
+    private static func breaksLine(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar {
+        case "\n", "\r", "\u{85}", "\u{2029}":
+            true
+        default:
+            false
+        }
+    }
+
+    /// Returns the text of every segment under a record, in order.
+    private func segmentText(of index: Int) -> String {
+        var text = ""
+        let end = index + Int(records[index].size)
+        for position in (index + 1)..<max(index + 1, end) {
+            let record = records[position]
+            switch record.kind {
+            case .text:
+                text += sourceText(record.start, record.end)
+            case .replaced:
+                text += record.strings.first ?? ""
+            default:
+                break
+            }
+        }
+        return text
+    }
+
+    private func sourceText(_ start: UInt32, _ end: UInt32) -> String {
+        let lower = min(Int(start), source.count)
+        let upper = min(max(Int(end), lower), source.count)
+        return String(decoding: source[lower..<upper], as: UTF16.self)
+    }
+
+    /// Returns the positions of a record's children in ``records``.
+    private func children(of index: Int) -> [Int] {
+        var children: [Int] = []
+        let end = index + Int(records[index].size)
+        var position = index + 1
+        while position < min(end, records.count) {
+            children.append(position)
+            position += max(1, Int(records[position].size))
+        }
+        return children
+    }
+
+    /// Returns the typographic width of a single line of text.
+    private static func width(of text: String, font: UIFont) -> CGFloat {
+        let line = CTLineCreateWithAttributedString(
+            NSAttributedString(string: text, attributes: [.font: font]) as CFAttributedString
+        )
+        return CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+    }
+
+    private static func monospacedDigits(_ font: UIFont) -> UIFont {
+        let descriptor = font.fontDescriptor.addingAttributes([
+            .featureSettings: [
+                [
+                    UIFontDescriptor.FeatureKey.type: kNumberSpacingType,
+                    UIFontDescriptor.FeatureKey.selector: kMonospacedNumbersSelector,
+                ]
+            ]
+        ])
+        return UIFont(descriptor: descriptor, size: font.pointSize)
+    }
+}
