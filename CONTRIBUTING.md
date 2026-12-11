@@ -42,16 +42,18 @@ A pull request holds one change that a reviewer can understand in one sitting. A
 
 The title follows the commit subject rules, because it becomes the subject of the merge commit on `main`.
 
-The description opens with one sentence of at most 40 words that says what is different after the pull request, with the number that measures it when there is one. Four sections follow under the headings Problem, Change, Testing and Known issues, in that order.
+The description opens with a summary of one or two plain sentences and at most 40 words that says what the pull request does, with the number that measures it when there is one. The summary has no heading, label or bold, so it stands alone for someone skimming the list of pull requests. Three sections follow under the headings Problem, Solution and Verification, in that order, and an optional Notes section may close the description. It has no other headings and no bold run-in labels.
 
-- Problem says what was wrong and how someone would notice.
-- Change says what the pull request does about it, starting with what changes for apps that use the library.
-- Testing says what you ran on the real surface and what it showed, as [Docs/Testing.md](Docs/Testing.md) describes. Quote only the lines of output that prove the point, in a code block.
-- Known issues says what a reader will run into or has to decide on, such as a step that is still unverified. A gap that a review found in one of the checks goes in [issue #2](https://github.com/rorkai/rork-markdown/issues/2) instead. Write "None." when nothing is.
+- Problem says what went wrong or was missing, and for whom. Link where it showed up, and say enough that the text stands without the link.
+- Solution says what changed and why it is done this way, starting with what changes for apps that use the library. Name the alternative you rejected when a reviewer needs it to decide.
+- Verification says where the change was checked and what was seen, with its numbers, as [Docs/Testing.md](Docs/Testing.md) describes. It never lists where the change was not checked. Screenshots and recordings go here, and quoted output keeps only the lines that prove the point, in a code block.
+- Notes holds follow-up pull requests and the known limits of the change, such as an input it does not handle, in one sentence each. Leave the heading out when there is nothing to note.
 
-Each section needs text a reader can see, so a section that holds only an HTML comment or an empty code block fails the check. Use a table only for data with columns, such as before and after screenshots or benchmark numbers, and do not fold text away in a `<details>` block.
+The description never asks the reader to act. It holds no request to review or merge and nothing about who decided on the change. A finding you declined in review gets its reason in the review thread, and a gap that a review found in one of the checks goes in [issue #2](https://github.com/rorkai/rork-markdown/issues/2).
 
-Keep the description to 250 words, code blocks included, and the code blocks to 20 lines in total. Pictures and link targets do not count. Most descriptions need half that. Leave out the steps you tried along the way, the file-by-file walk through the diff and anything else the reader would not miss. The template in `.github/pull_request_template.md` has this shape.
+Write plain sentences. Use a list only for parallel items, at most three to a section, and a table only for data with columns, such as before and after screenshots or benchmark numbers. Do not fold text away in a `<details>` block. Each section needs text a reader can see, so a section that holds only an HTML comment or an empty code block fails the check. A small change keeps every required section and may give each one a single sentence.
+
+Keep the description to 200 words and its code blocks to 20 lines in total. Code blocks, pictures, table markup and link targets do not count as words. Most descriptions need half that. Leave out the steps you tried along the way, the file-by-file walk through the diff and anything else the reader would not miss. The template in `.github/pull_request_template.md` has this shape.
 
 ```md
 A 300 KB document renders in 310 ms instead of 460 ms on an iPhone 17 simulator with iOS 26.5.
@@ -60,17 +62,17 @@ A 300 KB document renders in 310 ms instead of 460 ms on an iPhone 17 simulator 
 
 Rendering recomputed the attributes of every text run, so a 300 KB document took 460 ms and froze scrolling when it arrived.
 
-## Change
+## Solution
 
 Runs that share a style now share one attribute dictionary. The rendered text and its layout do not change.
 
-## Testing
+## Verification
 
 The benchmark rendered the document in five alternating pairs of runs, with a median of 460 ms before and 310 ms after. The parity harness shows no differences on the shared documents.
 
-## Known issues
+## Notes
 
-None.
+Runs inside table cells still compute their own attributes, and a follow-up pull request shares them as well.
 ```
 
 A change to how something looks carries screenshots of each changed state, in light and dark appearance and at a large text size. A performance claim carries before and after numbers from the benchmark.

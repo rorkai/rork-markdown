@@ -9,10 +9,10 @@ Most text that is hard to read is accurate. It is written from inside the work, 
 - Before you write, name who reads the text and what they decide or do with it, and keep only what serves that. A reviewer decides whether to merge a pull request, and the reader of a bug report decides whether it affects them.
 - Use words that reader already knows. Say what happens, with a verb, instead of compressing it into a stack of nouns. Explain a term the reader may not know where it first appears, or write around it.
 - Put more than three items in a bulleted list, one full thought per line. A run of short, familiar names, such as the iOS versions CI tests, can stay in the sentence. A list too long to read in one pass belongs in an issue, and the text links to it.
-- Known issues in a pull request holds what a reader will run into or has to decide on, not every gap a review found. A gap in one of the checks goes in the [issue that tracks them](https://github.com/rorkai/rork-markdown/issues/2).
+- Notes in a pull request holds the known limits of the change and its follow-ups, not every gap a review found. A gap in one of the checks goes in the [issue that tracks them](https://github.com/rorkai/rork-markdown/issues/2).
 - Reread the text as someone outside the work, and rewrite any sentence that needs a second reading.
 
-Take a pull request that adds tables. A draft of it ends with this Known issues section.
+Take a pull request that adds tables. A draft of it ends with this Notes section.
 
 > VoiceOver row order comes with the accessibility pass. Tables still misjudge merged cells, right-to-left column order, emoji widths in headers, soft hyphens, nested lists in cells, wide code spans, delimiter rows without pipes, empty trailing columns, the largest text sizes and selection across cells.
 

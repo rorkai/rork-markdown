@@ -34,6 +34,9 @@ package struct ProseBlock: Sendable {
     /// Whether the block opens with bold text that ends in a colon or a full stop, as a label does.
     package var opensWithBoldLabel = false
 
+    /// Whether the block opens with bold text, whatever follows it.
+    package var opensWithBold = false
+
     /// Whether the block is the first paragraph of a list item.
     package var opensListItem = false
 
@@ -81,14 +84,12 @@ package enum MarkdownText {
         return walker.blocks
     }
 
-    /// Returns the words a reader sees in a document, code included, not counting pictures, link
-    /// destinations and HTML.
+    /// Returns the words a reader sees in a document's prose, code spans included, not counting code
+    /// blocks, pictures, table markup, link destinations and HTML.
     package static func wordCount(of markup: any Markup) -> Int {
         switch markup {
-        case is HTMLBlock, is Image, is InlineHTML:
+        case is CodeBlock, is HTMLBlock, is Image, is InlineHTML:
             return 0
-        case let code as CodeBlock:
-            return words(in: code.code)
         case let text as Text:
             return words(in: text.string)
         case let code as InlineCode:
@@ -131,6 +132,7 @@ private struct Walker {
                 lines: MarkdownText.visibleLines(of: paragraph)
             )
             block.opensWithBoldLabel = opensWithBoldLabel(paragraph)
+            block.opensWithBold = paragraph.child(at: 0) is Strong
             block.opensListItem = context.opensListItem
             block.outerListItemText = context.outerListItemText
             block.endsDocument = context.endsDocument

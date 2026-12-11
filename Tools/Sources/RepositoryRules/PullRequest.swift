@@ -4,18 +4,27 @@ import Markdown
 ///
 /// `CONTRIBUTING.md` describes the shape these rules check.
 package enum PullRequest {
-    /// The section headings a description has, in this order.
-    package static let sectionTitles = ["Problem", "Change", "Testing", "Known issues"]
+    /// The section headings every description has, in this order.
+    package static let requiredSections = ["Problem", "Solution", "Verification"]
 
-    /// The most words a description may have, code blocks included, not counting pictures and link
-    /// targets.
-    package static let maximumWords = 250
+    /// The section heading a description may add after the required ones.
+    package static let optionalSection = "Notes"
+
+    /// The most words a description may have, not counting code blocks, pictures, table markup and
+    /// link targets.
+    package static let maximumWords = 200
 
     /// The most lines that all code blocks of a description may hold together.
     package static let maximumCodeLines = 20
 
-    /// The most words the opening sentence may have.
-    package static let maximumOpeningWords = 40
+    /// The most words the summary above the first heading may have.
+    package static let maximumSummaryWords = 40
+
+    /// The most sentences the summary above the first heading may have.
+    package static let maximumSummarySentences = 2
+
+    /// The most list items one section may hold.
+    package static let maximumListItems = 3
 
     /// Returns the problems in a pull request title and description, or an empty array.
     ///
@@ -41,30 +50,46 @@ package enum PullRequest {
         let headingIndices = blocks.indices.filter { blocks[$0] is Heading }
         let headings = headingIndices.compactMap { blocks[$0] as? Heading }
         let actual = headings.map { String(repeating: "#", count: $0.level) + " " + $0.plainText }
-        let expected = sectionTitles.map { "## \($0)" }
-        if actual != expected {
+        let required = requiredSections.map { "## \($0)" }
+        let optional = "## \(optionalSection)"
+        let hasSections = actual == required || actual == required + [optional]
+        if !hasSections {
             report(
                 headings.first.map(line) ?? 1,
-                "Use exactly the headings \(expected.joined(separator: ", ")), in that order. "
-                    + "The description has \(actual.isEmpty ? "none" : actual.joined(separator: ", "))."
+                "Use exactly the headings \(required.joined(separator: ", ")), in that order, and "
+                    + "add \(optional) after them only when there is something to note. The "
+                    + "description has \(actual.isEmpty ? "none" : actual.joined(separator: ", "))."
             )
         }
 
-        let opening = blocks[..<(headingIndices.first ?? blocks.endIndex)].filter(isVisible)
-        if let problem = openingProblem(opening) {
-            report(opening.first.map(line) ?? 1, problem)
+        let summary = blocks[..<(headingIndices.first ?? blocks.endIndex)].filter(isVisible)
+        if let problem = summaryProblem(summary) {
+            report(summary.first.map(line) ?? 1, problem)
         }
 
-        if actual == expected {
+        if hasSections {
             for (position, index) in headingIndices.enumerated() {
                 let end =
                     position + 1 < headingIndices.count
                     ? headingIndices[position + 1] : blocks.endIndex
-                if !blocks[(index + 1)..<end].contains(where: isVisible) {
+                let section = blocks[(index + 1)..<end]
+                let title = headings[position].plainText
+                if !section.contains(where: isVisible) {
                     report(
                         line(of: blocks[index]),
-                        "The \(sectionTitles[position]) section has nothing a reader can see. Write "
-                            + "\"None.\" if there is nothing to say."
+                        title == optionalSection
+                            ? "The \(title) section has nothing a reader can see. Leave the "
+                                + "heading out when there is nothing to note."
+                            : "The \(title) section has nothing a reader can see. Write at least "
+                                + "one sentence."
+                    )
+                }
+                let items = section.reduce(0) { $0 + listItemCount(in: $1) }
+                if items > maximumListItems {
+                    report(
+                        line(of: blocks[index]),
+                        "The \(title) section has \(items) list items. Keep a list to "
+                            + "\(maximumListItems) parallel items and write the rest as sentences."
                     )
                 }
             }
@@ -74,8 +99,8 @@ package enum PullRequest {
         if words > maximumWords {
             report(
                 1,
-                "The description is \(words) words. Keep it to \(maximumWords), code blocks included, and "
-                    + "leave out what the reader would not miss."
+                "The description is \(words) words, not counting code blocks. Keep it to "
+                    + "\(maximumWords) and leave out what the reader would not miss."
             )
         }
 
@@ -98,24 +123,36 @@ package enum PullRequest {
         }
 
         let prose = MarkdownText.proseBlocks(in: document)
-        findings += Prose.findings(in: prose, kind: .markdown, path: "body")
+        findings += Prose.findings(in: prose, kind: .pullRequest, path: "body")
         return findings.sorted { $0.line < $1.line }
     }
 
-    private static func openingProblem(_ opening: [any Markup]) -> String? {
+    private static func summaryProblem(_ summary: [any Markup]) -> String? {
         let request =
-            "Open with one sentence of at most \(maximumOpeningWords) words that says what is "
-            + "different after this pull request, with the number that measures it when there is one."
-        guard opening.count == 1, let paragraph = opening.first as? Paragraph else {
+            "Open with a summary of one or two plain sentences and at most "
+            + "\(maximumSummaryWords) words that says what this pull request does, with the number "
+            + "that measures it when there is one. Leave out headings, labels and bold."
+        guard summary.count == 1, let paragraph = summary.first as? Paragraph else {
             return request
+        }
+        if containsBold(paragraph) {
+            return "The summary has bold text. " + request
         }
         let words = MarkdownText.wordCount(of: paragraph)
         let text = MarkdownText.visibleLines(of: paragraph).map(\.text).joined(separator: " ")
         let sentences = text.matches(of: #/[.!?]["”’)]*\s+[\p{Lu}0-9]/#).count + 1
-        if words > maximumOpeningWords || sentences > 1 {
-            return "The opening has \(sentences) sentences and \(words) words. " + request
+        if words > maximumSummaryWords || sentences > maximumSummarySentences {
+            return "The summary has \(sentences) sentences and \(words) words. " + request
         }
         return nil
+    }
+
+    private static func containsBold(_ markup: any Markup) -> Bool {
+        markup is Strong || markup.children.contains(where: containsBold)
+    }
+
+    private static func listItemCount(in markup: any Markup) -> Int {
+        (markup is ListItem ? 1 : 0) + markup.children.reduce(0) { $0 + listItemCount(in: $1) }
     }
 
     private static func isVisible(_ block: any Markup) -> Bool {

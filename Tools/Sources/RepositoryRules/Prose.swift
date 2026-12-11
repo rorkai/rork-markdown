@@ -1,7 +1,11 @@
 /// The kind of text a prose check reads, which decides what counts as markup instead of prose.
 package enum ProseKind: Sendable {
-    /// A Markdown document or pull request description.
+    /// A Markdown document.
     case markdown
+
+    /// A pull request description, where a paragraph that opens with bold reads as a run-in label
+    /// whatever follows the bold text.
+    case pullRequest
 
     /// The repository's README, where a list item may open with a short bold phrase, as the items
     /// of a feature list on GitHub often do.
@@ -47,11 +51,10 @@ package enum Prose {
                 )
             }
             if block.role == .paragraph {
-                if block.opensWithBoldLabel {
-                    if kind != .readme || !block.opensListItem {
-                        report(first, boldLeadInMessage)
-                    }
-                } else if let label = label(in: first.text), !isMarkup(label, in: block, kind: kind)
+                if opensWithLeadIn(block, kind: kind) {
+                    report(first, boldLeadInMessage)
+                } else if !block.opensWithBoldLabel, let label = label(in: first.text),
+                    !isMarkup(label, in: block, kind: kind)
                 {
                     report(first, labelMessage)
                 }
@@ -108,6 +111,17 @@ package enum Prose {
         "BREAKING CHANGE", "Cc", "Closes", "Fixes", "Link", "Refs", "Resolves",
     ]
 
+    private static func opensWithLeadIn(_ block: ProseBlock, kind: ProseKind) -> Bool {
+        switch kind {
+        case .readme:
+            return block.opensWithBoldLabel && !block.opensListItem
+        case .pullRequest:
+            return block.opensWithBold
+        case .markdown, .documentation, .commitMessage:
+            return block.opensWithBoldLabel
+        }
+    }
+
     private static func label(in line: String) -> String? {
         let text = withoutQuotedMaterial(line).drop(while: \.isWhitespace)
         guard let match = text.prefixMatch(of: /(?<label>[^:]{1,60}):[ \t]+\S/) else {
@@ -124,7 +138,7 @@ package enum Prose {
 
     private static func isMarkup(_ label: String, in block: ProseBlock, kind: ProseKind) -> Bool {
         switch kind {
-        case .markdown, .readme:
+        case .markdown, .pullRequest, .readme:
             return false
         case .documentation:
             guard block.opensListItem else {
