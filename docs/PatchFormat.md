@@ -14,7 +14,7 @@ A record that holds text is a segment, and it has no children. A text segment sh
 
 No segment covers the marker that a quote takes from the start of a line, such as `> `, even inside a `code` or `html` block. Outside those two kinds of block, no segment covers any of these either.
 
-- Spaces and tabs at the start of a line, including the indentation that a list item strips.
+- Spaces and tabs at the start of a line, including the indentation that a list item strips. This holds inside a code span too, because a paragraph or heading drops them from each of its lines before it parses inlines.
 - Spaces and tabs before the line ending of a soft or hard break.
 - The backslash of a hard break.
 
