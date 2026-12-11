@@ -43,8 +43,22 @@ package final class BlockLayout {
     private let contentStorage = NSTextContentStorage()
     private let layoutManager = NSTextLayoutManager()
     private var lineFragments: [(fragment: NSTextLayoutFragment, index: Int)] = []
+    private var lineParagraphs: [LineParagraph] = []
     private var quoteRules: [CGRect] = []
-    private var taskBoxes: [(frame: CGRect, isChecked: Bool)] = []
+    private var quoteRulesByLine: [[Int]] = []
+    private var taskBoxes: [(frame: CGRect, isChecked: Bool, line: Int)] = []
+
+    /// Where the paragraph that holds a line starts.
+    private struct LineParagraph {
+        /// The UTF-16 offset of the paragraph's first character in the block's text.
+        var start: Int
+
+        /// The UTF-16 offset of the line's first character in the block's text.
+        var lineStart: Int
+
+        var location: any NSTextLocation
+        var isRightToLeft: Bool
+    }
 
     /// Lays out a block.
     ///
@@ -102,7 +116,14 @@ package final class BlockLayout {
                 return true
             }
         }
-        drawDecorations(in: context, for: traits, between: 0, and: height)
+        drawDecorations(
+            in: context,
+            for: traits,
+            rules: Array(quoteRules.indices),
+            boxes: Array(taskBoxes.indices),
+            between: 0,
+            and: height
+        )
     }
 
     /// Draws some of the block's lines, with the parts of quote rules and task boxes beside them.
@@ -132,12 +153,28 @@ package final class BlockLayout {
                 line.draw(at: origin, in: context)
             }
         }
-        let bottom = last + 1 < lines.count ? lines[last + 1].bounds.minY : height
+        let top = Self.pixelAligned(first == 0 ? 0 : lines[first].bounds.minY, in: context)
+        let bottom = Self.pixelAligned(
+            last + 1 < lines.count ? lines[last + 1].bounds.minY : height,
+            in: context
+        )
+        var rules: Set<Int> = []
+        for line in range where line < quoteRulesByLine.count {
+            rules.formUnion(quoteRulesByLine[line])
+        }
+        var box = taskBoxes.partitioningIndex { $0.line >= first }
+        var boxes: [Int] = []
+        while box < taskBoxes.count, taskBoxes[box].line <= last {
+            boxes.append(box)
+            box += 1
+        }
         drawDecorations(
             in: context,
             for: traits,
-            between: Self.pixelAligned(first == 0 ? 0 : lines[first].bounds.minY, in: context),
-            and: Self.pixelAligned(bottom, in: context)
+            rules: rules.sorted(),
+            boxes: boxes,
+            between: top,
+            and: bottom
         )
     }
 
@@ -151,11 +188,14 @@ package final class BlockLayout {
     private func drawDecorations(
         in context: CGContext,
         for traits: UITraitCollection,
+        rules: [Int],
+        boxes: [Int],
         between top: CGFloat,
         and bottom: CGFloat
     ) {
         context.setFillColor(style.quoteRuleColor.resolvedColor(with: traits).cgColor)
-        for rule in quoteRules {
+        for index in rules {
+            let rule = quoteRules[index]
             let visible = rule.intersection(
                 CGRect(x: rule.minX, y: top, width: rule.width, height: bottom - top)
             )
@@ -163,7 +203,8 @@ package final class BlockLayout {
                 context.fill(visible)
             }
         }
-        for box in taskBoxes where box.frame.midY >= top && box.frame.midY < bottom {
+        for index in boxes {
+            let box = taskBoxes[index]
             drawTaskBox(box.frame, isChecked: box.isChecked, in: context, for: traits)
         }
     }
@@ -218,6 +259,8 @@ package final class BlockLayout {
         var typographic: [(bounds: CGRect, baseline: CGFloat, spacing: CGFloat)] = []
         var lineFragments: [(fragment: NSTextLayoutFragment, index: Int)] = []
         var surface = CGRect(x: 0, y: 0, width: width, height: 0)
+        var lineParagraphs: [LineParagraph] = []
+        var paragraphStart = 0
         layoutManager.enumerateTextLayoutFragments(
             from: layoutManager.documentRange.location,
             options: [.ensuresLayout]
@@ -227,11 +270,23 @@ package final class BlockLayout {
                 fragment.renderingSurfaceBounds.offsetBy(dx: frame.minX, dy: frame.minY)
             )
             let spacing = Self.paragraphStyle(of: fragment)?.lineSpacing ?? 0
+            let location = fragment.rangeInElement.location
+            let isRightToLeft = layoutManager.baseWritingDirection(at: location) == .rightToLeft
             for (index, line) in fragment.textLineFragments.enumerated() {
                 lineFragments.append((fragment, index))
+                lineParagraphs.append(
+                    LineParagraph(
+                        start: paragraphStart,
+                        lineStart: paragraphStart + line.characterRange.location,
+                        location: location,
+                        isRightToLeft: isRightToLeft
+                    )
+                )
                 let bounds = line.typographicBounds.offsetBy(dx: frame.minX, dy: frame.minY)
                 typographic.append((bounds, bounds.minY + line.glyphOrigin.y, spacing))
             }
+            paragraphStart +=
+                (fragment.textElement as? NSTextParagraph)?.attributedString.length ?? 0
             return true
         }
         lines = typographic.indices.map { index in
@@ -244,6 +299,7 @@ package final class BlockLayout {
             return LaidOutLine(bounds: bounds, baseline: typographic[index].baseline)
         }
         self.lineFragments = lineFragments
+        self.lineParagraphs = lineParagraphs
         height = (lines.last?.bounds.maxY ?? 0).rounded(.up)
         drawingBounds = CGRect(
             x: min(0, surface.minX),
@@ -424,20 +480,38 @@ package final class BlockLayout {
         return hasChanged
     }
 
+    /// Places quote rules and task boxes, finding the lines of each one with a binary search.
     private func placeDecorations(_ text: BlockText) {
-        quoteRules = text.quotes.compactMap { quote in
-            guard let extent = verticalExtent(of: quote.range) else {
-                return nil
+        quoteRules = []
+        quoteRulesByLine = []
+        for quote in text.quotes {
+            guard quote.range.length > 0,
+                let first = line(containing: quote.range.location),
+                let last = line(containing: NSMaxRange(quote.range) - 1)
+            else {
+                continue
             }
             let x =
-                isRightToLeft(at: quote.range.location)
+                lineParagraphs[first].isRightToLeft
                 ? width - quote.inset - style.quoteRuleWidth : quote.inset
-            return CGRect(x: x, y: extent.minY, width: style.quoteRuleWidth, height: extent.height)
+            let top = lines[first].bounds.minY
+            let rule = CGRect(
+                x: x,
+                y: top,
+                width: style.quoteRuleWidth,
+                height: lines[last].bounds.maxY - top
+            )
+            if quoteRulesByLine.isEmpty {
+                quoteRulesByLine = Array(repeating: [], count: lines.count)
+            }
+            for index in first...last {
+                quoteRulesByLine[index].append(quoteRules.count)
+            }
+            quoteRules.append(rule)
         }
         taskBoxes = text.taskBoxes.compactMap { task in
-            let range = NSRange(location: task.location, length: 1)
-            guard let segment = segmentFrame(of: range),
-                let line = lines.first(where: { $0.bounds.maxY > segment.midY })
+            guard let index = line(containing: task.location),
+                let segment = segmentFrame(of: task.location, onLine: index)
             else {
                 return nil
             }
@@ -448,57 +522,62 @@ package final class BlockLayout {
                     at: task.location,
                     effectiveRange: nil
                 ) as? UIFont
-            let center = line.baseline - (font?.xHeight ?? side) / 2
-            let x = isRightToLeft(at: task.location) ? segment.maxX - side : segment.minX
+            let center = lines[index].baseline - (font?.xHeight ?? side) / 2
+            let x = lineParagraphs[index].isRightToLeft ? segment.maxX - side : segment.minX
             let frame = CGRect(x: x, y: (center - side / 2).rounded(), width: side, height: side)
-            return (frame, task.isChecked)
+            return (frame, task.isChecked, index)
         }
     }
 
-    private func textRange(_ range: NSRange) -> NSTextRange? {
-        let documentStart = layoutManager.documentRange.location
-        guard let start = contentStorage.location(documentStart, offsetBy: range.location),
-            let end = contentStorage.location(start, offsetBy: range.length)
+    /// Returns the index of the line that holds a UTF-16 offset of the block's text.
+    private func line(containing offset: Int) -> Int? {
+        guard offset >= 0, !lineParagraphs.isEmpty else {
+            return nil
+        }
+        let next = lineParagraphs.partitioningIndex { $0.lineStart > offset }
+        return next > 0 ? next - 1 : nil
+    }
+
+    /// Returns the frame of one character on a line, in the block's coordinates.
+    private func segmentFrame(of offset: Int, onLine line: Int) -> CGRect? {
+        let paragraph = lineParagraphs[line]
+        guard
+            let start = contentStorage.location(
+                paragraph.location,
+                offsetBy: offset - paragraph.start
+            ),
+            let end = contentStorage.location(start, offsetBy: 1),
+            let range = NSTextRange(location: start, end: end)
         else {
             return nil
         }
-        return NSTextRange(location: start, end: end)
-    }
-
-    /// Returns the frame of the text in a UTF-16 range, in the block's coordinates.
-    private func segmentFrame(of range: NSRange) -> CGRect? {
-        guard let textRange = textRange(range) else {
-            return nil
-        }
         var frame: CGRect?
-        layoutManager.enumerateTextSegments(in: textRange, type: .standard, options: []) {
-            _,
-            segment,
-            _,
-            _ in
+        layoutManager.enumerateTextSegments(
+            in: range,
+            type: .standard,
+            options: []
+        ) { _, segment, _, _ in
             frame = frame.map { $0.union(segment) } ?? segment
             return true
         }
         return frame
     }
+}
 
-    /// Returns the span from the top of the first line to the bottom of the last line that hold
-    /// text from a UTF-16 range.
-    private func verticalExtent(of range: NSRange) -> CGRect? {
-        guard let frame = segmentFrame(of: range) else {
-            return nil
+extension Array {
+    /// Returns the index of the first element for which a predicate holds, in a collection where
+    /// the predicate is false for a prefix and true for the rest.
+    fileprivate func partitioningIndex(where belongsInSecondPartition: (Element) -> Bool) -> Int {
+        var low = 0
+        var high = count
+        while low < high {
+            let middle = (low + high) / 2
+            if belongsInSecondPartition(self[middle]) {
+                high = middle
+            } else {
+                low = middle + 1
+            }
         }
-        let covered = lines.filter { $0.bounds.maxY > frame.minY && $0.bounds.minY < frame.maxY }
-        guard let top = covered.first?.bounds.minY, let bottom = covered.last?.bounds.maxY else {
-            return frame
-        }
-        return CGRect(x: frame.minX, y: top, width: frame.width, height: bottom - top)
-    }
-
-    private func isRightToLeft(at offset: Int) -> Bool {
-        guard let range = textRange(NSRange(location: offset, length: 0)) else {
-            return false
-        }
-        return layoutManager.baseWritingDirection(at: range.location) == .rightToLeft
+        return low
     }
 }
