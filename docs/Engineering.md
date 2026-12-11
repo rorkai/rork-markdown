@@ -8,6 +8,7 @@ This document holds the standards that every change meets. It records what is se
 - The Swift package uses the Swift 6 language mode with complete strict concurrency checking, and every warning is an error. `Package.swift` also turns on `ExistentialAny`, `MemberImportVisibility` and `InternalImportsByDefault`.
 - iOS 26 is the minimum. Code needs no availability checks for older systems.
 - Swift Package Manager builds the Swift package from the `Package.swift` at the root, Cargo builds the crates, and Gradle with the Android Gradle Plugin builds the Android library into an AAR. The library ships no Xcode project.
+- The core ships to iOS as a static xcframework that hides its own Rust runtime. The script that builds it prelinks the core's Rust code with `ld -r` into one object that exports only the C API, keeps the Rust runtime local and leaves no Rust symbol undefined. It fails the build when the library exports anything beyond the C API, so an app can link the core next to any other Rust library. [Packaging](Packaging.md) explains why.
 - The Android library uses Kotlin's explicit API mode, so every public declaration states its visibility, and every Kotlin warning is an error.
 - The repository contains no C, C++ or Objective-C of its own. The one exception is the C header that cbindgen generates from the FFI crate, which holds only declarations.
 - No crate has a build dependency that compiles C or generates bindings from it, such as `cc`, `cmake` or `bindgen`. A dependency that bundles C code breaks the rule as well.
