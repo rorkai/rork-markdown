@@ -22,7 +22,7 @@ This document holds the standards that every change meets. It records what is se
 
 ## Concurrency
 
-- Types that touch UIKit or TextKit are isolated to the main actor. Work that moves off the main actor operates on `Sendable` values.
+- Types that touch UIKit views are isolated to the main actor. A TextKit 2 layout may run off the main actor when one task owns its content storage, layout manager and text container and no view holds them. Many such layouts ran at once against main-thread layouts under the Thread Sanitizer and the Main Thread Checker on iOS 26.5 and 27.2 without a report (2026-12-11). Values that cross between actors are `Sendable`.
 - `@unchecked Sendable`, `nonisolated(unsafe)` and `assumeIsolated` need a doc comment on the declaration that states the invariant that makes them safe. They never exist only to silence a diagnostic.
 - Work is never ordered with fixed delays such as `Task.sleep` or `asyncAfter`. An order that depends on timing breaks on a busy device, and tests cannot control it. Inject the clock or the queue instead.
 - A result computed for older input never replaces the result for newer input.
