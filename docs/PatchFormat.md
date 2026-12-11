@@ -15,7 +15,7 @@ A record that holds text is a segment, and it has no children. A text segment sh
 No segment covers the marker that a quote takes from the start of a line, such as `> `, even inside a `code` or `html` block. Outside those two kinds of block, no segment covers any of these either.
 
 - Spaces and tabs at the start of a line, including the indentation that a list item strips.
-- Spaces before the line ending of a soft or hard break.
+- Spaces and tabs before the line ending of a soft or hard break.
 - The backslash of a hard break.
 
 A soft break keeps its line ending in a text segment as the source has it, so a CRLF stays `\r\n` and a lone CR stays `\r`. A hard break is a `replaced` segment that covers only the line ending and shows `\n`, so a reader tells the two apart by the kind of the segment. A line ending inside a code span is neither. A `replaced` segment shows it as a space, unless it becomes the one space that a code span trims from either end of its content, which no segment covers.
