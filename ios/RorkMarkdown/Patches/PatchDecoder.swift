@@ -358,7 +358,7 @@ private struct OperationReader {
     let bytes: PatchBytes
     let sections: Sections
     let isFullReplacement: Bool
-    private var pooledStrings: [Range<Int>: String] = [:]
+    var pooledStrings: [Range<Int>: String] = [:]
 
     mutating func operations() throws(PatchFailure) -> [PatchOperation] {
         let end = sections.operations.end
