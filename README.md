@@ -11,7 +11,7 @@ For chat apps that show replies a few characters at a time.</p>
 [![Swift](https://img.shields.io/badge/Swift-6-F05138?style=flat)](Package.swift)
 [![Rust](https://img.shields.io/badge/core-Rust-B7410E?style=flat)](#architecture)
 
-[Overview](#overview) · [Status](#status) · [Goals](#what-its-built-for) · [Architecture](#architecture) · [How it works](#how-it-works) · [Contributing](#contributing)
+[Overview](#overview) · [Status](#status) · [Installation](#installation) · [Goals](#what-its-built-for) · [Architecture](#architecture) · [How it works](#how-it-works) · [Contributing](#contributing)
 
 </div>
 
@@ -23,7 +23,15 @@ rork-markdown parses the text in one Rust core that reads each new piece as it a
 
 ## Status
 
-The library is in early development. Nothing is released, and there is no package to install yet. The first step checks that the design holds up on real devices. Android support is planned.
+The library is in early development, and nothing is released yet. The first step checks that the design holds up on real devices. Android support is planned.
+
+## Installation
+
+Add the package in `Package.swift`, or by its URL in Xcode, and depend on the `RorkMarkdown` product. The line resolves once 0.1.0 is released.
+
+```swift
+.package(url: "https://github.com/rorkai/rork-markdown", from: "0.1.0"),
+```
 
 ## What it's built for
 
