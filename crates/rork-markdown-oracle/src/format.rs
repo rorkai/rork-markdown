@@ -40,6 +40,8 @@ pub const MATH: u16 = 7;
 pub const TABLE: u16 = 8;
 pub const ROW: u16 = 9;
 pub const CELL: u16 = 10;
+pub const THEMATIC_BREAK: u16 = 11;
+pub const HTML: u16 = 12;
 pub const TEXT: u16 = 32;
 pub const REPLACED: u16 = 33;
 pub const EMPHASIS: u16 = 34;
@@ -49,6 +51,7 @@ pub const CODE_SPAN: u16 = 37;
 pub const LINK: u16 = 38;
 pub const IMAGE: u16 = 39;
 pub const INLINE_MATH: u16 = 40;
+pub const INLINE_HTML: u16 = 41;
 
 /// Returns the name that the transcript uses for a kind, or `None` for a kind that version 1.0
 /// does not define.
@@ -64,6 +67,8 @@ pub fn kind_name(kind: u16) -> Option<&'static str> {
         TABLE => "table",
         ROW => "row",
         CELL => "cell",
+        THEMATIC_BREAK => "thematic-break",
+        HTML => "html",
         TEXT => "text",
         REPLACED => "replaced",
         EMPHASIS => "emphasis",
@@ -73,6 +78,7 @@ pub fn kind_name(kind: u16) -> Option<&'static str> {
         LINK => "link",
         IMAGE => "image",
         INLINE_MATH => "inline-math",
+        INLINE_HTML => "inline-html",
         _ => return None,
     })
 }

@@ -1,0 +1,30 @@
+> append "    one\r\n    tw"
+> patch 1.bin
+applied
+model generation=1 revision=1
+block 1
+  code 0..15 info=""
+    text 4..9 "one\r\n"
+    text 13..15 "tw"
+> append "o\n"
+> patch 2.bin
+applied
+model generation=1 revision=2
+block 1
+  code 0..17 info=""
+    text 4..9 "one\r\n"
+    text 13..17 "two\n"
+> append "\n- ```\n \tx\n  ```\n"
+> patch 3.bin
+applied
+model generation=1 revision=3
+block 1
+  code 0..17 info=""
+    text 4..9 "one\r\n"
+    text 13..17 "two\n"
+block 2
+  list 18..33
+    item 18..33
+      code 20..33 flags=1 info=""
+        replaced 25..26 "  "
+        text 26..28 "x\n"

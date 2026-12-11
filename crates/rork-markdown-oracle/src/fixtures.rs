@@ -3,8 +3,9 @@ use std::fmt::Write as _;
 use crate::builder::{PatchBuilder, Rec, overwrite, rec};
 use crate::consumer::{Consumer, Outcome};
 use crate::format::{
-    CODE, CODE_SPAN, DIAGNOSTIC_REPLACED_INPUT, EMPHASIS, FLAG_REPLACED_INPUT, HEADING, ITEM, LINK,
-    LIST, OP_INSERT, PARAGRAPH, REPLACED, STRONG, TEXT,
+    CODE, CODE_SPAN, DIAGNOSTIC_REPLACED_INPUT, EMPHASIS, FLAG_REPLACED_INPUT, HEADING, HTML,
+    INLINE_HTML, ITEM, LINK, LIST, OP_INSERT, PARAGRAPH, QUOTE, REPLACED, STRONG, TEXT,
+    THEMATIC_BREAK,
 };
 use crate::text::{quote, unquote};
 
@@ -227,6 +228,9 @@ fn golden_cases() -> Vec<Case> {
         plain_text_from_here(),
         unknown_section_and_kind(),
         strings(),
+        thematic_break_and_html(),
+        line_breaks(),
+        code_lines(),
         generations(),
         revision_gap(),
         rejection_recovery(),
@@ -505,6 +509,109 @@ fn strings() -> Case {
         "See [docs](https://example.com \"Docs\") &amp; `code`\n\n```rust\nlet x = 1;\n```\n",
     )
     .patch(&builder, "applied");
+    case
+}
+
+fn thematic_break_and_html() -> Case {
+    let mut case = Case::new("thematic-break-and-html");
+    case.append("Press <kbd>Enter</kbd> now\n\n---\n\n<div>\nhi\n</div>\n")
+        .patch(
+            &with(patch(0, 1), |p| {
+                p.insert(
+                    1,
+                    0,
+                    &[
+                        rec(PARAGRAPH, 0, 8, 0, 26),
+                        rec(TEXT, 1, 1, 0, 6),
+                        rec(INLINE_HTML, 1, 2, 6, 11),
+                        rec(TEXT, 2, 1, 6, 11),
+                        rec(TEXT, 1, 1, 11, 16),
+                        rec(INLINE_HTML, 1, 2, 16, 22),
+                        rec(TEXT, 2, 1, 16, 22),
+                        rec(TEXT, 1, 1, 22, 26),
+                    ],
+                )
+                .insert(2, 1, &[rec(THEMATIC_BREAK, 0, 1, 28, 31)])
+                .insert(
+                    3,
+                    2,
+                    &[
+                        rec(HTML, 0, 4, 33, 49),
+                        rec(TEXT, 1, 1, 33, 39),
+                        rec(TEXT, 1, 1, 39, 42),
+                        rec(TEXT, 1, 1, 42, 49),
+                    ],
+                );
+            }),
+            "applied",
+        );
+    case
+}
+
+fn line_breaks() -> Case {
+    let mut builder = patch(0, 1);
+    let line_ending = builder.string("\n");
+    let hard_break =
+        |start, end| rec(REPLACED, 2, 1, start, end).values([line_ending[0], line_ending[1], 0, 0]);
+    builder.insert(
+        1,
+        0,
+        &[
+            rec(QUOTE, 0, 8, 0, 32),
+            rec(PARAGRAPH, 1, 7, 2, 32),
+            rec(TEXT, 2, 1, 2, 7),
+            rec(TEXT, 2, 1, 11, 14),
+            hard_break(16, 18),
+            rec(TEXT, 2, 1, 20, 25),
+            hard_break(26, 28),
+            rec(TEXT, 2, 1, 28, 32),
+        ],
+    );
+    let mut case = Case::new("line-breaks");
+    case.append("> one\r\n>   two  \r\n> three\\\r\nfour\n")
+        .patch(&builder, "applied");
+    case
+}
+
+fn code_lines() -> Case {
+    let mut list = patch(2, 3);
+    let kept_columns = list.string("  ");
+    list.insert(
+        2,
+        1,
+        &[
+            rec(LIST, 0, 5, 18, 33),
+            rec(ITEM, 1, 4, 18, 33),
+            rec(CODE, 2, 3, 20, 33).flags(1),
+            rec(REPLACED, 3, 1, 25, 26).values([kept_columns[0], kept_columns[1], 0, 0]),
+            rec(TEXT, 3, 1, 26, 28),
+        ],
+    );
+    let mut case = Case::new("code-lines");
+    case.append("    one\r\n    tw")
+        .patch(
+            &with(patch(0, 1), |p| {
+                p.insert(
+                    1,
+                    0,
+                    &[
+                        rec(CODE, 0, 3, 0, 15),
+                        rec(TEXT, 1, 1, 4, 9),
+                        rec(TEXT, 1, 1, 13, 15),
+                    ],
+                );
+            }),
+            "applied",
+        )
+        .append("o\n")
+        .patch(
+            &with(patch(1, 2), |p| {
+                p.replace(1, 2, 1, &[rec(TEXT, 1, 1, 13, 17)], &[[0, 3, 17]]);
+            }),
+            "applied",
+        )
+        .append("\n- ```\n \tx\n  ```\n")
+        .patch(&list, "applied");
     case
 }
 

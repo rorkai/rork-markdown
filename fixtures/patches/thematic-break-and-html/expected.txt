@@ -1,0 +1,20 @@
+> append "Press <kbd>Enter</kbd> now\n\n---\n\n<div>\nhi\n</div>\n"
+> patch 1.bin
+applied
+model generation=1 revision=1
+block 1
+  paragraph 0..26
+    text 0..6 "Press "
+    inline-html 6..11
+      text 6..11 "<kbd>"
+    text 11..16 "Enter"
+    inline-html 16..22
+      text 16..22 "</kbd>"
+    text 22..26 " now"
+block 2
+  thematic-break 28..31
+block 3
+  html 33..49
+    text 33..39 "<div>\n"
+    text 39..42 "hi\n"
+    text 42..49 "</div>\n"
