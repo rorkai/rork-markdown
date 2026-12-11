@@ -5,8 +5,8 @@ import SwiftSyntax
 ///
 /// A `//` or `/* */` comment is rejected unless it is `// swift-tools-version:` on the first line
 /// of a `Package.swift`, or a swift-format directive in one of its exact forms. A doc comment is
-/// allowed only directly before a declaration at file or type scope, and its text follows the prose
-/// rules. `Docs/Writing.md` explains the policy.
+/// allowed only directly before a declaration at file or type scope, and the Rust prose check reads
+/// its text. `Docs/Writing.md` explains the policy.
 enum SwiftComments {
     static let commentMessage =
         "Delete this comment. A reason a caller needs goes in the declaration's doc comment, and the "
@@ -16,19 +16,21 @@ enum SwiftComments {
         "A doc comment documents a declaration at file or type scope. Move this fact into the "
         + "enclosing declaration's doc comment, a name or a test."
 
-    /// Returns the comment problems in one parsed Swift file.
+    /// Returns the comment problems in one parsed Swift file and the doc comments that the prose
+    /// check reads.
     ///
     /// - Parameters:
     ///   - tree: The parsed file.
     ///   - converter: The converter that turns positions in the tree into line numbers.
     ///   - path: The path to report findings under.
-    /// - Returns: The findings in the order of the lines they are on.
-    static func findings(
-        in tree: SourceFileSyntax,
+    /// - Returns: The findings and the doc comments, each in the order of the lines they are on.
+    static func check(
+        _ tree: SourceFileSyntax,
         converter: SourceLocationConverter,
         path: String
-    ) -> [Finding] {
+    ) -> (findings: [Finding], docComments: [DocComment]) {
         var findings: [Finding] = []
+        var docComments: [DocComment] = []
         for token in tree.tokens(viewMode: .sourceAccurate) {
             var documentation = DocumentationText()
             var position = token.position
@@ -40,7 +42,9 @@ enum SwiftComments {
                 }
                 position = position.advanced(by: piece.sourceLength.utf8Length)
             }
-            findings += documentation.findings(path: path)
+            if let docComment = documentation.docComment {
+                docComments.append(docComment)
+            }
             position = token.endPositionBeforeTrailingTrivia
             for piece in token.trailingTrivia {
                 let line = converter.location(for: position).line
@@ -48,7 +52,7 @@ enum SwiftComments {
                 position = position.advanced(by: piece.sourceLength.utf8Length)
             }
         }
-        return findings
+        return (findings, docComments)
     }
 
     private static func problems(
@@ -134,20 +138,14 @@ private struct DocumentationText {
         }
     }
 
-    func findings(path: String) -> [Finding] {
+    var docComment: DocComment? {
         guard let first = lines.first?.number, let last = lines.last?.number else {
-            return []
+            return nil
         }
         var markdown = Array(repeating: "", count: last - first + 1)
         for line in lines {
             markdown[line.number - first] = line.text
         }
-        let document = MarkdownText.document(parsing: markdown.joined(separator: "\n"))
-        return Prose.findings(
-            in: MarkdownText.proseBlocks(in: document),
-            kind: .documentation,
-            path: path,
-            lineOffset: first - 1
-        )
+        return DocComment(line: first, markdown: markdown.joined(separator: "\n"))
     }
 }

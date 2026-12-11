@@ -11,6 +11,8 @@ DESTINATION ?= platform=iOS Simulator,id=$(NEWEST_IPHONE)
 ROOT ?= .
 REVISIONS ?= origin/main..HEAD
 CARGO := cargo
+XTASK_MANIFEST ?= Cargo.toml
+XTASK = $(CARGO) run --quiet --locked --manifest-path "$(XTASK_MANIFEST)" --package xtask --
 CBINDGEN ?= mise exec -- cbindgen
 GRADLE := mise exec -- android/gradlew --project-dir android
 FFI_CRATE := rork-markdown-ffi
@@ -26,6 +28,7 @@ PANIC_CHECKS := ios/PanicChecks
 setup:
 	mise install
 	$(SWIFT) build --package-path Tools
+	$(CARGO) build --locked --package xtask
 	git config core.hooksPath .githooks
 
 format:
@@ -33,15 +36,17 @@ format:
 
 lint:
 	cd "$(ROOT)" && $(SWIFT_FORMAT) lint --strict --recursive --parallel $(SWIFT_SOURCES)
-	$(TOOLS) check-swift --root "$(ROOT)"
-	$(TOOLS) check-rust-source --root "$(ROOT)"
-	$(TOOLS) check-text markdown --root "$(ROOT)"
+	@documentation=$$(mktemp) && trap 'rm -f "$$documentation"' EXIT; \
+	$(TOOLS) check-swift --root "$(ROOT)" --documentation "$$documentation"; swift=$$?; \
+	$(XTASK) doc-comments "$$documentation" && exit $$swift
+	$(XTASK) rust-source --root "$(ROOT)"
+	$(XTASK) markdown --root "$(ROOT)"
 
 check-message:
-	$(TOOLS) check-text commit-message "$(MESSAGE)"
+	$(XTASK) commit-message "$(MESSAGE)"
 
 check-commits:
-	$(TOOLS) check-text commits $(REVISIONS)
+	$(XTASK) commits $(REVISIONS)
 
 test-tools:
 	$(SWIFT) test --package-path Tools

@@ -54,7 +54,7 @@ Every public declaration has a DocC comment, and `check-swift` fails the lint wi
 
 Do not echo the name. `/// The text.` above a property named `text` tells the reader nothing.
 
-A public Rust item has a rustdoc comment, `///` on the item or `//!` at the top of its module or crate, held to the same standard. Rustdoc sections take the place of the DocC fields, so a function that can fail, panic or break memory safety says when under `# Errors`, `# Panics` or `# Safety`. The compiler's `missing_docs` lint fails the build when a public item has none, and `check-rust-source` holds rustdoc to the same prose rules.
+A public Rust item has a rustdoc comment, `///` on the item or `//!` at the top of its module or crate, held to the same standard. Rustdoc sections take the place of the DocC fields, so a function that can fail, panic or break memory safety says when under `# Errors`, `# Panics` or `# Safety`. The compiler's `missing_docs` lint fails the build when a public item has none, and `cargo xtask rust-source` holds rustdoc to the same prose rules.
 
 An internal or private declaration gets a doc comment only when it carries a contract or a reason that the code cannot show. A doc comment documents a declaration at file or type scope, so `check-swift` rejects one inside a function body.
 

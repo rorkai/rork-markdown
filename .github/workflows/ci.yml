@@ -33,14 +33,14 @@ jobs:
           restore-keys: tools-xcode-27.2-
       - name: Show the Xcode version
         run: xcodebuild -version
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
       - name: Lint
         run: make lint
       - name: Test the check tools
         run: make test-tools
       - name: Check that Swift imports the C header
         run: make check-header-import
-      - name: Install the pinned Rust toolchain
-        run: rustup toolchain install
       - name: Check what each export leaves behind when it panics
         run: make check-panics
 

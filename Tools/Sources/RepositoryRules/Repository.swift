@@ -74,20 +74,6 @@ package struct Repository: Sendable {
         }
     }
 
-    /// Returns the commits that revisions select, oldest first, merge commits included.
-    ///
-    /// - Parameter revisions: Revisions that `git log` accepts, such as `["origin/main..HEAD"]` or
-    ///   `["HEAD", "--not", "--remotes"]`.
-    /// - Returns: The abbreviated commit ID and the full message of each commit.
-    /// - Throws: ``RepositoryError/gitFailed(_:_:)`` when Git cannot read the revisions.
-    package func commits(in revisions: [String]) throws -> [(id: String, message: String)] {
-        let log = ["log", "--no-show-signature", "-z", "--reverse", "--format=%h%x00%B"]
-        let fields = try gitText(log + revisions + ["--"])
-            .split(separator: "\0", omittingEmptySubsequences: false)
-            .map(String.init)
-        return stride(from: 0, to: fields.count - 1, by: 2).map { (fields[$0], fields[$0 + 1]) }
-    }
-
     /// Prints each finding, then a summary, and returns the exit status for the check.
     ///
     /// When the `GITHUB_ACTIONS` environment variable is `true`, each finding is also printed as a
@@ -95,17 +81,15 @@ package struct Repository: Sendable {
     ///
     /// - Parameters:
     ///   - findings: The problems the check found.
-    ///   - checked: What the check read, such as "12 Markdown files", for the summary.
+    ///   - checked: What the check read, such as "12 Swift files", for the summary.
     /// - Returns: `0` when there are no findings, otherwise `1`.
     package static func report(_ findings: [Finding], checked: String) -> Int32 {
         let annotate = ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true"
         for finding in findings {
             printError(finding.description)
             if annotate {
-                let isFile =
-                    !["title", "body"].contains(finding.path) && !finding.path.contains(" ")
-                let location = isFile ? "file=\(finding.path),line=\(finding.line)," : ""
-                print("::error \(location)title=Repository check::\(escaped(finding.message))")
+                let location = "file=\(finding.path),line=\(finding.line)"
+                print("::error \(location),title=Repository check::\(escaped(finding.message))")
             }
         }
         if findings.isEmpty {

@@ -56,7 +56,7 @@ struct PublicDocumentationTests {
 }
 
 private func undocumentedLines(in source: String) -> [Int] {
-    SwiftSource.findings(in: source, path: "Sample.swift")
+    SwiftSource.check(source, path: "Sample.swift").findings
         .filter { $0.message.hasPrefix("This declaration is public") }
         .map(\.line)
 }

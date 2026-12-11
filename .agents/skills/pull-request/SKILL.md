@@ -11,7 +11,7 @@ description: Takes a change in rork-markdown from a branch to a pull request tha
 4. Write the title and description into a file outside the repository and check them.
 
    ```sh
-   xcrun swift run --package-path Tools check-text pull-request --title "<title>" --body-file <file>
+   cargo xtask pull-request --title "<title>" --body-file <file>
    ```
 
    Then read the description once as the reviewer will. The check catches the shape, not whether the outcome you lead with is the one that matters. Check the message of every commit on the branch as well. A maintainer merges with a merge commit, so each commit lands in `main` as it is and needs a Conventional Commits subject, a body that says why, and nothing internal. A message cannot change after the push without a force-push, and the `pre-push` hook runs the same check on every push.
