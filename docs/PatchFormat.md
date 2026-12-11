@@ -117,7 +117,7 @@ An Update in the same patch and the ancestor entries carry their own changes, so
 5. A record that is not a segment and whose range end moves, but that no run holds and no ancestor entry names, still needs a Replace. For each such record with no other below it, a Replace with an empty run takes the index one past the end of its subtree, so that its ancestor entries name that record and every record above it.
 6. A patch holds at most eight Replaces for one block. A reader moves the records after each run, so many runs spread through a long block would make its work grow faster than the block. When the steps give more, one Replace takes their place. Its parent is the deepest record that is or holds the parent of each of them, and its run reaches from the first of that record's children that holds a change from these steps to the last.
 
-The records before a block's first run change only through an Update or through the sizes and range ends that ancestor entries give. Text before that run can still move, because a reader lays out whole lines, and because such an Update can change how an earlier record looks, such as a list that turns loose.
+A writer sends the Replaces of one block in document order, so each index counts the records as the Replaces before it left them. The records before a block's first run change only through an Update or through the sizes and range ends that ancestor entries give. Text before that run can still move, because a reader lays out whole lines, and because such an Update can change how an earlier record looks, such as a list that turns loose.
 
 Update, opcode 3, takes 40 bytes. It changes the kind, flags and values of one record, and it changes neither the tree nor any range.
 
