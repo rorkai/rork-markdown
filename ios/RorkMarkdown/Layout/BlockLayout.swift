@@ -253,8 +253,11 @@ package final class BlockLayout {
 
     /// Reads the lines and the height from TextKit.
     ///
-    /// TextKit leaves a line's spacing out of its bounds and adds none after the last line, so
-    /// each line's box here reaches down by its paragraph's line spacing, up to the next line.
+    /// TextKit leaves the space below a line out of the line's bounds. It adds a paragraph's line
+    /// spacing only between the paragraph's own lines, adds its paragraph spacing after its last
+    /// line, and adds nothing after the block's last line. Each line's box here reaches down by
+    /// the space below it, up to the next line. A paragraph's last line counts both kinds of
+    /// spacing, so the block's last line keeps the space that its line height asks for.
     private func measure() {
         var typographic: [(bounds: CGRect, baseline: CGFloat, spacing: CGFloat)] = []
         var lineFragments: [(fragment: NSTextLayoutFragment, index: Int)] = []
@@ -269,9 +272,12 @@ package final class BlockLayout {
             surface = surface.union(
                 fragment.renderingSurfaceBounds.offsetBy(dx: frame.minX, dy: frame.minY)
             )
-            let spacing = Self.paragraphStyle(of: fragment)?.lineSpacing ?? 0
+            let paragraphStyle = Self.paragraphStyle(of: fragment)
+            let lineSpacing = paragraphStyle?.lineSpacing ?? 0
+            let paragraphSpacing = paragraphStyle?.paragraphSpacing ?? 0
             let location = fragment.rangeInElement.location
             let isRightToLeft = layoutManager.baseWritingDirection(at: location) == .rightToLeft
+            let lastIndex = fragment.textLineFragments.count - 1
             for (index, line) in fragment.textLineFragments.enumerated() {
                 lineFragments.append((fragment, index))
                 lineParagraphs.append(
@@ -283,6 +289,7 @@ package final class BlockLayout {
                     )
                 )
                 let bounds = line.typographicBounds.offsetBy(dx: frame.minX, dy: frame.minY)
+                let spacing = index == lastIndex ? lineSpacing + paragraphSpacing : lineSpacing
                 typographic.append((bounds, bounds.minY + line.glyphOrigin.y, spacing))
             }
             paragraphStart +=
@@ -383,6 +390,9 @@ package final class BlockLayout {
     /// Gives each checked paragraph whose ink reaches past its lines enough space above and below
     /// its glyphs to hold the ink.
     ///
+    /// Ink below a paragraph's last line gets paragraph spacing rather than line spacing, because
+    /// TextKit puts line spacing only between the paragraph's own lines.
+    ///
     /// The ink comes from Core Text, which TextKit shapes lines with. The measuring tests compare
     /// the result with what TextKit draws.
     ///
@@ -407,7 +417,8 @@ package final class BlockLayout {
         else {
             return false
         }
-        var changes: [(range: NSRange, minimum: CGFloat, below: CGFloat)] = []
+        var changes:
+            [(range: NSRange, minimum: CGFloat, belowLine: CGFloat, belowParagraph: CGFloat)] = []
         var nextParagraph = 0
         let documentStart = layoutManager.documentRange.location
         layoutManager.enumerateTextLayoutFragments(from: documentStart, options: [.ensuresLayout]) {
@@ -425,10 +436,17 @@ package final class BlockLayout {
             guard Self.advance(&nextParagraph, in: paragraphs, toOverlap: range) else {
                 return true
             }
-            let spacing = Self.paragraphStyle(of: fragment)?.lineSpacing ?? 0
+            let paragraphStyle = Self.paragraphStyle(of: fragment)
+            let lineSpacing = paragraphStyle?.lineSpacing ?? 0
+            let paragraphSpacing = paragraphStyle?.paragraphSpacing ?? 0
+            let isLastParagraph =
+                elementRange.endLocation.compare(layoutManager.documentRange.endLocation)
+                != .orderedAscending
+            let lastIndex = fragment.textLineFragments.count - 1
             var minimum: CGFloat = 0
-            var below: CGFloat = 0
-            for line in fragment.textLineFragments {
+            var belowLine: CGFloat = 0
+            var belowParagraph: CGFloat = 0
+            for (index, line) in fragment.textLineFragments.enumerated() {
                 let text = line.attributedString.attributedSubstring(from: line.characterRange)
                 let ctLine = CTLineCreateWithAttributedString(text as CFAttributedString)
                 let outline = CTLineGetImageBounds(ctLine, measuring)
@@ -444,11 +462,16 @@ package final class BlockLayout {
                 if ink.maxY > origin {
                     minimum = max(minimum, ink.maxY + descent)
                 }
-                let room = line.typographicBounds.height - origin + spacing
-                below = max(below, -ink.minY - room)
+                let belowBaseline = line.typographicBounds.height - origin
+                if index < lastIndex {
+                    belowLine = max(belowLine, -ink.minY - belowBaseline - lineSpacing)
+                } else {
+                    let space = paragraphSpacing + (isLastParagraph ? lineSpacing : 0)
+                    belowParagraph = max(belowParagraph, -ink.minY - belowBaseline - space)
+                }
             }
-            if minimum > 0 || below > 0 {
-                changes.append((range, minimum, max(0, below)))
+            if minimum > 0 || belowLine > 0 || belowParagraph > 0 {
+                changes.append((range, minimum, max(0, belowLine), max(0, belowParagraph)))
             }
             return true
         }
@@ -468,8 +491,12 @@ package final class BlockLayout {
                 paragraph.minimumLineHeight,
                 change.minimum.rounded(.up)
             )
-            if change.below > 0 {
-                paragraph.lineSpacing = (paragraph.lineSpacing + change.below).rounded(.up)
+            if change.belowLine > 0 {
+                paragraph.lineSpacing = (paragraph.lineSpacing + change.belowLine).rounded(.up)
+            }
+            if change.belowParagraph > 0 {
+                paragraph.paragraphSpacing = (paragraph.paragraphSpacing + change.belowParagraph)
+                    .rounded(.up)
             }
             guard paragraph != current else {
                 continue

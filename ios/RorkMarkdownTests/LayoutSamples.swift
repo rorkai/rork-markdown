@@ -47,7 +47,7 @@ struct LayoutSample: Sendable, CustomTestStringConvertible {
 /// The documents that the layout tests run on.
 ///
 /// One sample covers each block type, and the text-correctness corpus runs in a paragraph, a
-/// heading, a list item and a quote.
+/// heading, a list item followed by another item, and a quote.
 enum LayoutSamples {
     static let directory = URL(filePath: #filePath)
         .deletingLastPathComponent()
@@ -81,10 +81,16 @@ enum LayoutSamples {
                     document: TestDocument([.heading(2, [.text(text)])])
                 ),
                 LayoutSample(
-                    name: "\(name) list item",
+                    name: "\(name) list item before another",
                     document: TestDocument([
                         .list(
-                            TestList(isOrdered: true, items: [(nil, [.paragraph([.text(text)])])])
+                            TestList(
+                                isOrdered: true,
+                                items: [
+                                    (nil, [.paragraph([.text(text)])]),
+                                    (nil, [.paragraph([.text(latin)])]),
+                                ]
+                            )
                         )
                     ])
                 ),
@@ -207,6 +213,18 @@ enum LayoutSamples {
                         "let greeting = \"Hello\"",
                         "",
                         "func longLine() { print(\"" + latin + "\") }",
+                    ]
+                )
+            ])
+        ),
+        LayoutSample(
+            name: "code line with marks below",
+            document: TestDocument([
+                .code(
+                    info: "",
+                    lines: [
+                        "u\u{323}\u{324}\u{325}\u{326}\u{327}\u{328}\u{329}\u{32A} = p\u{323}\u{323}\u{323}",
+                        "let next = 1",
                     ]
                 )
             ])

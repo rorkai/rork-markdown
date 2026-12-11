@@ -42,7 +42,7 @@ A change that touches one of the areas below adds to the tests of its category, 
 | Parser conformance | Compares parsing with a reference parser on the shared documents and the specification examples. | Unit test |
 | Accessibility | Checks VoiceOver elements, traits and reading order, and the behaviour under Reduce Motion, Bold Text and Smart Invert. | Simulator test |
 
-The text-correctness corpus is the set of documents that these tests render. It lives in `ios/RorkMarkdownTests/Fixtures/TextCorrectness.json`, and the layout tests run each entry in a paragraph, a heading, a list item and a quote. It covers these cases, and its text follows the fixture rules in [CleanRoom.md](CleanRoom.md#nothing-internal).
+The text-correctness corpus is the set of documents that these tests render. It lives in `ios/RorkMarkdownTests/Fixtures/TextCorrectness.json`, and the layout tests run each entry in a paragraph, a heading, a list item followed by another item, and a quote. It covers these cases, and its text follows the fixture rules in [CleanRoom.md](CleanRoom.md#nothing-internal).
 
 - Scripts with their own line breaking and shaping, which are CJK, Burmese, Devanagari, Thai and Tibetan.
 - Right-to-left scripts, which are Arabic with lām-alif ligatures, Hebrew, and Persian with the zero-width non-joiner U+200C that keeps two letters from joining.
