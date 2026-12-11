@@ -25,20 +25,20 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Restore the check tools
+      - name: Restore the Swift checks
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: Tools/.build
-          key: tools-xcode-27.2-${{ hashFiles('Tools/Package.swift', 'Tools/Package.resolved', 'Tools/Sources/**', 'Tools/Tests/**') }}
-          restore-keys: tools-xcode-27.2-
+          path: ios/CheckSwift/.build
+          key: check-swift-xcode-27.2-${{ hashFiles('ios/CheckSwift/Package.swift', 'ios/CheckSwift/Package.resolved', 'ios/CheckSwift/Sources/**', 'ios/CheckSwift/Tests/**') }}
+          restore-keys: check-swift-xcode-27.2-
       - name: Show the Xcode version
         run: xcodebuild -version
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
       - name: Lint
         run: make lint
-      - name: Test the check tools
-        run: make test-tools
+      - name: Test the Swift checks
+        run: make test-check-swift
       - name: Check that Swift imports the C header
         run: make check-header-import
       - name: Check what each export leaves behind when it panics

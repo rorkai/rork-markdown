@@ -10,7 +10,7 @@ let swiftSettings: [SwiftSetting] = [
 ]
 
 let package = Package(
-    name: "rork-markdown-tools",
+    name: "check-swift",
     platforms: [.macOS(.v15)],
     products: [
         .executable(name: "check-swift", targets: ["check-swift"])

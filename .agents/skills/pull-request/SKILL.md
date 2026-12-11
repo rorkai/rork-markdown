@@ -6,7 +6,7 @@ description: Takes a change in rork-markdown from a branch to a pull request tha
 # Pull request
 
 1. Start a branch from `origin/main` with `git switch -c <type>/<short-name> origin/main`. Run `make setup` once per clone so the hooks run.
-2. Make the change and prove it on its real surface, as [Docs/Testing.md](../../../Docs/Testing.md) describes. Run `make check`.
+2. Make the change and prove it on its real surface, as [docs/Testing.md](../../../docs/Testing.md) describes. Run `make check`.
 3. Commit with a subject and body that follow [CONTRIBUTING.md](../../../CONTRIBUTING.md#commits). The hooks lint the staged files and check the message. When a hook fails, fix what it reports.
 4. Write the title and description into a file outside the repository and check them.
 

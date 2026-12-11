@@ -117,7 +117,7 @@ struct SwiftSourceTests {
         SwiftSample(
             name: "A tools version on the first line of a manifest",
             source: "// swift-tools-version: 6.2\n\nimport PackageDescription\n",
-            path: "Tools/Package.swift"
+            path: "ios/CheckSwift/Package.swift"
         ),
     ]
 

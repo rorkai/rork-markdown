@@ -1,4 +1,4 @@
-//! The reference decoder and consumer of the patch format that `Docs/PatchFormat.md` defines.
+//! The reference decoder and consumer of the patch format that `docs/PatchFormat.md` defines.
 //!
 //! The crate builds the fixtures in `fixtures/patches` and replays them. Each fixture case is a
 //! folder with an `input.txt` that lists its steps, the patches those steps deliver as `1.bin`,

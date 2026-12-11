@@ -19,23 +19,23 @@ Use invented names such as `example.com` and Acme, and name the company only as 
 
 ## Before you change anything
 
-Run `make setup` once after cloning. It installs the tools that `mise.toml` pins, points Git at the hooks in `.githooks` and builds the checks in `xtask` and `Tools`. `make check` runs the same lint, builds, tests and documentation build as CI, with the iOS tests on one simulator. CI also checks each pull request's title and description, and the message of each of its commits. [CONTRIBUTING.md](CONTRIBUTING.md) lists the other commands.
+Run `make setup` once after cloning. It installs the tools that `mise.toml` pins, points Git at the hooks in `.githooks` and builds the checks in `xtask` and `ios/CheckSwift`. `make check` runs the same lint, builds, tests and documentation build as CI, with the iOS tests on one simulator. CI also checks each pull request's title and description, and the message of each of its commits. [CONTRIBUTING.md](CONTRIBUTING.md) lists the other commands.
 
 Read the documents that cover your change before you edit.
 
-- [Docs/Writing.md](Docs/Writing.md) covers every comment, doc comment, document, commit message, pull request and review reply.
-- [Docs/Engineering.md](Docs/Engineering.md) covers Rust, Swift, concurrency, TextKit 2, dependencies, performance, accessibility and text correctness.
-- [Docs/Testing.md](Docs/Testing.md) covers how to prove a change and when a test earns its place.
-- [Docs/CleanRoom.md](Docs/CleanRoom.md) covers what you may study and copy, and what must never enter the repository.
+- [docs/Writing.md](docs/Writing.md) covers every comment, doc comment, document, commit message, pull request and review reply.
+- [docs/Engineering.md](docs/Engineering.md) covers Rust, Swift, concurrency, TextKit 2, dependencies, performance, accessibility and text correctness.
+- [docs/Testing.md](docs/Testing.md) covers how to prove a change and when a test earns its place.
+- [docs/CleanRoom.md](docs/CleanRoom.md) covers what you may study and copy, and what must never enter the repository.
 - [CONTRIBUTING.md](CONTRIBUTING.md) covers commits, pull requests and review.
 
 The [pull-request](.agents/skills/pull-request/SKILL.md) skill takes a change from a branch to a pull request that is ready to merge.
 
 ## Rules for every change
 
-- Write the code from scratch. Study other renderers for behaviour, test cases and benchmarks, but never copy, port or translate their source. The only exception is a dedicated pull request that a maintainer approves first, which adapts code under its licence and adds a `NOTICE` entry, as [Docs/CleanRoom.md](Docs/CleanRoom.md) describes.
+- Write the code from scratch. Study other renderers for behaviour, test cases and benchmarks, but never copy, port or translate their source. The only exception is a dedicated pull request that a maintainer approves first, which adapts code under its licence and adds a `NOTICE` entry, as [docs/CleanRoom.md](docs/CleanRoom.md) describes.
 - Fix the cause, not the place where the symptom showed up. Nearby code is not a specification, so do not copy a workaround because it is already there.
-- Prove a change on its real surface before you open its pull request. That surface is the demo app on a simulator, the benchmark or the parity harness, as [Docs/Testing.md](Docs/Testing.md) explains. Add a test only when it fails without your change or covers logic nobody can check by reading it.
+- Prove a change on its real surface before you open its pull request. That surface is the demo app on a simulator, the benchmark or the parity harness, as [docs/Testing.md](docs/Testing.md) explains. Add a test only when it fails without your change or covers logic nobody can check by reading it.
 - Write no `//` or `/* */` comments in Swift, Rust or Kotlin. A reason a caller needs goes in a doc comment, and the history of a change goes in its commit message. The one exception is a `// SAFETY:` comment directly above the `unsafe` code it justifies. `make lint` enforces the rule in Swift and Rust, and reviewers enforce it in Kotlin.
 - Write every text for a reader who has none of your context. The work is the author's, so never write that someone asked for it, that an agent acted for someone, or what was said in a private conversation, and never credit a tool or a model.
 - Never bypass a hook with `--no-verify`, and never merge a pull request. A maintainer merges it with a merge commit, which takes the pull request's title and description.
@@ -45,11 +45,11 @@ The [pull-request](.agents/skills/pull-request/SKILL.md) skill takes a change fr
 
 ## Review guidelines
 
-`codex review` reads this file when it reviews a branch, as the [pull-request](.agents/skills/pull-request/SKILL.md) skill describes. Judge a change against these rules. The checks in `xtask` and `Tools` and swift-format already check formatting, `//` and `/* */` comments in Swift and Rust, missing doc comments on public API and the punctuation rules of [Docs/Writing.md](Docs/Writing.md), so leave those to CI.
+`codex review` reads this file when it reviews a branch, as the [pull-request](.agents/skills/pull-request/SKILL.md) skill describes. Judge a change against these rules. The checks in `xtask` and `ios/CheckSwift` and swift-format already check formatting, `//` and `/* */` comments in Swift and Rust, missing doc comments on public API and the punctuation rules of [docs/Writing.md](docs/Writing.md), so leave those to CI.
 
 ### Prose
 
-- Flag text that a reader outside the change cannot follow on the first read, such as an unexplained term, a stack of nouns that hides what happens, or an inline list of more than three items. [Docs/Writing.md](Docs/Writing.md#write-for-the-reader) gives the rules.
+- Flag text that a reader outside the change cannot follow on the first read, such as an unexplained term, a stack of nouns that hides what happens, or an inline list of more than three items. [docs/Writing.md](docs/Writing.md#write-for-the-reader) gives the rules.
 - Flag a heading or bold on a short text, a list used for an argument, and a fact that only restates the code.
 - An observation of an external tool or service carries the date it was made.
 - No text says that a person or an agent asked for the change, and no commit or pull request credits a tool or a model.
@@ -71,7 +71,7 @@ The [pull-request](.agents/skills/pull-request/SKILL.md) skill takes a change fr
 ### Nothing internal and clean room
 
 - Flag as a P1 anything internal to the maintainers, as [Nothing internal](#nothing-internal) defines it, in the diff, a commit message or the pull request text. That includes a link that readers outside the maintainers cannot open, and an example that uses a real name where an invented one such as `example.com` or Acme would do.
-- Flag code that looks copied, ported or translated from another project, as [Docs/CleanRoom.md](Docs/CleanRoom.md) describes.
+- Flag code that looks copied, ported or translated from another project, as [docs/CleanRoom.md](docs/CleanRoom.md) describes.
 
 ### Comments that no tool checks
 

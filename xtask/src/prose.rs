@@ -102,7 +102,7 @@ static TRAILER_LABEL: LazyLock<Regex> =
 ///
 /// The rules read the visible text of parsed Markdown, so code, link destinations, HTML and block
 /// quotes never trigger them. Bare URLs and text in quotation marks are left out as well, because
-/// their punctuation belongs to someone else. `Docs/Writing.md` explains the rules. `line_offset`
+/// their punctuation belongs to someone else. `docs/Writing.md` explains the rules. `line_offset`
 /// is added to each line, for a document that starts below line 1.
 pub fn findings(
     blocks: &[ProseBlock],

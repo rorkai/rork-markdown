@@ -7,7 +7,7 @@ A change is proven by running it where people meet it, before its pull request o
 - A change to how something looks or behaves runs in the demo app on a simulator. The pull request shows a screenshot or a recording of each changed state.
 - A change that claims a speedup, or touches code that runs for every streamed update, runs the benchmark before and after.
 - A change to what the library renders for some input runs the parity harness on the shared documents. The pull request names each difference it keeps on purpose.
-- A change to tooling, configuration or documentation is proven by running it. A new or changed check adds a sample it rejects and a sample it accepts to its tests, which `make check-rust` runs for the `xtask` crate and `make test-tools` runs for `Tools`, so the pull request does not need to paste their output.
+- A change to tooling, configuration or documentation is proven by running it. A new or changed check adds a sample it rejects and a sample it accepts to its tests, which `make check-rust` runs for the `xtask` crate and `make test-check-swift` runs for `ios/CheckSwift`, so the pull request does not need to paste their output.
 
 The demo app, the benchmark and the parity harness are built along with the library. Until a surface exists, the pull request says what stood in for it.
 

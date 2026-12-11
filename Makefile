@@ -1,9 +1,9 @@
 SWIFT := xcrun swift
 SWIFT_FORMAT := xcrun swift-format
-TOOLS_PACKAGE ?= Tools
-TOOLS_BUILD ?= $(TOOLS_PACKAGE)/.build
-TOOLS = $(SWIFT) run --quiet --package-path "$(TOOLS_PACKAGE)" --scratch-path "$(TOOLS_BUILD)"
-SWIFT_SOURCES := Package.swift ios Tools/Package.swift Tools/Sources Tools/Tests
+CHECK_SWIFT_PACKAGE ?= ios/CheckSwift
+CHECK_SWIFT_BUILD ?= $(CHECK_SWIFT_PACKAGE)/.build
+CHECK_SWIFT = $(SWIFT) run --quiet --package-path "$(CHECK_SWIFT_PACKAGE)" --scratch-path "$(CHECK_SWIFT_BUILD)" check-swift
+SWIFT_SOURCES := Package.swift ios
 SCHEME := rork-markdown
 DERIVED_DATA := .build/xcode
 NEWEST_IPHONE = $(shell xcrun simctl list devices available iPhone | grep -Eo '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}' | tail -1)
@@ -23,11 +23,11 @@ STUB_DECLARATIONS = $(CBINDGEN) --quiet --config crates/$(STUB_CRATE)/cbindgen.t
 STUB_BUILD := .build/stub
 PANIC_CHECKS := ios/PanicChecks
 
-.PHONY: setup format lint check-message check-commits test-tools build test docs header fixtures check-rust check-stub-abi check-header-import check-panics check-android check
+.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures check-rust check-stub-abi check-header-import check-panics check-android check
 
 setup:
 	mise install
-	$(SWIFT) build --package-path Tools
+	$(SWIFT) build --package-path "$(CHECK_SWIFT_PACKAGE)"
 	$(CARGO) build --locked --package xtask
 	git config core.hooksPath .githooks
 
@@ -37,7 +37,7 @@ format:
 lint:
 	cd "$(ROOT)" && $(SWIFT_FORMAT) lint --strict --recursive --parallel $(SWIFT_SOURCES)
 	@documentation=$$(mktemp) && trap 'rm -f "$$documentation"' EXIT; \
-	$(TOOLS) check-swift --root "$(ROOT)" --documentation "$$documentation"; swift=$$?; \
+	$(CHECK_SWIFT) --root "$(ROOT)" --documentation "$$documentation"; swift=$$?; \
 	$(XTASK) doc-comments "$$documentation" && exit $$swift
 	$(XTASK) rust-source --root "$(ROOT)"
 	$(XTASK) markdown --root "$(ROOT)"
@@ -48,8 +48,8 @@ check-message:
 check-commits:
 	$(XTASK) commits $(REVISIONS)
 
-test-tools:
-	$(SWIFT) test --package-path Tools
+test-check-swift:
+	$(SWIFT) test --package-path "$(CHECK_SWIFT_PACKAGE)"
 
 build:
 	xcodebuild build -quiet -scheme $(SCHEME) -destination 'generic/platform=iOS Simulator' -derivedDataPath $(DERIVED_DATA)
@@ -90,4 +90,4 @@ check-panics:
 check-android:
 	$(GRADLE) build
 
-check: lint check-rust check-header-import check-panics check-android test-tools test docs
+check: lint check-rust check-header-import check-panics check-android test-check-swift test docs

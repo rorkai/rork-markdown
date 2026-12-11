@@ -37,7 +37,7 @@ struct SwiftFormatTests {
     private func lint(_ source: String) throws -> (status: Int32, output: String) {
         let configuration = URL(filePath: #filePath)
             .deletingLastPathComponent()
-            .appending(path: "../../../.swift-format")
+            .appending(path: "../../../../.swift-format")
             .standardized
         let process = Process()
         let input = Pipe()
