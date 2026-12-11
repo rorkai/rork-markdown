@@ -20,10 +20,12 @@ Clone the repository, read `mise.toml`, and run `make setup` once. It installs t
 | `make test` | Runs the tests on the newest iPhone simulator, or on the one `DESTINATION` names. |
 | `make docs` | Builds the DocC documentation and fails on any warning. |
 | `make header` | Regenerates the C header of the FFI crate with cbindgen. |
-| `make check-rust` | Checks Rust formatting, runs Clippy and the Rust tests, and fails if the C header does not match the FFI crate. |
+| `make check-rust` | Checks Rust formatting, runs Clippy and the Rust tests, and fails if the C header does not match the FFI crate or the stub core declares something else. |
+| `make check-stub-abi` | Fails if the stub core in `crates/rork-markdown-stub` declares other exports or constants than the FFI crate. |
 | `make check-android` | Builds the Android library with Gradle, then runs its unit tests and Android lint. |
 | `make check-header-import` | Type-checks a Swift file that uses every export and constant of the C header, so a header that Swift imports with the wrong types fails. |
-| `make check` | Runs `lint`, `check-rust`, `check-header-import`, `check-android`, `test-tools`, `test` and `docs`. CI runs the same steps and also checks the pull request's title, description and commits. |
+| `make check-panics` | Makes each export of a Release build of the stub core panic once and checks what the export leaves behind, as [Testing.md](Docs/Testing.md#panics) describes. |
+| `make check` | Runs `lint`, `check-rust`, `check-header-import`, `check-panics`, `check-android`, `test-tools`, `test` and `docs`. CI runs the same steps and also checks the pull request's title, description and commits. |
 
 The Makefile runs Swift through `xcrun`. A standalone toolchain earlier on `PATH`, such as one installed by swiftly, fails to build against Xcode's SDK (2026-12-09).
 

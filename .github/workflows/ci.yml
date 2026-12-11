@@ -39,6 +39,10 @@ jobs:
         run: make test-tools
       - name: Check that Swift imports the C header
         run: make check-header-import
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - name: Check what each export leaves behind when it panics
+        run: make check-panics
 
   rust:
     name: Rust

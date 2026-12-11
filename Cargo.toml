@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/rork-markdown-ffi"]
+members = ["crates/rork-markdown-ffi", "crates/rork-markdown-stub"]
 
 [workspace.package]
 version = "0.1.0"
