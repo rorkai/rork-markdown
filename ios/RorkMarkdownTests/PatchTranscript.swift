@@ -13,11 +13,21 @@ enum PatchTranscript {
     ///   - input: The text of the case's `input.txt`, one step per line.
     ///   - patch: Returns the bytes of the patch file with the given name, or `nil` when the case
     ///     holds no such file.
+    ///   - applied: Receives the blocks before and after each applied patch, with the changes that
+    ///     the consumer reported for it.
     /// - Returns: The transcript, which matches the case's `expected.txt` byte for byte when the
     ///   consumer follows the specification.
     /// - Throws: ``PatchFixtureError`` when a step cannot be read or names a missing patch, and any
     ///   error that `patch` throws.
-    static func replay(_ input: String, patch: (String) throws -> [UInt8]?) throws -> String {
+    static func replay(
+        _ input: String,
+        patch: (String) throws -> [UInt8]?,
+        applied: (_ before: [PatchBlock], _ after: [PatchBlock], PatchChanges) -> Void = {
+            _,
+            _,
+            _ in
+        }
+    ) throws -> String {
         var consumer = PatchConsumer()
         var transcript = ""
         for line in lines(of: input) {
@@ -55,7 +65,11 @@ enum PatchTranscript {
                             "The step `\(line)` names a patch that the case folder does not hold."
                     )
                 }
+                let before = consumer.blocks
                 let delivery = consumer.receive(bytes)
+                if delivery.outcome == .applied {
+                    applied(before, consumer.blocks, delivery.changes)
+                }
                 transcript += "\(outcomeLine(of: delivery.outcome))\n"
                 if delivery.requestsSnapshot {
                     transcript += "request snapshot\n"
