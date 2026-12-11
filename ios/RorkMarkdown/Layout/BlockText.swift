@@ -1,5 +1,5 @@
 import CoreText
-import UIKit
+package import UIKit
 
 extension NSAttributedString.Key {
     /// The destination of a link as the source wrote it.
@@ -31,8 +31,9 @@ struct TaskBoxSpan {
 /// Each paragraph, heading, code line and table row of the block becomes one paragraph of
 /// ``string``, and so does each paragraph inside a list item or a quote. A line break inside a
 /// paragraph becomes U+2028, so it breaks the line without ending the paragraph.
-struct BlockText {
-    private(set) var string = NSMutableAttributedString()
+package struct BlockText {
+    /// The text with its fonts, colours, paragraph styles and link destinations.
+    package private(set) var string = NSMutableAttributedString()
     private(set) var quotes: [QuoteSpan] = []
     private(set) var taskBoxes: [TaskBoxSpan] = []
 
@@ -46,12 +47,35 @@ struct BlockText {
     ///   - block: The block, whose ranges count UTF-16 code units of `source`.
     ///   - source: The reply's source as UTF-16 code units.
     ///   - style: The fonts, colours and spacing of the text.
-    init(block: PatchBlock, source: [UInt16], style: LayoutStyle) {
+    package init(block: PatchBlock, source: [UInt16], style: LayoutStyle) {
         records = block.records
         self.source = source
         self.style = style
         if !records.isEmpty {
             appendBlock(at: 0, context: Context(text: style.body))
+        }
+        alignRunsToClusters()
+    }
+
+    /// Gives each grapheme cluster that two segments share the attributes of its first character.
+    ///
+    /// A segment can end inside a cluster, for example when a link's text is a letter and the
+    /// text after the link starts with a combining accent. Without this pass, the accent would sit
+    /// outside the link and outside its style.
+    private mutating func alignRunsToClusters() {
+        let text = string.string as NSString
+        var clusters: [NSRange] = []
+        string.enumerateAttributes(in: NSRange(location: 0, length: string.length)) { _, run, _ in
+            let cluster = text.rangeOfComposedCharacterSequence(at: run.location)
+            if cluster.location < run.location, clusters.last != cluster {
+                clusters.append(cluster)
+            }
+        }
+        for cluster in clusters {
+            string.setAttributes(
+                string.attributes(at: cluster.location, effectiveRange: nil),
+                range: cluster
+            )
         }
     }
 
