@@ -1,0 +1,21 @@
+> append "- Title"
+> patch 1.bin
+applied
+model generation=1 revision=1
+block 1
+  list 0..7
+    item 0..7
+      paragraph 2..7
+        text 2..7 "Title"
+> append "\n  ===\n- next"
+> patch 2.bin
+applied
+model generation=1 revision=2
+block 1
+  list 0..20
+    item 0..13
+      heading 2..13 flags=1 values=1,0,0,0
+        text 2..7 "Title"
+    item 14..20
+      paragraph 16..20
+        text 16..20 "next"

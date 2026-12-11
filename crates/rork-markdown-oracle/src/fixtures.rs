@@ -231,6 +231,7 @@ fn golden_cases() -> Vec<Case> {
         thematic_break_and_html(),
         line_breaks(),
         code_lines(),
+        item_grows_before_new_item(),
         generations(),
         revision_gap(),
         rejection_recovery(),
@@ -612,6 +613,46 @@ fn code_lines() -> Case {
         )
         .append("\n- ```\n \tx\n  ```\n")
         .patch(&list, "applied");
+    case
+}
+
+fn item_grows_before_new_item() -> Case {
+    let mut case = Case::new("item-grows-before-new-item");
+    case.append("- Title")
+        .patch(
+            &with(patch(0, 1), |p| {
+                p.insert(
+                    1,
+                    0,
+                    &[
+                        rec(LIST, 0, 4, 0, 7),
+                        rec(ITEM, 1, 3, 0, 7),
+                        rec(PARAGRAPH, 2, 2, 2, 7),
+                        rec(TEXT, 3, 1, 2, 7),
+                    ],
+                );
+            }),
+            "applied",
+        )
+        .append("\n  ===\n- next")
+        .patch(
+            &with(patch(1, 2), |p| {
+                p.update(1, 2, rec(HEADING, 0, 0, 0, 0).flags(1).values([1, 0, 0, 0]));
+                p.replace(1, 4, 0, &[], &[[0, 4, 13], [1, 3, 13], [2, 2, 13]]);
+                p.replace(
+                    1,
+                    4,
+                    0,
+                    &[
+                        rec(ITEM, 1, 3, 14, 20),
+                        rec(PARAGRAPH, 2, 2, 16, 20),
+                        rec(TEXT, 3, 1, 16, 20),
+                    ],
+                    &[[0, 7, 20]],
+                );
+            }),
+            "applied",
+        );
     case
 }
 
