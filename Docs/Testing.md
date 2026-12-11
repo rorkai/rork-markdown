@@ -17,7 +17,7 @@ Run on iOS 26, the oldest supported version, and on the newest version that CI t
 
 Add a test when it fails without your change, such as a regression test for a bug you fixed, or when it covers logic with branches or state that nobody can check by reading it. Do not add a test for coverage, to mirror a neighbouring file, or because a review bot asked for one. A test that cannot fail for a reason someone could ship costs time on every run and protects nothing.
 
-Tests use Swift Testing and are deterministic. A test never waits for a fixed time. Inject the clock or the queue that the code uses instead. A test's name states the behaviour it protects, such as `@Test("A tap on the last column of a link in a table cell opens the link")`.
+Swift tests use Swift Testing. Kotlin tests use kotlin-test with JUnit Jupiter and run on the JVM. Every test is deterministic. A test never waits for a fixed time. Inject the clock or the queue that the code uses instead. A test's name states the behaviour it protects, such as `@Test("A tap on the last column of a link in a table cell opens the link")`.
 
 ## Test categories
 
