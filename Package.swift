@@ -18,13 +18,13 @@ let package = Package(
     targets: [
         .target(
             name: "RorkMarkdown",
-            path: "ios/Sources/RorkMarkdown",
+            path: "ios/RorkMarkdown",
             swiftSettings: swiftSettings
         ),
         .testTarget(
             name: "RorkMarkdownTests",
             dependencies: ["RorkMarkdown"],
-            path: "ios/Tests/RorkMarkdownTests",
+            path: "ios/RorkMarkdownTests",
             swiftSettings: swiftSettings
         ),
     ],
