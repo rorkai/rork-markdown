@@ -355,6 +355,8 @@ private struct OpenRecord {
 }
 
 private struct OperationReader {
+    static let minimumPooledLength = 256
+
     let bytes: PatchBytes
     let sections: Sections
     let isFullReplacement: Bool
@@ -537,14 +539,17 @@ private struct OperationReader {
         }
         var strings: [String] = []
         for range in ranges {
-            if let text = pooledStrings[range] {
+            let isPooled = range.count >= Self.minimumPooledLength
+            if isPooled, let text = pooledStrings[range] {
                 strings.append(text)
                 continue
             }
             guard let text = String(validating: bytes.bytes[range], as: UTF8.self) else {
                 throw .utf8
             }
-            pooledStrings[range] = text
+            if isPooled {
+                pooledStrings[range] = text
+            }
             strings.append(text)
         }
         return strings
