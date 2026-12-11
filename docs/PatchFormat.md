@@ -12,7 +12,7 @@ Every record covers a range of the reply's source text. A range counts UTF-16 co
 
 A record that holds text is a segment, and it has no children. A text segment shows its source range unchanged. A replaced segment shows a string from the patch instead, such as `&` for the entity `&amp;`. Source that no segment covers shows nothing, as with a `**` delimiter or the `> ` at the start of a quoted line. The rendered text of a block is the text of its segments in order, so a position in that text maps back to the source through the segment that holds it.
 
-No segment covers the marker that a quote takes from the start of a line, such as `> `, even inside a `code` or `html` block. A tab that the marker takes only in part is the exception there, because the rest of it belongs to the line, so the rules for code and HTML lines below turn it into a `replaced` segment. Outside those two kinds of block, no segment covers any of these either.
+No segment covers the marker that a quote takes from the start of a line, such as `> `, even inside a `code` or `html` block. There, a tab that the marker takes only in part follows the rules for code and HTML lines below, because the rest of it belongs to the line. Outside those two kinds of block, no segment covers any of these either.
 
 - Spaces and tabs at the start of a line, including the indentation that a list item strips. This holds inside a code span too, because a paragraph or heading drops them from each of its lines before it parses inlines.
 - Spaces and tabs before the line ending of a soft or hard break.
@@ -20,7 +20,7 @@ No segment covers the marker that a quote takes from the start of a line, such a
 
 A soft break keeps its line ending in a text segment as the source has it, so a CRLF stays `\r\n` and a lone CR stays `\r`. A hard break is a `replaced` segment that covers only the line ending and shows `\n`, so a reader tells the two apart by the kind of the segment. A line ending inside a code span is neither. A `replaced` segment shows it as a space, unless it becomes the one space that a code span trims from either end of its content, which no segment covers.
 
-Each line of an `html` block and each content line of a `code` block has segments of its own, and no segment spans two lines. The fence lines of a fenced code block are not content, so no segment covers them. The last segment of a line ends after its line ending, or at the end of the source while the line has none. Indentation that the block or its containers strip stays outside every segment. A tab that they strip only in part becomes a `replaced` segment that shows one space for each column the tab keeps.
+Each line of an `html` block and each content line of a `code` block has segments of its own, and no segment spans two lines. The fence lines of a fenced code block are not content, so no segment covers them. The last segment of a line ends after its line ending, or at the end of the source while the line has none. Indentation that the block or its containers strip stays outside every segment. A tab of which some columns stay after the block and all its containers have stripped theirs becomes a `replaced` segment that shows one space for each column that stays.
 
 ## Layout
 
