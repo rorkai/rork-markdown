@@ -25,6 +25,7 @@ let package = Package(
             name: "RorkMarkdownTests",
             dependencies: ["RorkMarkdown"],
             path: "ios/RorkMarkdownTests",
+            exclude: ["Fixtures"],
             swiftSettings: swiftSettings
         ),
     ],
