@@ -216,7 +216,7 @@ package enum PatchDecoder {
             }
             return PatchDiagnostic(code: code, value: value, start: start, end: end)
         }
-        let reader = OperationReader(
+        var reader = OperationReader(
             bytes: bytes,
             sections: sections,
             isFullReplacement: header.isFullReplacement
@@ -355,11 +355,14 @@ private struct OpenRecord {
 }
 
 private struct OperationReader {
+    static let minimumPooledLength = 256
+
     let bytes: PatchBytes
     let sections: Sections
     let isFullReplacement: Bool
+    var pooledStrings: [Range<Int>: String] = [:]
 
-    func operations() throws(PatchFailure) -> [PatchOperation] {
+    mutating func operations() throws(PatchFailure) -> [PatchOperation] {
         let end = sections.operations.end
         var at = sections.operations.offset
         var operations: [PatchOperation] = []
@@ -400,7 +403,7 @@ private struct OperationReader {
         return value
     }
 
-    private func operation(_ opcode: PatchOpcode, at start: Int) throws(PatchFailure)
+    private mutating func operation(_ opcode: PatchOpcode, at start: Int) throws(PatchFailure)
         -> PatchOperation
     {
         func u16(_ offset: Int) -> UInt16 {
@@ -456,7 +459,7 @@ private struct OperationReader {
         }
     }
 
-    private func run(
+    private mutating func run(
         first: UInt32,
         count: UInt32,
         shape: RunShape
@@ -521,7 +524,9 @@ private struct OperationReader {
         )
     }
 
-    private func strings(kind: RecordKind, values: [UInt32]) throws(PatchFailure) -> [String] {
+    private mutating func strings(kind: RecordKind, values: [UInt32]) throws(PatchFailure)
+        -> [String]
+    {
         let pool = sections.strings
         var ranges: [Range<Int>] = []
         for reference in 0..<kind.referenceCount {
@@ -534,8 +539,16 @@ private struct OperationReader {
         }
         var strings: [String] = []
         for range in ranges {
+            let isPooled = range.count >= Self.minimumPooledLength
+            if isPooled, let text = pooledStrings[range] {
+                strings.append(text)
+                continue
+            }
             guard let text = String(validating: bytes.bytes[range], as: UTF8.self) else {
                 throw .utf8
+            }
+            if isPooled {
+                pooledStrings[range] = text
             }
             strings.append(text)
         }
