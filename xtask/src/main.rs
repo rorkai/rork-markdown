@@ -2,7 +2,7 @@
 //!
 //! Each command prints one line for each problem it finds, then a summary, and exits with status 1
 //! when it found a problem or 2 when it could not run. Running `cargo xtask` without a command
-//! lists the commands, and `Docs/Writing.md` explains the rules they check.
+//! lists the commands, and `docs/Writing.md` explains the rules they check.
 
 #![forbid(unsafe_code)]
 

@@ -9,7 +9,7 @@ import SwiftSyntax
 enum PublicDocumentation {
     static let message =
         "This declaration is public, so it needs a doc comment that says what a caller can rely on, "
-        + "as Docs/Writing.md describes."
+        + "as docs/Writing.md describes."
 
     /// Returns the public declarations in a file that have no doc comment, in source order.
     static func undocumentedDeclarations(in file: SourceFileSyntax) -> [DeclSyntax] {

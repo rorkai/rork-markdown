@@ -8,14 +8,14 @@ You need a Mac with Xcode 27.2 and an iOS 26 or later simulator runtime. The And
 
 The Rust crates also need rustup, which installs the toolchain that `rust-toolchain.toml` pins the first time Cargo runs. Every other command-line tool, including the JDK that Gradle runs on, comes from [mise](https://mise.jdx.dev), which `mise.toml` configures and `mise.lock` pins to exact versions with their checksums. Install mise 2026.11.14 or later. Swift and swift-format still come from Xcode. Gradle comes from the wrapper in `android/`, which downloads the pinned version the first time it runs and checks it against the SHA-256 in `gradle-wrapper.properties`.
 
-Clone the repository, read `mise.toml`, and run `make setup` once. It installs the tools that `mise.toml` lists, then builds the checks and sets Git's `core.hooksPath` to `.githooks`. The checks that every platform shares, for commit messages, pull requests, Markdown prose and Rust comments, live in the `xtask` crate and run as `cargo xtask <command>`. The checks of Swift comments and documentation live in the Swift package in `Tools`, because they parse Swift with swift-syntax. The Makefile runs each pinned tool through `mise exec`, so you never need a version of your own. On Linux mise downloads cbindgen and checks it against the lockfile. Tools from your own global mise configuration need no entry in `mise.lock`, because only CI installs in locked mode, where a tool or platform that the lockfile lacks fails the build. cbindgen publishes no macOS binary (2026-12-10), so on macOS mise builds it from source with `cargo install --locked`, and Cargo checks the crate's checksum against the crates.io index instead of `mise.lock`. From then on, every commit lints the files as they are staged, not as they are in the working tree, and checks the commit message. Every push checks the message of each commit it sends, because a message cannot change after the push without a force-push.
+Clone the repository, read `mise.toml`, and run `make setup` once. It installs the tools that `mise.toml` lists, then builds the checks and sets Git's `core.hooksPath` to `.githooks`. The checks that every platform shares, for commit messages, pull requests, Markdown prose and Rust comments, live in the `xtask` crate and run as `cargo xtask <command>`. The checks of Swift comments and documentation live in the Swift package in `ios/CheckSwift`, because they parse Swift with swift-syntax. The Makefile runs each pinned tool through `mise exec`, so you never need a version of your own. On Linux mise downloads cbindgen and checks it against the lockfile. Tools from your own global mise configuration need no entry in `mise.lock`, because only CI installs in locked mode, where a tool or platform that the lockfile lacks fails the build. cbindgen publishes no macOS binary (2026-12-10), so on macOS mise builds it from source with `cargo install --locked`, and Cargo checks the crate's checksum against the crates.io index instead of `mise.lock`. From then on, every commit lints the files as they are staged, not as they are in the working tree, and checks the commit message. Every push checks the message of each commit it sends, because a message cannot change after the push without a force-push.
 
 | Command | What it does |
 | --- | --- |
 | `make format` | Formats the Swift sources in place. |
 | `make lint` | Runs swift-format, then checks comments and documentation in Swift and Rust, and Markdown prose. |
 | `make check-commits` | Checks the message of each commit on the branch that is not on `main`. |
-| `make test-tools` | Runs the tests of the Swift checks in `Tools`. |
+| `make test-check-swift` | Runs the tests of the Swift checks in `ios/CheckSwift`. |
 | `make build` | Builds the package for the iOS simulator. |
 | `make test` | Runs the tests on the newest iPhone simulator, or on the one `DESTINATION` names. |
 | `make docs` | Builds the DocC documentation and fails on any warning. |
@@ -25,8 +25,8 @@ Clone the repository, read `mise.toml`, and run `make setup` once. It installs t
 | `make check-stub-abi` | Fails if the stub core in `crates/rork-markdown-stub` declares other exports or constants than the FFI crate. |
 | `make check-android` | Builds the Android library with Gradle, then runs its unit tests and Android lint. |
 | `make check-header-import` | Type-checks a Swift file that uses every export and constant of the C header, so a header that Swift imports with the wrong types fails. |
-| `make check-panics` | Makes each export of a Release build of the stub core panic once and checks what the export leaves behind, as [Testing.md](Docs/Testing.md#panics) describes. |
-| `make check` | Runs `lint`, `check-rust`, `check-header-import`, `check-panics`, `check-android`, `test-tools`, `test` and `docs`. CI runs the same steps and also checks the pull request's title, description and commits. |
+| `make check-panics` | Makes each export of a Release build of the stub core panic once and checks what the export leaves behind, as [Testing.md](docs/Testing.md#panics) describes. |
+| `make check` | Runs `lint`, `check-rust`, `check-header-import`, `check-panics`, `check-android`, `test-check-swift`, `test` and `docs`. CI runs the same steps and also checks the pull request's title, description and commits. |
 
 The Makefile runs Swift through `xcrun`. A standalone toolchain earlier on `PATH`, such as one installed by swiftly, fails to build against Xcode's SDK (2026-12-09).
 
@@ -34,9 +34,9 @@ The Makefile runs Swift through `xcrun`. A standalone toolchain earlier on `PATH
 
 A commit subject follows [Conventional Commits](https://www.conventionalcommits.org). It starts with one of the types `build`, `chore`, `ci`, `docs`, `feat`, `fix`, `perf`, `refactor`, `revert`, `style` or `test`, and a scope in parentheses is optional. The subject has at most 72 characters and no full stop at the end.
 
-The subject says what is different after the commit, with the number that measures it when there is one. `perf: a 300 KB document renders in 310 ms instead of 460 ms` tells a reader more than `perf: cache attribute runs`. The body explains why the change is needed and what you rejected, in plain sentences wrapped at 72 columns, as [Docs/Writing.md](Docs/Writing.md) describes.
+The subject says what is different after the commit, with the number that measures it when there is one. `perf: a 300 KB document renders in 310 ms instead of 460 ms` tells a reader more than `perf: cache attribute runs`. The body explains why the change is needed and what you rejected, in plain sentences wrapped at 72 columns, as [docs/Writing.md](docs/Writing.md) describes.
 
-A maintainer merges a pull request with a merge commit, so every commit on the branch lands in `main` as it is. Each one stands on its own, with a subject that follows these rules, a body that explains why, and nothing internal, as [Docs/CleanRoom.md](Docs/CleanRoom.md#nothing-internal) describes.
+A maintainer merges a pull request with a merge commit, so every commit on the branch lands in `main` as it is. Each one stands on its own, with a subject that follows these rules, a body that explains why, and nothing internal, as [docs/CleanRoom.md](docs/CleanRoom.md#nothing-internal) describes.
 
 The `commit-msg` hook checks the subject and the prose. The `pre-push` hook and CI check every commit of a pull request the same way. Never skip a hook with `--no-verify`. If a hook is wrong, fix it in its own pull request.
 
@@ -50,7 +50,7 @@ The description opens with a summary of one or two plain sentences and at most 4
 
 - Problem says what went wrong or was missing, and for whom. Link where it showed up, and say enough that the text stands without the link.
 - Solution says what changed and why it is done this way, starting with what changes for apps that use the library. Name the alternative you rejected when a reviewer needs it to decide.
-- Verification says where the change was checked and what was seen, with its numbers, as [Docs/Testing.md](Docs/Testing.md) describes. It never lists where the change was not checked. Screenshots and recordings go here, and quoted output keeps only the lines that prove the point, in a code block.
+- Verification says where the change was checked and what was seen, with its numbers, as [docs/Testing.md](docs/Testing.md) describes. It never lists where the change was not checked. Screenshots and recordings go here, and quoted output keeps only the lines that prove the point, in a code block.
 - Notes holds follow-up pull requests and the known limits of the change, such as an input it does not handle, in one sentence each. Leave the heading out when there is nothing to note.
 
 The description never asks the reader to act. It holds no request to review or merge and nothing about who decided on the change. A finding you declined in review gets its reason in the review thread, and a gap that a review found in one of the checks goes in [issue #2](https://github.com/rorkai/rork-markdown/issues/2).

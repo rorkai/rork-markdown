@@ -6,11 +6,11 @@ import SwiftSyntax
 /// A `//` or `/* */` comment is rejected unless it is `// swift-tools-version:` on the first line
 /// of a `Package.swift`, or a swift-format directive in one of its exact forms. A doc comment is
 /// allowed only directly before a declaration at file or type scope, and the Rust prose check reads
-/// its text. `Docs/Writing.md` explains the policy.
+/// its text. `docs/Writing.md` explains the policy.
 enum SwiftComments {
     static let commentMessage =
         "Delete this comment. A reason a caller needs goes in the declaration's doc comment, and the "
-        + "history of a change goes in its commit message. Docs/Writing.md says where each fact goes."
+        + "history of a change goes in its commit message. docs/Writing.md says where each fact goes."
 
     static let misplacedDocumentationMessage =
         "A doc comment documents a declaration at file or type scope. Move this fact into the "

@@ -3,4 +3,4 @@ set -eu
 snapshot=$(mktemp -d)
 trap 'rm -rf "$snapshot"' EXIT
 git checkout-index --all --prefix="$snapshot/"
-CARGO_TARGET_DIR="$PWD/target" make -f "$snapshot/Makefile" lint ROOT="$snapshot" TOOLS_PACKAGE="$snapshot/Tools" TOOLS_BUILD="$PWD/Tools/.build" XTASK_MANIFEST="$snapshot/Cargo.toml"
+CARGO_TARGET_DIR="$PWD/target" make -f "$snapshot/Makefile" lint ROOT="$snapshot" CHECK_SWIFT_PACKAGE="$snapshot/ios/CheckSwift" CHECK_SWIFT_BUILD="$PWD/ios/CheckSwift/.build" XTASK_MANIFEST="$snapshot/Cargo.toml"

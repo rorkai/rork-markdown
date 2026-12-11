@@ -6,7 +6,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::finding::Finding;
 use crate::prose;
 
-const COMMENT_MESSAGE: &str = "Delete this comment. A reason a caller needs goes in the item's rustdoc comment, and the history of a change goes in its commit message. Docs/Writing.md says where each fact goes.";
+const COMMENT_MESSAGE: &str = "Delete this comment. A reason a caller needs goes in the item's rustdoc comment, and the history of a change goes in its commit message. docs/Writing.md says where each fact goes.";
 
 const BLOCK_DOCUMENTATION_MESSAGE: &str = "Write rustdoc as /// lines before the item or //! lines at the top of its module, not as a block comment.";
 
@@ -33,7 +33,7 @@ struct Comment {
 /// A `//` or `/* */` comment is rejected unless it is rustdoc written as `///` or `//!` lines, or
 /// a `// SAFETY:` comment on its own lines directly above the line that holds the `unsafe` code it
 /// justifies. Rustdoc follows the prose rules. The compiler's `missing_docs` lint already requires
-/// rustdoc on every public item, so this check does not repeat it. `Docs/Writing.md` explains the
+/// rustdoc on every public item, so this check does not repeat it. `docs/Writing.md` explains the
 /// policy.
 pub fn findings(source: &str, path: &str) -> Vec<Finding> {
     let (comments, lines_with_unsafe) = scan(source);
