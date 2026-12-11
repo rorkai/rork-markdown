@@ -13,6 +13,7 @@ import UIKit
         ("\u{1F1EF}", "\u{1F1F5}"),
         ("\u{1F44B}", "\u{1F3FD}"),
         ("1", "\u{FE0F}\u{20E3}"),
+        ("\u{645}\u{6CC}", "\u{200C}\u{62E}\u{648}\u{627}\u{647}\u{6CC}\u{645}"),
     ]
 )
 func styleRunsKeepClustersWhole(styled: String, rest: String) {
@@ -26,7 +27,8 @@ func styleRunsKeepClustersWhole(styled: String, rest: String) {
         let text = BlockText(
             block: document.blocks[0],
             source: document.source,
-            style: TextSize.standard.style
+            style: TextSize.standard.style,
+            width: LayoutSample.width
         )
         var boundaries: Set<Int> = []
         var offset = 0

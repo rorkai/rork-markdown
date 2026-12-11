@@ -23,6 +23,9 @@ package struct LaidOutLine: Equatable, Sendable {
 /// and combining marks, can still reach beyond their line, so the layout measures the ink of each
 /// paragraph that holds them. If the ink reaches past a line, the paragraph gets taller lines. No
 /// ink then reaches into the next line or above or below the block.
+///
+/// Nested quotes and lists stop indenting at half the width, so deeply nested text stays inside
+/// the block.
 package final class BlockLayout {
     /// The width in points that the text wraps at.
     package let width: CGFloat
@@ -70,7 +73,7 @@ package final class BlockLayout {
     package init(block: PatchBlock, source: [UInt16], style: LayoutStyle, width: CGFloat) {
         self.width = width
         self.style = style
-        let text = BlockText(block: block, source: source, style: style)
+        let text = BlockText(block: block, source: source, style: style, width: width)
         let string = text.string
         let fullRange = NSRange(location: 0, length: string.length)
         var styleFonts: Set<String> = []

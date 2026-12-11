@@ -41,35 +41,51 @@ package struct BlockText {
     private let source: [UInt16]
     private let style: LayoutStyle
 
+    /// The largest distance in points from the block's leading edge to nested text.
+    private let maximumIndent: CGFloat
+
     /// Builds the text of a block from the reply's source.
     ///
     /// - Parameters:
     ///   - block: The block, whose ranges count UTF-16 code units of `source`.
     ///   - source: The reply's source as UTF-16 code units.
     ///   - style: The fonts, colours and spacing of the text.
-    package init(block: PatchBlock, source: [UInt16], style: LayoutStyle) {
+    ///   - width: The width in points that the text wraps at. Nested quotes and lists stop
+    ///     indenting at half of it, so deeply nested text still has room.
+    package init(block: PatchBlock, source: [UInt16], style: LayoutStyle, width: CGFloat) {
         records = block.records
         self.source = source
         self.style = style
+        maximumIndent = max(0, width / 2)
         if !records.isEmpty {
             appendBlock(at: 0, context: Context(text: style.body))
         }
         alignRunsToClusters()
     }
 
-    /// Gives each grapheme cluster that two segments share the attributes of its first character.
+    /// Gives each grapheme cluster that two style runs share the attributes of its first character.
     ///
     /// A segment can end inside a cluster, for example when a link's text is a letter and the
     /// text after the link starts with a combining accent. Without this pass, the accent would sit
-    /// outside the link and outside its style.
+    /// outside the link and outside its style. The pass walks Swift's grapheme clusters and the
+    /// starts of the runs together, so its time grows with the length of the text.
     private mutating func alignRunsToClusters() {
-        let text = string.string as NSString
-        var clusters: [NSRange] = []
+        var runStarts: [Int] = []
         string.enumerateAttributes(in: NSRange(location: 0, length: string.length)) { _, run, _ in
-            let cluster = text.rangeOfComposedCharacterSequence(at: run.location)
-            if cluster.location < run.location, clusters.last != cluster {
-                clusters.append(cluster)
+            runStarts.append(run.location)
+        }
+        var clusters: [NSRange] = []
+        var nextRun = 0
+        var clusterStart = 0
+        for character in string.string {
+            let clusterEnd = clusterStart + character.utf16.count
+            while nextRun < runStarts.count, runStarts[nextRun] <= clusterStart {
+                nextRun += 1
             }
+            if nextRun < runStarts.count, runStarts[nextRun] < clusterEnd {
+                clusters.append(NSRange(location: clusterStart, length: clusterEnd - clusterStart))
+            }
+            clusterStart = clusterEnd
         }
         for cluster in clusters {
             string.setAttributes(
@@ -164,7 +180,7 @@ package struct BlockText {
         let inset = context.indent
         var inner = context
         inner.isQuoted = true
-        inner.indent += style.quoteIndent
+        inner.indent = min(context.indent + style.quoteIndent, maximumIndent)
         inner.text.color = style.quoteTextColor
         let start = string.length == 0 ? 0 : string.length + 1
         var isFirst = true
@@ -206,7 +222,7 @@ package struct BlockText {
         for (position, item) in items.enumerated() {
             var itemContext = context
             itemContext.listLevel += 1
-            itemContext.indent += gutter
+            itemContext.indent = min(context.indent + gutter, maximumIndent)
             itemContext.gutter = gutter
             if position > 0 {
                 itemContext.spacingBefore = isLoose ? style.paragraphSpacing : 0
@@ -308,7 +324,8 @@ package struct BlockText {
         content(&self)
         let paragraph = NSMutableParagraphStyle()
         paragraph.headIndent = indent
-        paragraph.firstLineHeadIndent = context.marker == nil ? indent : indent - context.gutter
+        paragraph.firstLineHeadIndent =
+            context.marker == nil ? indent : max(0, indent - context.gutter)
         paragraph.tabStops = [NSTextTab(textAlignment: .natural, location: indent)]
         paragraph.defaultTabInterval = style.listIndent
         paragraph.paragraphSpacingBefore = context.spacingBefore

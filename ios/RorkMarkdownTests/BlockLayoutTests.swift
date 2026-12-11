@@ -164,7 +164,7 @@ func drawingResolvesColoursWithTraits() throws {
 }
 
 @Test(
-    "A block nested twenty thousand levels deep lays out and draws its text",
+    "A block nested twenty thousand levels deep lays out and draws its text inside its width",
     arguments: [RecordKind.quote, .emphasis]
 )
 func deeplyNestedBlockLaysOut(kind: RecordKind) throws {
@@ -203,12 +203,18 @@ func deeplyNestedBlockLaysOut(kind: RecordKind) throws {
         }
     }
     records.append(record(.text, depth: records.count, size: 1, start: textStart))
+    var style = TextSize.standard.style
+    style.quoteRuleColor = .clear
     let layout = BlockLayout(
         block: PatchBlock(id: 1, records: records),
         source: source,
-        style: TextSize.standard.style,
+        style: style,
         width: LayoutSample.width
     )
     #expect(!layout.lines.isEmpty)
-    #expect(InkCanvas(layout).inkBounds != nil, "The nested text draws nothing.")
+    let ink = try #require(InkCanvas(layout).inkBounds, "The nested text draws nothing.")
+    #expect(
+        ink.minX >= -pixel && ink.maxX <= layout.width + pixel,
+        "The nested text draws from \(ink.minX) to \(ink.maxX), outside the block's width."
+    )
 }
