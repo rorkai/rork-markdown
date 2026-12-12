@@ -179,7 +179,8 @@ enum PatchTranscript {
         }
     }
 
-    private static func outcomeLine(of outcome: PatchOutcome) -> String {
+    /// Returns the line that a transcript writes for the outcome of a patch.
+    static func outcomeLine(of outcome: PatchOutcome) -> String {
         switch outcome {
         case .applied: "applied"
         case .droppedOlderGeneration: "dropped older-generation"
@@ -190,7 +191,8 @@ enum PatchTranscript {
         }
     }
 
-    private static func model(of consumer: PatchConsumer) -> String {
+    /// Returns the consumer's model in the form that transcripts write it.
+    static func model(of consumer: PatchConsumer) -> String {
         var text = "model generation=\(consumer.generation) revision=\(consumer.revision)"
         if let offset = consumer.plainTextFrom {
             text += " plain-text-from=\(offset)"

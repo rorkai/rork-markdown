@@ -269,6 +269,7 @@ name = "rork-markdown-benchmark"
 version = "0.1.0"
 dependencies = [
  "rork-markdown-core",
+ "rork-markdown-oracle",
 ]
 
 [[package]]

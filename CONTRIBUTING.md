@@ -28,7 +28,8 @@ Clone the repository, read `mise.toml`, and run `make setup` once. It installs t
 | `make check-android` | Builds the Android library with Gradle, then runs its unit tests and Android lint. |
 | `make check-header-import` | Type-checks a Swift file that uses every export and constant of the C header, so a header that Swift imports with the wrong types fails. |
 | `make check-panics` | Makes each export of a Release build of the FFI crate panic once and checks what the export leaves behind, as [Testing.md](docs/Testing.md#panics) describes. |
-| `make check` | Runs `lint`, `check-rust`, `check-header-import`, `check-panics`, `check-android`, `test-check-swift`, `test` and `docs`. CI runs the same steps and also checks the pull request's title, description and commits. |
+| `make check-abi` | Streams the shared documents through the C ABI into the Swift decoder on a simulator and fails if its transcript differs from the Rust one, as [Testing.md](docs/Testing.md#the-c-abi) describes. |
+| `make check` | Runs `lint`, `check-rust`, `check-header-import`, `check-panics`, `check-android`, `test-check-swift`, `test`, `check-abi` and `docs`. CI runs the same steps and also checks the pull request's title, description and commits. |
 
 The Makefile runs Swift through `xcrun`. A standalone toolchain earlier on `PATH`, such as one installed by swiftly, fails to build against Xcode's SDK (2026-12-09).
 
