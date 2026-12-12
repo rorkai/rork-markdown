@@ -14,6 +14,7 @@ mod prose;
 mod pull_request;
 mod repository;
 mod rust_source;
+mod spec;
 #[cfg(test)]
 mod test_support;
 mod text;
@@ -40,6 +41,8 @@ Commands:
                             tracked .rs file.
   doc-comments <file>       Check the prose of the Swift doc comments that check-swift wrote
                             to a file.
+  spec <file>               Check the core parser against the examples of a CommonMark spec,
+                            as make check-spec does after it downloads the pinned spec.
 
 Options:
   --root <directory>        Read file contents from this directory instead of the working
@@ -109,6 +112,7 @@ fn run(arguments: &Arguments) -> Result<u8, String> {
         "commits" => check_commits(&repository, paths),
         "rust-source" => check_rust_source(&repository, paths),
         "doc-comments" => check_doc_comments(paths.first().ok_or(USAGE)?),
+        "spec" => Ok(check_spec(&read_text(paths.first().ok_or(USAGE)?)?)),
         _ => Err(USAGE.to_owned()),
     }
 }
@@ -197,6 +201,38 @@ fn check_doc_comments(path: &str) -> Result<u8, String> {
         &findings,
         &counted(records.len(), "Swift doc comment", "Swift doc comments"),
     ))
+}
+
+fn check_spec(spec: &str) -> u8 {
+    let examples = spec::examples(spec);
+    let report = spec::check(&examples);
+    for problem in &report.problems {
+        eprintln!("{problem}");
+    }
+    for known in &report.known {
+        println!("{known}");
+    }
+    println!(
+        "Compared the blocks of {} examples with comrak, {} of them known to differ, and left out {} that hold containers. Streamed {} of {}.",
+        report.compared,
+        report.known.len(),
+        report.left_out,
+        report.streamed,
+        examples.len()
+    );
+    if report.problems.is_empty() {
+        println!(
+            "No problems in {}.",
+            counted(examples.len(), "spec example", "spec examples")
+        );
+        return 0;
+    }
+    let plural = if report.problems.len() == 1 { "" } else { "s" };
+    eprintln!(
+        "{} problem{plural} in the spec examples.",
+        report.problems.len()
+    );
+    1
 }
 
 fn counted(count: usize, singular: &str, plural: &str) -> String {
