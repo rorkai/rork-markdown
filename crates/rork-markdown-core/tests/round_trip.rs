@@ -1,13 +1,22 @@
 //! Checks that the oracle's consumer, fed every patch the writer returns, ends up with the model
 //! that the writer was given.
 //!
-//! Each run starts from an empty document and changes it at random for a number of steps. Most
-//! changes grow the end of the last block, as streaming does, and the rest edit, insert, remove,
-//! wrap and unwrap records anywhere, move blocks and set a Plain text from here. A quarter of the
-//! steps make two or three of these changes at once. After each step the writer gets the document
-//! with the latest hint that the change allows, and the consumer must apply the patch and hold
-//! the same model. The patch must also keep to the writer rules that a reader cannot check, such
-//! as the cap of eight Replaces for one block.
+//! Each run starts from an empty document and changes it at random for a number of steps. Nearly
+//! half of the changes grow the end of the last block, as streaming does. The others reach the
+//! rest of the model.
+//!
+//! - Records anywhere in a block change their kind, flags, values or range.
+//! - Records appear, disappear, wrap their siblings or hand their children to their parent.
+//! - Blocks appear, disappear and move.
+//! - A Plain text from here appears, moves or goes away.
+//!
+//! A quarter of the steps make two or three changes at once. The writer usually gets the latest
+//! hint that the changes allow. On about a fifth of the steps it gets an earlier record of the
+//! same block instead, and on about a tenth the start of an earlier block, and it must handle
+//! those just as well. The consumer must apply each patch and hold the same model, and the patch
+//! must keep to the writer rules that a reader cannot check, such as the cap of eight Replaces for
+//! one block. Now and then the writer also serves a snapshot or starts a new generation, and the
+//! consumer must rebuild the same model from it.
 
 use rork_markdown_core::{Block, Document, Kind, Position, Record, Strings, Writer};
 use rork_markdown_oracle::{Consumer, Operation, Outcome};
