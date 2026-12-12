@@ -1,0 +1,209 @@
+use std::collections::HashMap;
+use std::hash::{BuildHasher, RandomState};
+
+/// The kind of a record, with the numbers that patch format 1.0 gives them.
+///
+/// The flags and values that a kind uses are the ones `docs/PatchFormat.md` lists. A kind that
+/// references strings keeps string ids from [`Strings`] in its values instead of offsets into a
+/// string pool. Value 0 holds the id of its first string and value 1 the id of its second, and
+/// every value it does not use is 0. The writer turns the ids into offsets when it writes a patch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u16)]
+pub enum Kind {
+    /// A paragraph.
+    Paragraph = 1,
+    /// A heading. Flag bit 0 marks a setext heading, and value 0 is the level from 1 to 6.
+    Heading = 2,
+    /// A block quote.
+    Quote = 3,
+    /// A list. Flag bit 0 marks an ordered list and bit 1 a loose one. Value 0 is the start
+    /// number of an ordered list and value 1 the ASCII code of its delimiter.
+    List = 4,
+    /// A list item. Flag bit 0 marks a task and bit 1 a checked task.
+    Item = 5,
+    /// A code block. Flag bit 0 marks a fenced block, and its string is the info string.
+    Code = 6,
+    /// A display math block.
+    Math = 7,
+    /// A table. Value 0 is the number of columns.
+    Table = 8,
+    /// A table row. Flag bit 0 marks the header row.
+    Row = 9,
+    /// A table cell. Value 0 is the alignment, which is 0 for none, 1 for left, 2 for center and
+    /// 3 for right.
+    Cell = 10,
+    /// A thematic break, which has no children.
+    ThematicBreak = 11,
+    /// A raw HTML block, which holds one segment for each line.
+    Html = 12,
+    /// A segment that shows its source range unchanged.
+    Text = 32,
+    /// A segment that shows its string instead of its source range.
+    Replaced = 33,
+    /// Emphasis.
+    Emphasis = 34,
+    /// Strong emphasis.
+    Strong = 35,
+    /// Strikethrough.
+    Strikethrough = 36,
+    /// A code span.
+    CodeSpan = 37,
+    /// A link. Flag bit 0 marks an autolink. Its strings are the destination and the title.
+    Link = 38,
+    /// An image. Its strings are the destination and the title.
+    Image = 39,
+    /// Inline math.
+    InlineMath = 40,
+    /// An inline HTML tag, which holds the segments of the tag.
+    InlineHtml = 41,
+}
+
+impl Kind {
+    /// Returns whether records of this kind are segments, which hold text and have no children.
+    #[must_use]
+    pub fn is_segment(self) -> bool {
+        matches!(self, Self::Text | Self::Replaced)
+    }
+
+    /// Returns how many strings a record of this kind references, from 0 to 2.
+    #[must_use]
+    pub fn string_count(self) -> usize {
+        match self {
+            Self::Code | Self::Replaced => 1,
+            Self::Link | Self::Image => 2,
+            _ => 0,
+        }
+    }
+}
+
+/// One node of a block's tree, laid out as patch format 1.0 lays out a record.
+///
+/// Offsets count UTF-16 code units from the start of the reply, and a range runs from `start` up
+/// to but not including `end`. `size` counts the record and all of its descendants, so it is at
+/// least 1, and `depth` is 0 for a block's root.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Record {
+    /// The kind of the record.
+    pub kind: Kind,
+    /// Flags whose meaning depends on the kind.
+    pub flags: u16,
+    /// The depth below the block's root, at most 63.
+    pub depth: u16,
+    /// The number of records in the subtree that this record starts.
+    pub size: u32,
+    /// The start of the source range in UTF-16 code units.
+    pub start: u32,
+    /// The end of the source range in UTF-16 code units, which the range does not include.
+    pub end: u32,
+    /// Values whose meaning depends on the kind, with string ids for the kinds that reference
+    /// strings.
+    pub values: [u32; 4],
+}
+
+/// One top-level block of the reply.
+///
+/// `records` holds the block's tree in preorder, so the root comes first. A block always has a
+/// root.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Block {
+    /// The id of the block, which is never 0 and stays the same while the block lives.
+    pub id: u64,
+    /// The records of the block in preorder.
+    pub records: Vec<Record>,
+}
+
+/// The strings that records reference, each stored once.
+///
+/// An id stays valid for as long as the table lives, and two ids are equal exactly when their
+/// strings are equal. Id 0 is the empty string.
+///
+/// The table keeps every string until the generation ends, because the writer's model can still
+/// reference an id that the current document no longer uses. A caller therefore interns a string
+/// only once it is final, such as a link destination after the link closes. Interning each
+/// prefix of a string that streams in would keep every prefix, which takes memory that grows
+/// with the square of the string's length.
+#[derive(Clone, Debug)]
+pub struct Strings {
+    texts: Vec<Box<str>>,
+    /// The id of the latest string with each hash. A key is the hash and not the string, so
+    /// that growing the map never hashes an earlier string again.
+    latest: HashMap<u64, u32>,
+    /// For each id, the id of the string before it with the same hash, if any.
+    earlier: Vec<Option<u32>>,
+    hasher: RandomState,
+}
+
+impl Strings {
+    /// Creates a table that holds only the empty string.
+    #[must_use]
+    pub fn new() -> Self {
+        let mut strings = Self {
+            texts: Vec::new(),
+            latest: HashMap::new(),
+            earlier: Vec::new(),
+            hasher: RandomState::new(),
+        };
+        strings.intern("");
+        strings
+    }
+
+    /// Returns the id of a string, adding the string first if the table does not hold it.
+    pub fn intern(&mut self, text: &str) -> u32 {
+        let hash = self.hasher.hash_one(text);
+        let mut candidate = self.latest.get(&hash).copied();
+        while let Some(id) = candidate {
+            if self.get(id) == text {
+                return id;
+            }
+            candidate = usize::try_from(id)
+                .ok()
+                .and_then(|index| self.earlier.get(index))
+                .copied()
+                .flatten();
+        }
+        let id = u32::try_from(self.texts.len()).unwrap_or(u32::MAX);
+        self.earlier.push(self.latest.insert(hash, id));
+        self.texts.push(Box::from(text));
+        id
+    }
+
+    /// Returns the string with an id, or the empty string for an id that the table never gave.
+    #[must_use]
+    pub fn get(&self, id: u32) -> &str {
+        usize::try_from(id)
+            .ok()
+            .and_then(|index| self.texts.get(index))
+            .map_or("", |text| text)
+    }
+}
+
+impl Default for Strings {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The model of a reply that a [`Writer`](crate::Writer) describes to the platform.
+///
+/// A writer relies on every document it gets to keep these rules, which `docs/PatchFormat.md`
+/// sets for the model.
+///
+/// - Blocks follow one another in source order without overlapping, and each id appears once.
+/// - Each record's size counts its whole subtree, and each child sits one level below its parent.
+/// - A child's range lies inside its parent's, and siblings follow one another in order.
+/// - Segments have no children, and no record sits more than 63 levels below its block's root.
+/// - Every range lies inside the source and splits no surrogate pair.
+/// - A full replacement that holds the document, and any patch that turns a model into it, takes
+///   less than the 4 GiB that a patch header can count.
+///
+/// When `plain_text_from` holds an offset, every block ends at or before it, and the platform
+/// shows the source from there on as plain text.
+#[derive(Clone, Debug, Default)]
+pub struct Document {
+    /// The blocks in source order.
+    pub blocks: Vec<Block>,
+    /// The UTF-16 offset from which the reply shows as plain text, if any.
+    pub plain_text_from: Option<u32>,
+    /// The strings that the records reference.
+    pub strings: Strings,
+}
