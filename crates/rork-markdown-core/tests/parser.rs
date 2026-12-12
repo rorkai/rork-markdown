@@ -304,3 +304,20 @@ fn every_byte_shows_what_one_push_of_the_text_so_far_shows() {
     let blocks = deliver(&mut consumer, &parser, &mut length, patch.as_deref());
     assert_eq!(blocks, parsed(text, true));
 }
+
+#[test]
+fn a_reset_shows_what_a_new_parser_shows_and_takes_more_text_after_a_finish() {
+    let mut parser = Parser::new();
+    parser.push(b"- old\n> reply\n");
+    parser.finish();
+    let text = "# New\n\n- a\n- b";
+    let mut consumer = Consumer::new();
+    consumer.reset(2, text);
+    let mut length = text.len();
+    let reset = parser.reset(2, text.as_bytes());
+    let blocks = deliver(&mut consumer, &parser, &mut length, Some(&reset));
+    assert_eq!(blocks, parsed(text, false));
+    let patch = parser.push(b"\n- c\n");
+    let blocks = deliver(&mut consumer, &parser, &mut length, patch.as_deref());
+    assert_eq!(blocks, parsed("# New\n\n- a\n- b\n- c\n", false));
+}

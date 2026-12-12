@@ -1,6 +1,6 @@
 [package]
 name = "rork-markdown-benchmark"
-description = "The shared benchmark documents and the benchmark that streams them through the core."
+description = "The shared benchmark documents, the benchmark that streams them through the core and the transcript that the platforms compare with."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 rork-markdown-core = { path = "../rork-markdown-core" }
+rork-markdown-oracle = { path = "../rork-markdown-oracle" }
 
 [lints]
 workspace = true

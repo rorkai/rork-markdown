@@ -140,7 +140,7 @@ enum PanicChecks {
         var parser: OpaquePointer?
         var buffer: OpaquePointer?
         guard rmd_create(0, &parser) == RMD_OK,
-            rmd_finish(parser, &buffer) == RMD_OK,
+            [RMD_OK, RMD_NO_CHANGE].contains(rmd_finish(parser, &buffer)),
             rmd_buffer_release(&buffer) == RMD_OK,
             rmd_append(parser, text, text.count, &buffer) == RMD_INVALID,
             let stored = lastError(of: parser), !stored.isEmpty

@@ -11,5 +11,11 @@ publish.workspace = true
 [lib]
 crate-type = ["staticlib"]
 
+[dependencies]
+rork-markdown-core = { path = "../rork-markdown-core" }
+
+[features]
+panic-injection = []
+
 [lints]
 workspace = true

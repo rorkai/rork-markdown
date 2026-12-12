@@ -59,7 +59,8 @@ pub const SHAPES: [Shape; 6] = [
 ///
 /// An append that would end inside a UTF-8 sequence takes the rest of the sequence too, because a
 /// model streams whole characters. The sizes come from a fixed seed, so every run splits a reply
-/// the same way.
+/// the same way. The Swift program in `ios/StreamChecks` splits a reply with the same generator,
+/// so a change here needs the same change there.
 #[must_use]
 pub fn appends(text: &str) -> Vec<&str> {
     let mut random = Random::new(0x2545_F491_4F6C_DD1D);

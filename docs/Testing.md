@@ -105,10 +105,16 @@ The shared documents are synthetic. A seeded generator in `crates/rork-markdown-
 | `table-1000` | One table of 1,000 rows, which the core reads as a paragraph until it parses tables |
 | `paragraph` | One paragraph of 64 KB on a single line |
 
+## The C ABI
+
+`make check-abi` proves that the C ABI delivers the core's patches to the Swift decoder intact. It builds the FFI crate and the library's sources for the iOS simulator and links them into the Swift program in `ios/StreamChecks`. On the simulator that `SIMULATOR` names, or on the newest iPhone simulator, the program streams each document in `fixtures/documents` through the C ABI into the decoder. The `transcript` program of `crates/rork-markdown-benchmark` streams the same documents through the core into the reference consumer, and the check fails if the two transcripts differ by a byte.
+
+Both programs split a document into the same appends. Halfway through, the host drops one patch, so the consumer finds a gap and takes a snapshot. After the finish, each program resets the reply to generation 2 with the whole document and finishes it again. The transcript gives each call's outcome, a digest of the model after every 1,024 appends and after each snapshot, and the whole model after the first finish. CI runs the check on iOS 26.5 and 27.2.
+
 ## Panics
 
-Each export of the C ABI catches a panic inside itself and leaves a defined state behind. A panic in a call that takes a parser poisons that parser, an export never leaves an output set after a panic, and `rmd_buffer_release` and `rmd_free` clear the caller's pointer before anything can panic. `make check-panics` proves this on a Release build of the stub core in `crates/rork-markdown-stub`. It links the stub into the Swift program in `ios/PanicChecks`, makes each export panic once, and prints one line per export with every promise the export broke.
+Each export of the C ABI catches a panic inside itself and leaves a defined state behind. A panic in a call that takes a parser poisons that parser, an export never leaves an output set after a panic, and `rmd_buffer_release` and `rmd_free` clear the caller's pointer before anything can panic. `make check-panics` proves this on a Release build of the FFI crate in `crates/rork-markdown-ffi`, with the core behind it. It links the crate into the Swift program in `ios/PanicChecks`, makes each export panic once, and prints one line per export with every promise the export broke.
 
-The stub's `panic-injection` feature makes an export panic while the `RMD_INJECT_PANIC` environment variable holds its name, such as `rmd_append`. The program sets the variable right before one call and removes it right after. A build without the feature holds no injection code, so a size measured without it is the size an app ships. Another crate behind the C ABI, such as the FFI crate, can take the same feature, and the same program then checks it.
+The FFI crate's `panic-injection` feature makes an export panic while the `RMD_INJECT_PANIC` environment variable holds its name, such as `rmd_append`. The program sets the variable right before one call and removes it right after. A build without the feature holds no injection code, so a size measured without it is the size an app ships. The stub core in `crates/rork-markdown-stub` has the same feature.
 
 The stub declares the same exports and constants as the FFI crate. `make check-stub-abi` generates both crates' declarations with cbindgen, leaving out the documentation, and fails if they differ.

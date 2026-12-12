@@ -72,6 +72,50 @@ impl Parser {
         self.write(replaced)
     }
 
+    /// Replaces the reply with the text in `bytes` under a newer generation and returns a full
+    /// replacement of the new model at revision 1.
+    ///
+    /// The parser drops the old reply's text, its model and the writer's copy of the model before
+    /// it reads `bytes`. The new reply stays open, so later chunks continue it. Malformed UTF-8
+    /// reads as U+FFFD, and the full replacement flags that it replaced input. The caller checks
+    /// that `generation` is newer than [`generation`](Self::generation).
+    pub fn reset(&mut self, generation: u64, bytes: &[u8]) -> Vec<u8> {
+        self.source = Source::new();
+        self.writer.reset(generation);
+        self.blocks = Blocks::new();
+        self.finished = false;
+        let replaced = self.source.push(bytes);
+        self.blocks.advance(&self.source);
+        self.note(replaced);
+        self.blocks.take_changed();
+        self.writer.replace(self.blocks.document())
+    }
+
+    /// Returns the generation that the parser's patches carry, which starts at 1.
+    #[must_use]
+    pub fn generation(&self) -> u64 {
+        self.writer.generation()
+    }
+
+    /// Returns the revision of the last patch, or 0 before the first patch of a generation.
+    #[must_use]
+    pub fn revision(&self) -> u64 {
+        self.writer.revision()
+    }
+
+    /// Returns whether [`finish`](Self::finish) ended the reply, which only a
+    /// [`reset`](Self::reset) undoes.
+    #[must_use]
+    pub fn is_finished(&self) -> bool {
+        self.finished
+    }
+
+    /// Returns the length of the reply that the parser read, in UTF-16 code units.
+    #[must_use]
+    pub fn len_utf16(&self) -> usize {
+        self.source.len_utf16()
+    }
+
     /// Returns the model that the last patch left on the platform.
     #[must_use]
     pub fn document(&self) -> &Document {
@@ -106,13 +150,18 @@ impl Parser {
     }
 
     fn write(&mut self, replaced: Vec<Range<usize>>) -> Option<Vec<u8>> {
+        self.note(replaced);
+        let changed = self.blocks.take_changed()?;
+        self.writer.write(self.blocks.document(), changed)
+    }
+
+    /// Tells the writer where U+FFFD replaced malformed input, so the next patch reports it.
+    fn note(&mut self, replaced: Vec<Range<usize>>) {
         for range in replaced {
             let start = u32::try_from(range.start).unwrap_or(u32::MAX);
             let end = u32::try_from(range.end).unwrap_or(u32::MAX);
             self.writer.note_replaced_input(start..end);
         }
-        let changed = self.blocks.take_changed()?;
-        self.writer.write(self.blocks.document(), changed)
     }
 }
 
