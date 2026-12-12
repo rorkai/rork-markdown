@@ -79,11 +79,12 @@ impl Writer {
     ///
     /// `changed_from` tells the writer where to start comparing. Every block before its block
     /// must be unchanged since the last patch. If its record is above 0, the block it names must
-    /// have the same id and root start as before, and each record before that index must either
-    /// be unchanged or, when its subtree reaches the index, keep its start and depth. Such a record
-    /// may change its kind, flags, values, subtree size and range end. [`Position::START`] always
-    /// meets these conditions. The work for an ordinary patch grows with the records from
-    /// `changed_from` to the end of the document, plus the depth of the record that it names.
+    /// have the same id and root start as before. In that block, the record just before the index
+    /// and each of its ancestors must keep their start and depth and may change in any other way,
+    /// and every other record before the index must be unchanged. [`Position::START`] always meets
+    /// these conditions. The work for an ordinary patch grows with the records from
+    /// `changed_from` to the end of the document, plus the depth of the record that it names,
+    /// plus any earlier records that a merged run has to send again.
     ///
     /// The patch is ordinary, unless the document changes or drops the offset of a Plain text from
     /// here that the model already has. An ordinary patch cannot do that, so the writer returns a
