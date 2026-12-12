@@ -7,6 +7,11 @@ package import UIKit
 /// enclosing scroll view, so it can sit inside a scroll view or a collection view cell many
 /// screens tall. Its intrinsic height is the reply's height.
 ///
+/// A tile on screen draws in the frame that first shows it. The tiles in the half screen around
+/// it wait in a ``TileDrawingQueue``, nearest first, for main run loop turns with time to spare.
+/// A waiting tile that comes on screen draws at once. A cell that scrolls in then draws only its
+/// visible tiles in the frame that adds it.
+///
 /// Colours resolve when a tile draws, so a change of appearance or contrast draws the tiles again
 /// without a new layout. A tap on a link calls ``onOpenLink``, and VoiceOver reads each unit as
 /// one element, with headings marked as headers and links that can be activated.
@@ -177,6 +182,7 @@ package final class MarkdownSurfaceView: UIView {
         }
         let scale = max(1, traitCollection.displayScale)
         var needed: Set<TileKey> = []
+        var tilesOffScreen: [(tile: TileLayer, distance: CGFloat)] = []
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for unit in reply.units(in: area) {
@@ -196,9 +202,13 @@ package final class MarkdownSurfaceView: UIView {
                     width: drawing.width,
                     height: bottom - top
                 )
+                let distance = max(0, visible.minY - bottom, top - visible.maxY)
                 if let tile = tiles[key] {
                     if tile.frame != frame {
                         tile.frame = frame
+                    }
+                    if distance == 0, tile.waitsToDraw {
+                        tile.drawInNextCommit()
                     }
                     continue
                 }
@@ -211,10 +221,17 @@ package final class MarkdownSurfaceView: UIView {
                     scale: scale
                 )
                 tile.frame = frame
-                tile.setNeedsDisplay()
+                if distance == 0 {
+                    tile.drawInNextCommit()
+                } else {
+                    tilesOffScreen.append((tile, distance))
+                }
                 layer.addSublayer(tile)
                 tiles[key] = tile
             }
+        }
+        for (tile, _) in tilesOffScreen.sorted(by: { $0.distance < $1.distance }) {
+            TileDrawingQueue.main.add(tile)
         }
         for (key, tile) in tiles where !needed.contains(key) {
             tiles[key] = nil
@@ -322,11 +339,16 @@ private final class LinkElement: UIAccessibilityElement {
 ///
 /// The layer records its drawing on the main thread and Core Animation draws it on another
 /// thread, because ``drawsAsynchronously`` is on.
-private final class TileLayer: CALayer {
+final class TileLayer: CALayer {
     private var layout: BlockLayout?
     private var lines: Range<Int> = 0..<0
     private var origin: CGPoint = .zero
     private var traits = UITraitCollection()
+
+    /// Whether the tile waits in a ``TileDrawingQueue`` to draw.
+    ///
+    /// A waiting tile has no contents yet.
+    var waitsToDraw = false
 
     override init() {
         super.init()
@@ -367,9 +389,19 @@ private final class TileLayer: CALayer {
     }
 
     /// Draws the tile again with new traits.
+    ///
+    /// A tile that waits to draw keeps waiting and draws with the new traits later.
     func update(traits: UITraitCollection, scale: CGFloat) {
         self.traits = traits
         contentsScale = scale
+        if !waitsToDraw {
+            setNeedsDisplay()
+        }
+    }
+
+    /// Draws the tile in the next commit, also if it waits in a ``TileDrawingQueue``.
+    func drawInNextCommit() {
+        waitsToDraw = false
         setNeedsDisplay()
     }
 
@@ -377,6 +409,7 @@ private final class TileLayer: CALayer {
     func clear() {
         layout = nil
         contents = nil
+        waitsToDraw = false
     }
 
     override func draw(in context: CGContext) {
