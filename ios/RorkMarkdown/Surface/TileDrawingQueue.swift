@@ -26,7 +26,15 @@ final class TileDrawingQueue {
 
     private var waiting: [TileLayer] = []
     private var turnStart: CFTimeInterval = -.infinity
+
+    /// Observers of the start and end of each main run loop turn.
+    ///
+    /// They observe only the main run loop, so their handlers run on the main actor.
     private var observers: [CFRunLoopObserver] = []
+
+    /// Wakes the main run loop to draw the tiles that are still waiting.
+    ///
+    /// The timer runs only on the main run loop, so its handler runs on the main actor.
     private var wakeUp: Timer?
 
     /// Adds a tile that has no contents yet.
