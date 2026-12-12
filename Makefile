@@ -19,8 +19,6 @@ GRADLE := mise exec -- android/gradlew --project-dir android
 FFI_CRATE := rork-markdown-ffi
 HEADER := crates/$(FFI_CRATE)/include/rork_markdown.h
 CBINDGEN_ARGUMENTS = --config crates/$(FFI_CRATE)/cbindgen.toml --crate $(FFI_CRATE)
-STUB_CRATE := rork-markdown-stub
-STUB_DECLARATIONS = $(CBINDGEN) --quiet --config crates/$(STUB_CRATE)/cbindgen.toml
 PANIC_BUILD := .build/panics
 PANIC_CHECKS := ios/PanicChecks
 STREAM_CHECKS := ios/StreamChecks
@@ -47,7 +45,7 @@ SIMULATOR ?= $(NEWEST_IPHONE)
 BENCHMARK_ARGUMENTS ?=
 BENCHMARK_CORE_ARGUMENTS ?=
 
-.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures documents check-rust check-spec check-stub-abi check-header-import check-panics check-abi check-link check-android check xcframework benchmark-build benchmark benchmark-core
+.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures documents check-rust check-spec check-header-import check-panics check-abi check-link check-android check xcframework benchmark-build benchmark benchmark-core
 
 setup:
 	mise install
@@ -107,10 +105,9 @@ fixtures:
 documents:
 	$(CARGO) run --quiet --locked --package rork-markdown-benchmark --bin documents
 
-check-rust: check-stub-abi check-spec
+check-rust: check-spec
 	$(CARGO) fmt --all --check
 	$(CARGO) clippy --workspace --all-targets --locked -- -D warnings
-	$(CARGO) clippy -p $(STUB_CRATE) --all-targets --locked --features panic-injection -- -D warnings
 	$(CARGO) clippy -p $(FFI_CRATE) --all-targets --locked --features panic-injection -- -D warnings
 	$(CARGO) test --workspace --locked
 	@expected=$$(mktemp) && trap 'rm -f "$$expected"' EXIT && $(CBINDGEN) $(CBINDGEN_ARGUMENTS) --output "$$expected" && cmp -s "$$expected" $(HEADER) || { echo "$(HEADER) does not match the FFI crate. Run make header and commit the result." >&2; exit 1; }
@@ -122,9 +119,6 @@ $(SPEC):
 check-spec: $(SPEC)
 	@echo "$(SPEC_SHA256)  $(SPEC)" | shasum -a 256 --check --status || { rm -f "$(SPEC)"; echo "$(SPEC) did not match the pinned CommonMark spec, so it was removed. Run make check-spec again to download it." >&2; exit 1; }
 	$(XTASK) spec "$(SPEC)"
-
-check-stub-abi:
-	@ffi=$$(mktemp) && stub=$$(mktemp) && trap 'rm -f "$$ffi" "$$stub"' EXIT && $(STUB_DECLARATIONS) --crate $(FFI_CRATE) --output "$$ffi" && $(STUB_DECLARATIONS) --crate $(STUB_CRATE) --output "$$stub" && diff -u "$$ffi" "$$stub" || { echo "The exports or constants of crates/$(STUB_CRATE) differ from the C ABI in $(HEADER). Give the stub the same declarations as the FFI crate." >&2; exit 1; }
 
 check-header-import:
 	xcrun swiftc -typecheck -warnings-as-errors -import-objc-header $(HEADER) ios/HeaderImport/HeaderImport.swift
