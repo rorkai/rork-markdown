@@ -85,6 +85,26 @@ impl Parser {
         self.source.text()
     }
 
+    /// Returns a full replacement of the model that the last patch left on the platform, at the
+    /// current revision, or `None` if the parser already returned one at this revision.
+    ///
+    /// The platform asks for one when it misses or rejects a patch. The patch carries the input
+    /// replacements noted since the last patch.
+    pub fn snapshot(&mut self) -> Option<Vec<u8>> {
+        self.writer.snapshot(&self.blocks.document().strings)
+    }
+
+    /// Returns the bytes that the parser's buffers reserve on the heap.
+    ///
+    /// The count covers the text, the model with its strings, the writer's copy of the model and
+    /// the state of the open blocks. It leaves out the patches the parser returned, the allocator's
+    /// own overhead and the space a hash table keeps for its control bytes. The call visits every
+    /// block, so its cost grows with the number of blocks in the reply.
+    #[must_use]
+    pub fn memory(&self) -> usize {
+        self.source.memory() + self.blocks.memory() + self.writer.memory()
+    }
+
     fn write(&mut self, replaced: Vec<Range<usize>>) -> Option<Vec<u8>> {
         for range in replaced {
             let start = u32::try_from(range.start).unwrap_or(u32::MAX);

@@ -2,6 +2,7 @@ use std::cmp::Ordering;
 use std::ops::Range;
 
 use crate::document::{Block, Document, Record, Strings};
+use crate::memory;
 use crate::patch::{
     DIAGNOSTIC_REPLACED_INPUT, Encoder, FLAG_FULL_REPLACEMENT, FLAG_REPLACED_INPUT, Header,
 };
@@ -60,6 +61,14 @@ impl Writer {
             replaced: Vec::new(),
             replaced_input: false,
         }
+    }
+
+    /// Returns the bytes that the copy of the platform's model reserves on the heap.
+    pub(crate) fn memory(&self) -> usize {
+        memory::blocks(&self.blocks)
+            + memory::reserved(&self.parents)
+            + self.parents.iter().map(memory::reserved).sum::<usize>()
+            + memory::reserved(&self.replaced)
     }
 
     /// Returns the generation that the writer's patches carry.

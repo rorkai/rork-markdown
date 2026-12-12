@@ -13,6 +13,7 @@ mod definition;
 mod document;
 mod html;
 mod leaf;
+mod memory;
 mod model;
 mod parser;
 mod patch;

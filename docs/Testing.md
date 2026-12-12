@@ -56,7 +56,7 @@ Pixel comparisons depend on the simulator model, the iOS version and the fonts i
 
 ## Benchmarks
 
-Performance numbers in a pull request come from the benchmark, measured this way.
+Performance numbers in a pull request come from a benchmark, measured this way.
 
 - Build in the Release configuration, and run on the same named device or simulator and iOS version before and after the change.
 - Alternate the before and after builds instead of running one after the other. Run at least five pairs and report the median and the range.
@@ -84,6 +84,26 @@ Each result gives the hitch time in milliseconds per second of the run, the long
 The busy time comes twice, as wall time and as the CPU time of the main thread, and each comes with the number of busy periods longer than 8.3 ms, one frame at 120 Hz. On a loaded Mac the simulator's main thread waits for a CPU, so wall time grows with the load while CPU time does not. Report both, with the machine's load average.
 
 A streaming scenario also gives the median and the longest CPU time that the main thread spends on one streamed update, from changing the reply's blocks to applying the change to its layout.
+
+`make benchmark-core` measures the core parser alone, in a Release build on the machine that runs it. It streams each document in `fixtures/documents` in appends of 24 to 42 bytes, finishes it and writes a snapshot, then parses the document again in one append. It prints one `BENCHMARK` line of JSON for each document, with the median over five runs of these numbers.
+
+- The time an append takes at the median, at the 99th percentile and at the longest.
+- The time to parse the whole document in one append, to finish it after the stream and to write a snapshot of it.
+- The bytes that the core's buffers reserve once the document is finished.
+- The same append times, the one-shot parse time per byte and the reserved bytes at 1, 2, 4, 8 and 16 times the document's size. If time and memory grow linearly, the times per append and per byte stay flat while the bytes grow with the size.
+
+`BENCHMARK_CORE_ARGUMENTS="-document mixed,steps -runs 9"` picks the documents and the number of runs. The program exits with a failure when a document goes over a budget in [Engineering.md](Engineering.md#performance). On a Mac with Apple silicon, times come in steps of about 42 ns (2026-12-12), so an append time there is a multiple of that step.
+
+The shared documents are synthetic. A seeded generator in `crates/rork-markdown-benchmark` writes them, `make documents` writes them again, and `make check-rust` fails if the committed ones differ from what it writes. These are the documents.
+
+| Document | What it holds |
+| --- | --- |
+| `mixed` | A 318 KB reply of many short sections, each with a heading, paragraphs and one other block. Some paragraphs are Japanese. |
+| `steps` | A 318 KB reply that is one numbered list, whose steps each hold a code block |
+| `code-400` | One code block of 400 lines |
+| `code-2000` | One code block of 2,000 lines |
+| `table-1000` | One table of 1,000 rows, which the core reads as a paragraph until it parses tables |
+| `paragraph` | One paragraph of 64 KB on a single line |
 
 ## Panics
 

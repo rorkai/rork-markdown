@@ -1,5 +1,7 @@
 use std::ops::Range;
 
+use crate::memory;
+
 /// The byte distance between two checkpoints of the UTF-16 index.
 const STRIDE: usize = 64;
 
@@ -33,6 +35,11 @@ impl Source {
             checkpoints: Vec::new(),
             ascii: true,
         }
+    }
+
+    /// Returns the bytes that the text and its index reserve on the heap.
+    pub(crate) fn memory(&self) -> usize {
+        self.text.capacity() + memory::reserved(&self.pending) + memory::reserved(&self.checkpoints)
     }
 
     /// Returns the text decoded so far, without the bytes that wait for the next chunk.
