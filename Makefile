@@ -27,6 +27,8 @@ STREAM_BUILD := .build/stream
 SIMULATOR_RUST_TARGET := aarch64-apple-ios-sim
 SIMULATOR_SWIFTC = xcrun --sdk iphonesimulator swiftc -target arm64-apple-ios26.0-simulator -O -swift-version 6 -package-name rork_markdown -enable-upcoming-feature ExistentialAny -enable-upcoming-feature InternalImportsByDefault -enable-upcoming-feature MemberImportVisibility
 DOCUMENTS = $(sort $(wildcard fixtures/documents/*.md))
+XCFRAMEWORK := .build/xcframework/CRorkMarkdown.xcframework
+SIMULATOR_SLICE := $(XCFRAMEWORK)/ios-arm64_x86_64-simulator
 SPEC := .build/spec/commonmark-0.31.2.txt
 SPEC_URL := https://raw.githubusercontent.com/commonmark/commonmark-spec/0.31.2/spec.txt
 SPEC_SHA256 := 257c41ad946f7a1414a499aca402a1aa8fdac3678532266611348c1cf54f4b80
@@ -37,7 +39,7 @@ SIMULATOR ?= $(NEWEST_IPHONE)
 BENCHMARK_ARGUMENTS ?=
 BENCHMARK_CORE_ARGUMENTS ?=
 
-.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures documents check-rust check-spec check-stub-abi check-header-import check-panics check-abi check-android check benchmark-build benchmark benchmark-core
+.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures documents check-rust check-spec check-stub-abi check-header-import check-panics check-abi check-android check xcframework benchmark-build benchmark benchmark-core
 
 setup:
 	mise install
@@ -65,10 +67,10 @@ check-commits:
 test-check-swift:
 	$(SWIFT) test --package-path "$(CHECK_SWIFT_PACKAGE)"
 
-build:
+build: xcframework
 	xcodebuild build -quiet -scheme $(SCHEME) -destination 'generic/platform=iOS Simulator' -derivedDataPath $(DERIVED_DATA)
 
-test:
+test: xcframework
 	xcodebuild test -quiet -scheme $(SCHEME) -destination '$(DESTINATION)' -derivedDataPath $(DERIVED_DATA)
 
 benchmark-build:
@@ -82,8 +84,11 @@ benchmark: benchmark-build
 benchmark-core:
 	$(CARGO) run --quiet --locked --release --package rork-markdown-benchmark --bin benchmark -- $(BENCHMARK_CORE_ARGUMENTS)
 
-docs:
+docs: xcframework
 	xcodebuild docbuild -quiet -scheme $(SCHEME) -destination 'generic/platform=iOS Simulator' -derivedDataPath $(DERIVED_DATA) OTHER_DOCC_FLAGS=--warnings-as-errors
+
+xcframework:
+	ios/CRorkMarkdown/build-xcframework.sh
 
 header:
 	$(CBINDGEN) $(CBINDGEN_ARGUMENTS) --output $(HEADER)
@@ -124,13 +129,10 @@ check-panics:
 	xcrun swiftc -O -swift-version 6 -warnings-as-errors -I $(PANIC_BUILD)/include $(PANIC_CHECKS)/PanicChecks.swift $(PANIC_CHECKS)/main.swift $(PANIC_BUILD)/target/release/librork_markdown_ffi.a -o $(PANIC_BUILD)/panic-checks
 	$(PANIC_BUILD)/panic-checks
 
-check-abi:
-	$(CARGO) build --release --locked -p $(FFI_CRATE) --target $(SIMULATOR_RUST_TARGET) --target-dir $(STREAM_BUILD)/target
-	mkdir -p $(STREAM_BUILD)/include
-	cp $(HEADER) $(STREAM_BUILD)/include/
-	printf 'module CRorkMarkdown {\n    header "rork_markdown.h"\n    export *\n}\n' > $(STREAM_BUILD)/include/module.modulemap
-	$(SIMULATOR_SWIFTC) -parse-as-library -module-name RorkMarkdown -emit-module -emit-module-path $(STREAM_BUILD)/RorkMarkdown.swiftmodule -emit-library -static -o $(STREAM_BUILD)/libRorkMarkdown.a $(shell find ios/RorkMarkdown -name '*.swift')
-	$(SIMULATOR_SWIFTC) -warnings-as-errors -I $(STREAM_BUILD) -I $(STREAM_BUILD)/include $(STREAM_CHECKS)/main.swift $(STREAM_CHECKS)/StreamTranscript.swift ios/RorkMarkdownTests/PatchTranscript.swift $(STREAM_BUILD)/libRorkMarkdown.a $(STREAM_BUILD)/target/$(SIMULATOR_RUST_TARGET)/release/librork_markdown_ffi.a -o $(STREAM_BUILD)/stream-checks
+check-abi: xcframework
+	mkdir -p $(STREAM_BUILD)
+	$(SIMULATOR_SWIFTC) -I $(SIMULATOR_SLICE)/Headers -parse-as-library -module-name RorkMarkdown -emit-module -emit-module-path $(STREAM_BUILD)/RorkMarkdown.swiftmodule -emit-library -static -o $(STREAM_BUILD)/libRorkMarkdown.a $(shell find ios/RorkMarkdown -name '*.swift')
+	$(SIMULATOR_SWIFTC) -warnings-as-errors -I $(STREAM_BUILD) -I $(SIMULATOR_SLICE)/Headers $(STREAM_CHECKS)/main.swift $(STREAM_CHECKS)/StreamTranscript.swift ios/RorkMarkdownTests/PatchTranscript.swift $(STREAM_BUILD)/libRorkMarkdown.a $(SIMULATOR_SLICE)/librork_markdown.a -o $(STREAM_BUILD)/stream-checks
 	$(CARGO) run --quiet --release --locked -p rork-markdown-benchmark --bin transcript -- $(DOCUMENTS) > $(STREAM_BUILD)/rust.txt
 	xcrun simctl bootstatus $(SIMULATOR) -b
 	xcrun simctl spawn $(SIMULATOR) $(CURDIR)/$(STREAM_BUILD)/stream-checks $(addprefix $(CURDIR)/,$(DOCUMENTS)) > $(STREAM_BUILD)/swift.txt

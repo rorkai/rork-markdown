@@ -19,6 +19,7 @@ Clone the repository, read `mise.toml`, and run `make setup` once. It installs t
 | `make build` | Builds the package for the iOS simulator. |
 | `make test` | Runs the tests on the newest iPhone simulator, or on the one `DESTINATION` names. |
 | `make docs` | Builds the DocC documentation and fails on any warning. |
+| `make xcframework` | Builds the core into `.build/xcframework/CRorkMarkdown.xcframework`, which the package links, and fails if one of its libraries exports more than the C API. Run it before opening the package in Xcode. The targets that build the package run it first. |
 | `make header` | Regenerates the C header of the FFI crate with cbindgen. |
 | `make fixtures` | Writes the patch fixtures in `fixtures/patches` again from their cases in the reference consumer. |
 | `make documents` | Writes the shared benchmark documents in `fixtures/documents` again from their generator. |

@@ -1,0 +1,57 @@
+#!/bin/sh
+set -eu
+
+root=$(cd "$(dirname "$0")/../.." && pwd)
+build=.build/xcframework
+header=crates/rork-markdown-ffi/include/rork_markdown.h
+minimum=26.0
+targets="aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios"
+rust_symbol='^__ZN.*17h[0-9a-f]{16}E$|^__R[A-Z]|rust_|__rdl_|__rg_'
+
+cd "$root"
+rm -rf "$build/CRorkMarkdown.xcframework" "$build/headers" "$build/slices"
+mkdir -p "$build/headers/CRorkMarkdown" "$build/slices/simulator"
+cp "$header" ios/CRorkMarkdown/module.modulemap "$build/headers/CRorkMarkdown/"
+exports="$build/exports.txt"
+grep -E '^[A-Za-z].*[ *]rmd_[a-z0-9_]+\(' "$header" | sed -E 's/^.*[ *](rmd_[a-z0-9_]+)\(.*$/_\1/' | sort -u > "$exports"
+count=$(wc -l < "$exports" | tr -d ' ')
+
+IPHONEOS_DEPLOYMENT_TARGET=$minimum cargo build --quiet --locked --release --package rork-markdown-ffi \
+    $(for target in $targets; do echo "--target $target"; done) --target-dir "$build/target"
+
+for target in $targets; do
+    case $target in
+    aarch64-apple-ios) arch=arm64 platform=ios sdk=iphoneos ;;
+    aarch64-apple-ios-sim) arch=arm64 platform=ios-simulator sdk=iphonesimulator ;;
+    x86_64-apple-ios) arch=x86_64 platform=ios-simulator sdk=iphonesimulator ;;
+    esac
+    slice="$build/slices/$target"
+    library="$slice/librork_markdown.a"
+    mkdir -p "$slice"
+    xcrun ld -r -arch "$arch" -platform_version "$platform" "$minimum" "$(xcrun --sdk "$sdk" --show-sdk-version)" \
+        -exported_symbols_list "$exports" $(sed 's/^/-u /' "$exports") \
+        "$build/target/$target/release/librork_markdown_ffi.a" -o "$slice/rork_markdown.o"
+    libtool -static -o "$library" "$slice/rork_markdown.o"
+
+    nm -gUj "$library" > "$slice/globals.txt"
+    nm -guj "$library" > "$slice/undefined.txt"
+    sed '/:$/d;/^$/d' "$slice/globals.txt" | sort -u > "$slice/defined.txt"
+    if ! cmp -s "$exports" "$slice/defined.txt"; then
+        echo "The $target library defines other global symbols than the $count functions in $header." >&2
+        diff "$exports" "$slice/defined.txt" | head -n 20 >&2
+        exit 1
+    fi
+    if grep -E "$rust_symbol" "$slice/undefined.txt" > "$slice/rust.txt"; then
+        echo "The $target library leaves these Rust symbols for another library to define." >&2
+        head -n 20 "$slice/rust.txt" >&2
+        exit 1
+    fi
+done
+
+lipo -create "$build/slices/aarch64-apple-ios-sim/librork_markdown.a" "$build/slices/x86_64-apple-ios/librork_markdown.a" \
+    -output "$build/slices/simulator/librork_markdown.a"
+xcodebuild -create-xcframework \
+    -library "$build/slices/aarch64-apple-ios/librork_markdown.a" -headers "$build/headers" \
+    -library "$build/slices/simulator/librork_markdown.a" -headers "$build/headers" \
+    -output "$build/CRorkMarkdown.xcframework" > /dev/null
+echo "Built $build/CRorkMarkdown.xcframework. Each of its libraries exports only the $count functions of the C API."

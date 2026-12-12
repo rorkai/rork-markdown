@@ -120,10 +120,10 @@ jobs:
           echo "The iPhone 17 simulator on iOS $IOS was listed after $SECONDS seconds."
           echo "DESTINATION=platform=iOS Simulator,id=$udid" >> "$GITHUB_ENV"
           echo "SIMULATOR=$udid" >> "$GITHUB_ENV"
-      - name: Test
-        run: make test
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
+      - name: Test
+        run: make test
       - name: Stream the shared documents through the C ABI
         run: make check-abi
       - name: Build the benchmark app
