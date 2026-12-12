@@ -781,3 +781,57 @@ fn records_63_levels_deep_change_through_64_ancestors() {
         assert_eq!(consumer_keys(&consumer), document_keys(&document));
     }
 }
+
+#[test]
+fn a_run_that_the_cap_merges_widens_its_parent_before_a_later_run() {
+    let record = |kind, depth, size, start, end| Record {
+        kind,
+        flags: 0,
+        depth,
+        size,
+        start,
+        end,
+        values: [0; 4],
+    };
+    let list = |grown: bool| -> Document {
+        let mut records = vec![record(Kind::List, 0, 1, 0, if grown { 90 } else { 75 })];
+        for item in 0..8 {
+            let start = item * 10;
+            let size = if item < 6 { 2 } else { 1 };
+            records.push(record(
+                Kind::Item,
+                1,
+                size,
+                start,
+                start + 5 + u32::from(grown),
+            ));
+            if item < 6 {
+                records.push(record(Kind::Paragraph, 2, 1, start + 2, start + 4));
+            }
+        }
+        if grown {
+            records.extend([
+                record(Kind::Item, 1, 3, 80, 90),
+                record(Kind::Paragraph, 2, 2, 82, 90),
+                record(Kind::Text, 3, 1, 82, 90),
+            ]);
+        }
+        records[0].size = u32::try_from(records.len()).unwrap_or_default();
+        Document {
+            blocks: vec![Block { id: 1, records }],
+            ..Document::default()
+        }
+    };
+    let mut writer = Writer::new();
+    let mut consumer = Consumer::new();
+    consumer.append(&"x".repeat(90));
+    for grown in [false, true] {
+        let document = list(grown);
+        let patch = writer
+            .write(&document, Position::START)
+            .expect("the list changed");
+        check_rules(&patch, "a growing list");
+        assert_eq!(consumer.receive(&patch).outcome, Outcome::Applied);
+        assert_eq!(consumer_keys(&consumer), document_keys(&document));
+    }
+}

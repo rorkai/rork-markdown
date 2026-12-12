@@ -285,10 +285,13 @@ impl Planner<'_> {
     ///
     /// A Replace gives each record on its chain the end that the record has after the patch
     /// once no later Replace names the record. Before that, it gives the larger of the record's
-    /// old end and the end it gives the record's child on the chain, which holds every child
-    /// whether it has changed yet or not. The only range that this can break is that of the
-    /// record's next sibling, when the next group removes that sibling and the record now
-    /// reaches past its start.
+    /// old end and the end of what now lies under it, which is the end it gives the record's
+    /// child on the chain or, for the run's parent, the end of the run's records. That holds
+    /// every child whether it has changed yet or not, and never passes the record's end after the
+    /// patch. The only range that this can break is that of the record's next sibling, when a
+    /// later group removes that sibling and the record reaches past its start. The check at the
+    /// record's last naming catches that case, and the merged run holds every run inside the
+    /// record.
     fn conflicts(&self, group: &Group, next: &Group) -> bool {
         let chain = self.chain(group);
         let shared = shared_depth(chain, self.chain(next));
@@ -379,7 +382,10 @@ impl Planner<'_> {
                     end: 0,
                 });
             }
-            let mut child_end = None;
+            let mut child_end = self.new[group.new.clone()]
+                .iter()
+                .map(|record| record.end)
+                .max();
             for (depth, record) in chain.iter().enumerate().rev() {
                 let last = next.is_none_or(|next| next.get(depth) != Some(record));
                 let end = if last {
