@@ -23,9 +23,10 @@ package struct PlacedUnit {
 ///
 /// The reply splits each block into units, as ``LayoutUnits`` describes, and stacks the units from
 /// top to bottom. After a patch, only the units from the first changed one to the end of each
-/// changed block lay out again. That work runs off the main actor, one job at a time. Changes that
-/// arrive while a job runs go into the next job together, and a unit keeps its earlier layout
-/// until its new one is ready.
+/// changed block lay out again. Applying the patch copies the records and source of only those
+/// units, so the time that an update at the end of a block takes does not grow with the block.
+/// The layout runs off the main actor, one job at a time. Changes that arrive while a job runs go
+/// into the next job together, and a unit keeps its earlier layout until its new one is ready.
 ///
 /// Until a reply is first laid out, its blocks have heights estimated from the length of their
 /// text. A view that is about to show the reply calls ``layOutFirstScreen(in:)``, which lays out
@@ -112,9 +113,11 @@ package final class ReplyLayout {
 
         /// The revision whose layout the units show, or `nil` before the first layout.
         var laidOutRevision: UInt64?
-        var block: PatchBlock
-        var source: SourceSpan
-        var plan: LayoutUnits?
+
+        /// The units of the block's latest revision.
+        ///
+        /// The layout that the reply shows can be from an older revision.
+        var plan: LayoutUnits
         var units: [Unit] = []
 
         /// The index in ``plan`` of the first of ``units``, which is more than 0 while the units
@@ -148,10 +151,11 @@ package final class ReplyLayout {
         let version: UInt64
         let revision: UInt64
         let previousRevision: UInt64?
-        let block: PatchBlock
-        let source: SourceSpan
-        let firstChangedRecord: Int
-        var previousPlan: LayoutUnits?
+        let unitCount: Int
+        let firstUnit: Int
+
+        /// The units of the block from ``firstUnit`` to the end.
+        let units: [LayoutUnit]
     }
 
     private struct LaidOutBlock {
@@ -159,12 +163,12 @@ package final class ReplyLayout {
         let version: UInt64
         let revision: UInt64
         let previousRevision: UInt64?
-        let plan: LayoutUnits
+        let unitCount: Int
         let firstUnit: Int
         let units: [(layout: BlockLayout, lineRuns: [Range<Int>])]
 
         var isComplete: Bool {
-            firstUnit + units.count == plan.count
+            firstUnit + units.count == unitCount
         }
     }
 
@@ -207,8 +211,9 @@ package final class ReplyLayout {
 
     /// Applies the changes of one patch, or the text that an append adds to a plain text tail.
     ///
-    /// The reply keeps a copy of each changed block and of its part of the source, and nothing
-    /// else of `blocks` or `source`.
+    /// The reply copies the records and source of the units that changed, and keeps no
+    /// reference to `blocks` or `source`. The caller can then change them in place without a
+    /// copy.
     ///
     /// - Parameters:
     ///   - changes: The changes that the patch made, or no changes after an append.
@@ -322,7 +327,7 @@ package final class ReplyLayout {
             layout: unit.layout,
             lineRuns: unit.lineRuns,
             top: entry.top + unit.offset,
-            isHeading: entry.block.records.first?.kind == .heading
+            isHeading: entry.plan.rootKind == .heading
         )
     }
 
@@ -334,11 +339,10 @@ package final class ReplyLayout {
     }
 
     private func update(at index: Int, to block: PatchBlock, source: [UInt16], from record: Int) {
-        entries[index].block = block
-        entries[index].source = Self.span(of: block, in: source)
+        let unit = entries[index].plan.update(to: block, source: source, fromRecord: record)
         entries[index].revision += 1
         let key = entries[index].key
-        pending[key] = min(pending[key] ?? record, record)
+        pending[key] = min(pending[key] ?? unit, unit)
     }
 
     private func replaceBlocks(with blocks: [PatchBlock], source: [UInt16]) {
@@ -348,15 +352,13 @@ package final class ReplyLayout {
         var replacementPending: [Key: Int] = [:]
         for block in blocks {
             let key = Key(id: block.id)
-            let span = Self.span(of: block, in: source)
             if let index = positions[key] {
                 var entry = entries[index]
-                entry.block = block
-                entry.source = span
+                entry.plan = LayoutUnits(of: block, source: source)
                 entry.revision += 1
                 replacement.append(entry)
             } else {
-                replacement.append(makeEntry(key: key, block: block, source: span))
+                replacement.append(makeEntry(key: key, block: block, source: source))
             }
             replacementPending[key] = 0
         }
@@ -405,10 +407,7 @@ package final class ReplyLayout {
         for index in inserted {
             let block = blocks[index]
             let key = Key(id: block.id)
-            entries.insert(
-                makeEntry(key: key, block: block, source: Self.span(of: block, in: source)),
-                at: index
-            )
+            entries.insert(makeEntry(key: key, block: block, source: source), at: index)
             blockCount += 1
             pending[key] = 0
         }
@@ -453,14 +452,13 @@ package final class ReplyLayout {
             let chunkEnd = chunk + 1 < plainTextStarts.count ? plainTextStarts[chunk + 1] : end
             let key = Key(id: UInt64(chunk), isPlainText: true)
             let block = Self.plainTextBlock(id: key.id, start: chunkStart, end: chunkEnd)
-            let span = SourceSpan(copying: chunkStart..<chunkEnd, of: source)
             if let index = positions[key] {
                 update(at: index, to: block, source: source, from: 0)
                 firstChanged = min(firstChanged, index)
             } else {
                 positions[key] = entries.count
                 firstChanged = min(firstChanged, entries.count)
-                entries.append(makeEntry(key: key, block: block, source: span))
+                entries.append(makeEntry(key: key, block: block, source: source))
                 pending[key] = 0
             }
         }
@@ -514,20 +512,17 @@ package final class ReplyLayout {
 
     /// Makes the entry of a new block, which has an estimated height until a view first shows
     /// the reply, and no height after that until it is laid out.
-    private func makeEntry(key: Key, block: PatchBlock, source: SourceSpan) -> Entry {
+    private func makeEntry(key: Key, block: PatchBlock, source: [UInt16]) -> Entry {
         defer { nextVersion += 1 }
-        var entry = Entry(key: key, version: nextVersion, block: block, source: source)
+        var entry = Entry(
+            key: key,
+            version: nextVersion,
+            plan: LayoutUnits(of: block, source: source)
+        )
         if !hasLaidOut {
-            entry.estimate = estimateHeight(of: block, records: 0..<block.records.count)
+            entry.estimate = estimateHeight(of: entry.plan, units: 0..<entry.plan.count)
         }
         return entry
-    }
-
-    private static func span(of block: PatchBlock, in source: [UInt16]) -> SourceSpan {
-        guard let root = block.records.first else {
-            return SourceSpan(copying: 0..<0, of: source)
-        }
-        return SourceSpan(copying: Int(root.start)..<Int(root.end), of: source)
     }
 
     private func reindex(from start: Int) {
@@ -620,28 +615,20 @@ package final class ReplyLayout {
             return
         }
         pending[entry.key] = nil
-        let plan = LayoutUnits(of: entry.block, source: entry.source)
-        let recordCount = entry.block.records.count
+        let plan = entry.plan
         var startUnit = 0
         var above: CGFloat = 0
         while startUnit + 1 < plan.count {
-            let height = estimateHeight(
-                of: entry.block,
-                records: plan.firstRecord(
-                    ofUnit: startUnit
-                )..<plan.firstRecord(ofUnit: startUnit + 1)
-            )
+            let height = estimateHeight(of: plan, units: startUnit..<(startUnit + 1))
             guard entry.top + above + height <= visible.lowerBound else {
                 break
             }
             above += height
             startUnit += 1
         }
-        var work = work(at: index, from: plan.firstRecord(ofUnit: startUnit))
-        work.previousPlan = plan
         let top = entry.top + above
         let result = Self.layOut(
-            work,
+            work(at: index, fromUnit: startUnit),
             width: width,
             style: style,
             maximumUnitLength: Self.largestSynchronousUnit
@@ -672,13 +659,9 @@ package final class ReplyLayout {
         let end = result.firstUnit + result.units.count
         entries[index].units = units
         entries[index].firstUnitIndex = result.firstUnit
-        entries[index].plan = result.plan
         entries[index].laidOutRevision = result.revision
         entries[index].isPartial = true
-        entries[index].estimate =
-            end < plan.count
-            ? estimateHeight(of: entry.block, records: plan.firstRecord(ofUnit: end)..<recordCount)
-            : 0
+        entries[index].estimate = estimateHeight(of: plan, units: end..<plan.count)
         pending[entry.key] = 0
         hasLaidOut = true
     }
@@ -690,7 +673,7 @@ package final class ReplyLayout {
             return
         }
         let result = Self.layOut(
-            work(at: index, from: 0),
+            work(at: index, fromUnit: 0),
             width: width,
             style: style,
             maximumUnitLength: Self.largestSynchronousUnit,
@@ -703,41 +686,28 @@ package final class ReplyLayout {
         install(result, at: index)
     }
 
-    private func estimateHeight(of block: PatchBlock, records: Range<Int>) -> CGFloat {
-        var characters = 0
-        var paragraphs = 0
-        for record in block.records[records.clamped(to: block.records.indices)] {
-            switch record.kind {
-            case .text:
-                characters += Int(record.end) - Int(record.start)
-            case .replaced:
-                characters += record.strings.first?.utf16.count ?? 0
-            case .paragraph, .heading, .row:
-                paragraphs += 1
-            default:
-                break
-            }
-            if block.records.first?.kind == .code, record.kind == .text {
-                paragraphs += 1
-            }
+    private func estimateHeight(of plan: LayoutUnits, units: Range<Int>) -> CGFloat {
+        guard !units.isEmpty else {
+            return 0
         }
+        let (characters, paragraphs) = plan.textCounts(ofUnits: units)
         let font = style.body.font
         let charactersPerLine = max(1, width / (font.pointSize * 0.5))
         let lines = CGFloat(max(1, paragraphs)) + CGFloat(characters) / charactersPerLine
         return (lines * font.lineHeight + CGFloat(paragraphs) * style.paragraphSpacing).rounded(.up)
     }
 
-    private func work(at index: Int, from record: Int) -> Work {
+    private func work(at index: Int, fromUnit unit: Int) -> Work {
         let entry = entries[index]
+        let first = min(unit, entry.plan.count)
         return Work(
             key: entry.key,
             version: entry.version,
             revision: entry.revision,
             previousRevision: entry.laidOutRevision,
-            block: entry.block,
-            source: entry.source,
-            firstChangedRecord: record,
-            previousPlan: entry.plan
+            unitCount: entry.plan.count,
+            firstUnit: first,
+            units: entry.plan.units(from: first)
         )
     }
 
@@ -753,8 +723,8 @@ package final class ReplyLayout {
 
     /// Takes the blocks that wait for layout and lays them out off the main actor.
     private func runJob() {
-        let work = pending.compactMap { key, record in
-            positions[key].map { self.work(at: $0, from: record) }
+        let work = pending.compactMap { key, unit in
+            positions[key].map { self.work(at: $0, fromUnit: unit) }
         }
         pending.removeAll()
         let generation = layoutGeneration
@@ -797,43 +767,43 @@ package final class ReplyLayout {
     /// A result that the block already shows, or an older one, changes nothing. If the units that
     /// the result builds on are gone, the block lays out again whole.
     private func install(_ result: LaidOutBlock, at index: Int) {
-        let entry = entries[index]
-        if let shown = entry.laidOutRevision,
-            result.revision < shown || (result.revision == shown && !entry.isPartial)
+        if let shown = entries[index].laidOutRevision,
+            result.revision < shown || (result.revision == shown && !entries[index].isPartial)
         {
             return
         }
-        guard let kept = keptUnitCount(for: result, in: entry) else {
+        guard let kept = keptUnitCount(for: result, at: index) else {
             pending[result.key] = 0
             return
         }
-        var units = Array(entry.units.prefix(kept))
+        entries[index].units.removeSubrange(kept...)
         for unit in result.units.dropFirst(kept - result.firstUnit) {
-            units.append(Unit(serial: nextSerial, layout: unit.layout, lineRuns: unit.lineRuns))
+            entries[index].units.append(
+                Unit(serial: nextSerial, layout: unit.layout, lineRuns: unit.lineRuns)
+            )
             nextSerial += 1
         }
-        for position in max(1, kept)..<max(1, units.count) {
-            let previous = units[position - 1]
-            units[position].offset =
-                previous.offset + previous.layout.advance + units[position].layout.leadingSpacing
+        for position in max(1, kept)..<max(1, entries[index].units.count) {
+            let previous = entries[index].units[position - 1]
+            entries[index].units[position].offset =
+                previous.offset + previous.layout.advance
+                + entries[index].units[position].layout.leadingSpacing
         }
-        entries[index].units = units
         entries[index].firstUnitIndex = 0
-        entries[index].plan = result.plan
         entries[index].laidOutRevision = result.revision
         entries[index].isPartial = !result.isComplete
         if result.isComplete {
             entries[index].estimate = 0
-            if result.revision == entry.revision {
+            if result.revision == entries[index].revision {
                 pending[result.key] = nil
             }
         } else {
-            let record = result.plan.firstRecord(ofUnit: result.firstUnit + result.units.count)
+            let next = result.firstUnit + result.units.count
             entries[index].estimate = estimateHeight(
-                of: entry.block,
-                records: record..<entry.block.records.count
+                of: entries[index].plan,
+                units: next..<entries[index].plan.count
             )
-            pending[result.key] = min(pending[result.key] ?? record, record)
+            pending[result.key] = min(pending[result.key] ?? next, next)
         }
         hasLaidOut = true
     }
@@ -843,37 +813,24 @@ package final class ReplyLayout {
     ///
     /// A result of the revision that the block shows only adds the units that the block lacks. A
     /// block whose first units are missing takes only a whole result.
-    private func keptUnitCount(for result: LaidOutBlock, in entry: Entry) -> Int? {
-        guard entry.firstUnitIndex == 0 else {
+    private func keptUnitCount(for result: LaidOutBlock, at index: Int) -> Int? {
+        let laidOutRevision = entries[index].laidOutRevision
+        let unitCount = entries[index].units.count
+        guard entries[index].firstUnitIndex == 0 else {
             return result.firstUnit == 0 ? 0 : nil
         }
         let kept: Int
-        if result.revision == entry.laidOutRevision {
-            kept = entry.units.count
-        } else if result.previousRevision == entry.laidOutRevision || result.firstUnit == 0 {
+        if result.revision == laidOutRevision {
+            kept = unitCount
+        } else if result.previousRevision == laidOutRevision || result.firstUnit == 0 {
             kept = result.firstUnit
         } else {
             return nil
         }
-        guard result.firstUnit <= kept, kept <= entry.units.count else {
+        guard result.firstUnit <= kept, kept <= unitCount else {
             return nil
         }
         return kept
-    }
-
-    private nonisolated static func sourceLength(
-        ofUnit unit: Int,
-        in plan: LayoutUnits,
-        of block: PatchBlock
-    ) -> Int {
-        guard let root = block.records.first else {
-            return 0
-        }
-        let start = block.records[plan.firstRecord(ofUnit: unit)].start
-        let end =
-            unit + 1 < plan.count
-            ? block.records[plan.firstRecord(ofUnit: unit + 1)].start : root.end
-        return Int(end) - Int(start)
     }
 
     @concurrent
@@ -895,24 +852,19 @@ package final class ReplyLayout {
         maximumUnitLength: Int = .max,
         while shouldContinue: (_ bottom: CGFloat) -> Bool = { _ in true }
     ) -> LaidOutBlock {
-        let plan = LayoutUnits(of: work.block, source: work.source)
-        let firstUnit =
-            work.previousPlan.map {
-                plan.firstChangedUnit(fromRecord: work.firstChangedRecord, previous: $0)
-            } ?? 0
         var units: [(layout: BlockLayout, lineRuns: [Range<Int>])] = []
         var offset: CGFloat = 0
-        while firstUnit + units.count < plan.count,
+        while units.count < work.units.count,
             units.last.map({ shouldContinue(offset + $0.layout.height) }) ?? true,
-            sourceLength(ofUnit: firstUnit + units.count, in: plan, of: work.block)
-                <= maximumUnitLength
+            work.units[units.count].sourceLength <= maximumUnitLength
         {
+            let unit = work.units[units.count]
             let layout = BlockLayout(
-                block: work.block,
-                source: work.source,
+                block: unit.block,
+                source: unit.source,
                 style: style,
                 width: width,
-                children: plan.children(ofUnit: firstUnit + units.count)
+                children: unit.children
             )
             if let previous = units.last {
                 offset += previous.layout.advance + layout.leadingSpacing
@@ -924,8 +876,8 @@ package final class ReplyLayout {
             version: work.version,
             revision: work.revision,
             previousRevision: work.previousRevision,
-            plan: plan,
-            firstUnit: firstUnit,
+            unitCount: work.unitCount,
+            firstUnit: work.firstUnit,
             units: units
         )
     }

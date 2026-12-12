@@ -243,17 +243,17 @@ func unitLayoutMatchesWholeLayout(sample: LayoutSample, rule: LineHeightRule) th
             style: style,
             width: LayoutSample.width
         )
-        let units = LayoutUnits(of: block, source: SourceSpan(sample.document.source))
+        let units = LayoutUnits(of: block, source: sample.document.source)
         var origin: CGFloat = 0
         var baselines: [CGFloat] = []
         var previous: BlockLayout?
         for unit in 0..<units.count {
             let layout = BlockLayout(
-                block: block,
-                source: SourceSpan(sample.document.source),
+                block: units[unit].block,
+                source: units[unit].source,
                 style: style,
                 width: LayoutSample.width,
-                children: units.children(ofUnit: unit)
+                children: units[unit].children
             )
             if let previous {
                 origin += previous.advance + layout.leadingSpacing

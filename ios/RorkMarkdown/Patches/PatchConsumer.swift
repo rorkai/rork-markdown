@@ -1,5 +1,5 @@
 /// A block of the reply, with its records in preorder.
-package struct PatchBlock: Sendable {
+package struct PatchBlock: Equatable, Sendable {
     /// The id, which is never 0 and stays the same for as long as the block lives.
     package let id: UInt64
 

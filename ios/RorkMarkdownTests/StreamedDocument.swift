@@ -5,7 +5,8 @@ import RorkMarkdown
 ///
 /// Each step reveals more of the source. A block keeps only its records that start in the
 /// revealed text, with their ranges cut where the text ends, so the last block grows at its end
-/// as it would while a reply streams.
+/// as it would while a reply streams. Like a patch consumer, a step changes the records of the
+/// last block in place, so its time grows with the text it reveals and not with the block.
 struct StreamedDocument {
     let document: TestDocument
 
@@ -14,6 +15,9 @@ struct StreamedDocument {
 
     /// The blocks of the revealed text in document order.
     private(set) var blocks: [PatchBlock] = []
+
+    /// The records of the last block whose range or subtree reaches past the revealed text.
+    private var cutRecords: [Int] = []
 
     init(_ document: TestDocument) {
         self.document = document
@@ -45,41 +49,60 @@ struct StreamedDocument {
             guard let root = block.records.first, Int(root.start) < end else {
                 break
             }
-            let records = Self.cut(block.records, at: end)
             if index < blocks.count {
                 guard Int(root.end) > previous else {
                     continue
                 }
-                if let first = Self.firstChange(from: blocks[index].records, to: records) {
+                if let first = grow(at: index, to: end) {
                     changes.changedBlocks[block.id] = first
                 }
-                blocks[index].records = records
             } else {
-                blocks.append(PatchBlock(id: block.id, records: records))
+                blocks.append(PatchBlock(id: block.id, records: []))
+                cutRecords = []
+                _ = grow(at: index, to: end)
                 changes.changedBlocks[block.id] = 0
             }
         }
         return changes
     }
 
-    private static func cut(_ records: [PatchRecord], at end: Int) -> [PatchRecord] {
-        var kept = Array(records.prefix { Int($0.start) < end })
-        for index in kept.indices {
-            kept[index].end = min(kept[index].end, UInt32(end))
-            kept[index].size = UInt32(min(Int(kept[index].size), kept.count - index))
+    /// Adds the records of a block that start before an offset, cuts the ranges and sizes that
+    /// reach past it, and returns the first record that changed as a patch would report it.
+    ///
+    /// A patch reports neither the new range end nor the new size of a record that holds the
+    /// cut, so the first change is the last segment when its end moved, or else the first new
+    /// record.
+    private mutating func grow(at index: Int, to end: Int) -> Int? {
+        let full = document.blocks[index].records
+        let oldCount = blocks[index].records.count
+        var newCount = oldCount
+        while newCount < full.count, Int(full[newCount].start) < end {
+            newCount += 1
         }
-        return kept
-    }
-
-    /// Returns the first record that changed other than through the range end or size of a record
-    /// that holds the cut, as a patch would report it.
-    private static func firstChange(from old: [PatchRecord], to new: [PatchRecord]) -> Int? {
-        guard let last = old.indices.last else {
-            return new.isEmpty ? nil : 0
+        let cut = UInt32(end)
+        var first = newCount > oldCount ? oldCount : nil
+        if oldCount > 0 {
+            let last = oldCount - 1
+            let isSegment = full[last].kind == .text || full[last].kind == .replaced
+            if isSegment, min(full[last].end, cut) != blocks[index].records[last].end {
+                first = last
+            }
         }
-        if old[last].kind == .text || old[last].kind == .replaced, new[last].end != old[last].end {
-            return last
+        var stillCut: [Int] = []
+        for position in cutRecords + Array(oldCount..<newCount) {
+            var record = full[position]
+            record.end = min(record.end, cut)
+            record.size = UInt32(min(Int(record.size), newCount - position))
+            if position < oldCount {
+                blocks[index].records[position] = record
+            } else {
+                blocks[index].records.append(record)
+            }
+            if full[position].end > cut || position + Int(full[position].size) > newCount {
+                stillCut.append(position)
+            }
         }
-        return new.count > old.count ? old.count : nil
+        cutRecords = stillCut
+        return first
     }
 }

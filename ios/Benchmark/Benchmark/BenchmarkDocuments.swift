@@ -46,6 +46,18 @@ enum BenchmarkDocuments {
         ])
     }
 
+    /// A reply that is one code block of about `length` UTF-16 code units.
+    static func longCodeReply(length: Int = 1_048_576) -> TestDocument {
+        var lines: [String] = []
+        var size = 0
+        while size < length {
+            let line = codeLine(lines.count)
+            size += line.utf16.count + 1
+            lines.append(line)
+        }
+        return TestDocument([.code(info: "swift", lines: lines)])
+    }
+
     /// A reply of Japanese and Burmese paragraphs.
     static func scriptsReply() -> TestDocument {
         TestDocument(

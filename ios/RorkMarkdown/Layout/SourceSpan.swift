@@ -3,7 +3,7 @@
 /// A layout reads only the source of its own block. While a layout runs, more text can stream
 /// into the reply, so the layout holds a copy of its block's part of the source. Appending to the
 /// reply then copies nothing.
-package struct SourceSpan: Sendable {
+package struct SourceSpan: Equatable, Sendable {
     private let units: [UInt16]
     private let start: Int
 
@@ -22,7 +22,10 @@ package struct SourceSpan: Sendable {
     ///   - source: The reply's source as UTF-16 code units.
     package init(copying range: Range<Int>, of source: [UInt16]) {
         let range = range.clamped(to: 0..<source.count)
-        units = Array(source[range])
+        var units: [UInt16] = []
+        units.reserveCapacity(range.count)
+        units.append(contentsOf: source[range])
+        self.units = units
         start = range.lowerBound
     }
 

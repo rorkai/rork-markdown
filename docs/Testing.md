@@ -72,6 +72,7 @@ The documents are synthetic. Each scenario lays out its finished messages in the
 | --- | --- |
 | `stream-long` | Streams the last part of a 318 KB reply after 20 short messages |
 | `stream-code` | Streams a code block of 400 lines |
+| `stream-long-code` | Streams the last part of a code block of about 1 MB after 20 short messages |
 | `stream-scripts` | Streams Japanese and Burmese paragraphs |
 | `stream-table` | Streams a table of 50 rows and 8 columns |
 | `scroll-transcript` | Scrolls down and back up through 200 finished messages at 2,400 points per second, after laying them out in the background |
@@ -81,6 +82,8 @@ The documents are synthetic. Each scenario lays out its finished messages in the
 Each result gives the hitch time in milliseconds per second of the run, the longest gap between two frames, and the longest time the main thread stayed busy before its run loop slept again. A frame counts as a hitch when it arrives more than one and a half frame durations after the one before it. Measuring starts one second into each run.
 
 The busy time comes twice, as wall time and as the CPU time of the main thread, and each comes with the number of busy periods longer than 8.3 ms, one frame at 120 Hz. On a loaded Mac the simulator's main thread waits for a CPU, so wall time grows with the load while CPU time does not. Report both, with the machine's load average.
+
+A streaming scenario also gives the median and the longest CPU time that the main thread spends on one streamed update, from changing the reply's blocks to applying the change to its layout.
 
 ## Panics
 

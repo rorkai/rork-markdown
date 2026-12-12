@@ -21,6 +21,14 @@ final class FrameMeter: NSObject {
         var longestBusyCPUMilliseconds: Double
         var busyPeriodsOverOneFrameAt120Hertz: Int
         var busyPeriodsOverOneFrameAt120HertzOfCPU: Int
+
+        /// The median CPU time of the main thread for one streamed update, or `nil` when the run
+        /// streams nothing.
+        var medianUpdateCPUMilliseconds: Double?
+
+        /// The longest CPU time of the main thread for one streamed update, or `nil` when the run
+        /// streams nothing.
+        var longestUpdateCPUMilliseconds: Double?
     }
 
     /// Called on every frame, before the frame is measured.
@@ -44,6 +52,7 @@ final class FrameMeter: NSObject {
     private var longestBusyCPU: CFTimeInterval = 0
     private var busyOverBudget = 0
     private var busyCPUOverBudget = 0
+    private var updateCPUTimes: [CFTimeInterval] = []
 
     /// The longest time the main thread may stay busy, one frame at 120 Hz.
     private static let budget: CFTimeInterval = 1.0 / 120
@@ -85,6 +94,7 @@ final class FrameMeter: NSObject {
         }
         observers = []
         let seconds = max(0.001, lastFrameEnd - (measuringSince ?? lastFrameEnd))
+        let updates = updateCPUTimes.sorted()
         return Result(
             seconds: seconds,
             frames: frames,
@@ -94,8 +104,22 @@ final class FrameMeter: NSObject {
             longestBusyMilliseconds: longestBusy * 1_000,
             longestBusyCPUMilliseconds: longestBusyCPU * 1_000,
             busyPeriodsOverOneFrameAt120Hertz: busyOverBudget,
-            busyPeriodsOverOneFrameAt120HertzOfCPU: busyCPUOverBudget
+            busyPeriodsOverOneFrameAt120HertzOfCPU: busyCPUOverBudget,
+            medianUpdateCPUMilliseconds: updates.isEmpty ? nil : updates[updates.count / 2] * 1_000,
+            longestUpdateCPUMilliseconds: updates.last.map { $0 * 1_000 }
         )
+    }
+
+    /// Runs one streamed update and measures the CPU time that the main thread spends on it.
+    ///
+    /// - Parameter update: Changes the reply and applies the change to its layout.
+    func measureUpdate(_ update: () -> Void) {
+        let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        update()
+        let cpu = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        if measuringSince != nil {
+            updateCPUTimes.append(CFTimeInterval(cpu - start) / 1_000_000_000)
+        }
     }
 
     @objc private func tick(_ link: CADisplayLink) {

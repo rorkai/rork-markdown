@@ -2,48 +2,64 @@
 /// out again only from the part that changed.
 ///
 /// A list splits into its items, a table into its rows, and code and math into runs of whole lines.
-/// Every other block is one unit. Each unit covers a range of positions among the root's children
-/// and the records of those children.
-package struct LayoutUnits: Equatable, Sendable {
+/// Every other block is one unit. Each unit holds its own copy of the records and the source that
+/// it reads. A layout job can then read units while the reply goes on changing, and the units hold
+/// no reference to the reply's records or source.
+package struct LayoutUnits: Sendable {
     /// The number of code or math lines in one unit.
     ///
     /// Laying out a run of this many lines takes a few milliseconds off the main thread, and a
     /// long block still splits into units that each fit on a screen.
     static let codeLinesPerUnit = 32
 
-    /// The positions among the root's children that each unit covers, in document order.
+    /// The units in document order.
     ///
-    /// It is empty when the whole block is one unit.
-    private let childRanges: [Range<Int>]
-
-    /// The number of units, which is at least 1.
-    package var count: Int {
-        max(1, childRanges.count)
-    }
-
-    /// The index of each unit's first record.
-    private let firstRecords: [Int]
-
-    /// The number of the root's children.
-    private let childCount: Int
-
-    /// The index after the block's last record.
-    private let recordEnd: Int
+    /// A block always has at least one unit, even without records.
+    private var units: [LayoutUnit] = []
 
     /// What the units of the block share, such as a list's numbering and spacing.
     ///
-    /// If it differs between two plans of a block, every unit lays out again.
-    private let shared: Shared
+    /// If it changes, every unit lays out again.
+    private var shared = Shared(root: nil, childCount: 0)
 
     private struct Shared: Equatable, Sendable {
-        var kind: RecordKind
-        var flags: UInt16
-        var values: [UInt32]
-        var strings: [String]
+        var kind: RecordKind?
+        var flags: UInt16 = 0
+        var values: [UInt32] = []
+        var strings: [String] = []
 
         /// The number of digits in the largest number of an ordered list, which sets the width of
         /// its markers.
-        var markerDigits: Int
+        var markerDigits = 0
+
+        init(root: PatchRecord?, childCount: Int) {
+            guard let root else {
+                return
+            }
+            kind = root.kind
+            flags = root.flags
+            values = root.values
+            strings = root.strings
+            if root.kind == .list, root.flags & 1 != 0 {
+                let first = Int(root.values.first ?? 1)
+                markerDigits = String(first + max(0, childCount - 1)).count
+            }
+        }
+    }
+
+    /// The number of units, which is at least 1.
+    package var count: Int {
+        units.count
+    }
+
+    /// The kind of the block's root, or `nil` for a block without records.
+    package var rootKind: RecordKind? {
+        shared.kind
+    }
+
+    /// Returns a unit by its index in document order.
+    package subscript(unit: Int) -> LayoutUnit {
+        units[unit]
     }
 
     /// Splits a block into units.
@@ -52,83 +68,144 @@ package struct LayoutUnits: Equatable, Sendable {
     ///   - block: The block to split.
     ///   - source: The reply's source as UTF-16 code units, which tells where each line of code
     ///     ends.
-    package init(of block: PatchBlock, source: SourceSpan) {
-        guard let root = block.records.first else {
-            childRanges = []
-            firstRecords = [0]
-            childCount = 0
-            recordEnd = 0
-            shared = Shared(kind: .paragraph, flags: 0, values: [], strings: [], markerDigits: 0)
-            return
+    package init(of block: PatchBlock, source: [UInt16]) {
+        build(block, source: source, fromUnit: 0)
+    }
+
+    /// Splits a changed block into units again from the unit that holds the record before its
+    /// first change.
+    ///
+    /// If a change starts at the first record of a unit, it can also add to the end of the unit
+    /// before it, so that unit is built again too. The units before it stay as they are. The time
+    /// this takes grows with the records from that unit to the end of the block, not with the
+    /// records before it.
+    ///
+    /// - Parameters:
+    ///   - block: The block after the change.
+    ///   - source: The reply's source as UTF-16 code units after the change.
+    ///   - record: The index of the block's first changed record.
+    /// - Returns: The index of the first unit that changed, or 0 when every unit changed.
+    package mutating func update(
+        to block: PatchBlock,
+        source: [UInt16],
+        fromRecord record: Int
+    ) -> Int {
+        var first = 0
+        if record > 0, units.first?.children != nil {
+            first = unit(holding: record - 1)
         }
-        var childIndexes: [Int] = []
+        return build(block, source: source, fromUnit: first)
+    }
+
+    /// Returns the units from an index to the end, in an array of their own.
+    package func units(from first: Int) -> [LayoutUnit] {
+        var copy: [LayoutUnit] = []
+        copy.reserveCapacity(max(0, units.count - first))
+        copy.append(contentsOf: units[min(first, units.count)...])
+        return copy
+    }
+
+    /// Returns the length of the text in a run of units, in UTF-16 code units, and the number of
+    /// paragraphs and lines of code in it.
+    package func textCounts(ofUnits range: Range<Int>) -> (characters: Int, paragraphs: Int) {
+        units[range.clamped(to: units.indices)].reduce(into: (0, 0)) { counts, unit in
+            counts.0 += unit.characters
+            counts.1 += unit.paragraphs
+        }
+    }
+
+    /// Builds the units from an index to the end and returns the index of the first unit it
+    /// built.
+    ///
+    /// The units before `first` keep their records, so none of the root's children before the
+    /// first record of unit `first` may have changed. If what the units share changes, it builds
+    /// every unit.
+    @discardableResult
+    private mutating func build(_ block: PatchBlock, source: [UInt16], fromUnit first: Int) -> Int {
+        guard let root = block.records.first else {
+            shared = Shared(root: nil, childCount: 0)
+            units = [LayoutUnit(wholeBlock: block, source: source)]
+            return 0
+        }
         let end = min(Int(root.size), block.records.count)
-        var position = 1
+        let keptChildren = first > 0 ? units[first - 1].children?.positions.upperBound ?? 0 : 0
+        var childIndexes: [Int] = []
+        var position = first > 0 ? units[first].firstRecord : 1
         while position < end {
             childIndexes.append(position)
             position += max(1, Int(block.records[position].size))
         }
-        childCount = childIndexes.count
-        recordEnd = end
-        var markerDigits = 0
-        if root.kind == .list, root.flags & 1 != 0 {
-            let first = Int(root.values.first ?? 1)
-            markerDigits = String(first + max(0, childIndexes.count - 1)).count
+        let childCount = keptChildren + childIndexes.count
+        let shared = Shared(root: root, childCount: childCount)
+        if first > 0, shared != self.shared {
+            return build(block, source: source, fromUnit: 0)
         }
-        shared = Shared(
-            kind: root.kind,
-            flags: root.flags,
-            values: root.values,
-            strings: root.strings,
-            markerDigits: markerDigits
-        )
-        let unitStarts: [Int]
+        self.shared = shared
+        let starts: [Int]
         switch root.kind {
         case .list, .table:
-            unitStarts = Array(childIndexes.indices)
+            starts = Array(childIndexes.indices)
         case .code, .math:
-            unitStarts = Self.lineRunStarts(
-                of: childIndexes.map { block.records[$0] },
-                source: source
-            )
+            starts = Self.lineRunStarts(of: childIndexes, in: block, source: source)
         default:
-            unitStarts = []
+            starts = []
         }
-        guard !childIndexes.isEmpty, !unitStarts.isEmpty else {
-            childRanges = []
-            firstRecords = [0]
-            return
+        guard !childIndexes.isEmpty, !starts.isEmpty else {
+            units = [LayoutUnit(wholeBlock: block, source: source)]
+            return 0
         }
-        childRanges = zip(unitStarts, unitStarts.dropFirst() + [childIndexes.count]).map {
-            $0..<$1
+        units.removeSubrange(first...)
+        for (index, start) in starts.enumerated() {
+            let next = index + 1 < starts.count ? starts[index + 1] : childIndexes.count
+            let isLast = next == childIndexes.count
+            units.append(
+                LayoutUnit(
+                    root: root,
+                    records: childIndexes[start]..<(isLast ? end : childIndexes[next]),
+                    of: block,
+                    sourceEnd: isLast ? root.end : block.records[childIndexes[next]].start,
+                    source: source,
+                    children: UnitChildren(
+                        positions: (keptChildren + start)..<(keptChildren + next),
+                        firstRecord: 1,
+                        count: childCount
+                    )
+                )
+            )
         }
-        firstRecords = unitStarts.map { childIndexes[$0] }
+        return first
     }
 
-    /// Returns the positions of the segments that start each run of ``codeLinesPerUnit`` lines.
+    /// Returns the positions among the children that start each run of ``codeLinesPerUnit``
+    /// lines.
     ///
     /// A line can hold more than one segment, such as a tab that indentation took only in part
     /// followed by the rest of the line, so a run ends only after a segment that ends a line.
-    private static func lineRunStarts(of segments: [PatchRecord], source: SourceSpan) -> [Int] {
+    private static func lineRunStarts(
+        of childIndexes: [Int],
+        in block: PatchBlock,
+        source: [UInt16]
+    ) -> [Int] {
         var starts = [0]
         var lines = 0
-        for (position, segment) in segments.enumerated() {
+        for (position, index) in childIndexes.enumerated() {
             if lines == codeLinesPerUnit {
                 starts.append(position)
                 lines = 0
             }
-            if endsLine(segment, source: source) {
+            if endsLine(block.records[index], source: source) {
                 lines += 1
             }
         }
         return starts
     }
 
-    private static func endsLine(_ segment: PatchRecord, source: SourceSpan) -> Bool {
+    private static func endsLine(_ segment: PatchRecord, source: [UInt16]) -> Bool {
         let last: UInt16?
         switch segment.kind {
         case .text:
-            last = segment.end > segment.start ? source.unit(before: segment.end) : nil
+            let end = Int(segment.end)
+            last = segment.end > segment.start && end <= source.count ? source[end - 1] : nil
         case .replaced:
             last = segment.strings.first?.utf16.last
         default:
@@ -137,59 +214,121 @@ package struct LayoutUnits: Equatable, Sendable {
         return last == 0x0A || last == 0x0D
     }
 
-    /// Returns the index of a unit's first record.
-    package func firstRecord(ofUnit unit: Int) -> Int {
-        firstRecords[unit]
-    }
-
-    /// Returns the root's children that a unit covers, or `nil` when the unit is the whole block.
-    package func children(ofUnit unit: Int) -> UnitChildren? {
-        guard childRanges.indices.contains(unit) else {
-            return nil
-        }
-        return UnitChildren(
-            positions: childRanges[unit],
-            firstRecord: firstRecords[unit],
-            count: childCount
-        )
-    }
-
-    /// Returns the index of the first unit to lay out again after the block's records changed from
-    /// an index on.
-    ///
-    /// - Parameters:
-    ///   - record: The index of the block's first changed record.
-    ///   - previous: The units of the block before the change.
-    /// - Returns: The first unit whose records changed, or 0 when every unit lays out again.
-    ///
-    /// A change at the end of a unit can move the start of the next unit onto the changed record,
-    /// so the unit that held the record before the change counts too.
-    package func firstChangedUnit(fromRecord record: Int, previous: LayoutUnits) -> Int {
-        guard record > 0, shared == previous.shared, !childRanges.isEmpty,
-            !previous.childRanges.isEmpty
-        else {
-            return 0
-        }
-        let unit = Self.unit(holding: record, in: firstRecords)
-        let previousUnit = Self.unit(holding: record, in: previous.firstRecords)
-        let previousEnd =
-            previousUnit + 1 < previous.firstRecords.count
-            ? previous.firstRecords[previousUnit + 1] : previous.recordEnd
-        return record < previousEnd ? min(unit, previousUnit) : unit
-    }
-
-    private static func unit(holding record: Int, in firstRecords: [Int]) -> Int {
+    private func unit(holding record: Int) -> Int {
         var low = 0
-        var high = firstRecords.count
+        var high = units.count
         while low < high {
             let middle = (low + high) / 2
-            if firstRecords[middle] > record {
+            if units[middle].firstRecord > record {
                 high = middle
             } else {
                 low = middle + 1
             }
         }
         return max(0, low - 1)
+    }
+}
+
+/// One part of a block that lays out on its own, with its own copy of the records and source that
+/// it reads.
+package struct LayoutUnit: Sendable {
+    /// The block's root followed by the records of the unit's children, or the whole block when the
+    /// block is one unit.
+    ///
+    /// The root keeps its kind, flags and values, but its size and range cover only the unit, so
+    /// the unit stays the same when the block grows after it.
+    package let block: PatchBlock
+
+    /// The source of the unit's records.
+    package let source: SourceSpan
+
+    /// The root's children that the unit covers, or `nil` when the unit is the whole block.
+    package let children: UnitChildren?
+
+    /// The index of the unit's first record in the whole block.
+    let firstRecord: Int
+
+    /// The length of the source that the unit covers, in UTF-16 code units.
+    let sourceLength: Int
+
+    /// The length of the unit's text in UTF-16 code units.
+    let characters: Int
+
+    /// The number of paragraphs, headings, table rows and lines of code in the unit.
+    let paragraphs: Int
+
+    init(wholeBlock block: PatchBlock, source: [UInt16]) {
+        let root = block.records.first
+        let range = Int(root?.start ?? 0)..<Int(root?.end ?? 0)
+        self.block = PatchBlock(id: block.id, records: Self.copy(block.records[...]))
+        self.source = SourceSpan(copying: range, of: source)
+        children = nil
+        firstRecord = 0
+        sourceLength = range.count
+        (characters, paragraphs) = Self.textCounts(of: block.records[...], rootKind: root?.kind)
+    }
+
+    init(
+        root: PatchRecord,
+        records: Range<Int>,
+        of block: PatchBlock,
+        sourceEnd: UInt32,
+        source: [UInt16],
+        children: UnitChildren
+    ) {
+        let start = Int(block.records[records.lowerBound].start)
+        let range = start..<max(start, Int(sourceEnd))
+        var unitRoot = root
+        unitRoot.size = UInt32(1 + records.count)
+        unitRoot.start = UInt32(range.lowerBound)
+        unitRoot.end = UInt32(range.upperBound)
+        self.block = PatchBlock(
+            id: block.id,
+            records: Self.copy(block.records[records], after: unitRoot)
+        )
+        self.source = SourceSpan(copying: range, of: source)
+        self.children = children
+        firstRecord = records.lowerBound
+        sourceLength = range.count
+        (characters, paragraphs) = Self.textCounts(of: block.records[records], rootKind: root.kind)
+    }
+
+    /// Copies records into a new array that shares no storage with the block they come from.
+    private static func copy(
+        _ records: ArraySlice<PatchRecord>,
+        after root: PatchRecord? = nil
+    ) -> [PatchRecord] {
+        var copy: [PatchRecord] = []
+        copy.reserveCapacity(records.count + 1)
+        if let root {
+            copy.append(root)
+        }
+        copy.append(contentsOf: records)
+        return copy
+    }
+
+    private static func textCounts(
+        of records: ArraySlice<PatchRecord>,
+        rootKind: RecordKind?
+    ) -> (characters: Int, paragraphs: Int) {
+        var characters = 0
+        var paragraphs = 0
+        for record in records {
+            switch record.kind {
+            case .text:
+                characters += Int(record.end) - Int(record.start)
+                if rootKind == .code {
+                    paragraphs += 1
+                }
+            case .replaced:
+                characters += record.strings.first?.utf16.count ?? 0
+            case .paragraph, .heading, .row:
+                paragraphs += 1
+            default:
+                break
+            }
+        }
+        return (characters, paragraphs)
     }
 }
 
@@ -201,6 +340,9 @@ package struct UnitChildren: Equatable, Sendable {
     /// The index of the record of the unit's first child.
     package var firstRecord: Int
 
-    /// The number of the root's children, which sets the width of an ordered list's markers.
+    /// The number of the root's children when the unit was built.
+    ///
+    /// It sets the width of an ordered list's markers. When the largest marker gains or loses a
+    /// digit, every unit is built again.
     package var count: Int
 }
