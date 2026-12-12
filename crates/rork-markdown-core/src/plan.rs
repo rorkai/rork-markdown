@@ -221,17 +221,28 @@ impl Planner<'_> {
     /// remain.
     ///
     /// The groups stay apart at the seven gaps where merging two neighbours would send the most
-    /// records that neither of them sends already, and the earlier gap wins a tie, so a merge
-    /// sends again as few unchanged records as it can. One pass keeps the seven widest gaps seen
-    /// so far.
+    /// records that no group sends already, and the earlier gap wins a tie, so a merge sends
+    /// again as few unchanged records as it can. A merge under a shallow record also holds the
+    /// groups that share its children with the two neighbours, so their records do not count
+    /// against it. Each gap counts on its own, because choosing the best seven together is a
+    /// search that grows faster than the number of groups.
     fn joins(&self) -> Vec<bool> {
         let groups = &self.groups;
         let records = |group: &Group| group.old.len() + group.new.len();
+        let mut sent = vec![0];
+        for group in groups {
+            sent.push(sent[sent.len() - 1] + records(group));
+        }
+        let depths: Vec<usize> = groups
+            .windows(2)
+            .map(|pair| shared_depth(self.chain(&pair[0]), self.chain(&pair[1])))
+            .collect();
+        let held = held_groups(&depths);
         let mut widest: Vec<(usize, usize)> = Vec::with_capacity(MAX_REPLACES);
         for index in 1..groups.len() {
-            let (before, after) = (&groups[index - 1], &groups[index]);
-            let width = records(&self.merged(before, after))
-                .saturating_sub(records(before) + records(after));
+            let merged = self.merged(&groups[index - 1], &groups[index]);
+            let range = &held[index - 1];
+            let width = records(&merged).saturating_sub(sent[range.end] - sent[range.start]);
             let rank = widest.partition_point(|&(wider, _)| wider >= width);
             if rank < MAX_REPLACES - 1 {
                 widest.insert(rank, (width, index));
@@ -416,6 +427,34 @@ impl Planner<'_> {
 /// Returns how many pairs two chains share from the root down.
 fn shared_depth(a: &[Pair], b: &[Pair]) -> usize {
     a.iter().zip(b).take_while(|(a, b)| a == b).count()
+}
+
+/// Returns, for each gap between neighbouring groups, the range of groups that one run holds
+/// when it merges the two groups beside the gap.
+///
+/// `depths` gives how many records of their chains each pair of neighbours shares. The merged
+/// run sits that deep, so it also holds each further group that keeps sharing one more record
+/// with its neighbour. Two passes with a stack find where each range stops, in time that grows
+/// with the number of gaps.
+fn held_groups(depths: &[usize]) -> Vec<Range<usize>> {
+    let mut held = vec![0..depths.len() + 1; depths.len()];
+    let mut stack: Vec<usize> = Vec::new();
+    for (gap, &depth) in depths.iter().enumerate() {
+        while stack.last().is_some_and(|&top| depths[top] > depth) {
+            stack.pop();
+        }
+        held[gap].start = stack.last().map_or(0, |&top| top + 1);
+        stack.push(gap);
+    }
+    stack.clear();
+    for (gap, &depth) in depths.iter().enumerate().rev() {
+        while stack.last().is_some_and(|&top| depths[top] > depth) {
+            stack.pop();
+        }
+        held[gap].end = stack.last().map_or(depths.len() + 1, |&top| top + 1);
+        stack.push(gap);
+    }
+    held
 }
 
 /// One step of pairing the children of two records.

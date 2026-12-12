@@ -1,6 +1,8 @@
 //! Checks the revisions, snapshots and diagnostics around the patches that a writer returns, and
 //! the operations it picks where a larger patch would apply just as well.
 
+use std::ops::Range;
+
 use rork_markdown_core::{Block, Document, Kind, Position, Record, Writer};
 use rork_markdown_oracle::{Consumer, Operation, Outcome};
 
@@ -128,9 +130,14 @@ fn sent_records(patch: &[u8]) -> Vec<usize> {
         .collect()
 }
 
-/// Returns a paragraph of one-character text segments from `start`, with a link around each
-/// segment whose index `linked` holds.
-fn segments(start: u32, count: u32, linked: &[u32], destination: u32) -> Vec<Record> {
+/// Returns a paragraph one level inside a quote, over `range`, with a one-character text segment at each offset in `texts`,
+/// and a link around each segment whose offset `linked` holds.
+fn quoted_paragraph(
+    range: Range<u32>,
+    texts: impl IntoIterator<Item = u32>,
+    linked: &[u32],
+    destination: u32,
+) -> Vec<Record> {
     let record = |kind, depth, size, start| Record {
         kind,
         flags: 0,
@@ -141,15 +148,15 @@ fn segments(start: u32, count: u32, linked: &[u32], destination: u32) -> Vec<Rec
         values: [0; 4],
     };
     let mut records = vec![Record {
-        end: start + count,
-        ..record(Kind::Paragraph, 1, 1, start)
+        end: range.end,
+        ..record(Kind::Paragraph, 1, 1, range.start)
     }];
-    for index in 0..count {
-        let text = record(Kind::Text, 2, 1, start + index);
-        if linked.contains(&index) {
+    for offset in texts {
+        let text = record(Kind::Text, 2, 1, offset);
+        if linked.contains(&offset) {
             records.push(Record {
                 values: [destination, 0, 0, 0],
-                ..record(Kind::Link, 2, 2, start + index)
+                ..record(Kind::Link, 2, 2, offset)
             });
             records.push(Record { depth: 3, ..text });
         } else {
@@ -183,15 +190,14 @@ fn quote(paragraphs: Vec<Vec<Record>>, end: u32) -> Document {
 fn the_cap_merges_the_runs_that_resend_the_fewest_records() {
     let document = |changed: bool| {
         let mut paragraphs: Vec<Vec<Record>> = (0..7)
-            .map(|paragraph| {
-                let count = if changed { 0 } else { 30 };
-                let mut records = segments(paragraph * 40, count, &[], 0);
-                records[0].end = paragraph * 40 + 30;
-                records
+            .map(|paragraph_index| {
+                let start = paragraph_index * 40;
+                let texts = if changed { 0..0 } else { start..start + 30 };
+                quoted_paragraph(start..start + 30, texts, &[], 0)
             })
             .collect();
-        let linked: &[u32] = if changed { &[0, 11] } else { &[] };
-        paragraphs.push(segments(280, 12, linked, 0));
+        let linked: &[u32] = if changed { &[280, 291] } else { &[] };
+        paragraphs.push(quoted_paragraph(280..292, 280..292, linked, 0));
         quote(paragraphs, 292)
     };
     let mut writer = Writer::new();
@@ -210,18 +216,66 @@ fn the_cap_merges_the_runs_that_resend_the_fewest_records() {
 }
 
 #[test]
+fn the_cap_does_not_count_records_that_a_merge_holds_already() {
+    let document = |changed: bool| {
+        let first: Vec<u32> = if changed {
+            vec![30, 31]
+        } else {
+            (0..32).collect()
+        };
+        let links: Vec<u32> = (0..7).map(|link| 50 + link * 11).collect();
+        let linked = |offsets: &[u32]| {
+            if changed {
+                offsets.to_vec()
+            } else {
+                Vec::new()
+            }
+        };
+        quote(
+            vec![
+                quoted_paragraph(0..32, first, &linked(&[31]), 0),
+                quoted_paragraph(40..42, 40..42, &linked(&[41]), 0),
+                quoted_paragraph(50..117, 50..117, &linked(&links), 0),
+            ],
+            117,
+        )
+    };
+    let mut writer = Writer::new();
+    let mut consumer = Consumer::new();
+    consumer.append(&"x".repeat(117));
+    for changed in [false, true] {
+        let patch = writer
+            .write(&document(changed), Position::START)
+            .expect("the quote changed");
+        assert_eq!(consumer.receive(&patch).outcome, Outcome::Applied);
+        if changed {
+            let sent = sent_records(&patch);
+            assert_eq!(
+                (sent.len(), sent.iter().sum::<usize>()),
+                (8, 22),
+                "{sent:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn changes_on_either_side_of_unchanged_text_keep_their_own_runs() {
     let mut writer = Writer::new();
     let mut consumer = Consumer::new();
     consumer.append(&"x".repeat(12));
-    let mut document = quote(vec![segments(0, 12, &[], 0)], 12);
+    let mut document = quote(vec![quoted_paragraph(0..12, 0..12, &[], 0)], 12);
     let patch = writer
         .write(&document, Position::START)
         .expect("a block appeared");
     assert_eq!(consumer.receive(&patch).outcome, Outcome::Applied);
 
     let destination = document.strings.intern("https://example.com");
-    document.blocks = quote(vec![segments(0, 12, &[0, 11], destination)], 12).blocks;
+    document.blocks = quote(
+        vec![quoted_paragraph(0..12, 0..12, &[0, 11], destination)],
+        12,
+    )
+    .blocks;
     let patch = writer
         .write(&document, Position::START)
         .expect("two segments became links");
