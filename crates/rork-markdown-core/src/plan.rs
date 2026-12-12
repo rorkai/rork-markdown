@@ -221,14 +221,17 @@ impl Planner<'_> {
     /// remain.
     ///
     /// The groups stay apart at the seven gaps where merging two neighbours would send the most
-    /// records, and the earlier gap wins a tie, so each merged run holds changes that lie close
-    /// together. One pass keeps the seven widest gaps seen so far.
+    /// records that neither of them sends already, and the earlier gap wins a tie, so a merge
+    /// sends again as few unchanged records as it can. One pass keeps the seven widest gaps seen
+    /// so far.
     fn joins(&self) -> Vec<bool> {
         let groups = &self.groups;
+        let records = |group: &Group| group.old.len() + group.new.len();
         let mut widest: Vec<(usize, usize)> = Vec::with_capacity(MAX_REPLACES);
         for index in 1..groups.len() {
-            let merged = self.merged(&groups[index - 1], &groups[index]);
-            let width = merged.old.len() + merged.new.len();
+            let (before, after) = (&groups[index - 1], &groups[index]);
+            let width = records(&self.merged(before, after))
+                .saturating_sub(records(before) + records(after));
             let rank = widest.partition_point(|&(wider, _)| wider >= width);
             if rank < MAX_REPLACES - 1 {
                 widest.insert(rank, (width, index));

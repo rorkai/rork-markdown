@@ -114,3 +114,96 @@ fn text_that_resolves_into_an_empty_link_changes_through_an_update() {
     );
     assert_eq!(consumer.receive(&patch).outcome, Outcome::Applied);
 }
+
+/// Returns the number of records that each Replace in a patch sends.
+fn sent_records(patch: &[u8]) -> Vec<usize> {
+    rork_markdown_oracle::operations(patch)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|operation| match operation {
+            Operation::Replace { records, .. } => Some(records.len()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Returns a paragraph of one-character text segments from `start`, with a link around each
+/// segment whose index `linked` holds.
+fn segments(start: u32, count: u32, linked: &[u32], destination: u32) -> Vec<Record> {
+    let record = |kind, depth, size, start| Record {
+        kind,
+        flags: 0,
+        depth,
+        size,
+        start,
+        end: start + 1,
+        values: [0; 4],
+    };
+    let mut records = vec![Record {
+        end: start + count,
+        ..record(Kind::Paragraph, 1, 1, start)
+    }];
+    for index in 0..count {
+        let text = record(Kind::Text, 2, 1, start + index);
+        if linked.contains(&index) {
+            records.push(Record {
+                values: [destination, 0, 0, 0],
+                ..record(Kind::Link, 2, 2, start + index)
+            });
+            records.push(Record { depth: 3, ..text });
+        } else {
+            records.push(text);
+        }
+    }
+    records[0].size = u32::try_from(records.len()).unwrap_or_default();
+    records
+}
+
+/// Returns a quote that holds `paragraphs` and spans `end` characters.
+fn quote(paragraphs: Vec<Vec<Record>>, end: u32) -> Document {
+    let mut records = vec![Record {
+        kind: Kind::Quote,
+        flags: 0,
+        depth: 0,
+        size: 1,
+        start: 0,
+        end,
+        values: [0; 4],
+    }];
+    records.extend(paragraphs.into_iter().flatten());
+    records[0].size = u32::try_from(records.len()).unwrap_or_default();
+    Document {
+        blocks: vec![Block { id: 1, records }],
+        ..Document::default()
+    }
+}
+
+#[test]
+fn the_cap_merges_the_runs_that_resend_the_fewest_records() {
+    let document = |changed: bool| {
+        let mut paragraphs: Vec<Vec<Record>> = (0..7)
+            .map(|paragraph| {
+                let count = if changed { 0 } else { 30 };
+                let mut records = segments(paragraph * 40, count, &[], 0);
+                records[0].end = paragraph * 40 + 30;
+                records
+            })
+            .collect();
+        let linked: &[u32] = if changed { &[0, 11] } else { &[] };
+        paragraphs.push(segments(280, 12, linked, 0));
+        quote(paragraphs, 292)
+    };
+    let mut writer = Writer::new();
+    let mut consumer = Consumer::new();
+    consumer.append(&"x".repeat(292));
+    for changed in [false, true] {
+        let patch = writer
+            .write(&document(changed), Position::START)
+            .expect("the quote changed");
+        assert_eq!(consumer.receive(&patch).outcome, Outcome::Applied);
+        if changed {
+            let sent = sent_records(&patch);
+            assert_eq!((sent.len(), sent.iter().sum::<usize>()), (8, 6), "{sent:?}");
+        }
+    }
+}
