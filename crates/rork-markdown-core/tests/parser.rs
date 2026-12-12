@@ -247,6 +247,18 @@ fn an_ordered_marker_that_starts_no_item_keeps_its_columns() {
 }
 
 #[test]
+fn a_number_that_ends_a_line_inside_a_container_reads_as_text_once() {
+    assert_eq!(
+        parsed("- 1\n", false),
+        "block 1\n  list 0..3\n    item 0..3\n      paragraph 2..3\n        text 2..3 \"1\"\n"
+    );
+    assert_eq!(
+        parsed("> 1\n", false),
+        "block 1\n  quote 0..3\n    paragraph 2..3\n      text 2..3 \"1\"\n"
+    );
+}
+
+#[test]
 fn a_reply_that_nests_too_deep_shows_as_plain_text_from_that_line() {
     let header = |text: &str| {
         let mut parser = Parser::new();

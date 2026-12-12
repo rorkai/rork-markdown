@@ -1111,9 +1111,14 @@ impl Blocks {
             }
         }
         self.finish_stage(source, ending.start);
-        if let Status::Known(verdict) = self.line.status {
-            self.apply(source, verdict);
-            return true;
+        match self.line.status {
+            _ if self.plain => return false,
+            Status::Settled(_) => return true,
+            Status::Known(verdict) => {
+                self.apply(source, verdict);
+                return true;
+            }
+            Status::Blank | Status::Pending(_) => {}
         }
         if matches!(self.line.status, Status::Blank) && !self.line.started.is_empty() {
             return self.container_line(source, ending.start);
