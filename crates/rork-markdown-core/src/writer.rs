@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use crate::document::{Block, Document, Strings};
+use crate::document::{Block, Document, Record, Strings};
 use crate::patch::{
     DIAGNOSTIC_REPLACED_INPUT, Encoder, FLAG_FULL_REPLACEMENT, FLAG_REPLACED_INPUT, Header,
 };
@@ -37,6 +37,9 @@ pub struct Writer {
     revision: u64,
     served: Option<u64>,
     blocks: Vec<Block>,
+    /// The parent of each record in `blocks`, block by block, which lets a write reach the
+    /// records above its hint without walking their siblings.
+    parents: Vec<Vec<usize>>,
     plain_text_from: Option<u32>,
     replaced: Vec<Range<u32>>,
     replaced_input: bool,
@@ -51,6 +54,7 @@ impl Writer {
             revision: 0,
             served: None,
             blocks: Vec::new(),
+            parents: Vec::new(),
             plain_text_from: None,
             replaced: Vec::new(),
             replaced_input: false,
@@ -78,7 +82,7 @@ impl Writer {
     /// be unchanged or, when its subtree reaches the index, keep its start and depth. Such a record
     /// may change its kind, flags, values, subtree size and range end. [`Position::START`] always
     /// meets these conditions. The work grows with the records from `changed_from` to the end of
-    /// the document, plus the earlier siblings of each record on the way down to it.
+    /// the document, plus the depth of the record that it names.
     ///
     /// The patch is ordinary, unless the document changes or drops the offset of a Plain text from
     /// here that the model already has. An ordinary patch cannot do that, so the writer returns a
@@ -110,8 +114,13 @@ impl Writer {
         } else {
             0
         };
+        let hint_path = if hint > 0 {
+            plan::hint_path(&self.parents[first], hint)
+        } else {
+            Vec::new()
+        };
         let mut encoder = Encoder::new(&document.strings);
-        self.write_blocks(&mut encoder, &document.blocks, first, hint);
+        self.write_blocks(&mut encoder, &document.blocks, first, &hint_path);
         if let (None, Some(offset)) = (self.plain_text_from, document.plain_text_from) {
             encoder.plain_text(offset);
         }
@@ -126,7 +135,7 @@ impl Writer {
             base_revision: self.revision - 1,
             new_revision: self.revision,
         });
-        self.keep(document, first, hint);
+        self.keep(document, first, hint, &hint_path);
         Some(patch)
     }
 
@@ -136,6 +145,11 @@ impl Writer {
     /// whether the generation replaced input at all.
     pub fn replace(&mut self, document: &Document) -> Vec<u8> {
         self.blocks.clone_from(&document.blocks);
+        self.parents = self
+            .blocks
+            .iter()
+            .map(|block| parents(&block.records))
+            .collect();
         self.plain_text_from = document.plain_text_from;
         self.revision += 1;
         self.full(&document.strings)
@@ -204,7 +218,13 @@ impl Writer {
     /// Blocks pair up by start and id. A block whose root moves, or that cannot keep its root,
     /// is removed and inserted again. Removes come first, and the other operations follow in
     /// document order, so each Insert follows a block that already exists.
-    fn write_blocks(&self, encoder: &mut Encoder<'_>, new: &[Block], first: usize, hint: usize) {
+    fn write_blocks(
+        &self,
+        encoder: &mut Encoder<'_>,
+        new: &[Block],
+        first: usize,
+        hint_path: &[usize],
+    ) {
         enum Step {
             Insert(usize),
             Keep(usize, usize),
@@ -262,39 +282,46 @@ impl Writer {
                     encoder.insert(new[j].id, after, &new[j].records);
                 }
                 Step::Keep(i, j) => {
-                    let hint = if i == first { hint } else { 0 };
-                    plan::write_block(encoder, new[j].id, &old[i].records, &new[j].records, hint);
+                    let hint_path = if i == first { hint_path } else { &[] };
+                    plan::write_block(
+                        encoder,
+                        new[j].id,
+                        &old[i].records,
+                        &new[j].records,
+                        hint_path,
+                    );
                 }
             }
         }
     }
 
     /// Copies the document into the writer's model, touching only what may have changed.
-    fn keep(&mut self, document: &Document, first: usize, hint: usize) {
+    ///
+    /// Before the hint, only the records on `hint_path` can differ from the model.
+    fn keep(&mut self, document: &Document, first: usize, hint: usize, hint_path: &[usize]) {
         self.plain_text_from = document.plain_text_from;
-        if hint == 0 {
-            self.blocks.truncate(first);
-            self.blocks.extend_from_slice(&document.blocks[first..]);
-            return;
-        }
-        let (old, new) = (
-            &mut self.blocks[first].records,
-            &document.blocks[first].records,
-        );
-        let mut index = 0;
-        while index < hint {
-            let size = plan::size(&old[index]);
-            if index + size >= hint {
-                old[index] = new[index];
-                index += 1;
-            } else {
-                index += size;
+        let mut copied = first;
+        if hint > 0 {
+            let (old, new) = (
+                &mut self.blocks[first].records,
+                &document.blocks[first].records,
+            );
+            for &record in hint_path {
+                old[record] = new[record];
             }
+            old.truncate(hint);
+            old.extend_from_slice(&new[hint..]);
+            plan::update_parents(&mut self.parents[first], new, hint);
+            copied += 1;
         }
-        old.truncate(hint);
-        old.extend_from_slice(&new[hint..]);
-        self.blocks.truncate(first + 1);
-        self.blocks.extend_from_slice(&document.blocks[first + 1..]);
+        self.blocks.truncate(copied);
+        self.blocks.extend_from_slice(&document.blocks[copied..]);
+        self.parents.truncate(copied);
+        self.parents.extend(
+            document.blocks[copied..]
+                .iter()
+                .map(|block| parents(&block.records)),
+        );
     }
 
     fn full(&mut self, strings: &Strings) -> Vec<u8> {
@@ -363,6 +390,13 @@ impl Writer {
                     }
                 })
     }
+}
+
+/// Returns the parent of each record in a block's tree.
+fn parents(records: &[Record]) -> Vec<usize> {
+    let mut parents = Vec::with_capacity(records.len());
+    plan::update_parents(&mut parents, records, 0);
+    parents
 }
 
 impl Default for Writer {

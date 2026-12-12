@@ -18,19 +18,21 @@ const MAX_REPLACES: usize = 8;
 /// Writes the Updates and Replaces that turn a block's emitted records into its new records.
 ///
 /// The roots of both trees start at the same offset and pass [`compatible`]. Every record before
-/// index `hint` is the same in both trees or, when its subtree reaches `hint`, keeps its start and
-/// depth. The comparison skips the subtrees that end before `hint`.
+/// a hint index is the same in both trees or, when its subtree reaches the hint, keeps its start
+/// and depth. `hint_path` lists the old records whose subtrees reach the hint, as [`hint_path`]
+/// returns them, and is empty for a hint of 0. The comparison skips the subtrees that end before
+/// the hint.
 pub fn write_block(
     encoder: &mut Encoder<'_>,
     id: u64,
     old: &[Record],
     new: &[Record],
-    hint: usize,
+    hint_path: &[usize],
 ) {
     let mut planner = Planner {
         old,
         new,
-        hint,
+        hint_path,
         path: Vec::new(),
         chains: Vec::new(),
         groups: Vec::new(),
@@ -53,6 +55,43 @@ pub fn size(record: &Record) -> usize {
     (record.size as usize).max(1)
 }
 
+/// Returns the records whose subtrees reach index `hint`, from the root down, which are the
+/// record just before `hint` and its ancestors.
+///
+/// `parents` holds the parent of each record, as [`update_parents`] keeps it, so the walk takes
+/// one step for each level and never visits a sibling.
+pub fn hint_path(parents: &[usize], hint: usize) -> Vec<usize> {
+    let mut path = Vec::new();
+    let mut next = hint.checked_sub(1);
+    while let Some(record) = next {
+        path.push(record);
+        next = (record > 0).then(|| parents[record]);
+    }
+    path.reverse();
+    path
+}
+
+/// Replaces the parents of the records from index `from` on with those of `records`, keeping the
+/// parents before it.
+///
+/// The records before `from` must keep their places in the tree, as they do before a writer's
+/// hint, so that their parents still hold. A root counts as its own parent, and each other record
+/// gets a parent that comes before it, even in a tree whose sizes are wrong.
+pub fn update_parents(parents: &mut Vec<usize>, records: &[Record], from: usize) {
+    let mut open: Vec<(usize, usize)> = hint_path(parents, from)
+        .into_iter()
+        .map(|record| (record, record + size(&records[record])))
+        .collect();
+    parents.truncate(from);
+    for (index, record) in records.iter().enumerate().skip(from) {
+        while open.last().is_some_and(|&(_, end)| end <= index) {
+            open.pop();
+        }
+        parents.push(open.last().map_or(0, |&(parent, _)| parent));
+        open.push((index, index + size(record)));
+    }
+}
+
 /// The index of a record in the old tree and of its counterpart in the new tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Pair {
@@ -72,7 +111,7 @@ struct Group {
 struct Planner<'a> {
     old: &'a [Record],
     new: &'a [Record],
-    hint: usize,
+    hint_path: &'a [usize],
     path: Vec<Pair>,
     chains: Vec<Pair>,
     groups: Vec<Group>,
@@ -94,9 +133,9 @@ impl Planner<'_> {
         if old.kind.is_segment() {
             return;
         }
+        let first = self.first_child(at.old, self.path.len());
         self.path.push(at);
         let groups = self.groups.len();
-        let first = self.first_child(at.old);
         let children = Children {
             old: self.old,
             new: self.new,
@@ -132,15 +171,16 @@ impl Planner<'_> {
         self.path.pop();
     }
 
-    /// Returns the first child of an old record whose subtree reaches the hint, or the end of the
-    /// record's subtree if no child does.
-    fn first_child(&self, parent: usize) -> usize {
-        let end = parent + size(&self.old[parent]);
-        let mut child = parent + 1;
-        while child < end && child + size(&self.old[child]) < self.hint {
-            child += size(&self.old[child]);
+    /// Returns the first child of an old record whose subtree reaches the hint, given how many
+    /// levels below the root the record sits.
+    ///
+    /// The pairing visits only records on the hint's path and records after the hint, so that
+    /// child is the next record on the path or else the record's first child.
+    fn first_child(&self, parent: usize, depth: usize) -> usize {
+        match (self.hint_path.get(depth), self.hint_path.get(depth + 1)) {
+            (Some(&record), Some(&child)) if record == parent => child,
+            _ => parent + 1,
         }
-        child
     }
 
     fn push_group(&mut self, old: Range<usize>, new: Range<usize>) {
