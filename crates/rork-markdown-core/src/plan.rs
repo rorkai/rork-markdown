@@ -128,10 +128,10 @@ struct Planner<'a> {
 impl Planner<'_> {
     /// Compares a record that stays in place with its counterpart and walks their children.
     ///
-    /// The children pair up by start. The unmatched ones, together with every matched one
-    /// between them, form one group under this record, and each matched child outside that
-    /// group is compared in turn. Groups come out in document order, with a deeper group first
-    /// when two runs start at the same index.
+    /// The children pair up by start. Each stretch of unmatched children forms a group under
+    /// this record, and each matched child is compared in turn, so a change on either side of an
+    /// unchanged child does not send that child again unless a later merge needs it. Groups come
+    /// out in document order, with a deeper group first when two runs start at the same index.
     fn pair(&mut self, at: Pair) {
         let (old, new) = (self.old[at.old], self.new[at.new]);
         if old.kind != new.kind || old.flags != new.flags || old.values != new.values {
@@ -155,21 +155,22 @@ impl Planner<'_> {
                 new: at.new + size(&new),
             },
         };
-        let span = children.clone().span();
-        for (event, step) in children.enumerate() {
-            let inside = span
-                .as_ref()
-                .is_some_and(|span| span.events.contains(&event));
-            if let Step::Matched(child) = step
-                && !inside
-            {
-                self.pair(child);
+        let mut run: Option<(Pair, Pair)> = None;
+        for step in children {
+            match step {
+                Step::Unmatched { at, after } => {
+                    run = Some((run.map_or(at, |(start, _)| start), after));
+                }
+                Step::Matched(child) => {
+                    if let Some((start, end)) = run.take() {
+                        self.push_group(start.old..end.old, start.new..end.new);
+                    }
+                    self.pair(child);
+                }
             }
-            if let Some(span) = &span
-                && event + 1 == span.events.end
-            {
-                self.push_group(span.old.clone(), span.new.clone());
-            }
+        }
+        if let Some((start, end)) = run {
+            self.push_group(start.old..end.old, start.new..end.new);
         }
         if self.groups.len() == groups && old.end != new.end {
             let (old_end, new_end) = (at.old + size(&old), at.new + size(&new));
@@ -416,55 +417,19 @@ fn shared_depth(a: &[Pair], b: &[Pair]) -> usize {
 
 /// One step of pairing the children of two records.
 enum Step {
+    /// Two children that stay in place, at this pair of indices.
     Matched(Pair),
-    Unmatched,
-}
-
-/// The steps from the first unmatched child to the last, and the records they cover.
-struct Span {
-    events: Range<usize>,
-    old: Range<usize>,
-    new: Range<usize>,
+    /// Children that a run must replace, which cover the indices from `at` up to `after` in each
+    /// tree.
+    Unmatched { at: Pair, after: Pair },
 }
 
 /// Pairs the children of an old record with those of a new one by their starts.
-#[derive(Clone)]
 struct Children<'a> {
     old: &'a [Record],
     new: &'a [Record],
     cursor: Pair,
     end: Pair,
-}
-
-impl Children<'_> {
-    fn span(mut self) -> Option<Span> {
-        let mut span: Option<Span> = None;
-        let mut event = 0;
-        loop {
-            let at = self.cursor;
-            let Some(step) = self.next() else {
-                return span;
-            };
-            if let Step::Unmatched = step {
-                let after = self.cursor;
-                match &mut span {
-                    Some(span) => {
-                        span.events.end = event + 1;
-                        span.old.end = after.old;
-                        span.new.end = after.new;
-                    }
-                    None => {
-                        span = Some(Span {
-                            events: event..event + 1,
-                            old: at.old..after.old,
-                            new: at.new..after.new,
-                        });
-                    }
-                }
-            }
-            event += 1;
-        }
-    }
 }
 
 impl Iterator for Children<'_> {
@@ -491,7 +456,10 @@ impl Iterator for Children<'_> {
         }
         Some(match (old, new) {
             (Some(old), Some(new)) if compatible(old, new) => Step::Matched(at),
-            _ => Step::Unmatched,
+            _ => Step::Unmatched {
+                at,
+                after: self.cursor,
+            },
         })
     }
 }
