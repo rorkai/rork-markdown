@@ -1,0 +1,80 @@
+//! Checks the revisions, snapshots and diagnostics around the patches that a writer returns.
+
+use rork_markdown_core::{Block, Document, Kind, Position, Record, Writer};
+use rork_markdown_oracle::{Consumer, Outcome};
+
+fn paragraph(id: u64, start: u32, end: u32) -> Block {
+    let record = |kind, depth, size| Record {
+        kind,
+        flags: 0,
+        depth,
+        size,
+        start,
+        end,
+        values: [0; 4],
+    };
+    Block {
+        id,
+        records: vec![record(Kind::Paragraph, 0, 2), record(Kind::Text, 1, 1)],
+    }
+}
+
+fn diagnostics(consumer: &mut Consumer, patch: &[u8]) -> (bool, Vec<[u32; 4]>) {
+    let delivery = consumer.receive(patch);
+    assert_eq!(delivery.outcome, Outcome::Applied);
+    let entries = delivery
+        .diagnostics
+        .iter()
+        .map(|entry| [entry.code, entry.value, entry.start, entry.end])
+        .collect();
+    (delivery.replaced_input, entries)
+}
+
+#[test]
+fn replaced_input_goes_out_once_with_the_next_patch() {
+    let mut writer = Writer::new();
+    let mut consumer = Consumer::new();
+    let mut document = Document::default();
+    consumer.append("a\u{FFFD}\u{FFFD}b");
+    writer.note_replaced_input(1..2);
+    writer.note_replaced_input(2..3);
+    writer.note_replaced_input(3..3);
+    assert!(writer.write(&document, Position::START).is_none());
+    assert_eq!(writer.revision(), 0);
+
+    document.blocks = vec![paragraph(1, 0, 4)];
+    let patch = writer
+        .write(&document, Position::START)
+        .expect("a block appeared");
+    assert_eq!(
+        diagnostics(&mut consumer, &patch),
+        (true, vec![[1, 0, 1, 3]])
+    );
+
+    consumer.append(" c");
+    document.blocks = vec![paragraph(1, 0, 6)];
+    let patch = writer
+        .write(
+            &document,
+            Position {
+                block: 0,
+                record: 1,
+            },
+        )
+        .expect("the paragraph grew");
+    assert_eq!(diagnostics(&mut consumer, &patch), (false, Vec::new()));
+
+    let snapshot = writer
+        .snapshot(&document.strings)
+        .expect("the first snapshot");
+    assert_eq!(diagnostics(&mut consumer, &snapshot), (true, Vec::new()));
+    assert!(writer.snapshot(&document.strings).is_none());
+    assert_eq!(writer.revision(), 2);
+
+    writer.note_replaced_input(5..6);
+    writer.reset(2);
+    consumer.reset(2, "a\u{FFFD}\u{FFFD}b c");
+    let patch = writer.replace(&document);
+    assert_eq!(diagnostics(&mut consumer, &patch), (false, Vec::new()));
+    assert_eq!((writer.generation(), writer.revision()), (2, 1));
+}

@@ -26,61 +26,100 @@ impl Header {
     }
 }
 
+/// A record as a patch carries it, together with the strings that its values reference.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Record {
+    /// The kind, which may be one that version 1.0 does not define.
     pub kind: u16,
+    /// The flags.
     pub flags: u16,
+    /// The depth below the block's root.
     pub depth: u16,
+    /// The number of records in the subtree that the record starts.
     pub size: u32,
+    /// The start of the range in UTF-16 code units.
     pub start: u32,
+    /// The end of the range in UTF-16 code units.
     pub end: u32,
+    /// The values, with offsets into the string pool for the kinds that reference strings.
     pub values: [u32; 4],
     /// The strings that the values reference, in the order of the values.
     pub strings: Vec<String>,
 }
 
+/// An ancestor entry of a Replace.
 #[derive(Clone, Copy, Debug)]
 pub struct Ancestor {
+    /// The index of the ancestor in the block.
     pub index: u32,
+    /// The size of its subtree after the Replace.
     pub size: u32,
+    /// The end of its range after the Replace.
     pub end: u32,
 }
 
+/// An operation of a patch, with the records it names.
 #[derive(Clone, Debug)]
 pub enum Operation {
+    /// Adds a block.
     Insert {
+        /// The id of the new block.
         block: u64,
+        /// The id of the block that the new block follows, or 0.
         after: u64,
+        /// The records of the new block.
         records: Vec<Record>,
     },
+    /// Removes a run of records from a block and inserts new ones in their place.
     Replace {
+        /// The id of the block.
         block: u64,
+        /// The index of the first record to remove.
         start: u32,
+        /// The number of records to remove.
         removed: u32,
+        /// The records to insert.
         records: Vec<Record>,
+        /// The entries from the block's root down to the parent of the run.
         ancestors: Vec<Ancestor>,
     },
+    /// Changes the kind, flags and values of one record.
     Update {
+        /// The id of the block.
         block: u64,
+        /// The index of the record in the block.
         index: u32,
+        /// The new kind.
         kind: u16,
+        /// The new flags.
         flags: u16,
+        /// The new values.
         values: [u32; 4],
+        /// The strings that the new values reference.
         strings: Vec<String>,
     },
+    /// Deletes a block.
     Remove {
+        /// The id of the block.
         block: u64,
     },
+    /// Shows the source as plain text from an offset on.
     PlainText {
+        /// The UTF-16 offset where plain text begins.
         offset: u32,
     },
 }
 
+/// A diagnostic entry of a patch.
 #[derive(Clone, Copy, Debug)]
 pub struct Diagnostic {
+    /// The code, which is 1 when the core replaced malformed input.
     pub code: u32,
+    /// A value whose meaning depends on the code.
     pub value: u32,
+    /// The start of the source range that the entry is about.
     pub start: u32,
+    /// The end of that range.
     pub end: u32,
 }
 

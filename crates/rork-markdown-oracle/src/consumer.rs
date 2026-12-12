@@ -19,17 +19,26 @@ impl Block {
     }
 }
 
+/// What a consumer did with a patch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
+    /// The patch passed every check and changed the model.
     Applied,
+    /// The patch came from an older generation.
     DroppedOlderGeneration,
+    /// The patch was a full replacement older than the last applied revision.
     DroppedOlderRevision,
+    /// The patch was ordinary and arrived while the consumer waited for a snapshot.
     IgnoredAwaitingSnapshot,
+    /// The patch's base revision was not the last applied revision.
     Gap,
+    /// The patch failed a check.
     Rejected(Failure),
 }
 
 impl Outcome {
+    /// Returns the line that a transcript writes for the outcome.
+    #[must_use]
     pub fn line(self) -> String {
         match self {
             Self::Applied => "applied".to_owned(),
@@ -42,11 +51,17 @@ impl Outcome {
     }
 }
 
+/// What happened when a consumer received a patch.
 pub struct Delivery {
+    /// What the consumer did with the patch.
     pub outcome: Outcome,
+    /// Whether the consumer now asks the core for a snapshot.
     pub requests_snapshot: bool,
+    /// Whether a failed full replacement made the consumer show the reply as plain text.
     pub shows_plain_text: bool,
+    /// Whether an applied patch says that the core replaced malformed input.
     pub replaced_input: bool,
+    /// The diagnostics of an applied patch.
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -78,7 +93,15 @@ struct State {
     plain_text_from: Option<u32>,
 }
 
+impl Default for Consumer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Consumer {
+    /// Creates a consumer at generation 1 and revision 0, with no source text and no blocks.
+    #[must_use]
     pub fn new() -> Self {
         Self {
             source: Vec::new(),
@@ -91,10 +114,13 @@ impl Consumer {
         }
     }
 
+    /// Adds text to the end of the source.
     pub fn append(&mut self, text: &str) {
         self.source.extend(text.encode_utf16());
     }
 
+    /// Replaces the source and makes `generation` the live generation, with an empty model at
+    /// revision 0.
     pub fn reset(&mut self, generation: u64, text: &str) {
         *self = Self {
             source: text.encode_utf16().collect(),
@@ -103,6 +129,10 @@ impl Consumer {
         };
     }
 
+    /// Takes the core's answer that it has no snapshot to give.
+    ///
+    /// Returns whether the consumer was waiting for one, in which case it now shows the reply as
+    /// plain text.
     pub fn no_snapshot(&mut self) -> bool {
         if !self.awaiting_snapshot {
             return false;
@@ -112,6 +142,8 @@ impl Consumer {
         true
     }
 
+    /// Checks a patch in the order that the specification gives and applies it when every check
+    /// passes.
     pub fn receive(&mut self, patch: &[u8]) -> Delivery {
         let header = match decode::header(patch) {
             Ok(header) => header,
@@ -345,7 +377,21 @@ impl Consumer {
         to_usize(end) <= length && !splits(start) && !splits(end)
     }
 
+    /// Returns the blocks of the model in order, each as its id and its records in preorder.
+    pub fn blocks(&self) -> impl Iterator<Item = (u64, &[Record])> {
+        self.blocks
+            .iter()
+            .map(|block| (block.id, block.records.as_slice()))
+    }
+
+    /// Returns the offset of the model's Plain text from here, if it has one.
+    #[must_use]
+    pub fn plain_text_from(&self) -> Option<u32> {
+        self.plain_text_from
+    }
+
     /// Returns the model in the form that the fixtures' transcripts use.
+    #[must_use]
     pub fn model(&self) -> String {
         let mut text = format!(
             "model generation={} revision={}",

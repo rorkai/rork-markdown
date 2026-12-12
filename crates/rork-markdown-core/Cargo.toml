@@ -8,5 +8,8 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[dev-dependencies]
+rork-markdown-oracle = { path = "../rork-markdown-oracle" }
+
 [lints]
 workspace = true
