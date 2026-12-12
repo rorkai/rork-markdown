@@ -49,11 +49,17 @@ private func lines(of reply: ReplyLayout) -> [CGFloat] {
 @MainActor
 private final class HeldJobs {
     private var starts: [@MainActor @Sendable () -> Void] = []
+    private var holdWaiters: [CheckedContinuation<Void, Never>] = []
     var isHolding = true
 
     func schedule(_ start: @escaping @MainActor @Sendable () -> Void) {
         if isHolding {
             starts.append(start)
+            let waiters = holdWaiters
+            holdWaiters.removeAll()
+            for waiter in waiters {
+                waiter.resume()
+            }
         } else {
             Task { start() }
         }
@@ -63,6 +69,14 @@ private final class HeldJobs {
         if !starts.isEmpty {
             starts.removeFirst()()
         }
+    }
+
+    /// Returns once a job start waits to run.
+    func held() async {
+        guard starts.isEmpty else {
+            return
+        }
+        await withCheckedContinuation { holdWaiters.append($0) }
     }
 }
 
@@ -277,4 +291,23 @@ func reusedViewKeepsTheCurrentViewSubscribed() async throws {
     reply.apply(changes, blocks: long.blocks, source: long.source, plainTextFrom: nil)
     await reply.laidOut()
     #expect(shifts.reduce(0, +) > 0)
+}
+
+@MainActor
+@Test("A full replacement drops the layouts that a running job makes of the replaced blocks")
+func fullReplacementDropsRunningLayouts() async {
+    let first = TestDocument([.paragraph([.text("First version")])])
+    let second = TestDocument([.paragraph([.text("Second version")])])
+    let jobs = HeldJobs()
+    let reply = unlaidOut(first, jobs: jobs)
+    jobs.startNext()
+    var replacement = PatchChanges()
+    replacement.isFullReplacement = true
+    reply.apply(replacement, blocks: second.blocks, source: second.source, plainTextFrom: nil)
+    await jobs.held()
+    #expect(reply.allUnits().isEmpty)
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.laidOut()
+    #expect(reply.allUnits().map(\.layout.text) == ["Second version"])
 }

@@ -344,6 +344,7 @@ package final class ReplyLayout {
     private func replaceBlocks(with blocks: [PatchBlock], source: [UInt16]) {
         var replacement: [Entry] = []
         replacement.reserveCapacity(blocks.count)
+        layoutGeneration += 1
         var replacementPending: [Key: Int] = [:]
         for block in blocks {
             let key = Key(id: block.id)
