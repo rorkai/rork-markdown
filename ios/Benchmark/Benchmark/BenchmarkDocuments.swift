@@ -1,0 +1,185 @@
+/// Synthetic documents with the size and shape of long replies.
+///
+/// The text is written for the benchmark. Every document is the same on every run.
+enum BenchmarkDocuments {
+    private static let sentences = [
+        "The scheduler keeps a queue of tasks and runs the oldest one first.",
+        "Each worker reports its progress after every batch, so the dashboard stays current.",
+        "When a request fails, the client waits and tries again with the same token.",
+        "Caching the parsed configuration saves about a third of the start-up time.",
+        "The report lists every file that changed, grouped by the folder that holds it.",
+        "A smaller buffer lowers memory use but costs one extra read for large inputs.",
+        "The importer skips rows without an id and counts them in the summary.",
+    ]
+
+    private static let japanese = [
+        "このライブラリは、長い返信でも一定の速さで文字を表示できるように設計されています。",
+        "表の各行は個別に配置されるため、新しい行が届いても前の行は再計算されません。",
+        "日本語の文章は、行の折り返しが単語の区切りではなく文字の単位で行われます。",
+    ]
+
+    private static let burmese = [
+        "မြန်မာဘာသာစကားသည် အပေါ်နှင့်အောက်သို့ ရောက်သော အက္ခရာများ ပါဝင်သည်။",
+        "စာကြောင်းတစ်ကြောင်းစီသည် နောက်စာကြောင်းနှင့် မထိစေရန် နေရာလုံလောက်စွာ ရှိရမည်။",
+    ]
+
+    /// A reply of about `length` UTF-16 code units, made of repeating sections with headings,
+    /// paragraphs, lists, code, quotes, tables and Japanese and Burmese text.
+    static func longReply(length: Int = 318_000) -> TestDocument {
+        var blocks: [TestBlock] = []
+        var size = 0
+        var section = 0
+        while size < length {
+            let part = sectionBlocks(section)
+            size += TestDocument(part).source.count + 2 * part.count
+            blocks += part
+            section += 1
+        }
+        return TestDocument(blocks)
+    }
+
+    /// A reply that holds one code block of 400 lines.
+    static func codeReply() -> TestDocument {
+        TestDocument([
+            .paragraph([.text("Here is the whole module:")]),
+            .code(info: "swift", lines: (0..<400).map(codeLine)),
+        ])
+    }
+
+    /// A reply of Japanese and Burmese paragraphs.
+    static func scriptsReply() -> TestDocument {
+        TestDocument(
+            (0..<40).map { index in
+                let source = index.isMultiple(of: 2) ? japanese : burmese
+                return .paragraph(
+                    [
+                        .text(
+                            (0..<3).map { source[(index + $0) % source.count] }.joined(
+                                separator: " "
+                            )
+                        )
+                    ]
+                )
+            }
+        )
+    }
+
+    /// A reply that holds a table of 50 rows and 8 columns.
+    static func tableReply() -> TestDocument {
+        TestDocument([
+            .paragraph([.text("The measurements for each run:")]),
+            .table(table(rows: 50, columns: 8)),
+        ])
+    }
+
+    /// A conversation of short questions and replies of every kind, one document per message.
+    static func transcript(messages: Int = 200) -> [TestDocument] {
+        (0..<messages).map { index in
+            guard !index.isMultiple(of: 2) else {
+                return TestDocument([.paragraph([.text(sentence(index) + " What changed?")])])
+            }
+            switch (index / 2) % 6 {
+            case 0:
+                return TestDocument((0..<4).map { .paragraph(inlines($0 + index)) })
+            case 1:
+                return TestDocument([.paragraph(inlines(index)), list(items: 8, seed: index)])
+            case 2:
+                return TestDocument([
+                    .paragraph(inlines(index)),
+                    .code(info: "swift", lines: (0..<30).map { codeLine($0 + index) }),
+                ])
+            case 3:
+                return TestDocument([
+                    .paragraph(inlines(index)), .table(table(rows: 10, columns: 4)),
+                ])
+            case 4:
+                return TestDocument([
+                    .paragraph([.text(japanese[index % japanese.count])]),
+                    .paragraph([.text(burmese[index % burmese.count])]),
+                ])
+            default:
+                return TestDocument(sectionBlocks(index) + sectionBlocks(index + 1))
+            }
+        }
+    }
+
+    private static func sectionBlocks(_ section: Int) -> [TestBlock] {
+        var blocks: [TestBlock] = [
+            .heading(2, [.text("Part \(section + 1)")]),
+            .paragraph(inlines(section)),
+            .paragraph(inlines(section + 3)),
+            list(items: 8, seed: section),
+            .code(info: "swift", lines: (0..<24).map { codeLine(section * 24 + $0) }),
+            .quote([.paragraph([.text(sentence(section + 5))])]),
+            .paragraph([.text(japanese[section % japanese.count] + japanese[(section + 1) % 3])]),
+            .paragraph([.text(burmese[section % burmese.count])]),
+            .list(
+                TestList(
+                    isOrdered: true,
+                    items: (0..<5).map { (nil, [.paragraph([.text(sentence(section + $0))])]) }
+                )
+            ),
+        ]
+        if section.isMultiple(of: 3) {
+            blocks.insert(.table(table(rows: 8, columns: 4)), at: 5)
+        }
+        return blocks
+    }
+
+    private static func sentence(_ index: Int) -> String {
+        sentences[index % sentences.count]
+    }
+
+    private static func inlines(_ seed: Int) -> [TestInline] {
+        [
+            .text(sentence(seed) + " "),
+            .strong([.text("Note")]),
+            .text(" that "),
+            .code("retry(after:)"),
+            .text(" " + sentence(seed + 1) + " Read "),
+            .link("https://example.com/guide/\(seed)", [.text("the guide")]),
+            .text(" and "),
+            .emphasis([.text("the changelog")]),
+            .text(". " + sentence(seed + 2)),
+        ]
+    }
+
+    private static func list(items: Int, seed: Int) -> TestBlock {
+        .list(
+            TestList(
+                items: (0..<items).map { item in
+                    (nil, [.paragraph([.text(sentence(seed + item) + " "), .code("step\(item)")])])
+                }
+            )
+        )
+    }
+
+    private static func table(rows: Int, columns: Int) -> [[[TestInline]]] {
+        (0...rows).map { row in
+            (0..<columns).map { column in
+                [
+                    .text(
+                        row == 0
+                            ? "Column \(column + 1)" : "\(row * 37 % 1000).\(column * 7 % 10) ms"
+                    )
+                ]
+            }
+        }
+    }
+
+    private static func codeLine(_ index: Int) -> String {
+        let indent = String(repeating: "    ", count: index % 4)
+        switch index % 5 {
+        case 0:
+            return indent + "func step\(index)(_ input: [Int]) -> Int {"
+        case 1:
+            return indent + "let total = input.reduce(0, +) * \(index)"
+        case 2:
+            return indent + "guard total > \(index) else { return 0 }"
+        case 3:
+            return indent + "return total / max(1, input.count)"
+        default:
+            return indent + "}"
+        }
+    }
+}

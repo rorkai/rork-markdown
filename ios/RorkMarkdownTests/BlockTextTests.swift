@@ -26,7 +26,7 @@ func styleRunsKeepClustersWhole(styled: String, rest: String) {
         let document = TestDocument([.paragraph([inline, .text(rest)])])
         let text = BlockText(
             block: document.blocks[0],
-            source: document.source,
+            source: SourceSpan(document.source),
             style: TextSize.standard.style,
             width: LayoutSample.width
         )

@@ -25,8 +25,13 @@ PANIC_CHECKS := ios/PanicChecks
 SPEC := .build/spec/commonmark-0.31.2.txt
 SPEC_URL := https://raw.githubusercontent.com/commonmark/commonmark-spec/0.31.2/spec.txt
 SPEC_SHA256 := 257c41ad946f7a1414a499aca402a1aa8fdac3678532266611348c1cf54f4b80
+BENCHMARK_PROJECT := ios/Benchmark/Benchmark.xcodeproj
+BENCHMARK_DATA := .build/benchmark
+BENCHMARK_APP := $(BENCHMARK_DATA)/Build/Products/Release-iphonesimulator/RorkMarkdownBenchmark.app
+SIMULATOR ?= $(NEWEST_IPHONE)
+BENCHMARK_ARGUMENTS ?=
 
-.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures check-rust check-spec check-stub-abi check-header-import check-panics check-android check
+.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures check-rust check-spec check-stub-abi check-header-import check-panics check-android check benchmark-build benchmark
 
 setup:
 	mise install
@@ -59,6 +64,14 @@ build:
 
 test:
 	xcodebuild test -quiet -scheme $(SCHEME) -destination '$(DESTINATION)' -derivedDataPath $(DERIVED_DATA)
+
+benchmark-build:
+	xcodebuild build -quiet -project $(BENCHMARK_PROJECT) -scheme RorkMarkdownBenchmark -configuration Release -destination 'generic/platform=iOS Simulator' -derivedDataPath $(BENCHMARK_DATA)
+
+benchmark: benchmark-build
+	xcrun simctl bootstatus $(SIMULATOR) -b
+	xcrun simctl install $(SIMULATOR) $(BENCHMARK_APP)
+	xcrun simctl launch --console-pty --terminate-running-process $(SIMULATOR) com.example.RorkMarkdownBenchmark $(BENCHMARK_ARGUMENTS) | grep '^BENCHMARK'
 
 docs:
 	xcodebuild docbuild -quiet -scheme $(SCHEME) -destination 'generic/platform=iOS Simulator' -derivedDataPath $(DERIVED_DATA) OTHER_DOCC_FLAGS=--warnings-as-errors

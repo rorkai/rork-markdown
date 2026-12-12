@@ -12,6 +12,18 @@ package struct LaidOutLine: Equatable, Sendable {
     package var baseline: CGFloat
 }
 
+/// A link in a laid-out block.
+package struct LinkArea: Equatable, Sendable {
+    /// The destination as the source wrote it.
+    package var destination: String
+
+    /// The link's text as the reader sees it.
+    package var text: String
+
+    /// The rectangles that the link's text covers, one for each line, in the block's coordinates.
+    package var frames: [CGRect]
+}
+
 /// One block laid out by TextKit 2 at a fixed width, ready to draw.
 ///
 /// You can build and draw a layout on any thread, but only one thread may use it at a time. Each
@@ -35,6 +47,28 @@ package final class BlockLayout {
 
     /// The lines from top to bottom.
     package private(set) var lines: [LaidOutLine] = []
+
+    /// The space in points that belongs above the layout when it is one unit of a block and
+    /// follows another unit, such as the gap before an item of a loose list.
+    ///
+    /// It includes the line spacing of the first paragraph, which TextKit leaves out above the
+    /// first line of a layout.
+    package private(set) var leadingSpacing: CGFloat = 0
+
+    /// The distance in points from the top of the layout to where the next unit of the same block
+    /// starts, before that unit's ``leadingSpacing``.
+    ///
+    /// TextKit puts a paragraph's line spacing above its lines, so this distance leaves out the
+    /// line spacing below the last line that ``height`` keeps.
+    package private(set) var advance: CGFloat = 0
+
+    private var firstParagraphLineSpacing: CGFloat = 0
+
+    /// The links in the order of the text.
+    package private(set) var links: [LinkArea] = []
+
+    /// The text as the reader sees it, which VoiceOver reads.
+    package let text: String
 
     /// The rectangle that drawing the block may paint, in the block's coordinates.
     ///
@@ -70,11 +104,26 @@ package final class BlockLayout {
     ///   - source: The reply's source as UTF-16 code units.
     ///   - style: The fonts, colours and spacing of the block.
     ///   - width: The width in points that the text wraps at.
-    package init(block: PatchBlock, source: [UInt16], style: LayoutStyle, width: CGFloat) {
+    ///   - children: The positions among the root's children to lay out, as ``LayoutUnits`` splits
+    ///     them, or `nil` for the whole block.
+    package init(
+        block: PatchBlock,
+        source: SourceSpan,
+        style: LayoutStyle,
+        width: CGFloat,
+        children: UnitChildren? = nil
+    ) {
         self.width = width
         self.style = style
-        let text = BlockText(block: block, source: source, style: style, width: width)
+        let text = BlockText(
+            block: block,
+            source: source,
+            style: style,
+            width: width,
+            children: children
+        )
         let string = text.string
+        self.text = string.string
         let fullRange = NSRange(location: 0, length: string.length)
         var styleFonts: Set<String> = []
         string.enumerateAttribute(.font, in: fullRange) { font, _, _ in
@@ -98,7 +147,78 @@ package final class BlockLayout {
             layoutManager.ensureLayout(for: layoutManager.documentRange)
         }
         measure()
+        leadingSpacing = text.leadingSpacing + firstParagraphLineSpacing
         placeDecorations(text)
+        links = findLinks(in: string)
+    }
+
+    /// Splits the lines into runs that each span at most a given height, so that a tall block can
+    /// draw in tiles.
+    ///
+    /// A line taller than the height gets a run of its own.
+    ///
+    /// - Parameter maximumHeight: The largest height in points of a run.
+    /// - Returns: Ranges of indices in ``lines`` that cover every line in order.
+    package func lineRuns(upTo maximumHeight: CGFloat) -> [Range<Int>] {
+        var runs: [Range<Int>] = []
+        var start = 0
+        for index in lines.indices.dropFirst()
+        where bottom(ofLines: start..<index + 1) - top(ofLines: start..<index + 1) > maximumHeight {
+            runs.append(start..<index)
+            start = index
+        }
+        if start < lines.count {
+            runs.append(start..<lines.count)
+        }
+        return runs
+    }
+
+    /// Returns where ``draw(lines:in:for:)`` starts to draw a run of lines, in points from the top
+    /// of the block.
+    package func top(ofLines range: Range<Int>) -> CGFloat {
+        range.lowerBound <= 0 || range.lowerBound >= lines.count
+            ? 0 : lines[range.lowerBound].bounds.minY
+    }
+
+    /// Returns where ``draw(lines:in:for:)`` stops drawing a run of lines, in points from the top
+    /// of the block.
+    package func bottom(ofLines range: Range<Int>) -> CGFloat {
+        range.upperBound < lines.count && range.upperBound > 0
+            ? lines[range.upperBound].bounds.minY : height
+    }
+
+    private func findLinks(in string: NSAttributedString) -> [LinkArea] {
+        var links: [LinkArea] = []
+        let documentStart = contentStorage.documentRange.location
+        string.enumerateAttribute(
+            .markdownLinkDestination,
+            in: NSRange(location: 0, length: string.length)
+        ) { value, range, _ in
+            guard let destination = value as? String,
+                let start = contentStorage.location(documentStart, offsetBy: range.location),
+                let end = contentStorage.location(start, offsetBy: range.length),
+                let textRange = NSTextRange(location: start, end: end)
+            else {
+                return
+            }
+            var frames: [CGRect] = []
+            layoutManager.enumerateTextSegments(
+                in: textRange,
+                type: .standard,
+                options: [.rangeNotRequired]
+            ) { _, frame, _, _ in
+                frames.append(frame)
+                return true
+            }
+            links.append(
+                LinkArea(
+                    destination: destination,
+                    text: string.attributedSubstring(from: range).string,
+                    frames: frames
+                )
+            )
+        }
+        return links
     }
 
     /// Draws the block with its top-left corner at the origin of a context.
@@ -156,11 +276,8 @@ package final class BlockLayout {
                 line.draw(at: origin, in: context)
             }
         }
-        let top = Self.pixelAligned(first == 0 ? 0 : lines[first].bounds.minY, in: context)
-        let bottom = Self.pixelAligned(
-            last + 1 < lines.count ? lines[last + 1].bounds.minY : height,
-            in: context
-        )
+        let top = Self.pixelAligned(top(ofLines: range), in: context)
+        let bottom = Self.pixelAligned(bottom(ofLines: range), in: context)
         var rules: Set<Int> = []
         for line in range where line < quoteRulesByLine.count {
             rules.formUnion(quoteRulesByLine[line])
@@ -256,17 +373,18 @@ package final class BlockLayout {
 
     /// Reads the lines and the height from TextKit.
     ///
-    /// TextKit leaves the space below a line out of the line's bounds. It adds a paragraph's line
-    /// spacing only between the paragraph's own lines, adds its paragraph spacing after its last
-    /// line, and adds nothing after the block's last line. Each line's box here reaches down by
-    /// the space below it, up to the next line. A paragraph's last line counts both kinds of
-    /// spacing, so the block's last line keeps the space that its line height asks for.
+    /// TextKit leaves line spacing out of a line's bounds. It puts a paragraph's line spacing above
+    /// each of its lines except the first line of the layout, and its paragraph spacing below its
+    /// last line. Each line's box here reaches down by its paragraph's line spacing, and a
+    /// paragraph's last line also by the paragraph spacing, up to the next line. The block's last
+    /// line therefore keeps the space that its line height asks for.
     private func measure() {
         var typographic: [(bounds: CGRect, baseline: CGFloat, spacing: CGFloat)] = []
         var lineFragments: [(fragment: NSTextLayoutFragment, index: Int)] = []
         var surface = CGRect(x: 0, y: 0, width: width, height: 0)
         var lineParagraphs: [LineParagraph] = []
         var paragraphStart = 0
+        var lastParagraphSpacing: CGFloat = 0
         layoutManager.enumerateTextLayoutFragments(
             from: layoutManager.documentRange.location,
             options: [.ensuresLayout]
@@ -295,6 +413,10 @@ package final class BlockLayout {
                 let spacing = index == lastIndex ? lineSpacing + paragraphSpacing : lineSpacing
                 typographic.append((bounds, bounds.minY + line.glyphOrigin.y, spacing))
             }
+            if typographic.count == fragment.textLineFragments.count {
+                firstParagraphLineSpacing = lineSpacing
+            }
+            lastParagraphSpacing = paragraphSpacing
             paragraphStart +=
                 (fragment.textElement as? NSTextParagraph)?.attributedString.length ?? 0
             return true
@@ -311,6 +433,7 @@ package final class BlockLayout {
         self.lineFragments = lineFragments
         self.lineParagraphs = lineParagraphs
         height = (lines.last?.bounds.maxY ?? 0).rounded(.up)
+        advance = (typographic.last?.bounds.maxY ?? 0) + lastParagraphSpacing
         drawingBounds = CGRect(
             x: min(0, surface.minX),
             y: 0,
@@ -394,7 +517,7 @@ package final class BlockLayout {
     /// its glyphs to hold the ink.
     ///
     /// Ink below a paragraph's last line gets paragraph spacing rather than line spacing, because
-    /// TextKit puts line spacing only between the paragraph's own lines.
+    /// TextKit puts a paragraph's line spacing above its lines, never below its last one.
     ///
     /// The ink comes from Core Text, which TextKit shapes lines with. The measuring tests compare
     /// the result with what TextKit draws.
@@ -597,7 +720,7 @@ package final class BlockLayout {
 extension Array {
     /// Returns the index of the first element for which a predicate holds, in a collection where
     /// the predicate is false for a prefix and true for the rest.
-    fileprivate func partitioningIndex(where belongsInSecondPartition: (Element) -> Bool) -> Int {
+    func partitioningIndex(where belongsInSecondPartition: (Element) -> Bool) -> Int {
         var low = 0
         var high = count
         while low < high {

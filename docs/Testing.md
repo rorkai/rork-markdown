@@ -64,6 +64,24 @@ Performance numbers in a pull request come from the benchmark, measured this way
 
 A timing from a simulator compares two versions of the code. It says nothing about how fast a phone is, so name the hardware with every number.
 
+The benchmark app in `ios/Benchmark` streams and scrolls replies in a collection view, the way a chat shows them. It builds the library's sources into the app, so it can use the package's internal API before the library has a public one. `make benchmark` builds it in Release, runs it on the newest iPhone simulator or on `SIMULATOR`, and prints one `BENCHMARK` line of JSON for each scenario. `BENCHMARK_ARGUMENTS="-scenario stream-code,scroll-long -seconds 20"` picks the scenarios and how long each one runs.
+
+The documents are synthetic. Each scenario lays out its finished messages in the background before it starts, the way an app lays out a conversation as it loads, except `scroll-transcript-cold`. Streaming reveals 40 UTF-16 code units every 80 ms, about 500 characters per second, and follows the end of the reply. These are the scenarios.
+
+| Scenario | What it does |
+| --- | --- |
+| `stream-long` | Streams the last part of a 318 KB reply after 20 short messages |
+| `stream-code` | Streams a code block of 400 lines |
+| `stream-scripts` | Streams Japanese and Burmese paragraphs |
+| `stream-table` | Streams a table of 50 rows and 8 columns |
+| `scroll-transcript` | Scrolls down and back up through 200 finished messages at 2,400 points per second, after laying them out in the background |
+| `scroll-transcript-cold` | Scrolls through the same messages, each laid out only once the collection view prefetches or shows it |
+| `scroll-long` | Scrolls down and back up through the finished 318 KB reply |
+
+Each result gives the hitch time in milliseconds per second of the run, the longest gap between two frames, and the longest time the main thread stayed busy before its run loop slept again. A frame counts as a hitch when it arrives more than one and a half frame durations after the one before it. Measuring starts one second into each run.
+
+The busy time comes twice, as wall time and as the CPU time of the main thread, and each comes with the number of busy periods longer than 8.3 ms, one frame at 120 Hz. On a loaded Mac the simulator's main thread waits for a CPU, so wall time grows with the load while CPU time does not. Report both, with the machine's load average.
+
 ## Panics
 
 Each export of the C ABI catches a panic inside itself and leaves a defined state behind. A panic in a call that takes a parser poisons that parser, an export never leaves an output set after a panic, and `rmd_buffer_release` and `rmd_free` clear the caller's pointer before anything can panic. `make check-panics` proves this on a Release build of the stub core in `crates/rork-markdown-stub`. It links the stub into the Swift program in `ios/PanicChecks`, makes each export panic once, and prints one line per export with every promise the export broke.
