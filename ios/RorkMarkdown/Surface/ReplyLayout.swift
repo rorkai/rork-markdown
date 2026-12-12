@@ -40,6 +40,13 @@ package final class ReplyLayout {
     /// The largest height in points of a run of lines that draws as one tile.
     package nonisolated static let maximumTileHeight: CGFloat = 512
 
+    /// The most UTF-16 code units of source in a unit that a first layout lays out on the main
+    /// actor.
+    ///
+    /// A longer unit, such as a paragraph several screens long, waits for the next job, so that
+    /// one unit cannot stall a frame.
+    package nonisolated static let largestSynchronousUnit = 2_048
+
     /// The width in points that the text wraps at.
     package private(set) var width: CGFloat
 
@@ -380,10 +387,16 @@ package final class ReplyLayout {
         from blocks: [PatchBlock],
         source: [UInt16]
     ) -> Int {
-        let inserted = changed.keys.filter { positions[Key(id: $0)] == nil }.compactMap { id in
-            blocks.lastIndex { $0.id == id }
+        var missing = Set(changed.keys.filter { positions[Key(id: $0)] == nil })
+        var inserted: [Int] = []
+        var index = blocks.endIndex
+        while !missing.isEmpty, index > blocks.startIndex {
+            index -= 1
+            if missing.remove(blocks[index].id) != nil {
+                inserted.append(index)
+            }
         }
-        .sorted()
+        inserted.reverse()
         for index in inserted {
             let block = blocks[index]
             let key = Key(id: block.id)
@@ -622,7 +635,16 @@ package final class ReplyLayout {
         var work = work(at: index, from: plan.firstRecord(ofUnit: startUnit))
         work.previousPlan = plan
         let top = entry.top + above
-        let result = Self.layOut(work, width: width, style: style) { top + $0 < visible.upperBound }
+        let result = Self.layOut(
+            work,
+            width: width,
+            style: style,
+            maximumUnitLength: Self.largestSynchronousUnit
+        ) { top + $0 < visible.upperBound }
+        guard !result.units.isEmpty else {
+            pending[entry.key] = 0
+            return
+        }
         guard startUnit > 0 else {
             install(result, at: index)
             return
@@ -662,16 +684,18 @@ package final class ReplyLayout {
         guard entries[index].laidOutRevision == nil else {
             return
         }
-        pending[entries[index].key] = nil
-        install(
-            Self.layOut(
-                work(at: index, from: 0),
-                width: width,
-                style: style,
-                while: shouldContinue
-            ),
-            at: index
+        let result = Self.layOut(
+            work(at: index, from: 0),
+            width: width,
+            style: style,
+            maximumUnitLength: Self.largestSynchronousUnit,
+            while: shouldContinue
         )
+        guard !result.units.isEmpty else {
+            return
+        }
+        pending[entries[index].key] = nil
+        install(result, at: index)
     }
 
     private func estimateHeight(of block: PatchBlock, records: Range<Int>) -> CGFloat {
@@ -832,6 +856,21 @@ package final class ReplyLayout {
         return kept
     }
 
+    private nonisolated static func sourceLength(
+        ofUnit unit: Int,
+        in plan: LayoutUnits,
+        of block: PatchBlock
+    ) -> Int {
+        guard let root = block.records.first else {
+            return 0
+        }
+        let start = block.records[plan.firstRecord(ofUnit: unit)].start
+        let end =
+            unit + 1 < plan.count
+            ? block.records[plan.firstRecord(ofUnit: unit + 1)].start : root.end
+        return Int(end) - Int(start)
+    }
+
     @concurrent
     private nonisolated static func layOut(
         _ work: [Work],
@@ -842,11 +881,13 @@ package final class ReplyLayout {
     }
 
     /// Lays out the units of a block from the first changed one, while `shouldContinue` returns
-    /// `true` for the bottom of the units so far.
+    /// `true` for the bottom of the units so far and the next unit holds at most
+    /// `maximumUnitLength` UTF-16 code units of source.
     private nonisolated static func layOut(
         _ work: Work,
         width: CGFloat,
         style: LayoutStyle,
+        maximumUnitLength: Int = .max,
         while shouldContinue: (_ bottom: CGFloat) -> Bool = { _ in true }
     ) -> LaidOutBlock {
         let plan = LayoutUnits(of: work.block, source: work.source)
@@ -857,7 +898,9 @@ package final class ReplyLayout {
         var units: [(layout: BlockLayout, lineRuns: [Range<Int>])] = []
         var offset: CGFloat = 0
         while firstUnit + units.count < plan.count,
-            units.last.map({ shouldContinue(offset + $0.layout.height) }) ?? true
+            units.last.map({ shouldContinue(offset + $0.layout.height) }) ?? true,
+            sourceLength(ofUnit: firstUnit + units.count, in: plan, of: work.block)
+                <= maximumUnitLength
         {
             let layout = BlockLayout(
                 block: work.block,

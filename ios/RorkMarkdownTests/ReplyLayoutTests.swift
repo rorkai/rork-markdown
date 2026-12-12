@@ -228,3 +228,23 @@ func fullReplacementReplacesPlainText() async {
     await reply.laidOut()
     #expect(reply.allUnits().map(\.layout.text) == ["Other"])
 }
+
+@MainActor
+@Test("A first screen leaves a paragraph too long to lay out within a frame to the next job")
+func firstScreenLeavesLongParagraphToTheJob() async {
+    let long = String(repeating: "A sentence that keeps the paragraph going. ", count: 200)
+    let document = TestDocument([
+        .paragraph([.text("Short opening.")]), .paragraph([.text(long)]),
+    ])
+    let jobs = HeldJobs()
+    let reply = unlaidOut(document, jobs: jobs)
+    reply.synchronousBudget = .zero
+    reply.layOutFirstScreen(in: 0..<2_000)
+    #expect(reply.allUnits().map(\.layout.text) == ["Short opening."])
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.laidOut()
+    let whole = await laidOutAtOnce(document)
+    #expect(lines(of: reply) == lines(of: whole))
+    #expect(reply.height == whole.height)
+}
