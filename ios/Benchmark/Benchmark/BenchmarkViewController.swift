@@ -148,7 +148,12 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             updateTimer = Timer(timeInterval: Scenario.updateInterval, repeats: true) {
                 [weak self] _ in
                 MainActor.assumeIsolated {
-                    self?.messages.last?.streamNextUpdate()
+                    guard let self else {
+                        return
+                    }
+                    self.meter.measureUpdate {
+                        self.messages.last?.streamNextUpdate()
+                    }
                 }
             }
             if let updateTimer {
@@ -169,6 +174,10 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                 + [Message(reply, streamingFrom: max(0, reply.source.count - streamed))]
         case .streamCode:
             return earlier() + [Message(BenchmarkDocuments.codeReply(), streamingFrom: 0)]
+        case .streamLongCode:
+            let reply = BenchmarkDocuments.longCodeReply()
+            return earlier()
+                + [Message(reply, streamingFrom: max(0, reply.source.count - streamed))]
         case .streamScripts:
             return earlier() + [Message(BenchmarkDocuments.scriptsReply(), streamingFrom: 0)]
         case .streamTable:
