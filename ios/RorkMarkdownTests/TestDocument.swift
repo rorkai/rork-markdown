@@ -20,6 +20,9 @@ indirect enum TestBlock {
     case quote([TestBlock])
     case list(TestList)
     case code(info: String, lines: [String])
+
+    /// A table whose first row is its header.
+    case table([[[TestInline]]])
 }
 
 /// A list of a test document.
@@ -125,6 +128,27 @@ struct TestDocument {
                 segment(line + "\n")
             }
             write("```")
+            close(index)
+        case let .table(rows):
+            let index = open(.table)
+            for (position, cells) in rows.enumerated() {
+                if position == 1 {
+                    write("\n|" + String(repeating: "---|", count: cells.count))
+                }
+                if position > 0 {
+                    write("\n")
+                }
+                let row = open(.row, flags: position == 0 ? 1 : 0)
+                write("|")
+                for cell in cells {
+                    write(" ")
+                    let cellIndex = open(.cell)
+                    add(cell)
+                    close(cellIndex)
+                    write(" |")
+                }
+                close(row)
+            }
             close(index)
         }
     }

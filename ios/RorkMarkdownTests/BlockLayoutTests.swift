@@ -21,7 +21,7 @@ func baselineDistanceFollowsLineHeight(size: TextSize, rule: LineHeightRule) thr
     let block = try #require(document.blocks.first)
     let layout = BlockLayout(
         block: block,
-        source: document.source,
+        source: SourceSpan(document.source),
         style: style,
         width: LayoutSample.width
     )
@@ -152,7 +152,7 @@ func drawingResolvesColoursWithTraits() throws {
     let block = try #require(document.blocks.first)
     let layout = BlockLayout(
         block: block,
-        source: document.source,
+        source: SourceSpan(document.source),
         style: TextSize.standard.style,
         width: LayoutSample.width
     )
@@ -207,7 +207,7 @@ func deeplyNestedBlockLaysOut(kind: RecordKind) throws {
     style.quoteRuleColor = .clear
     let layout = BlockLayout(
         block: PatchBlock(id: 1, records: records),
-        source: source,
+        source: SourceSpan(source),
         style: style,
         width: LayoutSample.width
     )
@@ -217,4 +217,62 @@ func deeplyNestedBlockLaysOut(kind: RecordKind) throws {
         ink.minX >= -pixel && ink.maxX <= layout.width + pixel,
         "The nested text draws from \(ink.minX) to \(ink.maxX), outside the block's width."
     )
+}
+
+@Test(
+    "Laying out a block unit by unit puts every line where laying it out whole does",
+    arguments: LayoutSamples.blockTypes.filter { $0.name.contains("list") } + [
+        LayoutSample(
+            name: "long code block",
+            document: TestDocument([
+                .code(info: "", lines: (1...70).map { "let value\($0) = scale(\($0), by: 2)" })
+            ])
+        )
+    ],
+    [LineHeightRule.natural, .exact(points: 24)]
+)
+func unitLayoutMatchesWholeLayout(sample: LayoutSample, rule: LineHeightRule) throws {
+    for size in TextSize.allCases {
+        var style = size.style
+        style.body.lineHeight = rule
+        style.code.lineHeight = rule
+        let block = try #require(sample.document.blocks.first)
+        let whole = BlockLayout(
+            block: block,
+            source: SourceSpan(sample.document.source),
+            style: style,
+            width: LayoutSample.width
+        )
+        let units = LayoutUnits(of: block, source: SourceSpan(sample.document.source))
+        var origin: CGFloat = 0
+        var baselines: [CGFloat] = []
+        var previous: BlockLayout?
+        for unit in 0..<units.count {
+            let layout = BlockLayout(
+                block: block,
+                source: SourceSpan(sample.document.source),
+                style: style,
+                width: LayoutSample.width,
+                children: units.children(ofUnit: unit)
+            )
+            if let previous {
+                origin += previous.advance + layout.leadingSpacing
+            }
+            baselines += layout.lines.map { origin + $0.baseline }
+            previous = layout
+        }
+        let wholeBaselines = whole.lines.map(\.baseline)
+        let largestDifference = zip(baselines, wholeBaselines).map { abs($0 - $1) }.max() ?? 0
+        #expect(units.count > 1, "The sample lays out as one unit.")
+        #expect(baselines.count == wholeBaselines.count)
+        #expect(
+            largestDifference < 0.01,
+            "At \(size), a unit's line sits \(largestDifference) points from where the whole block puts it."
+        )
+        let height = origin + (previous?.height ?? 0)
+        #expect(
+            abs(height - whole.height) <= 1,
+            "The units are \(height) tall, the block \(whole.height)."
+        )
+    }
 }

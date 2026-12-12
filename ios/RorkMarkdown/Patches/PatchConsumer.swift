@@ -62,6 +62,57 @@ package struct PatchDelivery: Equatable, Sendable {
 
     /// The diagnostics of an applied patch, including those whose code the consumer does not know.
     package var diagnostics: [PatchDiagnostic] = []
+
+    /// What an applied patch changed in the model.
+    ///
+    /// It is empty for every other outcome.
+    package var changes = PatchChanges()
+}
+
+/// The blocks that one applied patch inserted, changed or removed.
+///
+/// A renderer lays out again only what changed. If a block's records changed from some index on,
+/// the records before that index still say the same thing, apart from the range ends and subtree
+/// sizes of the records that hold the changed run. A Replace updates those in place, and they do
+/// not count as changes.
+package struct PatchChanges: Equatable, Sendable {
+    /// Whether the patch replaced the whole model, in which case every block counts as changed.
+    package var isFullReplacement = false
+
+    /// For each block that the patch inserted or changed, the index of its first changed record.
+    ///
+    /// An inserted block maps to 0.
+    package var changedBlocks: [UInt64: Int] = [:]
+
+    /// The ids of the blocks that the patch removed and did not insert again.
+    package var removedBlocks: Set<UInt64> = []
+
+    /// Whether the patch started Plain text from here.
+    package var startsPlainText = false
+
+    /// Creates an empty set of changes.
+    package init() {}
+
+    mutating func record(_ operation: PatchOperation) {
+        switch operation {
+        case .insert(let block, _, _):
+            changedBlocks[block] = 0
+            removedBlocks.remove(block)
+        case .replace(let block, let run):
+            markChanged(block, from: Int(run.start))
+        case .update(let block, let index, _, _, _, _):
+            markChanged(block, from: Int(index))
+        case .remove(let block):
+            changedBlocks.removeValue(forKey: block)
+            removedBlocks.insert(block)
+        case .plainTextFromHere:
+            startsPlainText = true
+        }
+    }
+
+    private mutating func markChanged(_ block: UInt64, from index: Int) {
+        changedBlocks[block] = min(changedBlocks[block] ?? index, index)
+    }
 }
 
 /// The platform side of patch format 1.0, which holds the source text and the model of one reply.
@@ -199,7 +250,12 @@ package struct PatchConsumer: Sendable {
             } else {
                 try model.apply(body.operations, source: text)
             }
-            return commit(header: header, diagnostics: body.diagnostics)
+            var changes = PatchChanges()
+            changes.isFullReplacement = isFullReplacement
+            for operation in body.operations {
+                changes.record(operation)
+            }
+            return commit(header: header, diagnostics: body.diagnostics, changes: changes)
         } catch {
             return reject(error, isFullReplacement: isFullReplacement)
         }
@@ -207,7 +263,8 @@ package struct PatchConsumer: Sendable {
 
     private mutating func commit(
         header: PatchHeader,
-        diagnostics: [PatchDiagnostic]
+        diagnostics: [PatchDiagnostic],
+        changes: PatchChanges
     ) -> PatchDelivery {
         revision = header.newRevision
         if header.isFullReplacement {
@@ -217,7 +274,8 @@ package struct PatchConsumer: Sendable {
         return PatchDelivery(
             outcome: .applied,
             replacedInput: header.replacedInput,
-            diagnostics: diagnostics
+            diagnostics: diagnostics,
+            changes: changes
         )
     }
 

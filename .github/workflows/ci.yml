@@ -121,5 +121,7 @@ jobs:
           echo "DESTINATION=platform=iOS Simulator,id=$udid" >> "$GITHUB_ENV"
       - name: Test
         run: make test
+      - name: Build the benchmark app
+        run: make benchmark-build
       - name: Build the documentation
         run: make docs
