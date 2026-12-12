@@ -49,6 +49,8 @@ Each dependency costs supply chain risk, an API that can break, build time in ev
 
 The Swift package has no dependencies today. The Android library depends only on the Kotlin standard library, which the Android Gradle Plugin adds to every Kotlin module. Its unit tests use kotlin-test with JUnit Jupiter 6. `android/gradle/libs.versions.toml` pins the JUnit version, and the Kotlin Gradle Plugin sets kotlin-test to the version of the Kotlin compiler (2026-12-10). The checks parse what they read with maintained parsers. The `xtask` crate depends on comrak for Markdown and on the lexer of the Rust compiler, which ra-ap-rustc_lexer publishes, for Rust. comrak is also the reference parser that `make check-spec` compares the core with. The `ios/CheckSwift` package depends on swift-syntax for Swift. None of them ship to apps that use the library.
 
+The Rust core has no dependencies either. What CommonMark needs to know about single characters, such as which ones are punctuation and what each one folds to, comes from tables in `crates/rork-markdown-core/src/characters/tables.rs`. `make tables` writes that file from the Unicode Character Database 18.0.0 and from the HTML Standard's `entities.json`, which the Makefile pins by version and SHA-256. `make check-tables` fails when the committed file differs from what the generator writes. A new Unicode version changes `UNICODE_VERSION` and the two checksums in the Makefile, the tables and the version in `NOTICE` in one pull request.
+
 ## Public API
 
 - Names follow the [Swift API Design Guidelines](https://www.swift.org/documentation/api-design-guidelines/). A call site reads as plain English, and argument labels make the role of each argument clear.

@@ -109,4 +109,4 @@ Report a security problem privately, as [SECURITY.md](SECURITY.md) explains.
 
 ## License
 
-rork-markdown is available under the Apache License 2.0. See [LICENSE](LICENSE) for the full text.
+rork-markdown is available under the Apache License 2.0. See [LICENSE](LICENSE) for the full text. The core includes Unicode and HTML data under their own licences, which [NOTICE](NOTICE) holds.
