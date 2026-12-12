@@ -27,6 +27,9 @@ final class FrameMeter: NSObject {
     var onFrame: ((CADisplayLink) -> Void)?
 
     private var link: CADisplayLink?
+    /// Observers of the main run loop's turns.
+    ///
+    /// They observe only the main run loop, so their handlers run on the main actor.
     private var observers: [CFRunLoopObserver] = []
     private var warmUpEnds: CFTimeInterval = 0
     private var measuringSince: CFTimeInterval?

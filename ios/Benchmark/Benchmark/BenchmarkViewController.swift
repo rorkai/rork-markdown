@@ -14,6 +14,9 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     private var messages: [Message] = []
     private let collectionView: UICollectionView
     private var meter = FrameMeter()
+    /// Streams the next update of the last message.
+    ///
+    /// The timer runs only on the main run loop, so its handler runs on the main actor.
     private var updateTimer: Timer?
     private var followsEnd = false
     private var scrollDirection: CGFloat = 0
