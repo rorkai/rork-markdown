@@ -227,7 +227,13 @@ func deeplyNestedBlockLaysOut(kind: RecordKind) throws {
             document: TestDocument([
                 .code(info: "", lines: (1...70).map { "let value\($0) = scale(\($0), by: 2)" })
             ])
-        )
+        ),
+        LayoutSample(
+            name: "long HTML block",
+            document: TestDocument([
+                .html(lines: (1...70).map { "<p>Row \($0) of the table</p>" })
+            ])
+        ),
     ],
     [LineHeightRule.natural, .exact(points: 24)]
 )

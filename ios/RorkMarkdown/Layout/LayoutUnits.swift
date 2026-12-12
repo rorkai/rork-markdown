@@ -1,16 +1,16 @@
 /// The parts of a block that lay out on their own, so that a block that grows at its end is laid
 /// out again only from the part that changed.
 ///
-/// A list splits into its items, a table into its rows, and code and math into runs of whole lines.
-/// Every other block is one unit. Each unit holds its own copy of the records and the source that
-/// it reads. A layout job can then read units while the reply goes on changing, and the units hold
-/// no reference to the reply's records or source.
+/// A list splits into its items, a table into its rows, and code, math and HTML into runs of whole
+/// lines. Every other block is one unit. Each unit holds its own copy of the records and the
+/// source that it reads. A layout job can then read units while the reply goes on changing, and
+/// the units hold no reference to the reply's records or source.
 package struct LayoutUnits: Sendable {
-    /// The number of code or math lines in one unit.
+    /// The number of code, math or HTML lines in one unit.
     ///
     /// Laying out a run of this many lines takes a few milliseconds off the main thread, and a
     /// long block still splits into units that each fit on a screen.
-    static let codeLinesPerUnit = 32
+    static let linesPerUnit = 32
 
     /// The units in document order.
     ///
@@ -145,7 +145,7 @@ package struct LayoutUnits: Sendable {
         switch root.kind {
         case .list, .table:
             starts = Array(childIndexes.indices)
-        case .code, .math:
+        case .code, .math, .html:
             starts = Self.lineRunStarts(of: childIndexes, in: block, source: source)
         default:
             starts = []
@@ -176,8 +176,7 @@ package struct LayoutUnits: Sendable {
         return first
     }
 
-    /// Returns the positions among the children that start each run of ``codeLinesPerUnit``
-    /// lines.
+    /// Returns the positions among the children that start each run of ``linesPerUnit`` lines.
     ///
     /// A line can hold more than one segment, such as a tab that indentation took only in part
     /// followed by the rest of the line, so a run ends only after a segment that ends a line.
@@ -189,7 +188,7 @@ package struct LayoutUnits: Sendable {
         var starts = [0]
         var lines = 0
         for (position, index) in childIndexes.enumerated() {
-            if lines == codeLinesPerUnit {
+            if lines == linesPerUnit {
                 starts.append(position)
                 lines = 0
             }
