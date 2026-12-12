@@ -213,10 +213,9 @@ fn check_spec(spec: &str) -> u8 {
         println!("{known}");
     }
     println!(
-        "Compared the blocks of {} examples with comrak, {} of them known to differ, and left out {} that hold containers. Streamed {} of {}.",
+        "Compared the blocks of {} examples with comrak, {} of them known to differ. Streamed {} of {}.",
         report.compared,
         report.known.len(),
-        report.left_out,
         report.streamed,
         examples.len()
     );

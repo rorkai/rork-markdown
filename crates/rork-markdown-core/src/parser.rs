@@ -9,16 +9,19 @@ use crate::writer::Writer;
 ///
 /// Each call to [`push`](Self::push) reads a chunk of UTF-8 and returns a patch for what became
 /// visible. A line shows once the rest of it can no longer change its kind, so a line that more
-/// text could still turn into a heading, a thematic break, a code fence or an HTML block stays out
-/// of the model until then. [`finish`](Self::finish) settles everything that waits. The model after
+/// text could still turn into a heading, a thematic break, a code fence, an HTML block or a list
+/// item stays out of the model until then. [`finish`](Self::finish) settles everything that waits. The model after
 /// any chunk equals the model that one push of all the text so far gives, and after the finish it
 /// equals a parse of the whole reply. Offsets in the model count UTF-16 code units.
 ///
 /// The work for a chunk grows with its length, except when the chunk settles text that waited,
 /// which then shows at once. Over a whole reply, the work grows linearly with its length.
 ///
-/// The parser reads leaf blocks so far. Text inside paragraphs and headings shows as it is, and
-/// lines that start quotes or lists read as paragraph text.
+/// The parser reads quotes, lists and leaf blocks, while text inside paragraphs and headings shows
+/// as it is. A list shows as tight until a blank line inside it turns it loose, which sets the
+/// loose flag of a list record that showed already. Records nest at most 63 levels below the root
+/// of their block, so a reply that nests deeper shows as plain text from the first line that would
+/// go past that depth.
 #[derive(Clone, Debug)]
 pub struct Parser {
     source: Source,

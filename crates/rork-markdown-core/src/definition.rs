@@ -136,9 +136,12 @@ impl Definitions {
         self.state = State::Done;
     }
 
+    /// Reads one byte of a line.
+    ///
+    /// A NUL reads as U+FFFD, as the Markdown spec asks, so it is not a control character here.
     fn step(&mut self, byte: u8) {
         let space = matches!(byte, b' ' | b'\t');
-        let control = byte < 0x20 || byte == 0x7F;
+        let control = matches!(byte, 0x01..0x20 | 0x7F);
         self.state = match self.state {
             State::Start if byte == b'[' => State::Label {
                 length: 0,
@@ -151,10 +154,10 @@ impl Definitions {
                 blank,
             } => {
                 let length = length + usize::from(byte & 0xC0 != 0x80);
-                if length > LABEL_LIMIT || (!escaped && byte == b'[') {
-                    self.fail()
-                } else if !escaped && byte == b']' {
+                if !escaped && byte == b']' {
                     if blank { self.fail() } else { State::Colon }
+                } else if length > LABEL_LIMIT || (!escaped && byte == b'[') {
+                    self.fail()
                 } else {
                     State::Label {
                         length,

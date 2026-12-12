@@ -3,15 +3,15 @@
 //! The spec is not part of the repository, so `make check-spec` downloads a pinned copy first.
 //! Each example goes through two checks.
 //!
-//! - Its blocks must match the blocks that comrak finds, one for one. Examples whose blocks hold
-//!   quotes or lists are left out until the parser reads containers.
+//! - Its blocks must match the blocks that comrak finds, one for one, with the quotes, lists and
+//!   list items that hold them.
 //! - It must stream. At every byte the reference consumer applies the patch, and its model equals
 //!   a fresh parse of the text so far. A parse that splits the text in two at any byte ends with
 //!   the model that one push gives, and after the finish with a one-shot parse.
 
 use std::fmt::Write as _;
 
-use comrak::nodes::{AstNode, NodeValue};
+use comrak::nodes::{AstNode, ListDelimType, ListType, NodeValue};
 use comrak::{Arena, Options, parse_document};
 use rork_markdown_core::{Document, Kind, Parser};
 use rork_markdown_oracle::{Consumer, Outcome};
@@ -39,7 +39,6 @@ pub struct Report {
     pub problems: Vec<String>,
     pub known: Vec<String>,
     pub compared: usize,
-    pub left_out: usize,
     pub streamed: usize,
 }
 
@@ -76,28 +75,24 @@ pub fn check(examples: &[Example]) -> Report {
     let mut report = Report::default();
     for example in examples {
         let context = format!("Example {} ({})", example.number, example.section);
-        match expected_blocks(&example.markdown) {
-            Some(expected) => {
-                report.compared += 1;
-                let found = blocks(&one_shot(&example.markdown), &example.markdown);
-                let known = KNOWN
-                    .iter()
-                    .find(|(number, _)| *number == example.number)
-                    .map(|(_, reason)| *reason);
-                match (found == expected, known) {
-                    (true, None) => {}
-                    (true, Some(_)) => report.problems.push(format!(
-                        "{context} now has the blocks that comrak finds. Remove it from the known differences."
-                    )),
-                    (false, Some(reason)) => report.known.push(format!("{context} differs. {reason}")),
-                    (false, None) => report.problems.push(format!(
-                        "{context} has other blocks than comrak finds.\n  comrak: {}\n  parser: {}",
-                        expected.join("\n          "),
-                        found.join("\n          ")
-                    )),
-                }
-            }
-            None => report.left_out += 1,
+        let expected = expected_blocks(&example.markdown);
+        report.compared += 1;
+        let found = blocks(&one_shot(&example.markdown), &example.markdown);
+        let known = KNOWN
+            .iter()
+            .find(|(number, _)| *number == example.number)
+            .map(|(_, reason)| *reason);
+        match (found == expected, known) {
+            (true, None) => {}
+            (true, Some(_)) => report.problems.push(format!(
+                "{context} now has the blocks that comrak finds. Remove it from the known differences."
+            )),
+            (false, Some(reason)) => report.known.push(format!("{context} differs. {reason}")),
+            (false, None) => report.problems.push(format!(
+                "{context} has other blocks than comrak finds.\n  comrak: {}\n  parser: {}",
+                expected.join("\n          "),
+                found.join("\n          ")
+            )),
         }
         if let Err(problem) = stream(&example.markdown) {
             report.problems.push(format!("{context} {problem}"));
@@ -245,44 +240,64 @@ fn consumer_model(consumer: &Consumer) -> String {
     text
 }
 
-/// Describes the blocks that the parser found, one line for each, in the form that
-/// [`expected_blocks`] uses.
+/// Describes the blocks that the parser found, in the form that [`expected_blocks`] uses.
 fn blocks(document: &Document, text: &str) -> Vec<String> {
     let offsets = Utf16::new(text);
-    document
-        .blocks
-        .iter()
-        .map(|block| {
-            let Some(root) = block.records.first() else {
-                return String::from("empty block");
-            };
+    let mut described = Vec::new();
+    for block in &document.blocks {
+        if block.records.is_empty() {
+            described.push(String::from("empty block"));
+        }
+        for (index, record) in block.records.iter().enumerate() {
+            if record.kind.is_segment() {
+                continue;
+            }
+            let subtree = &block.records[index + 1..index + record.size as usize];
             let mut shown = String::new();
-            for record in &block.records[1..] {
-                match record.kind {
-                    Kind::Replaced => shown.push_str(document.strings.get(record.values[0])),
-                    _ => shown.push_str(offsets.slice(record.start, record.end)),
+            for segment in subtree {
+                match segment.kind {
+                    Kind::Replaced => shown.push_str(document.strings.get(segment.values[0])),
+                    _ => shown.push_str(offsets.slice(segment.start, segment.end)),
                 }
             }
-            let range = format!("{}..{}", root.start, root.end);
-            match root.kind {
+            let mut start = record.start;
+            if matches!(record.kind, Kind::Code | Kind::Html) && record.flags & 1 == 0 {
+                start += offsets.blank_units(record.start, record.end);
+            }
+            let range = format!("{start}..{}", record.end);
+            let description = match record.kind {
                 Kind::Paragraph => format!("paragraph {range}"),
                 Kind::Heading => format!(
                     "heading level={} setext={} {range}",
-                    root.values[0],
-                    root.flags & 1 == 1
+                    record.values[0],
+                    record.flags & 1 == 1
                 ),
                 Kind::ThematicBreak => format!("thematic-break {range}"),
                 Kind::Code => format!(
                     "code fenced={} info={:?} {range} {:?}",
-                    root.flags & 1 == 1,
-                    document.strings.get(root.values[0]),
+                    record.flags & 1 == 1,
+                    document.strings.get(record.values[0]),
                     literal(&shown)
                 ),
                 Kind::Html => format!("html {range} {:?}", literal(&shown)),
+                Kind::Quote => format!("quote {range}"),
+                Kind::List if record.flags & 1 == 1 => format!(
+                    "list ordered start={} delimiter={:?} loose={} {range}",
+                    record.values[0],
+                    char::from_u32(record.values[1]).unwrap_or('?'),
+                    record.flags & 2 == 2
+                ),
+                Kind::List => format!("list bullet loose={} {range}", record.flags & 2 == 2),
+                Kind::Item => format!("item {range}"),
                 kind => format!("{kind:?} {range}"),
-            }
-        })
-        .collect()
+            };
+            described.push(format!(
+                "{}{description}",
+                "  ".repeat(usize::from(record.depth))
+            ));
+        }
+    }
+    described
 }
 
 /// Writes the text of a code or HTML block as comrak gives it, with each line ended by LF.
@@ -294,33 +309,47 @@ fn literal(shown: &str) -> String {
     text
 }
 
-/// Describes the blocks that comrak finds, or returns `None` when they hold a container.
+/// Describes the blocks that comrak finds, with a line for each block and for each block inside
+/// a container, indented by its depth.
 ///
 /// The ranges follow the parser's conventions, which differ from comrak's source positions in
-/// two ways. Indented code and HTML blocks start at the start of their first line, because their
-/// segments cover the indentation that they keep. A code or HTML block whose last line is a
-/// content line also covers that line's line ending, because the line's segment does.
-fn expected_blocks(text: &str) -> Option<Vec<String>> {
+/// three ways.
+///
+/// - Indented code and HTML blocks start at their first byte that is not a space or a tab on
+///   both sides, because the parser's segments cover the indentation that they keep.
+/// - A code or HTML block whose last line is a content line also covers that line's line ending,
+///   because the line's segment does. When the reply ends such a block, comrak's range stops
+///   before the blank lines at its end, though its text holds them, so the range covers them.
+/// - A container ends no earlier than the last block inside it.
+fn expected_blocks(text: &str) -> Vec<String> {
     let arena = Arena::new();
     let root = parse_document(&arena, text, &Options::default());
     let lines = Lines::new(text);
     let offsets = Utf16::new(text);
-    let mut blocks = Vec::new();
+    let mut described = Vec::new();
     for node in root.children() {
-        blocks.push(expected_block(node, &lines, &offsets)?);
+        expected_block(node, 0, &lines, &offsets, &mut described);
     }
-    Some(blocks)
+    described
 }
 
-fn expected_block<'a>(node: &'a AstNode<'a>, lines: &Lines, offsets: &Utf16) -> Option<String> {
+/// Describes a block and the blocks inside it, and returns the end of its range.
+fn expected_block<'a>(
+    node: &'a AstNode<'a>,
+    depth: usize,
+    lines: &Lines,
+    offsets: &Utf16,
+    described: &mut Vec<String>,
+) -> usize {
     let data = node.data.borrow();
     let position = data.sourcepos;
     let mut start = lines.offset(position.start.line, position.start.column);
     let mut end = lines.end(position.end.line, position.end.column);
-    let line_start = lines.offset(position.start.line, 1);
+    let index = described.len();
+    described.push(String::new());
     let range =
         |start: usize, end: usize| format!("{}..{}", offsets.units(start), offsets.units(end));
-    Some(match &data.value {
+    let description = match &data.value {
         NodeValue::Paragraph => format!("paragraph {}", range(start, end)),
         NodeValue::Heading(heading) => format!(
             "heading level={} setext={} {}",
@@ -331,11 +360,14 @@ fn expected_block<'a>(node: &'a AstNode<'a>, lines: &Lines, offsets: &Utf16) -> 
         NodeValue::ThematicBreak(_) => format!("thematic-break {}", range(start, end)),
         NodeValue::CodeBlock(code) => {
             if !code.fenced {
-                start = line_start;
+                start = lines.after_blanks(start);
             }
             let open = !code.fenced || !code.closed;
             if open && !code.literal.is_empty() {
                 end = lines.after_ending(end);
+            }
+            if code.fenced && !code.closed {
+                end = lines.after_lines(end, trailing_blank_lines(&code.literal));
             }
             format!(
                 "code fenced={} info={:?} {} {:?}",
@@ -347,10 +379,50 @@ fn expected_block<'a>(node: &'a AstNode<'a>, lines: &Lines, offsets: &Utf16) -> 
         }
         NodeValue::HtmlBlock(html) => {
             end = lines.after_ending(end);
-            format!("html {} {:?}", range(line_start, end), html.literal)
+            end = lines.after_lines(end, trailing_blank_lines(&html.literal));
+            format!(
+                "html {} {:?}",
+                range(lines.after_blanks(start), end),
+                html.literal
+            )
         }
-        _ => return None,
-    })
+        NodeValue::BlockQuote | NodeValue::List(_) | NodeValue::Item(_) => {
+            for child in node.children() {
+                end = end.max(expected_block(child, depth + 1, lines, offsets, described));
+            }
+            match &data.value {
+                NodeValue::List(list) if list.list_type == ListType::Ordered => format!(
+                    "list ordered start={} delimiter={:?} loose={} {}",
+                    list.start,
+                    match list.delimiter {
+                        ListDelimType::Period => '.',
+                        ListDelimType::Paren => ')',
+                    },
+                    !list.tight,
+                    range(start, end)
+                ),
+                NodeValue::List(list) => {
+                    format!("list bullet loose={} {}", !list.tight, range(start, end))
+                }
+                NodeValue::Item(_) => format!("item {}", range(start, end)),
+                _ => format!("quote {}", range(start, end)),
+            }
+        }
+        value => format!("{value:?} {}", range(start, end)),
+    };
+    described[index] = format!("{}{description}", "  ".repeat(depth));
+    end
+}
+
+/// Counts the lines at the end of a literal that hold only spaces and tabs.
+fn trailing_blank_lines(literal: &str) -> usize {
+    let Some(lines) = literal.strip_suffix('\n') else {
+        return 0;
+    };
+    lines
+        .rsplit('\n')
+        .take_while(|line| line.bytes().all(|byte| byte == b' ' || byte == b'\t'))
+        .count()
 }
 
 /// The byte offset of each line of a text, which turns comrak's source positions into offsets.
@@ -403,6 +475,26 @@ impl<'a> Lines<'a> {
         end.min(self.text.len())
     }
 
+    /// Returns the offset of the first byte from `offset` on that is not a space or a tab.
+    fn after_blanks(&self, offset: usize) -> usize {
+        let rest = &self.text.as_bytes()[offset..];
+        offset
+            + rest
+                .iter()
+                .take_while(|&&byte| byte == b' ' || byte == b'\t')
+                .count()
+    }
+
+    /// Returns the offset after `count` more lines, from the start of a line at `offset`.
+    fn after_lines(&self, offset: usize, count: usize) -> usize {
+        let line = self.starts.partition_point(|&start| start <= offset);
+        self.starts
+            .get(line - 1 + count)
+            .copied()
+            .unwrap_or(self.text.len())
+            .max(offset)
+    }
+
     /// Returns the offset after the line ending at `offset`, or `offset` when none starts there.
     fn after_ending(&self, offset: usize) -> usize {
         let rest = &self.text.as_bytes()[offset..];
@@ -427,6 +519,16 @@ impl<'a> Utf16<'a> {
 
     fn units(&self, byte: usize) -> usize {
         self.text[..byte].encode_utf16().count()
+    }
+
+    /// Returns the number of spaces and tabs that start the text from `start` to `end`.
+    fn blank_units(&self, start: u32, end: u32) -> u32 {
+        let blanks = self
+            .slice(start, end)
+            .bytes()
+            .take_while(|&byte| byte == b' ' || byte == b'\t')
+            .count();
+        u32::try_from(blanks).unwrap_or(u32::MAX)
     }
 
     fn slice(&self, start: u32, end: u32) -> &'a str {
@@ -473,16 +575,13 @@ mod tests {
     }
 
     #[test]
-    fn accepts_leaf_blocks_that_match_comrak_and_leaves_out_containers() {
+    fn accepts_blocks_that_match_comrak() {
         let report = check(&examples(&spec(&[
             "Title\n===\n\n    code\n\n~~~ sh\nls\n~~~\n<div>\n\n[a]: /b\n***\n",
-            "> quoted\n",
+            "> quoted\nlazy\n\n1) one\n\n2) two\n   - nested\n",
         ])));
         assert!(report.problems.is_empty(), "{:?}", report.problems);
-        assert_eq!(
-            (report.compared, report.left_out, report.streamed),
-            (1, 1, 2)
-        );
+        assert_eq!((report.compared, report.streamed), (2, 2));
     }
 
     /// The parser does not decode entities yet, so an info string that holds one differs.
