@@ -54,6 +54,20 @@ Fixtures live in a `Fixtures` directory next to the tests that read them. Fixtur
 
 Pixel comparisons depend on the simulator model, the iOS version and the fonts it ships, so each reference image names the simulator and runtime that produced it.
 
+## The demo app
+
+The demo app in `ios/Demo` shows the `Markdown` view in a chat, the way an app uses the package. `make demo` builds it in Release and opens it on the newest iPhone simulator or on `SIMULATOR`. `DEMO_SCENARIO` picks the conversation it opens with, and its Scenarios menu switches to another one.
+
+| Scenario | What it shows |
+| --- | --- |
+| `chat` | A finished reply with headings, lists, a quote and code blocks. |
+| `streaming` | A reply that streams in 32 characters every 80 ms. |
+| `long` | A reply of about 34 KB, which shows its last screen in its first frame. |
+| `rtl` | An Arabic reply in a right-to-left layout. |
+| `styled` | Custom heading and code block styles, text attributes and block spacing. |
+
+The sample replies are invented, and their links point only to example.com.
+
 ## Benchmarks
 
 Performance numbers in a pull request come from a benchmark, measured this way.
@@ -64,7 +78,7 @@ Performance numbers in a pull request come from a benchmark, measured this way.
 
 A timing from a simulator compares two versions of the code. It says nothing about how fast a phone is, so name the hardware with every number.
 
-The benchmark app in `ios/Benchmark` streams and scrolls replies in a collection view, the way a chat shows them. It builds the library's sources into the app, so it can use the package's internal API before the library has a public one. `make benchmark` builds it in Release, runs it on the newest iPhone simulator or on `SIMULATOR`, and prints one `BENCHMARK` line of JSON for each scenario. `BENCHMARK_ARGUMENTS="-scenario stream-code,scroll-long -seconds 20"` picks the scenarios and how long each one runs.
+The benchmark app in `ios/Benchmark` streams and scrolls replies in a collection view, the way a chat shows them. It builds the library's sources into the app, so it can drive the package's internal layout API directly. `make benchmark` builds it in Release, runs it on the newest iPhone simulator or on `SIMULATOR`, and prints one `BENCHMARK` line of JSON for each scenario. `BENCHMARK_ARGUMENTS="-scenario stream-code,scroll-long -seconds 20"` picks the scenarios and how long each one runs.
 
 The documents are synthetic. Each scenario lays out its finished messages in the background before it starts, the way an app lays out a conversation as it loads, except `scroll-transcript-cold`. Streaming reveals 40 UTF-16 code units every 80 ms, about 500 characters per second, and follows the end of the reply. These are the scenarios.
 
