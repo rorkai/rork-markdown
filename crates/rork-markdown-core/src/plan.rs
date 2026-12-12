@@ -302,10 +302,11 @@ impl Planner<'_> {
     /// once no later Replace names the record. Before that, it gives the larger of the record's
     /// old end and the end of what now lies under it, which is the end it gives the record's
     /// child on the chain or, for the run's parent, the end of the run's records. That holds
-    /// every child whether it has changed yet or not, and never passes the record's end after the
-    /// patch. The only range that this can break is that of the record's next sibling, when a
-    /// later group removes that sibling and the record reaches past its start. The check at the
-    /// record's last naming catches that case, and the merged run holds every run inside the
+    /// every child whether it has changed yet or not, and never passes the larger of the record's
+    /// old end and its end after the patch. The old end fits before the record's old next
+    /// sibling, so the only range that this can break is that of the next sibling, when a later
+    /// group removes it and the record's end after the patch reaches past its start. The check at
+    /// the record's last naming catches that case, and the merged run holds every run inside the
     /// record.
     fn conflicts(&self, group: &Group, next: &Group) -> bool {
         let chain = self.chain(group);
