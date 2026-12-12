@@ -1,0 +1,184 @@
+import Foundation
+
+/// The invented messages that the demo shows.
+enum SampleReplies {
+    static let gaugeQuestion = "How do I set up the rain gauge that came with my weather station?"
+
+    static let gaugeAnswer = """
+        # Setting up the rain gauge
+
+        The gauge measures rain in **millimetres** and sends a reading every *five minutes*. \
+        Mount it before you pair it, so the first readings are level.
+
+        ## What you need
+
+        - The gauge and its mounting bracket
+        - Two M4 screws
+        - A spirit level
+        - [ ] Charge the station's battery
+        - [x] Download the station app
+
+        ## Steps
+
+        1. Fix the bracket to a post at least 1 m above the ground.
+        2. Check that the funnel is level, then tighten the screws.
+        3. Hold the pairing button for three seconds until the light blinks.
+
+        > Keep the gauge away from trees and roofs. Water that drips from them adds to the reading.
+
+        The station reports each reading as JSON, which you can read with `curl`:
+
+        ```sh
+        curl https://example.com/api/stations/42/rain
+        ```
+
+        A reply looks like this:
+
+        ```json
+        {
+          "station": 42,
+          "rain_mm": 3.4,
+          "period_minutes": 5
+        }
+        ```
+
+        See the [mounting guide](https://example.com/guides/rain-gauge) for photos of each step.
+        """
+
+    static let hikeQuestion = "Can you plan a day hike for this weekend?"
+
+    static let hikeAnswer = """
+        ## A day on the ridge trail
+
+        The ridge trail is a 14 km loop with about 600 m of climbing. Most people walk it in \
+        **five to six hours**, with a long break at the lake.
+
+        ### Before you leave
+
+        - Check the forecast the evening before. Wind on the ridge is stronger than in the valley.
+        - Pack 2 litres of water each. There is no tap after the car park.
+        - Tell someone where you are going and when you expect to be back.
+
+        ### The route
+
+        1. Start at the north car park and follow the yellow markers through the forest.
+        2. After 4 km, take the left fork up to the ridge.
+        3. Walk along the ridge to the lake, then follow the river back down.
+
+        > The last kilometre before the lake is steep and loose. Walking poles help on the way down.
+
+        ### What to pack
+
+        - A warm layer and a rain jacket, even on a sunny morning
+        - Lunch and two snacks each, because the lake hut sells only drinks
+        - A paper map of the park, since the phone signal drops on the ridge
+        - Sun cream, a hat and sunglasses for the open stretch after the fork
+        - A small first aid kit with plasters for blisters
+        - A bag for your rubbish, as there are no bins after the car park
+
+        ### Timing
+
+        - Car park to the fork, 4 km, about 1 h 10 min
+        - Fork to the ridge, 2 km, about 50 min
+        - Ridge to the lake, 3.5 km, about 1 h 20 min
+        - Lake back to the car park, 4.5 km, about 1 h 45 min
+
+        Plan a break of 45 minutes at the lake. If you reach the fork after 11:00, take the \
+        shorter forest loop instead, so you are off the ridge before the afternoon wind.
+
+        ### If the weather turns
+
+        1. Leave the ridge at the next marked path down. Each one reaches the river trail.
+        2. Follow the river trail back to the car park. It stays in the trees the whole way.
+        3. If you cannot go on, call the park office on the number printed on every marker.
+
+        The river trail adds about 2 km, but it is sheltered and well marked. In fog, keep the \
+        markers in sight and do not cut across the open slope.
+
+        ### Afterwards
+
+        The café at the north car park stays open until 18:00 at weekends. Its terrace looks \
+        back at the ridge, so you can see the whole loop you walked.
+
+        If you want to log your pace, this script turns the times you note at each marker into \
+        minutes per kilometre:
+
+        ```python
+        markers = [(0.0, "09:00"), (4.0, "10:10"), (9.5, "12:20"), (14.0, "14:05")]
+
+        def minutes(clock):
+            hours, minutes = clock.split(":")
+            return int(hours) * 60 + int(minutes)
+
+        for (start_km, start), (end_km, end) in zip(markers, markers[1:]):
+            pace = (minutes(end) - minutes(start)) / (end_km - start_km)
+            print(f"{start_km:>4} to {end_km:>4} km: {pace:.1f} min/km")
+        ```
+
+        The trail map and opening times of the lake hut are on \
+        [the park's page](https://example.com/parks/ridge-trail). Have a good walk!
+        """
+
+    static let manualQuestion = "Paste the whole maintenance manual for the station, please."
+
+    static let longManual: String = {
+        let topics = [
+            "Cleaning the funnel", "Replacing the battery", "Checking the wind vane",
+            "Calibrating the thermometer", "Updating the firmware", "Storing the station",
+        ]
+        var text = "# Station maintenance manual\n\n"
+        for chapter in 1...60 {
+            let topic = topics[(chapter - 1) % topics.count]
+            text += "## \(chapter). \(topic)\n\n"
+            text += """
+                Do this every \(chapter % 4 + 1) months, or sooner after a storm. Turn the station \
+                off first, and wait until the display is dark. Work on a dry day, because damp \
+                parts collect dust that later blocks the sensors.
+
+                - Remove the cover with the key that came in the box.
+                - Wipe each part with a soft, dry cloth, and never use solvents.
+                - Put the cover back and turn the station on again.
+
+                If a reading still looks wrong after this, write down the time, the reading and \
+                the weather, and compare it with the next day's readings before you change \
+                anything else.
+
+
+                """
+        }
+        return text
+    }()
+
+    static let summaryQuestion = "Thanks. What is the one thing I should not forget?"
+
+    static let summaryAnswer = """
+        Turn the station **off** before you open it. Everything else in the manual can wait for \
+        a dry day.
+        """
+
+    static let arabicQuestion = "ما الذي أحتاجه لنزهة في نهاية الأسبوع؟"
+
+    static let arabicAnswer = """
+        ## قائمة النزهة
+
+        هذه قائمة بسيطة لنزهة **قصيرة** في نهاية الأسبوع:
+
+        - خبز طازج وجبن
+        - تفاح أحمر
+        - ماء بارد لكل شخص
+
+        1. اختر مكانًا قريبًا من الظل.
+        2. احمل كيسًا للنفايات.
+
+        > لا تنسَ أن تتحقق من حالة الطقس قبل الخروج.
+
+        يبقى الرمز من اليسار إلى اليمين، مثل `let total = 3`:
+
+        ```swift
+        let items = ["bread", "apples", "water"]
+        print(items.count)
+        ```
+
+        اقرأ المزيد على [الموقع](https://example.com).
+        """
+}

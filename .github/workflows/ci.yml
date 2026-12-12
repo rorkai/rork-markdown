@@ -137,5 +137,7 @@ jobs:
           MISE_EXEC_AUTO_INSTALL: "false"
       - name: Build the benchmark app
         run: make benchmark-build
+      - name: Build the demo app
+        run: make demo-build
       - name: Build the documentation
         run: make docs

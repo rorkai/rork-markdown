@@ -32,6 +32,7 @@ package final class MarkdownSurfaceView: UIView {
                 }
             }
             removeAllTiles()
+            pendingScroll = .none
             replyDidChange(anchorShift: 0)
         }
     }
@@ -46,6 +47,35 @@ package final class MarkdownSurfaceView: UIView {
     /// A scroll view that adds the distance to its content offset keeps that content in place.
     package var onAnchorShift: ((CGFloat) -> Void)?
 
+    /// Whether the view scrolls the enclosing scroll view after a change to the reply, so that
+    /// the reader keeps seeing the same text.
+    ///
+    /// If the scroll view showed the end of its content before the change, it scrolls to the new
+    /// end, unless the reader scrolls first. Otherwise it scrolls by the distance that the change
+    /// moved the text at the top of the visible area. It scrolls in the layout pass that gives
+    /// the view the reply's new height, so the text stays where it is in every frame. Turn this on
+    /// when the host sizes the view to its intrinsic height, as SwiftUI does.
+    package var keepsVisibleContentInPlace = false
+
+    private var pendingScroll = PendingScroll.none
+
+    /// How the view scrolls the enclosing scroll view once it has the reply's new height.
+    private enum PendingScroll {
+        case none
+
+        /// Adds `distance`, the distance that this view's changes moved the visible text, to the
+        /// target of `scroll` and scrolls there.
+        ///
+        /// While the reader drags the scroll view, the view scrolls by `distance` from where the
+        /// reader took it instead.
+        case by(SharedScroll, distance: CGFloat)
+
+        /// Scrolls to the end if the content offset is still the one it was when the view chose
+        /// to.
+        case toEnd(from: CGFloat)
+    }
+
+    private let linkTap = UITapGestureRecognizer()
     private var tiles: [TileKey: TileLayer] = [:]
     private var reusableTiles: [TileLayer] = []
     private weak var scrollView: UIScrollView?
@@ -66,9 +96,8 @@ package final class MarkdownSurfaceView: UIView {
     package override init(frame: CGRect) {
         super.init(frame: frame)
         isOpaque = false
-        addGestureRecognizer(
-            UITapGestureRecognizer(target: self, action: #selector(openTappedLink))
-        )
+        linkTap.addTarget(self, action: #selector(openTappedLink))
+        addGestureRecognizer(linkTap)
         registerForTraitChanges(
             [
                 UITraitUserInterfaceStyle.self,
@@ -106,14 +135,68 @@ package final class MarkdownSurfaceView: UIView {
         if let reply, bounds.width > 0, reply.width != bounds.width {
             reply.setWidth(bounds.width)
         }
+        performPendingScroll()
         updateTiles()
+        if window != nil {
+            reply?.didDraw()
+        }
+    }
+
+    /// Scrolls the enclosing scroll view as ``keepsVisibleContentInPlace`` describes, once the
+    /// view has the reply's height.
+    ///
+    /// Until the host gives the view its new height, the content below the view has not moved, so
+    /// scrolling earlier would move the visible text for a frame.
+    private func performPendingScroll() {
+        let scale = max(1, traitCollection.displayScale)
+        guard abs(bounds.height - intrinsicContentSize.height) <= 1.01 / scale else {
+            return
+        }
+        switch pendingScroll {
+        case .none:
+            return
+        case .by(let scroll, let distance):
+            if let scrollView {
+                if scrollView.isTracking {
+                    scroll.target = scrollView.contentOffset.y
+                }
+                scroll.target += distance
+                scrollView.contentOffset.y = scroll.target
+            }
+        case .toEnd(let offset):
+            if let scrollView, !scrollView.isDragging,
+                abs(scrollView.contentOffset.y - offset) < 1
+            {
+                let insets = scrollView.adjustedContentInset
+                scrollView.contentOffset.y = max(
+                    -insets.top,
+                    scrollView.contentSize.height + insets.bottom - scrollView.bounds.height
+                )
+            }
+        }
+        pendingScroll = .none
+    }
+
+    /// Whether the enclosing scroll view shows the end of its content.
+    private var showsEndOfScrollView: Bool {
+        guard let scrollView else {
+            return false
+        }
+        let end = scrollView.contentSize.height + scrollView.adjustedContentInset.bottom
+        return scrollView.contentOffset.y + scrollView.bounds.height >= end - 1
     }
 
     /// Returns whether a tap starts on a link, so taps elsewhere reach the views below.
+    ///
+    /// UIKit also asks the view about the recognizers of its ancestors, such as the pan of an
+    /// enclosing scroll view, and those begin as they would without the view.
     package override func gestureRecognizerShouldBegin(
         _ gestureRecognizer: UIGestureRecognizer
     ) -> Bool {
-        reply?.link(at: gestureRecognizer.location(in: self)) != nil
+        guard gestureRecognizer === linkTap else {
+            return super.gestureRecognizerShouldBegin(gestureRecognizer)
+        }
+        return reply?.link(at: gestureRecognizer.location(in: self)) != nil
     }
 
     @objc private func openTappedLink(_ recognizer: UITapGestureRecognizer) {
@@ -130,6 +213,23 @@ package final class MarkdownSurfaceView: UIView {
         invalidateIntrinsicContentSize()
         cachedElements = nil
         setNeedsLayout()
+        if keepsVisibleContentInPlace, let scrollView {
+            let offset = scrollView.contentOffset.y
+            switch pendingScroll {
+            case .toEnd(let from) where abs(offset - from) < 1:
+                break
+            case _ where showsEndOfScrollView:
+                pendingScroll = .toEnd(from: offset)
+            case .by(let scroll, let distance):
+                pendingScroll = .by(scroll, distance: distance + anchorShift)
+            case .none, .toEnd:
+                if anchorShift != 0 {
+                    pendingScroll = .by(SharedScroll.current(in: scrollView), distance: anchorShift)
+                } else {
+                    pendingScroll = .none
+                }
+            }
+        }
         if anchorShift != 0 {
             onAnchorShift?(anchorShift)
         }
@@ -143,6 +243,9 @@ package final class MarkdownSurfaceView: UIView {
         let enclosing = ancestor as? UIScrollView
         guard enclosing !== scrollView || offsetObservation == nil else {
             return
+        }
+        if enclosing !== scrollView {
+            pendingScroll = .none
         }
         scrollView = enclosing
         offsetObservation = enclosing?.observe(\.contentOffset, options: []) {
@@ -420,5 +523,37 @@ final class TileLayer: CALayer {
         }
         context.translateBy(x: -origin.x, y: -origin.y)
         layout.draw(lines: lines, in: context, for: traits)
+    }
+}
+
+/// The content offset that the Markdown views in one scroll view scroll to after their changes.
+///
+/// A scroll view moves its offset itself when its content gets shorter, before the views scroll.
+/// So the views do not scroll by their distances from the offset they find. Each view adds its
+/// distance to a target that the views share and scrolls to the target. The changes of several
+/// views then count once each, and a view whose new height the host never applies adds nothing.
+@MainActor
+private final class SharedScroll {
+    /// The offset that the last view scrolled to, or the offset when the first view changed.
+    var target: CGFloat
+
+    private static let scrolls = NSMapTable<UIScrollView, SharedScroll>.weakToWeakObjects()
+
+    private init(target: CGFloat) {
+        self.target = target
+    }
+
+    /// Returns the target of the views that wait to scroll `scrollView`.
+    ///
+    /// If no view waits, or the reader or the app moved the scroll view away from the target since,
+    /// this returns a new target at the current offset.
+    static func current(in scrollView: UIScrollView) -> SharedScroll {
+        let offset = scrollView.contentOffset.y
+        if let scroll = scrolls.object(forKey: scrollView), abs(scroll.target - offset) < 0.5 {
+            return scroll
+        }
+        let scroll = SharedScroll(target: offset)
+        scrolls.setObject(scroll, forKey: scrollView)
+        return scroll
     }
 }

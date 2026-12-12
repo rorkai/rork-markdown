@@ -32,7 +32,8 @@ package struct PlacedUnit {
 /// text. A view that is about to show the reply calls ``layOutFirstScreen(in:)``, which lays out
 /// the units in the visible area on the main actor, so the first frame already shows text. While
 /// ``synchronousBudget`` lasts, it lays out more units from the top. One job lays out the rest and
-/// swaps in their exact heights at once.
+/// swaps in their exact heights at once. A view that takes its height from the reply calls
+/// ``layOutFromTop()`` before it reports its size, so that a short reply needs no estimate.
 ///
 /// Every change reports how far it moved the content at ``anchor``, so that a scroll view can keep
 /// the content the reader is looking at where it is.
@@ -85,6 +86,13 @@ package final class ReplyLayout {
     private var isLayingOut = false
     private var hasLaidOut = false
     private var hasLaidOutFirstScreen = false
+
+    /// Whether ``layOutFromTop()`` ran out of time before it laid out the whole reply.
+    private var leftBlocksForFirstScreen = false
+
+    /// Whether a view has drawn the reply, after which a new width keeps the old layouts on
+    /// screen until the new ones are ready.
+    private var hasBeenDrawn = false
     private var layoutGeneration: UInt64 = 0
     private var nextSerial: UInt64 = 1
     private var nextVersion: UInt64 = 1
@@ -265,12 +273,53 @@ package final class ReplyLayout {
     }
 
     /// Lays out the whole reply again at a new width.
+    ///
+    /// Until a view has drawn the reply, the call also drops the layouts at the old width and
+    /// estimates each block's height at the new one. A view that measures the reply at several
+    /// widths before it shows it, as a SwiftUI stack does, then gets the first layout at the
+    /// width it shows.
     package func setWidth(_ width: CGFloat) {
         guard width != self.width else {
             return
         }
         self.width = width
+        if !hasBeenDrawn {
+            for index in entries.indices {
+                let plan = entries[index].plan
+                entries[index].units = []
+                entries[index].firstUnitIndex = 0
+                entries[index].laidOutRevision = nil
+                entries[index].isPartial = false
+                entries[index].estimate = estimateHeight(of: plan, units: 0..<plan.count)
+            }
+            hasLaidOut = false
+            hasLaidOutFirstScreen = false
+            leftBlocksForFirstScreen = false
+            restack(from: 0)
+        }
         layOutEverythingAgain()
+    }
+
+    /// Returns the reply's height at a width that a view's parent proposes.
+    ///
+    /// Until a view draws the reply, the reply takes the proposed width and lays out what it can
+    /// with ``layOutFromTop()``, so that the first frame has exact heights. After that, a proposal
+    /// of another width returns the height at the current width and keeps the layout, because a
+    /// parent can measure a view at several widths before it chooses one. The view then sets the
+    /// width it is drawn at with ``setWidth(_:)``.
+    package func height(forProposedWidth proposedWidth: CGFloat) -> CGFloat {
+        if !hasBeenDrawn || proposedWidth == width {
+            setWidth(proposedWidth)
+            layOutFromTop()
+        }
+        return height
+    }
+
+    /// Records that a view drew the reply.
+    ///
+    /// From then on, a new width keeps the layouts on screen until the new ones are ready.
+    package func didDraw() {
+        hasBeenDrawn = true
     }
 
     /// Lays out the whole reply again with new fonts, colours or spacing.
@@ -533,19 +582,33 @@ package final class ReplyLayout {
 
     private func restack(from start: Int) {
         guard start < entries.count else {
-            height = entries.last.map { $0.top + $0.height } ?? 0
+            height = entries.isEmpty ? 0 : bottom(of: entries.count - 1)
             return
         }
-        var top = start > 0 ? entries[start - 1].top + entries[start - 1].height : 0
+        var top = start > 0 ? bottom(of: start - 1) : 0
         for index in start..<entries.count {
             let entryHeight = entries[index].height
-            if entryHeight > 0, top > 0 {
-                top += style.paragraphSpacing
+            if entryHeight > 0 {
+                if top > 0 {
+                    top += style.blockSpacing
+                }
+                top += style.padding(of: entries[index].plan).top
             }
             entries[index].top = top
-            top += entryHeight
+            top = bottom(of: index)
         }
         height = top
+    }
+
+    /// Returns the distance in points from the top of the reply to the end of a block's padding.
+    ///
+    /// A block without height has no padding.
+    private func bottom(of index: Int) -> CGFloat {
+        let entry = entries[index]
+        guard entry.height > 0 else {
+            return entry.top
+        }
+        return entry.top + entry.height + style.padding(of: entry.plan).bottom
     }
 
     private func layOutEverythingAgain() {
@@ -557,9 +620,51 @@ package final class ReplyLayout {
         startJob()
     }
 
-    /// Whether the reply has blocks but nothing of it is laid out yet.
+    /// Whether the reply has blocks that a view should lay out before it first draws them.
+    ///
+    /// This is `true` until a view first lays out the reply, while nothing of it is laid out or
+    /// ``layOutFromTop()`` left blocks with estimated heights.
     package var needsFirstLayout: Bool {
-        !hasLaidOut && !hasLaidOutFirstScreen && !entries.isEmpty
+        !hasLaidOutFirstScreen && !entries.isEmpty && (!hasLaidOut || leftBlocksForFirstScreen)
+    }
+
+    /// Lays out blocks from the top on the main actor while ``synchronousBudget`` lasts, before a
+    /// view first shows the reply.
+    ///
+    /// A view whose height is the reply's height calls this before it reports its size, so a
+    /// reply that fits in the budget has its exact height in the first frame. If the budget ends
+    /// first, the rest of the reply keeps its estimated height, and the view's first draw still
+    /// lays out the visible area with ``layOutFirstScreen(in:)``. A block that the budget ends
+    /// inside keeps its estimated height as well, so that the first draw can lay out the part of
+    /// it that is visible. After the first layout, this does nothing.
+    package func layOutFromTop() {
+        guard needsFirstLayout else {
+            return
+        }
+        let anchorLocation = locateAnchor()
+        let clock = ContinuousClock()
+        let deadline = firstLayoutDeadline(from: clock.now)
+        var index = 0
+        while index < entries.count, clock.now < deadline {
+            if pending[entries[index].key] != nil, entries[index].laidOutRevision == nil {
+                let result = Self.layOut(
+                    work(at: index, fromUnit: 0),
+                    width: width,
+                    style: style,
+                    maximumUnitLength: Self.largestSynchronousUnit
+                ) { _ in clock.now < deadline }
+                guard result.isComplete else {
+                    break
+                }
+                pending[entries[index].key] = nil
+                install(result, at: index)
+            }
+            index += 1
+        }
+        leftBlocksForFirstScreen = entries.contains { $0.laidOutRevision == nil || $0.isPartial }
+        restack(from: 0)
+        report(anchorLocation)
+        startJob()
     }
 
     /// Lays out the units in the visible area on the main actor, then more units from the top

@@ -1,3 +1,54 @@
 # ``RorkMarkdown``
 
-Native Markdown rendering for streaming text on iOS. The library is in early development and has no public API yet.
+Show Markdown that streams in, such as a reply from a language model, in SwiftUI.
+
+## Overview
+
+``Markdown`` shows Markdown text in a SwiftUI view. Pass the whole text each time it grows, and
+set `isComplete` once it stops. Until then, the view parses and lays out only the text that an
+update adds.
+
+```swift
+struct ReplyView: View {
+    let reply: Reply
+
+    var body: some View {
+        ScrollView {
+            Markdown(reply.text, isComplete: !reply.isWriting)
+                .padding()
+        }
+        .defaultScrollAnchor(.bottom, for: .initialOffset)
+    }
+}
+```
+
+The view takes its font and line height from the environment, so `.font(_:)` and
+`.lineHeight(_:)` work as they do for `Text`. It follows Dynamic Type and Bold Text. A line is
+never shorter than the natural height of its fonts, so a smaller line height than that has no
+effect.
+
+To change how headings and code blocks look, write a ``MarkdownHeadingStyle`` or a
+``MarkdownCodeBlockStyle``. To colour or underline text inside the blocks, such as links and code
+spans, pass text attributes for a ``MarkdownInlineElement``. Set the space between blocks with
+`markdownBlockSpacing(_:)`.
+
+The library is in early development, and its API can change. The parser reads block structure
+but not inline syntax yet, so emphasis, code spans and links show as their source text.
+
+## Topics
+
+### Showing Markdown
+
+- ``Markdown``
+
+### Styling Blocks
+
+- ``MarkdownHeadingStyle``
+- ``MarkdownHeadingStyleConfiguration``
+- ``MarkdownCodeBlockStyle``
+- ``MarkdownCodeBlockStyleConfiguration``
+- ``MarkdownBlock``
+
+### Styling Text
+
+- ``MarkdownInlineElement``

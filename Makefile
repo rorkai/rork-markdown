@@ -45,11 +45,15 @@ MIRI_TOOLCHAIN := nightly-2026-12-11
 BENCHMARK_PROJECT := ios/Benchmark/Benchmark.xcodeproj
 BENCHMARK_DATA := .build/benchmark
 BENCHMARK_APP := $(BENCHMARK_DATA)/Build/Products/Release-iphonesimulator/RorkMarkdownBenchmark.app
+DEMO_PROJECT := ios/Demo/Demo.xcodeproj
+DEMO_DATA := .build/demo
+DEMO_APP := $(DEMO_DATA)/Build/Products/Release-iphonesimulator/RorkMarkdownDemo.app
+DEMO_SCENARIO ?= chat
 SIMULATOR ?= $(NEWEST_IPHONE)
 BENCHMARK_ARGUMENTS ?=
 BENCHMARK_CORE_ARGUMENTS ?=
 
-.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures documents check-rust check-spec check-header-import check-panics check-abi check-link check-android check xcframework benchmark-build benchmark benchmark-core fuzz miri
+.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures documents check-rust check-spec check-header-import check-panics check-abi check-link check-android check xcframework benchmark-build benchmark benchmark-core demo-build demo fuzz miri
 
 setup:
 	mise install
@@ -83,13 +87,21 @@ build: xcframework
 test: xcframework
 	xcodebuild test -quiet -scheme $(SCHEME) -destination '$(DESTINATION)' -derivedDataPath $(DERIVED_DATA) $(WARNINGS_AS_ERRORS)
 
-benchmark-build:
+benchmark-build: xcframework
 	xcodebuild build -quiet -project $(BENCHMARK_PROJECT) -scheme RorkMarkdownBenchmark -configuration Release -destination 'generic/platform=iOS Simulator' -derivedDataPath $(BENCHMARK_DATA)
 
 benchmark: benchmark-build
 	xcrun simctl bootstatus $(SIMULATOR) -b
 	xcrun simctl install $(SIMULATOR) $(BENCHMARK_APP)
 	xcrun simctl launch --console-pty --terminate-running-process $(SIMULATOR) com.example.RorkMarkdownBenchmark $(BENCHMARK_ARGUMENTS) | grep '^BENCHMARK'
+
+demo-build: xcframework
+	xcodebuild build -quiet -project $(DEMO_PROJECT) -scheme RorkMarkdownDemo -configuration Release -destination 'generic/platform=iOS Simulator' -derivedDataPath $(DEMO_DATA)
+
+demo: demo-build
+	xcrun simctl bootstatus $(SIMULATOR) -b
+	xcrun simctl install $(SIMULATOR) $(DEMO_APP)
+	xcrun simctl launch --terminate-running-process $(SIMULATOR) com.example.RorkMarkdownDemo -scenario $(DEMO_SCENARIO)
 
 benchmark-core:
 	$(CARGO) run --quiet --locked --release --package rork-markdown-benchmark --bin benchmark -- $(BENCHMARK_CORE_ARGUMENTS)
