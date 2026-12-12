@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::hash::{BuildHasher, RandomState};
 
 /// The kind of a record, with the numbers that patch format 1.0 gives them.
 ///
@@ -124,30 +124,46 @@ pub struct Block {
 /// with the square of the string's length.
 #[derive(Clone, Debug)]
 pub struct Strings {
-    texts: Vec<Arc<str>>,
-    ids: HashMap<Arc<str>, u32>,
+    texts: Vec<Box<str>>,
+    /// The id of the latest string with each hash. A key is the hash and not the string, so
+    /// that growing the map never hashes an earlier string again.
+    latest: HashMap<u64, u32>,
+    /// For each id, the id of the string before it with the same hash, if any.
+    earlier: Vec<Option<u32>>,
+    hasher: RandomState,
 }
 
 impl Strings {
     /// Creates a table that holds only the empty string.
     #[must_use]
     pub fn new() -> Self {
-        let empty = Arc::<str>::from("");
-        Self {
-            texts: vec![Arc::clone(&empty)],
-            ids: HashMap::from([(empty, 0)]),
-        }
+        let mut strings = Self {
+            texts: Vec::new(),
+            latest: HashMap::new(),
+            earlier: Vec::new(),
+            hasher: RandomState::new(),
+        };
+        strings.intern("");
+        strings
     }
 
     /// Returns the id of a string, adding the string first if the table does not hold it.
     pub fn intern(&mut self, text: &str) -> u32 {
-        if let Some(&id) = self.ids.get(text) {
-            return id;
+        let hash = self.hasher.hash_one(text);
+        let mut candidate = self.latest.get(&hash).copied();
+        while let Some(id) = candidate {
+            if self.get(id) == text {
+                return id;
+            }
+            candidate = usize::try_from(id)
+                .ok()
+                .and_then(|index| self.earlier.get(index))
+                .copied()
+                .flatten();
         }
         let id = u32::try_from(self.texts.len()).unwrap_or(u32::MAX);
-        let text = Arc::<str>::from(text);
-        self.texts.push(Arc::clone(&text));
-        self.ids.insert(text, id);
+        self.earlier.push(self.latest.insert(hash, id));
+        self.texts.push(Box::from(text));
         id
     }
 
