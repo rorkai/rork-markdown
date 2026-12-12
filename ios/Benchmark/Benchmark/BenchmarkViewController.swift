@@ -27,7 +27,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
 
     init(scenarios: [Scenario]) {
         self.scenarios = scenarios
-        collectionView = UICollectionView(frame: .zero, collectionViewLayout: Self.makeLayout())
+        collectionView = TranscriptView(frame: .zero, collectionViewLayout: Self.makeLayout())
         super.init(nibName: nil, bundle: nil)
     }
 
