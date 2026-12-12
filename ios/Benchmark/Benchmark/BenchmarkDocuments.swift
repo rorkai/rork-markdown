@@ -23,7 +23,7 @@ enum BenchmarkDocuments {
         "စာကြောင်းတစ်ကြောင်းစီသည် နောက်စာကြောင်းနှင့် မထိစေရန် နေရာလုံလောက်စွာ ရှိရမည်။",
     ]
 
-    /// A reply of at least `length` UTF-16 code units, made of repeating sections with headings,
+    /// A reply of about `length` UTF-16 code units, made of repeating sections with headings,
     /// paragraphs, lists, code, quotes, tables and Japanese and Burmese text.
     static func longReply(length: Int = 318_000) -> TestDocument {
         var blocks: [TestBlock] = []
