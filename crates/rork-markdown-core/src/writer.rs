@@ -218,8 +218,9 @@ impl Writer {
     ///
     /// Blocks pair up by start and id. Several blocks can share a start, and all but the last of
     /// them are empty, so empty blocks sort before the block that is not. A block whose root
-    /// moves, or that cannot keep its root, is removed and inserted again. Removes come first, and the other operations follow in
-    /// document order, so each Insert follows a block that already exists.
+    /// moves, or that cannot keep its root, is removed and inserted again. Removes come first,
+    /// and the other operations follow in document order, so each Insert follows a block that
+    /// already exists.
     fn write_blocks(
         &self,
         encoder: &mut Encoder<'_>,

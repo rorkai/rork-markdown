@@ -55,7 +55,8 @@ pub enum Failure {
     DuplicateBlock,
     /// A Replace or an Update names an index outside its block, or a Replace starts at index 0.
     RecordIndex,
-    /// An Update gives a segment's kind to a record with children, or a Replace's parent is a segment.
+    /// An Update gives a segment's kind to a record with children, or a Replace's parent is a
+    /// segment.
     Segment,
     /// The ancestor entries of a Replace do not match the block around its run.
     Ancestor,

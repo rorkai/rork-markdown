@@ -130,8 +130,8 @@ fn sent_records(patch: &[u8]) -> Vec<usize> {
         .collect()
 }
 
-/// Returns a paragraph one level inside a quote, over `range`, with a one-character text segment at each offset in `texts`,
-/// and a link around each segment whose offset `linked` holds.
+/// Returns a paragraph one level inside a quote, over `range`, with a one-character text segment
+/// at each offset in `texts` and a link around each segment whose offset `linked` holds.
 fn quoted_paragraph(
     range: Range<u32>,
     texts: impl IntoIterator<Item = u32>,
