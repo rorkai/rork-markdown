@@ -1,7 +1,7 @@
 //! Checks the revisions, snapshots and diagnostics around the patches that a writer returns.
 
 use rork_markdown_core::{Block, Document, Kind, Position, Record, Writer};
-use rork_markdown_oracle::{Consumer, Outcome};
+use rork_markdown_oracle::{Consumer, Operation, Outcome};
 
 fn paragraph(id: u64, start: u32, end: u32) -> Block {
     let record = |kind, depth, size| Record {
@@ -77,4 +77,40 @@ fn replaced_input_goes_out_once_with_the_next_patch() {
     let patch = writer.replace(&document);
     assert_eq!(diagnostics(&mut consumer, &patch), (false, Vec::new()));
     assert_eq!((writer.generation(), writer.revision()), (2, 1));
+}
+
+#[test]
+fn text_that_resolves_into_an_empty_link_changes_through_an_update() {
+    let mut writer = Writer::new();
+    let mut consumer = Consumer::new();
+    let mut document = Document::default();
+    consumer.append("[][a]");
+    document.blocks = vec![paragraph(1, 0, 5)];
+    let patch = writer
+        .write(&document, Position::START)
+        .expect("a block appeared");
+    assert_eq!(consumer.receive(&patch).outcome, Outcome::Applied);
+
+    let destination = document.strings.intern("https://example.com");
+    let link = &mut document.blocks[0].records[1];
+    link.kind = Kind::Link;
+    link.values = [destination, 0, 0, 0];
+    let patch = writer
+        .write(
+            &document,
+            Position {
+                block: 0,
+                record: 1,
+            },
+        )
+        .expect("the text became a link");
+    let operations = rork_markdown_oracle::operations(&patch).expect("a well-formed patch");
+    assert!(
+        matches!(
+            operations.as_slice(),
+            [Operation::Update { index: 1, kind, .. }] if *kind == Kind::Link as u16
+        ),
+        "{operations:?}"
+    );
+    assert_eq!(consumer.receive(&patch).outcome, Outcome::Applied);
 }

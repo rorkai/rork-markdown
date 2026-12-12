@@ -44,9 +44,16 @@ pub fn write_block(
 }
 
 /// Returns whether a record can stay in place while another takes its kind, flags, values and
-/// range end, which a segment allows only when its range stays the same.
+/// range end.
+///
+/// When either record is a segment, both must be childless and end at the same offset, because a
+/// segment whose end moves and a record that gains or loses children both need a run.
 pub fn compatible(old: &Record, new: &Record) -> bool {
-    old.kind.is_segment() == new.kind.is_segment() && (!old.kind.is_segment() || old.end == new.end)
+    if old.kind.is_segment() || new.kind.is_segment() {
+        old.end == new.end && size(old) == 1 && size(new) == 1
+    } else {
+        true
+    }
 }
 
 /// Returns the number of records in a record's subtree, which is at least 1 even for a record
