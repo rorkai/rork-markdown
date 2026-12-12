@@ -50,8 +50,8 @@ package struct BlockText {
     /// The largest distance in points from the block's leading edge to nested text.
     private let maximumIndent: CGFloat
 
-    /// The positions among the root's children to build, or `nil` for all of them.
-    private let rootChildren: Range<Int>?
+    /// The root's children to build, or `nil` for all of them.
+    private let rootChildren: UnitChildren?
 
     /// Builds the text of a block from the reply's source.
     ///
@@ -69,7 +69,7 @@ package struct BlockText {
         source: SourceSpan,
         style: LayoutStyle,
         width: CGFloat,
-        children: Range<Int>? = nil
+        children: UnitChildren? = nil
     ) {
         records = block.records
         self.source = source
@@ -228,17 +228,17 @@ package struct BlockText {
         let isLoose = list.flags & 2 != 0
         let first = Int(list.values.first ?? 1)
         let delimiter = list.values.count > 1 && list.values[1] == 0x29 ? ")" : "."
-        let items = children(of: index)
+        let items = builtChildren(of: index)
         var gutter = style.listIndent
         if isOrdered {
-            let widest = "\(first + max(0, items.count - 1))\(delimiter)"
+            let widest = "\(first + max(0, childCount(of: index) - 1))\(delimiter)"
             let font = Self.monospacedDigits(context.text.font)
             gutter = max(
                 gutter,
                 (Self.width(of: widest, font: font) + style.markerSpacing).rounded(.up)
             )
         }
-        for (position, item) in items.enumerated() where builds(position, ofChildrenOf: index) {
+        for (position, item) in items {
             var itemContext = context
             itemContext.listLevel += 1
             itemContext.indent = min(context.indent + gutter, maximumIndent)
@@ -274,17 +274,14 @@ package struct BlockText {
         var code = context
         code.text = style.code
         var isFirst = true
-        var text = segmentText(of: index)
-        if index == 0, let range = rootChildren {
-            let lines = children(of: index)
-            let first = min(range.lowerBound, lines.count)
-            let last = min(range.upperBound, lines.count)
-            text =
-                first < last
-                ? segmentText(
-                    in: lines[first]..<(lines[last - 1] + Int(records[lines[last - 1]].size))
-                )
-                : ""
+        var text = ""
+        if index == 0, rootChildren != nil {
+            let lines = builtChildren(of: index)
+            if let first = lines.first?.record, let last = lines.last?.record {
+                text = segmentText(in: first..<(last + max(1, Int(records[last].size))))
+            }
+        } else {
+            text = segmentText(of: index)
         }
         for line in Self.lines(of: text) {
             appendParagraph(context: code) { text in
@@ -305,8 +302,7 @@ package struct BlockText {
 
     private mutating func appendTable(at index: Int, context: Context) {
         var row = context
-        for (position, rowIndex) in children(of: index).enumerated()
-        where builds(position, ofChildrenOf: index) {
+        for (_, rowIndex) in builtChildren(of: index) {
             let isHeader = records[rowIndex].flags & 1 != 0
             appendParagraph(context: row) { text in
                 var isFirst = true
@@ -559,8 +555,32 @@ package struct BlockText {
         source.text(from: start, to: end)
     }
 
-    private func builds(_ position: Int, ofChildrenOf index: Int) -> Bool {
-        index != 0 || rootChildren?.contains(position) ?? true
+    /// Returns the children of a record that this text builds, with their positions among all of
+    /// the record's children.
+    ///
+    /// A unit of the root reads only its own children, so laying out a long block unit by unit
+    /// takes time that grows with the block, not with its square.
+    private func builtChildren(of index: Int) -> [(position: Int, record: Int)] {
+        guard index == 0, let unit = rootChildren else {
+            return children(of: index).enumerated().map {
+                (position: $0.offset, record: $0.element)
+            }
+        }
+        var built: [(position: Int, record: Int)] = []
+        let end = min(Int(records[0].size), records.count)
+        var record = unit.firstRecord
+        for position in unit.positions where record < end {
+            built.append((position: position, record: record))
+            record += max(1, Int(records[record].size))
+        }
+        return built
+    }
+
+    private func childCount(of index: Int) -> Int {
+        guard index == 0, let unit = rootChildren else {
+            return children(of: index).count
+        }
+        return unit.count
     }
 
     /// Returns the positions of a record's children in ``records``.

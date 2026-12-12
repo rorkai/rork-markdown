@@ -111,7 +111,7 @@ package final class BlockLayout {
         source: SourceSpan,
         style: LayoutStyle,
         width: CGFloat,
-        children: Range<Int>? = nil
+        children: UnitChildren? = nil
     ) {
         self.width = width
         self.style = style

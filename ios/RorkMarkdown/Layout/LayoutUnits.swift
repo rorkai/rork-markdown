@@ -24,6 +24,12 @@ package struct LayoutUnits: Equatable, Sendable {
     /// The index of each unit's first record.
     private let firstRecords: [Int]
 
+    /// The number of the root's children.
+    private let childCount: Int
+
+    /// The index after the block's last record.
+    private let recordEnd: Int
+
     /// What the units of the block share, such as a list's numbering and spacing.
     ///
     /// If it differs between two plans of a block, every unit lays out again.
@@ -50,6 +56,8 @@ package struct LayoutUnits: Equatable, Sendable {
         guard let root = block.records.first else {
             childRanges = []
             firstRecords = [0]
+            childCount = 0
+            recordEnd = 0
             shared = Shared(kind: .paragraph, flags: 0, values: [], strings: [], markerDigits: 0)
             return
         }
@@ -60,6 +68,8 @@ package struct LayoutUnits: Equatable, Sendable {
             childIndexes.append(position)
             position += max(1, Int(block.records[position].size))
         }
+        childCount = childIndexes.count
+        recordEnd = end
         var markerDigits = 0
         if root.kind == .list, root.flags & 1 != 0 {
             let first = Int(root.values.first ?? 1)
@@ -132,10 +142,16 @@ package struct LayoutUnits: Equatable, Sendable {
         firstRecords[unit]
     }
 
-    /// Returns the positions among the root's children that a unit covers, or `nil` when the
-    /// unit is the whole block.
-    package func children(ofUnit unit: Int) -> Range<Int>? {
-        childRanges.indices.contains(unit) ? childRanges[unit] : nil
+    /// Returns the root's children that a unit covers, or `nil` when the unit is the whole block.
+    package func children(ofUnit unit: Int) -> UnitChildren? {
+        guard childRanges.indices.contains(unit) else {
+            return nil
+        }
+        return UnitChildren(
+            positions: childRanges[unit],
+            firstRecord: firstRecords[unit],
+            count: childCount
+        )
     }
 
     /// Returns the index of the first unit to lay out again after the block's records changed from
@@ -145,10 +161,24 @@ package struct LayoutUnits: Equatable, Sendable {
     ///   - record: The index of the block's first changed record.
     ///   - previous: The units of the block before the change.
     /// - Returns: The first unit whose records changed, or 0 when every unit lays out again.
+    ///
+    /// A change at the end of a unit can move the start of the next unit onto the changed record,
+    /// so the unit that held the record before the change counts too.
     package func firstChangedUnit(fromRecord record: Int, previous: LayoutUnits) -> Int {
-        guard record > 0, shared == previous.shared, !childRanges.isEmpty else {
+        guard record > 0, shared == previous.shared, !childRanges.isEmpty,
+            !previous.childRanges.isEmpty
+        else {
             return 0
         }
+        let unit = Self.unit(holding: record, in: firstRecords)
+        let previousUnit = Self.unit(holding: record, in: previous.firstRecords)
+        let previousEnd =
+            previousUnit + 1 < previous.firstRecords.count
+            ? previous.firstRecords[previousUnit + 1] : previous.recordEnd
+        return record < previousEnd ? min(unit, previousUnit) : unit
+    }
+
+    private static func unit(holding record: Int, in firstRecords: [Int]) -> Int {
         var low = 0
         var high = firstRecords.count
         while low < high {
@@ -161,4 +191,16 @@ package struct LayoutUnits: Equatable, Sendable {
         }
         return max(0, low - 1)
     }
+}
+
+/// The children of a block's root that one layout unit covers.
+package struct UnitChildren: Equatable, Sendable {
+    /// The positions of the unit's children among all of the root's children.
+    package var positions: Range<Int>
+
+    /// The index of the record of the unit's first child.
+    package var firstRecord: Int
+
+    /// The number of the root's children, which sets the width of an ordered list's markers.
+    package var count: Int
 }

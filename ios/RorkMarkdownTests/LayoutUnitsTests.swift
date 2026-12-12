@@ -28,6 +28,36 @@ func changeInsideListStartsAtItsItem() throws {
     #expect(after.firstChangedUnit(fromRecord: 0, previous: before) == 0)
 }
 
+@Test(
+    "A list item that loses its last records lays out again, though the next item now starts there"
+)
+func removalAtTheEndOfAnItemStartsAtThatItem() throws {
+    let before = TestDocument([
+        .list(
+            TestList(items: [
+                (nil, [.paragraph([.text("First "), .strong([.text("bold")])])]),
+                (nil, [.paragraph([.text("Second")])]),
+            ])
+        )
+    ])
+    let after = TestDocument([
+        .list(
+            TestList(items: [
+                (nil, [.paragraph([.text("First ")])]),
+                (nil, [.paragraph([.text("Second")])]),
+            ])
+        )
+    ])
+    let old = try #require(before.blocks.first)
+    let new = try #require(after.blocks.first)
+    let changed = try #require(
+        new.records.indices.first { new.records[$0].kind != old.records[$0].kind }
+    )
+    let oldUnits = LayoutUnits(of: old, source: SourceSpan(before.source))
+    let newUnits = LayoutUnits(of: new, source: SourceSpan(after.source))
+    #expect(newUnits.firstChangedUnit(fromRecord: changed, previous: oldUnits) == 0)
+}
+
 @Test("A numbered list lays out every item again when its largest number gains a digit")
 func widerNumbersRestartTheList() throws {
     let (nine, _) = try units(ofList: 9, isOrdered: true)
@@ -55,6 +85,6 @@ func codeSplitsIntoRunsOfWholeLines() throws {
         source: SourceSpan(document.source)
     )
     #expect(units.count == 2)
-    #expect(units.children(ofUnit: 0) == 0..<64)
-    #expect(units.children(ofUnit: 1) == 64..<80)
+    #expect(units.children(ofUnit: 0)?.positions == 0..<64)
+    #expect(units.children(ofUnit: 1)?.positions == 64..<80)
 }
