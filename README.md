@@ -11,7 +11,7 @@ For chat apps that show replies a few characters at a time.</p>
 [![Swift](https://img.shields.io/badge/Swift-6-F05138?style=flat)](Package.swift)
 [![Rust](https://img.shields.io/badge/core-Rust-B7410E?style=flat)](#architecture)
 
-[Overview](#overview) · [Status](#status) · [Installation](#installation) · [Goals](#what-its-built-for) · [Architecture](#architecture) · [How it works](#how-it-works) · [Contributing](#contributing)
+[Overview](#overview) · [Status](#status) · [Installation](#installation) · [Usage](#usage) · [Goals](#what-its-built-for) · [Architecture](#architecture) · [How it works](#how-it-works) · [Contributing](#contributing)
 
 </div>
 
@@ -32,6 +32,29 @@ Add the package in `Package.swift`, or by its URL in Xcode, and depend on the `R
 ```swift
 .package(url: "https://github.com/rorkai/rork-markdown", from: "0.1.0"),
 ```
+
+## Usage
+
+Show a reply with the `Markdown` view. Pass the whole text each time it grows, and set `isComplete` once it stops.
+
+```swift
+import RorkMarkdown
+import SwiftUI
+
+struct ReplyView: View {
+    let text: String
+    let isWriting: Bool
+
+    var body: some View {
+        ScrollView {
+            Markdown(text, isComplete: !isWriting)
+                .padding()
+        }
+    }
+}
+```
+
+The view takes its font and line height from the environment and follows Dynamic Type. Heading and code block styles, text attributes and block spacing change how a reply looks. The demo app in `ios/Demo` shows each of them, and `make demo` opens it on a simulator. The parser reads block structure but not inline syntax yet, so emphasis, code spans and links show as their source text.
 
 ## What it's built for
 

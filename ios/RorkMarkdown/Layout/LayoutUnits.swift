@@ -57,6 +57,11 @@ package struct LayoutUnits: Sendable {
         shared.kind
     }
 
+    /// The level of the block's heading, or `nil` when the block is not a heading.
+    package var headingLevel: Int? {
+        shared.kind == .heading ? Int(shared.values.first ?? 1) : nil
+    }
+
     /// Returns a unit by its index in document order.
     package subscript(unit: Int) -> LayoutUnit {
         units[unit]

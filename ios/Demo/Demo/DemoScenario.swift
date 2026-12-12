@@ -1,0 +1,31 @@
+import Foundation
+
+/// The conversation that the demo opens with, which the `-scenario` launch argument chooses.
+///
+/// Each scenario shows one state that a screenshot or a recording needs, so the state can be
+/// opened again without tapping through the app.
+enum DemoScenario: String, CaseIterable, Identifiable {
+    case chat
+    case streaming
+    case long
+    case rightToLeft = "rtl"
+    case styled
+
+    var id: String {
+        rawValue
+    }
+
+    var title: String {
+        switch self {
+        case .chat: "Chat"
+        case .streaming: "Streaming"
+        case .long: "Long reply"
+        case .rightToLeft: "Right to left"
+        case .styled: "Custom styles"
+        }
+    }
+
+    static func fromLaunchArguments() -> DemoScenario {
+        UserDefaults.standard.string(forKey: "scenario").flatMap(DemoScenario.init) ?? .chat
+    }
+}
