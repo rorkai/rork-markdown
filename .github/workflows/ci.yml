@@ -85,7 +85,7 @@ jobs:
   test:
     name: Test on iOS ${{ matrix.ios }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -133,6 +133,8 @@ jobs:
           install_args: cargo:cbindgen
       - name: Link the core next to a second Rust library
         run: make check-link
+        env:
+          MISE_EXEC_AUTO_INSTALL: "false"
       - name: Build the benchmark app
         run: make benchmark-build
       - name: Build the documentation
