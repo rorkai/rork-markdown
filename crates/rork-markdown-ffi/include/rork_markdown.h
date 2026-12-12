@@ -28,7 +28,7 @@
  * Bytes that a parser returns, such as a patch or an export.
  *
  * The buffer owns its bytes. Read them with `rmd_buffer_bytes` and release the buffer with
- * `rmd_buffer_release`.
+ * `rmd_buffer_release`. The buffer stays valid after its parser is freed.
  */
 typedef struct RmdBuffer RmdBuffer;
 
@@ -107,7 +107,8 @@ uint32_t rmd_abi_version(void);
  * Creates a parser at generation 1.
  *
  * No option flags are defined yet, so `flags` must be 0. A flag that this build does not know
- * returns `RMD_UNSUPPORTED`. A null `out_parser` returns `RMD_INVALID`.
+ * returns `RMD_UNSUPPORTED`. A null `out_parser` returns `RMD_INVALID`. A panic leaves
+ * `out_parser` null, and there is nothing to free.
  *
  * # Safety
  *
@@ -141,7 +142,7 @@ RmdStatus rmd_append(RmdParser *parser, const uint8_t *bytes, size_t len, RmdBuf
  * After this call, the visible model equals a fresh parse of the whole reply. If an input limit
  * tripped earlier, the text it covers keeps the plain-text form that earlier patches gave it, and
  * the rest of the reply follows a fresh parse. A finish that changes nothing visible returns
- * `RMD_NO_CHANGE`.
+ * `RMD_NO_CHANGE`, and so does a second finish.
  *
  * # Safety
  *
@@ -153,9 +154,9 @@ RmdStatus rmd_finish(RmdParser *parser, RmdBuffer **out_buffer);
 /**
  * Replaces the reply with a full text under a newer generation.
  *
- * The result is a full replacement for `generation`. The parser frees the old generation before
- * it allocates for the new one. A generation that is not newer than the parser's returns
- * `RMD_INVALID`.
+ * The result is a full replacement for `generation` at revision 1. The parser frees the old
+ * generation before it reads the new text, and the new reply stays open for more appends, even
+ * after `rmd_finish`. A generation that is not newer than the parser's returns `RMD_INVALID`.
  *
  * # Safety
  *
@@ -196,6 +197,8 @@ RmdStatus rmd_snapshot(RmdParser *parser, RmdBuffer **out_buffer);
  * `format` is `RMD_EXPORT_PLAIN_TEXT` or `RMD_EXPORT_HTML`, and any other value returns
  * `RMD_INVALID`. The buffer holds UTF-8.
  *
+ * The core cannot export yet, so a call with valid arguments returns `RMD_UNSUPPORTED`.
+ *
  * # Safety
  *
  * `parser` is null or a parser from `rmd_create` that no other thread is using. `out_buffer` is
@@ -210,7 +213,8 @@ RmdStatus rmd_export(RmdParser *parser,
 /**
  * Returns a pointer to a buffer's bytes and their count.
  *
- * The bytes stay valid and unchanged until the buffer is released.
+ * The bytes stay valid and unchanged until the buffer is released. A panic leaves both outputs
+ * empty and the buffer out.
  *
  * # Safety
  *
@@ -243,7 +247,8 @@ RmdStatus rmd_buffer_release(RmdBuffer **buffer);
  * `capacity` bytes, so the array never holds a partial message. Either way, `out_len` receives
  * the message's length in bytes. A caller can therefore call once with a `capacity` of 0 and then
  * again with an array of that length. This call works on a poisoned parser, and a parser without
- * a failure reports a length of 0.
+ * a failure reports a length of 0. A panic writes nothing, reports a length of 0 and poisons the
+ * parser, and the stored message stays for the next call.
  *
  * # Safety
  *

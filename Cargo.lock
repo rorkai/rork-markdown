@@ -281,6 +281,9 @@ dependencies = [
 [[package]]
 name = "rork-markdown-ffi"
 version = "0.1.0"
+dependencies = [
+ "rork-markdown-core",
+]
 
 [[package]]
 name = "rork-markdown-oracle"

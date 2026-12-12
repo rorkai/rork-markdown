@@ -20,7 +20,7 @@ HEADER := crates/$(FFI_CRATE)/include/rork_markdown.h
 CBINDGEN_ARGUMENTS = --config crates/$(FFI_CRATE)/cbindgen.toml --crate $(FFI_CRATE)
 STUB_CRATE := rork-markdown-stub
 STUB_DECLARATIONS = $(CBINDGEN) --quiet --config crates/$(STUB_CRATE)/cbindgen.toml
-STUB_BUILD := .build/stub
+PANIC_BUILD := .build/panics
 PANIC_CHECKS := ios/PanicChecks
 SPEC := .build/spec/commonmark-0.31.2.txt
 SPEC_URL := https://raw.githubusercontent.com/commonmark/commonmark-spec/0.31.2/spec.txt
@@ -93,6 +93,7 @@ check-rust: check-stub-abi check-spec
 	$(CARGO) fmt --all --check
 	$(CARGO) clippy --workspace --all-targets --locked -- -D warnings
 	$(CARGO) clippy -p $(STUB_CRATE) --all-targets --locked --features panic-injection -- -D warnings
+	$(CARGO) clippy -p $(FFI_CRATE) --all-targets --locked --features panic-injection -- -D warnings
 	$(CARGO) test --workspace --locked
 	@expected=$$(mktemp) && trap 'rm -f "$$expected"' EXIT && $(CBINDGEN) $(CBINDGEN_ARGUMENTS) --output "$$expected" && cmp -s "$$expected" $(HEADER) || { echo "$(HEADER) does not match the FFI crate. Run make header and commit the result." >&2; exit 1; }
 
@@ -111,12 +112,12 @@ check-header-import:
 	xcrun swiftc -typecheck -warnings-as-errors -import-objc-header $(HEADER) ios/HeaderImport/HeaderImport.swift
 
 check-panics:
-	$(CARGO) build --release --locked -p $(STUB_CRATE) --features panic-injection --target-dir $(STUB_BUILD)/target
-	mkdir -p $(STUB_BUILD)/include
-	cp $(HEADER) $(STUB_BUILD)/include/
-	printf 'module CRorkMarkdown {\n    header "rork_markdown.h"\n    export *\n}\n' > $(STUB_BUILD)/include/module.modulemap
-	xcrun swiftc -O -swift-version 6 -warnings-as-errors -I $(STUB_BUILD)/include $(PANIC_CHECKS)/PanicChecks.swift $(PANIC_CHECKS)/main.swift $(STUB_BUILD)/target/release/librork_markdown_stub.a -o $(STUB_BUILD)/panic-checks
-	$(STUB_BUILD)/panic-checks
+	$(CARGO) build --release --locked -p $(FFI_CRATE) --features panic-injection --target-dir $(PANIC_BUILD)/target
+	mkdir -p $(PANIC_BUILD)/include
+	cp $(HEADER) $(PANIC_BUILD)/include/
+	printf 'module CRorkMarkdown {\n    header "rork_markdown.h"\n    export *\n}\n' > $(PANIC_BUILD)/include/module.modulemap
+	xcrun swiftc -O -swift-version 6 -warnings-as-errors -I $(PANIC_BUILD)/include $(PANIC_CHECKS)/PanicChecks.swift $(PANIC_CHECKS)/main.swift $(PANIC_BUILD)/target/release/librork_markdown_ffi.a -o $(PANIC_BUILD)/panic-checks
+	$(PANIC_BUILD)/panic-checks
 
 check-android:
 	$(GRADLE) build
