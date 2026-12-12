@@ -34,6 +34,8 @@ LINK_CHECK_BUILD := .build/link-check
 LINK_CHECK_PROJECT := ios/LinkCheck/LinkCheck.xcodeproj
 LINK_CHECK_PRODUCTS := $(LINK_CHECK_BUILD)/xcode/Build/Products
 LINK_CHECK_APP := $(LINK_CHECK_PRODUCTS)/Release-iphonesimulator/RorkMarkdownLinkCheck.app
+LINK_CHECK_BINARIES = $(LINK_CHECK_PRODUCTS)/Release-iphoneos/RorkMarkdownLinkCheck.app/RorkMarkdownLinkCheck $(LINK_CHECK_APP)/RorkMarkdownLinkCheck $(LINK_CHECK_PRODUCTS)/Release-maccatalyst/RorkMarkdownLinkCheck.app/Contents/MacOS/RorkMarkdownLinkCheck
+NEIGHBOR_LIBRARY := release/librork_markdown_neighbor.a
 SPEC := .build/spec/commonmark-0.31.2.txt
 SPEC_URL := https://raw.githubusercontent.com/commonmark/commonmark-spec/0.31.2/spec.txt
 SPEC_SHA256 := 257c41ad946f7a1414a499aca402a1aa8fdac3678532266611348c1cf54f4b80
@@ -149,12 +151,15 @@ check-link: xcframework
 	mkdir -p $(LINK_CHECK_BUILD)/headers/CNeighbor
 	$(CBINDGEN) --quiet --lang c --crate $(NEIGHBOR_CRATE) --output $(LINK_CHECK_BUILD)/headers/CNeighbor/neighbor.h
 	printf 'module CNeighbor {\n    header "neighbor.h"\n    export *\n}\n' > $(LINK_CHECK_BUILD)/headers/CNeighbor/module.modulemap
-	IPHONEOS_DEPLOYMENT_TARGET=26.0 $(CARGO) build --quiet --release --locked -p $(NEIGHBOR_CRATE) --target aarch64-apple-ios --target $(SIMULATOR_RUST_TARGET) --target x86_64-apple-ios --target-dir $(LINK_CHECK_BUILD)/target
-	lipo -create $(LINK_CHECK_BUILD)/target/$(SIMULATOR_RUST_TARGET)/release/librork_markdown_neighbor.a $(LINK_CHECK_BUILD)/target/x86_64-apple-ios/release/librork_markdown_neighbor.a -output $(LINK_CHECK_BUILD)/librork_markdown_neighbor.a
-	xcodebuild -create-xcframework -library $(LINK_CHECK_BUILD)/target/aarch64-apple-ios/release/librork_markdown_neighbor.a -headers $(LINK_CHECK_BUILD)/headers -library $(LINK_CHECK_BUILD)/librork_markdown_neighbor.a -headers $(LINK_CHECK_BUILD)/headers -output $(LINK_CHECK_BUILD)/CNeighbor.xcframework > /dev/null
+	IPHONEOS_DEPLOYMENT_TARGET=26.0 $(CARGO) build --quiet --release --locked -p $(NEIGHBOR_CRATE) $(foreach target,aarch64-apple-ios $(SIMULATOR_RUST_TARGET) x86_64-apple-ios aarch64-apple-ios-macabi x86_64-apple-ios-macabi,--target $(target)) --target-dir $(LINK_CHECK_BUILD)/target
+	mkdir -p $(LINK_CHECK_BUILD)/simulator $(LINK_CHECK_BUILD)/catalyst
+	lipo -create $(LINK_CHECK_BUILD)/target/$(SIMULATOR_RUST_TARGET)/$(NEIGHBOR_LIBRARY) $(LINK_CHECK_BUILD)/target/x86_64-apple-ios/$(NEIGHBOR_LIBRARY) -output $(LINK_CHECK_BUILD)/simulator/$(notdir $(NEIGHBOR_LIBRARY))
+	lipo -create $(LINK_CHECK_BUILD)/target/aarch64-apple-ios-macabi/$(NEIGHBOR_LIBRARY) $(LINK_CHECK_BUILD)/target/x86_64-apple-ios-macabi/$(NEIGHBOR_LIBRARY) -output $(LINK_CHECK_BUILD)/catalyst/$(notdir $(NEIGHBOR_LIBRARY))
+	xcodebuild -create-xcframework $(foreach library,target/aarch64-apple-ios/$(NEIGHBOR_LIBRARY) simulator/$(notdir $(NEIGHBOR_LIBRARY)) catalyst/$(notdir $(NEIGHBOR_LIBRARY)),-library $(LINK_CHECK_BUILD)/$(library) -headers $(LINK_CHECK_BUILD)/headers) -output $(LINK_CHECK_BUILD)/CNeighbor.xcframework > /dev/null
 	xcodebuild build -quiet -project $(LINK_CHECK_PROJECT) -scheme RorkMarkdownLinkCheck -configuration Release -destination 'generic/platform=iOS' -derivedDataPath $(LINK_CHECK_BUILD)/xcode CODE_SIGNING_ALLOWED=NO
 	xcodebuild build -quiet -project $(LINK_CHECK_PROJECT) -scheme RorkMarkdownLinkCheck -configuration Release -destination 'generic/platform=iOS Simulator' -derivedDataPath $(LINK_CHECK_BUILD)/xcode
-	@for binary in $(LINK_CHECK_PRODUCTS)/Release-iphoneos/RorkMarkdownLinkCheck.app/RorkMarkdownLinkCheck $(LINK_CHECK_APP)/RorkMarkdownLinkCheck; do for arch in $$(lipo -archs $$binary); do count=$$(nm -m -arch $$arch $$binary | grep -c ' _rust_eh_personality$$'); [ $$count -eq 2 ] || { echo "The $$arch code in $$binary does not hold a Rust personality routine for each library, so the core shares the other library's Rust runtime." >&2; exit 1; }; done; done
+	xcodebuild build -quiet -project $(LINK_CHECK_PROJECT) -scheme RorkMarkdownLinkCheck -configuration Release -destination 'generic/platform=macOS,variant=Mac Catalyst' -derivedDataPath $(LINK_CHECK_BUILD)/xcode CODE_SIGNING_ALLOWED=NO
+	@for binary in $(LINK_CHECK_BINARIES); do for arch in $$(lipo -archs $$binary); do count=$$(nm -m -arch $$arch $$binary | grep -c ' _rust_eh_personality$$'); [ $$count -eq 2 ] || { echo "The $$arch code in $$binary does not hold a Rust personality routine for each library, so the core shares the other library's Rust runtime." >&2; exit 1; }; done; done
 	xcrun simctl bootstatus $(SIMULATOR) -b
 	xcrun simctl install $(SIMULATOR) $(LINK_CHECK_APP)
 	xcrun simctl launch --console-pty --terminate-running-process $(SIMULATOR) com.example.RorkMarkdownLinkCheck > $(LINK_CHECK_BUILD)/launch.txt

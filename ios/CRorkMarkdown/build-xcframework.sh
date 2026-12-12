@@ -5,12 +5,12 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 build=.build/xcframework
 header=crates/rork-markdown-ffi/include/rork_markdown.h
 minimum=26.0
-targets="aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios"
+targets="aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios aarch64-apple-ios-macabi x86_64-apple-ios-macabi"
 rust_symbol='^__ZN.*17h[0-9a-f]{16}E$|^__R[A-Z]|rust_|__rdl_|__rg_'
 
 cd "$root"
 rm -rf "$build/CRorkMarkdown.xcframework" "$build/headers" "$build/slices"
-mkdir -p "$build/headers/CRorkMarkdown" "$build/slices/simulator"
+mkdir -p "$build/headers/CRorkMarkdown" "$build/slices/simulator" "$build/slices/catalyst"
 cp "$header" ios/CRorkMarkdown/module.modulemap "$build/headers/CRorkMarkdown/"
 exports="$build/exports.txt"
 grep -E '^[A-Za-z].*[ *]rmd_[a-z0-9_]+\(' "$header" | sed -E 's/^.*[ *](rmd_[a-z0-9_]+)\(.*$/_\1/' | sort -u > "$exports"
@@ -24,6 +24,8 @@ for target in $targets; do
     aarch64-apple-ios) arch=arm64 platform=ios sdk=iphoneos ;;
     aarch64-apple-ios-sim) arch=arm64 platform=ios-simulator sdk=iphonesimulator ;;
     x86_64-apple-ios) arch=x86_64 platform=ios-simulator sdk=iphonesimulator ;;
+    aarch64-apple-ios-macabi) arch=arm64 platform=mac-catalyst sdk=macosx ;;
+    x86_64-apple-ios-macabi) arch=x86_64 platform=mac-catalyst sdk=macosx ;;
     esac
     slice="$build/slices/$target"
     library="$slice/librork_markdown.a"
@@ -50,8 +52,11 @@ done
 
 lipo -create "$build/slices/aarch64-apple-ios-sim/librork_markdown.a" "$build/slices/x86_64-apple-ios/librork_markdown.a" \
     -output "$build/slices/simulator/librork_markdown.a"
+lipo -create "$build/slices/aarch64-apple-ios-macabi/librork_markdown.a" \
+    "$build/slices/x86_64-apple-ios-macabi/librork_markdown.a" -output "$build/slices/catalyst/librork_markdown.a"
 xcodebuild -create-xcframework \
     -library "$build/slices/aarch64-apple-ios/librork_markdown.a" -headers "$build/headers" \
     -library "$build/slices/simulator/librork_markdown.a" -headers "$build/headers" \
+    -library "$build/slices/catalyst/librork_markdown.a" -headers "$build/headers" \
     -output "$build/CRorkMarkdown.xcframework" > /dev/null
 echo "Built $build/CRorkMarkdown.xcframework. Each of its libraries exports only the $count functions of the C API."
