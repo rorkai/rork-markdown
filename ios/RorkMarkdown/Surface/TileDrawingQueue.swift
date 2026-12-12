@@ -88,7 +88,6 @@ final class TileDrawingQueue {
             }
             if !isDrawing {
                 CATransaction.begin()
-                CATransaction.setDisableActions(true)
                 isDrawing = true
             }
             drawn += 1
