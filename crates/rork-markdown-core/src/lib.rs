@@ -12,6 +12,8 @@ mod blocks;
 mod definition;
 mod document;
 mod html;
+mod leaf;
+mod model;
 mod parser;
 mod patch;
 mod plan;

@@ -1,41 +1,100 @@
-//! Splits a reply into leaf blocks one line at a time while the reply streams in.
+//! Splits a reply into blocks one line at a time while the reply streams in.
 //!
-//! A small classifier reads each line's bytes as they arrive. While the bytes so far could still
-//! start more than one kind of block, the line is pending and the model leaves it out. Once the
-//! rest of the line can no longer change its kind, the line is settled and the model shows it,
-//! and later bytes only extend it. A line that only its end can settle, such as a thematic break,
-//! a setext underline or a code fence, stays out of the model until its line ending arrives.
+//! A line first passes the markers of the quotes and list items that it continues, then the
+//! markers of the containers that it starts, and then the start of its leaf block. A small
+//! classifier reads these bytes as they arrive. While the bytes so far could still give the line
+//! more than one structure, the line is pending and the model leaves it out. Once the rest of the
+//! line can no longer change its structure, the line is settled and the model shows it, and later
+//! bytes only extend it. A line that only its end can settle, such as a thematic break, a setext
+//! underline or a code fence, stays out of the model until its line ending arrives.
 //!
-//! The model never takes back what it shows, so every change lands at the end of the document.
-//! Three parts of a block wait until later text tells whether they belong to it. These are the
-//! line ending after a paragraph's last line, blank lines after indented code, and a paragraph's
-//! opening lines while they could still be link reference definitions.
+//! The model never takes back what it shows, so every change lands at the right edge of the
+//! document, apart from the flag of a list that a later item, or a later block inside one of its
+//! items, turns loose. Three parts of a block wait until later text tells whether they belong to
+//! it. These are the line ending after a paragraph's last line, blank lines after indented code,
+//! and a paragraph's opening lines while they could still be link reference definitions.
 
 use std::ops::Range;
 
 use crate::definition::Definitions;
-use crate::document::{Block, Document, Kind, Record};
-use crate::html::{self, Start, Tag};
+use crate::document::{Document, Kind};
+use crate::html::{self, Start as HtmlStart};
+use crate::leaf::{self, Begin, CODE_INDENT, Context, Pending, Verdict};
+use crate::model::{Cursor, DEPTH_LIMIT, Model, Run, at, count, next_stop, record, text};
 use crate::source::Source;
 use crate::writer::Position;
 
-/// The columns of indentation that start indented code, and that a line of it loses.
-const CODE_INDENT: usize = 4;
+/// The most digits that the number of an ordered list item may have.
+const DIGIT_LIMIT: usize = 9;
 
-/// The leaf blocks of a reply, with the model that shows them.
+/// The blocks of a reply, with the model that shows them.
 #[derive(Clone, Debug)]
 pub struct Blocks {
     model: Model,
     line: Line,
+    /// The open quotes, lists and list items, from the outermost.
+    stack: Vec<Container>,
+    /// The open leaf block of the innermost container.
     open: Open,
+    /// Whether the reply nests deeper than records may, so that the rest of it shows as plain
+    /// text.
+    plain: bool,
 }
 
-/// The document that the parser shows, with what changed in it since the last write.
-#[derive(Clone, Debug)]
-struct Model {
-    document: Document,
-    next_id: u64,
-    changed: Option<Position>,
+/// An open quote, list or list item.
+///
+/// Each container holds one open record of the model's last block, at the depth of its index in
+/// the stack.
+///
+/// A list turns loose when one of its items, or a block inside one of them, ends with a blank
+/// line and another item or block follows it. A block ends with a blank line when one counts
+/// against it, or when it is a list or an item whose last block ends with one.
+///
+/// A blank line counts against the deepest block that it continues and against that block's last
+/// block. It never counts against a quote, a thematic break or a fenced code block that holds it,
+/// and a thematic break stays the deepest block until another block follows it. Any other line
+/// clears what counted against the blocks that it continues.
+#[derive(Clone, Copy, Debug)]
+struct Container {
+    frame: Frame,
+    /// Whether a blank line counts against the container itself.
+    blank: bool,
+    /// Whether the container's last block ends with a blank line, while that block is a leaf or a
+    /// container that has closed.
+    last_blank: bool,
+}
+
+/// What a line adds to the innermost container that it reaches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Child {
+    /// Nothing, because the line continues the container's open leaf block.
+    None,
+    /// A block that shows from the start.
+    Block,
+    /// A paragraph, which counts as a block only once it shows, because it may hold only
+    /// definitions.
+    Paragraph,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Frame {
+    Quote,
+    List(Marker),
+    /// A list item whose content starts `indent` columns after the content of its parent, and
+    /// whether it holds anything yet.
+    Item {
+        indent: usize,
+        content: bool,
+    },
+}
+
+/// The kind of marker that a list's items share, which tells the items of one list from those
+/// of the next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Marker {
+    Bullet(u8),
+    /// An ordered item with the delimiter after its number.
+    Ordered(u8),
 }
 
 /// The line that the parser reads, from its start up to the bytes that have arrived.
@@ -45,53 +104,108 @@ struct Line {
     /// The bytes before this offset went through the classifier, or into the line's block once it
     /// settled.
     read: usize,
-    /// The column that the line's leading spaces and tabs reach so far.
+    /// The column of the byte at `read`.
     column: usize,
-    /// The offset and column of the first byte that is not a space or a tab.
+    /// The number of open containers that the line continues so far.
+    matched: usize,
+    /// The column where the content of the innermost container that the line reached starts.
+    base: usize,
+    /// Where that content starts.
+    content: Cursor,
+    /// The containers that the line starts, in order.
+    started: Vec<Started>,
+    stage: Stage,
+    /// A thematic break or setext underline that the line can still be, which began at a marker
+    /// that also starts a list item.
+    rule: Option<Rule>,
+    /// The first byte of the leaf block that is not a space or a tab, and its column after
+    /// `base`.
     first: usize,
     first_column: usize,
     status: Status,
 }
 
-#[derive(Clone, Debug)]
+/// What a stage of the classifier did with a byte.
+#[derive(Clone, Copy, Debug)]
+enum Next {
+    Done,
+    /// The next stage reads the same byte, from this column on.
+    Again(usize),
+}
+
+/// The part of a line that the classifier reads.
+#[derive(Clone, Copy, Debug)]
+enum Stage {
+    /// The markers of the open container at `matched`.
+    Continue,
+    /// After a `>`, where one space or one column of a tab still belongs to the marker.
+    QuoteSpace { started: bool },
+    /// Where a new container may start.
+    Open,
+    /// A list marker, which needs a space, a tab or the end of the line after it.
+    Marker(ItemMarker),
+    /// The digits of an ordered list marker, which start at `offset` and `column`.
+    Digits {
+        offset: usize,
+        column: usize,
+        count: usize,
+        number: u32,
+    },
+    /// The spaces and tabs after a list marker.
+    Padding(ItemMarker),
+    /// The leaf block of the line.
+    Leaf,
+}
+
+/// A list marker that a line holds.
+#[derive(Clone, Copy, Debug)]
+struct ItemMarker {
+    marker: Marker,
+    /// The marker's first byte.
+    offset: usize,
+    /// The byte and the column after the marker.
+    end: usize,
+    column: usize,
+    /// The number of an ordered item.
+    number: u32,
+}
+
+/// A container that a line starts.
+#[derive(Clone, Copy, Debug)]
+enum Started {
+    /// A quote whose `>` sits at this offset.
+    Quote(usize),
+    /// A list item whose content starts `indent` columns after the content of its parent.
+    Item { marker: ItemMarker, indent: usize },
+}
+
+/// The marks of a thematic break or a setext underline, read from the marker that started them.
+#[derive(Clone, Copy, Debug)]
+struct Rule {
+    marker: u8,
+    count: usize,
+    spaced: bool,
+    setext: bool,
+    /// The number of containers that the line starts before the marks.
+    started: usize,
+    /// The first mark.
+    first: usize,
+}
+
+#[derive(Clone, Copy, Debug)]
 enum Status {
     /// Only spaces and tabs so far.
     Blank,
     /// More of the line decides what it is.
     Pending(Pending),
+    /// The leaf's kind is known, but the line can still be a thematic break or a setext underline.
+    Known(Verdict),
     /// The line's kind is known, and the model shows it.
     Settled(Role),
 }
 
-/// A construct that the bytes of a line so far could still become.
-#[derive(Clone, Copy, Debug)]
-enum Pending {
-    /// A run of `#` that could open an ATX heading.
-    Heading(usize),
-    /// A run of backticks or tildes that could open a code fence, and whether its info string
-    /// started.
-    Fence {
-        marker: u8,
-        count: usize,
-        info: bool,
-    },
-    /// A run that could close the open code fence, and whether spaces or tabs follow it.
-    Close { count: usize, tail: bool },
-    /// Marks that could form a setext underline or a thematic break.
-    Marks {
-        marker: u8,
-        count: usize,
-        setext: bool,
-        rule: bool,
-        spaced: bool,
-    },
-    /// A `<` that could start an HTML block. `ruled_out` says that kinds 1 to 6 no longer can,
-    /// and `tag` reads the line for kind 7.
-    Html { ruled_out: bool, tag: Option<Tag> },
-}
-
 /// What a settled line is, with the state that its later bytes need.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 enum Role {
     /// A line of the open paragraph, which tracks the line itself.
     Text,
@@ -105,16 +219,6 @@ enum Role {
     Lines(Run),
 }
 
-/// The kind that a line settles as before its end.
-#[derive(Clone, Copy, Debug)]
-enum Verdict {
-    Text,
-    Heading(usize),
-    Code,
-    HtmlStart(u8),
-    Html,
-}
-
 /// The kind that a line settles as at its end.
 #[derive(Clone, Copy, Debug)]
 enum Ending {
@@ -126,15 +230,15 @@ enum Ending {
     Setext(u32),
 }
 
-/// The block that the next line may continue.
+/// The leaf block that the next line may continue.
 #[derive(Clone, Debug)]
 enum Open {
     None,
     Paragraph(Paragraph),
     Heading,
     Indented {
-        /// The blank lines after the last code line, each with its line ending.
-        blanks: Vec<Range<usize>>,
+        /// The blank lines after the last code line.
+        blanks: Vec<Held>,
     },
     Fenced {
         marker: u8,
@@ -144,14 +248,15 @@ enum Open {
     Html(u8),
 }
 
-/// What the classifier needs to know about the open block.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Context {
-    None,
-    Paragraph,
-    Indented,
-    Fenced { marker: u8, length: usize },
-    Html(u8),
+/// A blank line after indented code, which shows once a code line follows it.
+#[derive(Clone, Copy, Debug)]
+struct Held {
+    /// Where the line's indentation starts after the markers of its containers.
+    from: Cursor,
+    /// The column up to which the code strips the indentation.
+    target: usize,
+    /// The end of the line's line ending.
+    end: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -184,15 +289,6 @@ struct Span {
     ending_end: usize,
 }
 
-/// The part of a line that the model shows so far, in segments that follow one another.
-#[derive(Clone, Copy, Debug)]
-struct Run {
-    /// The end of the bytes that the segments show.
-    end: usize,
-    /// The index of the last segment while it is a text segment that more bytes can extend.
-    segment: Option<usize>,
-}
-
 /// Tracks the content of an ATX heading, which leaves out a closing run of `#`.
 #[derive(Clone, Copy, Debug, Default)]
 struct Closing {
@@ -209,30 +305,28 @@ impl Blocks {
     /// Starts with an empty reply.
     pub fn new() -> Self {
         Self {
-            model: Model {
-                document: Document::default(),
-                next_id: 1,
-                changed: None,
-            },
-            line: Line::new(0),
+            model: Model::new(),
+            line: Line::new(0, Stage::Open),
+            stack: Vec::new(),
             open: Open::None,
+            plain: false,
         }
     }
 
     /// Returns the document that shows the reply so far.
     pub fn document(&self) -> &Document {
-        &self.model.document
+        self.model.document()
     }
 
     /// Returns the first record that changed since the last call, if any changed.
     pub fn take_changed(&mut self) -> Option<Position> {
-        self.model.changed.take()
+        self.model.take_changed()
     }
 
     /// Reads the text that the source gained since the last call.
     pub fn advance(&mut self, source: &Source) {
         let bytes = source.text().as_bytes();
-        loop {
+        while !self.plain {
             let from = self.line.read;
             let Some(offset) = bytes[from..]
                 .iter()
@@ -249,7 +343,7 @@ impl Blocks {
             };
             self.read(source, start);
             self.end_line(source, start..start + length);
-            self.line = Line::new(start + length);
+            self.begin_line(start + length);
         }
     }
 
@@ -257,60 +351,875 @@ impl Blocks {
     pub fn finish(&mut self, source: &Source) {
         self.advance(source);
         let end = source.text().len();
-        if self.line.start < end {
+        if !self.plain && self.line.start < end {
             self.end_line(source, end..end);
-            self.line = Line::new(end);
+            self.begin_line(end);
         }
-        self.close(source);
+        if !self.plain {
+            self.close_leaf(source);
+            self.stack.clear();
+            self.model.close(0);
+        }
+    }
+
+    fn begin_line(&mut self, start: usize) {
+        self.line = Line::new(start, Stage::Open);
+        self.line.stage = self.after_match();
+    }
+
+    /// Returns the part of the line that comes after the containers it continued so far.
+    fn after_match(&self) -> Stage {
+        if self.line.matched < self.stack.len() {
+            Stage::Continue
+        } else if matches!(self.open, Open::Fenced { .. } | Open::Html(_)) {
+            Stage::Leaf
+        } else {
+            Stage::Open
+        }
     }
 
     /// Reads the current line up to `to`, which lies before its line ending.
     fn read(&mut self, source: &Source, to: usize) {
         let bytes = source.text().as_bytes();
-        while self.line.read < to && !matches!(self.line.status, Status::Settled(_)) {
+        while self.line.read < to && !matches!(self.line.status, Status::Settled(_)) && !self.plain
+        {
             let at = self.line.read;
             self.line.read += 1;
-            if let Some(verdict) = self.classify(bytes, at) {
-                self.settle(source, verdict);
-            }
+            self.feed(source, bytes, at);
+        }
+        if self.plain {
+            return;
         }
         self.line.read = self.line.read.max(to);
         self.extend(source, to);
     }
 
-    /// Feeds one byte to the classifier and returns the line's kind once the byte settles it.
-    fn classify(&mut self, bytes: &[u8], at: usize) -> Option<Verdict> {
-        let context = self.open.context();
-        let line = &mut self.line;
+    /// Feeds one byte of a line whose structure is not known yet to the classifier.
+    fn feed(&mut self, source: &Source, bytes: &[u8], at: usize) {
+        let byte = bytes[at];
+        if let Some(rule) = &mut self.line.rule
+            && !rule.step(byte)
+        {
+            self.line.rule = None;
+            if let Status::Known(verdict) = self.line.status {
+                self.apply(source, verdict);
+                return;
+            }
+        }
+        let space = byte == b' ' || byte == b'\t';
+        let end_column = match byte {
+            b'\t' => next_stop(self.line.column),
+            b' ' => self.line.column + 1,
+            _ => self.line.column,
+        };
+        let mut column = self.line.column;
+        while let Next::Again(next) = self.stage(source, bytes, at, column, end_column) {
+            column = next;
+        }
+        self.line.column = if space {
+            end_column
+        } else {
+            self.line.column + 1
+        };
+    }
+
+    /// Feeds the byte at `at` to the current stage, from `column` on, where a tab may have given
+    /// its first columns to an earlier stage already.
+    fn stage(
+        &mut self,
+        source: &Source,
+        bytes: &[u8],
+        at: usize,
+        column: usize,
+        end_column: usize,
+    ) -> Next {
         let byte = bytes[at];
         let space = byte == b' ' || byte == b'\t';
-        match &mut line.status {
-            Status::Blank => {
-                if matches!(context, Context::Html(kind) if kind <= 5) {
-                    return Some(Verdict::Html);
-                }
-                if space {
-                    line.column = if byte == b'\t' {
-                        next_stop(line.column)
-                    } else {
-                        line.column + 1
+        match self.line.stage {
+            Stage::Continue => self.continue_container(at, byte, column, end_column),
+            Stage::QuoteSpace { started } => {
+                self.line.stage = if started {
+                    Stage::Open
+                } else {
+                    self.after_match()
+                };
+                if !space {
+                    self.line.base = column;
+                    self.line.content = Cursor {
+                        offset: at,
+                        column,
+                        split: false,
                     };
-                    let indented = line.column >= CODE_INDENT;
-                    return (indented && matches!(context, Context::Fenced { .. }))
-                        .then_some(Verdict::Code);
+                    return Next::Again(column);
                 }
-                line.first = at;
-                line.first_column = line.column;
-                begin(line, context, byte)
+                let taken = column + 1;
+                self.line.base = taken;
+                self.line.content = Cursor {
+                    offset: if end_column > taken { at } else { at + 1 },
+                    column: taken,
+                    split: end_column > taken,
+                };
+                if end_column == taken {
+                    Next::Done
+                } else {
+                    Next::Again(taken)
+                }
             }
-            Status::Pending(pending) => step(pending, context, bytes, line.first, at),
-            Status::Settled(_) => None,
+            Stage::Open | Stage::Padding(_) if space => Next::Done,
+            Stage::Open => self.open_container(at, byte, column),
+            Stage::Marker(marker) => {
+                if space {
+                    self.line.stage = Stage::Padding(marker);
+                    return Next::Again(column);
+                }
+                let start = marker.column - (marker.end - marker.offset);
+                self.leaf_from(source, bytes, marker.offset, start, at + 1);
+                Next::Done
+            }
+            Stage::Digits {
+                offset,
+                column: start,
+                count,
+                number,
+            } => {
+                if byte.is_ascii_digit() && count < DIGIT_LIMIT {
+                    self.line.stage = Stage::Digits {
+                        offset,
+                        column: start,
+                        count: count + 1,
+                        number: number * 10 + u32::from(byte - b'0'),
+                    };
+                } else if matches!(byte, b'.' | b')') && (number == 1 || !self.interrupts()) {
+                    self.line.stage = Stage::Marker(ItemMarker {
+                        marker: Marker::Ordered(byte),
+                        offset,
+                        end: at + 1,
+                        column: start + count + 1,
+                        number,
+                    });
+                } else {
+                    self.leaf_from(source, bytes, offset, start, at + 1);
+                }
+                Next::Done
+            }
+            Stage::Padding(marker) => {
+                if column - marker.column <= CODE_INDENT {
+                    let cursor = Cursor {
+                        offset: at,
+                        column,
+                        split: false,
+                    };
+                    self.start_item(marker, column, cursor);
+                } else {
+                    self.start_item(marker, marker.column + 1, after_marker(bytes, marker));
+                }
+                self.line.stage = Stage::Open;
+                Next::Again(column)
+            }
+            Stage::Leaf => {
+                self.classify(source, bytes, at, column, end_column);
+                Next::Done
+            }
         }
     }
 
-    /// Decides what a line is when its line ending arrives before its kind settled.
+    /// Reads a byte where the line may continue the open container at `matched`, whose list is
+    /// transparent.
+    fn continue_container(
+        &mut self,
+        at: usize,
+        byte: u8,
+        column: usize,
+        end_column: usize,
+    ) -> Next {
+        let index = self.line.matched;
+        let item = match self.stack.get(index).map(|container| container.frame) {
+            Some(Frame::List(_)) => index + 1,
+            Some(_) => index,
+            None => {
+                self.line.stage = Stage::Open;
+                return Next::Again(column);
+            }
+        };
+        let space = byte == b' ' || byte == b'\t';
+        match self.stack.get(item).map(|container| container.frame) {
+            Some(Frame::Quote) if space => {
+                if end_column - self.line.base >= CODE_INDENT {
+                    self.line.stage = Stage::Open;
+                }
+                Next::Done
+            }
+            Some(Frame::Quote) if byte == b'>' => {
+                self.line.matched = item + 1;
+                self.line.stage = Stage::QuoteSpace { started: false };
+                Next::Done
+            }
+            Some(Frame::Item { indent, .. }) if space => {
+                let target = self.line.base + indent;
+                if end_column < target {
+                    return Next::Done;
+                }
+                let split = end_column > target;
+                self.line.matched = item + 1;
+                self.line.base = target;
+                self.line.content = Cursor {
+                    offset: if split { at } else { at + 1 },
+                    column: target,
+                    split,
+                };
+                self.line.stage = self.after_match();
+                if split {
+                    Next::Again(target)
+                } else {
+                    Next::Done
+                }
+            }
+            _ => {
+                self.line.stage = Stage::Open;
+                Next::Again(column)
+            }
+        }
+    }
+
+    /// Reads a byte that is not a space or a tab where a new container may start.
+    fn open_container(&mut self, at: usize, byte: u8, column: usize) -> Next {
+        if column - self.line.base >= CODE_INDENT {
+            self.line.stage = Stage::Leaf;
+            return Next::Again(column);
+        }
+        match byte {
+            b'>' => {
+                self.line.started.push(Started::Quote(at));
+                self.line.stage = Stage::QuoteSpace { started: true };
+            }
+            b'-' | b'+' | b'*' => {
+                if byte != b'+' && self.line.rule.is_none() {
+                    self.line.rule = Some(Rule {
+                        marker: byte,
+                        count: 1,
+                        spaced: false,
+                        setext: byte == b'-' && self.interrupts(),
+                        started: self.line.started.len(),
+                        first: at,
+                    });
+                }
+                self.line.stage = Stage::Marker(ItemMarker {
+                    marker: Marker::Bullet(byte),
+                    offset: at,
+                    end: at + 1,
+                    column: column + 1,
+                    number: 0,
+                });
+            }
+            b'0'..=b'9' => {
+                self.line.stage = Stage::Digits {
+                    offset: at,
+                    column,
+                    count: 1,
+                    number: u32::from(byte - b'0'),
+                };
+            }
+            _ => {
+                self.line.stage = Stage::Leaf;
+                return Next::Again(column);
+            }
+        }
+        Next::Done
+    }
+
+    /// Feeds one byte of the leaf block to the classifier, which sits at `column`.
+    fn classify(
+        &mut self,
+        source: &Source,
+        bytes: &[u8],
+        at: usize,
+        column: usize,
+        end_column: usize,
+    ) {
+        let context = self.context();
+        let byte = bytes[at];
+        match self.line.status {
+            Status::Blank => {
+                if matches!(context, Context::Html(kind) if kind <= 5) {
+                    return self.settle(source, Verdict::Html);
+                }
+                if byte == b' ' || byte == b'\t' {
+                    if matches!(context, Context::Fenced { .. })
+                        && end_column - self.line.base >= CODE_INDENT
+                    {
+                        self.settle(source, Verdict::Code);
+                    }
+                    return;
+                }
+                self.line.first = at;
+                self.line.first_column = column - self.line.base;
+                match leaf::begin(context, byte, self.line.first_column) {
+                    Begin::Known(verdict) => self.settle(source, verdict),
+                    Begin::Pending(pending) => self.line.status = Status::Pending(pending),
+                }
+            }
+            Status::Pending(mut pending) => {
+                let verdict = leaf::step(&mut pending, context, bytes, self.line.first, at);
+                self.line.status = Status::Pending(pending);
+                if let Some(verdict) = verdict {
+                    self.settle(source, verdict);
+                }
+            }
+            Status::Known(_) | Status::Settled(_) => {}
+        }
+    }
+
+    /// Starts the leaf block at a list marker that turned out not to start an item, and reads its
+    /// bytes up to `to`.
+    fn leaf_from(
+        &mut self,
+        source: &Source,
+        bytes: &[u8],
+        offset: usize,
+        column: usize,
+        to: usize,
+    ) {
+        if self.line.rule.is_some_and(|rule| rule.first == offset) {
+            self.line.rule = None;
+        }
+        self.line.stage = Stage::Leaf;
+        self.line.first = offset;
+        self.line.first_column = column - self.line.base;
+        let context = self.context();
+        match leaf::begin(context, bytes[offset], self.line.first_column) {
+            Begin::Known(verdict) => return self.settle(source, verdict),
+            Begin::Pending(pending) => self.line.status = Status::Pending(pending),
+        }
+        for at in offset + 1..to {
+            let Status::Pending(mut pending) = self.line.status else {
+                return;
+            };
+            let verdict = leaf::step(&mut pending, context, bytes, offset, at);
+            self.line.status = Status::Pending(pending);
+            if let Some(verdict) = verdict {
+                return self.settle(source, verdict);
+            }
+        }
+    }
+
+    /// Notes a list item that the line starts, whose content starts at column `content`.
+    fn start_item(&mut self, marker: ItemMarker, content: usize, cursor: Cursor) {
+        self.line.started.push(Started::Item {
+            marker,
+            indent: content - self.line.base,
+        });
+        self.line.base = content;
+        self.line.content = cursor;
+    }
+
+    /// Returns whether a container that the line starts here would interrupt a paragraph.
+    fn interrupts(&self) -> bool {
+        self.line.started.is_empty() && self.reaches_paragraph()
+    }
+
+    /// Returns whether the line reaches every container, and the innermost one holds an open
+    /// paragraph.
+    fn reaches_paragraph(&self) -> bool {
+        self.line.matched == self.stack.len() && matches!(self.open, Open::Paragraph(_))
+    }
+
+    /// Returns what the classifier needs to know about the block that the line may continue.
+    fn context(&self) -> Context {
+        if !self.line.started.is_empty() {
+            Context::None
+        } else if self.line.matched == self.stack.len() {
+            self.open.context()
+        } else if matches!(self.open, Open::Paragraph(_)) {
+            Context::Lazy
+        } else {
+            Context::None
+        }
+    }
+
+    /// Applies a leaf kind that the classifier found, unless a thematic break can still take the
+    /// line.
+    fn settle(&mut self, source: &Source, verdict: Verdict) {
+        if self.line.rule.is_some() {
+            self.line.status = Status::Known(verdict);
+        } else {
+            self.apply(source, verdict);
+        }
+    }
+
+    /// Applies what a line settles as before its end, and lets the model show it.
+    fn apply(&mut self, source: &Source, verdict: Verdict) {
+        let first = self.line.first;
+        if matches!(verdict, Verdict::Text)
+            && self.line.started.is_empty()
+            && self.line.matched < self.stack.len()
+            && let Open::Paragraph(paragraph) = &mut self.open
+        {
+            paragraph.continue_with(&mut self.model, source, first);
+            self.line.status = Status::Settled(Role::Text);
+            return;
+        }
+        let continues = self.line.started.is_empty()
+            && self.line.matched == self.stack.len()
+            && matches!(
+                (verdict, &self.open),
+                (Verdict::Text, Open::Paragraph(_))
+                    | (Verdict::Code, Open::Indented { .. } | Open::Fenced { .. })
+                    | (Verdict::Html, Open::Html(_))
+            );
+        let below = if continues { 0 } else { 2 };
+        let child = match verdict {
+            _ if continues => Child::None,
+            Verdict::Text => Child::Paragraph,
+            _ => Child::Block,
+        };
+        if !self.enter(source, self.line.started.len(), below, child, false) {
+            return;
+        }
+        let content = self.line.content;
+        let role = match verdict {
+            Verdict::Text => {
+                if let Open::Paragraph(paragraph) = &mut self.open {
+                    paragraph.continue_with(&mut self.model, source, first);
+                } else {
+                    self.close_leaf(source);
+                    self.open = Open::Paragraph(Paragraph::new(first));
+                }
+                Role::Text
+            }
+            Verdict::Heading(level) => {
+                self.close_leaf(source);
+                let mut root = record(Kind::Heading, at(source, first), at(source, first));
+                root.values[0] = count(level);
+                self.model.open(root);
+                self.open = Open::Heading;
+                Role::Heading {
+                    closing: Closing::default(),
+                    read: first + level,
+                    run: None,
+                }
+            }
+            Verdict::Code => Role::Lines(Run::new(self.code_line(source))),
+            Verdict::HtmlStart(kind) => {
+                self.close_leaf(source);
+                let start = at(source, content.offset);
+                self.model.open(record(Kind::Html, start, start));
+                self.open = Open::Html(kind);
+                Role::Lines(Run::new(self.model.strip(source, content, content.column)))
+            }
+            Verdict::Html => {
+                Role::Lines(Run::new(self.model.strip(source, content, content.column)))
+            }
+        };
+        self.line.status = Status::Settled(role);
+    }
+
+    /// Closes the containers that the line does not continue and opens the first `kept` of the
+    /// containers that it starts.
+    ///
+    /// `below` counts the levels of records that the line adds under those containers, and
+    /// `child` says what it adds to the innermost one. `blank` says that nothing follows the
+    /// markers of the containers that it starts. Returns false when the records would nest deeper
+    /// than the model allows, once the rest of the reply shows as plain text.
+    fn enter(
+        &mut self,
+        source: &Source,
+        kept: usize,
+        below: usize,
+        child: Child,
+        blank: bool,
+    ) -> bool {
+        let matched = self.line.matched;
+        let reuse = kept > 0
+            && matches!(
+                (self.line.started.first(), self.stack.get(matched)),
+                (
+                    Some(Started::Item { marker, .. }),
+                    Some(Container { frame: Frame::List(list), .. })
+                ) if marker.marker == *list
+            );
+        let keep = matched + usize::from(reuse);
+        let added: usize = self.line.started[..kept]
+            .iter()
+            .enumerate()
+            .map(|(index, started)| match started {
+                Started::Item { .. } if !(index == 0 && reuse) => 2,
+                _ => 1,
+            })
+            .sum();
+        if keep + added + below > DEPTH_LIMIT + 1 {
+            self.plain_text(source);
+            return false;
+        }
+        if keep < self.stack.len() || kept > 0 {
+            self.close_leaf(source);
+            self.close_containers(keep);
+        }
+        if kept > 0 || child == Child::Block {
+            self.add_child();
+        } else if child == Child::None
+            && matches!(self.open, Open::Indented { .. } | Open::Html(_))
+            && let Some(innermost) = self.stack.last_mut()
+        {
+            innermost.last_blank = false;
+        }
+        for container in &mut self.stack {
+            container.blank = false;
+        }
+        for index in 0..kept {
+            match self.line.started[index] {
+                Started::Quote(offset) => {
+                    self.model.open(record(
+                        Kind::Quote,
+                        at(source, offset),
+                        at(source, offset + 1),
+                    ));
+                    self.stack.push(Container::new(Frame::Quote));
+                }
+                Started::Item { marker, indent } => {
+                    let start = at(source, marker.offset);
+                    let end = at(source, marker.end);
+                    if !(index == 0 && reuse) {
+                        let mut list = record(Kind::List, start, end);
+                        if let Marker::Ordered(delimiter) = marker.marker {
+                            list.flags = 1;
+                            list.values = [marker.number, u32::from(delimiter), 0, 0];
+                        }
+                        self.model.open(list);
+                        self.stack.push(Container::new(Frame::List(marker.marker)));
+                    }
+                    self.model.open(record(Kind::Item, start, end));
+                    self.stack.push(Container::new(Frame::Item {
+                        indent,
+                        content: false,
+                    }));
+                }
+            }
+        }
+        let innermost = self.stack.len();
+        for (index, container) in self.stack.iter_mut().enumerate() {
+            if let Frame::Item { content, .. } = &mut container.frame {
+                *content = !(blank && kept > 0 && index + 1 == innermost);
+            }
+        }
+        true
+    }
+
+    /// Notes that the innermost container gains a block, which turns its list loose when the
+    /// container's last block ended with a blank line.
+    fn add_child(&mut self) {
+        let Some(innermost) = self.stack.last_mut() else {
+            return;
+        };
+        let loose = std::mem::take(&mut innermost.last_blank);
+        let depth = self.stack.len();
+        match self.stack[depth - 1].frame {
+            Frame::List(_) if loose => self.loosen(depth - 1),
+            Frame::Item { .. } if loose => self.loosen(depth - 2),
+            _ => {}
+        }
+    }
+
+    /// Closes the containers from `keep` on, whose leaf blocks closed already.
+    fn close_containers(&mut self, keep: usize) {
+        if keep == 0 {
+            self.stack.clear();
+        } else if keep < self.stack.len() {
+            self.stack[keep - 1].last_blank = self.ends_blank(keep);
+            self.stack.truncate(keep);
+        }
+        self.model.close(keep);
+    }
+
+    /// Returns whether the open container at `index` ends with a blank line.
+    fn ends_blank(&self, index: usize) -> bool {
+        let mut blank = false;
+        for (offset, container) in self.stack[index..].iter().enumerate().rev() {
+            let last = if index + offset + 1 < self.stack.len() {
+                blank
+            } else {
+                container.last_blank
+            };
+            blank = container.blank || (!matches!(container.frame, Frame::Quote) && last);
+        }
+        blank
+    }
+
+    /// Marks the list at `index` in the stack as loose.
+    fn loosen(&mut self, index: usize) {
+        self.model.change(index, |list| list.flags |= 2);
+    }
+
+    /// Closes every block and shows the rest of the reply from the current line on as plain
+    /// text.
+    fn plain_text(&mut self, source: &Source) {
+        self.close_leaf(source);
+        self.stack.clear();
+        self.model.plain_text(at(source, self.line.start));
+        self.plain = true;
+    }
+
+    /// Starts or continues a code block with the current line and returns where its content
+    /// starts.
+    fn code_line(&mut self, source: &Source) -> usize {
+        let cursor = self.line.content;
+        let target = match &mut self.open {
+            Open::Fenced { indent, .. } => cursor.column + *indent,
+            Open::Indented { blanks } => {
+                for blank in std::mem::take(blanks) {
+                    let content = self.model.strip(source, blank.from, blank.target);
+                    if content < blank.end {
+                        self.model.push(text(source, content, blank.end));
+                    }
+                }
+                cursor.column + CODE_INDENT
+            }
+            _ => {
+                self.close_leaf(source);
+                let start = at(source, cursor.offset);
+                self.model.open(record(Kind::Code, start, start));
+                self.open = Open::Indented { blanks: Vec::new() };
+                cursor.column + CODE_INDENT
+            }
+        };
+        self.model.strip(source, cursor, target)
+    }
+
+    /// Returns how many of the open containers grow to hold a paragraph line that could still be
+    /// a definition.
+    ///
+    /// A quote ends with the last line it holds, but a list item that holds a block already ends
+    /// with its last block, which the line may never become. So only the containers outside the
+    /// innermost quote grow when such an item holds the paragraph.
+    fn hidden_reach(&self) -> usize {
+        let depth = self.stack.len();
+        match self.stack.last() {
+            Some(Container {
+                frame: Frame::Item { .. },
+                ..
+            }) if self.model.has_children(depth - 1) => self
+                .stack
+                .iter()
+                .rposition(|container| matches!(container.frame, Frame::Quote))
+                .map_or(0, |quote| quote + 1),
+            _ => depth,
+        }
+    }
+
+    /// Lets the model show the bytes of a settled line up to `to`.
+    fn extend(&mut self, source: &Source, to: usize) {
+        let reach = self.hidden_reach();
+        let mut revealed = false;
+        let Self {
+            model, line, open, ..
+        } = self;
+        let Status::Settled(role) = &mut line.status else {
+            return;
+        };
+        let bytes = source.text().as_bytes();
+        match role {
+            Role::Text => {
+                if let Open::Paragraph(paragraph) = open {
+                    let shown = paragraph.shown;
+                    paragraph.extend(model, source, to, reach);
+                    revealed = !shown && paragraph.shown;
+                }
+            }
+            Role::Heading { closing, read, run } => {
+                if *read < to {
+                    closing.feed(&bytes[*read..to], *read);
+                    *read = to;
+                }
+                if let Some(content) = closing.content() {
+                    let run = run.get_or_insert(Run::new(content.start));
+                    model.show(source, run, content.end);
+                }
+                model.raise(at(source, to));
+            }
+            Role::Lines(run) => show_line(model, source, run, to),
+        }
+        if revealed {
+            self.add_child();
+        }
+    }
+
+    /// Ends the current line at its line ending, which is empty at the end of the reply.
+    fn end_line(&mut self, source: &Source, ending: Range<usize>) {
+        if self.plain {
+            return;
+        }
+        if !matches!(self.line.status, Status::Settled(_)) {
+            if !self.resolve_line(source, ending.clone())
+                || !matches!(self.line.status, Status::Settled(_))
+            {
+                return;
+            }
+            self.extend(source, ending.start);
+        }
+        let Self {
+            model,
+            line,
+            open,
+            stack,
+            ..
+        } = self;
+        match &mut line.status {
+            Status::Settled(Role::Text) => {
+                if let Open::Paragraph(paragraph) = open {
+                    paragraph.last.ending_end = ending.end;
+                }
+            }
+            Status::Settled(Role::Lines(run)) => {
+                show_line(model, source, run, ending.end);
+                let bytes = source.text().as_bytes();
+                if let Open::Html(kind) = *open {
+                    let content = &bytes[line.content.offset..ending.start];
+                    if html::ends(kind, content) {
+                        *open = Open::None;
+                        model.close(stack.len());
+                    } else if let Some(innermost) = stack.last_mut()
+                        && content.iter().all(|&byte| byte == b' ' || byte == b'\t')
+                    {
+                        innermost.last_blank = true;
+                    }
+                }
+            }
+            _ => {
+                if matches!(open, Open::Heading) {
+                    *open = Open::None;
+                    model.close(stack.len());
+                }
+            }
+        }
+    }
+
+    /// Decides what a line is when its line ending arrives before its structure settled.
+    ///
+    /// Returns false when the line is done, so that nothing of it is left to show.
+    fn resolve_line(&mut self, source: &Source, ending: Range<usize>) -> bool {
+        if let Some(rule) = self.line.rule.take() {
+            if rule.setext {
+                if self.setext(source, 2, ending.start) {
+                    return false;
+                }
+                self.line.first = rule.first;
+                self.apply(source, Verdict::Text);
+                return true;
+            }
+            if rule.count >= 3 {
+                self.rule(source, rule.started, rule.first, ending.start);
+                return false;
+            }
+        }
+        self.finish_stage(source, ending.start);
+        if let Status::Known(verdict) = self.line.status {
+            self.apply(source, verdict);
+            return true;
+        }
+        if matches!(self.line.status, Status::Blank) && !self.line.started.is_empty() {
+            return self.container_line(source, ending.start);
+        }
+        match self.resolve(source.text().as_bytes(), ending.start) {
+            Ending::Settle(verdict) => self.settle(source, verdict),
+            Ending::Blank => {
+                self.blank(source, ending);
+                return false;
+            }
+            Ending::Rule => {
+                let started = self.line.started.len();
+                self.rule(source, started, self.line.first, ending.start);
+                return false;
+            }
+            Ending::Fence { marker, length } => {
+                self.open_fence(source, marker, length, ending.start);
+                return false;
+            }
+            Ending::Close => {
+                self.model.raise(at(source, ending.start));
+                self.open = Open::None;
+                self.model.close(self.stack.len());
+                return false;
+            }
+            Ending::Setext(level) => {
+                if !self.setext(source, level, ending.start) {
+                    self.apply(source, Verdict::Text);
+                }
+            }
+        }
+        true
+    }
+
+    /// Completes the markers of the line when its end arrives in the middle of them.
+    fn finish_stage(&mut self, source: &Source, end: usize) {
+        let here = Cursor {
+            offset: end,
+            column: self.line.column,
+            split: false,
+        };
+        match self.line.stage {
+            Stage::Continue | Stage::QuoteSpace { started: false } => {
+                if let Stage::QuoteSpace { .. } = self.line.stage {
+                    self.line.base = here.column;
+                    self.line.content = here;
+                }
+                while let Some(Frame::List(_)) = self
+                    .stack
+                    .get(self.line.matched)
+                    .map(|container| container.frame)
+                {
+                    let Some(Frame::Item {
+                        indent,
+                        content: true,
+                    }) = self
+                        .stack
+                        .get(self.line.matched + 1)
+                        .map(|container| container.frame)
+                    else {
+                        break;
+                    };
+                    self.line.matched += 2;
+                    self.line.base += indent;
+                    self.line.content = here;
+                }
+                self.line.stage = Stage::Leaf;
+            }
+            Stage::QuoteSpace { started: true } => {
+                self.line.base = here.column;
+                self.line.content = here;
+                self.line.stage = Stage::Open;
+            }
+            Stage::Marker(marker) | Stage::Padding(marker) => {
+                self.start_item(marker, marker.column + 1, here);
+                self.line.stage = Stage::Open;
+            }
+            Stage::Digits { offset, column, .. } => {
+                self.leaf_from(source, source.text().as_bytes(), offset, column, end);
+            }
+            Stage::Open | Stage::Leaf => {}
+        }
+    }
+
+    /// Ends a line that starts containers and holds nothing after their markers.
+    ///
+    /// Returns false when the line is done.
+    fn container_line(&mut self, source: &Source, end: usize) -> bool {
+        if let [Started::Item { marker, .. }] = self.line.started[..]
+            && self.reaches_paragraph()
+        {
+            self.line.first = marker.offset;
+            self.line.started.clear();
+            self.apply(source, Verdict::Text);
+            return true;
+        }
+        let kept = self.line.started.len();
+        if self.enter(source, kept, 0, Child::Block, true) {
+            self.model.raise(at(source, end));
+        }
+        false
+    }
+
+    /// Decides what the leaf part of a line is when its line ending arrives.
     fn resolve(&self, bytes: &[u8], end: usize) -> Ending {
-        let context = self.open.context();
+        let context = self.context();
         match &self.line.status {
             Status::Blank => match context {
                 Context::Fenced { .. } => Ending::Settle(Verdict::Code),
@@ -339,7 +1248,7 @@ impl Blocks {
                     let start =
                         (!ruled_out).then(|| html::start(&bytes[self.line.first..end], true));
                     match start {
-                        Some(Start::Kind(kind)) => Ending::Settle(Verdict::HtmlStart(kind)),
+                        Some(HtmlStart::Kind(kind)) => Ending::Settle(Verdict::HtmlStart(kind)),
                         _ if tag.is_some_and(|tag| tag.starts_block()) => {
                             Ending::Settle(Verdict::HtmlStart(7))
                         }
@@ -348,176 +1257,100 @@ impl Blocks {
                 }
                 Pending::Fence { .. } | Pending::Marks { .. } => Ending::Settle(Verdict::Text),
             },
+            Status::Known(verdict) => Ending::Settle(*verdict),
             Status::Settled(_) => Ending::Settle(Verdict::Text),
         }
     }
 
-    /// Applies what a line settles as before its end, and lets the model show it.
-    fn settle(&mut self, source: &Source, verdict: Verdict) {
-        let line_start = self.line.start;
-        let first = self.line.first;
-        let role = match verdict {
-            Verdict::Text => {
-                if let Open::Paragraph(paragraph) = &mut self.open {
-                    paragraph.continue_with(&mut self.model, source, first);
-                } else {
-                    self.close(source);
-                    self.open = Open::Paragraph(Paragraph::new(first));
-                }
-                Role::Text
-            }
-            Verdict::Heading(level) => {
-                self.close(source);
-                let mut root = record(Kind::Heading, 0, at(source, first), at(source, first));
-                root.values[0] = count(level);
-                self.model.open_block(root);
-                self.open = Open::Heading;
-                Role::Heading {
-                    closing: Closing::default(),
-                    read: first + level,
-                    run: None,
-                }
-            }
-            Verdict::Code => Role::Lines(Run::new(self.code_line(source))),
-            Verdict::HtmlStart(kind) => {
-                self.close(source);
-                let start = at(source, line_start);
-                self.model.open_block(record(Kind::Html, 0, start, start));
-                self.open = Open::Html(kind);
-                Role::Lines(Run::new(line_start))
-            }
-            Verdict::Html => Role::Lines(Run::new(line_start)),
-        };
-        self.line.status = Status::Settled(role);
-    }
-
-    /// Starts or continues a code block with the current line and returns where its content
-    /// starts.
-    fn code_line(&mut self, source: &Source) -> usize {
-        let indent = match &mut self.open {
-            Open::Fenced { indent, .. } => *indent,
-            Open::Indented { blanks } => {
-                for blank in std::mem::take(blanks) {
-                    let content = self.model.strip(source, blank.start, CODE_INDENT);
-                    if content < blank.end {
-                        self.model.push(text(source, content, blank.end));
-                    }
-                }
-                CODE_INDENT
-            }
-            _ => {
-                self.close(source);
-                let start = at(source, self.line.start);
-                self.model.open_block(record(Kind::Code, 0, start, start));
-                self.open = Open::Indented { blanks: Vec::new() };
-                CODE_INDENT
-            }
-        };
-        self.model.strip(source, self.line.start, indent)
-    }
-
-    /// Lets the model show the bytes of a settled line up to `to`.
-    fn extend(&mut self, source: &Source, to: usize) {
-        let Self { model, line, open } = self;
-        let Status::Settled(role) = &mut line.status else {
-            return;
-        };
-        let bytes = source.text().as_bytes();
-        match role {
-            Role::Text => {
-                if let Open::Paragraph(paragraph) = open {
-                    paragraph.extend(model, source, to);
-                }
-            }
-            Role::Heading { closing, read, run } => {
-                if *read < to {
-                    closing.feed(&bytes[*read..to], *read);
-                    *read = to;
-                }
-                if let Some(content) = closing.content() {
-                    let run = run.get_or_insert(Run::new(content.start));
-                    model.show(source, run, content.end);
-                }
-                model.set_end(0, at(source, to));
-            }
-            Role::Lines(run) => show_line(model, source, run, to),
-        }
-    }
-
-    /// Ends the current line at its line ending, which is empty at the end of the reply.
-    fn end_line(&mut self, source: &Source, ending: Range<usize>) {
-        if !matches!(self.line.status, Status::Settled(_)) {
-            match self.resolve(source.text().as_bytes(), ending.start) {
-                Ending::Settle(verdict) => self.settle(source, verdict),
-                Ending::Blank => return self.blank(source, ending),
-                Ending::Rule => {
-                    self.close(source);
-                    let first = at(source, self.line.first);
-                    let end = at(source, ending.start);
-                    self.model
-                        .open_block(record(Kind::ThematicBreak, 0, first, end));
-                    return;
-                }
-                Ending::Fence { marker, length } => {
-                    return self.open_fence(source, marker, length, ending.start);
-                }
-                Ending::Close => {
-                    self.model.set_end(0, at(source, ending.start));
-                    self.open = Open::None;
-                    return;
-                }
-                Ending::Setext(level) => {
-                    if !self.setext(source, level, ending.start) {
-                        self.settle(source, Verdict::Text);
-                    }
-                }
-            }
-            if matches!(self.line.status, Status::Blank | Status::Pending(_)) {
-                return;
-            }
-            self.extend(source, ending.start);
-        }
-        let Self { model, line, open } = self;
-        match &mut line.status {
-            Status::Settled(Role::Text) => {
-                if let Open::Paragraph(paragraph) = open {
-                    paragraph.last.ending_end = ending.end;
-                }
-            }
-            Status::Settled(Role::Lines(run)) => {
-                show_line(model, source, run, ending.end);
-                let bytes = source.text().as_bytes();
-                if let Open::Html(kind) = *open
-                    && html::ends(kind, &bytes[line.start..ending.start])
-                {
-                    *open = Open::None;
-                }
-            }
-            _ => {
-                if matches!(open, Open::Heading) {
-                    *open = Open::None;
-                }
-            }
-        }
-    }
-
-    /// Ends a line that holds only spaces and tabs.
+    /// Ends a line that holds only spaces and tabs after the markers of the containers it
+    /// continues.
     fn blank(&mut self, source: &Source, ending: Range<usize>) {
-        match &mut self.open {
-            Open::Paragraph(_) | Open::Html(_) => self.close(source),
-            Open::Indented { blanks } => blanks.push(self.line.start..ending.end),
-            _ => {}
+        let matched = self.line.matched;
+        let depth = self.stack.len();
+        let deepest = if matched < depth {
+            let list = matches!(self.stack[matched].frame, Frame::List(_));
+            let keep = matched + usize::from(list);
+            match self.stack.get_mut(keep) {
+                Some(child) => child.blank = true,
+                None => self.stack[matched].last_blank = true,
+            }
+            self.close_leaf(source);
+            self.close_containers(keep);
+            keep.checked_sub(1)
+        } else if let Open::Indented { blanks } = &mut self.open {
+            blanks.push(Held {
+                from: self.line.content,
+                target: self.line.base + CODE_INDENT,
+                end: ending.end,
+            });
+            if let Some(innermost) = self.stack.last_mut() {
+                innermost.last_blank = true;
+            }
+            None
+        } else if matches!(self.open, Open::None) && self.model.last_is_rule(depth) {
+            None
+        } else {
+            let shown = match self.open {
+                Open::Paragraph(_) => self.close_leaf(source),
+                Open::Html(_) => {
+                    self.close_leaf(source);
+                    true
+                }
+                _ => self
+                    .stack
+                    .last()
+                    .is_some_and(|_| self.model.has_children(depth - 1)),
+            };
+            if shown && let Some(innermost) = self.stack.last_mut() {
+                innermost.last_blank = true;
+            }
+            depth.checked_sub(1)
+        };
+        let outer = deepest.unwrap_or(self.stack.len());
+        for container in &mut self.stack[..outer] {
+            container.blank = false;
         }
+        if let Some(deepest) = deepest
+            && !matches!(self.stack[deepest].frame, Frame::Quote)
+        {
+            self.stack[deepest].blank = true;
+        }
+        let quote = self.stack[..matched.min(self.stack.len())]
+            .iter()
+            .rposition(|container| matches!(container.frame, Frame::Quote));
+        if let Some(quote) = quote {
+            self.model.raise_to(quote + 1, at(source, ending.start));
+        }
+    }
+
+    /// Shows a thematic break that starts at `first`, inside the first `kept` containers that the
+    /// line starts.
+    fn rule(&mut self, source: &Source, kept: usize, first: usize, end: usize) {
+        if !self.enter(source, kept, 1, Child::Block, false) {
+            return;
+        }
+        self.close_leaf(source);
+        self.model.open(record(
+            Kind::ThematicBreak,
+            at(source, first),
+            at(source, end),
+        ));
+        self.model.close(self.stack.len());
     }
 
     /// Opens a fenced code block whose opening fence ends at `end`.
     fn open_fence(&mut self, source: &Source, marker: u8, length: usize, end: usize) {
-        self.close(source);
-        let info = source.text()[self.line.first + length..end].trim_matches([' ', '\t']);
-        let mut root = record(Kind::Code, 0, at(source, self.line.first), at(source, end));
+        let kept = self.line.started.len();
+        if !self.enter(source, kept, 2, Child::Block, false) {
+            return;
+        }
+        self.close_leaf(source);
+        let first = self.line.first;
+        let info = source.text()[first + length..end].trim_matches([' ', '\t']);
+        let mut root = record(Kind::Code, at(source, first), at(source, end));
         root.flags = 1;
-        root.values[0] = self.model.document.strings.intern(&unescape(info));
-        self.model.open_block(root);
+        root.values[0] = self.model.intern(&unescape(info));
+        self.model.open(root);
         self.open = Open::Fenced {
             marker,
             length,
@@ -532,30 +1365,56 @@ impl Blocks {
         let Open::Paragraph(paragraph) = &mut self.open else {
             return false;
         };
-        if !paragraph.shown {
+        let hidden = !paragraph.shown;
+        if hidden {
             paragraph.definitions.finish();
             paragraph.reveal(&mut self.model, source);
         }
         let shown = paragraph.shown;
         self.open = Open::None;
+        if hidden && shown {
+            self.add_child();
+        }
         if shown {
-            self.model.change_root(|root| {
+            let depth = self.stack.len();
+            self.model.change(depth, |root| {
                 root.kind = Kind::Heading;
                 root.flags = 1;
                 root.values[0] = level;
             });
-            self.model.set_end(0, at(source, end));
+            self.model.raise(at(source, end));
+            self.model.close(depth);
         }
         shown
     }
 
-    /// Closes the open block, which settles the definitions of a paragraph.
-    fn close(&mut self, source: &Source) {
-        if let Open::Paragraph(mut paragraph) = std::mem::replace(&mut self.open, Open::None)
-            && !paragraph.shown
-        {
-            paragraph.definitions.finish();
-            paragraph.reveal(&mut self.model, source);
+    /// Closes the open leaf block, which settles the definitions of a paragraph.
+    ///
+    /// Returns false when the block was a paragraph that held only definitions, so that it never
+    /// showed.
+    fn close_leaf(&mut self, source: &Source) -> bool {
+        let mut shown = true;
+        if let Open::Paragraph(mut paragraph) = std::mem::replace(&mut self.open, Open::None) {
+            if !paragraph.shown {
+                paragraph.definitions.finish();
+                paragraph.reveal(&mut self.model, source);
+                if paragraph.shown {
+                    self.add_child();
+                }
+            }
+            shown = paragraph.shown;
+        }
+        self.model.close(self.stack.len());
+        shown
+    }
+}
+
+impl Container {
+    fn new(frame: Frame) -> Self {
+        Self {
+            frame,
+            blank: false,
+            last_blank: false,
         }
     }
 }
@@ -567,15 +1426,41 @@ impl Default for Blocks {
 }
 
 impl Line {
-    fn new(start: usize) -> Self {
+    fn new(start: usize, stage: Stage) -> Self {
         Self {
             start,
             read: start,
             column: 0,
+            matched: 0,
+            base: 0,
+            content: Cursor {
+                offset: start,
+                column: 0,
+                split: false,
+            },
+            started: Vec::new(),
+            stage,
+            rule: None,
             first: start,
             first_column: 0,
             status: Status::Blank,
         }
+    }
+}
+
+impl Rule {
+    /// Reads one more byte of the line and returns whether the line can still be a thematic break
+    /// or a setext underline.
+    fn step(&mut self, byte: u8) -> bool {
+        if byte == self.marker {
+            self.count += 1;
+            self.setext &= !self.spaced;
+        } else if byte == b' ' || byte == b'\t' {
+            self.spaced = true;
+        } else {
+            return false;
+        }
+        true
     }
 }
 
@@ -594,134 +1479,21 @@ impl Open {
     }
 }
 
-/// Classifies the first byte of a line that is not a space or a tab.
-fn begin(line: &mut Line, context: Context, byte: u8) -> Option<Verdict> {
-    let paragraph = context == Context::Paragraph;
-    match context {
-        Context::Fenced { marker, .. } if line.column < CODE_INDENT && byte == marker => {
-            line.status = Status::Pending(Pending::Close {
-                count: 1,
-                tail: false,
-            });
-            None
+/// Returns where the content of a list item starts when it takes only one column after its
+/// marker.
+fn after_marker(bytes: &[u8], marker: ItemMarker) -> Cursor {
+    let column = marker.column + 1;
+    if bytes.get(marker.end) == Some(&b'\t') && next_stop(marker.column) > column {
+        Cursor {
+            offset: marker.end,
+            column,
+            split: true,
         }
-        Context::Fenced { .. } => Some(Verdict::Code),
-        Context::Html(_) => Some(Verdict::Html),
-        _ if line.column >= CODE_INDENT => Some(if paragraph {
-            Verdict::Text
-        } else {
-            Verdict::Code
-        }),
-        _ => {
-            let marks = |setext, rule| Pending::Marks {
-                marker: byte,
-                count: 1,
-                setext,
-                rule,
-                spaced: false,
-            };
-            line.status = Status::Pending(match byte {
-                b'#' => Pending::Heading(1),
-                b'`' | b'~' => Pending::Fence {
-                    marker: byte,
-                    count: 1,
-                    info: false,
-                },
-                b'<' => Pending::Html {
-                    ruled_out: false,
-                    tag: (!paragraph).then(Tag::new),
-                },
-                b'=' if paragraph => marks(true, false),
-                b'-' => marks(paragraph, true),
-                b'*' | b'_' => marks(false, true),
-                _ => return Some(Verdict::Text),
-            });
-            None
-        }
-    }
-}
-
-/// Feeds one more byte to a pending construct and returns the line's kind once it settles.
-fn step(
-    pending: &mut Pending,
-    context: Context,
-    bytes: &[u8],
-    first: usize,
-    at: usize,
-) -> Option<Verdict> {
-    let byte = bytes[at];
-    let space = byte == b' ' || byte == b'\t';
-    match pending {
-        Pending::Heading(count) if byte == b'#' => {
-            *count += 1;
-            (*count > 6).then_some(Verdict::Text)
-        }
-        Pending::Heading(count) => Some(if space {
-            Verdict::Heading(*count)
-        } else {
-            Verdict::Text
-        }),
-        Pending::Fence {
-            marker,
-            count,
-            info,
-        } => {
-            if !*info && byte == *marker {
-                *count += 1;
-                None
-            } else if *count < 3 {
-                Some(Verdict::Text)
-            } else {
-                *info = true;
-                (*marker == b'`' && byte == b'`').then_some(Verdict::Text)
-            }
-        }
-        Pending::Close { count, tail } => {
-            let Context::Fenced { marker, length } = context else {
-                return Some(Verdict::Code);
-            };
-            if byte == marker && !*tail {
-                *count += 1;
-                None
-            } else if space && *count >= length {
-                *tail = true;
-                None
-            } else {
-                Some(Verdict::Code)
-            }
-        }
-        Pending::Marks {
-            marker,
-            count,
-            setext,
-            rule,
-            spaced,
-        } => {
-            if byte == *marker {
-                *count += 1;
-                *setext &= !*spaced;
-            } else if space {
-                *spaced = true;
-            } else {
-                *setext = false;
-                *rule = false;
-            }
-            (!*setext && !*rule).then_some(Verdict::Text)
-        }
-        Pending::Html { ruled_out, tag } => {
-            if let Some(reader) = tag
-                && !reader.step(byte)
-            {
-                *tag = None;
-            }
-            if !*ruled_out {
-                match html::start(&bytes[first..=at], false) {
-                    Start::Kind(kind) => return Some(Verdict::HtmlStart(kind)),
-                    Start::No => *ruled_out = true,
-                    Start::More => {}
-                }
-            }
-            (*ruled_out && tag.is_none()).then_some(Verdict::Text)
+    } else {
+        Cursor {
+            offset: marker.end + 1,
+            column,
+            split: false,
         }
     }
 }
@@ -730,7 +1502,7 @@ fn step(
 fn show_line(model: &mut Model, source: &Source, run: &mut Run, to: usize) {
     if run.end < to {
         model.show(source, run, to);
-        model.set_end(0, at(source, to));
+        model.raise(at(source, to));
     }
 }
 
@@ -766,7 +1538,10 @@ impl Paragraph {
     }
 
     /// Reads the latest line up to `to` and lets the model show it.
-    fn extend(&mut self, model: &mut Model, source: &Source, to: usize) {
+    ///
+    /// While the paragraph is hidden, the outermost `reach` open records still grow to hold its
+    /// text.
+    fn extend(&mut self, model: &mut Model, source: &Source, to: usize, reach: usize) {
         let bytes = source.text().as_bytes();
         let new = &bytes[self.read..to];
         if let Some(last) = new.iter().rposition(|&byte| byte != b' ' && byte != b'\t') {
@@ -776,18 +1551,17 @@ impl Paragraph {
         self.last.ending_end = to;
         if !self.shown {
             self.definitions.feed(new);
-            self.read = to;
-            if !self.definitions.is_done() {
-                return;
+            if self.definitions.is_done() {
+                self.reveal(model, source);
             }
-            self.reveal(model, source);
         }
         self.read = to;
-        if !self.shown {
-            return;
+        if self.shown {
+            model.show(source, &mut self.run, self.last.content_end);
+            model.raise(at(source, to));
+        } else {
+            model.raise_to(reach, at(source, to));
         }
-        model.show(source, &mut self.run, self.last.content_end);
-        model.set_end(0, at(source, to));
     }
 
     /// Shows the lines after the definitions, once the definitions are known.
@@ -798,9 +1572,8 @@ impl Paragraph {
         }
         let lines = &self.hidden[skip..];
         let first = lines.first().map_or(self.last.first, |line| line.first);
-        model.open_block(record(
+        model.open(record(
             Kind::Paragraph,
-            0,
             at(source, first),
             at(source, self.last.end),
         ));
@@ -824,15 +1597,6 @@ fn show_ending(model: &mut Model, source: &Source, run: &mut Run, line: Span) {
         model.show(source, run, line.ending_end);
     } else {
         model.push(text(source, line.end, line.ending_end));
-    }
-}
-
-impl Run {
-    fn new(start: usize) -> Self {
-        Self {
-            end: start,
-            segment: None,
-        }
     }
 }
 
@@ -879,160 +1643,6 @@ impl Closing {
         };
         Some(first..end)
     }
-}
-
-impl Model {
-    /// Notes that a record of the last block changed, so that the next write starts there.
-    fn touch(&mut self, record: usize) {
-        let block = self.document.blocks.len().saturating_sub(1);
-        let position = Position { block, record };
-        self.changed = Some(match self.changed {
-            Some(changed) if (changed.block, changed.record) <= (block, record) => changed,
-            _ => position,
-        });
-    }
-
-    /// Appends a block with only its root.
-    fn open_block(&mut self, root: Record) {
-        self.document.blocks.push(Block {
-            id: self.next_id,
-            records: vec![root],
-        });
-        self.next_id += 1;
-        self.touch(0);
-    }
-
-    /// Appends a child of the last block's root and returns its index.
-    fn push(&mut self, record: Record) -> usize {
-        let Some(block) = self.document.blocks.last_mut() else {
-            return 0;
-        };
-        block.records.push(record);
-        let index = block.records.len() - 1;
-        block.records[0].size = count(block.records.len());
-        block.records[0].end = block.records[0].end.max(record.end);
-        self.touch(index);
-        index
-    }
-
-    /// Moves the end of a record in the last block.
-    fn set_end(&mut self, index: usize, end: u32) {
-        let Some(block) = self.document.blocks.last_mut() else {
-            return;
-        };
-        let length = block.records.len();
-        let Some(record) = block.records.get_mut(index) else {
-            return;
-        };
-        if record.end != end {
-            record.end = end;
-            self.touch(if index == 0 { length } else { index });
-        }
-    }
-
-    /// Changes the root of the last block in a way that keeps its start.
-    fn change_root(&mut self, change: impl FnOnce(&mut Record)) {
-        let Some(block) = self.document.blocks.last_mut() else {
-            return;
-        };
-        let length = block.records.len();
-        change(&mut block.records[0]);
-        self.touch(length);
-    }
-
-    /// Shows the bytes from the end of `run` up to `to` in segments that continue it.
-    ///
-    /// A NUL reads as U+FFFD, as the Markdown spec asks, so each NUL shows as a replaced segment
-    /// with U+FFFD, and the bytes around it show in text segments.
-    fn show(&mut self, source: &Source, run: &mut Run, to: usize) {
-        let bytes = source.text().as_bytes();
-        while run.end < to {
-            let nul = bytes[run.end..to]
-                .iter()
-                .position(|&byte| byte == 0)
-                .map_or(to, |index| run.end + index);
-            if run.end < nul {
-                match run.segment {
-                    Some(index) => self.set_end(index, at(source, nul)),
-                    None => run.segment = Some(self.push(text(source, run.end, nul))),
-                }
-                run.end = nul;
-            }
-            if nul < to {
-                let mut replaced = record(Kind::Replaced, 1, at(source, nul), at(source, nul + 1));
-                replaced.values[0] = self.document.strings.intern("\u{FFFD}");
-                self.push(replaced);
-                run.end = nul + 1;
-                run.segment = None;
-            }
-        }
-    }
-
-    /// Strips `columns` columns of indentation from the line at `start` and returns where its
-    /// content starts.
-    ///
-    /// A tab that the stripping takes only in part becomes a replaced segment that shows the
-    /// columns it keeps as spaces.
-    fn strip(&mut self, source: &Source, start: usize, columns: usize) -> usize {
-        let bytes = source.text().as_bytes();
-        let mut column = 0;
-        let mut offset = start;
-        while column < columns {
-            match bytes.get(offset) {
-                Some(b' ') => column += 1,
-                Some(b'\t') => {
-                    let next = next_stop(column);
-                    if next > columns {
-                        let spaces = self.document.strings.intern(&" ".repeat(next - columns));
-                        let mut replaced = record(
-                            Kind::Replaced,
-                            1,
-                            at(source, offset),
-                            at(source, offset + 1),
-                        );
-                        replaced.values[0] = spaces;
-                        self.push(replaced);
-                        return offset + 1;
-                    }
-                    column = next;
-                }
-                _ => break,
-            }
-            offset += 1;
-        }
-        offset
-    }
-}
-
-/// Returns the column after a tab at `column`.
-fn next_stop(column: usize) -> usize {
-    (column / 4 + 1) * 4
-}
-
-/// Returns the UTF-16 offset of a byte offset.
-fn at(source: &Source, byte: usize) -> u32 {
-    count(source.utf16(byte))
-}
-
-/// Converts a count to the width that records use, saturating at the largest one.
-fn count(value: usize) -> u32 {
-    u32::try_from(value).unwrap_or(u32::MAX)
-}
-
-fn record(kind: Kind, depth: u16, start: u32, end: u32) -> Record {
-    Record {
-        kind,
-        flags: 0,
-        depth,
-        size: 1,
-        start,
-        end,
-        values: [0; 4],
-    }
-}
-
-fn text(source: &Source, start: usize, end: usize) -> Record {
-    record(Kind::Text, 1, at(source, start), at(source, end))
 }
 
 /// Drops the backslash of each backslash escape and reads each NUL as U+FFFD, as an info string

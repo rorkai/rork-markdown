@@ -177,10 +177,109 @@ fn a_link_label_holds_at_most_999_characters() {
 }
 
 #[test]
+fn a_list_marker_shows_once_its_line_cannot_be_anything_else() {
+    assert_eq!(
+        shown(&["- ", "a"]),
+        [
+            "",
+            "block 1\n  list 0..3\n    item 0..3\n      paragraph 2..3\n        text 2..3 \"a\"\n"
+        ]
+    );
+    assert_eq!(
+        shown(&["* * ", "*", "\n"]),
+        ["", "", "block 1\n  thematic-break 0..5\n"]
+    );
+    assert_eq!(
+        shown(&["1.", " a"]),
+        [
+            "",
+            "block 1\n  list 0..4 flags=1 values=1,46,0,0\n    item 0..4\n      paragraph 3..4\n        \
+             text 3..4 \"a\"\n"
+        ]
+    );
+}
+
+#[test]
+fn a_list_that_showed_turns_loose_once_a_blank_line_separates_its_items() {
+    assert_eq!(
+        shown(&["- a\n\n", "- b"]),
+        [
+            "block 1\n  list 0..3\n    item 0..3\n      paragraph 2..3\n        text 2..3 \"a\"\n",
+            "block 1\n  list 0..8 flags=2\n    item 0..3\n      paragraph 2..3\n        text 2..3 \
+             \"a\"\n    item 5..8\n      paragraph 7..8\n        text 7..8 \"b\"\n",
+        ]
+    );
+}
+
+/// A blank line counts against the block before it, except a thematic break, and against the
+/// item itself. A paragraph of definitions never shows, so the item has no block before the next
+/// one, but the blank line after the item still counts.
+#[test]
+fn a_blank_line_turns_a_list_loose_only_after_a_block_it_counts_against() {
+    assert_eq!(
+        parsed("* ---\n\n* b\n", false),
+        "block 1\n  list 0..10\n    item 0..5\n      thematic-break 2..5\n    item 7..10\n      \
+         paragraph 9..10\n        text 9..10 \"b\"\n"
+    );
+    assert_eq!(
+        parsed("- # h\n\n  b\n", false),
+        "block 1\n  list 0..10 flags=2\n    item 0..10\n      heading 2..5 values=1,0,0,0\n        \
+         text 4..5 \"h\"\n      paragraph 9..10\n        text 9..10 \"b\"\n"
+    );
+    assert_eq!(
+        parsed("- [a]: /x\n\n  b\n", false),
+        "block 1\n  list 0..14\n    item 0..14\n      paragraph 13..14\n        text 13..14 \"b\"\n"
+    );
+    assert_eq!(
+        parsed("- [a]: /x\n\n- b\n", false),
+        "block 1\n  list 0..14 flags=2\n    item 0..9\n    item 11..14\n      paragraph 13..14\n        \
+         text 13..14 \"b\"\n"
+    );
+}
+
+#[test]
+fn an_ordered_marker_that_starts_no_item_keeps_its_columns() {
+    assert_eq!(
+        parsed("1. >\t1.x\n", false),
+        "block 1\n  list 0..8 flags=1 values=1,46,0,0\n    item 0..8\n      quote 3..8\n        \
+         paragraph 5..8\n          text 5..8 \"1.x\"\n"
+    );
+}
+
+#[test]
+fn a_reply_that_nests_too_deep_shows_as_plain_text_from_that_line() {
+    let header = |text: &str| {
+        let mut parser = Parser::new();
+        let mut consumer = Consumer::new();
+        let mut length = 0;
+        let patch = parser.push(text.as_bytes());
+        deliver(&mut consumer, &parser, &mut length, patch.as_deref());
+        consumer
+            .model()
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let shown = "model generation=1 revision=1";
+    assert_eq!(header(&format!("a\n{} b\n", ">".repeat(62))), shown);
+    assert_eq!(
+        header(&format!("a\n{} b\n", ">".repeat(63))),
+        format!("{shown} plain-text-from=2")
+    );
+    assert_eq!(header(&format!("a\n{}b\n", "- ".repeat(31))), shown);
+    assert_eq!(
+        header(&format!("a\n{}b\n", "- ".repeat(32))),
+        format!("{shown} plain-text-from=2")
+    );
+}
+
+#[test]
 fn every_byte_shows_what_one_push_of_the_text_so_far_shows() {
     let text = "# No\0tes\n\nSome\0\0text\nwith two lines.  \nSetext\n---\n\n    indented\n\n\n    \
                 code\n\n~~~ sh\nls\0-l\n~~~\n\n<div>\nblock\n</div>\n\n[ref]: https://example.com \
-                'Title'\n***\nEnd\r\nof text\r";
+                'Title'\n***\n> Quoted\nlazy\n>\n> - item\n>   - nested\n\n1. one\n2) two\n\n   \
+                text\n- [a]: /x\n- * * *\n-\n\n  \tcode\nEnd\r\nof text\r";
     let mut parser = Parser::new();
     let mut consumer = Consumer::new();
     let mut length = 0;
