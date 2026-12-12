@@ -54,7 +54,7 @@ pub struct Ancestor {
     pub index: u32,
     /// The size of its subtree after the Replace.
     pub size: u32,
-    /// The end of its range after the Replace.
+    /// The end of its range after the Replace, in UTF-16 code units.
     pub end: u32,
 }
 
@@ -117,9 +117,9 @@ pub struct Diagnostic {
     pub code: u32,
     /// A value whose meaning depends on the code.
     pub value: u32,
-    /// The start of the source range that the entry is about.
+    /// The start of the source range that the entry is about, in UTF-16 code units.
     pub start: u32,
-    /// The end of that range.
+    /// The end of that range in UTF-16 code units, which the range does not include.
     pub end: u32,
 }
 

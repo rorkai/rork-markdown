@@ -91,9 +91,9 @@ pub struct Record {
     pub depth: u16,
     /// The number of records in the subtree that this record starts.
     pub size: u32,
-    /// The start of the source range.
+    /// The start of the source range in UTF-16 code units.
     pub start: u32,
-    /// The end of the source range.
+    /// The end of the source range in UTF-16 code units, which the range does not include.
     pub end: u32,
     /// Values whose meaning depends on the kind, with string ids for the kinds that reference
     /// strings.

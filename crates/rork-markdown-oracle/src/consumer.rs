@@ -384,7 +384,7 @@ impl Consumer {
             .map(|block| (block.id, block.records.as_slice()))
     }
 
-    /// Returns the offset of the model's Plain text from here, if it has one.
+    /// Returns the UTF-16 offset of the model's Plain text from here, if it has one.
     #[must_use]
     pub fn plain_text_from(&self) -> Option<u32> {
         self.plain_text_from
