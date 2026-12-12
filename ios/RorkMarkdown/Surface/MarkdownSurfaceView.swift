@@ -183,8 +183,6 @@ package final class MarkdownSurfaceView: UIView {
         let scale = max(1, traitCollection.displayScale)
         var needed: Set<TileKey> = []
         var tilesOffScreen: [(tile: TileLayer, distance: CGFloat)] = []
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
         for unit in reply.units(in: area) {
             let unitTop = Self.round(unit.top, scale: scale)
             let drawing = unit.layout.drawingBounds
@@ -237,7 +235,6 @@ package final class MarkdownSurfaceView: UIView {
             tiles[key] = nil
             recycle(tile)
         }
-        CATransaction.commit()
     }
 
     private func redrawTiles() {
@@ -248,12 +245,9 @@ package final class MarkdownSurfaceView: UIView {
     }
 
     private func removeAllTiles() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
         for tile in tiles.values {
             recycle(tile)
         }
-        CATransaction.commit()
         tiles.removeAll()
     }
 
@@ -403,6 +397,14 @@ final class TileLayer: CALayer {
     func drawInNextCommit() {
         waitsToDraw = false
         setNeedsDisplay()
+    }
+
+    /// Returns no action for any change, so a tile never animates.
+    ///
+    /// A layer that is not a view's animates a change of its contents by default. A reused tile
+    /// would then fade from the text that it drew before to its new text.
+    override func action(forKey event: String) -> (any CAAction)? {
+        nil
     }
 
     /// Lets go of the layout and the drawn contents.
