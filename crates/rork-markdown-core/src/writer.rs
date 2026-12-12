@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::ops::Range;
 
 use crate::document::{Block, Document, Record, Strings};
@@ -215,8 +216,9 @@ impl Writer {
 
     /// Writes the operations for the blocks from `first` on.
     ///
-    /// Blocks pair up by start and id. A block whose root moves, or that cannot keep its root,
-    /// is removed and inserted again. Removes come first, and the other operations follow in
+    /// Blocks pair up by start and id. Several blocks can share a start, and all but the last of
+    /// them are empty, so empty blocks sort before the block that is not. A block whose root
+    /// moves, or that cannot keep its root, is removed and inserted again. Removes come first, and the other operations follow in
     /// document order, so each Insert follows a block that already exists.
     fn write_blocks(
         &self,
@@ -253,6 +255,7 @@ impl Writer {
                         j += 1;
                         continue;
                     };
+                    let order = |root: &Record| (root.start, root.end > root.start);
                     if before.id == after.id
                         && old_root.start == new_root.start
                         && plan::compatible(old_root, new_root)
@@ -260,17 +263,23 @@ impl Writer {
                         steps.push(Step::Keep(i, j));
                         i += 1;
                         j += 1;
-                    } else if old_root.start < new_root.start {
-                        encoder.remove(before.id);
-                        i += 1;
-                    } else if new_root.start < old_root.start {
-                        steps.push(Step::Insert(j));
-                        j += 1;
                     } else {
-                        encoder.remove(before.id);
-                        steps.push(Step::Insert(j));
-                        i += 1;
-                        j += 1;
+                        match order(old_root).cmp(&order(new_root)) {
+                            Ordering::Less => {
+                                encoder.remove(before.id);
+                                i += 1;
+                            }
+                            Ordering::Greater => {
+                                steps.push(Step::Insert(j));
+                                j += 1;
+                            }
+                            Ordering::Equal => {
+                                encoder.remove(before.id);
+                                steps.push(Step::Insert(j));
+                                i += 1;
+                                j += 1;
+                            }
+                        }
                     }
                 }
             }

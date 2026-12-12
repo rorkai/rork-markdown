@@ -282,3 +282,36 @@ fn changes_on_either_side_of_unchanged_text_keep_their_own_runs() {
     assert_eq!(consumer.receive(&patch).outcome, Outcome::Applied);
     assert_eq!(sent_records(&patch), [2, 2]);
 }
+
+#[test]
+fn an_empty_block_goes_in_before_a_block_at_the_same_start() {
+    let mut writer = Writer::new();
+    let mut consumer = Consumer::new();
+    consumer.append(&"x".repeat(10));
+    let mut document = Document {
+        blocks: vec![paragraph(1, 0, 10)],
+        ..Document::default()
+    };
+    let patch = writer
+        .write(&document, Position::START)
+        .expect("a block appeared");
+    assert_eq!(consumer.receive(&patch).outcome, Outcome::Applied);
+
+    document.blocks.insert(0, paragraph(2, 0, 0));
+    let patch = writer
+        .write(&document, Position::START)
+        .expect("an empty block appeared");
+    let operations = rork_markdown_oracle::operations(&patch).expect("a well-formed patch");
+    assert!(
+        matches!(
+            operations.as_slice(),
+            [Operation::Insert {
+                block: 2,
+                after: 0,
+                ..
+            }]
+        ),
+        "{operations:?}"
+    );
+    assert_eq!(consumer.receive(&patch).outcome, Outcome::Applied);
+}
