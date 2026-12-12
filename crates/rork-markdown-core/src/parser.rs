@@ -1,0 +1,100 @@
+use std::ops::Range;
+
+use crate::blocks::Blocks;
+use crate::document::Document;
+use crate::source::Source;
+use crate::writer::Writer;
+
+/// Parses a reply while it streams in and returns the patches that show it on the platform.
+///
+/// Each call to [`push`](Self::push) reads a chunk of UTF-8 and returns a patch for what became
+/// visible. A line shows once the rest of it can no longer change its kind, so a line that more
+/// text could still turn into a heading, a thematic break, a code fence or an HTML block stays out
+/// of the model until then. [`finish`](Self::finish) settles everything that waits. The model after
+/// any chunk equals the model that one push of all the text so far gives, and after the finish it
+/// equals a parse of the whole reply. Offsets in the model count UTF-16 code units.
+///
+/// The work for a chunk grows with its length, except when the chunk settles text that waited,
+/// which then shows at once. Over a whole reply, the work grows linearly with its length.
+///
+/// The parser reads leaf blocks so far. Text inside paragraphs and headings shows as it is, and
+/// lines that start quotes or lists read as paragraph text.
+#[derive(Clone, Debug)]
+pub struct Parser {
+    source: Source,
+    blocks: Blocks,
+    writer: Writer,
+    finished: bool,
+}
+
+impl Parser {
+    /// Creates a parser for an empty reply at generation 1.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            source: Source::new(),
+            blocks: Blocks::new(),
+            writer: Writer::new(),
+            finished: false,
+        }
+    }
+
+    /// Reads the next chunk of the reply and returns a patch, or `None` when nothing visible
+    /// changed.
+    ///
+    /// A chunk may end inside a UTF-8 sequence or between a CR and an LF, and the parser keeps
+    /// those bytes until the next chunk. Each maximal invalid subpart of malformed UTF-8 reads as
+    /// U+FFFD, and the next patch flags that it replaced input. After [`finish`](Self::finish), the
+    /// parser ignores further chunks and returns `None`.
+    pub fn push(&mut self, bytes: &[u8]) -> Option<Vec<u8>> {
+        if self.finished {
+            return None;
+        }
+        let replaced = self.source.push(bytes);
+        self.blocks.advance(&self.source);
+        self.write(replaced)
+    }
+
+    /// Ends the reply and returns a patch for what that settles, or `None` when nothing visible
+    /// changed.
+    ///
+    /// A second call returns `None`.
+    pub fn finish(&mut self) -> Option<Vec<u8>> {
+        if self.finished {
+            return None;
+        }
+        self.finished = true;
+        let replaced = self.source.finish();
+        self.blocks.finish(&self.source);
+        self.write(replaced)
+    }
+
+    /// Returns the model that the last patch left on the platform.
+    #[must_use]
+    pub fn document(&self) -> &Document {
+        self.blocks.document()
+    }
+
+    /// Returns the text of the reply that the parser read, without bytes that wait for the next
+    /// chunk.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        self.source.text()
+    }
+
+    fn write(&mut self, replaced: Vec<Range<usize>>) -> Option<Vec<u8>> {
+        for range in replaced {
+            let start = u32::try_from(range.start).unwrap_or(u32::MAX);
+            let end = u32::try_from(range.end).unwrap_or(u32::MAX);
+            self.writer.note_replaced_input(start..end);
+        }
+        let changed = self.blocks.take_changed()?;
+        self.writer.write(self.blocks.document(), changed)
+    }
+}
+
+impl Default for Parser {
+    fn default() -> Self {
+        Self::new()
+    }
+}
