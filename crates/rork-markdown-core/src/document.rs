@@ -116,6 +116,12 @@ pub struct Block {
 ///
 /// An id stays valid for as long as the table lives, and two ids are equal exactly when their
 /// strings are equal. Id 0 is the empty string.
+///
+/// The table keeps every string until the generation ends, because the writer's model can still
+/// reference an id that the current document no longer uses. A caller therefore interns a string
+/// only once it is final, such as a link destination after the link closes. Interning each
+/// prefix of a string that streams in would keep every prefix, which takes memory that grows
+/// with the square of the string's length.
 #[derive(Clone, Debug)]
 pub struct Strings {
     texts: Vec<Arc<str>>,
