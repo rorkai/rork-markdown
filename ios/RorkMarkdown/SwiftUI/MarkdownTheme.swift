@@ -1,0 +1,154 @@
+import SwiftUI
+import UIKit
+
+/// The parts of a view's environment that its layout style depends on.
+///
+/// Two inputs are equal when they give the same layout style. Styles compare by the identity of
+/// their boxes, because a style itself need not be equatable.
+@MainActor
+struct MarkdownStyleInputs: Equatable {
+    var font: Font?
+    var lineHeight: AttributedString.LineHeight?
+    var fontContext: Font.Context
+    var dynamicTypeSize: DynamicTypeSize
+    var legibilityWeight: LegibilityWeight?
+    var blockSpacing: CGFloat?
+    var textAttributes: [MarkdownInlineElement: AttributeContainer]
+    var headingStyle: MarkdownHeadingStyleBox?
+    var codeBlockStyle: MarkdownCodeBlockStyleBox?
+
+    init(_ environment: EnvironmentValues) {
+        font = environment.font
+        lineHeight = environment.lineHeight
+        fontContext = environment.fontResolutionContext
+        dynamicTypeSize = environment.dynamicTypeSize
+        legibilityWeight = environment.legibilityWeight
+        blockSpacing = environment.markdownBlockSpacing
+        textAttributes = environment.markdownTextAttributes
+        headingStyle = environment.markdownHeadingStyle
+        codeBlockStyle = environment.markdownCodeBlockStyle
+    }
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.font == rhs.font && lhs.lineHeight == rhs.lineHeight
+            && lhs.fontContext == rhs.fontContext && lhs.dynamicTypeSize == rhs.dynamicTypeSize
+            && lhs.legibilityWeight == rhs.legibilityWeight
+            && lhs.blockSpacing == rhs.blockSpacing && lhs.textAttributes == rhs.textAttributes
+            && lhs.headingStyle === rhs.headingStyle && lhs.codeBlockStyle === rhs.codeBlockStyle
+    }
+}
+
+/// The look of a reply in SwiftUI values, after the styles in the environment ran.
+///
+/// A view lays the reply out again only when its theme changes, so a style that the environment
+/// creates again with the same result costs no layout.
+struct MarkdownTheme: Equatable {
+    var font: Font
+    var lineHeight: AttributedString.LineHeight?
+    var fontContext: Font.Context
+    var dynamicTypeSize: DynamicTypeSize
+    var legibilityWeight: LegibilityWeight?
+    var blockSpacing: CGFloat?
+    var textAttributes: [MarkdownInlineElement: AttributeContainer]
+    var headings: [MarkdownBlock]
+    var codeBlock: MarkdownBlock
+
+    /// The default look of headings at levels 1 to 6.
+    static let defaultHeadings = [
+        Font.title.bold(), Font.title2.bold(), Font.title3.weight(.semibold),
+        Font.headline, Font.subheadline.weight(.semibold), Font.footnote.weight(.semibold),
+    ].map { MarkdownBlock(font: $0) }
+
+    /// Runs the styles of the environment.
+    @MainActor
+    init(_ inputs: MarkdownStyleInputs) {
+        font = inputs.font ?? .body
+        lineHeight = inputs.lineHeight
+        fontContext = inputs.fontContext
+        dynamicTypeSize = inputs.dynamicTypeSize
+        legibilityWeight = inputs.legibilityWeight
+        blockSpacing = inputs.blockSpacing
+        textAttributes = inputs.textAttributes
+        headings = Self.defaultHeadings.enumerated().map { index, content in
+            let configuration = MarkdownHeadingStyleConfiguration(
+                level: index + 1,
+                content: content
+            )
+            return inputs.headingStyle?.makeBody(configuration: configuration) ?? content
+        }
+        let code = MarkdownBlock(font: .footnote.monospaced())
+        codeBlock =
+            inputs.codeBlockStyle?.makeBody(
+                configuration: MarkdownCodeBlockStyleConfiguration(content: code)
+            ) ?? code
+    }
+
+    /// Returns the layout style of the theme.
+    ///
+    /// Colours become dynamic UIKit colours, so a change of appearance or contrast draws the
+    /// reply again without a new layout.
+    @MainActor
+    func layoutStyle() -> LayoutStyle {
+        let traits = UITraitCollection { traits in
+            traits.preferredContentSizeCategory = UIContentSizeCategory(dynamicTypeSize)
+            if let legibilityWeight {
+                traits.legibilityWeight = UILegibilityWeight(legibilityWeight)
+            }
+        }
+        var style = LayoutStyle.standard(for: traits)
+        let text = textAttributes[.text]?.swiftUI
+        let bodyColor = text?.foregroundColor.map { UIColor($0) } ?? style.body.color
+        let bodyRule = lineHeight.map(LineHeightRule.init) ?? .natural
+        style.body = TextStyle(
+            font: uiFont(text?.font ?? font),
+            color: bodyColor,
+            lineHeight: bodyRule
+        )
+        func textStyle(_ block: MarkdownBlock) -> TextStyle {
+            TextStyle(
+                font: block.font.map(uiFont) ?? style.body.font,
+                color: block.foregroundColor.map { UIColor($0) } ?? bodyColor,
+                lineHeight: block.lineHeight.map(LineHeightRule.init) ?? bodyRule
+            )
+        }
+        style.headings = headings.map(textStyle)
+        style.headingPadding = headings.map(\.padding)
+        style.code = textStyle(codeBlock)
+        style.codeBlockPadding = codeBlock.padding
+        style.codeSpan = inlineStyle(.codeSpan, over: style.codeSpan)
+        style.link = inlineStyle(.link, over: style.link)
+        if let blockSpacing {
+            style.blockSpacing = max(0, blockSpacing)
+        }
+        return style
+    }
+
+    private func uiFont(_ font: Font) -> UIFont {
+        font.resolve(in: fontContext).ctFont as UIFont
+    }
+
+    private func inlineStyle(
+        _ element: MarkdownInlineElement,
+        over standard: InlineStyle
+    ) -> InlineStyle {
+        guard let attributes = textAttributes[element]?.swiftUI else {
+            return standard
+        }
+        return InlineStyle(
+            font: attributes.font.map(uiFont) ?? standard.font,
+            color: attributes.foregroundColor.map { UIColor($0) } ?? standard.color,
+            background: attributes.backgroundColor.map { UIColor($0) } ?? standard.background,
+            isUnderlined: attributes.underlineStyle.map { _ in true } ?? standard.isUnderlined
+        )
+    }
+}
+
+extension MarkdownBlock {
+    init(font: Font) {
+        self.font = font
+    }
+
+    var padding: BlockPadding {
+        BlockPadding(top: max(0, topPadding), bottom: max(0, bottomPadding))
+    }
+}

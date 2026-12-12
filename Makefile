@@ -81,7 +81,7 @@ build: xcframework
 test: xcframework
 	xcodebuild test -quiet -scheme $(SCHEME) -destination '$(DESTINATION)' -derivedDataPath $(DERIVED_DATA) $(WARNINGS_AS_ERRORS)
 
-benchmark-build:
+benchmark-build: xcframework
 	xcodebuild build -quiet -project $(BENCHMARK_PROJECT) -scheme RorkMarkdownBenchmark -configuration Release -destination 'generic/platform=iOS Simulator' -derivedDataPath $(BENCHMARK_DATA)
 
 benchmark: benchmark-build

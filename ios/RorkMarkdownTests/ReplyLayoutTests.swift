@@ -65,6 +65,11 @@ private final class HeldJobs {
         }
     }
 
+    /// Whether a job waits to start.
+    var isHoldingAJob: Bool {
+        !starts.isEmpty
+    }
+
     func startNext() {
         if !starts.isEmpty {
             starts.removeFirst()()
@@ -226,6 +231,65 @@ func newWidthLaysOutAgain() async {
     let narrow = await laidOutAtOnce(mixedDocument, width: LayoutSample.width / 2)
     #expect(lines(of: reply) == lines(of: narrow))
     #expect(reply.height == narrow.height)
+}
+
+@MainActor
+@Test("A reply measured at another width before a view draws it lays out its first screen anew")
+func firstScreenUsesTheDrawnWidth() async throws {
+    let document = TestDocument(
+        (1...6).map { .paragraph([.text("Paragraph \($0) wraps onto more lines when narrow.")]) }
+    )
+    let jobs = HeldJobs()
+    jobs.isHolding = false
+    let reply = unlaidOut(document, width: 76, jobs: jobs)
+    await reply.laidOut()
+    jobs.isHolding = true
+    reply.setWidth(LayoutSample.width)
+    try #require(reply.needsFirstLayout)
+    reply.layOutFirstScreen(in: 0..<300)
+    let firstScreen = lines(of: reply)
+    let whole = await laidOutAtOnce(document)
+    #expect(!firstScreen.isEmpty)
+    #expect(firstScreen == Array(lines(of: whole).prefix(firstScreen.count)))
+}
+
+@MainActor
+@Test("A reply that a view drew keeps its layout when a parent measures it at another width")
+func drawnReplyKeepsLayoutAtProposedWidth() async {
+    let document = TestDocument(
+        (1...6).map { .paragraph([.text("Paragraph \($0) wraps onto more lines when narrow.")]) }
+    )
+    let jobs = HeldJobs()
+    jobs.isHolding = false
+    let reply = unlaidOut(document, jobs: jobs)
+    await reply.laidOut()
+    reply.didDraw()
+    let serials = reply.allUnits().map(\.serial)
+    let height = reply.height
+    jobs.isHolding = true
+    #expect(reply.height(forProposedWidth: 76) == height)
+    #expect(reply.width == LayoutSample.width)
+    #expect(!jobs.isHoldingAJob)
+    #expect(reply.allUnits().map(\.serial) == serials)
+}
+
+@MainActor
+@Test("A first screen inside a block that the first layout could not finish shows its units")
+func firstScreenInsideUnfinishedBlock() async throws {
+    let long = String(repeating: "A sentence that keeps the item going. ", count: 80)
+    let items: [(task: Bool?, blocks: [TestBlock])] =
+        (1...20).map { (nil, [.paragraph([.text("Item number \($0)")])]) }
+        + [(nil, [.paragraph([.text(long)])])]
+        + (21...400).map { (nil, [.paragraph([.text("Item number \($0)")])]) }
+    let document = TestDocument([.list(TestList(items: items))])
+    let jobs = HeldJobs()
+    let reply = unlaidOut(document, jobs: jobs)
+    reply.synchronousBudget = .seconds(60)
+    reply.layOutFromTop()
+    try #require(reply.needsFirstLayout)
+    reply.layOutFirstScreen(in: 6_000..<6_300)
+    let last = try #require(reply.allUnits().last)
+    #expect(last.top + last.layout.height >= 6_300)
 }
 
 @MainActor

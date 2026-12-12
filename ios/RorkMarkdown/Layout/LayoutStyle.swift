@@ -72,6 +72,21 @@ package struct TaskBoxStyle: Sendable {
     }
 }
 
+/// The space in points that a block keeps above and below its text.
+package struct BlockPadding: Hashable, Sendable {
+    package var top: CGFloat
+    package var bottom: CGFloat
+
+    /// No space above or below the text.
+    package static let zero = BlockPadding(top: 0, bottom: 0)
+
+    /// Creates a padding.
+    package init(top: CGFloat, bottom: CGFloat) {
+        self.top = top
+        self.bottom = bottom
+    }
+}
+
 /// The fonts, colours and spacing that blocks are laid out and drawn with.
 ///
 /// Colours may be dynamic. A ``BlockLayout`` resolves them with the traits it draws for, so a
@@ -83,7 +98,7 @@ package struct LayoutStyle: Sendable {
     /// The styles of headings of levels 1 to 6, in that order.
     package var headings: [TextStyle]
 
-    /// The style of code blocks, and of math and tables until they get layouts of their own.
+    /// The style of code blocks, and of math until it gets a layout of its own.
     package var code: TextStyle
 
     package var codeSpan: InlineStyle
@@ -92,6 +107,14 @@ package struct LayoutStyle: Sendable {
     /// The space in points between two paragraphs inside one block, such as the items of a loose
     /// list.
     package var paragraphSpacing: CGFloat
+
+    /// The space in points between two blocks of the reply, which their padding adds to.
+    package var blockSpacing: CGFloat
+
+    /// The padding of headings of levels 1 to 6, in that order.
+    package var headingPadding: [BlockPadding]
+
+    package var codeBlockPadding: BlockPadding
 
     /// How far in points each level of a list moves its text from the leading edge.
     ///
@@ -125,6 +148,9 @@ package struct LayoutStyle: Sendable {
         codeSpan: InlineStyle,
         link: InlineStyle,
         paragraphSpacing: CGFloat,
+        blockSpacing: CGFloat,
+        headingPadding: [BlockPadding],
+        codeBlockPadding: BlockPadding,
         listIndent: CGFloat,
         markerSpacing: CGFloat,
         markerColor: UIColor,
@@ -140,6 +166,9 @@ package struct LayoutStyle: Sendable {
         self.codeSpan = codeSpan
         self.link = link
         self.paragraphSpacing = paragraphSpacing
+        self.blockSpacing = blockSpacing
+        self.headingPadding = headingPadding
+        self.codeBlockPadding = codeBlockPadding
         self.listIndent = listIndent
         self.markerSpacing = markerSpacing
         self.markerColor = markerColor
@@ -156,6 +185,14 @@ package struct LayoutStyle: Sendable {
             return body
         }
         return headings[min(max(level, 1), headings.count) - 1]
+    }
+
+    /// Returns the padding of a block, which only headings and code blocks have.
+    func padding(of block: LayoutUnits) -> BlockPadding {
+        if let level = block.headingLevel, !headingPadding.isEmpty {
+            return headingPadding[min(max(level, 1), headingPadding.count) - 1]
+        }
+        return block.rootKind == .code ? codeBlockPadding : .zero
     }
 
     /// Returns the system's text styles at the content size of a trait collection, in the
@@ -202,6 +239,9 @@ package struct LayoutStyle: Sendable {
             ),
             link: InlineStyle(color: .link, isUnderlined: false),
             paragraphSpacing: scaled(8),
+            blockSpacing: scaled(8),
+            headingPadding: Array(repeating: .zero, count: headingStyles.count),
+            codeBlockPadding: .zero,
             listIndent: indent(22),
             markerSpacing: scaled(6),
             markerColor: .secondaryLabel,

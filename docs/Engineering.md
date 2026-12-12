@@ -61,7 +61,7 @@ The Swift package has no dependencies today. The Android library depends only on
 Language models stream about 300 to 530 characters per second, in updates about 80 ms apart (measured 2026-12). The renderer keeps up on the main thread while the reader scrolls, so these budgets apply to every change.
 
 - No main-thread stall is longer than one frame while text streams in or scrolls, which is 8.3 ms on a 120 Hz display.
-- The work for a streamed update grows with the size of the update, not the size of the document.
+- The work for a streamed update grows with the size of the update, not the size of the document. The one exception is the check of the `Markdown` view that new text starts with the previous text, which compares the previous text's bytes in about 6 µs per 300 KB on a Mac with an M5 Max (2026-12-12).
 - Time and memory grow linearly with the input. Ten times the input takes about ten times as long.
 - Memory from an earlier render is released once a newer render replaces it.
 - On the shared benchmark documents, rork-markdown is never slower than the renderers the benchmark compares it with, measured the same way on the same device.
