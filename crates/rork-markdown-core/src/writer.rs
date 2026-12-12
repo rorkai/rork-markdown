@@ -82,13 +82,13 @@ impl Writer {
     /// have the same id and root start as before, and each record before that index must either
     /// be unchanged or, when its subtree reaches the index, keep its start and depth. Such a record
     /// may change its kind, flags, values, subtree size and range end. [`Position::START`] always
-    /// meets these conditions. The work grows with the records from `changed_from` to the end of
-    /// the document, plus the depth of the record that it names.
+    /// meets these conditions. The work for an ordinary patch grows with the records from
+    /// `changed_from` to the end of the document, plus the depth of the record that it names.
     ///
     /// The patch is ordinary, unless the document changes or drops the offset of a Plain text from
     /// here that the model already has. An ordinary patch cannot do that, so the writer returns a
-    /// full replacement instead. Any input replacements noted since the last patch go into the
-    /// returned patch as diagnostics.
+    /// full replacement instead, which takes time in proportion to the whole document. Any input
+    /// replacements noted since the last patch go into the returned patch as diagnostics.
     ///
     /// The document's [`Strings`] table must only have grown since the last reset, so that every
     /// string id the writer kept from an earlier document still names the same string.
