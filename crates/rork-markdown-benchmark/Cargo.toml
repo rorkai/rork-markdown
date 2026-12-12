@@ -1,0 +1,15 @@
+[package]
+name = "rork-markdown-benchmark"
+description = "The shared benchmark documents and the benchmark that streams them through the core."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+rork-markdown-core = { path = "../rork-markdown-core" }
+
+[lints]
+workspace = true

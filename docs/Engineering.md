@@ -66,7 +66,16 @@ Language models stream about 300 to 530 characters per second, in updates about 
 - Memory from an earlier render is released once a newer render replaces it.
 - On the shared benchmark documents, rork-markdown is never slower than the renderers the benchmark compares it with, measured the same way on the same device.
 
-Absolute numbers for each benchmark document arrive with the benchmark itself. A pull request that claims a speedup or touches code that runs for every streamed update shows before and after numbers, measured as [Testing.md](Testing.md#benchmarks) describes.
+The core parser also has absolute budgets on the shared documents in `fixtures/documents`. They apply on an iPhone.
+
+- An append into a 318 KB reply, `mixed` or `steps`, takes at most 50 µs at the median and 250 µs at the 99th percentile.
+- An append into the 400-line code block of `code-400` takes at most 20 µs at the median and 100 µs at the 99th percentile.
+- A 318 KB reply parses in at most 10 ms when it arrives in one append.
+- The core adds at most 800 KB to a stripped app.
+
+`make benchmark-core` checks the first three and fails when a document goes over one. For now it runs only on the Mac that builds it, because the platforms cannot call the core yet. A Mac is faster than a phone, so a result there shows how much room the core has, not that a phone stays within the budget.
+
+A pull request that claims a speedup or touches code that runs for every streamed update shows before and after numbers, measured as [Testing.md](Testing.md#benchmarks) describes.
 
 ## Accessibility
 

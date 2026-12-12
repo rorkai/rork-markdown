@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
 
+use crate::memory;
+
 /// The kind of a record, with the numbers that patch format 1.0 gives them.
 ///
 /// The flags and values that a kind uses are the ones `docs/PatchFormat.md` lists. A kind that
@@ -133,7 +135,22 @@ pub struct Strings {
     hasher: RandomState,
 }
 
+impl Document {
+    /// Returns the bytes that the blocks, their records and the strings reserve on the heap.
+    pub(crate) fn memory(&self) -> usize {
+        memory::blocks(&self.blocks) + self.strings.memory()
+    }
+}
+
 impl Strings {
+    /// Returns the bytes that the table reserves on the heap, with the text of each string.
+    pub(crate) fn memory(&self) -> usize {
+        memory::reserved(&self.texts)
+            + self.texts.iter().map(|text| text.len()).sum::<usize>()
+            + self.latest.capacity() * size_of::<(u64, u32)>()
+            + memory::reserved(&self.earlier)
+    }
+
     /// Creates a table that holds only the empty string.
     #[must_use]
     pub fn new() -> Self {

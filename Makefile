@@ -30,8 +30,9 @@ BENCHMARK_DATA := .build/benchmark
 BENCHMARK_APP := $(BENCHMARK_DATA)/Build/Products/Release-iphonesimulator/RorkMarkdownBenchmark.app
 SIMULATOR ?= $(NEWEST_IPHONE)
 BENCHMARK_ARGUMENTS ?=
+BENCHMARK_CORE_ARGUMENTS ?=
 
-.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures check-rust check-spec check-stub-abi check-header-import check-panics check-android check benchmark-build benchmark
+.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures documents check-rust check-spec check-stub-abi check-header-import check-panics check-android check benchmark-build benchmark benchmark-core
 
 setup:
 	mise install
@@ -73,6 +74,9 @@ benchmark: benchmark-build
 	xcrun simctl install $(SIMULATOR) $(BENCHMARK_APP)
 	xcrun simctl launch --console-pty --terminate-running-process $(SIMULATOR) com.example.RorkMarkdownBenchmark $(BENCHMARK_ARGUMENTS) | grep '^BENCHMARK'
 
+benchmark-core:
+	$(CARGO) run --quiet --locked --release --package rork-markdown-benchmark --bin benchmark -- $(BENCHMARK_CORE_ARGUMENTS)
+
 docs:
 	xcodebuild docbuild -quiet -scheme $(SCHEME) -destination 'generic/platform=iOS Simulator' -derivedDataPath $(DERIVED_DATA) OTHER_DOCC_FLAGS=--warnings-as-errors
 
@@ -81,6 +85,9 @@ header:
 
 fixtures:
 	$(CARGO) run --quiet --locked --package rork-markdown-oracle --bin fixtures
+
+documents:
+	$(CARGO) run --quiet --locked --package rork-markdown-benchmark --bin documents
 
 check-rust: check-stub-abi check-spec
 	$(CARGO) fmt --all --check

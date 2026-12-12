@@ -2,6 +2,7 @@
 //! in.
 
 use crate::document::{Block, Document, Kind, Record};
+use crate::memory;
 use crate::source::Source;
 use crate::writer::Position;
 
@@ -53,6 +54,11 @@ impl Model {
 
     pub fn document(&self) -> &Document {
         &self.document
+    }
+
+    /// Returns the bytes that the document and the open records reserve on the heap.
+    pub fn memory(&self) -> usize {
+        self.document.memory() + memory::reserved(&self.path)
     }
 
     /// Returns the first record that changed since the last call, if any changed.

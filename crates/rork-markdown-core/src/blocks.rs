@@ -20,6 +20,7 @@ use crate::definition::Definitions;
 use crate::document::{Document, Kind};
 use crate::html::{self, Start as HtmlStart};
 use crate::leaf::{self, Begin, CODE_INDENT, Context, Pending, Verdict};
+use crate::memory;
 use crate::model::{Cursor, DEPTH_LIMIT, Model, Run, at, count, next_stop, record, text};
 use crate::source::Source;
 use crate::writer::Position;
@@ -316,6 +317,19 @@ impl Blocks {
     /// Returns the document that shows the reply so far.
     pub fn document(&self) -> &Document {
         self.model.document()
+    }
+
+    /// Returns the bytes that the model and the state of the open blocks reserve on the heap.
+    pub fn memory(&self) -> usize {
+        let open = match &self.open {
+            Open::Paragraph(paragraph) => memory::reserved(&paragraph.hidden),
+            Open::Indented { blanks } => memory::reserved(blanks),
+            _ => 0,
+        };
+        self.model.memory()
+            + memory::reserved(&self.line.started)
+            + memory::reserved(&self.stack)
+            + open
     }
 
     /// Returns the first record that changed since the last call, if any changed.
