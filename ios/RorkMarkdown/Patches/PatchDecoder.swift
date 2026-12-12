@@ -35,7 +35,7 @@ package struct PatchHeader: Equatable, Sendable {
 ///
 /// A range counts UTF-16 code units of the reply's source, from `start` up to but not including
 /// `end`.
-package struct PatchRecord: Sendable {
+package struct PatchRecord: Equatable, Sendable {
     package var kind: RecordKind
 
     /// Flags whose meaning depends on the kind.

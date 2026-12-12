@@ -1,8 +1,8 @@
 import RorkMarkdown
 import Testing
 
-private func units(ofList count: Int, isOrdered: Bool) throws -> (LayoutUnits, PatchBlock) {
-    let document = TestDocument([
+private func list(_ count: Int, isOrdered: Bool) -> TestDocument {
+    TestDocument([
         .list(
             TestList(
                 isOrdered: isOrdered,
@@ -10,26 +10,76 @@ private func units(ofList count: Int, isOrdered: Bool) throws -> (LayoutUnits, P
             )
         )
     ])
-    let block = try #require(document.blocks.first)
-    return (LayoutUnits(of: block, source: SourceSpan(document.source)), block)
 }
 
-@Test("A change inside a list lays out again from the item that holds it")
+/// Updates the units of a document's first block to those of another and returns the first unit
+/// that changed, after checking that the result matches units built from the new block whole.
+private func firstChangedUnit(
+    from old: TestDocument,
+    to new: TestDocument,
+    fromRecord record: Int
+) throws -> Int {
+    let oldBlock = try #require(old.blocks.first)
+    let newBlock = try #require(new.blocks.first)
+    var units = LayoutUnits(of: oldBlock, source: old.source)
+    let first = units.update(to: newBlock, source: new.source, fromRecord: record)
+    #expect(sameUnits(units, LayoutUnits(of: newBlock, source: new.source)))
+    return first
+}
+
+/// Returns whether two sets of units hold the same records and source and cover the same
+/// children.
+private func sameUnits(_ first: LayoutUnits, _ second: LayoutUnits) -> Bool {
+    first.count == second.count
+        && (0..<first.count).allSatisfy { unit in
+            first[unit].block == second[unit].block && first[unit].source == second[unit].source
+                && first[unit].children?.positions == second[unit].children?.positions
+                && first[unit].children?.firstRecord == second[unit].children?.firstRecord
+        }
+}
+
+@Test("A change inside a list item builds the units again from the item that holds it")
 func changeInsideListStartsAtItsItem() throws {
-    let (before, _) = try units(ofList: 12, isOrdered: false)
-    let (after, block) = try units(ofList: 13, isOrdered: false)
+    let before = list(12, isOrdered: false)
+    let after = list(13, isOrdered: false)
+    let block = try #require(before.blocks.first)
     let sixthItem = try #require(
         block.records.indices.filter { block.records[$0].kind == .item }.dropFirst(5).first
     )
-    #expect(after.count == 13)
-    #expect(after.firstChangedUnit(fromRecord: sixthItem, previous: before) == 5)
-    #expect(after.firstChangedUnit(fromRecord: sixthItem + 2, previous: before) == 5)
-    #expect(after.firstChangedUnit(fromRecord: block.records.count, previous: before) == 12)
-    #expect(after.firstChangedUnit(fromRecord: 0, previous: before) == 0)
+    #expect(try firstChangedUnit(from: before, to: after, fromRecord: sixthItem + 2) == 5)
+    #expect(try firstChangedUnit(from: before, to: after, fromRecord: block.records.count) == 11)
+    #expect(try firstChangedUnit(from: before, to: after, fromRecord: 0) == 0)
 }
 
 @Test(
-    "A list item that loses its last records lays out again, though the next item now starts there"
+    "A change at the start of a list item also builds the item before it, because it can grow it"
+)
+func changeAtAnItemStartRebuildsTheItemBefore() throws {
+    let before = TestDocument([
+        .list(
+            TestList(items: [
+                (nil, [.paragraph([.text("First")])]),
+                (nil, [.paragraph([.text("Second")])]),
+            ])
+        )
+    ])
+    let after = TestDocument([
+        .list(
+            TestList(items: [
+                (nil, [.paragraph([.text("First")]), .paragraph([.text("Added")])]),
+                (nil, [.paragraph([.text("Second")])]),
+            ])
+        )
+    ])
+    let block = try #require(before.blocks.first)
+    let secondItem = try #require(
+        block.records.indices.filter { block.records[$0].kind == .item }.dropFirst().first
+    )
+    #expect(try firstChangedUnit(from: before, to: after, fromRecord: secondItem) == 0)
+}
+
+@Test(
+    "A list item that loses its last records is built again, though the next item now starts there"
 )
 func removalAtTheEndOfAnItemStartsAtThatItem() throws {
     let before = TestDocument([
@@ -53,18 +103,18 @@ func removalAtTheEndOfAnItemStartsAtThatItem() throws {
     let changed = try #require(
         new.records.indices.first { new.records[$0].kind != old.records[$0].kind }
     )
-    let oldUnits = LayoutUnits(of: old, source: SourceSpan(before.source))
-    let newUnits = LayoutUnits(of: new, source: SourceSpan(after.source))
-    #expect(newUnits.firstChangedUnit(fromRecord: changed, previous: oldUnits) == 0)
+    #expect(try firstChangedUnit(from: before, to: after, fromRecord: changed) == 0)
 }
 
-@Test("A numbered list lays out every item again when its largest number gains a digit")
+@Test("A numbered list builds every item again when its largest number gains a digit")
 func widerNumbersRestartTheList() throws {
-    let (nine, _) = try units(ofList: 9, isOrdered: true)
-    let (ten, tenItems) = try units(ofList: 10, isOrdered: true)
-    let (eleven, elevenItems) = try units(ofList: 11, isOrdered: true)
-    #expect(ten.firstChangedUnit(fromRecord: tenItems.records.count - 1, previous: nine) == 0)
-    #expect(eleven.firstChangedUnit(fromRecord: elevenItems.records.count - 1, previous: ten) == 10)
+    let nine = list(9, isOrdered: true)
+    let ten = list(10, isOrdered: true)
+    let eleven = list(11, isOrdered: true)
+    let nineRecords = try #require(nine.blocks.first).records.count
+    let tenRecords = try #require(ten.blocks.first).records.count
+    #expect(try firstChangedUnit(from: nine, to: ten, fromRecord: nineRecords) == 0)
+    #expect(try firstChangedUnit(from: ten, to: eleven, fromRecord: tenRecords) == 9)
 }
 
 @Test("A code block splits into runs of 32 whole lines when a line has more than one segment")
@@ -80,11 +130,49 @@ func codeSplitsIntoRunsOfWholeLines() throws {
         records += [head, tail]
     }
     records[0].size = UInt32(records.count)
-    let units = LayoutUnits(
-        of: PatchBlock(id: 1, records: records),
-        source: SourceSpan(document.source)
-    )
+    let units = LayoutUnits(of: PatchBlock(id: 1, records: records), source: document.source)
     #expect(units.count == 2)
-    #expect(units.children(ofUnit: 0)?.positions == 0..<64)
-    #expect(units.children(ofUnit: 1)?.positions == 64..<80)
+    #expect(units[0].children?.positions == 0..<64)
+    #expect(units[1].children?.positions == 64..<80)
+}
+
+@Test("Units updated after each step of a streamed reply match units built from each block whole")
+func streamedUpdatesMatchWholeUnits() throws {
+    let item: (Int) -> (Bool?, [TestBlock]) = { number in
+        (
+            nil,
+            [
+                .paragraph([.text("Item \(number) with "), .strong([.text("bold")])]),
+                .code(info: "", lines: (0..<(number % 3)).map { "line \($0)" }),
+            ]
+        )
+    }
+    let document = TestDocument([
+        .paragraph([.text("Before the list.")]),
+        .list(TestList(isOrdered: true, start: 7, items: (1...6).map(item))),
+        .code(info: "swift", lines: (1...70).map { "let value\($0) = \($0)" }),
+        .table((1...12).map { row in [[.text("Row \(row)")], [.code("cell")]] }),
+        .list(TestList(isLoose: true, items: (1...4).map(item))),
+    ])
+    var stream = StreamedDocument(document)
+    var units: [UInt64: LayoutUnits] = [:]
+    while !stream.isComplete {
+        let changes = stream.reveal(upTo: stream.length + 5)
+        let source = stream.source
+        for block in stream.blocks {
+            guard let record = changes.changedBlocks[block.id] else {
+                continue
+            }
+            if units[block.id] == nil {
+                units[block.id] = LayoutUnits(of: block, source: source)
+            } else {
+                _ = units[block.id]?.update(to: block, source: source, fromRecord: record)
+            }
+            let updated = try #require(units[block.id])
+            #expect(
+                sameUnits(updated, LayoutUnits(of: block, source: source)),
+                "Block \(block.id) differs after \(stream.length) code units."
+            )
+        }
+    }
 }
