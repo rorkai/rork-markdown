@@ -474,6 +474,29 @@ struct Children<'a> {
     end: Pair,
 }
 
+impl Children<'_> {
+    /// Orders two children that share a start when one of them is empty and the other is not.
+    ///
+    /// The empty one comes first when its next sibling on the same side shares its start too,
+    /// so that a new or removed empty sibling does not take the place of the unchanged child
+    /// after it. Otherwise the two pair up, as they do when a child becomes empty or stops being
+    /// empty.
+    fn empty_first(&self, old: &Record, new: &Record) -> Ordering {
+        let followed = |records: &[Record], at: usize, end: usize| {
+            let next = at + size(&records[at]);
+            next < end && records[next].start == records[at].start
+        };
+        let (old_empty, new_empty) = (old.start == old.end, new.start == new.end);
+        if old_empty && !new_empty && followed(self.old, self.cursor.old, self.end.old) {
+            Ordering::Less
+        } else if new_empty && !old_empty && followed(self.new, self.cursor.new, self.end.new) {
+            Ordering::Greater
+        } else {
+            Ordering::Equal
+        }
+    }
+}
+
 impl Iterator for Children<'_> {
     type Item = Step;
 
@@ -482,7 +505,11 @@ impl Iterator for Children<'_> {
         let new = (self.cursor.new < self.end.new).then(|| &self.new[self.cursor.new]);
         let (old, new) = match (old, new) {
             (None, None) => return None,
-            (Some(old), Some(new)) => match old.start.cmp(&new.start) {
+            (Some(old), Some(new)) => match old
+                .start
+                .cmp(&new.start)
+                .then_with(|| self.empty_first(old, new))
+            {
                 Ordering::Less => (Some(old), None),
                 Ordering::Greater => (None, Some(new)),
                 Ordering::Equal => (Some(old), Some(new)),

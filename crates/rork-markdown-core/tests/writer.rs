@@ -315,3 +315,36 @@ fn an_empty_block_goes_in_before_a_block_at_the_same_start() {
     );
     assert_eq!(consumer.receive(&patch).outcome, Outcome::Applied);
 }
+
+#[test]
+fn an_empty_child_comes_and_goes_without_its_unchanged_sibling() {
+    let mut writer = Writer::new();
+    let mut consumer = Consumer::new();
+    consumer.append(&"x".repeat(12));
+    let document = |empty: bool| {
+        let mut paragraphs = vec![quoted_paragraph(0..12, 0..12, &[], 0)];
+        if empty {
+            paragraphs.insert(0, quoted_paragraph(0..0, 0..0, &[], 0));
+        }
+        quote(paragraphs, 12)
+    };
+    for (empty, expected) in [(false, None), (true, Some((0, 1))), (false, Some((1, 0)))] {
+        let patch = writer
+            .write(&document(empty), Position::START)
+            .expect("the quote changed");
+        assert_eq!(consumer.receive(&patch).outcome, Outcome::Applied);
+        if let Some(expected) = expected {
+            let operations = rork_markdown_oracle::operations(&patch).expect("a well-formed patch");
+            let replaces: Vec<(u32, usize)> = operations
+                .iter()
+                .filter_map(|operation| match operation {
+                    Operation::Replace {
+                        removed, records, ..
+                    } => Some((*removed, records.len())),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(replaces, [expected], "{operations:?}");
+        }
+    }
+}
