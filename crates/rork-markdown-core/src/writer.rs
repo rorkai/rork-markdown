@@ -375,23 +375,25 @@ impl Writer {
             .block
             .min(self.blocks.len())
             .min(document.blocks.len());
-        let promised = |blocks: &[Block]| blocks.len().min(changed_from.block);
-        if promised(&self.blocks) != promised(&document.blocks)
+        let blocks_before = |blocks: &[Block]| blocks.len().min(changed_from.block);
+        if blocks_before(&self.blocks) != blocks_before(&document.blocks)
             || self.blocks[..first] != document.blocks[..first]
         {
             return false;
         }
-        if first < changed_from.block || changed_from.record == 0 {
+        if changed_from.record == 0 {
             return true;
         }
-        let (Some(old), Some(new)) = (self.blocks.get(first), document.blocks.get(first)) else {
-            return true;
+        let (Some(old), Some(new)) = (
+            self.blocks.get(changed_from.block),
+            document.blocks.get(changed_from.block),
+        ) else {
+            return false;
         };
-        let hint = changed_from
-            .record
-            .min(old.records.len())
-            .min(new.records.len());
+        let records_before = |block: &Block| block.records.len().min(changed_from.record);
+        let hint = records_before(old);
         old.id == new.id
+            && hint == records_before(new)
             && old.records[..hint]
                 .iter()
                 .zip(&new.records)
