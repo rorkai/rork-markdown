@@ -140,16 +140,13 @@ impl Planner<'_> {
         if old.kind.is_segment() {
             return;
         }
-        let first = self.first_child(at.old, self.path.len());
+        let first = self.first_children(at, self.path.len());
         self.path.push(at);
         let groups = self.groups.len();
         let children = Children {
             old: self.old,
             new: self.new,
-            cursor: Pair {
-                old: first,
-                new: at.new + (first - at.old),
-            },
+            cursor: first,
             end: Pair {
                 old: at.old + size(&old),
                 new: at.new + size(&new),
@@ -179,15 +176,23 @@ impl Planner<'_> {
         self.path.pop();
     }
 
-    /// Returns the first child of an old record whose subtree reaches the hint, given how many
-    /// levels below the root the record sits.
+    /// Returns the first children of a pair that the comparison has to look at, given how many
+    /// levels below the root the pair sits.
     ///
-    /// The pairing visits only records on the hint's path and records after the hint, so that
-    /// child is the next record on the path or else the record's first child.
-    fn first_child(&self, parent: usize, depth: usize) -> usize {
+    /// When the pair holds one record on the hint's path at the same index in both trees, the
+    /// children before the next record on the path are the same in both trees, so the comparison
+    /// starts at that record. A pair at different indices paired a hinted record with another
+    /// sibling, which the hint says nothing about, so it starts at the first children.
+    fn first_children(&self, at: Pair, depth: usize) -> Pair {
         match (self.hint_path.get(depth), self.hint_path.get(depth + 1)) {
-            (Some(&record), Some(&child)) if record == parent => child,
-            _ => parent + 1,
+            (Some(&record), Some(&child)) if record == at.old && record == at.new => Pair {
+                old: child,
+                new: child,
+            },
+            _ => Pair {
+                old: at.old + 1,
+                new: at.new + 1,
+            },
         }
     }
 

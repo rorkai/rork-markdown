@@ -835,3 +835,70 @@ fn a_run_that_the_cap_merges_widens_its_parent_before_a_later_run() {
         assert_eq!(consumer_keys(&consumer), document_keys(&document));
     }
 }
+
+#[test]
+fn a_hinted_record_that_pairs_with_a_new_sibling_compares_all_its_children() {
+    let record = |kind, depth, size, start, end| Record {
+        kind,
+        flags: 0,
+        depth,
+        size,
+        start,
+        end,
+        values: [0; 4],
+    };
+    for new_text in [false, true] {
+        let quote = |records: Vec<Record>| Document {
+            blocks: vec![Block {
+                id: 1,
+                records: [
+                    vec![record(
+                        Kind::Quote,
+                        0,
+                        u32::try_from(records.len() + 1).unwrap_or_default(),
+                        0,
+                        1,
+                    )],
+                    records,
+                ]
+                .concat(),
+            }],
+            ..Document::default()
+        };
+        let before = quote(vec![
+            record(Kind::Paragraph, 1, 3, 0, 1),
+            record(Kind::Text, 2, 1, 0, 0),
+            record(Kind::Text, 2, 1, 0, 1),
+        ]);
+        let mut after = vec![
+            record(Kind::Paragraph, 1, 3, 0, 0),
+            record(Kind::Text, 2, 1, 0, 0),
+            record(Kind::Text, 2, 1, 0, 0),
+            record(Kind::Paragraph, 1, 1, 0, 1),
+        ];
+        if new_text {
+            after[3].size = 2;
+            after.push(record(Kind::Text, 2, 1, 0, 1));
+        }
+        let after = quote(after);
+        let mut writer = Writer::new();
+        let mut consumer = Consumer::new();
+        consumer.append("x");
+        for (document, changed_from) in [
+            (&before, Position::START),
+            (
+                &after,
+                Position {
+                    block: 0,
+                    record: 4,
+                },
+            ),
+        ] {
+            let patch = writer
+                .write(document, changed_from)
+                .expect("the quote changed");
+            assert_eq!(consumer.receive(&patch).outcome, Outcome::Applied);
+            assert_eq!(consumer_keys(&consumer), document_keys(document));
+        }
+    }
+}
