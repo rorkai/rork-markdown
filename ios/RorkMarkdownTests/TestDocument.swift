@@ -20,6 +20,7 @@ indirect enum TestBlock {
     case quote([TestBlock])
     case list(TestList)
     case code(info: String, lines: [String])
+    case html(lines: [String])
 
     /// A table whose first row is its header.
     case table([[[TestInline]]])
@@ -128,6 +129,12 @@ struct TestDocument {
                 segment(line + "\n")
             }
             write("```")
+            close(index)
+        case let .html(lines):
+            let index = open(.html)
+            for line in lines {
+                segment(line + "\n")
+            }
             close(index)
         case let .table(rows):
             let index = open(.table)

@@ -14,6 +14,10 @@ struct Scenario {
         /// messages.
         case streamLongCode = "stream-long-code"
 
+        /// Streams the last part of a reply that is one HTML block of about 64 KB, after 20 short
+        /// messages.
+        case streamLongHTML = "stream-long-html"
+
         /// Streams Japanese and Burmese paragraphs.
         case streamScripts = "stream-scripts"
 

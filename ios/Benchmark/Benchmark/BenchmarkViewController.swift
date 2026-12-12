@@ -21,6 +21,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     private var followsEnd = false
     private var scrollDirection: CGFloat = 0
     private var startTime: CFTimeInterval = 0
+    private var layoutMilliseconds: Double?
     private var style = LayoutStyle.standard(for: UITraitCollection.current)
 
     private static let inset: CGFloat = 16
@@ -118,12 +119,15 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         let scenario = scenarios[current]
         style = LayoutStyle.standard(for: traitCollection)
         let next = Self.messages(for: scenario)
+        layoutMilliseconds = nil
         guard scenario.kind == .scrollTranscriptCold else {
+            let layoutStart = CACurrentMediaTime()
             let replies = next.map { $0.reply(width: replyWidth, style: style) }
             Task {
                 for reply in replies {
                     await reply.laidOut()
                 }
+                layoutMilliseconds = (CACurrentMediaTime() - layoutStart) * 1000
                 start(scenario, with: next)
             }
             return
@@ -178,6 +182,10 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             let reply = BenchmarkDocuments.longCodeReply()
             return earlier()
                 + [Message(reply, streamingFrom: max(0, reply.source.count - streamed))]
+        case .streamLongHTML:
+            let reply = BenchmarkDocuments.longHTMLReply()
+            return earlier()
+                + [Message(reply, streamingFrom: max(0, reply.source.count - streamed))]
         case .streamScripts:
             return earlier() + [Message(BenchmarkDocuments.scriptsReply(), streamingFrom: 0)]
         case .streamTable:
@@ -230,6 +238,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             scenario: scenarios[current].kind.rawValue,
             device: Self.deviceName,
             system: UIDevice.current.systemVersion,
+            layoutMilliseconds: layoutMilliseconds,
             result: result
         )
         let encoder = JSONEncoder()
@@ -246,6 +255,11 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         var scenario: String
         var device: String
         var system: String
+
+        /// The time from creating the run's messages until all of them are laid out, or `nil`
+        /// when the run lays out each message only once it scrolls into view.
+        var layoutMilliseconds: Double?
+
         var result: FrameMeter.Result
     }
 

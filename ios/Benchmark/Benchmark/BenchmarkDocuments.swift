@@ -58,6 +58,18 @@ enum BenchmarkDocuments {
         return TestDocument([.code(info: "swift", lines: lines)])
     }
 
+    /// A reply that is one HTML table of about `length` UTF-16 code units.
+    static func longHTMLReply(length: Int = 65_536) -> TestDocument {
+        var lines = ["<table>"]
+        var size = 0
+        while size < length {
+            let line = "<tr><td>\(lines.count)</td><td>\(sentence(lines.count))</td></tr>"
+            size += line.utf16.count + 1
+            lines.append(line)
+        }
+        return TestDocument([.html(lines: lines + ["</table>"])])
+    }
+
     /// A reply of Japanese and Burmese paragraphs.
     static func scriptsReply() -> TestDocument {
         TestDocument(

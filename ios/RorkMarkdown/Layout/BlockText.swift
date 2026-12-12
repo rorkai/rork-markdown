@@ -62,8 +62,8 @@ package struct BlockText {
     ///   - width: The width in points that the text wraps at. Nested quotes and lists stop
     ///     indenting at half of it, so deeply nested text still has room.
     ///   - children: The positions among the root's children to build, such as the items of a list
-    ///     from the third one on, or `nil` for the whole block. Only lists, tables, code and math
-    ///     build part of their children. Items keep their numbers and markers.
+    ///     from the third one on, or `nil` for the whole block. Only lists, tables, code, math and
+    ///     HTML build part of their children. Items keep their numbers and markers.
     package init(
         block: PatchBlock,
         source: SourceSpan,
@@ -182,7 +182,11 @@ package struct BlockText {
         case .list:
             appendList(at: index, context: context)
         case .code, .math:
-            appendCode(at: index, context: context)
+            var code = context
+            code.text = style.code
+            appendLines(at: index, context: code)
+        case .html:
+            appendLines(at: index, context: context)
         case .table:
             appendTable(at: index, context: context)
         default:
@@ -270,9 +274,12 @@ package struct BlockText {
 
     private static let bullets = ["•", "◦", "▪︎"]
 
-    private mutating func appendCode(at index: Int, context: Context) {
-        var code = context
-        code.text = style.code
+    /// Appends each line of a block's segments as its own paragraph.
+    ///
+    /// A block that splits into runs of lines then lays out the same unit by unit as it does
+    /// whole.
+    private mutating func appendLines(at index: Int, context: Context) {
+        var context = context
         var isFirst = true
         var text = ""
         if index == 0, rootChildren != nil {
@@ -284,17 +291,17 @@ package struct BlockText {
             text = segmentText(of: index)
         }
         for line in Self.lines(of: text) {
-            appendParagraph(context: code) { text in
+            appendParagraph(context: context) { text in
                 text.string.append(
                     NSAttributedString(
                         string: line,
-                        attributes: text.runAttributes(Inline(), code.text)
+                        attributes: text.runAttributes(Inline(), context.text)
                     )
                 )
             }
             if isFirst {
-                code.marker = nil
-                code.spacingBefore = 0
+                context.marker = nil
+                context.spacingBefore = 0
                 isFirst = false
             }
         }
