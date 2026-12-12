@@ -66,7 +66,7 @@ A timing from a simulator compares two versions of the code. It says nothing abo
 
 The benchmark app in `ios/Benchmark` streams and scrolls replies in a collection view, the way a chat shows them. It builds the library's sources into the app, so it can use the package's internal API before the library has a public one. `make benchmark` builds it in Release, runs it on the newest iPhone simulator or on `SIMULATOR`, and prints one `BENCHMARK` line of JSON for each scenario. `BENCHMARK_ARGUMENTS="-scenario stream-code,scroll-long -seconds 20"` picks the scenarios and how long each one runs.
 
-The documents are synthetic. Streaming reveals 40 UTF-16 code units every 80 ms, about 500 characters per second, and follows the end of the reply. These are the scenarios.
+The documents are synthetic. Each scenario lays out its finished messages in the background before it starts, the way an app lays out a conversation as it loads, except `scroll-transcript-cold`. Streaming reveals 40 UTF-16 code units every 80 ms, about 500 characters per second, and follows the end of the reply. These are the scenarios.
 
 | Scenario | What it does |
 | --- | --- |
@@ -74,7 +74,8 @@ The documents are synthetic. Streaming reveals 40 UTF-16 code units every 80 ms,
 | `stream-code` | Streams a code block of 400 lines |
 | `stream-scripts` | Streams Japanese and Burmese paragraphs |
 | `stream-table` | Streams a table of 50 rows and 8 columns |
-| `scroll-transcript` | Scrolls down and back up through 200 finished messages at 2,400 points per second |
+| `scroll-transcript` | Scrolls down and back up through 200 finished messages at 2,400 points per second, after laying them out in the background |
+| `scroll-transcript-cold` | Scrolls through the same messages, each laid out only once the collection view prefetches or shows it |
 | `scroll-long` | Scrolls down and back up through the finished 318 KB reply |
 
 Each result gives the hitch time in milliseconds per second of the run, the longest gap between two frames, and the longest time the main thread stayed busy before its run loop slept again. A frame counts as a hitch when it arrives more than one and a half frame durations after the one before it. Measuring starts one second into each run.

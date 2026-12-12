@@ -16,8 +16,14 @@ struct Scenario {
         /// Streams a table of 50 rows and 8 columns.
         case streamTable = "stream-table"
 
-        /// Scrolls down and back up through a conversation of 200 finished messages.
+        /// Scrolls down and back up through a conversation of 200 finished messages, laid out
+        /// in the background before scrolling starts, the way an app lays out a conversation as
+        /// it loads.
         case scrollTranscript = "scroll-transcript"
+
+        /// Scrolls through the same conversation, where each message lays out only once the
+        /// collection view prefetches its cell or shows it.
+        case scrollTranscriptCold = "scroll-transcript-cold"
 
         /// Scrolls down and back up through a finished 318 KB reply.
         case scrollLong = "scroll-long"
