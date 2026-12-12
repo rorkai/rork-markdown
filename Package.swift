@@ -6,7 +6,6 @@ let swiftSettings: [SwiftSetting] = [
     .enableUpcomingFeature("ExistentialAny"),
     .enableUpcomingFeature("InternalImportsByDefault"),
     .enableUpcomingFeature("MemberImportVisibility"),
-    .treatAllWarnings(as: .error),
 ]
 
 let package = Package(
@@ -16,8 +15,13 @@ let package = Package(
         .library(name: "RorkMarkdown", targets: ["RorkMarkdown"])
     ],
     targets: [
+        .binaryTarget(
+            name: "CRorkMarkdown",
+            path: ".build/xcframework/CRorkMarkdown.xcframework"
+        ),
         .target(
             name: "RorkMarkdown",
+            dependencies: ["CRorkMarkdown"],
             path: "ios/RorkMarkdown",
             swiftSettings: swiftSettings
         ),

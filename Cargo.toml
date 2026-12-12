@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/rork-markdown-benchmark", "crates/rork-markdown-core", "crates/rork-markdown-ffi", "crates/rork-markdown-oracle", "crates/rork-markdown-stub", "xtask"]
+members = ["crates/rork-markdown-benchmark", "crates/rork-markdown-core", "crates/rork-markdown-ffi", "crates/rork-markdown-neighbor", "crates/rork-markdown-oracle", "crates/rork-markdown-stub", "xtask"]
 
 [workspace.package]
 version = "0.1.0"
