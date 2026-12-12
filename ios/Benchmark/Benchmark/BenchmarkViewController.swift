@@ -1,5 +1,6 @@
 import Foundation
 import RorkMarkdown
+import SwiftUI
 import UIKit
 
 /// Runs each scenario in a collection view of messages and prints what it measured.
@@ -23,6 +24,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     private var startTime: CFTimeInterval = 0
     private var layoutMilliseconds: Double?
     private var style = LayoutStyle.standard(for: UITraitCollection.current)
+    private var textMessages: [TextMessage] = []
+    private var transcript: UIHostingController<SwiftUITranscript>?
 
     private static let inset: CGFloat = 16
 
@@ -118,8 +121,12 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         }
         let scenario = scenarios[current]
         style = LayoutStyle.standard(for: traitCollection)
-        let next = Self.messages(for: scenario)
         layoutMilliseconds = nil
+        if scenario.kind == .streamLongSwiftUI {
+            startSwiftUI(scenario)
+            return
+        }
+        let next = Self.messages(for: scenario)
         guard scenario.kind == .scrollTranscriptCold else {
             let layoutStart = CACurrentMediaTime()
             let replies = next.map { $0.reply(width: replyWidth, style: style) }
@@ -142,27 +149,62 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         followsEnd = scenario.kind.rawValue.hasPrefix("stream")
         scrollDirection = followsEnd ? 0 : 1
         collectionView.contentOffset.y = -collectionView.adjustedContentInset.top
+        startMeasuring(streams: followsEnd)
+    }
+
+    /// Shows the conversation of `stream-long` in a SwiftUI scroll view and streams its reply.
+    private func startSwiftUI(_ scenario: Scenario) {
+        let streamed = Int(scenario.seconds / Scenario.updateInterval) * Scenario.unitsPerUpdate
+        let reply = BenchmarkDocuments.longReply()
+        textMessages =
+            BenchmarkDocuments.transcript(messages: 20).enumerated().map {
+                TextMessage(id: $0.offset, document: $0.element)
+            } + [
+                TextMessage(
+                    id: 20,
+                    document: reply,
+                    streamingFrom: max(0, reply.source.count - streamed)
+                )
+            ]
+        let transcript = UIHostingController(rootView: SwiftUITranscript(messages: textMessages))
+        addChild(transcript)
+        transcript.view.frame = view.bounds
+        transcript.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(transcript.view)
+        transcript.didMove(toParent: self)
+        self.transcript = transcript
+        collectionView.isHidden = true
+        followsEnd = true
+        startMeasuring(streams: true)
+    }
+
+    private func startMeasuring(streams: Bool) {
         meter = FrameMeter()
         meter.onFrame = { [weak self] link in
             self?.frame(link)
         }
         startTime = CACurrentMediaTime()
         meter.start(warmUp: 1)
-        if followsEnd {
-            updateTimer = Timer(timeInterval: Scenario.updateInterval, repeats: true) {
-                [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let self else {
-                        return
-                    }
-                    self.meter.measureUpdate {
+        guard streams else {
+            return
+        }
+        updateTimer = Timer(timeInterval: Scenario.updateInterval, repeats: true) {
+            [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else {
+                    return
+                }
+                self.meter.measureUpdate {
+                    if let message = self.textMessages.last {
+                        message.streamNextUpdate()
+                    } else {
                         self.messages.last?.streamNextUpdate()
                     }
                 }
             }
-            if let updateTimer {
-                RunLoop.main.add(updateTimer, forMode: .common)
-            }
+        }
+        if let updateTimer {
+            RunLoop.main.add(updateTimer, forMode: .common)
         }
     }
 
@@ -176,6 +218,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             let reply = BenchmarkDocuments.longReply()
             return earlier()
                 + [Message(reply, streamingFrom: max(0, reply.source.count - streamed))]
+        case .streamLongSwiftUI:
+            return []
         case .streamCode:
             return earlier() + [Message(BenchmarkDocuments.codeReply(), streamingFrom: 0)]
         case .streamLongCode:
@@ -200,6 +244,12 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     private func frame(_ link: CADisplayLink) {
         let scenario = scenarios[current]
         let elapsed = link.timestamp - startTime
+        if let message = textMessages.last {
+            if message.isComplete || elapsed > scenario.seconds + 1 {
+                finish()
+            }
+            return
+        }
         let top = -collectionView.adjustedContentInset.top
         let bottom = max(
             top,
@@ -234,6 +284,14 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         let result = meter.stop(
             maximumFramesPerSecond: view.window?.windowScene?.screen.maximumFramesPerSecond ?? 0
         )
+        if let transcript {
+            transcript.willMove(toParent: nil)
+            transcript.view.removeFromSuperview()
+            transcript.removeFromParent()
+            self.transcript = nil
+            textMessages = []
+            collectionView.isHidden = false
+        }
         let report = Report(
             scenario: scenarios[current].kind.rawValue,
             device: Self.deviceName,

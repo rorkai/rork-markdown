@@ -10,6 +10,10 @@ struct Scenario {
         /// Streams a reply that holds a code block of 400 lines.
         case streamCode = "stream-code"
 
+        /// Streams the same reply as `stream-long` as text into Markdown views in a SwiftUI
+        /// scroll view, through the core parser.
+        case streamLongSwiftUI = "stream-long-swiftui"
+
         /// Streams the last part of a reply that is one code block of about 1 MB, after 20 short
         /// messages.
         case streamLongCode = "stream-long-code"
