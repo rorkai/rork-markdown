@@ -1,0 +1,391 @@
+//! The steps of a case, how a case runs and how a failing case shrinks.
+
+use std::cell::RefCell;
+use std::fmt::{self, Write as _};
+use std::panic::{self, AssertUnwindSafe};
+use std::time::{Duration, Instant};
+
+use rork_markdown_core::Parser;
+use rork_markdown_oracle::Consumer;
+
+use crate::stream::{apply, consumer_model, deliver, fresh, model, one_shot};
+
+/// The most runs that shrinking one failing case may take.
+const SHRINK_RUNS: usize = 20_000;
+
+/// The longest time that shrinking one failing case may take.
+const SHRINK_TIME: Duration = Duration::from_secs(120);
+
+thread_local! {
+    /// The message and location of the last panic on this thread, which the panic hook keeps.
+    static PANIC: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// One call that a host makes on the parser.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// Pushes a chunk and delivers its patch.
+    Push(Vec<u8>),
+    /// Pushes a chunk, loses its patch and catches up with a snapshot.
+    Lose(Vec<u8>),
+    /// Starts a second consumer from a snapshot, which must show the streamed model.
+    Snapshot,
+    /// Replaces the reply with a chunk under a newer generation.
+    Reset(Vec<u8>),
+    /// Ends the reply.
+    Finish,
+}
+
+impl Step {
+    fn bytes_mut(&mut self) -> Option<&mut Vec<u8>> {
+        match self {
+            Self::Push(bytes) | Self::Lose(bytes) | Self::Reset(bytes) => Some(bytes),
+            Self::Snapshot | Self::Finish => None,
+        }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Self::Push(bytes) | Self::Lose(bytes) | Self::Reset(bytes) => bytes.len(),
+            Self::Snapshot | Self::Finish => 0,
+        }
+    }
+}
+
+impl fmt::Display for Step {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Push(bytes) => write!(formatter, "push {}", Quoted(bytes)),
+            Self::Lose(bytes) => write!(formatter, "push {} and lose its patch", Quoted(bytes)),
+            Self::Snapshot => formatter.write_str("snapshot into a second consumer"),
+            Self::Reset(bytes) => write!(formatter, "reset to {}", Quoted(bytes)),
+            Self::Finish => formatter.write_str("finish"),
+        }
+    }
+}
+
+/// Writes bytes as a quoted string, with control characters and malformed UTF-8 escaped.
+pub struct Quoted<'a>(pub &'a [u8]);
+
+impl fmt::Display for Quoted<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_char('"')?;
+        for chunk in self.0.utf8_chunks() {
+            for character in chunk.valid().chars() {
+                write!(formatter, "{}", character.escape_debug())?;
+            }
+            for byte in chunk.invalid() {
+                write!(formatter, "\\x{byte:02X}")?;
+            }
+        }
+        formatter.write_char('"')
+    }
+}
+
+/// The first thing that went wrong in a case.
+#[derive(Debug)]
+pub struct Failure {
+    /// The index of the step that went wrong.
+    pub step: usize,
+    /// What went wrong, as a sentence without its final full stop.
+    pub problem: String,
+}
+
+/// Makes the panic hook keep each panic's message for [`run`] instead of printing it.
+pub fn catch_panics() {
+    panic::set_hook(Box::new(|info| {
+        let payload = info.payload();
+        let message = payload
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+            .unwrap_or("The panic has no message.");
+        let location = info
+            .location()
+            .map_or_else(String::new, |location| format!(" at {location}"));
+        let problem = format!("the parser panics{location}\n  {message}");
+        PANIC.with_borrow_mut(|panic| *panic = Some(problem));
+    }));
+}
+
+/// Runs a case and returns the first thing that went wrong, including a panic.
+pub fn run(steps: &[Step]) -> Result<(), Failure> {
+    let mut run = Run {
+        parser: Parser::new(),
+        consumer: Consumer::new(),
+        shown: 0,
+        reply: Vec::new(),
+        step: 0,
+    };
+    PANIC.with_borrow_mut(Option::take);
+    match panic::catch_unwind(AssertUnwindSafe(|| run.steps(steps))) {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(problem)) => Err(Failure {
+            step: run.step,
+            problem,
+        }),
+        Err(_) => Err(Failure {
+            step: run.step,
+            problem: PANIC
+                .with_borrow_mut(Option::take)
+                .unwrap_or_else(|| "the parser panics".to_owned()),
+        }),
+    }
+}
+
+/// The parser and the consumer of a running case, with the reply that the parser read since its
+/// last reset.
+struct Run {
+    parser: Parser,
+    consumer: Consumer,
+    shown: usize,
+    reply: Vec<u8>,
+    step: usize,
+}
+
+impl Run {
+    fn steps(&mut self, steps: &[Step]) -> Result<(), String> {
+        for (index, step) in steps.iter().enumerate() {
+            self.step = index;
+            self.take(step)?;
+            self.compare()?;
+        }
+        Ok(())
+    }
+
+    fn take(&mut self, step: &Step) -> Result<(), String> {
+        match step {
+            Step::Push(bytes) => {
+                let patch = self.push(bytes)?;
+                deliver(
+                    &mut self.consumer,
+                    &self.parser,
+                    &mut self.shown,
+                    patch.as_deref(),
+                )
+            }
+            Step::Lose(bytes) => {
+                let lost = self.push(bytes)?.is_some();
+                deliver(&mut self.consumer, &self.parser, &mut self.shown, None)?;
+                match self.parser.snapshot() {
+                    Some(snapshot) => apply(&mut self.consumer, &snapshot),
+                    None if lost => Err("the parser serves no snapshot after a lost patch".into()),
+                    None => Ok(()),
+                }
+            }
+            Step::Snapshot => {
+                let Some(snapshot) = self.parser.snapshot() else {
+                    return Ok(());
+                };
+                let mut second = Consumer::new();
+                second.reset(self.parser.generation(), self.parser.text());
+                apply(&mut second, &snapshot)?;
+                same(
+                    "the consumer that took the snapshot",
+                    &consumer_model(&second),
+                    "the streamed consumer",
+                    &consumer_model(&self.consumer),
+                )
+            }
+            Step::Reset(bytes) => {
+                let generation = self.parser.generation() + 1;
+                let patch = self.parser.reset(generation, bytes);
+                self.reply.clone_from(bytes);
+                self.consumer.reset(generation, self.parser.text());
+                self.shown = self.parser.text().len();
+                apply(&mut self.consumer, &patch)
+            }
+            Step::Finish => {
+                let finished = self.parser.is_finished();
+                let patch = self.parser.finish();
+                if finished && patch.is_some() {
+                    return Err("a second finish returns a patch".into());
+                }
+                deliver(
+                    &mut self.consumer,
+                    &self.parser,
+                    &mut self.shown,
+                    patch.as_deref(),
+                )
+            }
+        }
+    }
+
+    /// Pushes a chunk, which belongs to the reply unless the reply has ended.
+    fn push(&mut self, bytes: &[u8]) -> Result<Option<Vec<u8>>, String> {
+        let finished = self.parser.is_finished();
+        let patch = self.parser.push(bytes);
+        if !finished {
+            self.reply.extend_from_slice(bytes);
+            Ok(patch)
+        } else if patch.is_some() {
+            Err("a push after the finish returns a patch".into())
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Compares the parser and the consumer with a parser that read the reply so far in one push,
+    /// or in one push and a finish once the reply has ended.
+    fn compare(&self) -> Result<(), String> {
+        let (reference, name) = if self.parser.is_finished() {
+            (one_shot(&self.reply), "a one-shot parse")
+        } else {
+            (fresh(&self.reply), "one push")
+        };
+        if self.parser.text() != reference.text() {
+            return Err(format!(
+                "the parser decodes the reply into other text than {name}.\n  the parser: {}\n  {name}: {}",
+                Quoted(self.parser.text().as_bytes()),
+                Quoted(reference.text().as_bytes())
+            ));
+        }
+        let units = self.parser.text().encode_utf16().count();
+        if self.parser.len_utf16() != units {
+            return Err(format!(
+                "the parser counts {} UTF-16 units in a text of {units}",
+                self.parser.len_utf16()
+            ));
+        }
+        let expected = model(reference.document());
+        same(
+            "the parser",
+            &model(self.parser.document()),
+            name,
+            &expected,
+        )?;
+        same(
+            "the consumer",
+            &consumer_model(&self.consumer),
+            name,
+            &expected,
+        )
+    }
+}
+
+/// Returns an error that shows both models unless they are the same.
+fn same(first: &str, model: &str, second: &str, expected: &str) -> Result<(), String> {
+    if model == expected {
+        Ok(())
+    } else {
+        Err(format!(
+            "{first} holds another model than {second}.\n  {first}: {model}\n  {second}: {expected}"
+        ))
+    }
+}
+
+/// Returns a smaller case for which `fails` still holds, found by deleting steps and bytes,
+/// merging chunks and delivering lost patches.
+///
+/// Shrinking stops when no change keeps the failure, or after [`SHRINK_RUNS`] runs or
+/// [`SHRINK_TIME`], whichever comes first.
+pub fn shrink(steps: Vec<Step>, fails: impl Fn(&[Step]) -> bool) -> Vec<Step> {
+    let mut shrinker = Shrinker {
+        steps,
+        fails,
+        runs: 0,
+        deadline: Instant::now() + SHRINK_TIME,
+    };
+    while shrinker.remove_steps()
+        | shrinker.merge_pushes()
+        | shrinker.deliver_lost_patches()
+        | shrinker.remove_bytes()
+    {}
+    shrinker.steps
+}
+
+struct Shrinker<F> {
+    steps: Vec<Step>,
+    fails: F,
+    runs: usize,
+    deadline: Instant,
+}
+
+impl<F: Fn(&[Step]) -> bool> Shrinker<F> {
+    /// Keeps `candidate` if it still fails, and returns whether it did.
+    fn attempt(&mut self, candidate: Vec<Step>) -> bool {
+        if self.runs >= SHRINK_RUNS || Instant::now() >= self.deadline {
+            return false;
+        }
+        self.runs += 1;
+        let fails = (self.fails)(&candidate);
+        if fails {
+            self.steps = candidate;
+        }
+        fails
+    }
+
+    fn remove_steps(&mut self) -> bool {
+        let mut shrunk = false;
+        let mut size = self.steps.len();
+        while size > 0 {
+            let mut start = 0;
+            while start < self.steps.len() {
+                let mut candidate = self.steps.clone();
+                candidate.drain(start..(start + size).min(self.steps.len()));
+                if self.attempt(candidate) {
+                    shrunk = true;
+                } else {
+                    start += size;
+                }
+            }
+            size /= 2;
+        }
+        shrunk
+    }
+
+    fn merge_pushes(&mut self) -> bool {
+        let mut shrunk = false;
+        let mut index = 0;
+        while index + 1 < self.steps.len() {
+            if let (Step::Push(first), Step::Push(second)) =
+                (&self.steps[index], &self.steps[index + 1])
+            {
+                let merged = Step::Push([first.as_slice(), second].concat());
+                let mut candidate = self.steps.clone();
+                candidate.splice(index..index + 2, [merged]);
+                if self.attempt(candidate) {
+                    shrunk = true;
+                    continue;
+                }
+            }
+            index += 1;
+        }
+        shrunk
+    }
+
+    fn deliver_lost_patches(&mut self) -> bool {
+        let mut shrunk = false;
+        for index in 0..self.steps.len() {
+            if let Step::Lose(bytes) = &self.steps[index] {
+                let mut candidate = self.steps.clone();
+                candidate[index] = Step::Push(bytes.clone());
+                shrunk |= self.attempt(candidate);
+            }
+        }
+        shrunk
+    }
+
+    fn remove_bytes(&mut self) -> bool {
+        let mut shrunk = false;
+        for index in 0..self.steps.len() {
+            let mut size = self.steps[index].len();
+            while size > 0 {
+                let mut start = 0;
+                while start < self.steps[index].len() {
+                    let mut candidate = self.steps.clone();
+                    if let Some(bytes) = candidate[index].bytes_mut() {
+                        bytes.drain(start..(start + size).min(bytes.len()));
+                    }
+                    if self.attempt(candidate) {
+                        shrunk = true;
+                    } else {
+                        start += size;
+                    }
+                }
+                size /= 2;
+            }
+        }
+        shrunk
+    }
+}

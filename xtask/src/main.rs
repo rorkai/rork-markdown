@@ -9,12 +9,14 @@
 mod commit_message;
 mod conventional_commit;
 mod finding;
+mod fuzz;
 mod markdown;
 mod prose;
 mod pull_request;
 mod repository;
 mod rust_source;
 mod spec;
+mod stream;
 #[cfg(test)]
 mod test_support;
 mod text;
@@ -43,6 +45,12 @@ Commands:
                             to a file.
   spec <file>               Check the core parser against the examples of a CommonMark spec,
                             as make check-spec does after it downloads the pinned spec.
+  fuzz [documents...]       Stream seeded random replies into the core parser in random chunks
+                            and check what the platform sees, cutting some replies from the
+                            documents. Pass --spec with a CommonMark spec to cut replies from
+                            its examples too, --seed to repeat a run, one of --cases, --seconds
+                            or --case to choose the cases, and --output with a directory for the
+                            failing case.
 
 Options:
   --root <directory>        Read file contents from this directory instead of the working
@@ -61,7 +69,18 @@ impl Arguments {
         let mut positional = Vec::new();
         let mut options = HashMap::new();
         while let Some(argument) = arguments.next() {
-            if matches!(argument.as_str(), "--root" | "--title" | "--body-file") {
+            if matches!(
+                argument.as_str(),
+                "--root"
+                    | "--title"
+                    | "--body-file"
+                    | "--seed"
+                    | "--cases"
+                    | "--seconds"
+                    | "--case"
+                    | "--spec"
+                    | "--output"
+            ) {
                 options.insert(argument, arguments.next()?);
             } else {
                 positional.push(argument);
@@ -113,6 +132,7 @@ fn run(arguments: &Arguments) -> Result<u8, String> {
         "rust-source" => check_rust_source(&repository, paths),
         "doc-comments" => check_doc_comments(paths.first().ok_or(USAGE)?),
         "spec" => Ok(check_spec(&read_text(paths.first().ok_or(USAGE)?)?)),
+        "fuzz" => fuzz::run(&arguments.options, paths),
         _ => Err(USAGE.to_owned()),
     }
 }

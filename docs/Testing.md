@@ -123,3 +123,18 @@ Both programs split a document into the same appends. Halfway through, the host 
 Each export of the C ABI catches a panic inside itself and leaves a defined state behind. A panic in a call that takes a parser poisons that parser, an export never leaves an output set after a panic, and `rmd_buffer_release` and `rmd_free` clear the caller's pointer before anything can panic. `make check-panics` proves this on a Release build of the FFI crate in `crates/rork-markdown-ffi`, with the core behind it. It links the crate into the Swift program in `ios/PanicChecks`, makes each export panic once, and prints one line per export with every promise the export broke.
 
 The FFI crate's `panic-injection` feature makes an export panic while the `RMD_INJECT_PANIC` environment variable holds its name, such as `rmd_append`. The program sets the variable right before one call and removes it right after. A build without the feature holds no injection code, so a size measured without it is the size an app ships.
+
+## Fuzzing
+
+`make fuzz` streams seeded random replies into the core parser and checks what the platform sees after every step. A seed and a case number name the same case on every machine. A reply draws on these sources, and a few random edits change some bytes of it.
+
+- Lines built from Markdown syntax, with CR and CRLF line ends, malformed UTF-8 and text outside ASCII.
+- Examples from the CommonMark spec, and slices of the documents in `fixtures/documents`.
+- Quotes and lists nested deeper than the 63 levels that records allow.
+
+A case cuts each reply into chunks of random sizes, so a chunk may end inside a UTF-8 sequence or between a CR and an LF. Now and then the host loses a patch and catches up with a snapshot, starts a second consumer from a snapshot, resets the reply to a newer generation or pushes after the finish. After each step the reference consumer has applied every patch, and its model, the parser's model and the parser's text equal those of a parser that read the reply so far in one push, or in one push and a finish once the reply has ended. A panic fails the case too.
+
+A failing case shrinks while it keeps failing, as steps and bytes are deleted and chunks merged. The fuzzer prints the shrunk steps and writes them to `.build/fuzz`. `make fuzz` runs 1,000 cases from a seed that it takes from the clock and prints. `FUZZ_ARGUMENTS="--seed 7 --seconds 600"` repeats a seed and runs for a time instead, and `FUZZ_ARGUMENTS="--seed 7 --case 12"` runs one case again. The `fuzz` profile in `Cargo.toml` builds the parser with optimizations, debug assertions and overflow checks.
+
+The fuzzer is a generator of its own in the `xtask` crate, because the libfuzzer-sys crate builds libFuzzer from C++ sources with `cc` (libfuzzer-sys 0.4.13, 2026-12-12), and the crates take no build dependency on C. The Nightly workflow fuzzes for 30 minutes every night with the run's ID as the seed, and it uploads a failing case as an artifact. A pull request that changes the workflow runs it too.
+

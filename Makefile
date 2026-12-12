@@ -38,6 +38,9 @@ NEIGHBOR_LIBRARY := release/librork_markdown_neighbor.a
 SPEC := .build/spec/commonmark-0.31.2.txt
 SPEC_URL := https://raw.githubusercontent.com/commonmark/commonmark-spec/0.31.2/spec.txt
 SPEC_SHA256 := 257c41ad946f7a1414a499aca402a1aa8fdac3678532266611348c1cf54f4b80
+VERIFY_SPEC = @echo "$(SPEC_SHA256)  $(SPEC)" | shasum -a 256 --check --status || { rm -f "$(SPEC)"; echo "$(SPEC) did not match the pinned CommonMark spec, so it was removed. Run make $@ again to download it." >&2; exit 1; }
+FUZZ_ARGUMENTS ?= --cases 1000
+FUZZ_OUTPUT := .build/fuzz
 BENCHMARK_PROJECT := ios/Benchmark/Benchmark.xcodeproj
 BENCHMARK_DATA := .build/benchmark
 BENCHMARK_APP := $(BENCHMARK_DATA)/Build/Products/Release-iphonesimulator/RorkMarkdownBenchmark.app
@@ -45,7 +48,7 @@ SIMULATOR ?= $(NEWEST_IPHONE)
 BENCHMARK_ARGUMENTS ?=
 BENCHMARK_CORE_ARGUMENTS ?=
 
-.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures documents check-rust check-spec check-header-import check-panics check-abi check-link check-android check xcframework benchmark-build benchmark benchmark-core
+.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures documents check-rust check-spec check-header-import check-panics check-abi check-link check-android check xcframework benchmark-build benchmark benchmark-core fuzz
 
 setup:
 	mise install
@@ -117,8 +120,12 @@ $(SPEC):
 	curl --fail --silent --show-error --location --output "$@" "$(SPEC_URL)"
 
 check-spec: $(SPEC)
-	@echo "$(SPEC_SHA256)  $(SPEC)" | shasum -a 256 --check --status || { rm -f "$(SPEC)"; echo "$(SPEC) did not match the pinned CommonMark spec, so it was removed. Run make check-spec again to download it." >&2; exit 1; }
+	$(VERIFY_SPEC)
 	$(XTASK) spec "$(SPEC)"
+
+fuzz: $(SPEC)
+	$(VERIFY_SPEC)
+	$(CARGO) run --quiet --locked --profile fuzz --package xtask -- fuzz --spec "$(SPEC)" --output $(FUZZ_OUTPUT) $(FUZZ_ARGUMENTS) $(DOCUMENTS)
 
 check-header-import:
 	xcrun swiftc -typecheck -warnings-as-errors -import-objc-header $(HEADER) ios/HeaderImport/HeaderImport.swift

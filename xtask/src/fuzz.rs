@@ -1,0 +1,261 @@
+//! Streams random replies into the core parser in random chunks and checks what the platform
+//! sees, as `make fuzz` does.
+//!
+//! A case is a list of steps that a host takes.
+//!
+//! - It pushes a chunk and delivers the patch, or loses the patch and catches up with a snapshot.
+//! - It starts a second consumer from a snapshot.
+//! - It resets the reply to a newer generation, or finishes it.
+//!
+//! After every step the reference consumer has applied each patch, and its model, the parser's
+//! own model and the parser's text equal those of a parser that read the reply so far in one push,
+//! or in one push and a finish once the reply has ended. A panic fails the case as well.
+//!
+//! The replies come from a seeded generator, so a seed and a case number name one case for good.
+//! They mix lines built from Markdown syntax with spec examples, slices of long documents, deep
+//! nesting, CR and CRLF line ends and malformed UTF-8, and a chunk may end anywhere, even inside a
+//! UTF-8 sequence or a CRLF. A failing case shrinks to a smaller one that still fails before the
+//! run reports it.
+
+mod case;
+mod random;
+mod reply;
+
+use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::fs;
+use std::path::Path;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use case::{Failure, Step};
+use random::Random;
+use reply::Corpus;
+
+use crate::{counted, spec};
+
+/// The number of cases that a run takes when it is given no other limit.
+const DEFAULT_CASES: u64 = 1000;
+
+/// Which cases a run takes.
+enum Cases {
+    /// The cases numbered from 0 up to this count.
+    Count(u64),
+    /// Cases numbered from 0 until this much time has passed.
+    Time(Duration),
+    /// Only the case with this number.
+    One(u64),
+}
+
+/// Runs the fuzzer with the options of `cargo xtask fuzz` and the paths of long documents, and
+/// returns the exit status.
+///
+/// The status is 0 when every case passed and 1 after a failure, which the run prints and writes
+/// to the directory that `--output` names.
+pub fn run(options: &HashMap<String, String>, documents: &[String]) -> Result<u8, String> {
+    let seed = match options.get("--seed") {
+        Some(seed) => number(seed, "--seed")?,
+        None => clock_seed(),
+    };
+    let cases = match (
+        options.get("--cases"),
+        options.get("--seconds"),
+        options.get("--case"),
+    ) {
+        (None, None, None) => Cases::Count(DEFAULT_CASES),
+        (Some(count), None, None) => Cases::Count(number(count, "--cases")?),
+        (None, Some(seconds), None) => {
+            Cases::Time(Duration::from_secs(number(seconds, "--seconds")?))
+        }
+        (None, None, Some(case)) => Cases::One(number(case, "--case")?),
+        _ => return Err("Pass at most one of --cases, --seconds and --case.".to_owned()),
+    };
+    let corpus = corpus(options.get("--spec"), documents)?;
+    case::catch_panics();
+    println!("Fuzzing the core parser with seed {seed}.");
+    let started = Instant::now();
+    let (first, end) = match cases {
+        Cases::Count(count) => (0, Some(count)),
+        Cases::Time(_) => (0, None),
+        Cases::One(case) => (case, Some(case + 1)),
+    };
+    let mut number = first;
+    while end.is_none_or(|end| number < end) {
+        if let Cases::Time(limit) = cases
+            && started.elapsed() >= limit
+        {
+            break;
+        }
+        let steps = reply::case(&mut Random::for_case(seed, number), &corpus);
+        if let Err(failure) = case::run(&steps) {
+            return report(seed, number, steps, &failure, options.get("--output"));
+        }
+        number += 1;
+    }
+    println!(
+        "Ran {} from seed {seed} in {}, and each one passed.",
+        counted(
+            usize::try_from(number - first).unwrap_or(usize::MAX),
+            "case",
+            "cases"
+        ),
+        counted(
+            usize::try_from(started.elapsed().as_secs()).unwrap_or(usize::MAX),
+            "second",
+            "seconds"
+        )
+    );
+    Ok(0)
+}
+
+/// Ends the first line of a problem with a full stop, ahead of the lines that show its details.
+fn sentence(problem: &str) -> String {
+    match problem.split_once('\n') {
+        Some((first, details)) => format!("{first}.\n{details}"),
+        None => format!("{problem}."),
+    }
+}
+
+fn number(text: &str, option: &str) -> Result<u64, String> {
+    text.parse()
+        .map_err(|_| format!("{option} takes a whole number, not {text}."))
+}
+
+/// Returns a seed from the clock, for a run that names none.
+fn clock_seed() -> u64 {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    (now.as_secs() << 30) ^ u64::from(now.subsec_nanos())
+}
+
+/// Reads the examples of a spec and the documents that replies are cut from.
+fn corpus(spec: Option<&String>, documents: &[String]) -> Result<Corpus, String> {
+    let mut corpus = Corpus::default();
+    if let Some(path) = spec {
+        let text = fs::read_to_string(path)
+            .map_err(|error| format!("{path} cannot be read as UTF-8 text: {error}"))?;
+        corpus.examples = spec::examples(&text)
+            .into_iter()
+            .map(|example| example.markdown)
+            .collect();
+    }
+    for path in documents {
+        let bytes = fs::read(path).map_err(|error| format!("{path} cannot be read: {error}"))?;
+        if !bytes.is_empty() {
+            corpus.documents.push(bytes);
+        }
+    }
+    Ok(corpus)
+}
+
+/// Shrinks a failing case, prints it and writes it to the output directory, if there is one.
+fn report(
+    seed: u64,
+    number: u64,
+    steps: Vec<Step>,
+    failure: &Failure,
+    output: Option<&String>,
+) -> Result<u8, String> {
+    let mut text = format!(
+        "Case {number} of seed {seed} fails after step {} of {}, because {}\n",
+        failure.step + 1,
+        steps.len(),
+        sentence(&failure.problem)
+    );
+    let shrunk = case::shrink(steps, |candidate| case::run(candidate).is_err());
+    if let Err(failure) = case::run(&shrunk) {
+        let _ = writeln!(
+            text,
+            "It shrinks to {}, and fails after step {} because {}",
+            counted(shrunk.len(), "step", "steps"),
+            failure.step + 1,
+            sentence(&failure.problem)
+        );
+    }
+    for (index, step) in shrunk.iter().enumerate() {
+        let _ = writeln!(text, "{:>4}. {step}", index + 1);
+    }
+    let _ = write!(
+        text,
+        "Run cargo xtask fuzz --seed {seed} --case {number} with the same spec and documents to run it again."
+    );
+    if let Some(directory) = output {
+        let path = Path::new(directory).join(format!("seed-{seed}-case-{number}.txt"));
+        fs::create_dir_all(directory)
+            .and_then(|()| fs::write(&path, &text))
+            .map_err(|error| format!("{} cannot be written: {error}", path.display()))?;
+        let _ = write!(text, " The case is also in {}.", path.display());
+    }
+    eprintln!("{text}");
+    Ok(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::case::{Quoted, Step, run, shrink};
+    use super::random::Random;
+    use super::reply::{Corpus, case};
+
+    fn corpus() -> Corpus {
+        Corpus {
+            examples: vec![
+                "> quote\n- item\n".to_owned(),
+                "```\ncode\n```\n".to_owned(),
+            ],
+            documents: vec!["# Title\r\n\r\ntext é\n".repeat(40).into_bytes()],
+        }
+    }
+
+    #[test]
+    fn a_seed_and_a_case_number_name_the_same_steps() {
+        let corpus = corpus();
+        let first = case(&mut Random::for_case(7, 3), &corpus);
+        assert_eq!(first, case(&mut Random::for_case(7, 3), &corpus));
+        assert_ne!(first, case(&mut Random::for_case(7, 4), &corpus));
+        assert_ne!(first, case(&mut Random::for_case(8, 3), &corpus));
+    }
+
+    #[test]
+    fn the_parser_passes_generated_cases() {
+        let corpus = corpus();
+        for number in 0..20 {
+            let steps = case(&mut Random::for_case(1, number), &corpus);
+            if let Err(failure) = run(&steps) {
+                panic!(
+                    "Case {number} fails after step {}: {}",
+                    failure.step + 1,
+                    failure.problem
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn shrinking_keeps_the_failure_and_drops_the_rest() {
+        let steps = vec![
+            Step::Push(b"# Title\n\n".to_vec()),
+            Step::Lose(b"> quote\r".to_vec()),
+            Step::Snapshot,
+            Step::Push(b"\ntext".to_vec()),
+            Step::Finish,
+        ];
+        let fails = |steps: &[Step]| {
+            steps.iter().any(|step| match step {
+                Step::Push(bytes) | Step::Lose(bytes) => bytes.contains(&b'\r'),
+                _ => false,
+            }) && steps.last() == Some(&Step::Finish)
+        };
+        assert_eq!(
+            shrink(steps, fails),
+            [Step::Push(b"\r".to_vec()), Step::Finish]
+        );
+    }
+
+    #[test]
+    fn quotes_control_characters_and_malformed_utf8() {
+        assert_eq!(
+            Quoted(b"a\"\r\n\xC3\xA9\xE2\x82").to_string(),
+            r#""a\"\r\né\xE2\x82""#
+        );
+    }
+}

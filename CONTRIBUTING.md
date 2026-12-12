@@ -25,6 +25,7 @@ Clone the repository, read `mise.toml`, and run `make setup` once. It installs t
 | `make documents` | Writes the shared benchmark documents in `fixtures/documents` again from their generator. |
 | `make check-rust` | Checks Rust formatting, runs `check-spec`, Clippy and the Rust tests, the tests of the `xtask` checks included, and fails if the C header does not match the FFI crate, the patch fixtures do not match their cases, or the benchmark documents do not match their generator. |
 | `make check-spec` | Downloads the CommonMark 0.31.2 spec into `.build` once, checks its SHA-256, and fails if the core parser's blocks differ from comrak's on its examples or the parser streams any example into another model than one push gives. |
+| `make fuzz` | Streams 1,000 seeded random replies into the core parser in random chunks and fails if a patch does not apply or the model differs from a parse of the reply so far, as [Testing.md](docs/Testing.md#fuzzing) describes. `FUZZ_ARGUMENTS` picks the seed and the cases. |
 | `make check-android` | Builds the Android library with Gradle, then runs its unit tests and Android lint. |
 | `make check-header-import` | Type-checks a Swift file that uses every export and constant of the C header, so a header that Swift imports with the wrong types fails. |
 | `make check-panics` | Makes each export of a Release build of the FFI crate panic once and checks what the export leaves behind, as [Testing.md](docs/Testing.md#panics) describes. |
