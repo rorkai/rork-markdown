@@ -54,7 +54,7 @@ package final class ReplyLayout {
     ///
     /// Replies that first appear within a frame of each other share this time, so that a
     /// collection view showing several of them at once stalls for about one budget.
-    package var synchronousBudget: Duration = .milliseconds(6)
+    package var synchronousBudget: Duration = .milliseconds(4)
 
     /// The distance in points from the top of the reply to the content that should stay in place,
     /// such as the top of the visible area.
@@ -106,10 +106,15 @@ package final class ReplyLayout {
         var plan: LayoutUnits?
         var units: [Unit] = []
 
-        /// Whether the units end before the end of the block.
+        /// The index in ``plan`` of the first of ``units``, which is more than 0 while the units
+        /// above it have only an estimated height.
+        var firstUnitIndex = 0
+
+        /// Whether the block has units that are not laid out.
         var isPartial = false
 
-        /// The estimated height in points of the part of the block that has no units yet.
+        /// The estimated height in points of the part of the block below its units, or of the whole
+        /// block before it has units.
         var estimate: CGFloat = 0
         var top: CGFloat = 0
 
@@ -135,7 +140,7 @@ package final class ReplyLayout {
         let block: PatchBlock
         let source: SourceSpan
         let firstChangedRecord: Int
-        let previousPlan: LayoutUnits?
+        var previousPlan: LayoutUnits?
     }
 
     private struct LaidOutBlock {
@@ -154,21 +159,39 @@ package final class ReplyLayout {
 
     private enum AnchorLocation {
         /// The anchor is inside a block, at a distance below the top of the block or of one of
-        /// its units.
+        /// its units, which the unit's index in the block's plan names.
         case inside(y: CGFloat, key: Key, version: UInt64, unit: Int?, distance: CGFloat)
 
         /// The anchor is below the reply, so it moves with the reply's height.
         case below(height: CGFloat)
     }
 
+    /// Starts each layout job on the main actor some time after the reply asks for it.
+    private let schedule: JobScheduler
+
+    /// A function that runs the start of a layout job on the main actor later, such as in a new
+    /// task.
+    package typealias JobScheduler =
+        @MainActor (
+            _ start: @escaping @MainActor @Sendable () -> Void
+        ) -> Void
+
     /// Creates an empty reply.
     ///
     /// - Parameters:
     ///   - width: The width in points that the text wraps at.
     ///   - style: The fonts, colours and spacing of the reply.
-    package init(width: CGFloat, style: LayoutStyle) {
+    ///   - schedule: Runs the start of each layout job later. A job takes the blocks that wait
+    ///     for layout when it starts, so blocks that a first layout lays out before then stay out
+    ///     of it. Tests pass their own function to choose that moment.
+    package init(
+        width: CGFloat,
+        style: LayoutStyle,
+        schedule: @escaping JobScheduler = { start in Task { start() } }
+    ) {
         self.width = width
         self.style = style
+        self.schedule = schedule
     }
 
     /// Applies the changes of one patch, or the text that an append adds to a plain text tail.
@@ -310,7 +333,7 @@ package final class ReplyLayout {
     private func replaceBlocks(with blocks: [PatchBlock], source: [UInt16]) {
         var replacement: [Entry] = []
         replacement.reserveCapacity(blocks.count)
-        var replacementPending = pending.filter { $0.key.isPlainText }
+        var replacementPending: [Key: Int] = [:]
         for block in blocks {
             let key = Key(id: block.id)
             let span = Self.span(of: block, in: source)
@@ -325,8 +348,10 @@ package final class ReplyLayout {
             }
             replacementPending[key] = 0
         }
-        entries = replacement + entries[blockCount...]
+        entries = replacement
         blockCount = blocks.count
+        plainTextStarts = []
+        plainTextEnd = 0
         pending = replacementPending
         positions = [:]
         reindex(from: 0)
@@ -385,7 +410,7 @@ package final class ReplyLayout {
             return removePlainText()
         }
         var firstChanged = entries.count
-        if plainTextStarts.first != start {
+        if plainTextStarts.first != start || end < plainTextEnd {
             firstChanged = removePlainText()
             plainTextStarts = [start]
         } else if plainTextEnd == end {
@@ -475,7 +500,7 @@ package final class ReplyLayout {
         defer { nextVersion += 1 }
         var entry = Entry(key: key, version: nextVersion, block: block, source: source)
         if !hasLaidOut {
-            entry.estimate = estimateHeight(of: block)
+            entry.estimate = estimateHeight(of: block, records: 0..<block.records.count)
         }
         return entry
     }
@@ -512,8 +537,9 @@ package final class ReplyLayout {
 
     private func layOutEverythingAgain() {
         layoutGeneration += 1
-        for entry in entries {
-            pending[entry.key] = 0
+        for index in entries.indices {
+            entries[index].revision += 1
+            pending[entries[index].key] = 0
         }
         startJob()
     }
@@ -526,8 +552,9 @@ package final class ReplyLayout {
     /// Lays out the units in the visible area on the main actor, then more units from the top
     /// while ``synchronousBudget`` lasts.
     ///
-    /// A view calls this before it first draws the reply, so that its first frame shows text. The
-    /// rest of the reply keeps its estimated height until the next job lays it out.
+    /// A view calls this before it first draws the reply, so that its first frame shows text.
+    /// Beyond the visible units, it lays out only blocks that no running job lays out already. The
+    /// rest of the reply keeps its estimated height until a job lays it out.
     ///
     /// - Parameter visible: The visible heights, in points from the top of the reply.
     package func layOutFirstScreen(in visible: Range<CGFloat>) {
@@ -537,14 +564,15 @@ package final class ReplyLayout {
         let deadline = firstLayoutDeadline(from: clock.now)
         var index = entries.partitioningIndex { $0.top + $0.height > visible.lowerBound }
         while index < entries.count, entries[index].top < visible.upperBound {
-            let top = entries[index].top
-            layOutNow(at: index) { top + $0 < visible.upperBound }
+            layOutVisibleUnits(at: index, in: visible)
             restack(from: index)
             index += 1
         }
         index = 0
         while index < entries.count, clock.now < deadline {
-            layOutNow(at: index) { _ in clock.now < deadline }
+            if pending[entries[index].key] != nil {
+                layOutNow(at: index) { _ in clock.now < deadline }
+            }
             index += 1
         }
         restack(from: 0)
@@ -559,6 +587,73 @@ package final class ReplyLayout {
         }
         Self.sharedFirstLayoutDeadline = own
         return own
+    }
+
+    /// Lays out the units of a block that has none yet from where the visible area starts to where
+    /// it ends.
+    ///
+    /// The first unit is the one whose estimated position reaches the visible area. The units
+    /// above it keep their estimated heights, so a block that the visible area meets deep inside
+    /// does not lay out everything above on the main actor. The next job then lays out the whole
+    /// block.
+    private func layOutVisibleUnits(at index: Int, in visible: Range<CGFloat>) {
+        let entry = entries[index]
+        guard entry.laidOutRevision == nil else {
+            return
+        }
+        pending[entry.key] = nil
+        let plan = LayoutUnits(of: entry.block, source: entry.source)
+        let recordCount = entry.block.records.count
+        var startUnit = 0
+        var above: CGFloat = 0
+        while startUnit + 1 < plan.count {
+            let height = estimateHeight(
+                of: entry.block,
+                records: plan.firstRecord(
+                    ofUnit: startUnit
+                )..<plan.firstRecord(ofUnit: startUnit + 1)
+            )
+            guard entry.top + above + height <= visible.lowerBound else {
+                break
+            }
+            above += height
+            startUnit += 1
+        }
+        var work = work(at: index, from: plan.firstRecord(ofUnit: startUnit))
+        work.previousPlan = plan
+        let top = entry.top + above
+        let result = Self.layOut(work, width: width, style: style) { top + $0 < visible.upperBound }
+        guard startUnit > 0 else {
+            install(result, at: index)
+            return
+        }
+        var units: [Unit] = []
+        for unit in result.units {
+            let offset =
+                units.last.map { $0.offset + $0.layout.advance + unit.layout.leadingSpacing }
+                ?? above
+            units.append(
+                Unit(
+                    serial: nextSerial,
+                    layout: unit.layout,
+                    lineRuns: unit.lineRuns,
+                    offset: offset
+                )
+            )
+            nextSerial += 1
+        }
+        let end = result.firstUnit + result.units.count
+        entries[index].units = units
+        entries[index].firstUnitIndex = result.firstUnit
+        entries[index].plan = result.plan
+        entries[index].laidOutRevision = result.revision
+        entries[index].isPartial = true
+        entries[index].estimate =
+            end < plan.count
+            ? estimateHeight(of: entry.block, records: plan.firstRecord(ofUnit: end)..<recordCount)
+            : 0
+        pending[entry.key] = 0
+        hasLaidOut = true
     }
 
     /// Lays out a block that has no units yet, one unit after another while `shouldContinue`
@@ -579,10 +674,10 @@ package final class ReplyLayout {
         )
     }
 
-    private func estimateHeight(of block: PatchBlock, fromRecord first: Int = 0) -> CGFloat {
+    private func estimateHeight(of block: PatchBlock, records: Range<Int>) -> CGFloat {
         var characters = 0
         var paragraphs = 0
-        for record in block.records[min(first, block.records.count)...] {
+        for record in block.records[records.clamped(to: block.records.indices)] {
             switch record.kind {
             case .text:
                 characters += Int(record.end) - Int(record.start)
@@ -621,11 +716,18 @@ package final class ReplyLayout {
         guard !isLayingOut, !pending.isEmpty else {
             return
         }
+        isLayingOut = true
+        schedule { [weak self] in
+            self?.runJob()
+        }
+    }
+
+    /// Takes the blocks that wait for layout and lays them out off the main actor.
+    private func runJob() {
         let work = pending.compactMap { key, record in
             positions[key].map { self.work(at: $0, from: record) }
         }
         pending.removeAll()
-        isLayingOut = true
         let generation = layoutGeneration
         let width = width
         let style = style
@@ -687,6 +789,7 @@ package final class ReplyLayout {
                 previous.offset + previous.layout.advance + units[position].layout.leadingSpacing
         }
         entries[index].units = units
+        entries[index].firstUnitIndex = 0
         entries[index].plan = result.plan
         entries[index].laidOutRevision = result.revision
         entries[index].isPartial = !result.isComplete
@@ -697,7 +800,10 @@ package final class ReplyLayout {
             }
         } else {
             let record = result.plan.firstRecord(ofUnit: result.firstUnit + result.units.count)
-            entries[index].estimate = estimateHeight(of: entry.block, fromRecord: record)
+            entries[index].estimate = estimateHeight(
+                of: entry.block,
+                records: record..<entry.block.records.count
+            )
             pending[result.key] = min(pending[result.key] ?? record, record)
         }
         hasLaidOut = true
@@ -706,8 +812,12 @@ package final class ReplyLayout {
     /// Returns how many of a block's units stay in front of a result's units, or `nil` when the
     /// result does not fit after them.
     ///
-    /// A result of the revision that the block shows only adds the units that the block lacks.
+    /// A result of the revision that the block shows only adds the units that the block lacks. A
+    /// block whose first units are missing takes only a whole result.
     private func keptUnitCount(for result: LaidOutBlock, in entry: Entry) -> Int? {
+        guard entry.firstUnitIndex == 0 else {
+            return result.firstUnit == 0 ? 0 : nil
+        }
         let kept: Int
         if result.revision == entry.laidOutRevision {
             kept = entry.units.count
@@ -792,7 +902,7 @@ package final class ReplyLayout {
             y: anchor,
             key: entry.key,
             version: entry.version,
-            unit: unit < entry.units.count ? unit : nil,
+            unit: unit < entry.units.count ? entry.firstUnitIndex + unit : nil,
             distance: anchor - entry.top - unitTop
         )
     }
@@ -809,8 +919,8 @@ package final class ReplyLayout {
                 break
             }
             let entry = entries[index]
-            if let unit, unit < entry.units.count {
-                let placed = entry.units[unit]
+            if let unit, entry.units.indices.contains(unit - entry.firstUnitIndex) {
+                let placed = entry.units[unit - entry.firstUnitIndex]
                 shift = entry.top + placed.offset + min(distance, placed.layout.height) - y
             } else {
                 shift = entry.top + min(distance, entry.height) - y

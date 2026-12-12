@@ -84,11 +84,11 @@ package final class MarkdownSurfaceView: UIView {
         return CGSize(width: UIView.noIntrinsicMetric, height: height)
     }
 
-    /// Finds the enclosing scroll view and draws the visible tiles.
+    /// Finds the enclosing scroll view and asks for a layout pass, which draws the visible tiles.
     package override func didMoveToWindow() {
         super.didMoveToWindow()
         observeScrollView()
-        updateTiles()
+        setNeedsLayout()
     }
 
     /// Lays the reply out at the view's width and draws the visible tiles.
@@ -113,10 +113,14 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
+    /// Asks for a layout pass, which draws the tiles once the view has its new size and place.
+    ///
+    /// A collection view sets a cell's reply before it gives the cell its frame, so drawing here
+    /// would lay out the first screen of the wrong area.
     private func replyDidChange(anchorShift: CGFloat) {
         invalidateIntrinsicContentSize()
         cachedElements = nil
-        updateTiles()
+        setNeedsLayout()
         if anchorShift != 0 {
             onAnchorShift?(anchorShift)
         }
@@ -153,12 +157,13 @@ package final class MarkdownSurfaceView: UIView {
             removeAllTiles()
             return
         }
+        if reply.needsFirstLayout {
+            let visible = visibleRect()
+            reply.anchor = visible.minY
+            reply.layOutFirstScreen(in: max(0, visible.minY)..<max(0, visible.maxY))
+        }
         let visible = visibleRect()
         reply.anchor = visible.minY
-        if reply.needsFirstLayout {
-            reply.layOutFirstScreen(in: max(0, visible.minY)..<max(0, visible.maxY))
-            return
-        }
         let area = visible.insetBy(dx: 0, dy: -visible.height / 2).intersection(
             CGRect(x: bounds.minX, y: 0, width: bounds.width, height: reply.height)
         )

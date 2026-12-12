@@ -45,9 +45,39 @@ private func lines(of reply: ReplyLayout) -> [CGFloat] {
     reply.allUnits().flatMap { unit in unit.layout.lines.map { unit.top + $0.baseline } }
 }
 
+/// Holds the start of each layout job until the test lets it run.
 @MainActor
-private func unlaidOut(_ document: TestDocument) -> ReplyLayout {
-    let reply = ReplyLayout(width: LayoutSample.width, style: TextSize.standard.style)
+private final class HeldJobs {
+    private var starts: [@MainActor @Sendable () -> Void] = []
+    var isHolding = true
+
+    func schedule(_ start: @escaping @MainActor @Sendable () -> Void) {
+        if isHolding {
+            starts.append(start)
+        } else {
+            Task { start() }
+        }
+    }
+
+    func startNext() {
+        if !starts.isEmpty {
+            starts.removeFirst()()
+        }
+    }
+}
+
+@MainActor
+private func unlaidOut(
+    _ document: TestDocument,
+    width: CGFloat = LayoutSample.width,
+    jobs: HeldJobs? = nil
+) -> ReplyLayout {
+    let reply =
+        if let jobs {
+            ReplyLayout(width: width, style: TextSize.standard.style, schedule: jobs.schedule)
+        } else {
+            ReplyLayout(width: width, style: TextSize.standard.style)
+        }
     var replacement = PatchChanges()
     replacement.isFullReplacement = true
     reply.apply(replacement, blocks: document.blocks, source: document.source, plainTextFrom: nil)
@@ -55,8 +85,11 @@ private func unlaidOut(_ document: TestDocument) -> ReplyLayout {
 }
 
 @MainActor
-private func laidOutAtOnce(_ document: TestDocument) async -> ReplyLayout {
-    let reply = unlaidOut(document)
+private func laidOutAtOnce(
+    _ document: TestDocument,
+    width: CGFloat = LayoutSample.width
+) async -> ReplyLayout {
+    let reply = unlaidOut(document, width: width)
     await reply.laidOut()
     return reply
 }
@@ -119,17 +152,24 @@ func growthAboveAnchorMovesIt() async throws {
 
 @MainActor
 @Test(
-    "The first screen of a long list shows its visible items at once and keeps them when the rest arrive"
+    "The first screen of a long list shows its visible items at once and keeps them when the rest arrive",
+    arguments: [false, true]
 )
-func firstScreenKeepsItsUnits() async throws {
+func firstScreenKeepsItsUnits(afterTheJobStarts: Bool) async throws {
     let document = TestDocument([
         .paragraph([.text("An opening line.")]),
         .list(TestList(items: (1...400).map { (nil, [.paragraph([.text("Item number \($0)")])]) })),
     ])
-    let reply = unlaidOut(document)
+    let jobs = HeldJobs()
+    let reply = unlaidOut(document, jobs: jobs)
     reply.synchronousBudget = .zero
+    if afterTheJobStarts {
+        jobs.startNext()
+    }
     try #require(reply.needsFirstLayout)
     reply.layOutFirstScreen(in: 0..<300)
+    jobs.isHolding = false
+    jobs.startNext()
     let firstScreen = reply.allUnits()
     let bottom = try #require(firstScreen.last.map { $0.top + $0.layout.height })
     #expect(bottom >= 300)
@@ -140,4 +180,51 @@ func firstScreenKeepsItsUnits() async throws {
     #expect(reply.allUnits().map(\.layout.text) == whole.allUnits().map(\.layout.text))
     #expect(lines(of: reply) == lines(of: whole))
     #expect(reply.height == whole.height)
+}
+
+@MainActor
+@Test("A first screen deep inside a long list lays out only the items near it")
+func firstScreenDeepInsideABlockStartsNearIt() async throws {
+    let document = TestDocument([
+        .list(TestList(items: (1...400).map { (nil, [.paragraph([.text("Item number \($0)")])]) }))
+    ])
+    let reply = unlaidOut(document)
+    reply.synchronousBudget = .zero
+    reply.layOutFirstScreen(in: 6_000..<6_300)
+    let firstScreen = reply.allUnits()
+    let first = try #require(firstScreen.first)
+    let last = try #require(firstScreen.last)
+    #expect(firstScreen.count < 50)
+    #expect(first.top <= 6_000)
+    #expect(last.top + last.layout.height >= 6_300)
+    await reply.laidOut()
+    let whole = await laidOutAtOnce(document)
+    #expect(lines(of: reply) == lines(of: whole))
+    #expect(reply.height == whole.height)
+}
+
+@MainActor
+@Test("A reply lays out again when its width changes")
+func newWidthLaysOutAgain() async {
+    let reply = await laidOutAtOnce(mixedDocument)
+    reply.setWidth(LayoutSample.width / 2)
+    await reply.laidOut()
+    let narrow = await laidOutAtOnce(mixedDocument, width: LayoutSample.width / 2)
+    #expect(lines(of: reply) == lines(of: narrow))
+    #expect(reply.height == narrow.height)
+}
+
+@MainActor
+@Test(
+    "A full replacement shows its own plain text when the old text had the same offset and length"
+)
+func fullReplacementReplacesPlainText() async {
+    let reply = ReplyLayout(width: LayoutSample.width, style: TextSize.standard.style)
+    var replacement = PatchChanges()
+    replacement.isFullReplacement = true
+    reply.apply(replacement, blocks: [], source: Array("First".utf16), plainTextFrom: 0)
+    await reply.laidOut()
+    reply.apply(replacement, blocks: [], source: Array("Other".utf16), plainTextFrom: 0)
+    await reply.laidOut()
+    #expect(reply.allUnits().map(\.layout.text) == ["Other"])
 }
