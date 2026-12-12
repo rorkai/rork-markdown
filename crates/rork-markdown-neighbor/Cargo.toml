@@ -1,0 +1,15 @@
+[package]
+name = "rork-markdown-neighbor"
+description = "A plain Rust static library that the link check puts in one app next to the core."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["staticlib"]
+
+[lints]
+workspace = true

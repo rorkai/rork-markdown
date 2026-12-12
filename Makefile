@@ -6,6 +6,7 @@ CHECK_SWIFT = $(SWIFT) run --quiet --package-path "$(CHECK_SWIFT_PACKAGE)" --scr
 SWIFT_SOURCES := Package.swift ios
 SCHEME := rork-markdown
 DERIVED_DATA := .build/xcode
+WARNINGS_AS_ERRORS := SWIFT_TREAT_WARNINGS_AS_ERRORS=YES
 NEWEST_IPHONE = $(shell xcrun simctl list devices available iPhone | grep -Eo '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}' | tail -1)
 DESTINATION ?= platform=iOS Simulator,id=$(NEWEST_IPHONE)
 ROOT ?= .
@@ -27,6 +28,15 @@ STREAM_BUILD := .build/stream
 SIMULATOR_RUST_TARGET := aarch64-apple-ios-sim
 SIMULATOR_SWIFTC = xcrun --sdk iphonesimulator swiftc -target arm64-apple-ios26.0-simulator -O -swift-version 6 -package-name rork_markdown -enable-upcoming-feature ExistentialAny -enable-upcoming-feature InternalImportsByDefault -enable-upcoming-feature MemberImportVisibility
 DOCUMENTS = $(sort $(wildcard fixtures/documents/*.md))
+XCFRAMEWORK := .build/xcframework/CRorkMarkdown.xcframework
+SIMULATOR_SLICE := $(XCFRAMEWORK)/ios-arm64_x86_64-simulator
+NEIGHBOR_CRATE := rork-markdown-neighbor
+LINK_CHECK_BUILD := .build/link-check
+LINK_CHECK_PROJECT := ios/LinkCheck/LinkCheck.xcodeproj
+LINK_CHECK_PRODUCTS := $(LINK_CHECK_BUILD)/xcode/Build/Products
+LINK_CHECK_APP := $(LINK_CHECK_PRODUCTS)/Release-iphonesimulator/RorkMarkdownLinkCheck.app
+LINK_CHECK_BINARIES = $(LINK_CHECK_PRODUCTS)/Release-iphoneos/RorkMarkdownLinkCheck.app/RorkMarkdownLinkCheck $(LINK_CHECK_APP)/RorkMarkdownLinkCheck $(LINK_CHECK_PRODUCTS)/Release-maccatalyst/RorkMarkdownLinkCheck.app/Contents/MacOS/RorkMarkdownLinkCheck
+NEIGHBOR_LIBRARY := release/librork_markdown_neighbor.a
 SPEC := .build/spec/commonmark-0.31.2.txt
 SPEC_URL := https://raw.githubusercontent.com/commonmark/commonmark-spec/0.31.2/spec.txt
 SPEC_SHA256 := 257c41ad946f7a1414a499aca402a1aa8fdac3678532266611348c1cf54f4b80
@@ -37,7 +47,7 @@ SIMULATOR ?= $(NEWEST_IPHONE)
 BENCHMARK_ARGUMENTS ?=
 BENCHMARK_CORE_ARGUMENTS ?=
 
-.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures documents check-rust check-spec check-stub-abi check-header-import check-panics check-abi check-android check benchmark-build benchmark benchmark-core
+.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures documents check-rust check-spec check-stub-abi check-header-import check-panics check-abi check-link check-android check xcframework benchmark-build benchmark benchmark-core
 
 setup:
 	mise install
@@ -65,11 +75,11 @@ check-commits:
 test-check-swift:
 	$(SWIFT) test --package-path "$(CHECK_SWIFT_PACKAGE)"
 
-build:
-	xcodebuild build -quiet -scheme $(SCHEME) -destination 'generic/platform=iOS Simulator' -derivedDataPath $(DERIVED_DATA)
+build: xcframework
+	xcodebuild build -quiet -scheme $(SCHEME) -destination 'generic/platform=iOS Simulator' -derivedDataPath $(DERIVED_DATA) $(WARNINGS_AS_ERRORS)
 
-test:
-	xcodebuild test -quiet -scheme $(SCHEME) -destination '$(DESTINATION)' -derivedDataPath $(DERIVED_DATA)
+test: xcframework
+	xcodebuild test -quiet -scheme $(SCHEME) -destination '$(DESTINATION)' -derivedDataPath $(DERIVED_DATA) $(WARNINGS_AS_ERRORS)
 
 benchmark-build:
 	xcodebuild build -quiet -project $(BENCHMARK_PROJECT) -scheme RorkMarkdownBenchmark -configuration Release -destination 'generic/platform=iOS Simulator' -derivedDataPath $(BENCHMARK_DATA)
@@ -82,8 +92,11 @@ benchmark: benchmark-build
 benchmark-core:
 	$(CARGO) run --quiet --locked --release --package rork-markdown-benchmark --bin benchmark -- $(BENCHMARK_CORE_ARGUMENTS)
 
-docs:
-	xcodebuild docbuild -quiet -scheme $(SCHEME) -destination 'generic/platform=iOS Simulator' -derivedDataPath $(DERIVED_DATA) OTHER_DOCC_FLAGS=--warnings-as-errors
+docs: xcframework
+	xcodebuild docbuild -quiet -scheme $(SCHEME) -destination 'generic/platform=iOS Simulator' -derivedDataPath $(DERIVED_DATA) $(WARNINGS_AS_ERRORS) OTHER_DOCC_FLAGS=--warnings-as-errors
+
+xcframework:
+	ios/CRorkMarkdown/build-xcframework.sh
 
 header:
 	$(CBINDGEN) $(CBINDGEN_ARGUMENTS) --output $(HEADER)
@@ -124,20 +137,37 @@ check-panics:
 	xcrun swiftc -O -swift-version 6 -warnings-as-errors -I $(PANIC_BUILD)/include $(PANIC_CHECKS)/PanicChecks.swift $(PANIC_CHECKS)/main.swift $(PANIC_BUILD)/target/release/librork_markdown_ffi.a -o $(PANIC_BUILD)/panic-checks
 	$(PANIC_BUILD)/panic-checks
 
-check-abi:
-	$(CARGO) build --release --locked -p $(FFI_CRATE) --target $(SIMULATOR_RUST_TARGET) --target-dir $(STREAM_BUILD)/target
-	mkdir -p $(STREAM_BUILD)/include
-	cp $(HEADER) $(STREAM_BUILD)/include/
-	printf 'module CRorkMarkdown {\n    header "rork_markdown.h"\n    export *\n}\n' > $(STREAM_BUILD)/include/module.modulemap
-	$(SIMULATOR_SWIFTC) -parse-as-library -module-name RorkMarkdown -emit-module -emit-module-path $(STREAM_BUILD)/RorkMarkdown.swiftmodule -emit-library -static -o $(STREAM_BUILD)/libRorkMarkdown.a $(shell find ios/RorkMarkdown -name '*.swift')
-	$(SIMULATOR_SWIFTC) -warnings-as-errors -I $(STREAM_BUILD) -I $(STREAM_BUILD)/include $(STREAM_CHECKS)/main.swift $(STREAM_CHECKS)/StreamTranscript.swift ios/RorkMarkdownTests/PatchTranscript.swift $(STREAM_BUILD)/libRorkMarkdown.a $(STREAM_BUILD)/target/$(SIMULATOR_RUST_TARGET)/release/librork_markdown_ffi.a -o $(STREAM_BUILD)/stream-checks
+check-abi: xcframework
+	mkdir -p $(STREAM_BUILD)
+	$(SIMULATOR_SWIFTC) -I $(SIMULATOR_SLICE)/Headers -parse-as-library -module-name RorkMarkdown -emit-module -emit-module-path $(STREAM_BUILD)/RorkMarkdown.swiftmodule -emit-library -static -o $(STREAM_BUILD)/libRorkMarkdown.a $(shell find ios/RorkMarkdown -name '*.swift')
+	$(SIMULATOR_SWIFTC) -warnings-as-errors -I $(STREAM_BUILD) -I $(SIMULATOR_SLICE)/Headers $(STREAM_CHECKS)/main.swift $(STREAM_CHECKS)/StreamTranscript.swift ios/RorkMarkdownTests/PatchTranscript.swift $(STREAM_BUILD)/libRorkMarkdown.a $(SIMULATOR_SLICE)/librork_markdown.a -o $(STREAM_BUILD)/stream-checks
 	$(CARGO) run --quiet --release --locked -p rork-markdown-benchmark --bin transcript -- $(DOCUMENTS) > $(STREAM_BUILD)/rust.txt
 	xcrun simctl bootstatus $(SIMULATOR) -b
 	xcrun simctl spawn $(SIMULATOR) $(CURDIR)/$(STREAM_BUILD)/stream-checks $(addprefix $(CURDIR)/,$(DOCUMENTS)) > $(STREAM_BUILD)/swift.txt
 	@cmp -s $(STREAM_BUILD)/rust.txt $(STREAM_BUILD)/swift.txt || { diff $(STREAM_BUILD)/rust.txt $(STREAM_BUILD)/swift.txt | head -40; echo "The Swift program's transcript in $(STREAM_BUILD)/swift.txt differs from the Rust one in $(STREAM_BUILD)/rust.txt." >&2; exit 1; }
 	@echo "The Swift program's transcript of $(words $(DOCUMENTS)) documents matches the Rust one."
 
+check-link: xcframework
+	rm -rf $(LINK_CHECK_BUILD)/CNeighbor.xcframework $(LINK_CHECK_BUILD)/headers
+	mkdir -p $(LINK_CHECK_BUILD)/headers/CNeighbor
+	$(CBINDGEN) --quiet --lang c --crate $(NEIGHBOR_CRATE) --output $(LINK_CHECK_BUILD)/headers/CNeighbor/neighbor.h
+	printf 'module CNeighbor {\n    header "neighbor.h"\n    export *\n}\n' > $(LINK_CHECK_BUILD)/headers/CNeighbor/module.modulemap
+	IPHONEOS_DEPLOYMENT_TARGET=26.0 $(CARGO) build --quiet --release --locked -p $(NEIGHBOR_CRATE) $(foreach target,aarch64-apple-ios $(SIMULATOR_RUST_TARGET) x86_64-apple-ios aarch64-apple-ios-macabi x86_64-apple-ios-macabi,--target $(target)) --target-dir $(LINK_CHECK_BUILD)/target
+	mkdir -p $(LINK_CHECK_BUILD)/simulator $(LINK_CHECK_BUILD)/catalyst
+	lipo -create $(LINK_CHECK_BUILD)/target/$(SIMULATOR_RUST_TARGET)/$(NEIGHBOR_LIBRARY) $(LINK_CHECK_BUILD)/target/x86_64-apple-ios/$(NEIGHBOR_LIBRARY) -output $(LINK_CHECK_BUILD)/simulator/$(notdir $(NEIGHBOR_LIBRARY))
+	lipo -create $(LINK_CHECK_BUILD)/target/aarch64-apple-ios-macabi/$(NEIGHBOR_LIBRARY) $(LINK_CHECK_BUILD)/target/x86_64-apple-ios-macabi/$(NEIGHBOR_LIBRARY) -output $(LINK_CHECK_BUILD)/catalyst/$(notdir $(NEIGHBOR_LIBRARY))
+	xcodebuild -create-xcframework $(foreach library,target/aarch64-apple-ios/$(NEIGHBOR_LIBRARY) simulator/$(notdir $(NEIGHBOR_LIBRARY)) catalyst/$(notdir $(NEIGHBOR_LIBRARY)),-library $(LINK_CHECK_BUILD)/$(library) -headers $(LINK_CHECK_BUILD)/headers) -output $(LINK_CHECK_BUILD)/CNeighbor.xcframework > /dev/null
+	xcodebuild build -quiet -project $(LINK_CHECK_PROJECT) -scheme RorkMarkdownLinkCheck -configuration Release -destination 'generic/platform=iOS' -derivedDataPath $(LINK_CHECK_BUILD)/xcode CODE_SIGNING_ALLOWED=NO
+	xcodebuild build -quiet -project $(LINK_CHECK_PROJECT) -scheme RorkMarkdownLinkCheck -configuration Release -destination 'generic/platform=iOS Simulator' -derivedDataPath $(LINK_CHECK_BUILD)/xcode
+	xcodebuild build -quiet -project $(LINK_CHECK_PROJECT) -scheme RorkMarkdownLinkCheck -configuration Release -destination 'generic/platform=macOS,variant=Mac Catalyst' -derivedDataPath $(LINK_CHECK_BUILD)/xcode CODE_SIGNING_ALLOWED=NO
+	@for binary in $(LINK_CHECK_BINARIES); do for arch in $$(lipo -archs $$binary); do count=$$(nm -m -arch $$arch $$binary | grep -c ' _rust_eh_personality$$'); [ $$count -eq 2 ] || { echo "The $$arch code in $$binary does not hold a Rust personality routine for each library, so the core shares the other library's Rust runtime." >&2; exit 1; }; done; done
+	xcrun simctl bootstatus $(SIMULATOR) -b
+	xcrun simctl install $(SIMULATOR) $(LINK_CHECK_APP)
+	xcrun simctl launch --console-pty --terminate-running-process $(SIMULATOR) com.example.RorkMarkdownLinkCheck > $(LINK_CHECK_BUILD)/launch.txt
+	@grep '^LINK-CHECK' $(LINK_CHECK_BUILD)/launch.txt
+	@grep -q '^LINK-CHECK passed' $(LINK_CHECK_BUILD)/launch.txt || { echo "The app in $(LINK_CHECK_APP) did not pass. Its output is in $(LINK_CHECK_BUILD)/launch.txt." >&2; exit 1; }
+
 check-android:
 	$(GRADLE) build
 
-check: lint check-rust check-header-import check-panics check-android test-check-swift test check-abi docs
+check: lint check-rust check-header-import check-panics check-android test-check-swift test check-abi check-link docs

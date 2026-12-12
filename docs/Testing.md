@@ -110,9 +110,13 @@ The shared documents are synthetic. A seeded generator in `crates/rork-markdown-
 
 ## The C ABI
 
-`make check-abi` proves that the C ABI delivers the core's patches to the Swift decoder intact. It builds the FFI crate and the library's sources for the iOS simulator and links them into the Swift program in `ios/StreamChecks`. On the simulator that `SIMULATOR` names, or on the newest iPhone simulator, the program streams each document in `fixtures/documents` through the C ABI into the decoder. The `transcript` program of `crates/rork-markdown-benchmark` streams the same documents through the core into the reference consumer, and the check fails if the two transcripts differ by a byte.
+`make check-abi` proves that the C ABI delivers the core's patches to the Swift decoder intact. It builds the library's sources for the iOS simulator and links them with the simulator library of the core's xcframework into the Swift program in `ios/StreamChecks`, so the check runs the prelinked code that ships. On the simulator that `SIMULATOR` names, or on the newest iPhone simulator, the program streams each document in `fixtures/documents` through the C ABI into the decoder. The `transcript` program of `crates/rork-markdown-benchmark` streams the same documents through the core into the reference consumer, and the check fails if the two transcripts differ by a byte.
 
 Both programs split a document into the same appends. Halfway through, the host drops one patch, so the consumer finds a gap and takes a snapshot. After the finish, each program resets the reply to generation 2 with the whole document and finishes it again. The transcript gives each call's outcome, a digest of the model after every 1,024 appends and after each snapshot, and the whole model after the first finish. CI runs the check on iOS 26.5 and 27.2.
+
+## The xcframework
+
+`make check-link` proves that an app can link the core's xcframework next to a second Rust library, as [Packaging.md](Packaging.md) requires. The app in `ios/LinkCheck` adds the package by path, the way an app adds it by URL, and links the crate in `crates/rork-markdown-neighbor` from an xcframework of its own. That crate is a plain static library, so its copy of the Rust runtime keeps its global symbols. The check builds the app in Release for devices, for the simulator and for Mac Catalyst, and fails unless each architecture of each build holds two Rust personality routines, one for each library. A link error alone would prove nothing, because a Release link for a device or a simulator accepts two plain Rust libraries and keeps one routine for both. The check then launches the app on the simulator that `SIMULATOR` names, or on the newest iPhone simulator. The app streams a short reply through the core's C ABI, sends values through an unwind in the second library, and prints `LINK-CHECK passed` when every step works. CI runs the check on iOS 26.5 and 27.2.
 
 ## Panics
 
