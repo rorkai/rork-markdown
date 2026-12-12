@@ -171,6 +171,8 @@ impl Default for Strings {
 /// - A child's range lies inside its parent's, and siblings follow one another in order.
 /// - Segments have no children, and no record sits more than 63 levels below its block's root.
 /// - Every range lies inside the source and splits no surrogate pair.
+/// - A full replacement that holds the document, and any patch that turns a model into it, takes
+///   less than the 4 GiB that a patch header can count.
 ///
 /// When `plain_text_from` holds an offset, every block ends at or before it, and the platform
 /// shows the source from there on as plain text.
