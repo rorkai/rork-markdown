@@ -69,6 +69,10 @@ package final class ReplyLayout {
 
     /// Called after the layout changes, with the distance in points that the content at
     /// ``anchor`` moved down.
+    ///
+    /// The ``MarkdownSurfaceView`` that showed the reply last sets this, and no view clears it.
+    /// A collection view can reuse a cell after another cell has started to show the same reply,
+    /// and clearing it then would stop the visible cell from updating.
     package var onChange: ((_ anchorShift: CGFloat) -> Void)?
 
     private var entries: [Entry] = []

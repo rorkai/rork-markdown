@@ -18,9 +18,13 @@ package final class MarkdownSurfaceView: UIView {
             guard reply !== oldValue else {
                 return
             }
-            oldValue?.onChange = nil
-            reply?.onChange = { [weak self] shift in
-                self?.replyDidChange(anchorShift: shift)
+            if let reply {
+                reply.onChange = { [weak self, weak reply] shift in
+                    guard let self, let reply, self.reply === reply else {
+                        return
+                    }
+                    replyDidChange(anchorShift: shift)
+                }
             }
             removeAllTiles()
             replyDidChange(anchorShift: 0)

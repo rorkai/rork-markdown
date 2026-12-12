@@ -248,3 +248,33 @@ func firstScreenLeavesLongParagraphToTheJob() async {
     #expect(lines(of: reply) == lines(of: whole))
     #expect(reply.height == whole.height)
 }
+
+@MainActor
+@Test("A view that stops showing a reply leaves the view that shows it now subscribed")
+func reusedViewKeepsTheCurrentViewSubscribed() async throws {
+    let short = TestDocument([
+        .paragraph([.text("Short opening.")]),
+        .list(TestList(items: (1...30).map { (nil, [.paragraph([.text("Item number \($0)")])]) })),
+    ])
+    let long = TestDocument([
+        .paragraph([.text(String(repeating: "A much longer opening that wraps. ", count: 8))]),
+        .list(TestList(items: (1...30).map { (nil, [.paragraph([.text("Item number \($0)")])]) })),
+    ])
+    let reply = await laidOutAtOnce(short)
+    let anchored = try #require(
+        reply.allUnits().first { $0.layout.text.hasSuffix("Item number 20") }
+    )
+    reply.anchor = anchored.top
+    let reused = MarkdownSurfaceView(frame: .zero)
+    let current = MarkdownSurfaceView(frame: .zero)
+    reused.reply = reply
+    current.reply = reply
+    reused.reply = nil
+    var shifts: [CGFloat] = []
+    current.onAnchorShift = { shifts.append($0) }
+    var changes = PatchChanges()
+    changes.changedBlocks[1] = 1
+    reply.apply(changes, blocks: long.blocks, source: long.source, plainTextFrom: nil)
+    await reply.laidOut()
+    #expect(shifts.reduce(0, +) > 0)
+}
