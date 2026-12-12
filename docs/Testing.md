@@ -138,3 +138,6 @@ A failing case shrinks while it keeps failing, as steps and bytes are deleted an
 
 The fuzzer is a generator of its own in the `xtask` crate, because the libfuzzer-sys crate builds libFuzzer from C++ sources with `cc` (libfuzzer-sys 0.4.13, 2026-12-12), and the crates take no build dependency on C. The Nightly workflow fuzzes for 30 minutes every night with the run's ID as the seed, and it uploads a failing case as an artifact. A pull request that changes the workflow runs it too.
 
+## Miri
+
+`make miri` runs the tests of the FFI crate under Miri, which fails a test that reads freed memory, breaks Rust's aliasing rules or leaks memory. The tests call every export the way a C host does, through raw pointers, with the `panic-injection` feature on, so the paths that catch a panic run too. Miri needs a nightly toolchain, so the Makefile pins one in `MIRI_TOOLCHAIN` and installs it with rustup on first use. `make check-rust` runs the same tests without Miri, and the Nightly workflow runs `make miri` every night.

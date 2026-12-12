@@ -732,30 +732,4 @@ fn discard(payload: Box<dyn Any + Send>) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    struct PanicsOnDrop;
-
-    impl Drop for PanicsOnDrop {
-        fn drop(&mut self) {
-            panic!("dropping the payload panicked");
-        }
-    }
-
-    #[test]
-    fn a_panic_in_an_export_body_returns_the_fallback() {
-        assert_eq!(
-            guarded(RMD_PANIC, || -> RmdStatus { panic!("body panicked") }),
-            RMD_PANIC
-        );
-    }
-
-    #[test]
-    fn a_payload_that_panics_when_dropped_does_not_escape() {
-        let status = guarded(RMD_PANIC, || -> RmdStatus {
-            panic::panic_any(PanicsOnDrop)
-        });
-        assert_eq!(status, RMD_PANIC);
-    }
-}
+mod tests;
