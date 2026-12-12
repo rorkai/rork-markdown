@@ -87,6 +87,8 @@ internal value class RecordKind(val rawValue: Int) {
                 TABLE -> "table"
                 ROW -> "row"
                 CELL -> "cell"
+                THEMATIC_BREAK -> "thematic-break"
+                HTML -> "html"
                 TEXT -> "text"
                 REPLACED -> "replaced"
                 EMPHASIS -> "emphasis"
@@ -96,6 +98,7 @@ internal value class RecordKind(val rawValue: Int) {
                 LINK -> "link"
                 IMAGE -> "image"
                 INLINE_MATH -> "inline-math"
+                INLINE_HTML -> "inline-html"
                 else -> null
             }
 
@@ -127,6 +130,8 @@ internal value class RecordKind(val rawValue: Int) {
         val TABLE: RecordKind = RecordKind(8)
         val ROW: RecordKind = RecordKind(9)
         val CELL: RecordKind = RecordKind(10)
+        val THEMATIC_BREAK: RecordKind = RecordKind(11)
+        val HTML: RecordKind = RecordKind(12)
         val TEXT: RecordKind = RecordKind(32)
         val REPLACED: RecordKind = RecordKind(33)
         val EMPHASIS: RecordKind = RecordKind(34)
@@ -136,5 +141,6 @@ internal value class RecordKind(val rawValue: Int) {
         val LINK: RecordKind = RecordKind(38)
         val IMAGE: RecordKind = RecordKind(39)
         val INLINE_MATH: RecordKind = RecordKind(40)
+        val INLINE_HTML: RecordKind = RecordKind(41)
     }
 }

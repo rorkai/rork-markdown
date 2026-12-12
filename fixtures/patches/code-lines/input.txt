@@ -1,0 +1,6 @@
+append "    one\r\n    tw"
+patch 1.bin
+append "o\n"
+patch 2.bin
+append "\n- ```\n \tx\n  ```\n"
+patch 3.bin

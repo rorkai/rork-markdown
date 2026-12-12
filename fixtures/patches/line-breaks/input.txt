@@ -1,0 +1,2 @@
+append "> one\r\n>   two  \r\n> three\\\r\nfour\n"
+patch 1.bin

@@ -1,0 +1,13 @@
+> append "> one\r\n>   two  \r\n> three\\\r\nfour\n"
+> patch 1.bin
+applied
+model generation=1 revision=1
+block 1
+  quote 0..32
+    paragraph 2..32
+      text 2..7 "one\r\n"
+      text 11..14 "two"
+      replaced 16..18 "\n"
+      text 20..25 "three"
+      replaced 26..28 "\n"
+      text 28..32 "four"

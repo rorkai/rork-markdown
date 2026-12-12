@@ -6,11 +6,21 @@ Version 1.0 is a draft until the library's first release, and until then it chan
 
 ## The model
 
-A reply is a list of blocks in document order. A block has an id, which is a 64-bit number other than 0 that stays the same for as long as the block lives, and a list of records. A block's records form a tree written in preorder. The first record is the block's root. Each record states the size of its subtree, which counts the record itself and all of its descendants, and its depth below the root.
+A reply is a list of blocks in document order. Each block is one top-level block of the Markdown text, so a list or a table stays one block however long it grows. A block has an id, which is a 64-bit number other than 0 that stays the same for as long as the block lives, and a list of records. A block's records form a tree written in preorder. The first record is the block's root. Each record states the size of its subtree, which counts the record itself and all of its descendants, and its depth below the root.
 
 Every record covers a range of the reply's source text. A range counts UTF-16 code units from the start of the reply, from its start up to but not including its end, and never splits a surrogate pair. A child's range lies inside its parent's range, and siblings follow one another without overlapping. Blocks follow one another the same way.
 
 A record that holds text is a segment, and it has no children. A text segment shows its source range unchanged. A replaced segment shows a string from the patch instead, such as `&` for the entity `&amp;`. Source that no segment covers shows nothing, as with a `**` delimiter or the `> ` at the start of a quoted line. The rendered text of a block is the text of its segments in order, so a position in that text maps back to the source through the segment that holds it.
+
+No segment covers the marker that a quote takes from the start of a line, such as `> `, even inside a `code` or `html` block. There, a tab that the marker takes only in part follows the rules for code and HTML lines below, because the rest of it belongs to the line. Outside those two kinds of block, no segment covers any of these either.
+
+- Spaces and tabs at the start of a line, including the indentation that a list item strips. This holds inside a code span too, because a paragraph or heading drops them from each of its lines before it parses inlines.
+- Spaces and tabs before the line ending of a soft or hard break.
+- The backslash of a hard break.
+
+A soft break keeps its line ending in a text segment as the source has it, so a CRLF stays `\r\n` and a lone CR stays `\r`. A hard break is a `replaced` segment that covers only the line ending and shows `\n`, so a reader tells the two apart by the kind of the segment. A line ending inside a code span is neither. A `replaced` segment shows it as a space, unless it becomes the one space that a code span trims from either end of its content, which no segment covers.
+
+Each line of an `html` block and each content line of a `code` block has segments of its own, and no segment spans two lines. The fence lines of a fenced code block are not content, so no segment covers them. The last segment of a line ends after its line ending, or at the end of the source while the line has none. Indentation that the block or its containers strip stays outside every segment. A tab that this stripping takes only in part, so that it loses at least one column and keeps at least one, becomes a `replaced` segment that shows one space for each column it keeps. Tab stops fall every 4 columns, as in CommonMark. A tab that keeps all its columns stays in a text segment as it is.
 
 ## Layout
 
@@ -96,6 +106,19 @@ Each ancestor entry follows in 12 bytes.
 
 The entries run from the block's root down to the parent of the run, so the first has index 0 and each one after it is a child of the one before. The removed records form whole subtrees whose roots are children of that parent, and so do the inserted records. If no records are removed, the inserted records go before the record at the given index. If that index is one past the end of the parent's subtree, they go after the parent's last child. The ancestor entries let a reader check the tree around the run without walking the whole block.
 
+A writer keeps its patches small. An Update carries a new kind, new flags or new values. The ancestor entries of a Replace carry the new subtree sizes and range ends of records that are not segments. Every other change goes into the run of a Replace, and a run sends again a record that does not change only when the record lies inside or between records whose subtrees change. These changes need a run.
+
+- A record appears or disappears.
+- The start of a record moves.
+- The end of a segment moves.
+- A record ends up under another parent, even when its range stays the same.
+
+A run never holds a block's root, so when the root's start moves, the writer removes the block and inserts it again. A writer places no record more than 63 levels below a block's root, so that the 64 ancestor entries a Replace can hold reach every record. From the first line whose Markdown nests deeper, it shows the rest of the reply as plain text with a Plain text from here, which keeps the work for deep nesting in proportion to the input. A range end that moves where no run holds it and no ancestor entry names it goes into a Replace with an empty run, whose index is one past the end of the moving record's subtree.
+
+A block can get several Replaces in one patch, but at most eight, because a reader moves the records after each run and more runs would make its work grow faster than the block. They go out in document order, so each index counts the records as the Replaces before it left them. A reader checks the ranges after each operation, as the `range` failure below describes. When two Replaces would leave the ranges out of order between them, the writer sends one run under a record that holds both changes instead. When text arrives at the end of a block, each run starts as deep and as late as these rules allow.
+
+The records before a block's first run change only through an Update or through the sizes and range ends that ancestor entries give. Text before that run can still move, because a reader lays out whole lines, and because such an Update can change how an earlier record looks, such as a list that turns loose.
+
 Update, opcode 3, takes 40 bytes. It changes the kind, flags and values of one record, and it changes neither the tree nor any range.
 
 | Offset | Width | Field |
@@ -156,6 +179,8 @@ The records section is an array of 36-byte records. An Insert names the records 
 | 8 | `table` | | Value 0 is the number of columns |
 | 9 | `row` | Bit 0 marks the header row | |
 | 10 | `cell` | | Value 0 is the alignment, which is 0 for none, 1 for left, 2 for center and 3 for right |
+| 11 | `thematic-break` | | |
+| 12 | `html` | | |
 | 32 | `text` | | |
 | 33 | `replaced` | | Values 0 and 1 reference the text that the segment shows |
 | 34 | `emphasis` | | |
@@ -165,8 +190,9 @@ The records section is an array of 36-byte records. An Insert names the records 
 | 38 | `link` | Bit 0 marks an autolink | Values 0 and 1 reference the destination, and values 2 and 3 reference the title |
 | 39 | `image` | | Values 0 and 1 reference the destination, and values 2 and 3 reference the title |
 | 40 | `inline-math` | | |
+| 41 | `inline-html` | | |
 
-The `text` and `replaced` kinds are segments, so their subtree size is 1. A reference is an offset and a length in bytes into the string pool, and the bytes it covers are valid UTF-8. A value that the table does not name is reserved. The bounds in the table bind the writer, and a reader does not reject a patch for a value outside them. A reader keeps a record of a kind that it does not know in its model, together with the record's subtree, because a later Update can give it a known kind. When it renders, it skips that subtree and shows the record's source range as plain text.
+The `text` and `replaced` kinds are segments, so their subtree size is 1. A `thematic-break` has no children. An `html` block holds its lines as segments, like `code`, and an `inline-html` record holds the segments of the tag it covers. A reference is an offset and a length in bytes into the string pool, and the bytes it covers are valid UTF-8. A value that the table does not name is reserved. The bounds in the table bind the writer, and a reader does not reject a patch for a value outside them. A reader keeps a record of a kind that it does not know in its model, together with the record's subtree, because a later Update can give it a known kind. When it renders, it skips that subtree and shows the record's source range as plain text.
 
 ### String pool and diagnostics
 

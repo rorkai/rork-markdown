@@ -1,0 +1,2 @@
+append "Press <kbd>Enter</kbd> now\n\n---\n\n<div>\nhi\n</div>\n"
+patch 1.bin

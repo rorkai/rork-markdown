@@ -79,6 +79,8 @@ package struct RecordKind: RawRepresentable, Hashable, Sendable {
     package static let table = Self(rawValue: 8)
     package static let row = Self(rawValue: 9)
     package static let cell = Self(rawValue: 10)
+    package static let thematicBreak = Self(rawValue: 11)
+    package static let html = Self(rawValue: 12)
     package static let text = Self(rawValue: 32)
     package static let replaced = Self(rawValue: 33)
     package static let emphasis = Self(rawValue: 34)
@@ -88,6 +90,7 @@ package struct RecordKind: RawRepresentable, Hashable, Sendable {
     package static let link = Self(rawValue: 38)
     package static let image = Self(rawValue: 39)
     package static let inlineMath = Self(rawValue: 40)
+    package static let inlineHTML = Self(rawValue: 41)
 
     /// The name that the specification and the fixture transcripts use for the kind, or `nil` for
     /// a kind that version 1.0 does not define.
@@ -103,6 +106,8 @@ package struct RecordKind: RawRepresentable, Hashable, Sendable {
         case .table: "table"
         case .row: "row"
         case .cell: "cell"
+        case .thematicBreak: "thematic-break"
+        case .html: "html"
         case .text: "text"
         case .replaced: "replaced"
         case .emphasis: "emphasis"
@@ -112,6 +117,7 @@ package struct RecordKind: RawRepresentable, Hashable, Sendable {
         case .link: "link"
         case .image: "image"
         case .inlineMath: "inline-math"
+        case .inlineHTML: "inline-html"
         default: nil
         }
     }
