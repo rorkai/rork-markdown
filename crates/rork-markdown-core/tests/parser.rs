@@ -154,9 +154,22 @@ fn a_backslash_that_an_escape_shows_escapes_nothing_after_it() {
 }
 
 #[test]
+fn a_nul_reads_and_shows_as_the_replacement_character() {
+    assert_eq!(
+        parsed("[a]: x\0y\nb\0\n", true),
+        "block 1\n  paragraph 9..11\n    text 9..10 \"b\"\n    replaced 10..11 \"\u{FFFD}\"\n"
+    );
+    assert_eq!(
+        parsed("~~~a\0\n\0x\n", false),
+        "block 1\n  code 0..9 flags=1 info=\"a\u{FFFD}\"\n    replaced 6..7 \"\u{FFFD}\"\n    text \
+         7..9 \"x\\n\"\n"
+    );
+}
+
+#[test]
 fn every_byte_shows_what_one_push_of_the_text_so_far_shows() {
-    let text = "# Notes\n\nSome text\nwith two lines.  \nSetext\n---\n\n    indented\n\n\n    \
-                code\n\n~~~ sh\nls -l\n~~~\n\n<div>\nblock\n</div>\n\n[ref]: https://example.com \
+    let text = "# No\0tes\n\nSome\0\0text\nwith two lines.  \nSetext\n---\n\n    indented\n\n\n    \
+                code\n\n~~~ sh\nls\0-l\n~~~\n\n<div>\nblock\n</div>\n\n[ref]: https://example.com \
                 'Title'\n***\nEnd\r\nof text\r";
     let mut parser = Parser::new();
     let mut consumer = Consumer::new();

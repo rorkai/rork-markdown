@@ -95,17 +95,14 @@ enum Pending {
 enum Role {
     /// A line of the open paragraph, which tracks the line itself.
     Text,
-    /// The line of an ATX heading.
+    /// The line of an ATX heading, whose content shows through `run` once it starts.
     Heading {
         closing: Closing,
         read: usize,
-        segment: Option<usize>,
+        run: Option<Run>,
     },
-    /// A line of a code or HTML block, whose text segment starts at `content`.
-    Lines {
-        content: usize,
-        segment: Option<usize>,
-    },
+    /// A line of a code or HTML block.
+    Lines(Run),
 }
 
 /// The kind that a line settles as before its end.
@@ -169,8 +166,8 @@ struct Paragraph {
     last: Span,
     /// The bytes of `last` before this offset went to `definitions` and into `last`.
     read: usize,
-    /// The index of the record that shows `last`, once the model shows the paragraph.
-    segment: Option<usize>,
+    /// What the model shows of `last`, once it shows the paragraph.
+    run: Run,
     shown: bool,
 }
 
@@ -185,6 +182,15 @@ struct Span {
     end: usize,
     /// The end of the line's line ending, which equals `end` while it has none.
     ending_end: usize,
+}
+
+/// The part of a line that the model shows so far, in segments that follow one another.
+#[derive(Clone, Copy, Debug)]
+struct Run {
+    /// The end of the bytes that the segments show.
+    end: usize,
+    /// The index of the last segment while it is a text segment that more bytes can extend.
+    segment: Option<usize>,
 }
 
 /// Tracks the content of an ATX heading, which leaves out a closing run of `#`.
@@ -369,27 +375,18 @@ impl Blocks {
                 Role::Heading {
                     closing: Closing::default(),
                     read: first + level,
-                    segment: None,
+                    run: None,
                 }
             }
-            Verdict::Code => Role::Lines {
-                content: self.code_line(source),
-                segment: None,
-            },
+            Verdict::Code => Role::Lines(Run::new(self.code_line(source))),
             Verdict::HtmlStart(kind) => {
                 self.close(source);
                 let start = at(source, line_start);
                 self.model.open_block(record(Kind::Html, 0, start, start));
                 self.open = Open::Html(kind);
-                Role::Lines {
-                    content: line_start,
-                    segment: None,
-                }
+                Role::Lines(Run::new(line_start))
             }
-            Verdict::Html => Role::Lines {
-                content: line_start,
-                segment: None,
-            },
+            Verdict::Html => Role::Lines(Run::new(line_start)),
         };
         self.line.status = Status::Settled(role);
     }
@@ -432,30 +429,18 @@ impl Blocks {
                     paragraph.extend(model, source, to);
                 }
             }
-            Role::Heading {
-                closing,
-                read,
-                segment,
-            } => {
+            Role::Heading { closing, read, run } => {
                 if *read < to {
                     closing.feed(&bytes[*read..to], *read);
                     *read = to;
                 }
                 if let Some(content) = closing.content() {
-                    match segment {
-                        Some(index) => model.set_end(*index, at(source, content.end)),
-                        None => {
-                            *segment = Some(model.push(text(source, content.start, content.end)));
-                        }
-                    }
+                    let run = run.get_or_insert(Run::new(content.start));
+                    model.show(source, run, content.end);
                 }
                 model.set_end(0, at(source, to));
             }
-            Role::Lines { content, segment } => {
-                if *content < to {
-                    show_line(model, source, *content, segment, to);
-                }
-            }
+            Role::Lines(run) => show_line(model, source, run, to),
         }
     }
 
@@ -499,10 +484,8 @@ impl Blocks {
                     paragraph.last.ending_end = ending.end;
                 }
             }
-            Status::Settled(Role::Lines { content, segment }) => {
-                if *content < ending.end {
-                    show_line(model, source, *content, segment, ending.end);
-                }
+            Status::Settled(Role::Lines(run)) => {
+                show_line(model, source, run, ending.end);
                 let bytes = source.text().as_bytes();
                 if let Open::Html(kind) = *open
                     && html::ends(kind, &bytes[line.start..ending.start])
@@ -743,20 +726,12 @@ fn step(
     }
 }
 
-/// Shows a code or HTML line from `content` up to `to` in its text segment.
-fn show_line(
-    model: &mut Model,
-    source: &Source,
-    content: usize,
-    segment: &mut Option<usize>,
-    to: usize,
-) {
-    let end = at(source, to);
-    match segment {
-        Some(index) => model.set_end(*index, end),
-        None => *segment = Some(model.push(text(source, content, to))),
+/// Shows a code or HTML line up to `to`.
+fn show_line(model: &mut Model, source: &Source, run: &mut Run, to: usize) {
+    if run.end < to {
+        model.show(source, run, to);
+        model.set_end(0, at(source, to));
     }
-    model.set_end(0, end);
 }
 
 impl Paragraph {
@@ -767,7 +742,7 @@ impl Paragraph {
             dropped: 0,
             last: Span::new(first),
             read: first,
-            segment: None,
+            run: Run::new(first),
             shown: false,
         }
     }
@@ -776,13 +751,7 @@ impl Paragraph {
     fn continue_with(&mut self, model: &mut Model, source: &Source, first: usize) {
         let previous = self.last;
         if self.shown {
-            if let Some(index) = self.segment
-                && previous.content_end == previous.end
-            {
-                model.set_end(index, at(source, previous.ending_end));
-            } else {
-                model.push(text(source, previous.end, previous.ending_end));
-            }
+            show_ending(model, source, &mut self.run, previous);
         } else {
             self.definitions.line_break();
             self.hidden.push(previous);
@@ -793,7 +762,7 @@ impl Paragraph {
         }
         self.last = Span::new(first);
         self.read = first;
-        self.segment = None;
+        self.run = Run::new(first);
     }
 
     /// Reads the latest line up to `to` and lets the model show it.
@@ -817,14 +786,7 @@ impl Paragraph {
         if !self.shown {
             return;
         }
-        let content_end = at(source, self.last.content_end);
-        match self.segment {
-            Some(index) => model.set_end(index, content_end),
-            None => {
-                self.segment =
-                    Some(model.push(text(source, self.last.first, self.last.content_end)));
-            }
-        }
+        model.show(source, &mut self.run, self.last.content_end);
         model.set_end(0, at(source, to));
     }
 
@@ -842,17 +804,35 @@ impl Paragraph {
             at(source, first),
             at(source, self.last.end),
         ));
-        for line in lines {
-            if line.content_end == line.end {
-                model.push(text(source, line.first, line.ending_end));
-            } else {
-                model.push(text(source, line.first, line.content_end));
-                model.push(text(source, line.end, line.ending_end));
-            }
+        for &line in lines {
+            let mut run = Run::new(line.first);
+            model.show(source, &mut run, line.content_end);
+            show_ending(model, source, &mut run, line);
         }
-        self.segment = Some(model.push(text(source, self.last.first, self.last.content_end)));
+        model.show(source, &mut self.run, self.last.content_end);
         self.hidden = Vec::new();
         self.shown = true;
+    }
+}
+
+/// Shows the line ending of a paragraph line whose content `run` shows.
+///
+/// The ending joins the line's last text segment, unless spaces or tabs that no segment covers
+/// come between them.
+fn show_ending(model: &mut Model, source: &Source, run: &mut Run, line: Span) {
+    if line.content_end == line.end {
+        model.show(source, run, line.ending_end);
+    } else {
+        model.push(text(source, line.end, line.ending_end));
+    }
+}
+
+impl Run {
+    fn new(start: usize) -> Self {
+        Self {
+            end: start,
+            segment: None,
+        }
     }
 }
 
@@ -960,6 +940,34 @@ impl Model {
         self.touch(length);
     }
 
+    /// Shows the bytes from the end of `run` up to `to` in segments that continue it.
+    ///
+    /// A NUL reads as U+FFFD, as the Markdown spec asks, so each NUL shows as a replaced segment
+    /// with U+FFFD, and the bytes around it show in text segments.
+    fn show(&mut self, source: &Source, run: &mut Run, to: usize) {
+        let bytes = source.text().as_bytes();
+        while run.end < to {
+            let nul = bytes[run.end..to]
+                .iter()
+                .position(|&byte| byte == 0)
+                .map_or(to, |index| run.end + index);
+            if run.end < nul {
+                match run.segment {
+                    Some(index) => self.set_end(index, at(source, nul)),
+                    None => run.segment = Some(self.push(text(source, run.end, nul))),
+                }
+                run.end = nul;
+            }
+            if nul < to {
+                let mut replaced = record(Kind::Replaced, 1, at(source, nul), at(source, nul + 1));
+                replaced.values[0] = self.document.strings.intern("\u{FFFD}");
+                self.push(replaced);
+                run.end = nul + 1;
+                run.segment = None;
+            }
+        }
+    }
+
     /// Strips `columns` columns of indentation from the line at `start` and returns where its
     /// content starts.
     ///
@@ -1027,7 +1035,8 @@ fn text(source: &Source, start: usize, end: usize) -> Record {
     record(Kind::Text, 1, at(source, start), at(source, end))
 }
 
-/// Drops the backslash of each backslash escape, as an info string needs.
+/// Drops the backslash of each backslash escape and reads each NUL as U+FFFD, as an info string
+/// needs.
 ///
 /// The character that an escape shows never starts another escape, so `\\*` shows `\*`.
 fn unescape(text: &str) -> String {
@@ -1038,6 +1047,8 @@ fn unescape(text: &str) -> String {
             && let Some(next) = characters.next_if(char::is_ascii_punctuation)
         {
             result.push(next);
+        } else if character == '\0' {
+            result.push('\u{FFFD}');
         } else {
             result.push(character);
         }
