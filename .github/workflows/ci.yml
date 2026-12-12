@@ -126,6 +126,13 @@ jobs:
         run: make test
       - name: Stream the shared documents through the C ABI
         run: make check-abi
+      - name: Install cbindgen
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          version: 2026.11.14
+          install_args: cargo:cbindgen
+      - name: Link the core next to a second Rust library
+        run: make check-link
       - name: Build the benchmark app
         run: make benchmark-build
       - name: Build the documentation

@@ -29,6 +29,11 @@ SIMULATOR_SWIFTC = xcrun --sdk iphonesimulator swiftc -target arm64-apple-ios26.
 DOCUMENTS = $(sort $(wildcard fixtures/documents/*.md))
 XCFRAMEWORK := .build/xcframework/CRorkMarkdown.xcframework
 SIMULATOR_SLICE := $(XCFRAMEWORK)/ios-arm64_x86_64-simulator
+NEIGHBOR_CRATE := rork-markdown-neighbor
+LINK_CHECK_BUILD := .build/link-check
+LINK_CHECK_PROJECT := ios/LinkCheck/LinkCheck.xcodeproj
+LINK_CHECK_PRODUCTS := $(LINK_CHECK_BUILD)/xcode/Build/Products
+LINK_CHECK_APP := $(LINK_CHECK_PRODUCTS)/Release-iphonesimulator/RorkMarkdownLinkCheck.app
 SPEC := .build/spec/commonmark-0.31.2.txt
 SPEC_URL := https://raw.githubusercontent.com/commonmark/commonmark-spec/0.31.2/spec.txt
 SPEC_SHA256 := 257c41ad946f7a1414a499aca402a1aa8fdac3678532266611348c1cf54f4b80
@@ -39,7 +44,7 @@ SIMULATOR ?= $(NEWEST_IPHONE)
 BENCHMARK_ARGUMENTS ?=
 BENCHMARK_CORE_ARGUMENTS ?=
 
-.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures documents check-rust check-spec check-stub-abi check-header-import check-panics check-abi check-android check xcframework benchmark-build benchmark benchmark-core
+.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures documents check-rust check-spec check-stub-abi check-header-import check-panics check-abi check-link check-android check xcframework benchmark-build benchmark benchmark-core
 
 setup:
 	mise install
@@ -139,7 +144,24 @@ check-abi: xcframework
 	@cmp -s $(STREAM_BUILD)/rust.txt $(STREAM_BUILD)/swift.txt || { diff $(STREAM_BUILD)/rust.txt $(STREAM_BUILD)/swift.txt | head -40; echo "The Swift program's transcript in $(STREAM_BUILD)/swift.txt differs from the Rust one in $(STREAM_BUILD)/rust.txt." >&2; exit 1; }
 	@echo "The Swift program's transcript of $(words $(DOCUMENTS)) documents matches the Rust one."
 
+check-link: xcframework
+	rm -rf $(LINK_CHECK_BUILD)/CNeighbor.xcframework $(LINK_CHECK_BUILD)/headers
+	mkdir -p $(LINK_CHECK_BUILD)/headers/CNeighbor
+	$(CBINDGEN) --quiet --lang c --crate $(NEIGHBOR_CRATE) --output $(LINK_CHECK_BUILD)/headers/CNeighbor/neighbor.h
+	printf 'module CNeighbor {\n    header "neighbor.h"\n    export *\n}\n' > $(LINK_CHECK_BUILD)/headers/CNeighbor/module.modulemap
+	IPHONEOS_DEPLOYMENT_TARGET=26.0 $(CARGO) build --quiet --release --locked -p $(NEIGHBOR_CRATE) --target aarch64-apple-ios --target $(SIMULATOR_RUST_TARGET) --target x86_64-apple-ios --target-dir $(LINK_CHECK_BUILD)/target
+	lipo -create $(LINK_CHECK_BUILD)/target/$(SIMULATOR_RUST_TARGET)/release/librork_markdown_neighbor.a $(LINK_CHECK_BUILD)/target/x86_64-apple-ios/release/librork_markdown_neighbor.a -output $(LINK_CHECK_BUILD)/librork_markdown_neighbor.a
+	xcodebuild -create-xcframework -library $(LINK_CHECK_BUILD)/target/aarch64-apple-ios/release/librork_markdown_neighbor.a -headers $(LINK_CHECK_BUILD)/headers -library $(LINK_CHECK_BUILD)/librork_markdown_neighbor.a -headers $(LINK_CHECK_BUILD)/headers -output $(LINK_CHECK_BUILD)/CNeighbor.xcframework > /dev/null
+	xcodebuild build -quiet -project $(LINK_CHECK_PROJECT) -scheme RorkMarkdownLinkCheck -configuration Release -destination 'generic/platform=iOS' -derivedDataPath $(LINK_CHECK_BUILD)/xcode CODE_SIGNING_ALLOWED=NO
+	xcodebuild build -quiet -project $(LINK_CHECK_PROJECT) -scheme RorkMarkdownLinkCheck -configuration Release -destination 'generic/platform=iOS Simulator' -derivedDataPath $(LINK_CHECK_BUILD)/xcode
+	@for binary in $(LINK_CHECK_PRODUCTS)/Release-iphoneos/RorkMarkdownLinkCheck.app/RorkMarkdownLinkCheck $(LINK_CHECK_APP)/RorkMarkdownLinkCheck; do for arch in $$(lipo -archs $$binary); do count=$$(nm -m -arch $$arch $$binary | grep -c ' _rust_eh_personality$$'); [ $$count -eq 2 ] || { echo "The $$arch code in $$binary does not hold a Rust personality routine for each library, so the core shares the other library's Rust runtime." >&2; exit 1; }; done; done
+	xcrun simctl bootstatus $(SIMULATOR) -b
+	xcrun simctl install $(SIMULATOR) $(LINK_CHECK_APP)
+	xcrun simctl launch --console-pty --terminate-running-process $(SIMULATOR) com.example.RorkMarkdownLinkCheck > $(LINK_CHECK_BUILD)/launch.txt
+	@grep '^LINK-CHECK' $(LINK_CHECK_BUILD)/launch.txt
+	@grep -q '^LINK-CHECK passed' $(LINK_CHECK_BUILD)/launch.txt || { echo "The app in $(LINK_CHECK_APP) did not pass. Its output is in $(LINK_CHECK_BUILD)/launch.txt." >&2; exit 1; }
+
 check-android:
 	$(GRADLE) build
 
-check: lint check-rust check-header-import check-panics check-android test-check-swift test check-abi docs
+check: lint check-rust check-header-import check-panics check-android test-check-swift test check-abi check-link docs

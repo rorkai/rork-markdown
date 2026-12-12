@@ -1,0 +1,256 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		C15F062FA14EB4D2707BB774 /* RorkMarkdown in Frameworks */ = {isa = PBXBuildFile; productRef = 38AD74DEDCDBED26E41EE71F /* RorkMarkdown */; };
+		21C7BE8D486184E6A39B2F45 /* CNeighbor.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8B6D25A6C71971D060F907FD /* CNeighbor.xcframework */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		01CEAE2139ED81D8CF5ED5DA /* RorkMarkdownLinkCheck.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = RorkMarkdownLinkCheck.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		8B6D25A6C71971D060F907FD /* CNeighbor.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = CNeighbor.xcframework; path = ../../.build/link-check/CNeighbor.xcframework; sourceTree = SOURCE_ROOT; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		6ABD054A42C96F9A1B6C596A /* LinkCheck */ = {isa = PBXFileSystemSynchronizedRootGroup; path = LinkCheck; sourceTree = "<group>"; };
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		E74D24EE82B900A489ACDA6C /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C15F062FA14EB4D2707BB774 /* RorkMarkdown in Frameworks */,
+				21C7BE8D486184E6A39B2F45 /* CNeighbor.xcframework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		07BCBF1677E34C7690F46412 = {
+			isa = PBXGroup;
+			children = (
+				6ABD054A42C96F9A1B6C596A /* LinkCheck */,
+				C30932A1A801038F4FE21670 /* Frameworks */,
+				6304E89D498833D4E2521606 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		C30932A1A801038F4FE21670 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				8B6D25A6C71971D060F907FD /* CNeighbor.xcframework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		6304E89D498833D4E2521606 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				01CEAE2139ED81D8CF5ED5DA /* RorkMarkdownLinkCheck.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		9B9C8D3D48692164DA85D6FD /* RorkMarkdownLinkCheck */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C89886755A8E662F6ABE23B7 /* Build configuration list for PBXNativeTarget "RorkMarkdownLinkCheck" */;
+			buildPhases = (
+				D4769200DAFB8D1CC21FC61E /* Sources */,
+				E74D24EE82B900A489ACDA6C /* Frameworks */,
+				5995C17E910F8393E4DB1BC5 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				6ABD054A42C96F9A1B6C596A /* LinkCheck */,
+			);
+			name = RorkMarkdownLinkCheck;
+			packageProductDependencies = (
+				38AD74DEDCDBED26E41EE71F /* RorkMarkdown */,
+			);
+			productName = RorkMarkdownLinkCheck;
+			productReference = 01CEAE2139ED81D8CF5ED5DA /* RorkMarkdownLinkCheck.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		AC34832C38237B9E266369D6 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2720;
+				LastUpgradeCheck = 2720;
+			};
+			buildConfigurationList = 9F75CE24DAEBBCFE58909E50 /* Build configuration list for PBXProject "LinkCheck" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 07BCBF1677E34C7690F46412;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				E126558DB9249D7B3F192666 /* XCLocalSwiftPackageReference "../.." */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 6304E89D498833D4E2521606 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				9B9C8D3D48692164DA85D6FD /* RorkMarkdownLinkCheck */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		5995C17E910F8393E4DB1BC5 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		D4769200DAFB8D1CC21FC61E /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		DC04178D95AFB4B0ADC3630B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_TREAT_WARNINGS_AS_ERRORS = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				OTHER_SWIFT_FLAGS = "-enable-upcoming-feature ExistentialAny -enable-upcoming-feature InternalImportsByDefault -enable-upcoming-feature MemberImportVisibility";
+				SDKROOT = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		F5BC5B95F84FABF012C33A2A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_TREAT_WARNINGS_AS_ERRORS = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				OTHER_SWIFT_FLAGS = "-enable-upcoming-feature ExistentialAny -enable-upcoming-feature InternalImportsByDefault -enable-upcoming-feature MemberImportVisibility";
+				SDKROOT = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		16A4EC8E615B02AB44399363 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.RorkMarkdownLinkCheck;
+				PRODUCT_NAME = RorkMarkdownLinkCheck;
+			};
+			name = Debug;
+		};
+		C47BE4DEAE80D6EAD1345FBF /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.RorkMarkdownLinkCheck;
+				PRODUCT_NAME = RorkMarkdownLinkCheck;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		9F75CE24DAEBBCFE58909E50 /* Build configuration list for PBXProject "LinkCheck" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				DC04178D95AFB4B0ADC3630B /* Debug */,
+				F5BC5B95F84FABF012C33A2A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C89886755A8E662F6ABE23B7 /* Build configuration list for PBXNativeTarget "RorkMarkdownLinkCheck" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				16A4EC8E615B02AB44399363 /* Debug */,
+				C47BE4DEAE80D6EAD1345FBF /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		E126558DB9249D7B3F192666 /* XCLocalSwiftPackageReference "../.." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../..;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		38AD74DEDCDBED26E41EE71F /* RorkMarkdown */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RorkMarkdown;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = AC34832C38237B9E266369D6 /* Project object */;
+}
