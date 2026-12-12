@@ -154,10 +154,10 @@ impl Definitions {
                 blank,
             } => {
                 let length = length + usize::from(byte & 0xC0 != 0x80);
-                if length > LABEL_LIMIT || (!escaped && byte == b'[') {
-                    self.fail()
-                } else if !escaped && byte == b']' {
+                if !escaped && byte == b']' {
                     if blank { self.fail() } else { State::Colon }
+                } else if length > LABEL_LIMIT || (!escaped && byte == b'[') {
+                    self.fail()
                 } else {
                     State::Label {
                         length,

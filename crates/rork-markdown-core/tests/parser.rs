@@ -167,6 +167,16 @@ fn a_nul_reads_and_shows_as_the_replacement_character() {
 }
 
 #[test]
+fn a_link_label_holds_at_most_999_characters() {
+    let shows_label = |length: usize| {
+        let text = format!("[{}]: /x\nb\n", "a".repeat(length));
+        parsed(&text, true).contains("paragraph 0..")
+    };
+    assert!(!shows_label(999));
+    assert!(shows_label(1000));
+}
+
+#[test]
 fn every_byte_shows_what_one_push_of_the_text_so_far_shows() {
     let text = "# No\0tes\n\nSome\0\0text\nwith two lines.  \nSetext\n---\n\n    indented\n\n\n    \
                 code\n\n~~~ sh\nls\0-l\n~~~\n\n<div>\nblock\n</div>\n\n[ref]: https://example.com \
