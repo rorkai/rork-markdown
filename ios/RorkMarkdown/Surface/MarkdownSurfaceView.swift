@@ -46,6 +46,7 @@ package final class MarkdownSurfaceView: UIView {
     /// A scroll view that adds the distance to its content offset keeps that content in place.
     package var onAnchorShift: ((CGFloat) -> Void)?
 
+    private let linkTap = UITapGestureRecognizer()
     private var tiles: [TileKey: TileLayer] = [:]
     private var reusableTiles: [TileLayer] = []
     private weak var scrollView: UIScrollView?
@@ -66,9 +67,8 @@ package final class MarkdownSurfaceView: UIView {
     package override init(frame: CGRect) {
         super.init(frame: frame)
         isOpaque = false
-        addGestureRecognizer(
-            UITapGestureRecognizer(target: self, action: #selector(openTappedLink))
-        )
+        linkTap.addTarget(self, action: #selector(openTappedLink))
+        addGestureRecognizer(linkTap)
         registerForTraitChanges(
             [
                 UITraitUserInterfaceStyle.self,
@@ -110,10 +110,16 @@ package final class MarkdownSurfaceView: UIView {
     }
 
     /// Returns whether a tap starts on a link, so taps elsewhere reach the views below.
+    ///
+    /// UIKit also asks the view about the recognizers of its ancestors, such as the pan of an
+    /// enclosing scroll view, and those begin as they would without the view.
     package override func gestureRecognizerShouldBegin(
         _ gestureRecognizer: UIGestureRecognizer
     ) -> Bool {
-        reply?.link(at: gestureRecognizer.location(in: self)) != nil
+        guard gestureRecognizer === linkTap else {
+            return super.gestureRecognizerShouldBegin(gestureRecognizer)
+        }
+        return reply?.link(at: gestureRecognizer.location(in: self)) != nil
     }
 
     @objc private func openTappedLink(_ recognizer: UITapGestureRecognizer) {
