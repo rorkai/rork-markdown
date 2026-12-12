@@ -375,7 +375,10 @@ impl Writer {
             .block
             .min(self.blocks.len())
             .min(document.blocks.len());
-        if self.blocks[..first] != document.blocks[..first] {
+        let promised = |blocks: &[Block]| blocks.len().min(changed_from.block);
+        if promised(&self.blocks) != promised(&document.blocks)
+            || self.blocks[..first] != document.blocks[..first]
+        {
             return false;
         }
         if first < changed_from.block || changed_from.record == 0 {
