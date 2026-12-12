@@ -22,8 +22,11 @@ STUB_CRATE := rork-markdown-stub
 STUB_DECLARATIONS = $(CBINDGEN) --quiet --config crates/$(STUB_CRATE)/cbindgen.toml
 STUB_BUILD := .build/stub
 PANIC_CHECKS := ios/PanicChecks
+SPEC := .build/spec/commonmark-0.31.2.txt
+SPEC_URL := https://raw.githubusercontent.com/commonmark/commonmark-spec/0.31.2/spec.txt
+SPEC_SHA256 := 257c41ad946f7a1414a499aca402a1aa8fdac3678532266611348c1cf54f4b80
 
-.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures check-rust check-stub-abi check-header-import check-panics check-android check
+.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures check-rust check-spec check-stub-abi check-header-import check-panics check-android check
 
 setup:
 	mise install
@@ -66,12 +69,20 @@ header:
 fixtures:
 	$(CARGO) run --quiet --locked --package rork-markdown-oracle --bin fixtures
 
-check-rust: check-stub-abi
+check-rust: check-stub-abi check-spec
 	$(CARGO) fmt --all --check
 	$(CARGO) clippy --workspace --all-targets --locked -- -D warnings
 	$(CARGO) clippy -p $(STUB_CRATE) --all-targets --locked --features panic-injection -- -D warnings
 	$(CARGO) test --workspace --locked
 	@expected=$$(mktemp) && trap 'rm -f "$$expected"' EXIT && $(CBINDGEN) $(CBINDGEN_ARGUMENTS) --output "$$expected" && cmp -s "$$expected" $(HEADER) || { echo "$(HEADER) does not match the FFI crate. Run make header and commit the result." >&2; exit 1; }
+
+$(SPEC):
+	mkdir -p $(@D)
+	curl --fail --silent --show-error --location --output "$@" "$(SPEC_URL)"
+
+check-spec: $(SPEC)
+	@echo "$(SPEC_SHA256)  $(SPEC)" | shasum -a 256 --check --status || { rm -f "$(SPEC)"; echo "$(SPEC) did not match the pinned CommonMark spec, so it was removed. Run make check-spec again to download it." >&2; exit 1; }
+	$(XTASK) spec "$(SPEC)"
 
 check-stub-abi:
 	@ffi=$$(mktemp) && stub=$$(mktemp) && trap 'rm -f "$$ffi" "$$stub"' EXIT && $(STUB_DECLARATIONS) --crate $(FFI_CRATE) --output "$$ffi" && $(STUB_DECLARATIONS) --crate $(STUB_CRATE) --output "$$stub" && diff -u "$$ffi" "$$stub" || { echo "The exports or constants of crates/$(STUB_CRATE) differ from the C ABI in $(HEADER). Give the stub the same declarations as the FFI crate." >&2; exit 1; }

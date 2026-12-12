@@ -11,6 +11,8 @@ publish.workspace = true
 comrak = { version = "1.4.0", default-features = false }
 ra-ap-rustc_lexer = "0.189.0"
 regex = "1.13.2"
+rork-markdown-core = { path = "../crates/rork-markdown-core" }
+rork-markdown-oracle = { path = "../crates/rork-markdown-oracle" }
 unicode-segmentation = "1.14.0"
 
 [dev-dependencies]

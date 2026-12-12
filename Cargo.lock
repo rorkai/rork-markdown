@@ -457,6 +457,8 @@ dependencies = [
  "indoc",
  "ra-ap-rustc_lexer",
  "regex",
+ "rork-markdown-core",
+ "rork-markdown-oracle",
  "tempfile",
  "unicode-segmentation",
 ]

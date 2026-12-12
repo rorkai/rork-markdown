@@ -21,7 +21,8 @@ Clone the repository, read `mise.toml`, and run `make setup` once. It installs t
 | `make docs` | Builds the DocC documentation and fails on any warning. |
 | `make header` | Regenerates the C header of the FFI crate with cbindgen. |
 | `make fixtures` | Writes the patch fixtures in `fixtures/patches` again from their cases in the reference consumer. |
-| `make check-rust` | Checks Rust formatting, runs Clippy and the Rust tests, the tests of the `xtask` checks included, and fails if the C header does not match the FFI crate, the stub core declares something else, or the patch fixtures do not match their cases. |
+| `make check-rust` | Checks Rust formatting, runs `check-spec`, Clippy and the Rust tests, the tests of the `xtask` checks included, and fails if the C header does not match the FFI crate, the stub core declares something else, or the patch fixtures do not match their cases. |
+| `make check-spec` | Downloads the CommonMark 0.31.2 spec into `.build` once, checks its SHA-256, and fails if the core parser's blocks differ from comrak's on its examples or the parser streams any example into another model than one push gives. |
 | `make check-stub-abi` | Fails if the stub core in `crates/rork-markdown-stub` declares other exports or constants than the FFI crate. |
 | `make check-android` | Builds the Android library with Gradle, then runs its unit tests and Android lint. |
 | `make check-header-import` | Type-checks a Swift file that uses every export and constant of the C header, so a header that Swift imports with the wrong types fails. |
