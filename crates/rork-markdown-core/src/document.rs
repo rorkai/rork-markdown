@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// The kind of a record, with the numbers that patch format 1.0 gives them.
 ///
@@ -117,17 +118,18 @@ pub struct Block {
 /// strings are equal. Id 0 is the empty string.
 #[derive(Clone, Debug)]
 pub struct Strings {
-    texts: Vec<Box<str>>,
-    ids: HashMap<Box<str>, u32>,
+    texts: Vec<Arc<str>>,
+    ids: HashMap<Arc<str>, u32>,
 }
 
 impl Strings {
     /// Creates a table that holds only the empty string.
     #[must_use]
     pub fn new() -> Self {
+        let empty = Arc::<str>::from("");
         Self {
-            texts: vec![Box::from("")],
-            ids: HashMap::from([(Box::from(""), 0)]),
+            texts: vec![Arc::clone(&empty)],
+            ids: HashMap::from([(empty, 0)]),
         }
     }
 
@@ -137,8 +139,9 @@ impl Strings {
             return id;
         }
         let id = u32::try_from(self.texts.len()).unwrap_or(u32::MAX);
-        self.texts.push(Box::from(text));
-        self.ids.insert(Box::from(text), id);
+        let text = Arc::<str>::from(text);
+        self.texts.push(Arc::clone(&text));
+        self.ids.insert(text, id);
         id
     }
 
