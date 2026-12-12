@@ -114,21 +114,22 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         }
         let scenario = scenarios[current]
         style = LayoutStyle.standard(for: traitCollection)
-        messages = Self.messages(for: scenario)
+        let next = Self.messages(for: scenario)
         guard scenario.kind == .scrollTranscriptCold else {
-            let replies = messages.map { $0.reply(width: replyWidth, style: style) }
+            let replies = next.map { $0.reply(width: replyWidth, style: style) }
             Task {
                 for reply in replies {
                     await reply.laidOut()
                 }
-                start(scenario)
+                start(scenario, with: next)
             }
             return
         }
-        start(scenario)
+        start(scenario, with: next)
     }
 
-    private func start(_ scenario: Scenario) {
+    private func start(_ scenario: Scenario, with next: [Message]) {
+        messages = next
         collectionView.reloadData()
         collectionView.layoutIfNeeded()
         followsEnd = scenario.kind.rawValue.hasPrefix("stream")
