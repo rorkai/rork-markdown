@@ -146,6 +146,14 @@ fn a_tab_that_code_strips_in_part_shows_the_columns_it_keeps() {
 }
 
 #[test]
+fn a_backslash_that_an_escape_shows_escapes_nothing_after_it() {
+    assert_eq!(
+        parsed("~~~a\\\\*b\n", false),
+        "block 1\n  code 0..8 flags=1 info=\"a\\\\*b\"\n"
+    );
+}
+
+#[test]
 fn every_byte_shows_what_one_push_of_the_text_so_far_shows() {
     let text = "# Notes\n\nSome text\nwith two lines.  \nSetext\n---\n\n    indented\n\n\n    \
                 code\n\n~~~ sh\nls -l\n~~~\n\n<div>\nblock\n</div>\n\n[ref]: https://example.com \

@@ -1028,17 +1028,19 @@ fn text(source: &Source, start: usize, end: usize) -> Record {
 }
 
 /// Drops the backslash of each backslash escape, as an info string needs.
+///
+/// The character that an escape shows never starts another escape, so `\\*` shows `\*`.
 fn unescape(text: &str) -> String {
     let mut result = String::with_capacity(text.len());
     let mut characters = text.chars().peekable();
     while let Some(character) = characters.next() {
         if character == '\\'
-            && let Some(&next) = characters.peek()
-            && next.is_ascii_punctuation()
+            && let Some(next) = characters.next_if(char::is_ascii_punctuation)
         {
-            continue;
+            result.push(next);
+        } else {
+            result.push(character);
         }
-        result.push(character);
     }
     result
 }
