@@ -1,4 +1,5 @@
-//! Checks the revisions, snapshots and diagnostics around the patches that a writer returns.
+//! Checks the revisions, snapshots and diagnostics around the patches that a writer returns, and
+//! the operations it picks where a larger patch would apply just as well.
 
 use rork_markdown_core::{Block, Document, Kind, Position, Record, Writer};
 use rork_markdown_oracle::{Consumer, Operation, Outcome};
@@ -206,4 +207,24 @@ fn the_cap_merges_the_runs_that_resend_the_fewest_records() {
             assert_eq!((sent.len(), sent.iter().sum::<usize>()), (8, 6), "{sent:?}");
         }
     }
+}
+
+#[test]
+fn changes_on_either_side_of_unchanged_text_keep_their_own_runs() {
+    let mut writer = Writer::new();
+    let mut consumer = Consumer::new();
+    consumer.append(&"x".repeat(12));
+    let mut document = quote(vec![segments(0, 12, &[], 0)], 12);
+    let patch = writer
+        .write(&document, Position::START)
+        .expect("a block appeared");
+    assert_eq!(consumer.receive(&patch).outcome, Outcome::Applied);
+
+    let destination = document.strings.intern("https://example.com");
+    document.blocks = quote(vec![segments(0, 12, &[0, 11], destination)], 12).blocks;
+    let patch = writer
+        .write(&document, Position::START)
+        .expect("two segments became links");
+    assert_eq!(consumer.receive(&patch).outcome, Outcome::Applied);
+    assert_eq!(sent_records(&patch), [2, 2]);
 }
