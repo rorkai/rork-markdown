@@ -121,6 +121,9 @@ pub struct Delimiters {
     settled: usize,
     /// For each kind of closing run, the index below which no run can open for it.
     bottoms: [usize; KEYS],
+    /// For each kind of closing run, the index below which [`opens_for`](Self::opens_for) found
+    /// no run that opens for it.
+    searched: [usize; KEYS],
     /// Brackets for links that start before this index cannot start links any more.
     inactive: usize,
     /// The height of the tallest record shown after the last live entry.
@@ -136,6 +139,7 @@ impl Delimiters {
             brackets: Vec::new(),
             settled: 0,
             bottoms: [0; KEYS],
+            searched: [0; KEYS],
             inactive: 0,
             tail: 0,
         }
@@ -233,7 +237,11 @@ impl Delimiters {
 
     /// Returns whether a run of `byte` that can close, `length` bytes long and pushed now, would
     /// find a run before it that opens for it, while no bracket waits.
-    pub fn opens_for(&self, byte: u8, length: usize, open: bool) -> bool {
+    ///
+    /// Whether a run opens for a kind of closing run depends only on the two runs, so a run that
+    /// did not open for it never starts to. A search that finds nothing keeps its bound, and
+    /// later searches for that kind read only the entries pushed since.
+    pub fn opens_for(&mut self, byte: u8, length: usize, open: bool) -> bool {
         let run = Run {
             byte,
             length,
@@ -242,7 +250,8 @@ impl Delimiters {
             open,
             close: true,
         };
-        let floor = self.bottoms[run.key()];
+        let key = run.key();
+        let floor = self.bottoms[key].max(self.searched[key]);
         let mut opener = self.last;
         while opener != NONE && opener >= floor {
             if let Mark::Run(other) = self.get(opener).mark
@@ -254,6 +263,7 @@ impl Delimiters {
             }
             opener = self.get(opener).previous;
         }
+        self.searched[key] = self.base + self.entries.len();
         false
     }
 

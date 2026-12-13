@@ -527,21 +527,18 @@ impl Inlines {
                     });
                 }
                 Mail::Run {
-                    email: mut waiting,
+                    email: waiting,
                     at,
                     end,
+                    after,
                 } => {
-                    let mut after = end;
-                    while after < limit && bytes[after] == b'~' {
-                        after += 1;
-                    }
                     if after == limit && !closed {
                         return self.wait(Pending::Email(waiting));
                     }
                     let before = text[..at].chars().next_back();
                     let next = text[after..limit].chars().next();
                     let (open, close) = flanking(b'_', before, next);
-                    ends = Some(close && waiting.opener(&self.delimiters, end - at, open));
+                    ends = Some(close && self.delimiters.opens_for(b'_', end - at, open));
                     email = waiting;
                 }
                 Mail::Url {

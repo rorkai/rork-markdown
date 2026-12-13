@@ -14,8 +14,6 @@
 //! comrak 1.4.0 links no address at all when a reference next to it shows such a character
 //! (2026-12-13).
 
-use super::delimiters::Delimiters;
-
 /// What the bytes at the start of a URL say about its prefix.
 enum Prefix {
     /// The bytes cannot start a URL.
@@ -202,10 +200,9 @@ pub struct Email {
     at: usize,
     /// Where the resource of an `xmpp:` address starts, once the `/` before it arrived.
     resource: Option<usize>,
-    /// For each kind of run of `_` that can close, whether a run before it opens for it, once
-    /// the delimiters were asked. Bit `2 * key` tells that the answer is known and the bit
-    /// after it holds the answer.
-    openers: u16,
+    /// The run of `_` at `at` and the `~` after it, as far as they were read, so that a run that
+    /// arrives in many chunks is read once.
+    run: Option<RunRead>,
     /// The URL that starts at `at` inside the domain, while it waits for the bytes that decide
     /// it.
     pub url: Option<Url>,
@@ -219,11 +216,13 @@ pub enum Mail {
         end: usize,
     },
     /// The run of `_` from `at` to `end` inside the domain ends the domain when it closes
-    /// emphasis that opened before the address.
+    /// emphasis that opened before the address. Any `~` right after the run end at `after`, and
+    /// the run waits for more bytes when `after` is where the content that arrived ends.
     Run {
         email: Email,
         at: usize,
         end: usize,
+        after: usize,
     },
     /// A URL may start at `at` inside the domain, and the domain ends there when it does.
     Url {
@@ -266,7 +265,7 @@ impl Email {
             xmpp: prefix.is_some_and(|(_, xmpp)| xmpp),
             at: at + 1,
             resource: None,
-            openers: 0,
+            run: None,
             url: None,
         })
     }
@@ -317,14 +316,29 @@ impl Email {
                 }
                 Some(false) => self.at += 1,
                 None if run => {
-                    let mut end = self.at;
-                    while end < limit && bytes[end] == b'_' {
-                        end += 1;
+                    let (mut end, mut after) = match self.run {
+                        Some(run) if run.at == self.at => (run.end, run.after),
+                        _ => (self.at, self.at),
+                    };
+                    if end == after {
+                        while end < limit && bytes[end] == b'_' {
+                            end += 1;
+                        }
+                        after = end;
                     }
+                    while after < limit && bytes[after] == b'~' {
+                        after += 1;
+                    }
+                    self.run = Some(RunRead {
+                        at: self.at,
+                        end,
+                        after,
+                    });
                     return Mail::Run {
                         email: self,
                         at: self.at,
                         end,
+                        after,
                     };
                 }
                 None => {
@@ -377,20 +391,15 @@ impl Email {
         }
         Mail::Found { end }
     }
+}
 
-    /// Returns whether a run of `_` that can close, `length` bytes long, finds a run before it in
-    /// `delimiters` that opens for it.
-    ///
-    /// The delimiters do not change while the address waits, so the answer for each kind of run
-    /// is kept, and a domain with many runs of `_` asks at most once for each kind.
-    pub fn opener(&mut self, delimiters: &Delimiters, length: usize, open: bool) -> bool {
-        let key = usize::from(open) * 3 + length % 3;
-        if self.openers & (1 << (2 * key)) == 0 {
-            let found = delimiters.opens_for(b'_', length, open);
-            self.openers |= (1 << (2 * key)) | (u16::from(found) << (2 * key + 1));
-        }
-        self.openers & (1 << (2 * key + 1)) != 0
-    }
+/// A run of `_` in the domain of an email address that starts at `at`, read up to `end`, with
+/// the `~` after it read up to `after`.
+#[derive(Clone, Copy, Debug)]
+struct RunRead {
+    at: usize,
+    end: usize,
+    after: usize,
 }
 
 /// Returns whether the byte at `at` may start a URL or an email address, judged by the byte
