@@ -27,6 +27,9 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     private var textMessages: [TextMessage] = []
     private var transcript: UIHostingController<SwiftUITranscript>?
 
+    /// The highlighter of the run's streamed reply, or `nil` when the run colors no code.
+    private var highlighter: BenchmarkHighlighter?
+
     private static let inset: CGFloat = 16
 
     init(scenarios: [Scenario]) {
@@ -126,7 +129,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             startSwiftUI(scenario)
             return
         }
-        let next = Self.messages(for: scenario)
+        let next = messages(for: scenario)
         guard scenario.kind == .scrollTranscriptCold else {
             let layoutStart = CACurrentMediaTime()
             let replies = next.map { $0.reply(width: replyWidth, style: style) }
@@ -208,8 +211,9 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         }
     }
 
-    private static func messages(for scenario: Scenario) -> [Message] {
+    private func messages(for scenario: Scenario) -> [Message] {
         let streamed = Int(scenario.seconds / Scenario.updateInterval) * Scenario.unitsPerUpdate
+        highlighter = scenario.highlightsCode ? BenchmarkHighlighter() : nil
         func earlier() -> [Message] {
             BenchmarkDocuments.transcript(messages: 20).map(Message.init)
         }
@@ -221,11 +225,22 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         case .streamLongSwiftUI:
             return []
         case .streamCode:
-            return earlier() + [Message(BenchmarkDocuments.codeReply(), streamingFrom: 0)]
+            return earlier() + [
+                Message(
+                    BenchmarkDocuments.codeReply(lines: scenario.codeLines),
+                    streamingFrom: 0,
+                    highlighter: highlighter
+                )
+            ]
         case .streamLongCode:
             let reply = BenchmarkDocuments.longCodeReply()
-            return earlier()
-                + [Message(reply, streamingFrom: max(0, reply.source.count - streamed))]
+            return earlier() + [
+                Message(
+                    reply,
+                    streamingFrom: max(0, reply.source.count - streamed),
+                    highlighter: highlighter
+                )
+            ]
         case .streamLongHTML:
             let reply = BenchmarkDocuments.longHTMLReply()
             return earlier()
@@ -292,20 +307,39 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             textMessages = []
             collectionView.isHidden = false
         }
-        let report = Report(
-            scenario: scenarios[current].kind.rawValue,
-            device: Self.deviceName,
-            system: UIDevice.current.systemVersion,
-            layoutMilliseconds: layoutMilliseconds,
-            result: result
-        )
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        if let data = try? encoder.encode(report) {
-            print("BENCHMARK " + String(decoding: data, as: UTF8.self))
-        }
-        DispatchQueue.main.async { [weak self] in
-            self?.runNext()
+        let scenario = scenarios[current]
+        let streamed = messages.last
+        let highlighter = highlighter
+        Task { [weak self] in
+            await streamed?.laidOut()
+            guard let self else {
+                return
+            }
+            var lags: [Double] = []
+            if let highlighter, let streamed {
+                lags = streamed.colorLags(highlighter.returns).sorted()
+            }
+            let report = Report(
+                scenario: scenario.kind.rawValue,
+                device: Self.deviceName,
+                system: UIDevice.current.systemVersion,
+                codeLines: scenario.kind == .streamCode ? scenario.codeLines : nil,
+                layoutMilliseconds: layoutMilliseconds,
+                result: result,
+                highlighter: highlighter?.calls,
+                colorLag: lags.isEmpty
+                    ? nil
+                    : ColorLag(
+                        medianMilliseconds: lags[lags.count / 2],
+                        longestMilliseconds: lags[lags.count - 1]
+                    )
+            )
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            if let data = try? encoder.encode(report) {
+                print("BENCHMARK " + String(decoding: data, as: UTF8.self))
+            }
+            runNext()
         }
     }
 
@@ -314,11 +348,27 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         var device: String
         var system: String
 
+        /// The number of lines in the code block of `stream-code`, or `nil` for another
+        /// scenario.
+        var codeLines: Int?
+
         /// The time from creating the run's messages until all of them are laid out, or `nil`
         /// when the run lays out each message only once it scrolls into view.
         var layoutMilliseconds: Double?
 
         var result: FrameMeter.Result
+
+        /// The calls of the run's highlighter, or `nil` when the run colors no code.
+        var highlighter: BenchmarkHighlighter.Calls?
+
+        /// How long the code lines that ended during the run waited for a highlighter call to
+        /// return with them, or `nil` when the run colors no code.
+        var colorLag: ColorLag?
+    }
+
+    private struct ColorLag: Encodable {
+        var medianMilliseconds: Double
+        var longestMilliseconds: Double
     }
 
     private static var deviceName: String {

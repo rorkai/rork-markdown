@@ -20,7 +20,11 @@ public struct MarkdownBlock: Hashable, Sendable {
     var foregroundColor: Color?
     var lineHeight: AttributedString.LineHeight?
     var topPadding: CGFloat = 0
+    var leadingPadding: CGFloat = 0
     var bottomPadding: CGFloat = 0
+    var trailingPadding: CGFloat = 0
+    var backgroundColor: Color?
+    var cornerRadius: CGFloat = 0
 
     /// Returns the block with a font for its text.
     ///
@@ -51,24 +55,64 @@ public struct MarkdownBlock: Hashable, Sendable {
         return block
     }
 
-    /// Returns the block with more space above or below its text.
+    /// Returns the block with more space between its edges and its text.
     ///
-    /// The space adds to the spacing between blocks and to any padding the block already has. A
-    /// block at the top or the bottom of the reply keeps its padding there too. Only headings and
-    /// code blocks at the top level of the reply get padding, not those inside a list or a quote.
+    /// Space at the top or the bottom adds to the spacing between blocks and to any padding the
+    /// block already has. A block at the top or the bottom of the reply keeps its padding there
+    /// too. Space at the leading or trailing edge moves the text in from that edge of the view, and
+    /// the text wraps at the narrower width. A background fills the padding as well as the text.
+    /// Only headings and code blocks at the top level of the reply get padding, not those inside a
+    /// list or a quote.
+    ///
+    /// ```swift
+    /// configuration.content
+    ///     .padding(12)
+    ///     .background(Color(.secondarySystemBackground), cornerRadius: 12)
+    /// ```
     ///
     /// - Parameters:
     ///   - edges: The edges that get the space.
     ///   - length: The space in points.
     /// - Returns: A copy of the block with the added space.
-    public func padding(_ edges: VerticalEdge.Set, _ length: CGFloat) -> MarkdownBlock {
+    public func padding(_ edges: Edge.Set, _ length: CGFloat) -> MarkdownBlock {
         var block = self
         if edges.contains(.top) {
             block.topPadding += length
         }
+        if edges.contains(.leading) {
+            block.leadingPadding += length
+        }
         if edges.contains(.bottom) {
             block.bottomPadding += length
         }
+        if edges.contains(.trailing) {
+            block.trailingPadding += length
+        }
+        return block
+    }
+
+    /// Returns the block with the same space between each of its edges and its text.
+    ///
+    /// - Parameter length: The space in points.
+    /// - Returns: A copy of the block with the added space.
+    public func padding(_ length: CGFloat) -> MarkdownBlock {
+        padding(.all, length)
+    }
+
+    /// Returns the block with a box of a color behind its text and its padding.
+    ///
+    /// The box spans the width of the view. Its color follows the appearance and the contrast
+    /// setting of the view without a new layout. Only headings and code blocks at the top level of
+    /// the reply get a background, as with padding.
+    ///
+    /// - Parameters:
+    ///   - color: The color of the box.
+    ///   - cornerRadius: The radius in points of the box's corners. The corners are continuous.
+    /// - Returns: A copy of the block with the background.
+    public func background(_ color: Color, cornerRadius: CGFloat = 0) -> MarkdownBlock {
+        var block = self
+        block.backgroundColor = color
+        block.cornerRadius = cornerRadius
         return block
     }
 }

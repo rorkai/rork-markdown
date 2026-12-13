@@ -7,7 +7,8 @@ struct Scenario {
         /// Streams the last part of a 318 KB reply after 20 short messages, following the end.
         case streamLong = "stream-long"
 
-        /// Streams a reply that holds a code block of 400 lines.
+        /// Streams a reply that holds a code block of 400 lines, or of the lines that
+        /// `-code-lines` sets.
         case streamCode = "stream-code"
 
         /// Streams the same reply as `stream-long` as text into Markdown views in a SwiftUI
@@ -46,6 +47,12 @@ struct Scenario {
     /// The longest time in seconds that the run streams or scrolls.
     var seconds: Double
 
+    /// Whether the streamed reply colors its code with a ``BenchmarkHighlighter``.
+    var highlightsCode = false
+
+    /// The number of lines in the code block of `stream-code`.
+    var codeLines = 400
+
     /// The UTF-16 code units that each streamed update adds, 40 units every 80 ms, about 500
     /// characters per second.
     static let unitsPerUpdate = 40
@@ -59,14 +66,22 @@ struct Scenario {
     /// Reads the runs from launch arguments such as `-scenario stream-code -seconds 20`.
     ///
     /// Without `-scenario`, every kind runs once. `-scenario` takes a comma-separated list.
+    /// `-highlight 1` colors the code of the streamed reply, and `-code-lines 2000` sets the
+    /// length of the code block of `stream-code`.
     static func parse(_ arguments: [String]) -> [Scenario] {
         var seconds = 30.0
+        var highlightsCode = false
+        var codeLines = 400
         var kinds = Kind.allCases
         var index = arguments.startIndex
         while index + 1 < arguments.endIndex {
             switch arguments[index] {
             case "-seconds":
                 seconds = Double(arguments[index + 1]) ?? seconds
+            case "-highlight":
+                highlightsCode = arguments[index + 1] == "1"
+            case "-code-lines":
+                codeLines = Int(arguments[index + 1]) ?? codeLines
             case "-scenario":
                 kinds = arguments[index + 1].split(separator: ",").compactMap {
                     Kind(rawValue: String($0))
@@ -76,6 +91,13 @@ struct Scenario {
             }
             index += 1
         }
-        return kinds.map { Scenario(kind: $0, seconds: seconds) }
+        return kinds.map {
+            Scenario(
+                kind: $0,
+                seconds: seconds,
+                highlightsCode: highlightsCode,
+                codeLines: codeLines
+            )
+        }
     }
 }

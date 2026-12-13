@@ -38,6 +38,19 @@ package struct ReplyUnitID: Hashable, Sendable {
     }
 }
 
+/// The background of a block and the box it fills.
+package struct PlacedBackground {
+    /// The id of the block.
+    package let id: UInt64
+
+    /// The block's text and padding across the reply's width, in points from the top-left corner
+    /// of the reply.
+    package let frame: CGRect
+
+    /// The color and corners of the box.
+    package let background: BlockBackground
+}
+
 /// The layout of one reply, kept up to date as patches change its blocks.
 ///
 /// The reply splits each block into units, as ``LayoutUnits`` describes, and stacks the units from
@@ -100,6 +113,37 @@ package final class ReplyLayout {
     /// and clearing it then would stop the visible cell from updating.
     package var onChange: ((_ anchorShift: CGFloat) -> Void)?
 
+    /// The highlighter that colors code blocks, or `nil` to show code in the code style's color.
+    ///
+    /// The reply calls the highlighter off the main actor each time a line of a code block ends,
+    /// and once more for a block whose last line has no line break when ``isComplete`` turns
+    /// `true`. Each block has at
+    /// most one call at a time, and lines that end during a call wait for it to return, so a
+    /// block gets one more call with its newest lines and not one for each line. After each call,
+    /// the block waits as long as the call took before it calls again, so the calls for one block
+    /// take at most half of one core however slow the highlighter is. A block lays out again from
+    /// the first unit whose colors changed. Another highlighter clears every block's colors and
+    /// calls the new one. If a change gives a block another language or alters lines that a call
+    /// received, the block clears its colors too, and a call that started before colors nothing.
+    package var codeHighlighter: CodeHighlighter? {
+        didSet {
+            guard codeHighlighter != oldValue else {
+                return
+            }
+            for index in entries.indices where entries[index].plan.rootKind == .code {
+                if entries[index].dropCodeColors() {
+                    layOutAgain(at: index, fromUnit: 0)
+                }
+                highlightIfNeeded(at: index)
+            }
+            startJob()
+        }
+    }
+
+    /// Whether the text of the latest changes is final, so that the last line of each code block
+    /// counts as ended even without a line break.
+    package private(set) var isComplete = false
+
     private var entries: [Entry] = []
     private var positions: [Key: Int] = [:]
     private var blockCount = 0
@@ -120,6 +164,9 @@ package final class ReplyLayout {
     private var nextSerial: UInt64 = 1
     private var nextVersion: UInt64 = 1
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
+
+    /// The number of highlighter calls that have not returned yet.
+    private var runningHighlights = 0
 
     /// The lines of plain text in one block of the plain text tail.
     private static let plainTextLinesPerBlock = 32
@@ -163,8 +210,61 @@ package final class ReplyLayout {
         var estimate: CGFloat = 0
         var top: CGFloat = 0
 
+        /// The colors that the code highlighter gave the lines of a code block.
+        var codeColors = CodeColors()
+
+        /// The number of lines that the latest highlighter call received, or `nil` before the
+        /// first call.
+        var highlightedLines: Int?
+
+        /// Whether a highlighter call for the block has not returned yet.
+        var isHighlighting = false
+
+        /// Whether lines of the block ended during that call, so that it needs another one.
+        var needsHighlight = false
+
+        /// Counts the times that the block dropped its colors, so that a highlighter call that
+        /// started before the latest drop colors nothing.
+        var colorGeneration: UInt64 = 0
+
         var height: CGFloat {
             (units.last.map { $0.offset + $0.layout.height } ?? 0) + estimate
+        }
+
+        /// Returns the language of a code block and its lines from the one that holds a record to
+        /// the last one that the latest highlighter call received, or `nil` before the first call.
+        func highlightedCode(from record: Int) -> CodeExcerpt? {
+            guard let lines = highlightedLines else {
+                return nil
+            }
+            return CodeExcerpt(of: plan, lines: min(plan.codeLine(holding: record), lines)..<lines)
+        }
+
+        /// Drops the block's colors, so that the next highlighter call receives every line again
+        /// and a call that started before colors nothing.
+        ///
+        /// - Returns: Whether the block had colors to drop.
+        @discardableResult
+        mutating func dropCodeColors() -> Bool {
+            colorGeneration += 1
+            highlightedLines = nil
+            guard codeColors != CodeColors() else {
+                return false
+            }
+            codeColors = CodeColors()
+            return true
+        }
+
+        /// Drops the block's colors unless it is still code with the language and the lines of
+        /// an excerpt taken before a change.
+        ///
+        /// - Returns: Whether the block had colors to drop.
+        @discardableResult
+        mutating func dropCodeColors(unlessMatching excerpt: CodeExcerpt?) -> Bool {
+            guard let excerpt, !excerpt.matches(plan) else {
+                return false
+            }
+            return dropCodeColors()
         }
     }
 
@@ -187,6 +287,32 @@ package final class ReplyLayout {
 
         /// The units of the block from ``firstUnit`` to the end.
         let units: [LayoutUnit]
+
+        /// The colors of the lines of a code block.
+        let codeColors: CodeColors
+    }
+
+    /// The lines of a code block that a highlighter call colors.
+    private struct HighlightRequest: Sendable {
+        /// Every unit of the block.
+        let units: [LayoutUnit]
+
+        /// The number of lines from the top of the block to color.
+        let lineCount: Int
+        let language: String?
+
+        /// The colors that the block shows when the call starts.
+        let previous: CodeColors
+    }
+
+    private struct HighlightResult: Sendable {
+        let colors: CodeColors
+
+        /// The first line whose colors changed, or `nil` if none did.
+        let firstChange: Int?
+
+        /// The time that the call took, from joining the lines to comparing the colors.
+        let duration: Duration
     }
 
     private struct LaidOutBlock {
@@ -225,12 +351,18 @@ package final class ReplyLayout {
     /// Starts each layout job on the main actor some time after the reply asks for it.
     private let schedule: JobScheduler
 
+    /// Waits after each highlighter call before the block may call the highlighter again.
+    private let pause: HighlightPause
+
     /// A function that runs the start of a layout job on the main actor later, such as in a new
     /// task.
     package typealias JobScheduler =
         @MainActor (
             _ start: @escaping @MainActor @Sendable () -> Void
         ) -> Void
+
+    /// A function that returns once a duration has passed, such as by sleeping.
+    package typealias HighlightPause = @MainActor (_ duration: Duration) async -> Void
 
     /// Creates an empty reply.
     ///
@@ -240,14 +372,18 @@ package final class ReplyLayout {
     ///   - schedule: Runs the start of each layout job later. A job takes the blocks that wait
     ///     for layout when it starts, so blocks that a first layout lays out before then stay out
     ///     of it. Tests pass their own function to choose that moment.
+    ///   - pause: Waits as long as a highlighter call took before the block calls the highlighter
+    ///     again. Tests pass their own function to see each wait without waiting.
     package init(
         width: CGFloat,
         style: LayoutStyle,
-        schedule: @escaping JobScheduler = { start in Task { start() } }
+        schedule: @escaping JobScheduler = { start in Task { start() } },
+        pause: @escaping HighlightPause = { duration in try? await Task.sleep(for: duration) }
     ) {
         self.width = width
         self.style = style
         self.schedule = schedule
+        self.pause = pause
     }
 
     /// Applies the changes of one patch, or the text that an append adds to a plain text tail.
@@ -262,19 +398,25 @@ package final class ReplyLayout {
     ///   - source: The reply's source as UTF-16 code units.
     ///   - plainTextFrom: The UTF-16 offset from which the reply shows its source as plain text, or
     ///     `nil` when it has no plain text tail.
+    ///   - isComplete: Whether the text after the changes is final.
     package func apply(
         _ changes: PatchChanges,
         blocks: [PatchBlock],
         source: [UInt16],
-        plainTextFrom: UInt32?
+        plainTextFrom: UInt32?,
+        isComplete: Bool = false
     ) {
+        let completes = isComplete && !self.isComplete
+        self.isComplete = isComplete
         let anchorLocation = locateAnchor()
         var firstMoved = 0
+        var replacedBlocks = false
         if changes.startsNewGeneration {
             forgetBlocks()
         }
         if changes.isFullReplacement || !mirrors(blocks, after: changes) {
             replaceBlocks(with: blocks, source: source)
+            replacedBlocks = true
         } else {
             firstMoved = min(
                 removeBlocks(changes.removedBlocks),
@@ -291,21 +433,52 @@ package final class ReplyLayout {
                 }
             } else {
                 replaceBlocks(with: blocks, source: source)
+                replacedBlocks = true
                 firstMoved = 0
             }
         }
         firstMoved = min(firstMoved, updatePlainText(from: plainTextFrom, source: source))
         restack(from: firstMoved)
         report(anchorLocation)
+        if codeHighlighter != nil {
+            if replacedBlocks || completes {
+                for index in 0..<blockCount {
+                    highlightIfNeeded(at: index)
+                }
+            } else {
+                for id in changes.changedBlocks.keys {
+                    if let index = positions[Key(id: id)] {
+                        highlightIfNeeded(at: index)
+                    }
+                }
+            }
+        }
         startJob()
     }
 
-    /// Returns once every change applied so far is laid out.
+    /// Returns once every change applied so far is laid out, with the colors of every
+    /// highlighter call that started before then.
     package func laidOut() async {
-        guard isLayingOut || !pending.isEmpty else {
+        guard !isIdle else {
             return
         }
         await withCheckedContinuation { idleWaiters.append($0) }
+    }
+
+    /// Whether no layout job and no highlighter call runs or waits.
+    private var isIdle: Bool {
+        !isLayingOut && pending.isEmpty && runningHighlights == 0
+    }
+
+    private func resumeIdleWaiters() {
+        guard isIdle else {
+            return
+        }
+        let waiters = idleWaiters
+        idleWaiters.removeAll()
+        for waiter in waiters {
+            waiter.resume()
+        }
     }
 
     /// Lays out the whole reply again at a new width.
@@ -379,6 +552,44 @@ package final class ReplyLayout {
             while unit < entry.units.count, entry.top + entry.units[unit].offset < rect.maxY {
                 placed.append(place(unit, of: entry))
                 unit += 1
+            }
+            index += 1
+        }
+        return placed
+    }
+
+    /// Finds the block backgrounds that overlap an area of the reply.
+    ///
+    /// A background fills the block's text and its padding across the whole width. A block that
+    /// waits for its first layout fills its estimated height.
+    ///
+    /// - Parameter rect: The area to look in, in points from the top of the reply.
+    /// - Returns: The backgrounds from top to bottom.
+    package func backgrounds(in rect: CGRect) -> [PlacedBackground] {
+        var placed: [PlacedBackground] = []
+        var index = entries.partitioningIndex { bottom(of: $0) > rect.minY }
+        while index < entries.count {
+            let entry = entries[index]
+            let padding = style.padding(of: entry.plan)
+            let top = entry.top - padding.top
+            guard top < rect.maxY else {
+                break
+            }
+            if entry.height > 0, !entry.key.isPlainText,
+                let background = style.background(of: entry.plan)
+            {
+                placed.append(
+                    PlacedBackground(
+                        id: entry.key.id,
+                        frame: CGRect(
+                            x: 0,
+                            y: top,
+                            width: width,
+                            height: padding.top + entry.height + padding.bottom
+                        ),
+                        background: background
+                    )
+                )
             }
             index += 1
         }
@@ -522,10 +733,14 @@ package final class ReplyLayout {
     }
 
     private func update(at index: Int, to block: PatchBlock, source: [UInt16], from record: Int) {
+        let highlighted = entries[index].highlightedCode(from: record)
         let unit = entries[index].plan.update(to: block, source: source, fromRecord: record)
         entries[index].revision += 1
         let key = entries[index].key
         pending[key] = min(pending[key] ?? unit, unit)
+        if entries[index].dropCodeColors(unlessMatching: highlighted) {
+            layOutAgain(at: index, fromUnit: 0)
+        }
     }
 
     private func replaceBlocks(with blocks: [PatchBlock], source: [UInt16]) {
@@ -537,8 +752,10 @@ package final class ReplyLayout {
             let key = Key(id: block.id)
             if let index = positions[key] {
                 var entry = entries[index]
+                let highlighted = entry.highlightedCode(from: 0)
                 entry.plan = LayoutUnits(of: block, source: source)
                 entry.revision += 1
+                entry.dropCodeColors(unlessMatching: highlighted)
                 replacement.append(entry)
             } else {
                 replacement.append(makeEntry(key: key, block: block, source: source))
@@ -752,7 +969,10 @@ package final class ReplyLayout {
     ///
     /// A block without height has no padding.
     private func bottom(of index: Int) -> CGFloat {
-        let entry = entries[index]
+        bottom(of: entries[index])
+    }
+
+    private func bottom(of entry: Entry) -> CGFloat {
         guard entry.height > 0 else {
             return entry.top
         }
@@ -1061,7 +1281,8 @@ package final class ReplyLayout {
             previousRevision: entry.laidOutRevision,
             unitCount: entry.plan.count,
             firstUnit: first,
-            units: entry.plan.units(from: first)
+            units: entry.plan.units(from: first),
+            codeColors: entry.codeColors
         )
     }
 
@@ -1107,13 +1328,7 @@ package final class ReplyLayout {
             report(anchorLocation)
         }
         startJob()
-        if !isLayingOut {
-            let waiters = idleWaiters
-            idleWaiters.removeAll()
-            for waiter in waiters {
-                waiter.resume()
-            }
-        }
+        resumeIdleWaiters()
     }
 
     /// Puts a block's new units in place after the units it keeps.
@@ -1218,7 +1433,9 @@ package final class ReplyLayout {
                 source: unit.source,
                 style: style,
                 width: width,
-                children: unit.children
+                children: unit.children,
+                codeColors: work.codeColors,
+                firstCodeLine: (work.firstUnit + units.count) * LayoutUnits.linesPerUnit
             )
             if let previous = units.last {
                 offset += previous.layout.advance + layout.leadingSpacing
@@ -1233,6 +1450,154 @@ package final class ReplyLayout {
             unitCount: work.unitCount,
             firstUnit: work.firstUnit,
             units: units
+        )
+    }
+
+    /// Calls the code highlighter for a code block if lines of the block ended since the last
+    /// call, or marks the block for another call once the running one returns.
+    private func highlightIfNeeded(at index: Int) {
+        guard let codeHighlighter, entries[index].plan.rootKind == .code else {
+            return
+        }
+        let counts = entries[index].plan.codeLineCounts
+        let lines = isComplete ? counts.all : counts.ended
+        guard lines != entries[index].highlightedLines ?? 0 else {
+            return
+        }
+        guard !entries[index].isHighlighting else {
+            entries[index].needsHighlight = true
+            return
+        }
+        entries[index].highlightedLines = lines
+        entries[index].isHighlighting = true
+        runningHighlights += 1
+        let entry = entries[index]
+        let request = HighlightRequest(
+            units: lines > 0 ? entry.plan.units(from: 0) : [],
+            lineCount: lines,
+            language: entry.plan.codeLanguage,
+            previous: entry.codeColors
+        )
+        let key = entry.key
+        let version = entry.version
+        let generation = entry.colorGeneration
+        schedule { [weak self] in
+            guard let self else {
+                return
+            }
+            guard isCurrent(key: key, version: version, generation: generation) else {
+                skipHighlight(key: key, version: version)
+                return
+            }
+            Task { [weak self] in
+                let result = await Self.highlight(request, with: codeHighlighter)
+                self?.finishHighlight(result, key: key, version: version, generation: generation)
+            }
+        }
+    }
+
+    /// Returns whether a block still holds the code and the highlighter of a call that has not
+    /// started yet.
+    ///
+    /// A view that sets another highlighter and then shows another reply in the same update
+    /// would otherwise send the earlier reply's code to the new highlighter.
+    private func isCurrent(key: Key, version: UInt64, generation: UInt64) -> Bool {
+        guard let index = positions[key], entries[index].version == version else {
+            return false
+        }
+        return entries[index].colorGeneration == generation
+    }
+
+    /// Ends a call that did not start because its block changed, and calls the highlighter again
+    /// for the block if it still needs a call.
+    private func skipHighlight(key: Key, version: UInt64) {
+        runningHighlights -= 1
+        defer { resumeIdleWaiters() }
+        guard let index = positions[key], entries[index].version == version else {
+            return
+        }
+        entries[index].isHighlighting = false
+        entries[index].needsHighlight = false
+        highlightIfNeeded(at: index)
+    }
+
+    /// Shows the colors of a highlighter call, then waits as long as the call took before the
+    /// block may call the highlighter again.
+    private func finishHighlight(
+        _ result: HighlightResult,
+        key: Key,
+        version: UInt64,
+        generation: UInt64
+    ) {
+        guard let index = positions[key], entries[index].version == version else {
+            runningHighlights -= 1
+            resumeIdleWaiters()
+            return
+        }
+        if generation == entries[index].colorGeneration {
+            entries[index].codeColors = result.colors
+            if let line = result.firstChange {
+                layOutAgain(at: index, fromUnit: line / LayoutUnits.linesPerUnit)
+                startJob()
+            }
+        }
+        let pause = pause
+        Task { [weak self] in
+            await pause(result.duration)
+            self?.finishPause(key: key, version: version)
+        }
+    }
+
+    /// Calls the highlighter again after the wait that follows a call, if more lines of the block
+    /// ended in the meantime or the block dropped its colors.
+    private func finishPause(key: Key, version: UInt64) {
+        runningHighlights -= 1
+        defer { resumeIdleWaiters() }
+        guard let index = positions[key], entries[index].version == version else {
+            return
+        }
+        entries[index].isHighlighting = false
+        if entries[index].needsHighlight {
+            entries[index].needsHighlight = false
+            highlightIfNeeded(at: index)
+        }
+    }
+
+    /// Lays a block out again from one of its units, after something other than its records
+    /// changed, such as its colors.
+    private func layOutAgain(at index: Int, fromUnit unit: Int) {
+        let entry = entries[index]
+        let first = entry.firstUnitIndex == 0 ? min(unit, entry.units.count) : 0
+        entries[index].revision += 1
+        pending[entry.key] = min(pending[entry.key] ?? first, first)
+    }
+
+    /// Returns the colors of the first lines of a code block.
+    @concurrent
+    private nonisolated static func highlight(
+        _ request: HighlightRequest,
+        with highlighter: CodeHighlighter
+    ) async -> HighlightResult {
+        let clock = ContinuousClock()
+        let start = clock.now
+        var lines: [String] = []
+        for unit in request.units where lines.count < request.lineCount {
+            lines.append(contentsOf: unit.codeLines())
+        }
+        if lines.count > request.lineCount {
+            lines.removeSubrange(request.lineCount...)
+        }
+        var colors = CodeColors()
+        if !lines.isEmpty {
+            let text = lines.joined(separator: "\n")
+            let code = MarkdownCode(text: text, language: request.language)
+            colors = CodeColors(highlighter.highlights(for: code), lines: lines, text: text)
+        }
+        let firstChange = colors.firstDifference(from: request.previous)
+        return HighlightResult(
+            colors: colors,
+            firstChange: firstChange,
+            duration: clock.now - start
         )
     }
 
@@ -1283,11 +1648,5 @@ package final class ReplyLayout {
             }
         }
         onChange?(shift)
-    }
-}
-
-extension Array {
-    fileprivate subscript(safe index: Int) -> Element? {
-        indices.contains(index) ? self[index] : nil
     }
 }

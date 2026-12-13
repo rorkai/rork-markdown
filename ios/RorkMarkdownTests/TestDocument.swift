@@ -123,7 +123,7 @@ struct TestDocument {
         case let .list(list):
             add(list)
         case let .code(info, lines):
-            let index = open(.code, flags: 1)
+            let index = open(.code, flags: 1, strings: info.isEmpty ? [] : [info])
             write("```\(info)\n")
             for line in lines {
                 segment(line + "\n")

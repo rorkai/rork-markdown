@@ -1,4 +1,5 @@
 import CoreText
+import SwiftUI
 package import UIKit
 
 extension NSAttributedString.Key {
@@ -53,6 +54,12 @@ package struct BlockText {
     /// The root's children to build, or `nil` for all of them.
     private let rootChildren: UnitChildren?
 
+    /// The colors of the lines of a code block at the root.
+    private let codeColors: CodeColors
+
+    /// The index in the whole code block of the first line that this text builds.
+    private let firstCodeLine: Int
+
     /// Builds the text of a block from the reply's source.
     ///
     /// - Parameters:
@@ -60,24 +67,51 @@ package struct BlockText {
     ///   - source: The reply's source as UTF-16 code units.
     ///   - style: The fonts, colours and spacing of the text.
     ///   - width: The width in points that the text wraps at. Nested quotes and lists stop
-    ///     indenting at half of it, so deeply nested text still has room.
+    ///     indenting at half of it, so deeply nested text still has room. A heading or a code
+    ///     block at the root wraps inside the left and right space of its padding.
     ///   - children: The positions among the root's children to build, such as the items of a list
     ///     from the third one on, or `nil` for the whole block. Only lists, tables, code, math and
     ///     HTML build part of their children. Items keep their numbers and markers.
+    ///   - codeColors: The colors of the lines of a code block at the root. Code inside a list or
+    ///     a quote keeps the color of the code style.
+    ///   - firstCodeLine: The index in the whole code block of the first line to build.
     package init(
         block: PatchBlock,
         source: SourceSpan,
         style: LayoutStyle,
         width: CGFloat,
-        children: UnitChildren? = nil
+        children: UnitChildren? = nil,
+        codeColors: CodeColors = CodeColors(),
+        firstCodeLine: Int = 0
     ) {
         records = block.records
         self.source = source
         self.style = style
         maximumIndent = max(0, width / 2)
         rootChildren = children
-        if !records.isEmpty {
-            appendBlock(at: 0, context: Context(text: style.body))
+        self.codeColors = codeColors
+        self.firstCodeLine = firstCodeLine
+        if let root = records.first {
+            let padding = style.padding(
+                kind: root.kind,
+                headingLevel: root.kind == .heading ? Int(root.values.first ?? 1) : nil
+            )
+            var context = Context(text: style.body)
+            context.indent = padding.left
+            context.trailingIndent = padding.right
+            if padding.left > 0, style.listIndent > 0 {
+                let stops = min(
+                    ((width - padding.left) / style.listIndent).rounded(.down),
+                    Self.maximumPaddedTabStops
+                )
+                context.tabStops = (1...(stops >= 1 ? Int(stops) : 1)).map {
+                    NSTextTab(
+                        textAlignment: .natural,
+                        location: padding.left + CGFloat($0) * style.listIndent
+                    )
+                }
+            }
+            appendBlock(at: 0, context: context)
         }
         alignRunsToClusters()
     }
@@ -123,6 +157,18 @@ package struct BlockText {
         /// The distance in points from the block's leading edge to the text.
         var indent: CGFloat = 0
 
+        /// The distance in points from the block's right edge to the end of each line.
+        var trailingIndent: CGFloat = 0
+
+        /// The tab stops of a block whose padding moves its text from the left edge, or `nil` for
+        /// a stop at ``indent`` followed by stops every ``LayoutStyle/listIndent`` from the left
+        /// edge.
+        var tabStops: [NSTextTab]?
+
+        /// Whether the paragraphs run left to right whatever their first strong character, as
+        /// lines of code do.
+        var isLeftToRight = false
+
         /// The width in points of the space before the text that holds the list marker.
         var gutter: CGFloat = 0
 
@@ -145,6 +191,12 @@ package struct BlockText {
         var isCode = false
         var destination: String?
     }
+
+    /// The most tab stops that a block with left padding sets, however wide it is.
+    ///
+    /// A tab past the last of them moves to the next stop of the default interval, which counts
+    /// from the left edge.
+    static let maximumPaddedTabStops: CGFloat = 64
 
     /// The depth below the block's root from which records lose their structure.
     ///
@@ -184,6 +236,7 @@ package struct BlockText {
         case .code, .math:
             var code = context
             code.text = style.code
+            code.isLeftToRight = true
             appendLines(at: index, context: code)
         case .html:
             appendLines(at: index, context: context)
@@ -290,14 +343,35 @@ package struct BlockText {
         } else {
             text = segmentText(of: index)
         }
-        for line in Self.lines(of: text) {
+        let colorsLines = index == 0 && records[index].kind == .code
+        var colors = ColorCache()
+        for (position, line) in Self.lines(of: text).enumerated() {
             appendParagraph(context: context) { text in
+                let start = text.string.length
                 text.string.append(
                     NSAttributedString(
                         string: line,
                         attributes: text.runAttributes(Inline(), context.text)
                     )
                 )
+                guard colorsLines,
+                    let runs = text.codeColors.lines[safe: text.firstCodeLine + position]
+                else {
+                    return
+                }
+                let length = text.string.length - start
+                for run in runs {
+                    let lower = min(run.range.lowerBound, length)
+                    let upper = min(run.range.upperBound, length)
+                    guard lower < upper else {
+                        continue
+                    }
+                    text.string.addAttribute(
+                        .foregroundColor,
+                        value: colors.color(for: run.color),
+                        range: NSRange(location: start + lower, length: upper - lower)
+                    )
+                }
             }
             if isFirst {
                 context.marker = nil
@@ -365,10 +439,12 @@ package struct BlockText {
         paragraph.headIndent = indent
         paragraph.firstLineHeadIndent =
             context.marker == nil ? indent : max(0, indent - context.gutter)
-        paragraph.tabStops = [NSTextTab(textAlignment: .natural, location: indent)]
+        paragraph.tailIndent = -context.trailingIndent
+        paragraph.tabStops =
+            context.tabStops ?? [NSTextTab(textAlignment: .natural, location: indent)]
         paragraph.defaultTabInterval = style.listIndent
         paragraph.paragraphSpacingBefore = spacingBefore
-        paragraph.baseWritingDirection = .natural
+        paragraph.baseWritingDirection = context.isLeftToRight ? .leftToRight : .natural
         paragraph.lineBreakStrategy = .standard
         Self.applyLineHeight(context.text, to: paragraph)
         let range = NSRange(location: start, length: string.length - start)
@@ -503,7 +579,7 @@ package struct BlockText {
     /// Splits text at each CRLF, LF or lone CR.
     ///
     /// A line ending at the very end starts no new line.
-    private static func lines(of text: String) -> [String] {
+    static func lines(of text: String) -> [String] {
         var lines: [String] = []
         var line = String.UnicodeScalarView()
         var afterCarriageReturn = false
@@ -620,5 +696,19 @@ package struct BlockText {
             ]
         ])
         return UIFont(descriptor: descriptor, size: font.pointSize)
+    }
+}
+
+/// The UIKit colors of the SwiftUI colors that a highlighter gave, each converted once.
+private struct ColorCache {
+    private var colors: [Color: UIColor] = [:]
+
+    mutating func color(for color: Color) -> UIColor {
+        if let converted = colors[color] {
+            return converted
+        }
+        let converted = UIColor(color)
+        colors[color] = converted
+        return converted
     }
 }

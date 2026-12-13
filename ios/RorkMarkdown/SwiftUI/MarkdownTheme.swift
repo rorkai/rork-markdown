@@ -16,6 +16,7 @@ struct MarkdownStyleInputs: Equatable {
     var textAttributes: [MarkdownInlineElement: AttributeContainer]
     var headingStyle: MarkdownHeadingStyleBox?
     var codeBlockStyle: MarkdownCodeBlockStyleBox?
+    var layoutDirection: LayoutDirection
 
     init(_ environment: EnvironmentValues) {
         font = environment.font
@@ -27,6 +28,7 @@ struct MarkdownStyleInputs: Equatable {
         textAttributes = environment.markdownTextAttributes
         headingStyle = environment.markdownHeadingStyle
         codeBlockStyle = environment.markdownCodeBlockStyle
+        layoutDirection = environment.layoutDirection
     }
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
@@ -35,6 +37,7 @@ struct MarkdownStyleInputs: Equatable {
             && lhs.legibilityWeight == rhs.legibilityWeight
             && lhs.blockSpacing == rhs.blockSpacing && lhs.textAttributes == rhs.textAttributes
             && lhs.headingStyle === rhs.headingStyle && lhs.codeBlockStyle === rhs.codeBlockStyle
+            && lhs.layoutDirection == rhs.layoutDirection
     }
 }
 
@@ -52,6 +55,7 @@ struct MarkdownTheme: Equatable {
     var textAttributes: [MarkdownInlineElement: AttributeContainer]
     var headings: [MarkdownBlock]
     var codeBlock: MarkdownBlock
+    var layoutDirection: LayoutDirection
 
     /// The default look of headings at levels 1 to 6.
     static let defaultHeadings = [
@@ -69,6 +73,7 @@ struct MarkdownTheme: Equatable {
         legibilityWeight = inputs.legibilityWeight
         blockSpacing = inputs.blockSpacing
         textAttributes = inputs.textAttributes
+        layoutDirection = inputs.layoutDirection
         headings = Self.defaultHeadings.enumerated().map { index, content in
             let configuration = MarkdownHeadingStyleConfiguration(
                 level: index + 1,
@@ -112,9 +117,11 @@ struct MarkdownTheme: Equatable {
             )
         }
         style.headings = headings.map(textStyle)
-        style.headingPadding = headings.map(\.padding)
+        style.headingPadding = headings.map { $0.padding(in: layoutDirection) }
+        style.headingBackgrounds = headings.map(\.background)
         style.code = textStyle(codeBlock)
-        style.codeBlockPadding = codeBlock.padding
+        style.codeBlockPadding = codeBlock.padding(in: layoutDirection)
+        style.codeBlockBackground = codeBlock.background
         style.codeSpan = inlineStyle(.codeSpan, over: style.codeSpan)
         style.link = inlineStyle(.link, over: style.link)
         if let blockSpacing {
@@ -148,7 +155,23 @@ extension MarkdownBlock {
         self.font = font
     }
 
-    var padding: BlockPadding {
-        BlockPadding(top: max(0, topPadding), bottom: max(0, bottomPadding))
+    /// Returns the padding with its leading and trailing space on the sides that a layout
+    /// direction gives them.
+    func padding(in direction: LayoutDirection) -> BlockPadding {
+        let leading = max(0, leadingPadding)
+        let trailing = max(0, trailingPadding)
+        let isLeftToRight = direction == .leftToRight
+        return BlockPadding(
+            top: max(0, topPadding),
+            left: isLeftToRight ? leading : trailing,
+            bottom: max(0, bottomPadding),
+            right: isLeftToRight ? trailing : leading
+        )
+    }
+
+    var background: BlockBackground? {
+        backgroundColor.map {
+            BlockBackground(color: UIColor($0), cornerRadius: max(0, cornerRadius))
+        }
     }
 }

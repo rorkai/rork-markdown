@@ -12,8 +12,9 @@ package import UIKit
 /// A waiting tile that comes on screen draws at once. A cell that scrolls in then draws only its
 /// visible tiles in the frame that adds it.
 ///
-/// Colours resolve when a tile draws, so a change of appearance or contrast draws the tiles again
-/// without a new layout. A tap on a link calls ``onOpenLink``, and VoiceOver reads each unit as
+/// Block backgrounds are layers below the tiles, one for each block near the visible area. Colors
+/// resolve when a tile draws, so a change of appearance or contrast draws the tiles again and
+/// recolors the backgrounds without a new layout. A tap on a link calls ``onOpenLink``, and VoiceOver reads each unit as
 /// one element, with headings marked as headers and links that can be activated.
 ///
 /// If ``allowsTextSelection`` is on, the reader selects text with a long press or a double tap
@@ -34,7 +35,7 @@ package final class MarkdownSurfaceView: UIView {
                     replyDidChange(anchorShift: shift)
                 }
             }
-            removeAllTiles()
+            removeAllLayers()
             pendingScroll = .none
             clearSelection()
             replyDidChange(anchorShift: 0)
@@ -150,6 +151,12 @@ package final class MarkdownSurfaceView: UIView {
     private let linkTap = UITapGestureRecognizer()
     private var tiles: [TileKey: TileLayer] = [:]
     private var reusableTiles: [TileLayer] = []
+
+    /// Holds the block backgrounds below every tile.
+    private let backgroundContainer = CALayer()
+
+    /// The background layers by the ids of their blocks.
+    private var backgrounds: [UInt64: BackgroundLayer] = [:]
     private weak var scrollView: UIScrollView?
     private var cachedElements: [Any]?
 
@@ -168,6 +175,7 @@ package final class MarkdownSurfaceView: UIView {
     package override init(frame: CGRect) {
         super.init(frame: frame)
         isOpaque = false
+        layer.insertSublayer(backgroundContainer, at: 0)
         linkTap.addTarget(self, action: #selector(openTappedLink))
         addGestureRecognizer(linkTap)
         registerForTraitChanges(
@@ -341,7 +349,7 @@ package final class MarkdownSurfaceView: UIView {
 
     private func updateTiles() {
         guard let reply, window != nil else {
-            removeAllTiles()
+            removeAllLayers()
             return
         }
         let shown = visibleRect()
@@ -356,7 +364,7 @@ package final class MarkdownSurfaceView: UIView {
             CGRect(x: bounds.minX, y: 0, width: bounds.width, height: reply.height)
         )
         guard !area.isNull, !area.isEmpty else {
-            removeAllTiles()
+            removeAllLayers()
             return
         }
         let scale = max(1, traitCollection.displayScale)
@@ -403,7 +411,7 @@ package final class MarkdownSurfaceView: UIView {
                 } else {
                     tilesOffScreen.append((tile, distance))
                 }
-                layer.insertSublayer(tile, at: 0)
+                layer.insertSublayer(tile, above: backgroundContainer)
                 tiles[key] = tile
             }
         }
@@ -413,6 +421,39 @@ package final class MarkdownSurfaceView: UIView {
         for (key, tile) in tiles where !needed.contains(key) {
             tiles[key] = nil
             recycle(tile)
+        }
+        updateBackgrounds(in: area, of: reply, scale: scale)
+    }
+
+    private func updateBackgrounds(in area: CGRect, of reply: ReplyLayout, scale: CGFloat) {
+        var needed: Set<UInt64> = []
+        for placed in reply.backgrounds(in: area) {
+            needed.insert(placed.id)
+            let top = Self.round(placed.frame.minY, scale: scale)
+            let frame = CGRect(
+                x: placed.frame.minX,
+                y: top,
+                width: placed.frame.width,
+                height: Self.round(placed.frame.maxY, scale: scale) - top
+            )
+            let box: BackgroundLayer
+            if let existing = backgrounds[placed.id] {
+                box = existing
+            } else {
+                box = BackgroundLayer()
+                backgroundContainer.addSublayer(box)
+                backgrounds[placed.id] = box
+            }
+            if box.background != placed.background {
+                box.configure(placed.background, traits: traitCollection)
+            }
+            if box.frame != frame {
+                box.frame = frame
+            }
+        }
+        for (id, box) in backgrounds where !needed.contains(id) {
+            backgrounds[id] = nil
+            box.removeFromSuperlayer()
         }
     }
 
@@ -455,13 +496,20 @@ package final class MarkdownSurfaceView: UIView {
         for tile in tiles.values {
             tile.update(traits: traitCollection, scale: scale)
         }
+        for box in backgrounds.values {
+            box.update(traits: traitCollection)
+        }
     }
 
-    private func removeAllTiles() {
+    private func removeAllLayers() {
         for tile in tiles.values {
             recycle(tile)
         }
         tiles.removeAll()
+        for box in backgrounds.values {
+            box.removeFromSuperlayer()
+        }
+        backgrounds.removeAll()
     }
 
     private func recycle(_ tile: TileLayer) {
@@ -633,6 +681,47 @@ final class TileLayer: CALayer {
         }
         context.translateBy(x: -origin.x, y: -origin.y)
         layout.draw(lines: lines, in: context, for: traits)
+    }
+}
+
+/// A layer that fills the box of a block's background.
+final class BackgroundLayer: CALayer {
+    /// The color and corners that the layer fills its box with.
+    private(set) var background: BlockBackground?
+
+    override init() {
+        super.init()
+        cornerCurve = .continuous
+    }
+
+    override init(layer: Any) {
+        super.init(layer: layer)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("BackgroundLayer is created in code only.")
+    }
+
+    /// Fills the layer with a background.
+    ///
+    /// - Parameters:
+    ///   - background: The color and corners of the box.
+    ///   - traits: The traits that the color resolves with.
+    func configure(_ background: BlockBackground, traits: UITraitCollection) {
+        self.background = background
+        cornerRadius = background.cornerRadius
+        update(traits: traits)
+    }
+
+    /// Resolves the color again with new traits.
+    func update(traits: UITraitCollection) {
+        backgroundColor = background?.color.resolvedColor(with: traits).cgColor
+    }
+
+    /// Returns no action for any change, so a box follows its block without animating.
+    override func action(forKey event: String) -> (any CAAction)? {
+        nil
     }
 }
 
