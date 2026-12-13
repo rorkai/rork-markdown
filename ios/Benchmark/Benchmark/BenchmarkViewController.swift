@@ -315,6 +315,10 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             guard let self else {
                 return
             }
+            var lags: [Double] = []
+            if let highlighter, let streamed {
+                lags = streamed.colourLags(highlighter.returns).sorted()
+            }
             let report = Report(
                 scenario: scenario.kind.rawValue,
                 device: Self.deviceName,
@@ -322,7 +326,13 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                 codeLines: scenario.kind == .streamCode ? scenario.codeLines : nil,
                 layoutMilliseconds: layoutMilliseconds,
                 result: result,
-                highlighter: highlighter?.calls
+                highlighter: highlighter?.calls,
+                colourLag: lags.isEmpty
+                    ? nil
+                    : ColourLag(
+                        medianMilliseconds: lags[lags.count / 2],
+                        longestMilliseconds: lags[lags.count - 1]
+                    )
             )
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
@@ -350,6 +360,15 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
 
         /// The calls of the run's highlighter, or `nil` when the run colours no code.
         var highlighter: BenchmarkHighlighter.Calls?
+
+        /// How long the code lines that ended during the run waited for a highlighter call to
+        /// return with them, or `nil` when the run colours no code.
+        var colourLag: ColourLag?
+    }
+
+    private struct ColourLag: Encodable {
+        var medianMilliseconds: Double
+        var longestMilliseconds: Double
     }
 
     private static var deviceName: String {

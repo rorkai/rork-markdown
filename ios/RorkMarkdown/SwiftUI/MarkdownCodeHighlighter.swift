@@ -14,6 +14,10 @@ public import SwiftUI
 /// most one call for a block at a time. If more lines end during a call, the view waits for the
 /// call to return and then passes only the newest text.
 ///
+/// After each call, the view waits as long as the call took before it calls again for the same
+/// block. The calls for one block then take at most half of one core, however long each call
+/// takes. A slow highlighter colours new lines later instead of taking more time.
+///
 /// Each call receives the block from its first line, so the time that a streamed block spends in
 /// calls grows with the number of its lines times its length. Prepare what the highlighter needs,
 /// such as compiled patterns, once and not in every call.

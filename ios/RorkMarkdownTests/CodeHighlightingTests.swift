@@ -25,6 +25,70 @@ private final class RecordingHighlighter: MarkdownCodeHighlighter {
     }
 }
 
+/// A highlighter call with the time it took, or a wait of the reply after a call.
+private enum HighlightEvent {
+    case call(text: String, duration: Duration)
+    case pause(Duration)
+}
+
+/// Records highlighter calls and pauses in the order they happen.
+private final class HighlightLog: Sendable {
+    private let recorded = Mutex<[HighlightEvent]>([])
+
+    var events: [HighlightEvent] {
+        recorded.withLock { $0 }
+    }
+
+    func record(_ event: HighlightEvent) {
+        recorded.withLock { $0.append(event) }
+    }
+}
+
+/// Colours each `let` and logs each call with the time it took.
+private struct LoggingHighlighter: MarkdownCodeHighlighter {
+    let log: HighlightLog
+
+    func highlights(for code: MarkdownCode) -> [MarkdownCodeHighlight] {
+        let clock = ContinuousClock()
+        let start = clock.now
+        let highlights = code.text.ranges(of: "let").map {
+            MarkdownCodeHighlight(range: $0, color: Color(uiColor: .systemRed))
+        }
+        log.record(.call(text: code.text, duration: clock.now - start))
+        return highlights
+    }
+
+    static func == (lhs: LoggingHighlighter, rhs: LoggingHighlighter) -> Bool {
+        lhs.log === rhs.log
+    }
+}
+
+@MainActor
+@Test("A block waits as long as its last highlighter call took before it calls again")
+func blockWaitsAfterEachCall() async throws {
+    let log = HighlightLog()
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        pause: { log.record(.pause($0)) }
+    )
+    document.layout.codeHighlighter = CodeHighlighter(LoggingHighlighter(log: log))
+    document.update(text: "```swift\nlet a = 1\n", isComplete: false)
+    document.update(text: "```swift\nlet a = 1\nlet b = 2\n", isComplete: false)
+    await document.layout.laidOut()
+    let events = log.events
+    try #require(events.count == 4)
+    guard case let .call(first, callDuration) = events[0], case let .pause(pause) = events[1],
+        case let .call(second, _) = events[2], case .pause = events[3]
+    else {
+        Issue.record("Expected a call, a pause, a call and a pause, got \(events)")
+        return
+    }
+    #expect(first == "let a = 1")
+    #expect(second == "let a = 1\nlet b = 2")
+    #expect(pause >= callDuration)
+}
+
 @MainActor
 @Test("Lines that end during a highlighter call reach the highlighter in one later call")
 func linesDuringACallWaitForOneLaterCall() async {

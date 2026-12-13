@@ -119,9 +119,11 @@ package final class ReplyLayout {
     /// and once more for a block whose last line has no line break when ``isComplete`` turns
     /// `true`. Each block has at
     /// most one call at a time, and lines that end during a call wait for it to return, so a
-    /// block gets one more call with its newest lines and not one for each line. A block lays out
-    /// again from the first unit whose colours changed. Another highlighter clears every block's
-    /// colours and calls the new one.
+    /// block gets one more call with its newest lines and not one for each line. After each call,
+    /// the block waits as long as the call took before it calls again, so the calls for one block
+    /// take at most half of one core however slow the highlighter is. A block lays out again from
+    /// the first unit whose colours changed. Another highlighter clears every block's colours and
+    /// calls the new one.
     package var codeHighlighter: CodeHighlighter? {
         didSet {
             guard codeHighlighter != oldValue else {
@@ -274,6 +276,9 @@ package final class ReplyLayout {
 
         /// The first line whose colours changed, or `nil` if none did.
         let firstChange: Int?
+
+        /// The time that the call took, from joining the lines to comparing the colours.
+        let duration: Duration
     }
 
     private struct LaidOutBlock {
@@ -312,12 +317,18 @@ package final class ReplyLayout {
     /// Starts each layout job on the main actor some time after the reply asks for it.
     private let schedule: JobScheduler
 
+    /// Waits after each highlighter call before the block may call the highlighter again.
+    private let pause: HighlightPause
+
     /// A function that runs the start of a layout job on the main actor later, such as in a new
     /// task.
     package typealias JobScheduler =
         @MainActor (
             _ start: @escaping @MainActor @Sendable () -> Void
         ) -> Void
+
+    /// A function that returns once a duration has passed, such as by sleeping.
+    package typealias HighlightPause = @MainActor (_ duration: Duration) async -> Void
 
     /// Creates an empty reply.
     ///
@@ -327,14 +338,18 @@ package final class ReplyLayout {
     ///   - schedule: Runs the start of each layout job later. A job takes the blocks that wait
     ///     for layout when it starts, so blocks that a first layout lays out before then stay out
     ///     of it. Tests pass their own function to choose that moment.
+    ///   - pause: Waits as long as a highlighter call took before the block calls the highlighter
+    ///     again. Tests pass their own function to see each wait without waiting.
     package init(
         width: CGFloat,
         style: LayoutStyle,
-        schedule: @escaping JobScheduler = { start in Task { start() } }
+        schedule: @escaping JobScheduler = { start in Task { start() } },
+        pause: @escaping HighlightPause = { duration in try? await Task.sleep(for: duration) }
     ) {
         self.width = width
         self.style = style
         self.schedule = schedule
+        self.pause = pause
     }
 
     /// Applies the changes of one patch, or the text that an append adds to a plain text tail.
@@ -1434,32 +1449,46 @@ package final class ReplyLayout {
         }
     }
 
-    /// Shows the colours of a highlighter call, and calls the highlighter again if more lines of
-    /// the block ended in the meantime.
+    /// Shows the colours of a highlighter call, then waits as long as the call took before the
+    /// block may call the highlighter again.
     private func finishHighlight(
         _ result: HighlightResult,
         key: Key,
         version: UInt64,
         generation: UInt64
     ) {
+        guard let index = positions[key], entries[index].version == version else {
+            runningHighlights -= 1
+            resumeIdleWaiters()
+            return
+        }
+        if generation == highlighterGeneration {
+            entries[index].codeColors = result.colors
+            if let line = result.firstChange {
+                layOutAgain(at: index, fromUnit: line / LayoutUnits.linesPerUnit)
+                startJob()
+            }
+        }
+        let pause = pause
+        Task { [weak self] in
+            await pause(result.duration)
+            self?.finishPause(key: key, version: version, generation: generation)
+        }
+    }
+
+    /// Calls the highlighter again after the wait that follows a call, if more lines of the block
+    /// ended in the meantime or the highlighter changed.
+    private func finishPause(key: Key, version: UInt64, generation: UInt64) {
         runningHighlights -= 1
         defer { resumeIdleWaiters() }
         guard let index = positions[key], entries[index].version == version else {
             return
         }
         entries[index].isHighlighting = false
-        let isCurrent = generation == highlighterGeneration
-        if isCurrent {
-            entries[index].codeColors = result.colors
-            if let line = result.firstChange {
-                layOutAgain(at: index, fromUnit: line / LayoutUnits.linesPerUnit)
-            }
-        }
-        if entries[index].needsHighlight || !isCurrent {
+        if entries[index].needsHighlight || generation != highlighterGeneration {
             entries[index].needsHighlight = false
             highlightIfNeeded(at: index)
         }
-        startJob()
     }
 
     /// Lays a block out again from one of its units, after something other than its records
@@ -1477,6 +1506,8 @@ package final class ReplyLayout {
         _ request: HighlightRequest,
         with highlighter: CodeHighlighter
     ) async -> HighlightResult {
+        let clock = ContinuousClock()
+        let start = clock.now
         var lines: [String] = []
         for unit in request.units where lines.count < request.lineCount {
             lines.append(contentsOf: unit.codeLines())
@@ -1490,9 +1521,11 @@ package final class ReplyLayout {
             let code = MarkdownCode(text: text, language: request.language)
             colors = CodeColors(highlighter.highlights(for: code), lines: lines, text: text)
         }
+        let firstChange = colors.firstDifference(from: request.previous)
         return HighlightResult(
             colors: colors,
-            firstChange: colors.firstDifference(from: request.previous)
+            firstChange: firstChange,
+            duration: clock.now - start
         )
     }
 

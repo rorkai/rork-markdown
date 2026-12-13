@@ -15,13 +15,25 @@ final class BenchmarkHighlighter: MarkdownCodeHighlighter {
         var longestMilliseconds: Double = 0
     }
 
+    /// The number of lines that a call received and when it returned.
+    struct Return {
+        var lines: Int
+        var time: ContinuousClock.Instant
+    }
+
     private let recorded = Mutex(Calls())
+    private let recordedReturns = Mutex<[Return]>([])
 
     private static let keywords: Set<Substring> = ["else", "func", "guard", "let", "return"]
 
     /// The calls so far.
     var calls: Calls {
         recorded.withLock { $0 }
+    }
+
+    /// The returns of the calls so far, oldest first.
+    var returns: [Return] {
+        recordedReturns.withLock { $0 }
     }
 
     func highlights(for code: MarkdownCode) -> [MarkdownCodeHighlight] {
@@ -43,6 +55,8 @@ final class BenchmarkHighlighter: MarkdownCodeHighlighter {
             $0.milliseconds += milliseconds
             $0.longestMilliseconds = max($0.longestMilliseconds, milliseconds)
         }
+        let lines = code.text.utf8.count { $0 == UInt8(ascii: "\n") } + 1
+        recordedReturns.withLock { $0.append(Return(lines: lines, time: ContinuousClock.now)) }
         return highlights
     }
 
