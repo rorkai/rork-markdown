@@ -631,14 +631,15 @@ impl Inlines {
                 end: at,
             })),
             Tail::Label(label) => match normalize(&String::from_utf8_lossy(&label.text)) {
-                Some(label) => Outcome::Act(Act::Close(references.get(&label).map_or(
-                    Close::Text,
-                    |definition| Close::Link {
-                        destination: definition.destination.clone(),
-                        title: definition.title.clone(),
-                        end: at,
-                    },
-                ))),
+                Some(label) => Outcome::Act(Act::Close(
+                    references
+                        .expand(&label, at.offset)
+                        .map_or(Close::Text, |definition| Close::Link {
+                            destination: definition.destination.clone(),
+                            title: definition.title.clone(),
+                            end: at,
+                        }),
+                )),
                 None => self.bracket_label(references, at),
             },
         }
@@ -656,7 +657,7 @@ impl Inlines {
                 self.label.bracket == Some(bracket.index) && self.label.characters <= LABEL_LIMIT
             })
             .and_then(|_| normalize(&String::from_utf8_lossy(&self.label.text)))
-            .and_then(|label| references.get(&label));
+            .and_then(|label| references.expand(&label, end.offset));
         Outcome::Act(Act::Close(definition.map_or(Close::Text, |definition| {
             Close::Link {
                 destination: definition.destination.clone(),

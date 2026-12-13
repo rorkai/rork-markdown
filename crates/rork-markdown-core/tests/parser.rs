@@ -199,6 +199,14 @@ fn a_link_to_a_definition_later_in_the_reply_shows_at_the_finish() {
 }
 
 #[test]
+fn reference_links_copy_at_most_as_much_text_as_the_reply_holds_or_100_000_bytes() {
+    let text = format!("[a]: /{}\n\nx [a] [a]\n", "d".repeat(60_000));
+    let blocks = parsed(&text, true);
+    assert_eq!(blocks.matches("link ").count(), 1);
+    assert!(blocks.ends_with("text 60013..60017 \" [a]\"\n"));
+}
+
+#[test]
 fn a_tab_that_code_strips_in_part_shows_the_columns_it_keeps() {
     assert_eq!(
         shown(&["  ```\n\tx\n"]),

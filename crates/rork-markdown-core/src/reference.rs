@@ -7,6 +7,12 @@ use crate::characters;
 use crate::definition::{LABEL_LIMIT, PARENTHESES_LIMIT};
 use crate::escape::unescape;
 
+/// The bytes of destinations and titles that reference links may copy from their definitions
+/// however short the reply is so far.
+///
+/// See [`References::expand`] for the bound that grows with the reply.
+const EXPANSION_FLOOR: usize = 100_000;
+
 /// What a link reference definition gives the links that name its label.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Definition {
@@ -22,6 +28,8 @@ pub struct References {
     /// The hashes of the labels that a lookup missed.
     missed: HashSet<u64>,
     hasher: RandomState,
+    /// The bytes of destinations and titles that reference links copied so far.
+    expanded: usize,
 }
 
 impl References {
@@ -45,14 +53,27 @@ impl References {
         self.definitions.entry(label).or_insert(definition);
     }
 
-    /// Returns the definition that holds a normalized label, and remembers the label when none
-    /// does.
-    pub fn get(&mut self, label: &str) -> Option<&Definition> {
-        let found = self.definitions.get(label);
-        if found.is_none() {
+    /// Returns the definition that holds a normalized label for a reference link whose text
+    /// ends at byte `end` of the reply, and counts the destination and title that the link
+    /// copies.
+    ///
+    /// Returns `None` when no definition holds the label, and remembers the label then. Also
+    /// returns `None` when the copy would take the bytes that reference links copied past `end`
+    /// or past [`EXPANSION_FLOOR`], whichever is larger. A long definition that many short links
+    /// name would otherwise make the model and its patches grow with the square of the reply.
+    /// The bound depends only on where the link ends, so a reply that streams in decides each
+    /// link as one push of the same text does.
+    pub fn expand(&mut self, label: &str, end: usize) -> Option<&Definition> {
+        let Some(definition) = self.definitions.get(label) else {
             self.missed.insert(self.hasher.hash_one(label));
+            return None;
+        };
+        let expanded = self.expanded + definition.destination.len() + definition.title.len();
+        if expanded > end.max(EXPANSION_FLOOR) {
+            return None;
         }
-        found
+        self.expanded = expanded;
+        Some(definition)
     }
 
     /// Returns whether a definition now holds a label that a lookup missed, or one whose hash
@@ -65,9 +86,11 @@ impl References {
                 .any(|label| self.missed.contains(&self.hasher.hash_one(label)))
     }
 
-    /// Forgets the labels that lookups missed.
-    pub fn forget_missed(&mut self) {
+    /// Forgets the labels that lookups missed and the bytes that links copied, before the reply
+    /// is read again from its start.
+    pub fn restart(&mut self) {
         self.missed = HashSet::new();
+        self.expanded = 0;
     }
 }
 

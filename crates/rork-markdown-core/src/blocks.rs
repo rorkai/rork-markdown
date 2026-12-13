@@ -364,7 +364,7 @@ impl Blocks {
         self.close_all(source);
         if self.references.defines_missed() {
             let mut references = std::mem::take(&mut self.references);
-            references.forget_missed();
+            references.restart();
             let strings = self.model.take_strings();
             *self = Self::new();
             self.references = references;
