@@ -69,7 +69,7 @@ const LEADERS: [&str; 44] = [
 ];
 
 /// Words and inline syntax, with text that UTF-8 and UTF-16 encode in more than one unit.
-const WORDS: [&str; 48] = [
+const WORDS: [&str; 56] = [
     "word",
     "alpha beta",
     "`code`",
@@ -118,6 +118,14 @@ const WORDS: [&str; 48] = [
     "~a~",
     "~~",
     "~~~",
+    "www.example.com",
+    "https://a.example/b_c?d=(e)",
+    "(www.a.example).",
+    "a.b@example.com",
+    "mailto:a@b.example",
+    "xmpp:a@b.example/c",
+    "@",
+    "http://",
 ];
 
 /// Line ends, weighted toward LF, with a hard break and a missing end among them.

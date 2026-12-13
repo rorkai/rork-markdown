@@ -1,0 +1,527 @@
+//! Finds the URLs and email addresses that `GitHub` Flavored Markdown links without angle
+//! brackets, as comrak 1.4.0 reads them (2026-12-13).
+//!
+//! A URL starts with `www.`, or with `http://`, `https://` or `ftp://` in any case, and runs up
+//! to the next space, tab or `<`. A `www.` counts at the start of a line or after a space, a tab
+//! or one of `*_~(`, and a scheme counts when no ASCII letter comes right before it. Trailing
+//! punctuation then leaves the URL, and so do a `)` without a `(` to match it inside the URL and
+//! a trailing character reference such as `&amp;`. What is left must hold a valid domain right
+//! after the prefix.
+//!
+//! An email address is a local part made of ASCII letters, digits and the characters `.+-_`,
+//! then an `@` and a domain. It may start with `mailto:` or `xmpp:`, and an `xmpp:` address may
+//! end in a resource after a `/`. An address ends where a character reference starts, while
+//! comrak 1.4.0 links no address at all when a reference next to it shows such a character
+//! (2026-12-13).
+
+use super::delimiters::Delimiters;
+
+/// What the bytes at the start of a URL say about its prefix.
+enum Prefix {
+    /// The bytes cannot start a URL.
+    No,
+    /// The bytes that arrived so far start a prefix, which needs more of them.
+    More,
+    /// `www.`, which the domain includes.
+    Www,
+    /// A scheme and `://`, of the given length.
+    Scheme(usize),
+}
+
+/// The schemes that a URL may start with, followed by `://`.
+const SCHEMES: [&[u8]; 3] = [b"http://", b"https://", b"ftp://"];
+
+/// A URL that starts at the cursor, read up to `at`.
+#[derive(Clone, Copy, Debug)]
+pub struct Url {
+    at: usize,
+    phase: Phase,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Phase {
+    Prefix,
+    /// The domain starts at `start`, which is the start of the URL for `www.`.
+    Domain {
+        start: usize,
+        www: bool,
+    },
+    /// The domain has ended, and the bytes after it decide where the URL ends.
+    After {
+        domain: Domain,
+        /// How many more `)` than `(` the URL holds so far.
+        excess: isize,
+        /// Whether the domain is valid as it is. An invalid one can still turn valid when
+        /// trailing punctuation reaches back into it, so the bytes after it are read only while
+        /// they could all leave the URL.
+        valid: bool,
+        /// The letters after a `&` while the bytes after an invalid domain might end in a
+        /// character reference.
+        letters: Option<usize>,
+    },
+}
+
+/// The domain of a URL, by byte offsets.
+#[derive(Clone, Copy, Debug)]
+struct Domain {
+    start: usize,
+    end: usize,
+    www: bool,
+}
+
+/// What reading a URL led to.
+pub enum Read {
+    Wait(Url),
+    /// The bytes do not make a URL. A `www.` URL whose domain ends at `dead` fails for every
+    /// `www.` that starts inside that domain too.
+    Fail {
+        dead: Option<usize>,
+    },
+    /// A URL ends at `end`, and `www` tells whether its destination needs `http://` in front.
+    Found {
+        end: usize,
+        www: bool,
+    },
+}
+
+impl Url {
+    pub fn new(start: usize) -> Self {
+        Self {
+            at: start,
+            phase: Phase::Prefix,
+        }
+    }
+
+    /// Reads on in a URL that starts at `start` in a line whose content that arrived ends at
+    /// `limit`, and `closed` tells whether more of it can arrive.
+    pub fn read(mut self, bytes: &[u8], start: usize, limit: usize, closed: bool) -> Read {
+        loop {
+            match self.phase {
+                Phase::Prefix => match prefix(&bytes[start..limit]) {
+                    Prefix::No => return Read::Fail { dead: None },
+                    Prefix::More if closed => return Read::Fail { dead: None },
+                    Prefix::More => return Read::Wait(self),
+                    Prefix::Www => {
+                        self.at = start + 4;
+                        self.phase = Phase::Domain { start, www: true };
+                    }
+                    Prefix::Scheme(length) => {
+                        self.at = start + length;
+                        self.phase = Phase::Domain {
+                            start: start + length,
+                            www: false,
+                        };
+                    }
+                },
+                Phase::Domain { start: first, www } => {
+                    while self.at < limit && domain_byte(bytes[self.at]) {
+                        self.at += 1;
+                    }
+                    if self.at == limit && !closed {
+                        return Read::Wait(self);
+                    }
+                    let domain = Domain {
+                        start: first,
+                        end: self.at,
+                        www,
+                    };
+                    self.phase = Phase::After {
+                        domain,
+                        excess: 0,
+                        valid: valid_domain(&bytes[first..self.at], www),
+                        letters: None,
+                    };
+                }
+                Phase::After {
+                    domain,
+                    mut excess,
+                    valid,
+                    mut letters,
+                } => {
+                    let fail = Read::Fail {
+                        dead: domain.www.then_some(domain.end),
+                    };
+                    while self.at < limit && !ends_url(bytes[self.at]) {
+                        let byte = bytes[self.at];
+                        match byte {
+                            b'(' => excess -= 1,
+                            b')' => excess += 1,
+                            _ => {}
+                        }
+                        if !valid {
+                            letters = match (letters, byte) {
+                                (Some(count), byte) if byte.is_ascii_alphabetic() => {
+                                    Some(count + 1)
+                                }
+                                (Some(count), b';') if count > 0 => None,
+                                (None, b'&') => Some(0),
+                                (None, byte) if trailing(byte) || matches!(byte, b';' | b')') => {
+                                    None
+                                }
+                                _ => return fail,
+                            };
+                        }
+                        self.at += 1;
+                    }
+                    if self.at == limit && !closed {
+                        self.phase = Phase::After {
+                            domain,
+                            excess,
+                            valid,
+                            letters,
+                        };
+                        return Read::Wait(self);
+                    }
+                    let end = trim(bytes, start, self.at, excess);
+                    let kept = domain.end.min(end).max(domain.start);
+                    return if end > domain.end && valid
+                        || end <= domain.end && valid_domain(&bytes[domain.start..kept], domain.www)
+                    {
+                        Read::Found {
+                            end,
+                            www: domain.www,
+                        }
+                    } else {
+                        fail
+                    };
+                }
+            }
+        }
+    }
+}
+
+/// An email address whose `@` is at the cursor, read up to `at`.
+#[derive(Clone, Copy, Debug)]
+pub struct Email {
+    /// Where the address starts, at its local part or at its `mailto:` or `xmpp:`.
+    pub start: usize,
+    /// Whether the address starts with `mailto:` or `xmpp:`, so that its text is its
+    /// destination.
+    pub prefixed: bool,
+    xmpp: bool,
+    at: usize,
+    /// Where the resource of an `xmpp:` address starts, once the `/` before it arrived.
+    resource: Option<usize>,
+    /// For each kind of run of `_` that can close, whether a run before it opens for it, once
+    /// the delimiters were asked. Bit `2 * key` tells that the answer is known and the bit
+    /// after it holds the answer.
+    openers: u16,
+    /// The URL that starts at `at` inside the domain, while it waits for the bytes that decide
+    /// it.
+    pub url: Option<Url>,
+}
+
+/// What reading an email address led to.
+pub enum Mail {
+    Wait(Email),
+    Fail,
+    Found {
+        end: usize,
+    },
+    /// The run of `_` from `at` to `end` inside the domain ends the domain when it closes
+    /// emphasis that opened before the address.
+    Run {
+        email: Email,
+        at: usize,
+        end: usize,
+    },
+    /// A URL may start at `at` inside the domain, and the domain ends there when it does.
+    Url {
+        email: Email,
+        at: usize,
+    },
+}
+
+impl Email {
+    /// Starts an address whose `@` is at `at`, or returns `None` when the text before it holds
+    /// no local part. `text` is where the stretch of the line that an address may start in
+    /// begins, and `first` is where the line starts.
+    ///
+    /// A `mailto:` or `xmpp:` counts when no ASCII letter comes right before it. The address then
+    /// also takes the characters of a local part right before it, as comrak 1.4.0 does
+    /// (2026-12-13), so `1mailto:a@b.c` is one address.
+    pub fn new(bytes: &[u8], text: usize, first: usize, at: usize) -> Option<Self> {
+        let mut local = at;
+        while local > text && local_byte(bytes[local - 1]) {
+            local -= 1;
+        }
+        let prefix = [(&b"mailto:"[..], false), (&b"xmpp:"[..], true)]
+            .into_iter()
+            .find(|(prefix, _)| {
+                local >= text + prefix.len()
+                    && bytes[local - prefix.len()..local] == **prefix
+                    && (local - prefix.len() == first
+                        || !bytes[local - prefix.len() - 1].is_ascii_alphabetic())
+            });
+        if prefix.is_none() && local == at {
+            return None;
+        }
+        let mut start = prefix.map_or(local, |(prefix, _)| local - prefix.len());
+        while prefix.is_some() && start > text && local_byte(bytes[start - 1]) {
+            start -= 1;
+        }
+        Some(Self {
+            start,
+            prefixed: prefix.is_some(),
+            xmpp: prefix.is_some_and(|(_, xmpp)| xmpp),
+            at: at + 1,
+            resource: None,
+            openers: 0,
+            url: None,
+        })
+    }
+
+    /// Reads on in an address whose `@` is at `at`, in a line whose content that arrived ends at
+    /// `limit`, and `closed` tells whether more of it can arrive.
+    ///
+    /// comrak 1.4.0 links URLs before it looks for email addresses in the text left between them
+    /// (2026-12-13). So a URL that starts inside the domain ends the domain, and so does a run of
+    /// `_` that closes emphasis around the address. [`Mail::Run`] and [`Mail::Url`] hand such a
+    /// place back to the caller, and `ends` gives the caller's answer for the place at `self.at`
+    /// once it has one.
+    pub fn read(
+        mut self,
+        bytes: &[u8],
+        at: usize,
+        limit: usize,
+        closed: bool,
+        ends: Option<bool>,
+    ) -> Mail {
+        if let Some(first) = self.resource {
+            return self.resource(bytes, first, limit, closed);
+        }
+        let mut ends = ends;
+        while self.at < limit && email_domain_byte(bytes[self.at]) {
+            let byte = bytes[self.at];
+            if byte == b'.' {
+                match bytes.get(self.at + 1).filter(|_| self.at + 1 < limit) {
+                    Some(next) if next.is_ascii_alphanumeric() => {
+                        self.at += 1;
+                        continue;
+                    }
+                    None if !closed => return Mail::Wait(self),
+                    _ => break,
+                }
+            }
+            let run = byte == b'_';
+            if !run && !starts(bytes, self.at, at, limit) {
+                self.at += 1;
+                continue;
+            }
+            match ends.take() {
+                Some(true) => break,
+                Some(false) if run => {
+                    while self.at < limit && bytes[self.at] == b'_' {
+                        self.at += 1;
+                    }
+                }
+                Some(false) => self.at += 1,
+                None if run => {
+                    let mut end = self.at;
+                    while end < limit && bytes[end] == b'_' {
+                        end += 1;
+                    }
+                    return Mail::Run {
+                        email: self,
+                        at: self.at,
+                        end,
+                    };
+                }
+                None => {
+                    return Mail::Url {
+                        email: self,
+                        at: self.at,
+                    };
+                }
+            }
+        }
+        if self.at == limit && !closed {
+            return Mail::Wait(self);
+        }
+        let end = self.at;
+        if end < limit && bytes[end] == b'@' {
+            return Mail::Fail;
+        }
+        let domain = &bytes[at + 1..end];
+        if !domain.contains(&b'.') || !domain.last().is_some_and(u8::is_ascii_alphabetic) {
+            return Mail::Fail;
+        }
+        if self.xmpp && end < limit && bytes[end] == b'/' {
+            self.resource = Some(end + 1);
+            self.at = end + 1;
+            return self.resource(bytes, end + 1, limit, closed);
+        }
+        Mail::Found { end }
+    }
+
+    /// Reads the resource of an `xmpp:` address, which starts at `first`.
+    fn resource(mut self, bytes: &[u8], first: usize, limit: usize, closed: bool) -> Mail {
+        while self.at < limit
+            && (bytes[self.at].is_ascii_alphanumeric()
+                || matches!(bytes[self.at], b'.' | b'-' | b'_' | b'/'))
+        {
+            self.at += 1;
+        }
+        if self.at == limit && !closed {
+            return Mail::Wait(self);
+        }
+        if self.at < limit && bytes[self.at] == b'@' {
+            return Mail::Fail;
+        }
+        let mut end = self.at;
+        while end > first && bytes[end - 1] == b'.' {
+            end -= 1;
+        }
+        if end == first || bytes[end - 1] == b'/' {
+            return Mail::Fail;
+        }
+        Mail::Found { end }
+    }
+
+    /// Returns whether a run of `_` that can close, `length` bytes long, finds a run before it in
+    /// `delimiters` that opens for it.
+    ///
+    /// The delimiters do not change while the address waits, so the answer for each kind of run
+    /// is kept, and a domain with many runs of `_` asks at most once for each kind.
+    pub fn opener(&mut self, delimiters: &Delimiters, length: usize, open: bool) -> bool {
+        let key = usize::from(open) * 3 + length % 3;
+        if self.openers & (1 << (2 * key)) == 0 {
+            let found = delimiters.opens_for(b'_', length, open);
+            self.openers |= (1 << (2 * key)) | (u16::from(found) << (2 * key + 1));
+        }
+        self.openers & (1 << (2 * key + 1)) != 0
+    }
+}
+
+/// Returns whether the byte at `at` may start a URL or an email address, judged by the byte
+/// before it and the bytes after it that arrived, when the line starts at `first` and its
+/// content that arrived ends at `limit`.
+pub fn starts(bytes: &[u8], at: usize, first: usize, limit: usize) -> bool {
+    let before = (at > first).then(|| bytes[at - 1]);
+    let next = |offset: usize, wanted: u8| {
+        bytes
+            .get(at + offset)
+            .filter(|_| at + offset < limit)
+            .is_none_or(|byte| byte.eq_ignore_ascii_case(&wanted))
+    };
+    match bytes[at] {
+        b'w' => {
+            before.is_none_or(|byte| matches!(byte, b' ' | b'\t' | b'*' | b'_' | b'~' | b'('))
+                && next(1, b'w')
+                && next(2, b'w')
+                && next(3, b'.')
+        }
+        b'h' | b'H' | b'f' | b'F' => {
+            before.is_none_or(|byte| !byte.is_ascii_alphabetic()) && next(1, b't')
+        }
+        b'@' => true,
+        _ => false,
+    }
+}
+
+/// Reads the prefix of a URL from the bytes that arrived.
+fn prefix(bytes: &[u8]) -> Prefix {
+    if bytes.first() == Some(&b'w') {
+        let length = bytes.len().min(4);
+        return if bytes[..length] != b"www."[..length] {
+            Prefix::No
+        } else if length < 4 {
+            Prefix::More
+        } else {
+            Prefix::Www
+        };
+    }
+    let mut more = false;
+    for scheme in SCHEMES {
+        let length = bytes.len().min(scheme.len());
+        if bytes[..length].eq_ignore_ascii_case(&scheme[..length]) {
+            if length == scheme.len() {
+                return Prefix::Scheme(length);
+            }
+            more = true;
+        }
+    }
+    if more { Prefix::More } else { Prefix::No }
+}
+
+/// Returns whether a byte may be part of the domain of a URL. comrak 1.4.0 counts a backslash as
+/// part of the domain (2026-12-13), so `http://a.b\\_c` fails as a domain with `_` in its last
+/// part.
+fn domain_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'\\') || byte >= 0x80
+}
+
+/// Returns whether a byte ends a URL.
+fn ends_url(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | b'<')
+}
+
+/// Returns whether a byte leaves the end of a URL as trailing punctuation.
+fn trailing(byte: u8) -> bool {
+    matches!(
+        byte,
+        b'?' | b'!' | b'.' | b',' | b':' | b'*' | b'_' | b'~' | b'"' | b'\''
+    )
+}
+
+/// Returns whether a byte may be part of the domain of an email address.
+fn email_domain_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_')
+}
+
+/// Returns whether a byte may be part of the local part of an email address.
+fn local_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'+' | b'-' | b'_')
+}
+
+/// Returns where a URL from `start` to `end` ends once trailing punctuation, a `)` that no `(`
+/// matches and a trailing character reference leave it. `excess` is how many more `)` than `(`
+/// the URL holds.
+fn trim(bytes: &[u8], start: usize, mut end: usize, mut excess: isize) -> usize {
+    while end > start {
+        let last = bytes[end - 1];
+        if trailing(last) {
+            end -= 1;
+        } else if last == b';' {
+            let mut letters = end - 1;
+            while letters > start && bytes[letters - 1].is_ascii_alphabetic() {
+                letters -= 1;
+            }
+            end = if letters < end - 1 && letters > start && bytes[letters - 1] == b'&' {
+                letters - 1
+            } else {
+                end - 1
+            };
+        } else if last == b')' && excess > 0 {
+            excess -= 1;
+            end -= 1;
+        } else {
+            break;
+        }
+    }
+    end
+}
+
+/// Returns whether the domain of a URL is valid.
+///
+/// A `www.` domain needs another `.` after its first, and the domain after a scheme starts with
+/// a letter, a digit or a character outside ASCII. The last two parts between periods hold no
+/// `_`.
+fn valid_domain(domain: &[u8], www: bool) -> bool {
+    let Some(&first) = domain.first() else {
+        return false;
+    };
+    if www {
+        if !domain.get(4..).is_some_and(|rest| rest.contains(&b'.')) {
+            return false;
+        }
+    } else if !(first.is_ascii_alphanumeric() || first >= 0x80) {
+        return false;
+    }
+    let tail = domain
+        .iter()
+        .rposition(|&byte| byte == b'.')
+        .and_then(|last| domain[..last].iter().rposition(|&byte| byte == b'.'))
+        .map_or(0, |second| second + 1);
+    !domain[tail..].contains(&b'_')
+}

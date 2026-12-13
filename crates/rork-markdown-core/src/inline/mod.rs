@@ -13,9 +13,18 @@
 //! or a bracket and the text after its `]` make a link, the model puts the records between them
 //! in a container. A run of more than two `~` is text.
 //!
+//! A URL or an email address without angle brackets becomes a link, as [`bare`] reads them,
+//! unless a bracket waits. The local part of an email address arrives before its `@`, so the
+//! model takes back the text that showed it. The local part starts after the last record and
+//! after the last run of `_` that could open or that closed emphasis. comrak 1.4.0 looks for
+//! email addresses only once the paragraph has ended (2026-12-13). So it keeps a run of `_` that
+//! never matched in the address, and it can link an address inside brackets that turned into
+//! text.
+//!
 //! The bytes that this reads are the inline content of `CommonMark`. Each line starts at its first
 //! byte that is not a space or a tab, and the line endings between lines are part of it.
 
+mod bare;
 mod delimiters;
 mod tag;
 mod tail;
@@ -29,6 +38,7 @@ use crate::escape::{self, Reference, Step};
 use crate::model::{DEPTH_LIMIT, Model, Run, Wrap, at, record, text};
 use crate::reference::{References, normalize};
 use crate::source::Source;
+use bare::{Email, Mail, Read, Url};
 use delimiters::{Delimiters, Match};
 use tag::{Found, Tag};
 use tail::Tail;
@@ -70,6 +80,12 @@ pub struct Inlines {
     delimiters: Delimiters,
     /// The text inside the latest bracket, which a link may look up as a label.
     label: Label,
+    /// Where the text before the cursor that the local part of an email address may start in
+    /// begins.
+    plain: usize,
+    /// The end of the domain of the last `www.` URL that failed. Every `www.` that starts inside
+    /// that domain fails too, so the cursor does not read the domain again for each of them.
+    failed: usize,
     /// The tables that the end of the content gives.
     terminators: Option<Terminators>,
     /// Buffers that each step empties and reuses, so matching allocates only as it grows.
@@ -123,6 +139,10 @@ enum Pending {
         tail: Tail,
         at: At,
     },
+    /// A URL without angle brackets that starts at the cursor.
+    Url(Url),
+    /// An email address without angle brackets whose `@` is at the cursor.
+    Email(Email),
 }
 
 /// The text inside the brackets of the latest bracket.
@@ -184,6 +204,13 @@ enum Act {
     },
     /// A `]`, which either shows as text or ends a link.
     Close(Close),
+    /// A URL or an email address without angle brackets from `start` to `end`. An email address
+    /// starts before the cursor at its local part.
+    Bare {
+        start: usize,
+        end: usize,
+        destination: String,
+    },
 }
 
 enum Close {
@@ -228,6 +255,8 @@ impl Inlines {
             hard: false,
             delimiters: Delimiters::new(),
             label: Label::default(),
+            plain: first,
+            failed: first,
             terminators: None,
             matches: Vec::new(),
             wraps: Vec::new(),
@@ -367,16 +396,138 @@ impl Inlines {
             }
             b'[' => Outcome::Act(Act::Bracket { image: false }),
             _ => {
-                let end = bytes[self.cursor..limit]
-                    .iter()
-                    .position(|&byte| {
-                        matches!(
-                            byte,
-                            b'\\' | b'!' | b'&' | b']' | b'`' | b'*' | b'_' | b'~' | b'<' | b'['
-                        )
-                    })
-                    .map_or(limit, |index| self.cursor + index);
+                let links = self.delimiters.bracket().is_none();
+                let first = self.line_first();
+                if links && self.bare(bytes, self.cursor, first, limit) {
+                    return self.start_bare(bytes, first);
+                }
+                let mut end = self.cursor + 1;
+                while end < limit
+                    && !matches!(
+                        bytes[end],
+                        b'\\' | b'!' | b'&' | b']' | b'`' | b'*' | b'_' | b'~' | b'<' | b'['
+                    )
+                    && !(links && self.bare(bytes, end, first, limit))
+                {
+                    end += 1;
+                }
                 Outcome::Act(Act::Text(end))
+            }
+        }
+    }
+
+    /// Returns whether a URL or an email address without angle brackets may start at `at`.
+    fn bare(&self, bytes: &[u8], at: usize, first: usize, limit: usize) -> bool {
+        bare::starts(bytes, at, first, limit) && (bytes[at] != b'w' || at >= self.failed)
+    }
+
+    /// Starts reading a URL at the cursor, or an email address whose `@` is at the cursor.
+    fn start_bare(&mut self, bytes: &[u8], first: usize) -> Outcome {
+        if bytes[self.cursor] != b'@' {
+            self.pending = Pending::Url(Url::new(self.cursor));
+            return Outcome::Moved;
+        }
+        match Email::new(bytes, self.plain, first, self.cursor) {
+            Some(email) => {
+                self.pending = Pending::Email(email);
+                Outcome::Moved
+            }
+            None => Outcome::Act(Act::Text(self.cursor + 1)),
+        }
+    }
+
+    /// Reads on in a URL without angle brackets that starts at the cursor.
+    fn url(&mut self, source: &Source, url: Url) -> Outcome {
+        let text = source.text();
+        match url.read(text.as_bytes(), self.cursor, self.limit(), self.closed()) {
+            Read::Wait(url) => self.wait(Pending::Url(url)),
+            Read::Fail { dead } => {
+                if let Some(end) = dead {
+                    self.failed = end;
+                }
+                Outcome::Act(Act::Text(self.cursor + 1))
+            }
+            Read::Found { end, www } => {
+                let shown = &text[self.cursor..end];
+                Outcome::Act(Act::Bare {
+                    start: self.cursor,
+                    end,
+                    destination: if www {
+                        format!("http://{shown}")
+                    } else {
+                        shown.to_owned()
+                    },
+                })
+            }
+        }
+    }
+
+    /// Reads on in an email address without angle brackets whose `@` is at the cursor.
+    fn email(&mut self, source: &Source, mut email: Email) -> Outcome {
+        let text = source.text();
+        let bytes = text.as_bytes();
+        let limit = self.limit();
+        let closed = self.closed();
+        let mut ends = None;
+        loop {
+            match email.read(bytes, self.cursor, limit, closed, ends.take()) {
+                Mail::Wait(email) => return self.wait(Pending::Email(email)),
+                Mail::Fail => return Outcome::Act(Act::Text(self.cursor + 1)),
+                Mail::Found { end } => {
+                    let shown = &text[email.start..end];
+                    return Outcome::Act(Act::Bare {
+                        start: email.start,
+                        end,
+                        destination: if email.prefixed {
+                            shown.to_owned()
+                        } else {
+                            format!("mailto:{shown}")
+                        },
+                    });
+                }
+                Mail::Run {
+                    email: mut waiting,
+                    at,
+                    end,
+                } => {
+                    let mut after = end;
+                    while after < limit && bytes[after] == b'~' {
+                        after += 1;
+                    }
+                    if after == limit && !closed {
+                        return self.wait(Pending::Email(waiting));
+                    }
+                    let before = text[..at].chars().next_back();
+                    let next = text[after..limit].chars().next();
+                    let (open, close) = flanking(b'_', before, next);
+                    ends = Some(close && waiting.opener(&self.delimiters, end - at, open));
+                    email = waiting;
+                }
+                Mail::Url {
+                    email: mut waiting,
+                    at,
+                } => {
+                    let read = if bytes[at] == b'w' && at < self.failed {
+                        Read::Fail { dead: None }
+                    } else {
+                        let url = waiting.url.take().unwrap_or_else(|| Url::new(at));
+                        url.read(bytes, at, limit, closed)
+                    };
+                    ends = match read {
+                        Read::Wait(url) => {
+                            waiting.url = Some(url);
+                            return self.wait(Pending::Email(waiting));
+                        }
+                        Read::Fail { dead } => {
+                            if let Some(end) = dead {
+                                self.failed = end;
+                            }
+                            Some(false)
+                        }
+                        Read::Found { .. } => Some(true),
+                    };
+                    email = waiting;
+                }
             }
         }
     }
@@ -401,6 +552,8 @@ impl Inlines {
             Pending::Code { length, at, count } => self.code(bytes, length, at, count),
             Pending::Tag { tag, at } => self.tag(bytes, tag, at),
             Pending::Tail { tail, at } => self.tail(bytes, references, tail, at),
+            Pending::Url(url) => self.url(source, url),
+            Pending::Email(email) => self.email(source, email),
         }
     }
 
@@ -522,19 +675,7 @@ impl Inlines {
         let after = (next < limit)
             .then(|| text[next..].chars().next())
             .flatten();
-        let space = |character: Option<char>| character.is_none_or(characters::is_whitespace);
-        let punctuation =
-            |character: Option<char>| character.is_some_and(characters::is_punctuation);
-        let left = !space(after) && (!punctuation(after) || space(before) || punctuation(before));
-        let right = !space(before) && (!punctuation(before) || space(after) || punctuation(after));
-        let (open, close) = if byte == b'_' {
-            (
-                left && (!right || punctuation(before)),
-                right && (!left || punctuation(after)),
-            )
-        } else {
-            (left, right)
-        };
+        let (open, close) = flanking(byte, before, after);
         Outcome::Act(Act::Run {
             byte,
             end,
@@ -705,11 +846,13 @@ impl Inlines {
     /// Shows a decided construct and moves the cursor past it.
     fn act(&mut self, model: &mut Model, source: &Source, act: Act) {
         let start = self.cursor;
+        let mut plain = true;
         match act {
             Act::Text(end) => {
                 self.show(model, source, end);
                 self.delimiters.note(1);
                 self.advance(source, At::on_cursor_line(end));
+                plain = false;
             }
             Act::Escape => {
                 self.run = Run::new(start + 1);
@@ -751,17 +894,7 @@ impl Inlines {
                 end,
                 open,
                 close,
-            } => {
-                self.show(model, source, end);
-                self.delimiters.push_run(start, end, byte, open, close);
-                self.advance(source, At::on_cursor_line(end));
-                if close {
-                    let mut matches = std::mem::take(&mut self.matches);
-                    self.delimiters.settle(nesting(model), &mut matches);
-                    self.apply(model, source, &mut matches, None);
-                    self.matches = matches;
-                }
-            }
+            } => plain = self.delimiter_run(model, source, byte, end, open, close),
             Act::Bracket { image } => {
                 let end = start + 1 + usize::from(image);
                 self.show(model, source, end);
@@ -777,7 +910,67 @@ impl Inlines {
                 end,
             }) => self.link(model, source, &destination, &title, end),
             Act::Close(Close::Text) => self.close_text(model, source),
+            Act::Bare {
+                start,
+                end,
+                destination,
+            } => self.bare_link(model, source, start, end, &destination),
         }
+        if plain {
+            self.plain = self.cursor;
+        }
+    }
+
+    /// Shows a run of delimiters that ends at `end` and matches it when it can close, and returns
+    /// whether the local part of an email address can no longer reach back past it.
+    fn delimiter_run(
+        &mut self,
+        model: &mut Model,
+        source: &Source,
+        byte: u8,
+        end: usize,
+        open: bool,
+        close: bool,
+    ) -> bool {
+        let start = self.cursor;
+        self.show(model, source, end);
+        self.delimiters.push_run(start, end, byte, open, close);
+        self.advance(source, At::on_cursor_line(end));
+        let mut found = false;
+        if close {
+            let mut matches = std::mem::take(&mut self.matches);
+            self.delimiters.settle(nesting(model), &mut matches);
+            found = !matches.is_empty();
+            self.apply(model, source, &mut matches, None);
+            self.matches = matches;
+        }
+        open || found
+    }
+
+    /// Shows a URL or an email address without angle brackets from `start` to `end` as a link,
+    /// after the model takes back the text of the local part that showed before the cursor.
+    fn bare_link(
+        &mut self,
+        model: &mut Model,
+        source: &Source,
+        start: usize,
+        end: usize,
+        destination: &str,
+    ) {
+        if start < self.cursor {
+            model.cut(at(source, start));
+        }
+        let mut link = record(Kind::Link, at(source, start), at(source, end));
+        link.flags = 1;
+        link.values[0] = model.intern(destination);
+        let depth = model.depth();
+        model.open(link);
+        let mut run = Run::new(start);
+        model.show(source, &mut run, end);
+        model.close(depth);
+        self.run = Run::new(end);
+        self.delimiters.note(2);
+        self.advance(source, At::on_cursor_line(end));
     }
 
     /// Turns the innermost bracket and the `]` at the cursor into a link that ends at `end`, or
@@ -1224,6 +1417,23 @@ fn autolink(model: &mut Model, source: &Source, range: std::ops::Range<usize>, f
     }
     model.show(source, &mut run, content.end);
     model.close(depth);
+}
+
+/// Returns whether a run of `byte` can open and whether it can close, given the characters
+/// around it, where `None` stands for the start or the end of the line.
+fn flanking(byte: u8, before: Option<char>, after: Option<char>) -> (bool, bool) {
+    let space = |character: Option<char>| character.is_none_or(characters::is_whitespace);
+    let punctuation = |character: Option<char>| character.is_some_and(characters::is_punctuation);
+    let left = !space(after) && (!punctuation(after) || space(before) || punctuation(before));
+    let right = !space(before) && (!punctuation(before) || space(after) || punctuation(after));
+    if byte == b'_' {
+        (
+            left && (!right || punctuation(before)),
+            right && (!left || punctuation(after)),
+        )
+    } else {
+        (left, right)
+    }
 }
 
 /// Returns how many levels deep the records inside the innermost open record may nest.

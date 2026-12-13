@@ -231,6 +231,32 @@ impl Delimiters {
         })
     }
 
+    /// Returns whether a run of `byte` that can close, `length` bytes long and pushed now, would
+    /// find a run before it that opens for it, while no bracket waits.
+    pub fn opens_for(&self, byte: u8, length: usize, open: bool) -> bool {
+        let run = Run {
+            byte,
+            length,
+            left: 0,
+            right: 0,
+            open,
+            close: true,
+        };
+        let floor = self.bottoms[run.key()];
+        let mut opener = self.last;
+        while opener != NONE && opener >= floor {
+            if let Mark::Run(other) = self.get(opener).mark
+                && other.open
+                && other.byte == byte
+                && !rule_of_three(&other, &run)
+            {
+                return true;
+            }
+            opener = self.get(opener).previous;
+        }
+        false
+    }
+
     /// Drops the innermost bracket, whose `]` shows as text, and matches the runs that waited
     /// for it once no bracket waits any more.
     pub fn drop_bracket(&mut self, limit: u8, matches: &mut Vec<Match>) {

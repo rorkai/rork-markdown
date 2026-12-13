@@ -28,16 +28,10 @@ const FENCE: &str = "````````````````````````````````";
 /// The examples of the pinned `CommonMark` spec that differ from what comrak finds for a known
 /// reason, with that reason. The check fails once one of them matches, so that the list stays
 /// current.
-pub const COMMONMARK_KNOWN: &[(usize, &str)] = &[
-    (
-        34,
-        "The parser does not decode named character references in info strings yet.",
-    ),
-    (602, BARE_URLS),
-    (608, BARE_URLS),
-    (611, BARE_URLS),
-    (612, BARE_URLS),
-];
+pub const COMMONMARK_KNOWN: &[(usize, &str)] = &[(
+    34,
+    "The parser does not decode named character references in info strings yet.",
+)];
 
 /// The extension examples of the pinned `GitHub` Flavored Markdown spec that differ from what
 /// comrak finds for a known reason, in the form of [`COMMONMARK_KNOWN`].
@@ -51,22 +45,10 @@ pub const GFM_KNOWN: &[(usize, &str)] = &[
     (205, TABLES),
     (279, TASKS),
     (280, TASKS),
-    (621, BARE_URLS),
-    (622, BARE_URLS),
-    (623, BARE_URLS),
-    (624, BARE_URLS),
-    (625, BARE_URLS),
-    (626, BARE_URLS),
-    (627, BARE_URLS),
-    (628, BARE_URLS),
-    (629, BARE_URLS),
-    (630, BARE_URLS),
-    (631, BARE_URLS),
 ];
 
 const TABLES: &str = "The parser does not read tables yet.";
 const TASKS: &str = "The parser does not read task list items yet.";
-const BARE_URLS: &str = "The parser does not link bare URLs and email addresses yet.";
 
 /// One example of a spec.
 pub struct Example {
@@ -407,7 +389,7 @@ fn expected_children<'a>(node: &'a AstNode<'a>, text: &str, lines: &Lines<'_>) -
                 if text
                     .as_bytes()
                     .get(lines.offset(data.sourcepos.start.line, data.sourcepos.start.column))
-                    == Some(&b'<') =>
+                    != Some(&b'[') =>
             {
                 let mut label = String::new();
                 for part in child.descendants().skip(1) {

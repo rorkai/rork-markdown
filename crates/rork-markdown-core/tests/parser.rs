@@ -210,6 +210,31 @@ fn tildes_next_to_emphasis_delimiters_do_not_decide_whether_they_open_or_close()
 }
 
 #[test]
+fn a_bare_url_or_email_address_shows_as_a_link_once_the_byte_after_it_arrives() {
+    assert_eq!(
+        shown(&["x www.a", ".b", "/c). y"]),
+        [
+            "block 1\n  paragraph 0..7\n    text 0..7 \"x www.a\"\n",
+            "block 1\n  paragraph 0..9\n    text 0..9 \"x www.a.b\"\n",
+            "block 1\n  paragraph 0..15\n    text 0..2 \"x \"\n    link 2..11 flags=1 destination=\"http://www.a.b/c\" title=\"\"\n      text 2..11 \"www.a.b/c\"\n    text 11..15 \"). y\"\n",
+        ]
+    );
+    assert_eq!(
+        shown(&["x a.b", "@c", ".d", " y"]),
+        [
+            "block 1\n  paragraph 0..5\n    text 0..5 \"x a.b\"\n",
+            "block 1\n  paragraph 0..7\n    text 0..7 \"x a.b@c\"\n",
+            "block 1\n  paragraph 0..9\n    text 0..9 \"x a.b@c.d\"\n",
+            "block 1\n  paragraph 0..11\n    text 0..2 \"x \"\n    link 2..9 flags=1 destination=\"mailto:a.b@c.d\" title=\"\"\n      text 2..9 \"a.b@c.d\"\n    text 9..11 \" y\"\n",
+        ]
+    );
+    assert_eq!(
+        parsed("_a@b.c_", true),
+        "block 1\n  paragraph 0..7\n    emphasis 0..7\n      link 1..6 flags=1 destination=\"mailto:a@b.c\" title=\"\"\n        text 1..6 \"a@b.c\"\n"
+    );
+}
+
+#[test]
 fn a_link_to_a_definition_later_in_the_reply_shows_at_the_finish() {
     let text = "[a]\n\n[a]: /u\n";
     assert_eq!(
