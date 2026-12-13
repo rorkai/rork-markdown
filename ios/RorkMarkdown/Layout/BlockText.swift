@@ -426,7 +426,7 @@ package struct BlockText {
             case .link:
                 nested.destination = record.strings.first
                 appendInlines(of: child, inline: nested, style: text)
-            case .image:
+            case .image, .inlineHTML:
                 appendInlines(of: child, inline: nested, style: text)
             case .inlineMath:
                 nested.isCode = true
