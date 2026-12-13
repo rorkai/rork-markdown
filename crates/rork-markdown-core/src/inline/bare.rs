@@ -479,7 +479,7 @@ fn email_domain_byte(byte: u8) -> bool {
 }
 
 /// Returns whether a byte may be part of the local part of an email address.
-fn local_byte(byte: u8) -> bool {
+pub fn local_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'+' | b'-' | b'_')
 }
 

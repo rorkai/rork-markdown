@@ -235,6 +235,14 @@ fn a_bare_url_or_email_address_shows_as_a_link_once_the_byte_after_it_arrives() 
 }
 
 #[test]
+fn an_address_that_reads_across_a_run_of_underscores_that_may_open_shows_as_text() {
+    assert_eq!(
+        parsed("first._last@example.com", true),
+        "block 1\n  paragraph 0..23\n    text 0..23 \"first._last@example.com\"\n"
+    );
+}
+
+#[test]
 fn a_task_marker_flags_its_item_until_an_underline_or_a_later_definition_takes_it_back() {
     assert_eq!(
         shown(&["- [", "x]", " a\n", "  ---\n"]),

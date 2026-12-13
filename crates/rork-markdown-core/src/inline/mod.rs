@@ -38,7 +38,7 @@ use crate::escape::{self, Reference, Step};
 use crate::model::{DEPTH_LIMIT, Model, Run, Wrap, at, record, text};
 use crate::reference::{References, normalize};
 use crate::source::Source;
-use bare::{Email, Mail, Read, Url};
+use bare::{Email, Mail, Read, Url, local_byte};
 use delimiters::{Delimiters, Match};
 use tag::{Found, Tag};
 use tail::Tail;
@@ -111,6 +111,14 @@ pub struct Inlines {
     /// Where the text before the cursor that the local part of an email address may start in
     /// begins.
     plain: usize,
+    /// The end of the latest run of `_` that could open, closed nothing and follows a byte that
+    /// the local part of an email address may hold.
+    ///
+    /// comrak 1.4.0 links all of an address such as `first._last@example.com` when the run never
+    /// matches, and only the part after the run when it does (2026-12-13). Later text decides
+    /// that, so an address that starts right at this offset shows as text rather than as a link
+    /// to part of what reads as one address.
+    opened: usize,
     /// The end of the domain of the last `www.` URL that failed. Every `www.` that starts inside
     /// that domain fails too, so the cursor does not read the domain again for each of them.
     failed: usize,
@@ -287,6 +295,7 @@ impl Inlines {
             delimiters: Delimiters::new(),
             label: Label::default(),
             plain: first,
+            opened: usize::MAX,
             failed: first,
             terminators: None,
             pipes: false,
@@ -469,11 +478,11 @@ impl Inlines {
             return Outcome::Moved;
         }
         match Email::new(bytes, self.plain, first, self.cursor) {
-            Some(email) => {
+            Some(email) if email.start != self.opened => {
                 self.pending = Pending::Email(email);
                 Outcome::Moved
             }
-            None => Outcome::Act(Act::Text(self.cursor + 1)),
+            _ => Outcome::Act(Act::Text(self.cursor + 1)),
         }
     }
 
@@ -991,6 +1000,14 @@ impl Inlines {
             found = !matches.is_empty();
             self.apply(model, source, &mut matches, None);
             self.matches = matches;
+        }
+        if byte == b'_'
+            && open
+            && !found
+            && start > 0
+            && local_byte(source.text().as_bytes()[start - 1])
+        {
+            self.opened = end;
         }
         open || found
     }
