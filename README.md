@@ -54,7 +54,7 @@ struct ReplyView: View {
 }
 ```
 
-The view takes its font and line height from the environment and follows Dynamic Type. Heading and code block styles, text attributes and block spacing change how a reply looks. The demo app in `ios/Demo` shows each of them, and `make demo` opens it on a simulator. The parser reads block structure and the inline syntax of CommonMark. The view does not load images yet, so an image shows its alternative text.
+The view takes its font and line height from the environment and follows Dynamic Type. Heading and code block styles, text attributes and block spacing change how a reply looks. The demo app in `ios/Demo` shows each of them, and `make demo` opens it on a simulator. The parser reads block structure and the inline syntax of CommonMark, with strikethrough from GitHub Flavored Markdown. The view does not load images yet, so an image shows its alternative text.
 
 ## What it's built for
 

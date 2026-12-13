@@ -9,9 +9,9 @@
 //! end of the content, tables of where each kind of closing text last occurs let a construct that
 //! cannot end fail at once, so that the cursor does not read to the end again and again.
 //!
-//! Runs of `*` and `_` and brackets wait in [`delimiters`] for a match. Once two runs match, or
-//! a bracket and the text after its `]` make a link, the model puts the records between them in
-//! a container.
+//! Runs of `*`, `_` and `~` and brackets wait in [`delimiters`] for a match. Once two runs match,
+//! or a bracket and the text after its `]` make a link, the model puts the records between them
+//! in a container. A run of more than two `~` is text.
 //!
 //! The bytes that this reads are the inline content of `CommonMark`. Each line starts at its first
 //! byte that is not a space or a tab, and the line endings between lines are part of it.
@@ -100,9 +100,11 @@ enum Pending {
     /// A backslash, a `!`, a `&` or a `]`, which the cursor reads again from its start once more
     /// bytes arrive.
     Again,
-    /// A run of the byte at the cursor, of which `length` bytes arrived.
+    /// A run of the byte at the cursor, of which `length` bytes arrived, followed by `tildes`
+    /// bytes of `~` once the run has ended.
     Run {
         length: usize,
+        tildes: usize,
     },
     /// A code span whose opening run of `length` backticks starts at the cursor, while it looks
     /// for a closing run. `count` is the length of the run of backticks that ends at `at`.
@@ -349,8 +351,11 @@ impl Inlines {
                 self.pending = Pending::Again;
                 Outcome::Moved
             }
-            b'`' | b'*' | b'_' => {
-                self.pending = Pending::Run { length: 0 };
+            b'`' | b'*' | b'_' | b'~' => {
+                self.pending = Pending::Run {
+                    length: 0,
+                    tildes: 0,
+                };
                 Outcome::Moved
             }
             b'<' => {
@@ -367,7 +372,7 @@ impl Inlines {
                     .position(|&byte| {
                         matches!(
                             byte,
-                            b'\\' | b'!' | b'&' | b']' | b'`' | b'*' | b'_' | b'<' | b'['
+                            b'\\' | b'!' | b'&' | b']' | b'`' | b'*' | b'_' | b'~' | b'<' | b'['
                         )
                     })
                     .map_or(limit, |index| self.cursor + index);
@@ -392,7 +397,7 @@ impl Inlines {
                 b'&' => self.entity(source),
                 _ => self.close(bytes, references),
             },
-            Pending::Run { length } => self.run(source, length),
+            Pending::Run { length, tildes } => self.run(source, length, tildes),
             Pending::Code { length, at, count } => self.code(bytes, length, at, count),
             Pending::Tag { tag, at } => self.tag(bytes, tag, at),
             Pending::Tail { tail, at } => self.tail(bytes, references, tail, at),
@@ -466,19 +471,33 @@ impl Inlines {
         self.wait(Pending::Again)
     }
 
-    /// Reads a run of `*`, `_` or backticks at the cursor.
-    fn run(&mut self, source: &Source, length: usize) -> Outcome {
+    /// Reads a run of `*`, `_`, `~` or backticks at the cursor.
+    ///
+    /// The characters around a run of `*` or `_` that decide whether it can open or close are the
+    /// nearest ones that are not `~`, as comrak 1.4.0 reads them with strikethrough turned on
+    /// (2026-12-13). So such a run waits until a byte other than `~` follows it.
+    fn run(&mut self, source: &Source, length: usize, tildes: usize) -> Outcome {
         let text = source.text();
         let bytes = text.as_bytes();
         let limit = self.limit();
         let byte = bytes[self.cursor];
+        let skips = matches!(byte, b'*' | b'_');
         let mut end = self.cursor + length;
-        while end < limit && bytes[end] == byte {
-            end += 1;
+        if tildes == 0 {
+            while end < limit && bytes[end] == byte {
+                end += 1;
+            }
         }
-        if end == limit && !self.closed() {
+        let mut next = end + tildes;
+        if skips && end < limit {
+            while next < limit && bytes[next] == b'~' {
+                next += 1;
+            }
+        }
+        if next == limit && !self.closed() {
             return self.wait(Pending::Run {
                 length: end - self.cursor,
+                tildes: next - end,
             });
         }
         if byte == b'`' {
@@ -489,22 +508,32 @@ impl Inlines {
             };
             return Outcome::Moved;
         }
-        let before = (self.cursor > self.line_first())
-            .then(|| text[..self.cursor].chars().next_back())
+        if byte == b'~' && end - self.cursor > 2 {
+            return Outcome::Act(Act::Text(end));
+        }
+        let first = self.line_first();
+        let mut previous = self.cursor;
+        while skips && previous > first && bytes[previous - 1] == b'~' {
+            previous -= 1;
+        }
+        let before = (previous > first)
+            .then(|| text[..previous].chars().next_back())
             .flatten();
-        let after = (end < limit).then(|| text[end..].chars().next()).flatten();
+        let after = (next < limit)
+            .then(|| text[next..].chars().next())
+            .flatten();
         let space = |character: Option<char>| character.is_none_or(characters::is_whitespace);
         let punctuation =
             |character: Option<char>| character.is_some_and(characters::is_punctuation);
         let left = !space(after) && (!punctuation(after) || space(before) || punctuation(before));
         let right = !space(before) && (!punctuation(before) || space(after) || punctuation(after));
-        let (open, close) = if byte == b'*' {
-            (left, right)
-        } else {
+        let (open, close) = if byte == b'_' {
             (
                 left && (!right || punctuation(before)),
                 right && (!left || punctuation(after)),
             )
+        } else {
+            (left, right)
         };
         Outcome::Act(Act::Run {
             byte,
@@ -852,15 +881,7 @@ impl Inlines {
         let mut wraps = std::mem::take(&mut self.wraps);
         wraps.clear();
         wraps.extend(matches.drain(..).map(|found| Wrap {
-            record: record(
-                if found.strong {
-                    Kind::Strong
-                } else {
-                    Kind::Emphasis
-                },
-                at(source, found.start),
-                at(source, found.end),
-            ),
+            record: record(found.kind, at(source, found.start), at(source, found.end)),
             content_start: at(source, found.content_start),
             content_end: at(source, found.content_end),
         }));

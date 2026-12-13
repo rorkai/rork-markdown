@@ -1,17 +1,26 @@
-//! The runs of `*` and `_` and the brackets that wait for a match, and how runs match into
-//! emphasis.
+//! The runs of `*`, `_` and `~` and the brackets that wait for a match, and how runs match into
+//! emphasis and strikethrough.
 //!
 //! Runs and brackets sit in one list in the order they start. A run that can close matches as
 //! soon as no bracket waits before it, because a bracket that later turns into a link keeps the
 //! runs inside it from matching runs outside. While a bracket waits, the runs after it wait too,
 //! and they match once the bracket turns into a link or into text.
 //!
+//! A run of `~` is one or two bytes long and makes a strikethrough with the nearest run of `~`
+//! before it that can open for it. When the two runs differ in length, neither makes a
+//! strikethrough, and the runs between them stop waiting too.
+//!
 //! Each entry also records how deep the records shown between it and the entry before it nest,
 //! so that a match can tell whether its emphasis would nest deeper than the model allows without
 //! looking at those records.
 
+use crate::document::Kind;
+
 /// The index that marks no entry.
 const NONE: usize = usize::MAX;
+
+/// The number of lower bounds for openers, one for each key that [`Run::key`] returns.
+const KEYS: usize = 18;
 
 /// A run of delimiters or a bracket in the list.
 #[derive(Clone, Copy, Debug)]
@@ -32,7 +41,7 @@ enum Mark {
     Bracket { image: bool },
 }
 
-/// A run of `*` or `_`.
+/// A run of `*`, `_` or `~`.
 #[derive(Clone, Copy, Debug)]
 struct Run {
     byte: u8,
@@ -53,7 +62,12 @@ impl Run {
     /// Returns which entry of the lower bounds for openers a closing run uses. Runs that differ
     /// in this way can match different openers.
     fn key(&self) -> usize {
-        usize::from(self.byte == b'_') * 6 + usize::from(self.open) * 3 + self.length % 3
+        let byte = match self.byte {
+            b'*' => 0,
+            b'_' => 1,
+            _ => 2,
+        };
+        byte * 6 + usize::from(self.open) * 3 + self.length % 3
     }
 }
 
@@ -82,10 +96,11 @@ struct Waiting {
     after: u8,
 }
 
-/// An emphasis or a strong emphasis that two runs make, by byte offsets into the reply.
+/// An emphasis, a strong emphasis or a strikethrough that two runs make, by byte offsets into
+/// the reply.
 #[derive(Clone, Copy, Debug)]
 pub struct Match {
-    pub strong: bool,
+    pub kind: Kind,
     pub start: usize,
     pub content_start: usize,
     pub content_end: usize,
@@ -105,7 +120,7 @@ pub struct Delimiters {
     /// The runs before this index matched or failed to match as closing runs.
     settled: usize,
     /// For each kind of closing run, the index below which no run can open for it.
-    bottoms: [usize; 12],
+    bottoms: [usize; KEYS],
     /// Brackets for links that start before this index cannot start links any more.
     inactive: usize,
     /// The height of the tallest record shown after the last live entry.
@@ -120,7 +135,7 @@ impl Delimiters {
             last: NONE,
             brackets: Vec::new(),
             settled: 0,
-            bottoms: [0; 12],
+            bottoms: [0; KEYS],
             inactive: 0,
             tail: 0,
         }
@@ -137,7 +152,7 @@ impl Delimiters {
         self.tail = self.tail.max(height);
     }
 
-    /// Adds a run of `byte` that covers `start..end`.
+    /// Adds a run of `byte` that covers `start..end`, which holds at most two bytes for `~`.
     pub fn push_run(&mut self, start: usize, end: usize, byte: u8, open: bool, close: bool) {
         self.push(Entry {
             start,
@@ -278,7 +293,7 @@ impl Delimiters {
             return None;
         }
         self.brackets.pop();
-        let mut bottoms = [bracket + 1; 12];
+        let mut bottoms = [bracket + 1; KEYS];
         let mut closer = self.get(bracket).next;
         while closer != NONE {
             let next = self.get(closer).next;
@@ -326,7 +341,7 @@ impl Delimiters {
         &mut self,
         closer: usize,
         bottom: usize,
-        bottoms: &mut [usize; 12],
+        bottoms: &mut [usize; KEYS],
         limit: u8,
         matches: &mut Vec<Match>,
     ) {
@@ -341,6 +356,7 @@ impl Delimiters {
             let key = run.key();
             let floor = bottom.max(bottoms[key]);
             let mut opener = entry.previous;
+            let tilde = run.byte == b'~';
             while opener != NONE && opener >= floor {
                 if let Mark::Run(other) = self.get(opener).mark
                     && other.open
@@ -350,6 +366,20 @@ impl Delimiters {
                     break;
                 }
                 opener = self.get(opener).previous;
+            }
+            if opener != NONE
+                && opener >= floor
+                && tilde
+                && matches!(self.get(opener).mark, Mark::Run(other) if other.remaining() != run.remaining())
+            {
+                let mut entry = closer;
+                while entry != opener {
+                    let previous = self.get(entry).previous;
+                    self.remove(entry);
+                    entry = previous;
+                }
+                self.remove(opener);
+                return;
             }
             if opener == NONE || opener < floor {
                 bottoms[key] = closer;
@@ -363,7 +393,9 @@ impl Delimiters {
                 return;
             };
             let mut run = run;
-            let used = if open_run.remaining() >= 2 && run.remaining() >= 2 {
+            let used = if tilde {
+                run.remaining()
+            } else if open_run.remaining() >= 2 && run.remaining() >= 2 {
                 2
             } else {
                 1
@@ -381,7 +413,13 @@ impl Delimiters {
             let content_end = entry.start + run.left;
             if height <= limit {
                 matches.push(Match {
-                    strong: used == 2,
+                    kind: if tilde {
+                        Kind::Strikethrough
+                    } else if used == 2 {
+                        Kind::Strong
+                    } else {
+                        Kind::Emphasis
+                    },
                     start: content_start - used,
                     content_start,
                     content_end,

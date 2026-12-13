@@ -44,8 +44,9 @@ Commands:
                             tracked .rs file.
   doc-comments <file>       Check the prose of the Swift doc comments that check-swift wrote
                             to a file.
-  spec <file>               Check the core parser against the examples of a CommonMark spec,
-                            as make check-spec does after it downloads the pinned spec.
+  spec <commonmark> <gfm>   Check the core parser against the examples of a CommonMark spec and
+                            the extension examples of a GitHub Flavored Markdown spec, as make
+                            check-spec does after it downloads the pinned specs.
   fuzz [documents...]       Stream seeded random replies into the core parser in random chunks
                             and check what the platform sees, cutting some replies from the
                             documents. Pass --spec with a CommonMark spec to cut replies from
@@ -137,7 +138,12 @@ fn run(arguments: &Arguments) -> Result<u8, String> {
         "commits" => check_commits(&repository, paths),
         "rust-source" => check_rust_source(&repository, paths),
         "doc-comments" => check_doc_comments(paths.first().ok_or(USAGE)?),
-        "spec" => Ok(check_spec(&read_text(paths.first().ok_or(USAGE)?)?)),
+        "spec" => {
+            let [commonmark, gfm] = paths.as_slice() else {
+                return Err(USAGE.to_owned());
+            };
+            Ok(check_spec(&read_text(commonmark)?, &read_text(gfm)?))
+        }
         "tables" => write_tables(arguments),
         "fuzz" => fuzz::run(&arguments.options, paths),
         _ => Err(USAGE.to_owned()),
@@ -230,35 +236,47 @@ fn check_doc_comments(path: &str) -> Result<u8, String> {
     ))
 }
 
-fn check_spec(spec: &str) -> u8 {
-    let examples = spec::examples(spec);
-    let report = spec::check(&examples);
-    for problem in &report.problems {
-        eprintln!("{problem}");
+/// Checks the examples of the `CommonMark` spec, then the extension examples of the `GitHub`
+/// Flavored Markdown spec, and fails when either has a problem.
+fn check_spec(commonmark: &str, gfm: &str) -> u8 {
+    let commonmark = spec::examples(commonmark);
+    let gfm: Vec<_> = spec::examples(gfm)
+        .into_iter()
+        .filter(|example| example.extension.is_some())
+        .collect();
+    let checks = [
+        ("CommonMark", &commonmark, spec::COMMONMARK_KNOWN),
+        ("GitHub Flavored Markdown", &gfm, spec::GFM_KNOWN),
+    ];
+    let mut problems = 0;
+    for (name, examples, known) in checks {
+        let report = spec::check(examples, known);
+        for problem in &report.problems {
+            eprintln!("{name} {problem}");
+        }
+        for known in &report.known {
+            println!("{name} {known}");
+        }
+        println!(
+            "Compared the blocks of {} {name} examples with comrak and the inline content of {}, {} of them known to differ. Streamed {} of {}.",
+            report.compared,
+            report.inlines,
+            report.known.len(),
+            report.streamed,
+            examples.len()
+        );
+        problems += report.problems.len();
     }
-    for known in &report.known {
-        println!("{known}");
-    }
-    println!(
-        "Compared the blocks of {} examples with comrak and the inline content of {}, {} of them known to differ. Streamed {} of {}.",
-        report.compared,
-        report.inlines,
-        report.known.len(),
-        report.streamed,
-        examples.len()
-    );
-    if report.problems.is_empty() {
+    let examples = commonmark.len() + gfm.len();
+    if problems == 0 {
         println!(
             "No problems in {}.",
-            counted(examples.len(), "spec example", "spec examples")
+            counted(examples, "spec example", "spec examples")
         );
         return 0;
     }
-    let plural = if report.problems.len() == 1 { "" } else { "s" };
-    eprintln!(
-        "{} problem{plural} in the spec examples.",
-        report.problems.len()
-    );
+    let plural = if problems == 1 { "" } else { "s" };
+    eprintln!("{problems} problem{plural} in the spec examples.");
     1
 }
 

@@ -14,7 +14,7 @@ A dependency is used through its public API, never copied. [Engineering.md](Engi
 
 The only exception to writing from scratch is a dedicated pull request that a maintainer approves before the work starts. It adapts the code under its licence and holds nothing else. Its description says what was adapted and why writing it from scratch was worse. Source files carry no licence headers, so the project's copyright and licence notice go into a `NOTICE` file at the repository root, with the project's name, link and version and the files that hold the adapted code.
 
-Data has licences too. The CommonMark specification and its examples are under CC BY-SA 4.0 (2026-12-09). Examples copied into the repository keep that licence and need a `NOTICE` entry, so prefer reading them from a pinned copy outside the repository. The core's character tables are such data. `make tables` writes them from pinned copies of the Unicode Character Database and of the HTML Standard's named character references, and `NOTICE` carries the licence of each.
+Data has licences too. The CommonMark specification and its examples are under CC BY-SA 4.0 (2026-12-09), and so is the GitHub Flavored Markdown specification (2026-12-13). Examples copied into the repository keep that licence and need a `NOTICE` entry, so prefer reading them from a pinned copy outside the repository. The core's character tables are such data. `make tables` writes them from pinned copies of the Unicode Character Database and of the HTML Standard's named character references, and `NOTICE` carries the licence of each.
 
 ## Nothing internal
 

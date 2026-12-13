@@ -186,6 +186,30 @@ fn emphasis_shows_once_the_byte_after_it_arrives_and_no_bracket_before_it_waits(
 }
 
 #[test]
+fn tildes_strike_through_only_between_runs_of_one_length() {
+    assert_eq!(
+        parsed("~~a~~ ~b~ ~~~c~~~", true),
+        "block 1\n  paragraph 0..17\n    strikethrough 0..5\n      text 2..3 \"a\"\n    text 5..6 \" \"\n    strikethrough 6..9\n      text 7..8 \"b\"\n    text 9..17 \" ~~~c~~~\"\n"
+    );
+    assert_eq!(
+        parsed("~a ~~b~ c", true),
+        "block 1\n  paragraph 0..9\n    text 0..9 \"~a ~~b~ c\"\n"
+    );
+}
+
+#[test]
+fn tildes_next_to_emphasis_delimiters_do_not_decide_whether_they_open_or_close() {
+    assert_eq!(
+        parsed("*a~*b", true),
+        "block 1\n  paragraph 0..5\n    emphasis 0..4\n      text 1..3 \"a~\"\n    text 4..5 \"b\"\n"
+    );
+    assert_eq!(
+        parsed("a~_z_", true),
+        "block 1\n  paragraph 0..5\n    text 0..5 \"a~_z_\"\n"
+    );
+}
+
+#[test]
 fn a_link_to_a_definition_later_in_the_reply_shows_at_the_finish() {
     let text = "[a]\n\n[a]: /u\n";
     assert_eq!(

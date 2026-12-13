@@ -41,6 +41,9 @@ LINK_CHECK_LOG := process == "RorkMarkdownLinkCheck" OR (eventMessage CONTAINS "
 SPEC := .build/spec/commonmark-0.31.2.txt
 SPEC_URL := https://raw.githubusercontent.com/commonmark/commonmark-spec/0.31.2/spec.txt
 SPEC_SHA256 := 257c41ad946f7a1414a499aca402a1aa8fdac3678532266611348c1cf54f4b80
+GFM_SPEC := .build/spec/gfm-0.29.0.gfm.13.txt
+GFM_SPEC_URL := https://raw.githubusercontent.com/github/cmark-gfm/0.29.0.gfm.13/test/spec.txt
+GFM_SPEC_SHA256 := 7d8e5814befec287ac116786d81ff14e0adc9b13295b4494649e995408fd871c
 UNICODE_VERSION := 18.0.0
 UNICODE_URL := https://www.unicode.org/Public/$(UNICODE_VERSION)/ucd
 CATEGORIES := .build/tables/unicode-$(UNICODE_VERSION)/DerivedGeneralCategory.txt
@@ -147,9 +150,9 @@ $(SPEC):
 	mkdir -p $(@D)
 	curl --fail --silent --show-error --location --output "$@" "$(SPEC_URL)"
 
-check-spec: $(SPEC)
+check-spec: $(SPEC) $(GFM_SPEC)
 	$(VERIFY_SPEC)
-	$(XTASK) spec "$(SPEC)"
+	$(XTASK) spec "$(SPEC)" "$(GFM_SPEC)"
 
 define download
 mkdir -p $(@D)
@@ -157,6 +160,9 @@ curl --fail --silent --show-error --location --output "$@.download" "$(1)"
 @echo "$(2)  $@.download" | shasum -a 256 --check --status || { rm -f "$@.download"; echo "$(1) did not match the SHA-256 that the Makefile pins." >&2; exit 1; }
 mv "$@.download" "$@"
 endef
+
+$(GFM_SPEC):
+	$(call download,$(GFM_SPEC_URL),$(GFM_SPEC_SHA256))
 
 $(CATEGORIES):
 	$(call download,$(UNICODE_URL)/extracted/DerivedGeneralCategory.txt,$(CATEGORIES_SHA256))
