@@ -15,6 +15,7 @@ pub mod characters;
 mod definition;
 mod document;
 mod html;
+mod inline;
 mod leaf;
 mod memory;
 mod model;

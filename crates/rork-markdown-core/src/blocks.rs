@@ -8,9 +8,10 @@
 //! bytes only extend it. A line that only its end can settle, such as a thematic break, a setext
 //! underline or a code fence, stays out of the model until its line ending arrives.
 //!
-//! The model never takes back what it shows, so every change lands at the right edge of the
-//! document, apart from the flag of a list that a later item, or a later block inside one of its
-//! items, turns loose. Three parts of a block wait until later text tells whether they belong to
+//! Every change lands at the right edge of the document, apart from the flag of a list that a
+//! later item, or a later block inside one of its items, turns loose. The model takes back only
+//! text at that edge, inside a paragraph or heading, which a later byte turns into an inline
+//! construct. Three parts of a block wait until later text tells whether they belong to
 //! it. These are the line ending after a paragraph's last line, blank lines after indented code,
 //! and a paragraph's opening lines while they could still be link reference definitions.
 
@@ -19,6 +20,7 @@ use std::ops::Range;
 use crate::definition::Definitions;
 use crate::document::{Document, Kind};
 use crate::html::{self, Start as HtmlStart};
+use crate::inline::{Inlines, Span};
 use crate::leaf::{self, Begin, CODE_INDENT, Context, Pending, Verdict};
 use crate::memory;
 use crate::model::{Cursor, DEPTH_LIMIT, Model, Run, at, count, next_stop, record, text};
@@ -210,12 +212,8 @@ enum Status {
 enum Role {
     /// A line of the open paragraph, which tracks the line itself.
     Text,
-    /// The line of an ATX heading, whose content shows through `run` once it starts.
-    Heading {
-        closing: Closing,
-        read: usize,
-        run: Option<Run>,
-    },
+    /// The line of an ATX heading, whose content the open heading shows once it starts.
+    Heading { closing: Closing, read: usize },
     /// A line of a code or HTML block.
     Lines(Run),
 }
@@ -236,7 +234,8 @@ enum Ending {
 enum Open {
     None,
     Paragraph(Paragraph),
-    Heading,
+    /// An ATX heading, with its inline content once that starts.
+    Heading(Option<Inlines>),
     Indented {
         /// The blank lines after the last code line.
         blanks: Vec<Held>,
@@ -272,22 +271,8 @@ struct Paragraph {
     last: Span,
     /// The bytes of `last` before this offset went to `definitions` and into `last`.
     read: usize,
-    /// What the model shows of `last`, once it shows the paragraph.
-    run: Run,
-    shown: bool,
-}
-
-/// One line of a paragraph.
-#[derive(Clone, Copy, Debug)]
-struct Span {
-    /// The first byte that is not a space or a tab.
-    first: usize,
-    /// The end of the line's last byte that is not a space or a tab.
-    content_end: usize,
-    /// The end of the line before its line ending.
-    end: usize,
-    /// The end of the line's line ending, which equals `end` while it has none.
-    ending_end: usize,
+    /// The inline content that the model shows, once it shows the paragraph.
+    inlines: Option<Inlines>,
 }
 
 /// Tracks the content of an ATX heading, which leaves out a closing run of `#`.
@@ -322,7 +307,11 @@ impl Blocks {
     /// Returns the bytes that the model and the state of the open blocks reserve on the heap.
     pub fn memory(&self) -> usize {
         let open = match &self.open {
-            Open::Paragraph(paragraph) => memory::reserved(&paragraph.hidden),
+            Open::Paragraph(paragraph) => {
+                memory::reserved(&paragraph.hidden)
+                    + paragraph.inlines.as_ref().map_or(0, Inlines::memory)
+            }
+            Open::Heading(inlines) => inlines.as_ref().map_or(0, Inlines::memory),
             Open::Indented { blanks } => memory::reserved(blanks),
             _ => 0,
         };
@@ -780,7 +769,11 @@ impl Blocks {
                     | (Verdict::Code, Open::Indented { .. } | Open::Fenced { .. })
                     | (Verdict::Html, Open::Html(_))
             );
-        let below = if continues { 0 } else { 2 };
+        let below = match verdict {
+            _ if continues => 0,
+            Verdict::Text | Verdict::Heading(_) => 3,
+            _ => 2,
+        };
         let child = match verdict {
             _ if continues => Child::None,
             Verdict::Text => Child::Paragraph,
@@ -805,11 +798,10 @@ impl Blocks {
                 let mut root = record(Kind::Heading, at(source, first), at(source, first));
                 root.values[0] = count(level);
                 self.model.open(root);
-                self.open = Open::Heading;
+                self.open = Open::Heading(None);
                 Role::Heading {
                     closing: Closing::default(),
                     read: first + level,
-                    run: None,
                 }
             }
             Verdict::Code => Role::Lines(Run::new(self.code_line(source))),
@@ -1033,19 +1025,22 @@ impl Blocks {
         match role {
             Role::Text => {
                 if let Open::Paragraph(paragraph) = open {
-                    let shown = paragraph.shown;
+                    let shown = paragraph.shown();
                     paragraph.extend(model, source, to, reach);
-                    revealed = !shown && paragraph.shown;
+                    revealed = !shown && paragraph.shown();
                 }
             }
-            Role::Heading { closing, read, run } => {
+            Role::Heading { closing, read } => {
                 if *read < to {
                     closing.feed(&bytes[*read..to], *read);
                     *read = to;
                 }
-                if let Some(content) = closing.content() {
-                    let run = run.get_or_insert(Run::new(content.start));
-                    model.show(source, run, content.end);
+                if let Some(content) = closing.content()
+                    && let Open::Heading(inlines) = open
+                {
+                    inlines
+                        .get_or_insert_with(|| Inlines::new(content.start))
+                        .feed(model, source, content.end);
                 }
                 model.raise(at(source, to));
             }
@@ -1080,6 +1075,9 @@ impl Blocks {
             Status::Settled(Role::Text) => {
                 if let Open::Paragraph(paragraph) = open {
                     paragraph.last.ending_end = ending.end;
+                    if let Some(inlines) = &mut paragraph.inlines {
+                        inlines.end_line(model, source);
+                    }
                 }
             }
             Status::Settled(Role::Lines(run)) => {
@@ -1098,7 +1096,10 @@ impl Blocks {
                 }
             }
             _ => {
-                if matches!(open, Open::Heading) {
+                if let Open::Heading(inlines) = open {
+                    if let Some(inlines) = inlines {
+                        inlines.finish(model, source);
+                    }
                     *open = Open::None;
                     model.close(stack.len());
                 }
@@ -1384,12 +1385,15 @@ impl Blocks {
         let Open::Paragraph(paragraph) = &mut self.open else {
             return false;
         };
-        let hidden = !paragraph.shown;
+        let hidden = !paragraph.shown();
         if hidden {
             paragraph.definitions.finish();
             paragraph.reveal(&mut self.model, source);
         }
-        let shown = paragraph.shown;
+        let shown = paragraph.shown();
+        if let Some(inlines) = &mut paragraph.inlines {
+            inlines.finish(&mut self.model, source);
+        }
         self.open = Open::None;
         if hidden && shown {
             self.add_child();
@@ -1413,15 +1417,22 @@ impl Blocks {
     /// showed.
     fn close_leaf(&mut self, source: &Source) -> bool {
         let mut shown = true;
-        if let Open::Paragraph(mut paragraph) = std::mem::replace(&mut self.open, Open::None) {
-            if !paragraph.shown {
-                paragraph.definitions.finish();
-                paragraph.reveal(&mut self.model, source);
-                if paragraph.shown {
-                    self.add_child();
+        match std::mem::replace(&mut self.open, Open::None) {
+            Open::Paragraph(mut paragraph) => {
+                if !paragraph.shown() {
+                    paragraph.definitions.finish();
+                    paragraph.reveal(&mut self.model, source);
+                    if paragraph.shown() {
+                        self.add_child();
+                    }
                 }
+                if let Some(inlines) = &mut paragraph.inlines {
+                    inlines.finish(&mut self.model, source);
+                }
+                shown = paragraph.shown();
             }
-            shown = paragraph.shown;
+            Open::Heading(Some(mut inlines)) => inlines.finish(&mut self.model, source),
+            _ => {}
         }
         self.model.close(self.stack.len());
         shown
@@ -1486,7 +1497,7 @@ impl Rule {
 impl Open {
     fn context(&self) -> Context {
         match self {
-            Self::None | Self::Heading => Context::None,
+            Self::None | Self::Heading(_) => Context::None,
             Self::Paragraph(_) => Context::Paragraph,
             Self::Indented { .. } => Context::Indented,
             Self::Fenced { marker, length, .. } => Context::Fenced {
@@ -1531,18 +1542,23 @@ impl Paragraph {
             definitions: Definitions::new(),
             hidden: Vec::new(),
             dropped: 0,
-            last: Span::new(first),
+            last: span(first),
             read: first,
-            run: Run::new(first),
-            shown: false,
+            inlines: None,
         }
+    }
+
+    /// Returns whether the model shows the paragraph, which it does once the paragraph holds a
+    /// line that is not a link reference definition.
+    fn shown(&self) -> bool {
+        self.inlines.is_some()
     }
 
     /// Starts the paragraph's next line at `first`.
     fn continue_with(&mut self, model: &mut Model, source: &Source, first: usize) {
         let previous = self.last;
-        if self.shown {
-            show_ending(model, source, &mut self.run, previous);
+        if let Some(inlines) = &mut self.inlines {
+            inlines.line_break(model, source, previous, first);
         } else {
             self.definitions.line_break();
             self.hidden.push(previous);
@@ -1551,9 +1567,8 @@ impl Paragraph {
             self.hidden.drain(..defined);
             self.dropped += defined;
         }
-        self.last = Span::new(first);
+        self.last = span(first);
         self.read = first;
-        self.run = Run::new(first);
     }
 
     /// Reads the latest line up to `to` and lets the model show it.
@@ -1568,15 +1583,15 @@ impl Paragraph {
         }
         self.last.end = to;
         self.last.ending_end = to;
-        if !self.shown {
+        if !self.shown() {
             self.definitions.feed(new);
             if self.definitions.is_done() {
                 self.reveal(model, source);
             }
         }
         self.read = to;
-        if self.shown {
-            model.show(source, &mut self.run, self.last.content_end);
+        if let Some(inlines) = &mut self.inlines {
+            inlines.feed(model, source, self.last.content_end);
             model.raise(at(source, to));
         } else {
             model.raise_to(reach, at(source, to));
@@ -1596,37 +1611,29 @@ impl Paragraph {
             at(source, first),
             at(source, self.last.end),
         ));
-        for &line in lines {
-            let mut run = Run::new(line.first);
-            model.show(source, &mut run, line.content_end);
-            show_ending(model, source, &mut run, line);
+        let mut inlines = Inlines::new(first);
+        let starts = lines
+            .iter()
+            .skip(1)
+            .map(|line| line.first)
+            .chain([self.last.first]);
+        for (&line, next) in lines.iter().zip(starts) {
+            inlines.feed(model, source, line.content_end);
+            inlines.line_break(model, source, line, next);
         }
-        model.show(source, &mut self.run, self.last.content_end);
+        inlines.feed(model, source, self.last.content_end);
         self.hidden = Vec::new();
-        self.shown = true;
+        self.inlines = Some(inlines);
     }
 }
 
-/// Shows the line ending of a paragraph line whose content `run` shows.
-///
-/// The ending joins the line's last text segment, unless spaces or tabs that no segment covers
-/// come between them.
-fn show_ending(model: &mut Model, source: &Source, run: &mut Run, line: Span) {
-    if line.content_end == line.end {
-        model.show(source, run, line.ending_end);
-    } else {
-        model.push(text(source, line.end, line.ending_end));
-    }
-}
-
-impl Span {
-    fn new(first: usize) -> Self {
-        Self {
-            first,
-            content_end: first,
-            end: first,
-            ending_end: first,
-        }
+/// Returns a line of a paragraph that starts at `first` and holds nothing yet.
+fn span(first: usize) -> Span {
+    Span {
+        first,
+        content_end: first,
+        end: first,
+        ending_end: first,
     }
 }
 

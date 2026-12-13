@@ -21,9 +21,10 @@ import UIKit
 /// let a view read `foregroundStyle` or `tint`, so text colours come from
 /// ``SwiftUICore/View/markdownTextAttributes(_:for:)`` and the block styles instead.
 ///
-/// The parser reads block structure, such as headings, lists, quotes and code blocks, but not
-/// inline syntax yet. Emphasis, code spans and links show as their source text, so link taps
-/// and the text attributes for code spans and links have nothing to apply to.
+/// The parser reads block structure, such as headings, lists and code blocks, and the inline
+/// syntax that needs no delimiter matching, such as code spans and autolinks. Emphasis, links in
+/// brackets and images still show as their source text, so link taps and the text attributes
+/// for links apply only to autolinks.
 ///
 /// Unlike `Text`, a line is never shorter than the natural height of its fonts, whatever line
 /// height the environment asks for. A smaller line height leaves the natural height, so the
