@@ -319,8 +319,8 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
         inputDelegate?.selectionDidChange(self)
     }
 
-    /// Ends the selection if the reply removed or replaced its text, and otherwise asks UIKit to
-    /// place the selection where the reply's text now is.
+    /// Ends the selection if the reply removed its text or changed the text before either of its
+    /// ends, and otherwise asks UIKit to place the selection where the reply's text now is.
     ///
     /// If new text joined a selection's end to the character after it, such as a skin tone
     /// after an emoji, the selection grows to cover the whole character.
@@ -328,7 +328,7 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
         guard let selection else {
             return
         }
-        guard let reply,
+        guard let reply, selectionKeepsItsText(),
             let aligned = reply.characterAlignedRange(from: selection.start, to: selection.end)
         else {
             clearSelection()
@@ -338,6 +338,8 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
             inputDelegate?.selectionWillChange(self)
             self.selection = aligned
             inputDelegate?.selectionDidChange(self)
+        } else {
+            holdSelectedUnitTexts()
         }
         for case let display as UITextSelectionDisplayInteraction in interactions {
             display.setNeedsSelectionUpdate()

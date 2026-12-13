@@ -78,12 +78,38 @@ package final class MarkdownSurfaceView: UIView {
     /// The selected text, from its start to its end.
     var selection: (start: ReplyTextPosition, end: ReplyTextPosition)? {
         didSet {
+            holdSelectedUnitTexts()
             if selection != nil {
                 Self.selectingView = self
             } else if Self.selectingView === self {
                 Self.selectingView = nil
             }
         }
+    }
+
+    /// The texts of the units that hold the two ends of the selection, from the layout that the
+    /// selection last matched.
+    private var selectedUnitTexts: (start: ReplyUnitText, end: ReplyUnitText)?
+
+    /// Remembers the current texts of the units that hold the two ends of the selection.
+    func holdSelectedUnitTexts() {
+        guard let selection, let start = reply?.unitText(at: selection.start),
+            let end = reply?.unitText(at: selection.end)
+        else {
+            selectedUnitTexts = nil
+            return
+        }
+        selectedUnitTexts = (start, end)
+    }
+
+    /// Returns whether the text before both ends of the selection is the text that the selection
+    /// last matched.
+    func selectionKeepsItsText() -> Bool {
+        guard let selection, let reply, let texts = selectedUnitTexts else {
+            return false
+        }
+        return reply.hasSameText(before: selection.start, as: texts.start)
+            && reply.hasSameText(before: selection.end, as: texts.end)
     }
 
     /// The view whose text the reader has selected, if any.

@@ -166,3 +166,22 @@ func selectionCoversStreamedCharacter() async throws {
     let selected = try #require(surface.selectedTextRange)
     #expect(surface.text(in: selected) == "👩\u{200D}🚀")
 }
+
+@MainActor
+@Test("A selection ends when the reply changes the text before it")
+func selectionEndsWhenTextBeforeItChanges() async throws {
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    document.update(text: "Go <https://example.com", isComplete: false)
+    await document.layout.laidOut()
+    let surface = MarkdownSurfaceView(frame: .zero)
+    surface.reply = document.layout
+    let start = try #require(surface.position(from: surface.beginningOfDocument, offset: 12))
+    let end = try #require(surface.position(from: start, offset: 7))
+    surface.selectedTextRange = surface.textRange(from: start, to: end)
+    let selected = try #require(surface.selectedTextRange)
+    #expect(surface.text(in: selected) == "example")
+
+    document.update(text: "Go <https://example.com>!", isComplete: false)
+    await document.layout.laidOut()
+    #expect(surface.selectedTextRange.flatMap { surface.text(in: $0) } == nil)
+}

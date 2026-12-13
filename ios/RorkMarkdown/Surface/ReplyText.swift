@@ -23,6 +23,19 @@ package struct ReplyTextPosition: Hashable, Sendable {
     }
 }
 
+/// The text of a unit in one of its layouts, which tells whether a later layout changed the text
+/// before a position.
+package struct ReplyUnitText: Sendable {
+    /// The serial number of the layout, which no other layout of the reply has.
+    fileprivate let serial: UInt64
+
+    /// The text as the reader saw it in the layout.
+    fileprivate let text: String
+
+    /// The length of ``text`` in UTF-16 code units.
+    fileprivate let length: Int
+}
+
 /// A rectangle that a selection covers in a reply.
 package struct ReplySelectionRect: Equatable, Sendable {
     /// The rectangle in points from the top-left corner of the reply.
@@ -53,6 +66,45 @@ extension ReplyLayout {
             return nil
         }
         return (unit, min(max(0, position.offset), unit.layout.textLength))
+    }
+
+    /// Returns the text of the unit that holds a position.
+    ///
+    /// - Parameter position: A position.
+    /// - Returns: The text, or `nil` once the reply removed or replaced the unit's block.
+    package func unitText(at position: ReplyTextPosition) -> ReplyUnitText? {
+        unit(position.unit).map {
+            ReplyUnitText(serial: $0.serial, text: $0.layout.text, length: $0.layout.textLength)
+        }
+    }
+
+    /// Returns whether the text before a position is the same as in an earlier text of its unit.
+    ///
+    /// New text in a stream usually lands after a position. Inline syntax that resolves can still
+    /// change the text before it. For example, an autolink drops its angle brackets once its
+    /// closing bracket arrives.
+    ///
+    /// - Parameters:
+    ///   - position: A position.
+    ///   - earlier: The text of the position's unit in an earlier layout.
+    /// - Returns: `false` if the text before the position changed, or if the reply removed or
+    ///   replaced the unit's block.
+    package func hasSameText(
+        before position: ReplyTextPosition,
+        as earlier: ReplyUnitText
+    ) -> Bool {
+        guard let unit = unit(position.unit) else {
+            return false
+        }
+        if unit.serial == earlier.serial {
+            return true
+        }
+        let offset = position.offset
+        guard offset >= 0, offset <= earlier.length, offset <= unit.layout.textLength else {
+            return false
+        }
+        return unit.layout.text.utf16.prefix(offset)
+            .elementsEqual(earlier.text.utf16.prefix(offset))
     }
 
     /// Returns the order of two positions in the text.
