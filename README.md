@@ -54,7 +54,7 @@ struct ReplyView: View {
 }
 ```
 
-The view takes its font and line height from the environment and follows Dynamic Type. Heading and code block styles, text attributes and block spacing change how a reply looks. The demo app in `ios/Demo` shows each of them, and `make demo` opens it on a simulator. The parser reads block structure and the inline syntax that needs no delimiter matching, such as code spans and autolinks. Emphasis, links in brackets and images still show as their source text.
+The view takes its font and line height from the environment and follows Dynamic Type. Heading and code block styles, text attributes and block spacing change how a reply looks, and a code highlighter colours code blocks by their syntax as their lines arrive. The demo app in `ios/Demo` shows each of them, and `make demo` opens it on a simulator. The parser reads block structure and the inline syntax that needs no delimiter matching, such as code spans and autolinks. Emphasis, links in brackets and images still show as their source text.
 
 ## What it's built for
 

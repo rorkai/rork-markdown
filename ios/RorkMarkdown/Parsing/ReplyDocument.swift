@@ -79,6 +79,7 @@ package final class ReplyDocument {
             changes.merge(deliver { parser throws(CoreParser.Failure) in try parser.finish() })
         }
         showModel(changes)
+        layout.isComplete = isComplete
     }
 
     /// Returns whether the UTF-8 bytes of a text start with the bytes of a prefix.

@@ -156,6 +156,49 @@ enum SampleReplies {
         a dry day.
         """
 
+    static let codeQuestion = "Can I read the rain total from the station in an app?"
+
+    static let codeAnswer = """
+        Yes. The station serves its readings as JSON, so a few lines of Swift are enough:
+
+        ```swift
+        import Foundation
+
+        struct RainReading: Decodable {
+            let station: Int
+            let rainMillimetres: Double
+        }
+
+        // Reads the rain of the last five minutes.
+        func latestRain(station: Int) async throws -> Double {
+            let url = URL(string: "https://example.com/api/stations/\\(station)/rain")!
+            let (data, _) = try await URLSession.shared.data(from: url)
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            let reading = try decoder.decode(RainReading.self, from: data)
+            return reading.rainMillimetres
+        }
+        ```
+
+        To add up a whole day from the readings you saved, Python is handy:
+
+        ```python
+        import json
+
+        # Each line of the file holds one reading.
+        def daily_total(path):
+            total = 0.0
+            with open(path) as readings:
+                for line in readings:
+                    total += json.loads(line)["rain_mm"]
+            return round(total, 1)
+
+        print(daily_total("readings.jsonl"))
+        ```
+
+        A day with more than 20 mm counts as heavy rain.
+        """
+
     static let arabicQuestion = "ما الذي أحتاجه لنزهة في نهاية الأسبوع؟"
 
     static let arabicAnswer = """

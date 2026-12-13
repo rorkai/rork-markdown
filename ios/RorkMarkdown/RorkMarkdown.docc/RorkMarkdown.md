@@ -35,6 +35,10 @@ spans, pass text attributes for a ``MarkdownInlineElement``. Set the space betwe
 The reader can select the text with a long press and copy it. Turn selection off with
 `markdownTextSelection(_:)`.
 
+To colour code by its syntax, pass a ``MarkdownCodeHighlighter`` to
+`markdownCodeHighlighter(_:)`. The view calls it off the main actor as the lines of a code block
+arrive.
+
 The library is in early development, and its API can change. The parser reads block structure
 and the inline syntax that needs no delimiter matching, such as code spans and autolinks.
 Emphasis, links in brackets and images still show as their source text.
@@ -57,3 +61,9 @@ Emphasis, links in brackets and images still show as their source text.
 ### Styling Text
 
 - ``MarkdownInlineElement``
+
+### Colouring Code
+
+- ``MarkdownCodeHighlighter``
+- ``MarkdownCode``
+- ``MarkdownCodeHighlight``

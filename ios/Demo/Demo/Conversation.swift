@@ -86,6 +86,9 @@ final class Conversation {
             }
             earlierMessages = Array(messages.dropLast(batchSize))
             messages.removeFirst(earlierMessages.count)
+        case .code:
+            add(.reader, SampleReplies.codeQuestion)
+            streamReply(SampleReplies.codeAnswer)
         }
     }
 

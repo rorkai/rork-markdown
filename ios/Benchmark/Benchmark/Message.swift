@@ -8,15 +8,27 @@ final class Message {
     private var stream: StreamedDocument?
     private var source: [UInt16] = []
     private var replyLayout: ReplyLayout?
+    private let highlighter: BenchmarkHighlighter?
 
     /// Creates a finished message.
     init(_ document: TestDocument) {
         self.document = document
+        highlighter = nil
     }
 
     /// Creates a message that has shown its text up to an offset and streams the rest.
-    init(_ document: TestDocument, streamingFrom offset: Int) {
+    ///
+    /// - Parameters:
+    ///   - document: The message's whole text.
+    ///   - offset: The UTF-16 offset up to which the message shows its text at the start.
+    ///   - highlighter: The highlighter that colours the message's code, or `nil` for none.
+    init(
+        _ document: TestDocument,
+        streamingFrom offset: Int,
+        highlighter: BenchmarkHighlighter? = nil
+    ) {
         self.document = document
+        self.highlighter = highlighter
         var stream = StreamedDocument(document)
         _ = stream.reveal(upTo: offset)
         source = Array(document.source[..<stream.length])
@@ -35,6 +47,7 @@ final class Message {
             return replyLayout
         }
         let reply = ReplyLayout(width: width, style: style)
+        reply.codeHighlighter = highlighter.map(CodeHighlighter.init)
         var changes = PatchChanges()
         changes.isFullReplacement = true
         if let stream {
@@ -66,5 +79,11 @@ final class Message {
             source: source,
             plainTextFrom: nil
         )
+        replyLayout?.isComplete = isComplete
+    }
+
+    /// Waits until the message's layout and its highlighter calls have finished.
+    func laidOut() async {
+        await replyLayout?.laidOut()
     }
 }

@@ -109,12 +109,17 @@ package final class BlockLayout {
     ///   - width: The width in points that the text wraps at.
     ///   - children: The positions among the root's children to lay out, as ``LayoutUnits`` splits
     ///     them, or `nil` for the whole block.
+    ///   - codeColors: The colours of the lines of a code block. Only a code block at the root
+    ///     shows them.
+    ///   - firstCodeLine: The index in the whole code block of the first line to lay out.
     package init(
         block: PatchBlock,
         source: SourceSpan,
         style: LayoutStyle,
         width: CGFloat,
-        children: UnitChildren? = nil
+        children: UnitChildren? = nil,
+        codeColors: CodeColors = CodeColors(),
+        firstCodeLine: Int = 0
     ) {
         self.width = width
         self.style = style
@@ -123,7 +128,9 @@ package final class BlockLayout {
             source: source,
             style: style,
             width: width,
-            children: children
+            children: children,
+            codeColors: codeColors,
+            firstCodeLine: firstCodeLine
         )
         let string = text.string
         self.text = string.string
@@ -855,5 +862,10 @@ extension Array {
             }
         }
         return low
+    }
+
+    /// Returns the element at an index, or `nil` if the index is outside the array.
+    subscript(safe index: Int) -> Element? {
+        indices.contains(index) ? self[index] : nil
     }
 }

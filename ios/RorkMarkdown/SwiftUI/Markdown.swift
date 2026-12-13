@@ -138,6 +138,7 @@ private final class MarkdownSurfaceCoordinator {
             }
             self.theme = theme
         }
+        document.layout.codeHighlighter = environment.markdownCodeHighlighter
         document.update(text: text, isComplete: isComplete)
         return document
     }
