@@ -17,6 +17,7 @@ mod repository;
 mod rust_source;
 mod spec;
 mod stream;
+mod tables;
 #[cfg(test)]
 mod test_support;
 mod text;
@@ -51,6 +52,11 @@ Commands:
                             its examples too, --seed to repeat a run, one of --cases, --seconds
                             or --case to choose the cases, and --output with a directory for the
                             failing case.
+  tables <categories> <case-folding> <entities>
+                            Write the core's character tables from DerivedGeneralCategory.txt
+                            and CaseFolding.txt of the Unicode Character Database and from the
+                            HTML Standard's entities.json to the file that --output names, as
+                            make tables does after it downloads the pinned data.
 
 Options:
   --root <directory>        Read file contents from this directory instead of the working
@@ -132,6 +138,7 @@ fn run(arguments: &Arguments) -> Result<u8, String> {
         "rust-source" => check_rust_source(&repository, paths),
         "doc-comments" => check_doc_comments(paths.first().ok_or(USAGE)?),
         "spec" => Ok(check_spec(&read_text(paths.first().ok_or(USAGE)?)?)),
+        "tables" => write_tables(arguments),
         "fuzz" => fuzz::run(&arguments.options, paths),
         _ => Err(USAGE.to_owned()),
     }
@@ -252,6 +259,22 @@ fn check_spec(spec: &str) -> u8 {
         report.problems.len()
     );
     1
+}
+
+fn write_tables(arguments: &Arguments) -> Result<u8, String> {
+    let ([categories, case_folding, entities], Some(output)) = (
+        arguments.positional.as_slice(),
+        arguments.options.get("--output"),
+    ) else {
+        return Err(USAGE.to_owned());
+    };
+    let module = tables::module(&tables::Sources {
+        categories: &read_text(categories)?,
+        case_folding: &read_text(case_folding)?,
+        entities: &read_text(entities)?,
+    })?;
+    fs::write(output, module).map_err(|error| format!("{output} cannot be written: {error}"))?;
+    Ok(0)
 }
 
 fn counted(count: usize, singular: &str, plural: &str) -> String {

@@ -38,6 +38,17 @@ NEIGHBOR_LIBRARY := release/librork_markdown_neighbor.a
 SPEC := .build/spec/commonmark-0.31.2.txt
 SPEC_URL := https://raw.githubusercontent.com/commonmark/commonmark-spec/0.31.2/spec.txt
 SPEC_SHA256 := 257c41ad946f7a1414a499aca402a1aa8fdac3678532266611348c1cf54f4b80
+UNICODE_VERSION := 18.0.0
+UNICODE_URL := https://www.unicode.org/Public/$(UNICODE_VERSION)/ucd
+CATEGORIES := .build/tables/unicode-$(UNICODE_VERSION)/DerivedGeneralCategory.txt
+CATEGORIES_SHA256 := d6b151d2d40ee9b1876d26f417980f45ffae47b6055ccf7203cb31f07a030f94
+CASE_FOLDING := .build/tables/unicode-$(UNICODE_VERSION)/CaseFolding.txt
+CASE_FOLDING_SHA256 := a004797658a457bec4dc11683e39f69249ea3b595b752dbea6721c4c9f587b0d
+ENTITIES_COMMIT := 0e5eabb91d82edb925bfc55f7106082d8bf807ba
+ENTITIES := .build/tables/html-build-$(ENTITIES_COMMIT)/entities.json
+ENTITIES_SHA256 := d741d877ac77c4194c4ad526b5b4a19aef8dfe411ab840a466891cdbb9f362e6
+TABLE_DATA := $(CATEGORIES) $(CASE_FOLDING) $(ENTITIES)
+TABLES := crates/rork-markdown-core/src/characters/tables.rs
 VERIFY_SPEC = @echo "$(SPEC_SHA256)  $(SPEC)" | shasum -a 256 --check --status || { rm -f "$(SPEC)"; echo "$(SPEC) did not match the pinned CommonMark spec, so it was removed. Run make $@ again to download it." >&2; exit 1; }
 FUZZ_ARGUMENTS ?= --cases 1000
 FUZZ_OUTPUT := .build/fuzz
@@ -53,7 +64,7 @@ SIMULATOR ?= $(NEWEST_IPHONE)
 BENCHMARK_ARGUMENTS ?=
 BENCHMARK_CORE_ARGUMENTS ?=
 
-.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures documents check-rust check-spec check-header-import check-panics check-abi check-link check-android check xcframework benchmark-build benchmark benchmark-core demo-build demo fuzz miri
+.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures documents check-rust check-spec check-header-import check-panics check-abi check-link check-android check xcframework benchmark-build benchmark benchmark-core demo-build demo fuzz miri tables check-tables
 
 setup:
 	mise install
@@ -121,7 +132,7 @@ fixtures:
 documents:
 	$(CARGO) run --quiet --locked --package rork-markdown-benchmark --bin documents
 
-check-rust: check-spec
+check-rust: check-spec check-tables
 	$(CARGO) fmt --all --check
 	$(CARGO) clippy --workspace --all-targets --locked -- -D warnings
 	$(CARGO) clippy -p $(FFI_CRATE) --all-targets --locked --features panic-injection -- -D warnings
@@ -136,6 +147,28 @@ $(SPEC):
 check-spec: $(SPEC)
 	$(VERIFY_SPEC)
 	$(XTASK) spec "$(SPEC)"
+
+define download
+mkdir -p $(@D)
+curl --fail --silent --show-error --location --output "$@.download" "$(1)"
+@echo "$(2)  $@.download" | shasum -a 256 --check --status || { rm -f "$@.download"; echo "$(1) did not match the SHA-256 that the Makefile pins." >&2; exit 1; }
+mv "$@.download" "$@"
+endef
+
+$(CATEGORIES):
+	$(call download,$(UNICODE_URL)/extracted/DerivedGeneralCategory.txt,$(CATEGORIES_SHA256))
+
+$(CASE_FOLDING):
+	$(call download,$(UNICODE_URL)/CaseFolding.txt,$(CASE_FOLDING_SHA256))
+
+$(ENTITIES):
+	$(call download,https://raw.githubusercontent.com/whatwg/html-build/$(ENTITIES_COMMIT)/entities/out/entities.json,$(ENTITIES_SHA256))
+
+tables: $(TABLE_DATA)
+	$(XTASK) tables $(TABLE_DATA) --output $(TABLES)
+
+check-tables: $(TABLE_DATA)
+	@generated=$$(mktemp) && trap 'rm -f "$$generated"' EXIT && $(XTASK) tables $(TABLE_DATA) --output "$$generated" && cmp -s "$$generated" $(TABLES) || { echo "$(TABLES) does not match its generator. Run make tables and commit the result." >&2; exit 1; }
 
 fuzz: $(SPEC)
 	$(VERIFY_SPEC)
