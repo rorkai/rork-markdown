@@ -30,6 +30,7 @@ struct ScenarioStyle: ViewModifier {
         case .code:
             content
                 .markdownCodeHighlighter(DemoCodeHighlighter())
+                .markdownCodeBlockStyle(BoxedCodeBlockStyle())
         case .chat, .streaming, .long, .history:
             content
         }

@@ -113,8 +113,10 @@ struct MarkdownTheme: Equatable {
         }
         style.headings = headings.map(textStyle)
         style.headingPadding = headings.map(\.padding)
+        style.headingBackgrounds = headings.map(\.background)
         style.code = textStyle(codeBlock)
         style.codeBlockPadding = codeBlock.padding
+        style.codeBlockBackground = codeBlock.background
         style.codeSpan = inlineStyle(.codeSpan, over: style.codeSpan)
         style.link = inlineStyle(.link, over: style.link)
         if let blockSpacing {
@@ -149,6 +151,17 @@ extension MarkdownBlock {
     }
 
     var padding: BlockPadding {
-        BlockPadding(top: max(0, topPadding), bottom: max(0, bottomPadding))
+        BlockPadding(
+            top: max(0, topPadding),
+            leading: max(0, leadingPadding),
+            bottom: max(0, bottomPadding),
+            trailing: max(0, trailingPadding)
+        )
+    }
+
+    var background: BlockBackground? {
+        backgroundColor.map {
+            BlockBackground(color: UIColor($0), cornerRadius: max(0, cornerRadius))
+        }
     }
 }

@@ -67,7 +67,8 @@ package struct BlockText {
     ///   - source: The reply's source as UTF-16 code units.
     ///   - style: The fonts, colours and spacing of the text.
     ///   - width: The width in points that the text wraps at. Nested quotes and lists stop
-    ///     indenting at half of it, so deeply nested text still has room.
+    ///     indenting at half of it, so deeply nested text still has room. A heading or a code
+    ///     block at the root wraps inside the leading and trailing space of its padding.
     ///   - children: The positions among the root's children to build, such as the items of a list
     ///     from the third one on, or `nil` for the whole block. Only lists, tables, code, math and
     ///     HTML build part of their children. Items keep their numbers and markers.
@@ -90,8 +91,22 @@ package struct BlockText {
         rootChildren = children
         self.codeColors = codeColors
         self.firstCodeLine = firstCodeLine
-        if !records.isEmpty {
-            appendBlock(at: 0, context: Context(text: style.body))
+        if let root = records.first {
+            let padding = style.padding(
+                kind: root.kind,
+                headingLevel: root.kind == .heading ? Int(root.values.first ?? 1) : nil
+            )
+            var context = Context(text: style.body)
+            context.indent = padding.leading
+            context.trailingIndent = padding.trailing
+            if padding.leading > 0, style.listIndent > 0 {
+                context.tabStops = stride(
+                    from: padding.leading + style.listIndent,
+                    through: max(padding.leading + style.listIndent, width),
+                    by: style.listIndent
+                ).map { NSTextTab(textAlignment: .natural, location: $0) }
+            }
+            appendBlock(at: 0, context: context)
         }
         alignRunsToClusters()
     }
@@ -136,6 +151,14 @@ package struct BlockText {
 
         /// The distance in points from the block's leading edge to the text.
         var indent: CGFloat = 0
+
+        /// The distance in points from the block's trailing edge to the end of each line.
+        var trailingIndent: CGFloat = 0
+
+        /// The tab stops of a block whose padding moves its text from the leading edge, or `nil`
+        /// for a stop at ``indent`` followed by stops every ``LayoutStyle/listIndent`` from the
+        /// leading edge.
+        var tabStops: [NSTextTab]?
 
         /// The width in points of the space before the text that holds the list marker.
         var gutter: CGFloat = 0
@@ -400,7 +423,9 @@ package struct BlockText {
         paragraph.headIndent = indent
         paragraph.firstLineHeadIndent =
             context.marker == nil ? indent : max(0, indent - context.gutter)
-        paragraph.tabStops = [NSTextTab(textAlignment: .natural, location: indent)]
+        paragraph.tailIndent = -context.trailingIndent
+        paragraph.tabStops =
+            context.tabStops ?? [NSTextTab(textAlignment: .natural, location: indent)]
         paragraph.defaultTabInterval = style.listIndent
         paragraph.paragraphSpacingBefore = spacingBefore
         paragraph.baseWritingDirection = .natural

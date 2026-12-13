@@ -38,6 +38,19 @@ package struct ReplyUnitID: Hashable, Sendable {
     }
 }
 
+/// The background of a block and the box it fills.
+package struct PlacedBackground {
+    /// The id of the block.
+    package let id: UInt64
+
+    /// The block's text and padding across the reply's width, in points from the top-left corner
+    /// of the reply.
+    package let frame: CGRect
+
+    /// The colour and corners of the box.
+    package let background: BlockBackground
+}
+
 /// The layout of one reply, kept up to date as patches change its blocks.
 ///
 /// The reply splits each block into units, as ``LayoutUnits`` describes, and stacks the units from
@@ -500,6 +513,44 @@ package final class ReplyLayout {
         return placed
     }
 
+    /// Finds the block backgrounds that overlap an area of the reply.
+    ///
+    /// A background fills the block's text and its padding across the whole width. A block that
+    /// waits for its first layout fills its estimated height.
+    ///
+    /// - Parameter rect: The area to look in, in points from the top of the reply.
+    /// - Returns: The backgrounds from top to bottom.
+    package func backgrounds(in rect: CGRect) -> [PlacedBackground] {
+        var placed: [PlacedBackground] = []
+        var index = entries.partitioningIndex { bottom(of: $0) > rect.minY }
+        while index < entries.count {
+            let entry = entries[index]
+            let padding = style.padding(of: entry.plan)
+            let top = entry.top - padding.top
+            guard top < rect.maxY else {
+                break
+            }
+            if entry.height > 0, !entry.key.isPlainText,
+                let background = style.background(of: entry.plan)
+            {
+                placed.append(
+                    PlacedBackground(
+                        id: entry.key.id,
+                        frame: CGRect(
+                            x: 0,
+                            y: top,
+                            width: width,
+                            height: padding.top + entry.height + padding.bottom
+                        ),
+                        background: background
+                    )
+                )
+            }
+            index += 1
+        }
+        return placed
+    }
+
     /// Returns every laid-out unit from top to bottom.
     package func allUnits() -> [PlacedUnit] {
         entries.flatMap { entry in entry.units.indices.map { place($0, of: entry) } }
@@ -867,7 +918,10 @@ package final class ReplyLayout {
     ///
     /// A block without height has no padding.
     private func bottom(of index: Int) -> CGFloat {
-        let entry = entries[index]
+        bottom(of: entries[index])
+    }
+
+    private func bottom(of entry: Entry) -> CGFloat {
         guard entry.height > 0 else {
             return entry.top
         }

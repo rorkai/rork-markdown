@@ -58,3 +58,13 @@ struct DemoCodeHighlighter: MarkdownCodeHighlighter {
         return highlights
     }
 }
+
+/// Code blocks in a rounded box with room around the code.
+struct BoxedCodeBlockStyle: MarkdownCodeBlockStyle {
+    func makeBody(configuration: Configuration) -> MarkdownBlock {
+        configuration.content
+            .lineHeight(.exact(points: 19))
+            .padding(12)
+            .background(Color(uiColor: .secondarySystemBackground), cornerRadius: 12)
+    }
+}
