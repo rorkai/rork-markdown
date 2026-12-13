@@ -235,11 +235,17 @@ fn a_bare_url_or_email_address_shows_as_a_link_once_the_byte_after_it_arrives() 
 }
 
 #[test]
-fn an_address_that_reads_across_a_run_of_underscores_that_may_open_shows_as_text() {
-    assert_eq!(
-        parsed("first._last@example.com", true),
-        "block 1\n  paragraph 0..23\n    text 0..23 \"first._last@example.com\"\n"
-    );
+fn an_address_that_the_text_shown_next_to_it_would_continue_shows_as_text() {
+    for text in [
+        "first._last@example.com",
+        "_alerts@example.com",
+        "first\\+tag@example.com",
+        "first&#43;tag@example.com",
+        "first@example.com\\.uk",
+    ] {
+        assert!(!parsed(text, true).contains("link "), "{text}");
+    }
+    assert!(parsed("_alerts@example.com_", true).contains("link 1..19"));
 }
 
 #[test]

@@ -111,14 +111,19 @@ pub struct Inlines {
     /// Where the text before the cursor that the local part of an email address may start in
     /// begins.
     plain: usize,
-    /// The end of the latest run of `_` that could open, closed nothing and follows a byte that
-    /// the local part of an email address may hold.
+    /// The end of the latest construct that may show a character of a local part right before
+    /// an email address. That is a run of `_` that could open and closed nothing, or an escape
+    /// or a character reference that shows such a character.
     ///
-    /// comrak 1.4.0 links all of an address such as `first._last@example.com` when the run never
-    /// matches, and only the part after the run when it does (2026-12-13). Later text decides
-    /// that, so an address that starts right at this offset shows as text rather than as a link
-    /// to part of what reads as one address.
-    opened: usize,
+    /// An address that starts at this offset would read as part of a longer one, so it shows as
+    /// text rather than as a link to part of what the reader sees. comrak 1.4.0 links all of
+    /// `first._last@example.com` when the run of `_` never matches, and only the part after the
+    /// run when it does (2026-12-13), and only later text decides that.
+    joined: usize,
+    /// The length of the run of `_` that ends at `joined`, or 0 for an escape or a reference. An
+    /// address after such a run still links when a run of `_` of this length ends its domain and
+    /// closes emphasis, because the two runs then match and neither shows.
+    joined_run: usize,
     /// The end of the domain of the last `www.` URL that failed. Every `www.` that starts inside
     /// that domain fails too, so the cursor does not read the domain again for each of them.
     failed: usize,
@@ -295,7 +300,8 @@ impl Inlines {
             delimiters: Delimiters::new(),
             label: Label::default(),
             plain: first,
-            opened: usize::MAX,
+            joined: usize::MAX,
+            joined_run: 0,
             failed: first,
             terminators: None,
             pipes: false,
@@ -478,11 +484,11 @@ impl Inlines {
             return Outcome::Moved;
         }
         match Email::new(bytes, self.plain, first, self.cursor) {
-            Some(email) if email.start != self.opened => {
+            Some(email) => {
                 self.pending = Pending::Email(email);
                 Outcome::Moved
             }
-            _ => Outcome::Act(Act::Text(self.cursor + 1)),
+            None => Outcome::Act(Act::Text(self.cursor + 1)),
         }
     }
 
@@ -523,7 +529,12 @@ impl Inlines {
             match email.read(bytes, self.cursor, limit, closed, ends.take()) {
                 Mail::Wait(email) => return self.wait(Pending::Email(email)),
                 Mail::Fail => return Outcome::Act(Act::Text(self.cursor + 1)),
-                Mail::Found { end } => {
+                Mail::Found { end, closer } => {
+                    if email.start == self.joined
+                        && (self.joined_run == 0 || closer != Some(self.joined_run))
+                    {
+                        return Outcome::Act(Act::Text(self.cursor + 1));
+                    }
                     let shown = &text[email.start..end];
                     return Outcome::Act(Act::Bare {
                         start: email.start,
@@ -912,6 +923,10 @@ impl Inlines {
                 plain = false;
             }
             Act::Escape => {
+                if local_byte(source.text().as_bytes()[start + 1]) {
+                    self.joined = start + 2;
+                    self.joined_run = 0;
+                }
                 self.run = Run::new(start + 1);
                 self.show(model, source, start + 2);
                 self.delimiters.note(1);
@@ -923,6 +938,14 @@ impl Inlines {
             }
             Act::Break => self.line_ending(model, source),
             Act::Reference { end, shown } => {
+                if shown
+                    .bytes()
+                    .next_back()
+                    .is_some_and(|byte| byte.is_ascii() && local_byte(byte))
+                {
+                    self.joined = end;
+                    self.joined_run = 0;
+                }
                 let mut replaced = record(Kind::Replaced, at(source, start), at(source, end));
                 replaced.values[0] = model.intern(&shown);
                 model.push(replaced);
@@ -1001,13 +1024,9 @@ impl Inlines {
             self.apply(model, source, &mut matches, None);
             self.matches = matches;
         }
-        if byte == b'_'
-            && open
-            && !found
-            && start > 0
-            && local_byte(source.text().as_bytes()[start - 1])
-        {
-            self.opened = end;
+        if byte == b'_' && open && !found {
+            self.joined = end;
+            self.joined_run = end - start;
         }
         open || found
     }

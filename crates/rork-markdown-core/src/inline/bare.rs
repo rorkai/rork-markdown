@@ -13,6 +13,12 @@
 //! end in a resource after a `/`. An address ends where a character reference starts, while
 //! comrak 1.4.0 links no address at all when a reference next to it shows such a character
 //! (2026-12-13).
+//!
+//! An address never links when what shows next to it would seem to continue it, because a tap
+//! would then write to someone other than the address the reader sees. An escape or a character
+//! reference right before it that shows a character of a local part does that, and so does a
+//! run of `_` that may still show. After the domain, an escape that shows `.`, `-` or `_` before
+//! a letter or a digit does it, and so does an escaped `@`.
 
 /// What the bytes at the start of a URL say about its prefix.
 enum Prefix {
@@ -203,6 +209,8 @@ pub struct Email {
     /// The run of `_` at `at` and the `~` after it, as far as they were read, so that a run that
     /// arrives in many chunks is read once.
     run: Option<RunRead>,
+    /// The length of the run of `_` that ended the domain because it closes emphasis.
+    closer: Option<usize>,
     /// The URL that starts at `at` inside the domain, while it waits for the bytes that decide
     /// it.
     pub url: Option<Url>,
@@ -212,8 +220,11 @@ pub struct Email {
 pub enum Mail {
     Wait(Email),
     Fail,
+    /// The address ends at `end`. `closer` is the length of the run of `_` that ended its domain
+    /// because the run closes emphasis, if one did.
     Found {
         end: usize,
+        closer: Option<usize>,
     },
     /// The run of `_` from `at` to `end` inside the domain ends the domain when it closes
     /// emphasis that opened before the address. Any `~` right after the run end at `after`, and
@@ -266,6 +277,7 @@ impl Email {
             at: at + 1,
             resource: None,
             run: None,
+            closer: None,
             url: None,
         })
     }
@@ -308,7 +320,15 @@ impl Email {
                 continue;
             }
             match ends.take() {
-                Some(true) => break,
+                Some(true) => {
+                    if run {
+                        self.closer = self
+                            .run
+                            .filter(|read| read.at == self.at)
+                            .map(|read| read.end - read.at);
+                    }
+                    break;
+                }
                 Some(false) if run => {
                     while self.at < limit && bytes[self.at] == b'_' {
                         self.at += 1;
@@ -356,6 +376,11 @@ impl Email {
         if end < limit && bytes[end] == b'@' {
             return Mail::Fail;
         }
+        match escape_continues(bytes, end, limit, closed) {
+            None => return Mail::Wait(self),
+            Some(true) => return Mail::Fail,
+            Some(false) => {}
+        }
         let domain = &bytes[at + 1..end];
         if !domain.contains(&b'.') || !domain.last().is_some_and(u8::is_ascii_alphabetic) {
             return Mail::Fail;
@@ -365,7 +390,10 @@ impl Email {
             self.at = end + 1;
             return self.resource(bytes, end + 1, limit, closed);
         }
-        Mail::Found { end }
+        Mail::Found {
+            end,
+            closer: self.closer,
+        }
     }
 
     /// Reads the resource of an `xmpp:` address, which starts at `first`.
@@ -389,7 +417,26 @@ impl Email {
         if end == first || bytes[end - 1] == b'/' {
             return Mail::Fail;
         }
-        Mail::Found { end }
+        Mail::Found {
+            end,
+            closer: self.closer,
+        }
+    }
+}
+
+/// Returns whether an escape at `end`, where a domain ends, shows a character that seems to
+/// continue the domain, as `\.` before a letter does. Returns `None` while the bytes that decide
+/// it can still arrive.
+fn escape_continues(bytes: &[u8], end: usize, limit: usize, closed: bool) -> Option<bool> {
+    if end == limit || bytes[end] != b'\\' {
+        return Some(false);
+    }
+    let arrived = |offset: usize| bytes.get(end + offset).filter(|_| end + offset < limit);
+    match (arrived(1), arrived(2)) {
+        (None, _) | (Some(b'.' | b'-' | b'_'), None) if !closed => None,
+        (Some(b'@'), _) => Some(true),
+        (Some(b'.' | b'-' | b'_'), Some(next)) => Some(next.is_ascii_alphanumeric()),
+        _ => Some(false),
     }
 }
 
