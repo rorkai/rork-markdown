@@ -100,11 +100,16 @@ package struct BlockText {
             context.indent = padding.leading
             context.trailingIndent = padding.trailing
             if padding.leading > 0, style.listIndent > 0 {
-                context.tabStops = stride(
-                    from: padding.leading + style.listIndent,
-                    through: max(padding.leading + style.listIndent, width),
-                    by: style.listIndent
-                ).map { NSTextTab(textAlignment: .natural, location: $0) }
+                let stops = min(
+                    ((width - padding.leading) / style.listIndent).rounded(.down),
+                    Self.maximumPaddedTabStops
+                )
+                context.tabStops = (1...(stops >= 1 ? Int(stops) : 1)).map {
+                    NSTextTab(
+                        textAlignment: .natural,
+                        location: padding.leading + CGFloat($0) * style.listIndent
+                    )
+                }
             }
             appendBlock(at: 0, context: context)
         }
@@ -182,6 +187,12 @@ package struct BlockText {
         var isCode = false
         var destination: String?
     }
+
+    /// The most tab stops that a block with leading padding sets, however wide it is.
+    ///
+    /// A tab past the last of them moves to the next stop of the default interval, which counts
+    /// from the leading edge.
+    static let maximumPaddedTabStops: CGFloat = 64
 
     /// The depth below the block's root from which records lose their structure.
     ///
