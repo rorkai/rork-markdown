@@ -70,6 +70,9 @@ package final class BlockLayout {
     /// The text as the reader sees it, which VoiceOver reads.
     package let text: String
 
+    /// The length of ``text`` in UTF-16 code units.
+    package let textLength: Int
+
     /// The rectangle that drawing the block may paint, in the block's coordinates.
     ///
     /// It spans the block's height and can reach a few points past its sides, where glyphs at the
@@ -124,6 +127,7 @@ package final class BlockLayout {
         )
         let string = text.string
         self.text = string.string
+        textLength = string.length
         let fullRange = NSRange(location: 0, length: string.length)
         var styleFonts: Set<String> = []
         string.enumerateAttribute(.font, in: fullRange) { font, _, _ in
@@ -185,6 +189,111 @@ package final class BlockLayout {
     package func bottom(ofLines range: Range<Int>) -> CGFloat {
         range.upperBound < lines.count && range.upperBound > 0
             ? lines[range.upperBound].bounds.minY : height
+    }
+
+    /// Returns the UTF-16 offset in ``text`` of the caret position nearest to a point.
+    ///
+    /// - Parameter point: A point in the block's coordinates. A point above or below the lines
+    ///   finds a position on the nearest line.
+    /// - Returns: An offset from 0 to ``textLength``.
+    package func offset(closestTo point: CGPoint) -> Int {
+        guard let first = lines.first, let last = lines.last else {
+            return 0
+        }
+        let documentRange = layoutManager.documentRange
+        let y = min(max(point.y, first.bounds.minY), last.bounds.maxY - 0.5)
+        let selections = layoutManager.textSelectionNavigation.textSelections(
+            interactingAt: CGPoint(x: point.x, y: y),
+            inContainerAt: documentRange.location,
+            anchors: [],
+            modifiers: [],
+            selecting: false,
+            bounds: CGRect(x: 0, y: 0, width: width, height: height)
+        )
+        guard let location = selections.first?.textRanges.first?.location else {
+            return point.y < first.bounds.minY ? 0 : textLength
+        }
+        let offset = contentStorage.offset(from: documentRange.location, to: location)
+        return min(max(0, offset), textLength)
+    }
+
+    /// Returns the caret at a UTF-16 offset of ``text``, as tall as the line that holds it.
+    ///
+    /// - Parameter offset: An offset from 0 to ``textLength``.
+    /// - Returns: A rectangle 2 points wide in the block's coordinates.
+    package func caretRect(at offset: Int) -> CGRect {
+        let documentStart = layoutManager.documentRange.location
+        let offset = min(max(0, offset), textLength)
+        var caret: CGRect?
+        if let location = contentStorage.location(documentStart, offsetBy: offset) {
+            layoutManager.enumerateTextSegments(
+                in: NSTextRange(location: location),
+                type: .standard,
+                options: [.rangeNotRequired]
+            ) { _, frame, _, _ in
+                caret = frame
+                return false
+            }
+        }
+        guard let caret, let index = lineIndex(around: caret.midY) else {
+            let line = lines.last?.bounds ?? .zero
+            return CGRect(x: line.maxX, y: line.minY, width: 2, height: line.height)
+        }
+        let line = lines[index].bounds
+        return CGRect(x: caret.minX, y: line.minY, width: 2, height: line.height)
+    }
+
+    /// Returns the rectangles that a selection of a range of ``text`` covers, as tall as their
+    /// lines.
+    ///
+    /// - Parameter range: UTF-16 offsets of ``text``.
+    /// - Returns: One rectangle for each part of a line that the range covers, in the block's
+    ///   coordinates and in the order of the text, with whether its paragraph runs right to left.
+    package func selectionRects(in range: Range<Int>) -> [(rect: CGRect, isRightToLeft: Bool)] {
+        let range = range.clamped(to: 0..<textLength)
+        let documentStart = layoutManager.documentRange.location
+        guard !range.isEmpty,
+            let start = contentStorage.location(documentStart, offsetBy: range.lowerBound),
+            let end = contentStorage.location(start, offsetBy: range.count),
+            let textRange = NSTextRange(location: start, end: end)
+        else {
+            return []
+        }
+        var rects: [(rect: CGRect, isRightToLeft: Bool)] = []
+        layoutManager.enumerateTextSegments(
+            in: textRange,
+            type: .selection,
+            options: [.rangeNotRequired]
+        ) { _, frame, _, _ in
+            guard let index = lineIndex(around: frame.midY) else {
+                return true
+            }
+            let line = lines[index].bounds
+            rects.append(
+                (
+                    CGRect(x: frame.minX, y: line.minY, width: frame.width, height: line.height),
+                    lineParagraphs[index].isRightToLeft
+                )
+            )
+            return true
+        }
+        return rects
+    }
+
+    /// Returns whether the paragraph that holds a UTF-16 offset of ``text`` runs right to left.
+    package func isRightToLeft(at offset: Int) -> Bool {
+        guard let line = line(containing: min(max(0, offset), max(0, textLength - 1))) else {
+            return false
+        }
+        return lineParagraphs[line].isRightToLeft
+    }
+
+    /// Returns the index of the line at a height, or of the nearest line when no line holds it.
+    private func lineIndex(around y: CGFloat) -> Int? {
+        guard !lines.isEmpty else {
+            return nil
+        }
+        return min(lines.partitioningIndex { $0.bounds.maxY > y }, lines.count - 1)
     }
 
     private func findLinks(in string: NSAttributedString) -> [LinkArea] {

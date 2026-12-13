@@ -6,6 +6,9 @@ package struct PlacedUnit {
     /// again.
     package let serial: UInt64
 
+    /// Names the unit across its layouts.
+    package let id: ReplyUnitID
+
     /// The unit's layout.
     package let layout: BlockLayout
 
@@ -17,6 +20,22 @@ package struct PlacedUnit {
 
     /// Whether the unit belongs to a heading.
     package let isHeading: Bool
+}
+
+/// Names a unit of a reply across the layouts of its block, until the reply removes or replaces
+/// the block.
+package struct ReplyUnitID: Hashable, Sendable {
+    fileprivate let block: UInt64
+    fileprivate let isPlainText: Bool
+    fileprivate let version: UInt64
+
+    /// The unit's index among the units of its block.
+    package let index: Int
+
+    /// Returns whether two units belong to the same block.
+    package func isInSameBlock(as other: Self) -> Bool {
+        version == other.version
+    }
 }
 
 /// The layout of one reply, kept up to date as patches change its blocks.
@@ -358,7 +377,7 @@ package final class ReplyLayout {
                 entry.top + $0.offset + $0.layout.height > rect.minY
             }
             while unit < entry.units.count, entry.top + entry.units[unit].offset < rect.maxY {
-                placed.append(place(entry.units[unit], of: entry))
+                placed.append(place(unit, of: entry))
                 unit += 1
             }
             index += 1
@@ -368,7 +387,92 @@ package final class ReplyLayout {
 
     /// Returns every laid-out unit from top to bottom.
     package func allUnits() -> [PlacedUnit] {
-        entries.flatMap { entry in entry.units.map { place($0, of: entry) } }
+        entries.flatMap { entry in entry.units.indices.map { place($0, of: entry) } }
+    }
+
+    /// The first laid-out unit of the reply.
+    package var firstUnit: PlacedUnit? {
+        entries.firstIndex { !$0.units.isEmpty }.map { place(0, of: entries[$0]) }
+    }
+
+    /// The last laid-out unit of the reply.
+    package var lastUnit: PlacedUnit? {
+        entries.lastIndex { !$0.units.isEmpty }.map {
+            place(entries[$0].units.count - 1, of: entries[$0])
+        }
+    }
+
+    /// Returns a laid-out unit by its id.
+    ///
+    /// - Parameter id: The unit's id.
+    /// - Returns: The unit's latest layout, or `nil` if the reply removed or replaced its block or
+    ///   the unit is not laid out.
+    package func unit(_ id: ReplyUnitID) -> PlacedUnit? {
+        guard let index = entryIndex(of: id) else {
+            return nil
+        }
+        let entry = entries[index]
+        let unit = id.index - entry.firstUnitIndex
+        return entry.units.indices.contains(unit) ? place(unit, of: entry) : nil
+    }
+
+    /// Returns the laid-out unit that comes after a unit in the text.
+    ///
+    /// - Parameter id: The unit's id.
+    /// - Returns: The next laid-out unit, which can be in a later block, or `nil` if there is none
+    ///   or the reply removed or replaced the unit's block.
+    package func unit(after id: ReplyUnitID) -> PlacedUnit? {
+        guard let index = entryIndex(of: id) else {
+            return nil
+        }
+        let next = id.index - entries[index].firstUnitIndex + 1
+        if next >= 0, next < entries[index].units.count {
+            return place(next, of: entries[index])
+        }
+        return entries[(index + 1)...].first { !$0.units.isEmpty }.map { place(0, of: $0) }
+    }
+
+    /// Returns the laid-out unit that comes before a unit in the text.
+    ///
+    /// - Parameter id: The unit's id.
+    /// - Returns: The previous laid-out unit, which can be in an earlier block, or `nil` if there
+    ///   is none or the reply removed or replaced the unit's block.
+    package func unit(before id: ReplyUnitID) -> PlacedUnit? {
+        guard let index = entryIndex(of: id) else {
+            return nil
+        }
+        let previous = id.index - entries[index].firstUnitIndex - 1
+        if previous >= 0, previous < entries[index].units.count {
+            return place(previous, of: entries[index])
+        }
+        return entries[..<index].last { !$0.units.isEmpty }.map {
+            place($0.units.count - 1, of: $0)
+        }
+    }
+
+    /// Returns the order of two units in the text.
+    ///
+    /// - Returns: The order, or `nil` if the reply removed or replaced the block of either unit.
+    package func compare(_ first: ReplyUnitID, _ second: ReplyUnitID) -> ComparisonResult? {
+        guard let firstIndex = entryIndex(of: first), let secondIndex = entryIndex(of: second)
+        else {
+            return nil
+        }
+        let order = (firstIndex, first.index)
+        let otherOrder = (secondIndex, second.index)
+        if order < otherOrder {
+            return .orderedAscending
+        }
+        return order > otherOrder ? .orderedDescending : .orderedSame
+    }
+
+    private func entryIndex(of id: ReplyUnitID) -> Int? {
+        guard let index = positions[Key(id: id.block, isPlainText: id.isPlainText)],
+            entries[index].version == id.version
+        else {
+            return nil
+        }
+        return index
     }
 
     /// Finds the link at a point.
@@ -387,9 +491,22 @@ package final class ReplyLayout {
         return nil
     }
 
-    private func place(_ unit: Unit, of entry: Entry) -> PlacedUnit {
-        PlacedUnit(
+    /// Returns a unit and where it sits.
+    ///
+    /// - Parameters:
+    ///   - index: The unit's index in the entry's ``Entry/units``.
+    ///   - entry: The entry that holds the unit.
+    /// - Returns: The unit with its id and its distance from the top of the reply.
+    private func place(_ index: Int, of entry: Entry) -> PlacedUnit {
+        let unit = entry.units[index]
+        return PlacedUnit(
             serial: unit.serial,
+            id: ReplyUnitID(
+                block: entry.key.id,
+                isPlainText: entry.key.isPlainText,
+                version: entry.version,
+                index: entry.firstUnitIndex + index
+            ),
             layout: unit.layout,
             lineRuns: unit.lineRuns,
             top: entry.top + unit.offset,

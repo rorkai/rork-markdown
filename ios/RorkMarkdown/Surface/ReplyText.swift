@@ -1,0 +1,286 @@
+package import UIKit
+
+/// A place between two characters in the text of a reply's laid-out units.
+///
+/// The text of the reply puts one line break between two units. The position after the last
+/// character of a unit and the position before the first character of the next unit are then one
+/// step apart. Units that are not laid out have no text.
+package struct ReplyTextPosition: Hashable, Sendable {
+    /// The unit that holds the position.
+    package var unit: ReplyUnitID
+
+    /// The UTF-16 offset in the unit's ``BlockLayout/text``.
+    package var offset: Int
+
+    /// Creates a position.
+    ///
+    /// - Parameters:
+    ///   - unit: The unit that holds the position.
+    ///   - offset: The UTF-16 offset in the unit's text.
+    package init(unit: ReplyUnitID, offset: Int) {
+        self.unit = unit
+        self.offset = offset
+    }
+}
+
+/// A rectangle that a selection covers in a reply.
+package struct ReplySelectionRect: Equatable, Sendable {
+    /// The rectangle in points from the top-left corner of the reply.
+    package var rect: CGRect
+
+    /// Whether the paragraph of the rectangle runs right to left.
+    package var isRightToLeft: Bool
+}
+
+extension ReplyLayout {
+    /// The position before the first character of the laid-out units.
+    package var textStart: ReplyTextPosition? {
+        firstUnit.map { ReplyTextPosition(unit: $0.id, offset: 0) }
+    }
+
+    /// The position after the last character of the laid-out units.
+    package var textEnd: ReplyTextPosition? {
+        lastUnit.map { ReplyTextPosition(unit: $0.id, offset: $0.layout.textLength) }
+    }
+
+    /// Returns the unit of a position and the position's offset in the unit's current text.
+    ///
+    /// - Parameter position: A position.
+    /// - Returns: The unit and an offset no larger than the length of its text, or `nil` once the
+    ///   reply removed or replaced the unit's block.
+    package func resolve(_ position: ReplyTextPosition) -> (unit: PlacedUnit, offset: Int)? {
+        guard let unit = unit(position.unit) else {
+            return nil
+        }
+        return (unit, min(max(0, position.offset), unit.layout.textLength))
+    }
+
+    /// Returns the order of two positions in the text.
+    ///
+    /// - Returns: The order, or `nil` once the reply removed or replaced the block of either
+    ///   position.
+    package func compare(
+        _ first: ReplyTextPosition,
+        _ second: ReplyTextPosition
+    ) -> ComparisonResult? {
+        guard let order = compare(first.unit, second.unit) else {
+            return nil
+        }
+        guard order == .orderedSame else {
+            return order
+        }
+        if first.offset < second.offset {
+            return .orderedAscending
+        }
+        return first.offset > second.offset ? .orderedDescending : .orderedSame
+    }
+
+    /// Returns the position a number of UTF-16 code units away from another.
+    ///
+    /// - Parameters:
+    ///   - position: The position to start from.
+    ///   - distance: The number of code units to move, which is negative to move back. The line
+    ///     break between two units counts as one.
+    /// - Returns: The position, or `nil` if it lies outside the text or the reply removed or
+    ///   replaced the block of `position`.
+    package func position(
+        _ position: ReplyTextPosition,
+        movedBy distance: Int
+    ) -> ReplyTextPosition? {
+        guard let start = resolve(position) else {
+            return nil
+        }
+        var unit = start.unit
+        var offset = start.offset
+        var remaining = distance
+        while true {
+            let target = offset + remaining
+            if target >= 0, target <= unit.layout.textLength {
+                return ReplyTextPosition(unit: unit.id, offset: target)
+            }
+            if remaining > 0 {
+                guard let next = self.unit(after: unit.id) else {
+                    return nil
+                }
+                remaining -= unit.layout.textLength - offset + 1
+                unit = next
+                offset = 0
+            } else {
+                guard let previous = self.unit(before: unit.id) else {
+                    return nil
+                }
+                remaining += offset + 1
+                unit = previous
+                offset = previous.layout.textLength
+            }
+        }
+    }
+
+    /// Returns the number of UTF-16 code units from one position to another, with the line break
+    /// between two units counted as one.
+    ///
+    /// - Returns: The distance, which is negative if `end` comes before `start`, or 0 once the
+    ///   reply removed or replaced the block of either position.
+    package func distance(from start: ReplyTextPosition, to end: ReplyTextPosition) -> Int {
+        guard let order = compare(start, end), order != .orderedSame else {
+            return 0
+        }
+        guard order == .orderedAscending else {
+            return -distance(from: end, to: start)
+        }
+        var total = 0
+        forEachUnit(from: start, to: end) { unit, range, isLast in
+            total += range.count + (isLast ? 0 : 1)
+        }
+        return total
+    }
+
+    /// Returns the text between two positions, with a line break between two units.
+    ///
+    /// - Returns: The text, which is empty if `end` does not come after `start`.
+    package func text(from start: ReplyTextPosition, to end: ReplyTextPosition) -> String {
+        var parts: [String] = []
+        forEachUnit(from: start, to: end) { unit, range, _ in
+            parts.append((unit.layout.text as NSString).substring(with: NSRange(range)))
+        }
+        return parts.joined(separator: "\n")
+    }
+
+    /// Returns the text between two positions in the form that a reader copies.
+    ///
+    /// Units of one block are joined by a line break and blocks by an empty line. A line break
+    /// inside a paragraph becomes a line feed, and zero-width spaces are left out. A unit that
+    /// the range only touches at its edge adds nothing.
+    ///
+    /// - Returns: The text, which is empty if `end` does not come after `start`.
+    package func copiedText(from start: ReplyTextPosition, to end: ReplyTextPosition) -> String {
+        var parts: [(unit: ReplyUnitID, text: String)] = []
+        forEachUnit(from: start, to: end) { unit, range, _ in
+            parts.append((unit.id, (unit.layout.text as NSString).substring(with: NSRange(range))))
+        }
+        while parts.first?.text.isEmpty == true {
+            parts.removeFirst()
+        }
+        while parts.last?.text.isEmpty == true {
+            parts.removeLast()
+        }
+        var text = ""
+        for (index, part) in parts.enumerated() {
+            if index > 0 {
+                text += parts[index - 1].unit.isInSameBlock(as: part.unit) ? "\n" : "\n\n"
+            }
+            text += part.text
+        }
+        return String(
+            String.UnicodeScalarView(
+                text.unicodeScalars.lazy.filter { $0 != "\u{200B}" }.map {
+                    $0 == "\u{2028}" ? "\n" : $0
+                }
+            )
+        )
+    }
+
+    /// Returns the position nearest to a point.
+    ///
+    /// - Parameter point: A point in points from the top-left corner of the reply.
+    /// - Returns: The position in the laid-out unit nearest to the point, or `nil` if no unit is
+    ///   laid out.
+    package func closestPosition(to point: CGPoint) -> ReplyTextPosition? {
+        guard let unit = unit(nearestTo: point.y) else {
+            return nil
+        }
+        let offset = unit.layout.offset(closestTo: CGPoint(x: point.x, y: point.y - unit.top))
+        return ReplyTextPosition(unit: unit.id, offset: offset)
+    }
+
+    /// Returns the caret at a position.
+    ///
+    /// - Returns: A rectangle in points from the top-left corner of the reply, or `nil` once the
+    ///   reply removed or replaced the block of `position`.
+    package func caretRect(at position: ReplyTextPosition) -> CGRect? {
+        guard let resolved = resolve(position) else {
+            return nil
+        }
+        return resolved.unit.layout.caretRect(at: resolved.offset)
+            .offsetBy(dx: 0, dy: resolved.unit.top)
+    }
+
+    /// Returns whether the paragraph that holds a position runs right to left.
+    package func isRightToLeft(at position: ReplyTextPosition) -> Bool {
+        guard let resolved = resolve(position) else {
+            return false
+        }
+        return resolved.unit.layout.isRightToLeft(at: resolved.offset)
+    }
+
+    /// Returns the rectangles that a selection from one position to another covers.
+    ///
+    /// - Returns: The rectangles in the order of the text, or none if `end` does not come after
+    ///   `start`.
+    package func selectionRects(
+        from start: ReplyTextPosition,
+        to end: ReplyTextPosition
+    ) -> [ReplySelectionRect] {
+        var rects: [ReplySelectionRect] = []
+        forEachUnit(from: start, to: end) { unit, range, _ in
+            for part in unit.layout.selectionRects(in: range) {
+                rects.append(
+                    ReplySelectionRect(
+                        rect: part.rect.offsetBy(dx: 0, dy: unit.top),
+                        isRightToLeft: part.isRightToLeft
+                    )
+                )
+            }
+        }
+        return rects
+    }
+
+    /// Calls a closure for each laid-out unit from the unit of one position to the unit of
+    /// another, with the UTF-16 range of the unit's text between the positions.
+    ///
+    /// The closure does not run if `end` does not come after `start`.
+    private func forEachUnit(
+        from start: ReplyTextPosition,
+        to end: ReplyTextPosition,
+        _ body: (_ unit: PlacedUnit, _ range: Range<Int>, _ isLast: Bool) -> Void
+    ) {
+        guard compare(start, end) == .orderedAscending, let first = resolve(start),
+            let last = resolve(end)
+        else {
+            return
+        }
+        var unit = first.unit
+        var lower = first.offset
+        while unit.id != last.unit.id {
+            body(unit, lower..<unit.layout.textLength, false)
+            guard let next = self.unit(after: unit.id) else {
+                return
+            }
+            unit = next
+            lower = 0
+        }
+        body(unit, lower..<max(lower, last.offset), true)
+    }
+
+    /// Returns the laid-out unit nearest to a height in the reply.
+    private func unit(nearestTo y: CGFloat) -> PlacedUnit? {
+        var reach: CGFloat = 64
+        while true {
+            let nearby = units(in: CGRect(x: 0, y: y - reach, width: 0, height: 2 * reach))
+            let nearest = nearby.min { first, second in
+                Self.distance(from: y, to: first) < Self.distance(from: y, to: second)
+            }
+            if let nearest {
+                return nearest
+            }
+            if y - reach < 0, y + reach > height {
+                return nil
+            }
+            reach *= 4
+        }
+    }
+
+    private static func distance(from y: CGFloat, to unit: PlacedUnit) -> CGFloat {
+        max(0, unit.top - y, y - unit.top - unit.layout.height)
+    }
+}

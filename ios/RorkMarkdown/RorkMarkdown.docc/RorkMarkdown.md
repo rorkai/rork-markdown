@@ -32,6 +32,9 @@ To change how headings and code blocks look, write a ``MarkdownHeadingStyle`` or
 spans, pass text attributes for a ``MarkdownInlineElement``. Set the space between blocks with
 `markdownBlockSpacing(_:)`.
 
+The reader can select the text with a long press and copy it. Turn selection off with
+`markdownTextSelection(_:)`.
+
 The library is in early development, and its API can change. The parser reads block structure
 and the inline syntax that needs no delimiter matching, such as code spans and autolinks.
 Emphasis, links in brackets and images still show as their source text.

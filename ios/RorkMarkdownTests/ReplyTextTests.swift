@@ -1,0 +1,105 @@
+import CoreGraphics
+import RorkMarkdown
+import Testing
+
+@MainActor
+private func laidOutReply(_ text: String) async -> ReplyDocument {
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    document.update(text: text, isComplete: true)
+    await document.layout.laidOut()
+    return document
+}
+
+private let mixedReply = """
+    # Plan
+
+    The first paragraph is long enough to wrap onto a second line at this width.
+
+    - One
+    - Two
+
+    1. First
+    2. Second
+
+    > A quoted line
+
+    ```
+    let a = 1
+    let b = 2
+    ```
+    """
+
+@MainActor
+@Test("Copied text keeps list markers and puts an empty line between blocks")
+func copiedTextKeepsMarkersAndSeparatesBlocks() async throws {
+    let reply = await laidOutReply(mixedReply).layout
+    let start = try #require(reply.textStart)
+    let end = try #require(reply.textEnd)
+    #expect(
+        reply.copiedText(from: start, to: end) == """
+            Plan
+
+            The first paragraph is long enough to wrap onto a second line at this width.
+
+            •\tOne
+            •\tTwo
+
+            1.\tFirst
+            2.\tSecond
+
+            A quoted line
+
+            let a = 1
+            let b = 2
+            """
+    )
+}
+
+@MainActor
+@Test("Moving a position by a distance and measuring the text up to it give the same distance")
+func positionsAndDistancesAgree() async throws {
+    let reply = await laidOutReply(mixedReply).layout
+    let start = try #require(reply.textStart)
+    let end = try #require(reply.textEnd)
+    let total = reply.distance(from: start, to: end)
+    for distance in 0...total {
+        let position = try #require(reply.position(start, movedBy: distance))
+        #expect(reply.distance(from: start, to: position) == distance)
+        #expect(reply.distance(from: position, to: start) == -distance)
+        #expect(reply.text(from: start, to: position).utf16.count == distance)
+        #expect(reply.position(position, movedBy: -distance) == start)
+    }
+    #expect(reply.position(start, movedBy: total + 1) == nil)
+    #expect(reply.position(start, movedBy: -1) == nil)
+}
+
+@MainActor
+@Test("A point above or below the text finds the start or the end of the text")
+func pointsOutsideTheTextFindItsEnds() async throws {
+    let reply = await laidOutReply(mixedReply).layout
+    #expect(reply.closestPosition(to: CGPoint(x: 0, y: -40)) == reply.textStart)
+    #expect(
+        reply.closestPosition(to: CGPoint(x: LayoutSample.width, y: reply.height + 400))
+            == reply.textEnd
+    )
+}
+
+@MainActor
+@Test("A selection keeps its text while the reply streams and ends when other text replaces it")
+func selectionFollowsStreamingAndEndsOnReplacement() async throws {
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    document.update(text: "First paragraph here.\n\nSecond", isComplete: false)
+    await document.layout.laidOut()
+    let unit = try #require(document.layout.firstUnit)
+    let start = ReplyTextPosition(unit: unit.id, offset: 6)
+    let end = ReplyTextPosition(unit: unit.id, offset: 15)
+    #expect(document.layout.text(from: start, to: end) == "paragraph")
+
+    document.update(text: "First paragraph here.\n\nSecond paragraph grows", isComplete: false)
+    await document.layout.laidOut()
+    #expect(document.layout.text(from: start, to: end) == "paragraph")
+
+    document.update(text: "Something else", isComplete: true)
+    await document.layout.laidOut()
+    #expect(document.layout.resolve(start) == nil)
+}

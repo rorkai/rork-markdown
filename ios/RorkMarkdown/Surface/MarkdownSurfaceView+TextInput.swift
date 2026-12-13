@@ -1,0 +1,396 @@
+package import UIKit
+
+extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
+    /// The selected range, from its start to its end.
+    package var selectedTextRange: UITextRange? {
+        get {
+            selection.map { SurfaceTextRange(start: $0.start, end: $0.end) }
+        }
+        set {
+            guard let reply, let range = newValue as? SurfaceTextRange,
+                let start = range.startPosition.position, let end = range.endPosition.position
+            else {
+                selection = nil
+                return
+            }
+            let isReversed = reply.compare(start, end) == .orderedDescending
+            selection = isReversed ? (end, start) : (start, end)
+        }
+    }
+
+    /// No range, because the text cannot be edited.
+    package var markedTextRange: UITextRange? {
+        nil
+    }
+
+    /// No style, because the text cannot be edited.
+    package var markedTextStyle: [NSAttributedString.Key: Any]? {
+        get { nil }
+        set {}
+    }
+
+    /// The position before the first character of the laid-out text.
+    package var beginningOfDocument: UITextPosition {
+        SurfaceTextPosition(reply?.textStart)
+    }
+
+    /// The position after the last character of the laid-out text.
+    package var endOfDocument: UITextPosition {
+        SurfaceTextPosition(reply?.textEnd)
+    }
+
+    /// Whether the reply has laid-out text.
+    package var hasText: Bool {
+        reply?.firstUnit != nil
+    }
+
+    /// Always `false`, which keeps the keyboard hidden while the view is the first responder.
+    package var isEditable: Bool {
+        false
+    }
+
+    /// Returns the text of a range, with a line break between two units.
+    package func text(in range: UITextRange) -> String? {
+        guard let reply, let bounds = positions(of: range) else {
+            return nil
+        }
+        return reply.text(from: bounds.start, to: bounds.end)
+    }
+
+    /// Does nothing, because the text cannot be edited.
+    package func replace(_ range: UITextRange, withText text: String) {}
+
+    /// Does nothing, because the text cannot be edited.
+    package func setMarkedText(_ markedText: String?, selectedRange: NSRange) {}
+
+    /// Does nothing, because the text cannot be edited.
+    package func unmarkText() {}
+
+    /// Does nothing, because the text cannot be edited.
+    package func insertText(_ text: String) {}
+
+    /// Does nothing, because the text cannot be edited.
+    package func deleteBackward() {}
+
+    /// Returns the range between two positions, from the earlier to the later one.
+    package func textRange(
+        from fromPosition: UITextPosition,
+        to toPosition: UITextPosition
+    ) -> UITextRange? {
+        guard let reply, let start = position(fromPosition), let end = position(toPosition)
+        else {
+            return nil
+        }
+        if reply.compare(start, end) == .orderedDescending {
+            return SurfaceTextRange(start: end, end: start)
+        }
+        return SurfaceTextRange(start: start, end: end)
+    }
+
+    /// Returns the position a number of UTF-16 code units away, or `nil` outside the text.
+    package func position(from position: UITextPosition, offset: Int) -> UITextPosition? {
+        guard let reply, let start = self.position(position),
+            let moved = reply.position(start, movedBy: offset)
+        else {
+            return nil
+        }
+        return SurfaceTextPosition(moved)
+    }
+
+    /// Returns the position a number of characters or lines away in a direction.
+    package func position(
+        from position: UITextPosition,
+        in direction: UITextLayoutDirection,
+        offset: Int
+    ) -> UITextPosition? {
+        switch direction {
+        case .left:
+            return self.position(from: position, offset: -offset)
+        case .right:
+            return self.position(from: position, offset: offset)
+        case .up, .down:
+            guard let reply, let start = self.position(position),
+                var caret = reply.caretRect(at: start)
+            else {
+                return nil
+            }
+            var current = start
+            for _ in 0..<offset {
+                let y = direction == .up ? caret.minY - 1 : caret.maxY + 1
+                guard y >= 0, y < reply.height,
+                    let next = reply.closestPosition(to: CGPoint(x: caret.midX, y: y)),
+                    let nextCaret = reply.caretRect(at: next)
+                else {
+                    return nil
+                }
+                current = next
+                caret = nextCaret
+            }
+            return SurfaceTextPosition(current)
+        @unknown default:
+            return nil
+        }
+    }
+
+    /// Returns the order of two positions.
+    package func compare(
+        _ position: UITextPosition,
+        to other: UITextPosition
+    ) -> ComparisonResult {
+        guard let reply, let first = self.position(position), let second = self.position(other)
+        else {
+            return .orderedSame
+        }
+        return reply.compare(first, second) ?? .orderedSame
+    }
+
+    /// Returns the number of UTF-16 code units between two positions.
+    package func offset(from: UITextPosition, to toPosition: UITextPosition) -> Int {
+        guard let reply, let start = position(from), let end = position(toPosition) else {
+            return 0
+        }
+        return reply.distance(from: start, to: end)
+    }
+
+    /// Returns the start or the end of a range.
+    package func position(
+        within range: UITextRange,
+        farthestIn direction: UITextLayoutDirection
+    ) -> UITextPosition? {
+        switch direction {
+        case .left, .up:
+            range.start
+        default:
+            range.end
+        }
+    }
+
+    /// Returns the range of the character before or after a position.
+    package func characterRange(
+        byExtending position: UITextPosition,
+        in direction: UITextLayoutDirection
+    ) -> UITextRange? {
+        switch direction {
+        case .left, .up:
+            self.position(from: position, offset: -1).flatMap { textRange(from: $0, to: position) }
+        default:
+            self.position(from: position, offset: 1).flatMap { textRange(from: position, to: $0) }
+        }
+    }
+
+    /// Returns the direction of the paragraph that holds a position.
+    package func baseWritingDirection(
+        for position: UITextPosition,
+        in direction: UITextStorageDirection
+    ) -> NSWritingDirection {
+        guard let reply, let start = self.position(position) else {
+            return .natural
+        }
+        return reply.isRightToLeft(at: start) ? .rightToLeft : .leftToRight
+    }
+
+    /// Does nothing, because the text cannot be edited.
+    package func setBaseWritingDirection(
+        _ writingDirection: NSWritingDirection,
+        for range: UITextRange
+    ) {}
+
+    /// Returns the part of a range on its first line.
+    package func firstRect(for range: UITextRange) -> CGRect {
+        guard let reply, let bounds = positions(of: range) else {
+            return .null
+        }
+        let rects = reply.selectionRects(from: bounds.start, to: bounds.end)
+        guard let first = rects.first else {
+            return reply.caretRect(at: bounds.start) ?? .null
+        }
+        return rects.lazy.map(\.rect).prefix { $0.minY == first.rect.minY }
+            .reduce(first.rect) { $0.union($1) }
+    }
+
+    /// Returns the caret at a position, as tall as its line.
+    package func caretRect(for position: UITextPosition) -> CGRect {
+        guard let reply, let start = self.position(position) else {
+            return .null
+        }
+        return reply.caretRect(at: start) ?? .null
+    }
+
+    /// Returns the rectangles that a selection of a range covers.
+    package func selectionRects(for range: UITextRange) -> [UITextSelectionRect] {
+        guard let reply, let bounds = positions(of: range) else {
+            return []
+        }
+        let rects = reply.selectionRects(from: bounds.start, to: bounds.end)
+        return rects.enumerated().map { index, part in
+            SurfaceSelectionRect(
+                part,
+                containsStart: index == 0,
+                containsEnd: index == rects.count - 1
+            )
+        }
+    }
+
+    /// Returns the position nearest to a point.
+    package func closestPosition(to point: CGPoint) -> UITextPosition? {
+        reply?.closestPosition(to: point).map(SurfaceTextPosition.init)
+    }
+
+    /// Returns the position in a range nearest to a point.
+    package func closestPosition(to point: CGPoint, within range: UITextRange) -> UITextPosition? {
+        guard let closest = closestPosition(to: point) else {
+            return nil
+        }
+        if compare(closest, to: range.start) == .orderedAscending {
+            return range.start
+        }
+        if compare(closest, to: range.end) == .orderedDescending {
+            return range.end
+        }
+        return closest
+    }
+
+    /// Returns the range of the character at a point.
+    package func characterRange(at point: CGPoint) -> UITextRange? {
+        guard let closest = closestPosition(to: point) else {
+            return nil
+        }
+        return characterRange(byExtending: closest, in: .right)
+            ?? characterRange(byExtending: closest, in: .left)
+    }
+
+    /// Copies the selected text to the general pasteboard.
+    package override func copy(_ sender: Any?) {
+        guard let reply, let selection else {
+            return
+        }
+        let text = reply.copiedText(from: selection.start, to: selection.end)
+        if !text.isEmpty {
+            UIPasteboard.general.string = text
+        }
+    }
+
+    /// Returns whether the view can copy the selection, and leaves other actions to its
+    /// superclass.
+    package override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if action == #selector(copy(_:)) {
+            guard let reply, let selection else {
+                return false
+            }
+            return reply.compare(selection.start, selection.end) == .orderedAscending
+        }
+        return super.canPerformAction(action, withSender: sender)
+    }
+
+    /// Makes the view the first responder, so that the edit menu can copy the selection.
+    package func interactionWillBegin(_ interaction: UITextInteraction) {
+        if !isFirstResponder {
+            _ = becomeFirstResponder()
+        }
+    }
+
+    /// Ends the selection and tells UIKit.
+    func clearSelection() {
+        guard selection != nil else {
+            return
+        }
+        inputDelegate?.selectionWillChange(self)
+        selection = nil
+        inputDelegate?.selectionDidChange(self)
+    }
+
+    /// Ends the selection if the reply removed or replaced its text, and otherwise asks UIKit to
+    /// place the selection where the reply's text now is.
+    func selectionDidMove() {
+        guard let selection else {
+            return
+        }
+        guard let reply, reply.resolve(selection.start) != nil, reply.resolve(selection.end) != nil
+        else {
+            clearSelection()
+            return
+        }
+        for case let display as UITextSelectionDisplayInteraction in interactions {
+            display.setNeedsSelectionUpdate()
+        }
+    }
+
+    private func position(_ position: UITextPosition) -> ReplyTextPosition? {
+        (position as? SurfaceTextPosition)?.position
+    }
+
+    private func positions(
+        of range: UITextRange
+    ) -> (start: ReplyTextPosition, end: ReplyTextPosition)? {
+        guard let start = position(range.start), let end = position(range.end) else {
+            return nil
+        }
+        return (start, end)
+    }
+}
+
+/// A position in the text of a ``MarkdownSurfaceView``.
+final class SurfaceTextPosition: UITextPosition {
+    /// The position, or `nil` in a reply without laid-out text.
+    let position: ReplyTextPosition?
+
+    init(_ position: ReplyTextPosition?) {
+        self.position = position
+    }
+}
+
+/// A range of the text of a ``MarkdownSurfaceView``.
+final class SurfaceTextRange: UITextRange {
+    let startPosition: SurfaceTextPosition
+    let endPosition: SurfaceTextPosition
+
+    init(start: ReplyTextPosition, end: ReplyTextPosition) {
+        startPosition = SurfaceTextPosition(start)
+        endPosition = SurfaceTextPosition(end)
+    }
+
+    override var start: UITextPosition {
+        startPosition
+    }
+
+    override var end: UITextPosition {
+        endPosition
+    }
+
+    override var isEmpty: Bool {
+        startPosition.position == endPosition.position
+    }
+}
+
+/// A rectangle that a selection covers in a ``MarkdownSurfaceView``.
+final class SurfaceSelectionRect: UITextSelectionRect {
+    private let part: ReplySelectionRect
+    private let isStart: Bool
+    private let isEnd: Bool
+
+    init(_ part: ReplySelectionRect, containsStart: Bool, containsEnd: Bool) {
+        self.part = part
+        isStart = containsStart
+        isEnd = containsEnd
+    }
+
+    override var rect: CGRect {
+        part.rect
+    }
+
+    override var writingDirection: NSWritingDirection {
+        part.isRightToLeft ? .rightToLeft : .leftToRight
+    }
+
+    override var containsStart: Bool {
+        isStart
+    }
+
+    override var containsEnd: Bool {
+        isEnd
+    }
+
+    override var isVertical: Bool {
+        false
+    }
+}

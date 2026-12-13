@@ -1,0 +1,37 @@
+public import SwiftUI
+
+extension View {
+    /// Sets whether the reader can select and copy the text of the Markdown views inside this
+    /// view.
+    ///
+    /// Selection is on by default. A long press or a double tap selects a word and shows the edit
+    /// menu, and the reader drags the handles to select more of the same view's text. The copied
+    /// text joins the blocks with empty lines, and list markers and numbers stay in it. Turn
+    /// selection off where a long press on the text should reach a gesture of an enclosing view,
+    /// such as a context menu.
+    ///
+    /// A Markdown view that keeps a growing reply at the end of a scroll view stops doing so
+    /// while the reader touches the scroll view or holds a selection in it, so the selected text
+    /// stays where it is. A scroll view with `.defaultScrollAnchor(.bottom, for: .initialOffset)`
+    /// still follows the end on its own until the reader drags it. On the iOS 26.5 and 27.2
+    /// simulators, text that the reader selects at the end of a streaming reply then moves up
+    /// with each update (2026-12-13). Selecting text above the end, or after the reply is
+    /// complete, works as usual.
+    ///
+    /// ```swift
+    /// Markdown(message.text)
+    ///     .markdownTextSelection(.disabled)
+    /// ```
+    ///
+    /// - Parameter selectability: `.enabled` to let the reader select text, or `.disabled`.
+    /// - Returns: A view whose Markdown views allow or prevent selection.
+    public func markdownTextSelection<Selectability: TextSelectability>(
+        _ selectability: Selectability
+    ) -> some View {
+        environment(\.markdownAllowsTextSelection, Selectability.allowsSelection)
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var markdownAllowsTextSelection = true
+}
