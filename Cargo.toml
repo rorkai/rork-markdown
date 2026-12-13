@@ -25,3 +25,8 @@ unwrap_used = "deny"
 codegen-units = 1
 lto = "fat"
 panic = "unwind"
+
+[profile.fuzz]
+inherits = "release"
+debug-assertions = true
+overflow-checks = true

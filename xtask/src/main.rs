@@ -9,12 +9,14 @@
 mod commit_message;
 mod conventional_commit;
 mod finding;
+mod fuzz;
 mod markdown;
 mod prose;
 mod pull_request;
 mod repository;
 mod rust_source;
 mod spec;
+mod stream;
 mod tables;
 #[cfg(test)]
 mod test_support;
@@ -44,6 +46,12 @@ Commands:
                             to a file.
   spec <file>               Check the core parser against the examples of a CommonMark spec,
                             as make check-spec does after it downloads the pinned spec.
+  fuzz [documents...]       Stream seeded random replies into the core parser in random chunks
+                            and check what the platform sees, cutting some replies from the
+                            documents. Pass --spec with a CommonMark spec to cut replies from
+                            its examples too, --seed to repeat a run, one of --cases, --seconds
+                            or --case to choose the cases, and --output with a directory for the
+                            failing case.
   tables <categories> <case-folding> <entities>
                             Write the core's character tables from DerivedGeneralCategory.txt
                             and CaseFolding.txt of the Unicode Character Database and from the
@@ -51,7 +59,6 @@ Commands:
                             make tables does after it downloads the pinned data.
 
 Options:
-  --output <file>           The file that a command writes.
   --root <directory>        Read file contents from this directory instead of the working
                             tree. The pre-commit hook passes a snapshot of the index.";
 
@@ -70,7 +77,15 @@ impl Arguments {
         while let Some(argument) = arguments.next() {
             if matches!(
                 argument.as_str(),
-                "--root" | "--title" | "--body-file" | "--output"
+                "--root"
+                    | "--title"
+                    | "--body-file"
+                    | "--seed"
+                    | "--cases"
+                    | "--seconds"
+                    | "--case"
+                    | "--spec"
+                    | "--output"
             ) {
                 options.insert(argument, arguments.next()?);
             } else {
@@ -124,6 +139,7 @@ fn run(arguments: &Arguments) -> Result<u8, String> {
         "doc-comments" => check_doc_comments(paths.first().ok_or(USAGE)?),
         "spec" => Ok(check_spec(&read_text(paths.first().ok_or(USAGE)?)?)),
         "tables" => write_tables(arguments),
+        "fuzz" => fuzz::run(&arguments.options, paths),
         _ => Err(USAGE.to_owned()),
     }
 }

@@ -49,6 +49,10 @@ ENTITIES := .build/tables/html-build-$(ENTITIES_COMMIT)/entities.json
 ENTITIES_SHA256 := d741d877ac77c4194c4ad526b5b4a19aef8dfe411ab840a466891cdbb9f362e6
 TABLE_DATA := $(CATEGORIES) $(CASE_FOLDING) $(ENTITIES)
 TABLES := crates/rork-markdown-core/src/characters/tables.rs
+VERIFY_SPEC = @echo "$(SPEC_SHA256)  $(SPEC)" | shasum -a 256 --check --status || { rm -f "$(SPEC)"; echo "$(SPEC) did not match the pinned CommonMark spec, so it was removed. Run make $@ again to download it." >&2; exit 1; }
+FUZZ_ARGUMENTS ?= --cases 1000
+FUZZ_OUTPUT := .build/fuzz
+MIRI_TOOLCHAIN := nightly-2026-12-11
 BENCHMARK_PROJECT := ios/Benchmark/Benchmark.xcodeproj
 BENCHMARK_DATA := .build/benchmark
 BENCHMARK_APP := $(BENCHMARK_DATA)/Build/Products/Release-iphonesimulator/RorkMarkdownBenchmark.app
@@ -60,7 +64,7 @@ SIMULATOR ?= $(NEWEST_IPHONE)
 BENCHMARK_ARGUMENTS ?=
 BENCHMARK_CORE_ARGUMENTS ?=
 
-.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures documents check-rust check-spec check-header-import check-panics check-abi check-link check-android check xcframework benchmark-build benchmark benchmark-core demo-build demo tables check-tables
+.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures documents check-rust check-spec check-header-import check-panics check-abi check-link check-android check xcframework benchmark-build benchmark benchmark-core demo-build demo fuzz miri tables check-tables
 
 setup:
 	mise install
@@ -133,6 +137,7 @@ check-rust: check-spec check-tables
 	$(CARGO) clippy --workspace --all-targets --locked -- -D warnings
 	$(CARGO) clippy -p $(FFI_CRATE) --all-targets --locked --features panic-injection -- -D warnings
 	$(CARGO) test --workspace --locked
+	$(CARGO) test -p $(FFI_CRATE) --locked --features panic-injection
 	@expected=$$(mktemp) && trap 'rm -f "$$expected"' EXIT && $(CBINDGEN) $(CBINDGEN_ARGUMENTS) --output "$$expected" && cmp -s "$$expected" $(HEADER) || { echo "$(HEADER) does not match the FFI crate. Run make header and commit the result." >&2; exit 1; }
 
 $(SPEC):
@@ -140,7 +145,7 @@ $(SPEC):
 	curl --fail --silent --show-error --location --output "$@" "$(SPEC_URL)"
 
 check-spec: $(SPEC)
-	@echo "$(SPEC_SHA256)  $(SPEC)" | shasum -a 256 --check --status || { rm -f "$(SPEC)"; echo "$(SPEC) did not match the pinned CommonMark spec, so it was removed. Run make check-spec again to download it." >&2; exit 1; }
+	$(VERIFY_SPEC)
 	$(XTASK) spec "$(SPEC)"
 
 define download
@@ -164,6 +169,14 @@ tables: $(TABLE_DATA)
 
 check-tables: $(TABLE_DATA)
 	@generated=$$(mktemp) && trap 'rm -f "$$generated"' EXIT && $(XTASK) tables $(TABLE_DATA) --output "$$generated" && cmp -s "$$generated" $(TABLES) || { echo "$(TABLES) does not match its generator. Run make tables and commit the result." >&2; exit 1; }
+
+fuzz: $(SPEC)
+	$(VERIFY_SPEC)
+	$(CARGO) run --quiet --locked --profile fuzz --package xtask -- fuzz --spec "$(SPEC)" --output $(FUZZ_OUTPUT) $(FUZZ_ARGUMENTS) $(DOCUMENTS)
+
+miri:
+	rustup toolchain install $(MIRI_TOOLCHAIN) --profile minimal --component miri --component rust-src
+	$(CARGO) +$(MIRI_TOOLCHAIN) miri test --locked -p $(FFI_CRATE) --features panic-injection
 
 check-header-import:
 	xcrun swiftc -typecheck -warnings-as-errors -import-objc-header $(HEADER) ios/HeaderImport/HeaderImport.swift
