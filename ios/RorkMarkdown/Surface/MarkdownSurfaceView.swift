@@ -152,7 +152,9 @@ package final class MarkdownSurfaceView: UIView {
         guard abs(bounds.height - intrinsicContentSize.height) <= 1.01 / scale else {
             return
         }
-        switch pendingScroll {
+        let request = pendingScroll
+        pendingScroll = .none
+        switch request {
         case .none:
             return
         case .by(let scroll, let distance):
@@ -174,7 +176,6 @@ package final class MarkdownSurfaceView: UIView {
                 )
             }
         }
-        pendingScroll = .none
     }
 
     /// Whether the enclosing scroll view shows the end of its content.
@@ -269,10 +270,11 @@ package final class MarkdownSurfaceView: UIView {
             removeAllTiles()
             return
         }
-        if reply.needsFirstLayout {
-            let visible = visibleRect()
-            reply.anchor = visible.minY
-            reply.layOutFirstScreen(in: max(0, visible.minY)..<max(0, visible.maxY))
+        let shown = visibleRect()
+        let shownHeights = max(0, shown.minY)..<max(0, shown.maxY)
+        if reply.needsLayout(in: shownHeights) {
+            reply.anchor = shown.minY
+            reply.layOutFirstScreen(in: shownHeights)
         }
         let visible = visibleRect()
         reply.anchor = visible.minY
