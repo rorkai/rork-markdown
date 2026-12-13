@@ -158,6 +158,15 @@ func replacementOfHighlightedLinesColorsAgain() async {
     )
 }
 
+@Test("Code that differs only in its Unicode normalization is other code")
+func codeComparesUnicodeScalars() {
+    let composed = MarkdownCode(text: "let caf\u{E9} = 1", language: "swift")
+    let decomposed = MarkdownCode(text: "let cafe\u{301} = 1", language: "swift")
+    #expect(composed != decomposed)
+    #expect(Set([composed, decomposed]).count == 2)
+    #expect(composed == MarkdownCode(text: "let caf\u{E9} = 1", language: "swift"))
+}
+
 @Test("A highlight across the lines of two units colors the same characters in each unit")
 func highlightAcrossUnitsColorsEachUnit() throws {
     let lines = (0..<40).map { "value\($0) = \($0)" }

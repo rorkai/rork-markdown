@@ -55,6 +55,11 @@ public protocol MarkdownCodeHighlighter: Equatable, Sendable {
 }
 
 /// The text of one code block that a highlighter colors.
+///
+/// Two values are equal only if their text and language have the same Unicode scalars. This
+/// differs from `==` on `String`, which treats "é" and "e" followed by a combining acute accent as
+/// equal although their indexes differ. A highlighter can cache its runs by the code without
+/// reusing the ranges of other text.
 public struct MarkdownCode: Hashable, Sendable {
     /// The lines of the block without its fences, joined by line feeds, with no line feed after
     /// the last line.
@@ -67,6 +72,32 @@ public struct MarkdownCode: Hashable, Sendable {
     package init(text: String, language: String?) {
         self.text = text
         self.language = language
+    }
+
+    /// Returns whether two blocks have the same text and language, compared by their UTF-8
+    /// bytes.
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.text.utf8.elementsEqual(rhs.text.utf8) && sameBytes(lhs.language, rhs.language)
+    }
+
+    /// Hashes the UTF-8 bytes of the text and the language.
+    public func hash(into hasher: inout Hasher) {
+        var text = text
+        text.withUTF8 { hasher.combine(bytes: UnsafeRawBufferPointer($0)) }
+        hasher.combine(text.utf8.count)
+        if var language {
+            language.withUTF8 { hasher.combine(bytes: UnsafeRawBufferPointer($0)) }
+            hasher.combine(language.utf8.count)
+        } else {
+            hasher.combine(-1)
+        }
+    }
+
+    private static func sameBytes(_ lhs: String?, _ rhs: String?) -> Bool {
+        guard let lhs, let rhs else {
+            return lhs == nil && rhs == nil
+        }
+        return lhs.utf8.elementsEqual(rhs.utf8)
     }
 }
 
