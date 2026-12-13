@@ -123,19 +123,17 @@ package final class ReplyLayout {
     /// the block waits as long as the call took before it calls again, so the calls for one block
     /// take at most half of one core however slow the highlighter is. A block lays out again from
     /// the first unit whose colors changed. Another highlighter clears every block's colors and
-    /// calls the new one.
+    /// calls the new one. If a change gives a block another language or alters lines that a call
+    /// received, the block clears its colors too, and a call that started before colors nothing.
     package var codeHighlighter: CodeHighlighter? {
         didSet {
             guard codeHighlighter != oldValue else {
                 return
             }
-            highlighterGeneration += 1
             for index in entries.indices where entries[index].plan.rootKind == .code {
-                if entries[index].codeColors != CodeColors() {
-                    entries[index].codeColors = CodeColors()
+                if entries[index].dropCodeColors() {
                     layOutAgain(at: index, fromUnit: 0)
                 }
-                entries[index].highlightedLines = nil
                 highlightIfNeeded(at: index)
             }
             startJob()
@@ -166,10 +164,6 @@ package final class ReplyLayout {
     private var nextSerial: UInt64 = 1
     private var nextVersion: UInt64 = 1
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
-
-    /// Counts the changes of ``codeHighlighter``, so that a call to an earlier highlighter colors
-    /// nothing.
-    private var highlighterGeneration: UInt64 = 0
 
     /// The number of highlighter calls that have not returned yet.
     private var runningHighlights = 0
@@ -229,8 +223,48 @@ package final class ReplyLayout {
         /// Whether lines of the block ended during that call, so that it needs another one.
         var needsHighlight = false
 
+        /// Counts the times that the block dropped its colors, so that a highlighter call that
+        /// started before the latest drop colors nothing.
+        var colorGeneration: UInt64 = 0
+
         var height: CGFloat {
             (units.last.map { $0.offset + $0.layout.height } ?? 0) + estimate
+        }
+
+        /// Returns the language of a code block and its lines from the one that holds a record to
+        /// the last one that the latest highlighter call received, or `nil` before the first call.
+        func highlightedCode(from record: Int) -> CodeExcerpt? {
+            guard let lines = highlightedLines else {
+                return nil
+            }
+            return CodeExcerpt(of: plan, lines: min(plan.codeLine(holding: record), lines)..<lines)
+        }
+
+        /// Drops the block's colors, so that the next highlighter call receives every line again
+        /// and a call that started before colors nothing.
+        ///
+        /// - Returns: Whether the block had colors to drop.
+        @discardableResult
+        mutating func dropCodeColors() -> Bool {
+            colorGeneration += 1
+            highlightedLines = nil
+            guard codeColors != CodeColors() else {
+                return false
+            }
+            codeColors = CodeColors()
+            return true
+        }
+
+        /// Drops the block's colors unless it is still code with the language and the lines of
+        /// an excerpt taken before a change.
+        ///
+        /// - Returns: Whether the block had colors to drop.
+        @discardableResult
+        mutating func dropCodeColors(unlessMatching excerpt: CodeExcerpt?) -> Bool {
+            guard let excerpt, !excerpt.matches(plan) else {
+                return false
+            }
+            return dropCodeColors()
         }
     }
 
@@ -699,10 +733,14 @@ package final class ReplyLayout {
     }
 
     private func update(at index: Int, to block: PatchBlock, source: [UInt16], from record: Int) {
+        let highlighted = entries[index].highlightedCode(from: record)
         let unit = entries[index].plan.update(to: block, source: source, fromRecord: record)
         entries[index].revision += 1
         let key = entries[index].key
         pending[key] = min(pending[key] ?? unit, unit)
+        if entries[index].dropCodeColors(unlessMatching: highlighted) {
+            layOutAgain(at: index, fromUnit: 0)
+        }
     }
 
     private func replaceBlocks(with blocks: [PatchBlock], source: [UInt16]) {
@@ -714,8 +752,10 @@ package final class ReplyLayout {
             let key = Key(id: block.id)
             if let index = positions[key] {
                 var entry = entries[index]
+                let highlighted = entry.highlightedCode(from: 0)
                 entry.plan = LayoutUnits(of: block, source: source)
                 entry.revision += 1
+                entry.dropCodeColors(unlessMatching: highlighted)
                 replacement.append(entry)
             } else {
                 replacement.append(makeEntry(key: key, block: block, source: source))
@@ -1440,7 +1480,7 @@ package final class ReplyLayout {
         )
         let key = entry.key
         let version = entry.version
-        let generation = highlighterGeneration
+        let generation = entry.colorGeneration
         schedule { [weak self] in
             Task { [weak self] in
                 let result = await Self.highlight(request, with: codeHighlighter)
@@ -1462,7 +1502,7 @@ package final class ReplyLayout {
             resumeIdleWaiters()
             return
         }
-        if generation == highlighterGeneration {
+        if generation == entries[index].colorGeneration {
             entries[index].codeColors = result.colors
             if let line = result.firstChange {
                 layOutAgain(at: index, fromUnit: line / LayoutUnits.linesPerUnit)
@@ -1472,20 +1512,20 @@ package final class ReplyLayout {
         let pause = pause
         Task { [weak self] in
             await pause(result.duration)
-            self?.finishPause(key: key, version: version, generation: generation)
+            self?.finishPause(key: key, version: version)
         }
     }
 
     /// Calls the highlighter again after the wait that follows a call, if more lines of the block
-    /// ended in the meantime or the highlighter changed.
-    private func finishPause(key: Key, version: UInt64, generation: UInt64) {
+    /// ended in the meantime or the block dropped its colors.
+    private func finishPause(key: Key, version: UInt64) {
         runningHighlights -= 1
         defer { resumeIdleWaiters() }
         guard let index = positions[key], entries[index].version == version else {
             return
         }
         entries[index].isHighlighting = false
-        if entries[index].needsHighlight || generation != highlighterGeneration {
+        if entries[index].needsHighlight {
             entries[index].needsHighlight = false
             highlightIfNeeded(at: index)
         }

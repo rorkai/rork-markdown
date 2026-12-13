@@ -126,6 +126,38 @@ func replacementReplyColorsItsFirstLine() async {
     #expect(highlighter.receivedCode == [MarkdownCode(text: "let x = 1", language: "swift")])
 }
 
+@MainActor
+@Test("A replacement that changes the text or language of highlighted lines colors them again")
+func replacementOfHighlightedLinesColorsAgain() async {
+    let highlighter = RecordingHighlighter()
+    let reply = ReplyLayout(width: LayoutSample.width, style: TextSize.standard.style)
+    reply.codeHighlighter = CodeHighlighter(highlighter)
+    var replacement = PatchChanges()
+    replacement.isFullReplacement = true
+    func show(_ language: String, _ line: String) {
+        let document = TestDocument([.code(info: language, lines: [line])])
+        reply.apply(
+            replacement,
+            blocks: document.blocks,
+            source: document.source,
+            plainTextFrom: nil,
+            isComplete: true
+        )
+    }
+    show("swift", "let a")
+    show("swift", "var b")
+    await reply.laidOut()
+    show("python", "var b")
+    await reply.laidOut()
+    #expect(
+        highlighter.receivedCode == [
+            MarkdownCode(text: "let a", language: "swift"),
+            MarkdownCode(text: "var b", language: "swift"),
+            MarkdownCode(text: "var b", language: "python"),
+        ]
+    )
+}
+
 @Test("A highlight across the lines of two units colors the same characters in each unit")
 func highlightAcrossUnitsColorsEachUnit() throws {
     let lines = (0..<40).map { "value\($0) = \($0)" }

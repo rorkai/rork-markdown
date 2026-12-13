@@ -223,7 +223,7 @@ package struct LayoutUnits: Sendable {
         return last == 0x0A || last == 0x0D
     }
 
-    private func unit(holding record: Int) -> Int {
+    func unit(holding record: Int) -> Int {
         var low = 0
         var high = units.count
         while low < high {

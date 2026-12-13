@@ -205,19 +205,7 @@ extension LayoutUnits {
         var ended = 0
         var isLastLineOpen = false
         for record in last.block.records.dropFirst() {
-            let lastUnit: UInt16?
-            switch record.kind {
-            case .text:
-                guard record.end > record.start else {
-                    continue
-                }
-                lastUnit = last.source.unit(before: record.end)
-            case .replaced:
-                guard let text = record.strings.first, !text.isEmpty else {
-                    continue
-                }
-                lastUnit = text.utf16.last
-            default:
+            guard let lastUnit = last.lastCodeUnit(of: record) else {
                 continue
             }
             if lastUnit == 0x0A || lastUnit == 0x0D {
@@ -229,6 +217,59 @@ extension LayoutUnits {
         }
         let before = (count - 1) * Self.linesPerUnit
         return (before + ended + (isLastLineOpen ? 1 : 0), before + ended)
+    }
+
+    /// Returns the index of the line of a code block that holds one of its records.
+    ///
+    /// A change from the record on leaves the lines before this one as they are. The time this
+    /// takes grows with the records of one unit, because every unit before it holds
+    /// ``linesPerUnit`` lines.
+    ///
+    /// - Parameter record: The index of the record in the whole block.
+    /// - Returns: The index of the line, or the number of lines that end with a line break if the
+    ///   index is past the last record.
+    package func codeLine(holding record: Int) -> Int {
+        guard record > 0 else {
+            return 0
+        }
+        let index = unit(holding: record)
+        let unit = self[index]
+        let firstChild = unit.children == nil ? 1 : unit.firstRecord
+        var line = index * Self.linesPerUnit
+        for (offset, child) in unit.block.records.dropFirst().enumerated() {
+            guard firstChild + offset < record else {
+                break
+            }
+            if let lastUnit = unit.lastCodeUnit(of: child), lastUnit == 0x0A || lastUnit == 0x0D {
+                line += 1
+            }
+        }
+        return line
+    }
+
+    /// Returns a run of the lines of a code block as its layout shows them.
+    ///
+    /// It reads only the units that hold the lines.
+    ///
+    /// - Parameter lines: The indexes of the lines.
+    /// - Returns: The lines in order, without the indexes past the last line.
+    package func codeLines(_ lines: Range<Int>) -> [String] {
+        guard !lines.isEmpty else {
+            return []
+        }
+        var result: [String] = []
+        var index = lines.lowerBound / Self.linesPerUnit
+        while index < count, index * Self.linesPerUnit < lines.upperBound {
+            let first = index * Self.linesPerUnit
+            let unitLines = self[index].codeLines()
+            let low = max(lines.lowerBound - first, 0)
+            let high = min(lines.upperBound - first, unitLines.count)
+            if low < high {
+                result.append(contentsOf: unitLines[low..<high])
+            }
+            index += 1
+        }
+        return result
     }
 }
 
@@ -247,5 +288,57 @@ extension LayoutUnit {
             }
         }
         return BlockText.lines(of: text)
+    }
+
+    /// Returns the last UTF-16 code unit of a record of a code unit, or `nil` if the record shows
+    /// no text.
+    fileprivate func lastCodeUnit(of record: PatchRecord) -> UInt16? {
+        switch record.kind {
+        case .text:
+            record.end > record.start ? source.unit(before: record.end) : nil
+        case .replaced:
+            record.strings.first?.utf16.last
+        default:
+            nil
+        }
+    }
+}
+
+/// The language and a run of lines of a code block, kept to tell whether a change to the block
+/// altered them.
+package struct CodeExcerpt: Sendable {
+    private let language: String?
+    private let lines: Range<Int>
+    private let text: [String]
+
+    /// Copies the language and a run of lines of a code block.
+    ///
+    /// - Parameters:
+    ///   - block: The code block.
+    ///   - lines: The indexes of the lines to copy.
+    package init(of block: LayoutUnits, lines: Range<Int>) {
+        language = block.codeLanguage
+        self.lines = lines
+        text = block.codeLines(lines)
+    }
+
+    /// Returns whether a block is code with the same language and the same lines.
+    ///
+    /// The comparison reads Unicode scalars, so text that only looks the same, such as "é" and
+    /// "e" followed by a combining accent, counts as changed.
+    package func matches(_ block: LayoutUnits) -> Bool {
+        guard block.rootKind == .code, Self.sameScalars(language, block.codeLanguage) else {
+            return false
+        }
+        let other = block.codeLines(lines)
+        return other.count == text.count
+            && zip(other, text).allSatisfy { Self.sameScalars($0, $1) }
+    }
+
+    private static func sameScalars(_ lhs: String?, _ rhs: String?) -> Bool {
+        guard let lhs, let rhs else {
+            return lhs == nil && rhs == nil
+        }
+        return lhs.unicodeScalars.elementsEqual(rhs.unicodeScalars)
     }
 }
