@@ -9,7 +9,9 @@
 //! completes drops every pending construct that starts inside it, while a pending construct that
 //! starts before it can still replace it later. Each byte is read once, and each pending tag
 //! reads it too through a small state machine. A tag that could only end where an earlier
-//! pending tag ends is dropped, so few tags are ever pending at once.
+//! pending tag ends is dropped, so few tags are ever pending at once. At most [`OPENER_LIMIT`] runs
+//! of backticks wait for a closing run, so a completed code span shows a byte again only a bounded
+//! number of times.
 //!
 //! The bytes that this reads are the inline content of `CommonMark`. Each line starts at its first
 //! byte that is not a space or a tab, and the line endings between lines are part of it.
@@ -21,6 +23,15 @@ use crate::document::Kind;
 use crate::memory;
 use crate::model::{Checkpoint, Model, Run, at, record, text};
 use crate::source::Source;
+
+/// The most runs of backticks that wait for a closing run at once.
+///
+/// A closing run shows its code span again, together with the text of any span inside it that
+/// closed before. Without a limit, runs of many different lengths that close from the innermost
+/// out would show the same text once for each run. With it, a byte shows again at most this many
+/// times, at the cost of reading a run as text when more runs of other lengths follow it before
+/// it closes.
+const OPENER_LIMIT: usize = 8;
 
 /// The longest name of a named character reference that the HTML Standard defines.
 const NAME_LIMIT: u8 = 31;
@@ -52,7 +63,7 @@ pub struct Inlines {
     run: Run,
     tail: Tail,
     /// The backtick runs that a later run of the same length would close, at most one for each
-    /// length, in the order they start.
+    /// length and at most [`OPENER_LIMIT`] in all, in the order they start.
     openers: Vec<Opener>,
     /// The autolinks and HTML tags that started with a `<` and may still end, in the order they
     /// start.
@@ -452,19 +463,28 @@ impl Inlines {
                     .any(|opener| opener.length == length - 1)
             {
                 let checkpoint = self.checkpoint(model, source, run.start + 1);
-                self.openers.push(Opener {
+                self.open(Opener {
                     start: run.start + 1,
                     length: length - 1,
                     checkpoint,
                 });
             }
         } else {
-            self.openers.push(Opener {
+            self.open(Opener {
                 start: run.start,
                 length,
                 checkpoint,
             });
         }
+    }
+
+    /// Lets a run of backticks wait for a closing run, which makes the earliest waiting run stay
+    /// text once [`OPENER_LIMIT`] runs wait.
+    fn open(&mut self, opener: Opener) {
+        if self.openers.len() == OPENER_LIMIT {
+            self.openers.remove(0);
+        }
+        self.openers.push(opener);
     }
 
     /// Hands one byte to every pending tag, and shows the first tag that it completes.
@@ -526,10 +546,12 @@ impl Inlines {
     /// Returns the parts of the lines that the bytes from `range.start` up to `range.end` cover,
     /// where `range.end` lies in the current line.
     fn pieces(&self, range: std::ops::Range<usize>) -> Vec<Piece> {
+        let first = self
+            .lines
+            .partition_point(|line| line.ending_end <= range.start);
         let mut pieces: Vec<Piece> = self
             .lines
-            .iter()
-            .filter(|line| line.ending_end > range.start)
+            .range(first..)
             .map(|line| Piece {
                 start: line.first.max(range.start),
                 end: line.end,
