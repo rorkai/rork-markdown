@@ -20,8 +20,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 ///
 /// `make check-link` launches the app on a simulator and passes when `link-check.txt` in the
 /// app's temporary directory says `LINK-CHECK passed`. The check reads the file rather than the
-/// app's output, because the console that `simctl launch` relays can lose what an app prints just
-/// before it quits.
+/// app's output, because in a CI run on iOS 27.2 on 2026-12-13, the console that `simctl launch`
+/// relays lost what the app printed just before it quit.
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(
         _ scene: UIScene,
