@@ -14,6 +14,7 @@ mod blocks;
 pub mod characters;
 mod definition;
 mod document;
+mod escape;
 mod html;
 mod inline;
 mod leaf;
@@ -22,6 +23,7 @@ mod model;
 mod parser;
 mod patch;
 mod plan;
+mod reference;
 mod source;
 mod writer;
 

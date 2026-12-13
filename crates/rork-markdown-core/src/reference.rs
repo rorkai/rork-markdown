@@ -1,0 +1,318 @@
+//! The link reference definitions of a reply, which links in brackets look up by label.
+
+use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasher, RandomState};
+
+use crate::characters;
+use crate::definition::{LABEL_LIMIT, PARENTHESES_LIMIT};
+use crate::escape::unescape;
+
+/// The bytes of destinations and titles that reference links may copy from their definitions
+/// however short the reply is so far.
+///
+/// See [`References::expand`] for the bound that grows with the reply.
+const EXPANSION_FLOOR: usize = 100_000;
+
+/// What a link reference definition gives the links that name its label.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Definition {
+    pub destination: String,
+    pub title: String,
+}
+
+/// The definitions that the reply holds so far, by normalized label, with the labels that links
+/// looked up before any definition held them.
+#[derive(Clone, Debug, Default)]
+pub struct References {
+    definitions: HashMap<String, Definition>,
+    /// The hashes of the labels that a lookup missed.
+    missed: HashSet<u64>,
+    hasher: RandomState,
+    /// The bytes of destinations and titles that reference links copied so far.
+    expanded: usize,
+}
+
+impl References {
+    /// Returns the bytes that the definitions and the missed labels reserve on the heap.
+    pub fn memory(&self) -> usize {
+        self.definitions.capacity() * size_of::<(String, Definition)>()
+            + self
+                .definitions
+                .iter()
+                .map(|(label, definition)| {
+                    label.capacity()
+                        + definition.destination.capacity()
+                        + definition.title.capacity()
+                })
+                .sum::<usize>()
+            + self.missed.capacity() * size_of::<u64>()
+    }
+
+    /// Adds a definition under a normalized label, unless an earlier definition holds that label.
+    pub fn define(&mut self, label: String, definition: Definition) {
+        self.definitions.entry(label).or_insert(definition);
+    }
+
+    /// Returns the definition that holds a normalized label for a reference link whose text
+    /// ends at byte `end` of the reply, and counts the destination and title that the link
+    /// copies.
+    ///
+    /// Returns `None` when no definition holds the label, and remembers the label then. Also
+    /// returns `None` when the copy would take the bytes that reference links copied past `end`
+    /// or past [`EXPANSION_FLOOR`], whichever is larger. A long definition that many short links
+    /// name would otherwise make the model and its patches grow with the square of the reply.
+    /// The bound depends only on where the link ends, so a reply that streams in decides each
+    /// link as one push of the same text does.
+    pub fn expand(&mut self, label: &str, end: usize) -> Option<&Definition> {
+        let Some(definition) = self.definitions.get(label) else {
+            self.missed.insert(self.hasher.hash_one(label));
+            return None;
+        };
+        let expanded = self.expanded + definition.destination.len() + definition.title.len();
+        if expanded > end.max(EXPANSION_FLOOR) {
+            return None;
+        }
+        self.expanded = expanded;
+        Some(definition)
+    }
+
+    /// Returns whether a definition now holds a label that a lookup missed, or one whose hash
+    /// matches such a label.
+    pub fn defines_missed(&self) -> bool {
+        !self.missed.is_empty()
+            && self
+                .definitions
+                .keys()
+                .any(|label| self.missed.contains(&self.hasher.hash_one(label)))
+    }
+
+    /// Forgets the labels that lookups missed and the bytes that links copied, before the reply
+    /// is read again from its start.
+    pub fn restart(&mut self) {
+        self.missed = HashSet::new();
+        self.expanded = 0;
+    }
+}
+
+/// Returns a link label in the form that labels match in, or `None` when the label holds more
+/// than [`LABEL_LIMIT`] characters or only spaces, tabs and line endings.
+///
+/// The label comes without its brackets. Its characters are case folded, the spaces, tabs and
+/// line endings at its ends are dropped, and each run of them inside it becomes one space.
+pub fn normalize(label: &str) -> Option<String> {
+    if label.chars().count() > LABEL_LIMIT {
+        return None;
+    }
+    let mut normalized = String::with_capacity(label.len());
+    let mut space = false;
+    for character in label.chars() {
+        if matches!(character, ' ' | '\t' | '\n' | '\r') {
+            space = !normalized.is_empty();
+            continue;
+        }
+        if space {
+            normalized.push(' ');
+            space = false;
+        }
+        match characters::case_fold(character) {
+            Some(folded) => normalized.push_str(folded),
+            None => normalized.push(character),
+        }
+    }
+    (!normalized.is_empty()).then_some(normalized)
+}
+
+/// Reads the link reference definitions that fill `text` and passes each one to `define`.
+///
+/// The text is a run of whole lines of a paragraph, each without the spaces and tabs it starts
+/// with and each but the last ending with its line ending, that the definitions reader found to
+/// hold only definitions. Reading stops at the first line that does not continue a definition.
+pub fn parse(text: &str, mut define: impl FnMut(String, Definition)) {
+    let mut reader = Reader {
+        bytes: text.as_bytes(),
+        at: 0,
+    };
+    while reader.at < reader.bytes.len() {
+        let Some((label, definition, end)) = reader.definition(text) else {
+            return;
+        };
+        reader.at = end;
+        if let Some(label) = normalize(label) {
+            define(label, definition);
+        }
+    }
+}
+
+struct Reader<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl Reader<'_> {
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.at).copied()
+    }
+
+    fn spaces(&mut self) {
+        while matches!(self.peek(), Some(b' ' | b'\t')) {
+            self.at += 1;
+        }
+    }
+
+    /// Skips a line ending and returns whether there was one.
+    fn line_ending(&mut self) -> bool {
+        match self.peek() {
+            Some(b'\r') => {
+                self.at += 1;
+                if self.peek() == Some(b'\n') {
+                    self.at += 1;
+                }
+                true
+            }
+            Some(b'\n') => {
+                self.at += 1;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Reads one definition from the current offset and returns its label, the definition and
+    /// where the line after it starts.
+    fn definition<'t>(&mut self, text: &'t str) -> Option<(&'t str, Definition, usize)> {
+        if self.peek() != Some(b'[') {
+            return None;
+        }
+        self.at += 1;
+        let label_start = self.at;
+        loop {
+            match self.peek()? {
+                b']' => break,
+                b'[' => return None,
+                b'\\' => self.at += 2,
+                _ => self.at += 1,
+            }
+        }
+        let label = text.get(label_start..self.at)?;
+        self.at += 1;
+        if self.peek() != Some(b':') {
+            return None;
+        }
+        self.at += 1;
+        self.spaces();
+        self.line_ending();
+        self.spaces();
+        let destination = self.destination(text)?;
+        let after_destination = self.at;
+        self.spaces();
+        let spaced = self.at > after_destination;
+        let line_end = self.at;
+        let broken = self.line_ending();
+        let next_line = self.at;
+        if broken {
+            self.spaces();
+        }
+        if (spaced || broken)
+            && let Some(title) = self.title(text)
+        {
+            self.spaces();
+            if self.line_ending() || self.peek().is_none() {
+                let end = self.at;
+                return Some((
+                    label,
+                    Definition {
+                        destination: unescape(destination),
+                        title: unescape(title),
+                    },
+                    end,
+                ));
+            }
+        }
+        if !broken && line_end < self.bytes.len() {
+            return None;
+        }
+        Some((
+            label,
+            Definition {
+                destination: unescape(destination),
+                title: String::new(),
+            },
+            next_line,
+        ))
+    }
+
+    fn destination<'t>(&mut self, text: &'t str) -> Option<&'t str> {
+        if self.peek() == Some(b'<') {
+            self.at += 1;
+            let start = self.at;
+            loop {
+                match self.peek()? {
+                    b'>' => break,
+                    b'<' | b'\n' | b'\r' => return None,
+                    b'\\' => self.at += 2,
+                    _ => self.at += 1,
+                }
+            }
+            let destination = text.get(start..self.at)?;
+            self.at += 1;
+            return Some(destination);
+        }
+        let start = self.at;
+        let mut depth = 0;
+        while let Some(byte) = self.peek() {
+            match byte {
+                b'\\'
+                    if self
+                        .bytes
+                        .get(self.at + 1)
+                        .is_some_and(u8::is_ascii_punctuation) =>
+                {
+                    self.at += 2;
+                    continue;
+                }
+                b'(' => {
+                    depth += 1;
+                    if depth > PARENTHESES_LIMIT {
+                        return None;
+                    }
+                }
+                b')' if depth == 0 => break,
+                b')' => depth -= 1,
+                0x00..=0x20 | 0x7F => break,
+                _ => {}
+            }
+            self.at += 1;
+        }
+        (self.at > start && depth == 0).then(|| text.get(start..self.at))?
+    }
+
+    fn title<'t>(&mut self, text: &'t str) -> Option<&'t str> {
+        let open = self.peek()?;
+        let close = match open {
+            b'"' | b'\'' => open,
+            b'(' => b')',
+            _ => return None,
+        };
+        let saved = self.at;
+        self.at += 1;
+        let start = self.at;
+        loop {
+            match self.peek() {
+                None => {
+                    self.at = saved;
+                    return None;
+                }
+                Some(b'\\') => self.at += 2,
+                Some(byte) if byte == close => break,
+                Some(b'(') if close == b')' => {
+                    self.at = saved;
+                    return None;
+                }
+                Some(_) => self.at += 1,
+            }
+        }
+        let title = text.get(start..self.at.min(self.bytes.len()))?;
+        self.at += 1;
+        Some(title)
+    }
+}

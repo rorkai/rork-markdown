@@ -14,7 +14,7 @@ package struct LaidOutLine: Equatable, Sendable {
 
 /// A link in a laid-out block.
 package struct LinkArea: Equatable, Sendable {
-    /// The destination as the source wrote it.
+    /// The destination, with its backslash escapes and character references resolved.
     package var destination: String
 
     /// The link's text as the reader sees it.

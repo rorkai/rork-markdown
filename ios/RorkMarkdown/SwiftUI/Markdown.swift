@@ -25,9 +25,8 @@ import UIKit
 /// ``SwiftUICore/View/markdownTextSelection(_:)`` turns selection off.
 ///
 /// The parser reads block structure, such as headings, lists and code blocks, and the inline
-/// syntax that needs no delimiter matching, such as code spans and autolinks. Emphasis, links in
-/// brackets and images still show as their source text, so link taps and the text attributes
-/// for links apply only to autolinks.
+/// syntax of CommonMark, such as emphasis, links and code spans. The view does not load images
+/// yet, so an image shows its alternative text.
 ///
 /// Unlike `Text`, a line is never shorter than the natural height of its fonts, whatever line
 /// height the environment asks for. A smaller line height leaves the natural height, so the

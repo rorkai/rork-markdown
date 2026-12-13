@@ -256,6 +256,20 @@ fn is_inline(kind: Kind) -> bool {
 /// ending and shows one is a hard break.
 fn inlines(document: &Document, text: &str) -> Vec<String> {
     let offsets = Utf16::new(text);
+    let mut described = Vec::new();
+    for block in &document.blocks {
+        for (index, record) in block.records.iter().enumerate() {
+            if matches!(record.kind, Kind::Paragraph | Kind::Heading) {
+                let end = index + record.size as usize;
+                described.push(describe(document, &offsets, &block.records[index + 1..end]));
+            }
+        }
+    }
+    described
+}
+
+/// Describes records that follow one another, each with the records inside it.
+fn describe(document: &Document, offsets: &Utf16<'_>, records: &[Record]) -> String {
     let shown = |records: &[Record]| -> String {
         records
             .iter()
@@ -265,46 +279,47 @@ fn inlines(document: &Document, text: &str) -> Vec<String> {
             })
             .collect()
     };
-    let mut described = Vec::new();
-    for block in &document.blocks {
-        for (index, record) in block.records.iter().enumerate() {
-            if !matches!(record.kind, Kind::Paragraph | Kind::Heading) {
-                continue;
+    let mut tokens = Tokens::default();
+    let mut child = 0;
+    while child < records.len() {
+        let node = records[child];
+        let size = (node.size as usize).max(1);
+        let inside = &records[child + 1..(child + size).min(records.len())];
+        let strings = |index: usize| document.strings.get(node.values[index]);
+        match node.kind {
+            Kind::Text => tokens.text_with_breaks(offsets.slice(node.start, node.end)),
+            Kind::Replaced
+                if strings(0) == "\n"
+                    && matches!(offsets.slice(node.start, node.end), "\n" | "\r\n" | "\r") =>
+            {
+                tokens.push("hard".to_owned());
             }
-            let mut tokens = Tokens::default();
-            let end = index + record.size as usize;
-            let mut child = index + 1;
-            while child < end {
-                let node = block.records[child];
-                let size = (node.size as usize).max(1);
-                let inside = &block.records[child + 1..child + size];
-                match node.kind {
-                    Kind::Text => tokens.text_with_breaks(offsets.slice(node.start, node.end)),
-                    Kind::Replaced
-                        if document.strings.get(node.values[0]) == "\n"
-                            && matches!(
-                                offsets.slice(node.start, node.end),
-                                "\n" | "\r\n" | "\r"
-                            ) =>
-                    {
-                        tokens.push("hard".to_owned());
-                    }
-                    Kind::Replaced => tokens.text(document.strings.get(node.values[0])),
-                    Kind::CodeSpan => tokens.push(format!("code {:?}", shown(inside))),
-                    Kind::InlineHtml => tokens.push(format!("html {:?}", shown(inside))),
-                    Kind::Link if node.flags & 1 == 1 => tokens.push(format!(
-                        "autolink {:?} {:?}",
-                        document.strings.get(node.values[0]),
-                        shown(inside)
-                    )),
-                    kind => tokens.push(format!("{kind:?}")),
-                }
-                child += size;
+            Kind::Replaced => tokens.text(strings(0)),
+            Kind::CodeSpan => tokens.push(format!("code {:?}", shown(inside))),
+            Kind::InlineHtml => tokens.push(format!("html {:?}", shown(inside))),
+            Kind::Link if node.flags & 1 == 1 => {
+                tokens.push(format!("autolink {:?} {:?}", strings(0), shown(inside)));
             }
-            described.push(tokens.finish());
+            Kind::Link | Kind::Image => tokens.push(format!(
+                "{} {:?} {:?} ({})",
+                if node.kind == Kind::Link {
+                    "link"
+                } else {
+                    "image"
+                },
+                strings(0),
+                strings(1),
+                describe(document, offsets, inside)
+            )),
+            Kind::Emphasis => tokens.push(format!("em({})", describe(document, offsets, inside))),
+            Kind::Strong => {
+                tokens.push(format!("strong({})", describe(document, offsets, inside)));
+            }
+            kind => tokens.push(format!("{kind:?}")),
         }
+        child += size;
     }
-    described
+    tokens.finish()
 }
 
 /// Describes the inline content of each paragraph and heading that comrak finds, with one line
@@ -315,40 +330,66 @@ fn expected_inlines(text: &str) -> Option<Vec<String>> {
     let lines = Lines::new(text);
     let mut described = Vec::new();
     for node in root.descendants() {
-        if !matches!(
+        if matches!(
             node.data.borrow().value,
             NodeValue::Paragraph | NodeValue::Heading(_)
         ) {
-            continue;
+            described.push(expected_children(node, text, &lines)?);
         }
-        let mut tokens = Tokens::default();
-        for child in node.children() {
-            let data = child.data.borrow();
-            match &data.value {
-                NodeValue::Text(text) => tokens.text(text),
-                NodeValue::SoftBreak => tokens.push("soft".to_owned()),
-                NodeValue::LineBreak => tokens.push("hard".to_owned()),
-                NodeValue::Code(code) => tokens.push(format!("code {:?}", code.literal)),
-                NodeValue::HtmlInline(html) => tokens.push(format!("html {html:?}")),
-                NodeValue::Link(link)
-                    if text.as_bytes().get(
-                        lines.offset(data.sourcepos.start.line, data.sourcepos.start.column),
-                    ) == Some(&b'<') =>
-                {
-                    let mut label = String::new();
-                    for part in child.descendants().skip(1) {
-                        if let NodeValue::Text(text) = &part.data.borrow().value {
-                            label.push_str(text);
-                        }
-                    }
-                    tokens.push(format!("autolink {:?} {label:?}", link.url));
-                }
-                _ => return None,
-            }
-        }
-        described.push(tokens.finish());
     }
     Some(described)
+}
+
+/// Describes the inline nodes inside a comrak node, or returns `None` for a construct that the
+/// parser does not read yet.
+fn expected_children<'a>(node: &'a AstNode<'a>, text: &str, lines: &Lines<'_>) -> Option<String> {
+    let mut tokens = Tokens::default();
+    for child in node.children() {
+        let data = child.data.borrow();
+        match &data.value {
+            NodeValue::Text(text) => tokens.text(text),
+            NodeValue::SoftBreak => tokens.push("soft".to_owned()),
+            NodeValue::LineBreak => tokens.push("hard".to_owned()),
+            NodeValue::Code(code) => tokens.push(format!("code {:?}", code.literal)),
+            NodeValue::HtmlInline(html) => tokens.push(format!("html {html:?}")),
+            NodeValue::Link(link)
+                if text
+                    .as_bytes()
+                    .get(lines.offset(data.sourcepos.start.line, data.sourcepos.start.column))
+                    == Some(&b'<') =>
+            {
+                let mut label = String::new();
+                for part in child.descendants().skip(1) {
+                    if let NodeValue::Text(text) = &part.data.borrow().value {
+                        label.push_str(text);
+                    }
+                }
+                tokens.push(format!("autolink {:?} {label:?}", link.url));
+            }
+            NodeValue::Link(link) | NodeValue::Image(link) => tokens.push(format!(
+                "{} {:?} {:?} ({})",
+                if matches!(data.value, NodeValue::Link(_)) {
+                    "link"
+                } else {
+                    "image"
+                },
+                link.url,
+                link.title,
+                expected_children(child, text, lines)?
+            )),
+            NodeValue::Emph(_) => {
+                tokens.push(format!("em({})", expected_children(child, text, lines)?));
+            }
+            NodeValue::Strong(_) => {
+                tokens.push(format!(
+                    "strong({})",
+                    expected_children(child, text, lines)?
+                ));
+            }
+            _ => return None,
+        }
+    }
+    Some(tokens.finish())
 }
 
 /// Builds the description of one paragraph or heading, joining the text that follows other
