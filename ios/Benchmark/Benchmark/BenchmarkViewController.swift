@@ -27,7 +27,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     private var textMessages: [TextMessage] = []
     private var transcript: UIHostingController<SwiftUITranscript>?
 
-    /// The highlighter of the run's streamed reply, or `nil` when the run colours no code.
+    /// The highlighter of the run's streamed reply, or `nil` when the run colors no code.
     private var highlighter: BenchmarkHighlighter?
 
     private static let inset: CGFloat = 16
@@ -317,7 +317,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             }
             var lags: [Double] = []
             if let highlighter, let streamed {
-                lags = streamed.colourLags(highlighter.returns).sorted()
+                lags = streamed.colorLags(highlighter.returns).sorted()
             }
             let report = Report(
                 scenario: scenario.kind.rawValue,
@@ -327,9 +327,9 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                 layoutMilliseconds: layoutMilliseconds,
                 result: result,
                 highlighter: highlighter?.calls,
-                colourLag: lags.isEmpty
+                colorLag: lags.isEmpty
                     ? nil
-                    : ColourLag(
+                    : ColorLag(
                         medianMilliseconds: lags[lags.count / 2],
                         longestMilliseconds: lags[lags.count - 1]
                     )
@@ -358,15 +358,15 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
 
         var result: FrameMeter.Result
 
-        /// The calls of the run's highlighter, or `nil` when the run colours no code.
+        /// The calls of the run's highlighter, or `nil` when the run colors no code.
         var highlighter: BenchmarkHighlighter.Calls?
 
         /// How long the code lines that ended during the run waited for a highlighter call to
-        /// return with them, or `nil` when the run colours no code.
-        var colourLag: ColourLag?
+        /// return with them, or `nil` when the run colors no code.
+        var colorLag: ColorLag?
     }
 
-    private struct ColourLag: Encodable {
+    private struct ColorLag: Encodable {
         var medianMilliseconds: Double
         var longestMilliseconds: Double
     }

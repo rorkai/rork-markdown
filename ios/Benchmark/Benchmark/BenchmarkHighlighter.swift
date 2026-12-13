@@ -3,7 +3,7 @@ import RorkMarkdown
 import SwiftUI
 import Synchronization
 
-/// Colours the keywords and numbers of the benchmark's code and counts its calls.
+/// Colors the keywords and numbers of the benchmark's code and counts its calls.
 ///
 /// The highlighter matches one regular expression over the whole text in each call, the way a
 /// simple tokenizer would, so its time grows with the length of the code it receives.

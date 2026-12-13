@@ -47,7 +47,7 @@ package struct PlacedBackground {
     /// of the reply.
     package let frame: CGRect
 
-    /// The colour and corners of the box.
+    /// The color and corners of the box.
     package let background: BlockBackground
 }
 
@@ -113,7 +113,7 @@ package final class ReplyLayout {
     /// and clearing it then would stop the visible cell from updating.
     package var onChange: ((_ anchorShift: CGFloat) -> Void)?
 
-    /// The highlighter that colours code blocks, or `nil` to show code in the code style's colour.
+    /// The highlighter that colors code blocks, or `nil` to show code in the code style's color.
     ///
     /// The reply calls the highlighter off the main actor each time a line of a code block ends,
     /// and once more for a block whose last line has no line break when ``isComplete`` turns
@@ -122,7 +122,7 @@ package final class ReplyLayout {
     /// block gets one more call with its newest lines and not one for each line. After each call,
     /// the block waits as long as the call took before it calls again, so the calls for one block
     /// take at most half of one core however slow the highlighter is. A block lays out again from
-    /// the first unit whose colours changed. Another highlighter clears every block's colours and
+    /// the first unit whose colors changed. Another highlighter clears every block's colors and
     /// calls the new one.
     package var codeHighlighter: CodeHighlighter? {
         didSet {
@@ -167,7 +167,7 @@ package final class ReplyLayout {
     private var nextVersion: UInt64 = 1
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
 
-    /// Counts the changes of ``codeHighlighter``, so that a call to an earlier highlighter colours
+    /// Counts the changes of ``codeHighlighter``, so that a call to an earlier highlighter colors
     /// nothing.
     private var highlighterGeneration: UInt64 = 0
 
@@ -216,7 +216,7 @@ package final class ReplyLayout {
         var estimate: CGFloat = 0
         var top: CGFloat = 0
 
-        /// The colours that the code highlighter gave the lines of a code block.
+        /// The colors that the code highlighter gave the lines of a code block.
         var codeColors = CodeColors()
 
         /// The number of lines that the latest highlighter call received, or `nil` before the
@@ -254,30 +254,30 @@ package final class ReplyLayout {
         /// The units of the block from ``firstUnit`` to the end.
         let units: [LayoutUnit]
 
-        /// The colours of the lines of a code block.
+        /// The colors of the lines of a code block.
         let codeColors: CodeColors
     }
 
-    /// The lines of a code block that a highlighter call colours.
+    /// The lines of a code block that a highlighter call colors.
     private struct HighlightRequest: Sendable {
         /// Every unit of the block.
         let units: [LayoutUnit]
 
-        /// The number of lines from the top of the block to colour.
+        /// The number of lines from the top of the block to color.
         let lineCount: Int
         let language: String?
 
-        /// The colours that the block shows when the call starts.
+        /// The colors that the block shows when the call starts.
         let previous: CodeColors
     }
 
     private struct HighlightResult: Sendable {
         let colors: CodeColors
 
-        /// The first line whose colours changed, or `nil` if none did.
+        /// The first line whose colors changed, or `nil` if none did.
         let firstChange: Int?
 
-        /// The time that the call took, from joining the lines to comparing the colours.
+        /// The time that the call took, from joining the lines to comparing the colors.
         let duration: Duration
     }
 
@@ -422,7 +422,7 @@ package final class ReplyLayout {
         startJob()
     }
 
-    /// Returns once every change applied so far is laid out, with the colours of every
+    /// Returns once every change applied so far is laid out, with the colors of every
     /// highlighter call that started before then.
     package func laidOut() async {
         guard !isIdle else {
@@ -1449,7 +1449,7 @@ package final class ReplyLayout {
         }
     }
 
-    /// Shows the colours of a highlighter call, then waits as long as the call took before the
+    /// Shows the colors of a highlighter call, then waits as long as the call took before the
     /// block may call the highlighter again.
     private func finishHighlight(
         _ result: HighlightResult,
@@ -1492,7 +1492,7 @@ package final class ReplyLayout {
     }
 
     /// Lays a block out again from one of its units, after something other than its records
-    /// changed, such as its colours.
+    /// changed, such as its colors.
     private func layOutAgain(at index: Int, fromUnit unit: Int) {
         let entry = entries[index]
         let first = entry.firstUnitIndex == 0 ? min(unit, entry.units.count) : 0
@@ -1500,7 +1500,7 @@ package final class ReplyLayout {
         pending[entry.key] = min(pending[entry.key] ?? first, first)
     }
 
-    /// Returns the colours of the first lines of a code block.
+    /// Returns the colors of the first lines of a code block.
     @concurrent
     private nonisolated static func highlight(
         _ request: HighlightRequest,

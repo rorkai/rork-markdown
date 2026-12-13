@@ -109,7 +109,7 @@ package final class BlockLayout {
     ///   - width: The width in points that the text wraps at.
     ///   - children: The positions among the root's children to lay out, as ``LayoutUnits`` splits
     ///     them, or `nil` for the whole block.
-    ///   - codeColors: The colours of the lines of a code block. Only a code block at the root
+    ///   - codeColors: The colors of the lines of a code block. Only a code block at the root
     ///     shows them.
     ///   - firstCodeLine: The index in the whole code block of the first line to lay out.
     package init(

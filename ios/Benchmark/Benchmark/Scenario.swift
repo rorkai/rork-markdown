@@ -47,7 +47,7 @@ struct Scenario {
     /// The longest time in seconds that the run streams or scrolls.
     var seconds: Double
 
-    /// Whether the streamed reply colours its code with a ``BenchmarkHighlighter``.
+    /// Whether the streamed reply colors its code with a ``BenchmarkHighlighter``.
     var highlightsCode = false
 
     /// The number of lines in the code block of `stream-code`.
@@ -66,7 +66,7 @@ struct Scenario {
     /// Reads the runs from launch arguments such as `-scenario stream-code -seconds 20`.
     ///
     /// Without `-scenario`, every kind runs once. `-scenario` takes a comma-separated list.
-    /// `-highlight 1` colours the code of the streamed reply, and `-code-lines 2000` sets the
+    /// `-highlight 1` colors the code of the streamed reply, and `-code-lines 2000` sets the
     /// length of the code block of `stream-code`.
     static func parse(_ arguments: [String]) -> [Scenario] {
         var seconds = 30.0

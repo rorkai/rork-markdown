@@ -99,14 +99,14 @@ public struct MarkdownBlock: Hashable, Sendable {
         padding(.all, length)
     }
 
-    /// Returns the block with a box of a colour behind its text and its padding.
+    /// Returns the block with a box of a color behind its text and its padding.
     ///
-    /// The box spans the width of the view. Its colour follows the appearance and the contrast
+    /// The box spans the width of the view. Its color follows the appearance and the contrast
     /// setting of the view without a new layout. Only headings and code blocks at the top level of
     /// the reply get a background, as with padding.
     ///
     /// - Parameters:
-    ///   - color: The colour of the box.
+    ///   - color: The color of the box.
     ///   - cornerRadius: The radius in points of the box's corners. The corners are continuous.
     /// - Returns: A copy of the block with the background.
     public func background(_ color: Color, cornerRadius: CGFloat = 0) -> MarkdownBlock {

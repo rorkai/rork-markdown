@@ -91,9 +91,9 @@ package struct BlockPadding: Hashable, Sendable {
     }
 }
 
-/// The colour and corners of the box that a block draws behind its text and its padding.
+/// The color and corners of the box that a block draws behind its text and its padding.
 package struct BlockBackground: Equatable, Sendable {
-    /// The colour of the box, which may be dynamic.
+    /// The color of the box, which may be dynamic.
     package var color: UIColor
 
     /// The radius in points of the box's corners.

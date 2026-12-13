@@ -1,6 +1,6 @@
 package import SwiftUI
 
-/// A run of one line of code that a highlighter colours.
+/// A run of one line of code that a highlighter colors.
 package struct CodeColorRun: Hashable, Sendable {
     /// The UTF-16 offsets of the run in its line.
     package var range: Range<Int>
@@ -8,7 +8,7 @@ package struct CodeColorRun: Hashable, Sendable {
     package var color: Color
 }
 
-/// The colours that a highlighter gave the lines of one code block.
+/// The colors that a highlighter gave the lines of one code block.
 ///
 /// Line `n` of the block is line `n` of the text that the highlighter received, and its offsets
 /// count the UTF-16 code units of that line as the block's layout shows it.
@@ -16,7 +16,7 @@ package struct CodeColors: Equatable, Sendable {
     /// The runs of each line that the highlighter saw, from the first line on.
     package private(set) var lines: [[CodeColorRun]] = []
 
-    /// No colours.
+    /// No colors.
     package init() {}
 
     /// Splits the runs of a highlighter into the lines of the code.
@@ -53,7 +53,7 @@ package struct CodeColors: Equatable, Sendable {
         self.lines = runs
     }
 
-    /// Returns the parts of the text that each highlight colours once later highlights cover
+    /// Returns the parts of the text that each highlight colors once later highlights cover
     /// earlier ones.
     ///
     /// - Parameters:
@@ -109,7 +109,7 @@ package struct CodeColors: Equatable, Sendable {
         return parts
     }
 
-    /// Returns the index of the first line whose runs differ from those of other colours, or
+    /// Returns the index of the first line whose runs differ from those of other colors, or
     /// `nil` if every line has the same runs.
     ///
     /// A line that only one of the two has differs unless it has no runs.

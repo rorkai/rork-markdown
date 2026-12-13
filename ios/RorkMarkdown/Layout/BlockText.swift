@@ -54,7 +54,7 @@ package struct BlockText {
     /// The root's children to build, or `nil` for all of them.
     private let rootChildren: UnitChildren?
 
-    /// The colours of the lines of a code block at the root.
+    /// The colors of the lines of a code block at the root.
     private let codeColors: CodeColors
 
     /// The index in the whole code block of the first line that this text builds.
@@ -72,8 +72,8 @@ package struct BlockText {
     ///   - children: The positions among the root's children to build, such as the items of a list
     ///     from the third one on, or `nil` for the whole block. Only lists, tables, code, math and
     ///     HTML build part of their children. Items keep their numbers and markers.
-    ///   - codeColors: The colours of the lines of a code block at the root. Code inside a list or
-    ///     a quote keeps the colour of the code style.
+    ///   - codeColors: The colors of the lines of a code block at the root. Code inside a list or
+    ///     a quote keeps the color of the code style.
     ///   - firstCodeLine: The index in the whole code block of the first line to build.
     package init(
         block: PatchBlock,
@@ -694,7 +694,7 @@ package struct BlockText {
     }
 }
 
-/// The UIKit colours of the SwiftUI colours that a highlighter gave, each converted once.
+/// The UIKit colors of the SwiftUI colors that a highlighter gave, each converted once.
 private struct ColorCache {
     private var colors: [Color: UIColor] = [:]
 

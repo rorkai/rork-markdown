@@ -34,7 +34,7 @@ final class Message {
     /// - Parameters:
     ///   - document: The message's whole text.
     ///   - offset: The UTF-16 offset up to which the message shows its text at the start.
-    ///   - highlighter: The highlighter that colours the message's code, or `nil` for none.
+    ///   - highlighter: The highlighter that colors the message's code, or `nil` for none.
     init(
         _ document: TestDocument,
         streamingFrom offset: Int,
@@ -75,7 +75,7 @@ final class Message {
     ///
     /// - Parameter returns: The highlighter's returns, oldest first.
     /// - Returns: One time for each line, in the order the lines ended.
-    func colourLags(_ returns: [BenchmarkHighlighter.Return]) -> [Double] {
+    func colorLags(_ returns: [BenchmarkHighlighter.Return]) -> [Double] {
         var lags: [Double] = []
         var previous = initialCodeLines
         var next = 0

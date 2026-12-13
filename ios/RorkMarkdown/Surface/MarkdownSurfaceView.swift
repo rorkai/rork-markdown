@@ -12,9 +12,9 @@ package import UIKit
 /// A waiting tile that comes on screen draws at once. A cell that scrolls in then draws only its
 /// visible tiles in the frame that adds it.
 ///
-/// Block backgrounds are layers below the tiles, one for each block near the visible area. Colours
+/// Block backgrounds are layers below the tiles, one for each block near the visible area. Colors
 /// resolve when a tile draws, so a change of appearance or contrast draws the tiles again and
-/// recolours the backgrounds without a new layout. A tap on a link calls ``onOpenLink``, and VoiceOver reads each unit as
+/// recolors the backgrounds without a new layout. A tap on a link calls ``onOpenLink``, and VoiceOver reads each unit as
 /// one element, with headings marked as headers and links that can be activated.
 ///
 /// If ``allowsTextSelection`` is on, the reader selects text with a long press or a double tap
@@ -686,7 +686,7 @@ final class TileLayer: CALayer {
 
 /// A layer that fills the box of a block's background.
 final class BackgroundLayer: CALayer {
-    /// The colour and corners that the layer fills its box with.
+    /// The color and corners that the layer fills its box with.
     private(set) var background: BlockBackground?
 
     override init() {
@@ -706,15 +706,15 @@ final class BackgroundLayer: CALayer {
     /// Fills the layer with a background.
     ///
     /// - Parameters:
-    ///   - background: The colour and corners of the box.
-    ///   - traits: The traits that the colour resolves with.
+    ///   - background: The color and corners of the box.
+    ///   - traits: The traits that the color resolves with.
     func configure(_ background: BlockBackground, traits: UITraitCollection) {
         self.background = background
         cornerRadius = background.cornerRadius
         update(traits: traits)
     }
 
-    /// Resolves the colour again with new traits.
+    /// Resolves the color again with new traits.
     func update(traits: UITraitCollection) {
         backgroundColor = background?.color.resolvedColor(with: traits).cgColor
     }

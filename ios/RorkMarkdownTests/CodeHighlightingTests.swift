@@ -5,7 +5,7 @@ import Synchronization
 import Testing
 import UIKit
 
-/// Colours every `let` in red and records the code of each call.
+/// Colors every `let` in red and records the code of each call.
 private final class RecordingHighlighter: MarkdownCodeHighlighter {
     private let calls = Mutex<[MarkdownCode]>([])
 
@@ -44,7 +44,7 @@ private final class HighlightLog: Sendable {
     }
 }
 
-/// Colours each `let` and logs each call with the time it took.
+/// Colors each `let` and logs each call with the time it took.
 private struct LoggingHighlighter: MarkdownCodeHighlighter {
     let log: HighlightLog
 
@@ -113,8 +113,8 @@ func linesDuringACallWaitForOneLaterCall() async {
 }
 
 @MainActor
-@Test("A reply that replaces a complete one colours its first line once the line ends")
-func replacementReplyColoursItsFirstLine() async {
+@Test("A reply that replaces a complete one colors its first line once the line ends")
+func replacementReplyColorsItsFirstLine() async {
     let highlighter = RecordingHighlighter()
     let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
     document.layout.codeHighlighter = CodeHighlighter(highlighter)
@@ -126,8 +126,8 @@ func replacementReplyColoursItsFirstLine() async {
     #expect(highlighter.receivedCode == [MarkdownCode(text: "let x = 1", language: "swift")])
 }
 
-@Test("A highlight across the lines of two units colours the same characters in each unit")
-func highlightAcrossUnitsColoursEachUnit() throws {
+@Test("A highlight across the lines of two units colors the same characters in each unit")
+func highlightAcrossUnitsColorsEachUnit() throws {
     let lines = (0..<40).map { "value\($0) = \($0)" }
     let document = TestDocument([.code(info: "swift", lines: lines)])
     let units = LayoutUnits(of: document.blocks[0], source: document.source)

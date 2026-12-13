@@ -166,7 +166,7 @@ enum SampleReplies {
 
         struct RainReading: Decodable {
             let station: Int
-            let rainMillimetres: Double
+            let rainMillimeters: Double
         }
 
         // Reads the rain of the last five minutes.
@@ -176,7 +176,7 @@ enum SampleReplies {
             let decoder = JSONDecoder()
             decoder.keyDecodingStrategy = .convertFromSnakeCase
             let reading = try decoder.decode(RainReading.self, from: data)
-            return reading.rainMillimetres
+            return reading.rainMillimeters
         }
         ```
 
