@@ -40,6 +40,7 @@ but not inline syntax yet, so emphasis, code spans and links show as their sourc
 ### Showing Markdown
 
 - ``Markdown``
+- <doc:ShowingAConversation>
 
 ### Styling Blocks
 

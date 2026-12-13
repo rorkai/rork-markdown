@@ -6,13 +6,26 @@ import SwiftUI
 /// The Markdown views keep the transcript at its end while the reader is there, so a streamed
 /// reply stays in view. Once the reader scrolls up, the text they read stays where it is while
 /// the reply grows below it.
+///
+/// If the conversation has earlier messages, a button above the first message shows the next
+/// batch. The scroll view keeps its offset, so the reader then sees the start of that batch. The
+/// button turns off the bottom anchor first, because iOS 26 applies the initial anchor again
+/// until the reader drags the scroll view.
 struct ChatView: View {
     @State var conversation: Conversation
+    @State private var opensAtEnd = true
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
+                    if conversation.hasEarlierMessages {
+                        Button("Show earlier messages") {
+                            opensAtEnd = false
+                            conversation.showEarlierMessages()
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
                     ForEach(conversation.messages) { message in
                         MessageRow(message: message)
                     }
@@ -20,7 +33,10 @@ struct ChatView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
             }
-            .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .defaultScrollAnchor(opensAtEnd ? .bottom : nil, for: .initialOffset)
+            .onChange(of: conversation.scenario) {
+                opensAtEnd = true
+            }
             .modifier(ScenarioStyle(scenario: conversation.scenario))
             .navigationTitle(conversation.scenario.title)
             .navigationBarTitleDisplayMode(.inline)
