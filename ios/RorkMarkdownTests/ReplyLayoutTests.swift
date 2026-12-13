@@ -47,7 +47,7 @@ private func lines(of reply: ReplyLayout) -> [CGFloat] {
 
 /// Holds the start of each layout job until the test lets it run.
 @MainActor
-private final class HeldJobs {
+final class HeldJobs {
     private var starts: [@MainActor @Sendable () -> Void] = []
     private var holdWaiters: [CheckedContinuation<Void, Never>] = []
     var isHolding = true
@@ -220,6 +220,151 @@ func firstScreenDeepInsideABlockStartsNearIt() async throws {
     let whole = await laidOutAtOnce(document)
     #expect(lines(of: reply) == lines(of: whole))
     #expect(reply.height == whole.height)
+}
+
+@MainActor
+@Test(
+    "A scroll that reaches items the job has not laid out yet shows them at once",
+    arguments: [200..<900, 6_000..<6_300] as [Range<CGFloat>]
+)
+func scrollBeforeTheJobShowsTheItemsItReaches(to visible: Range<CGFloat>) async throws {
+    let document = TestDocument([
+        .list(TestList(items: (1...400).map { (nil, [.paragraph([.text("Item number \($0)")])]) }))
+    ])
+    let jobs = HeldJobs()
+    let reply = unlaidOut(document, jobs: jobs)
+    reply.synchronousBudget = .zero
+    reply.layOutFirstScreen(in: 0..<300)
+    try #require(reply.needsLayout(in: visible))
+    reply.layOutFirstScreen(in: visible)
+    #expect(!reply.needsLayout(in: visible))
+    let area = CGRect(x: 0, y: visible.lowerBound, width: LayoutSample.width, height: 1)
+    let first = try #require(reply.units(in: area).first)
+    let last = try #require(reply.allUnits().last)
+    #expect(first.top <= visible.lowerBound)
+    #expect(last.top + last.layout.height >= visible.upperBound)
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.laidOut()
+    let whole = await laidOutAtOnce(document)
+    #expect(lines(of: reply) == lines(of: whole))
+    #expect(reply.height == whole.height)
+}
+
+@MainActor
+@Test("A scroll back above the items that a scroll laid out keeps the reader's place")
+func scrollBackAboveLaidOutItemsKeepsThePlace() async throws {
+    let document = TestDocument([
+        .list(TestList(items: (1...400).map { (nil, [.paragraph([.text("Item number \($0)")])]) }))
+    ])
+    let jobs = HeldJobs()
+    let reply = unlaidOut(document, jobs: jobs)
+    reply.synchronousBudget = .zero
+    reply.layOutFirstScreen(in: 0..<300)
+    reply.anchor = 6_000
+    reply.layOutFirstScreen(in: 6_000..<6_300)
+    var shifts: [CGFloat] = []
+    reply.onChange = { shifts.append($0) }
+    reply.anchor = 2_000
+    try #require(reply.needsLayout(in: 2_000..<2_300))
+    reply.layOutFirstScreen(in: 2_000..<2_300)
+    #expect(shifts.allSatisfy { abs($0) < 1 }, "The content at the anchor moved by \(shifts).")
+    let area = CGRect(x: 0, y: 2_000, width: LayoutSample.width, height: 300)
+    #expect(!reply.units(in: area).isEmpty)
+}
+
+@MainActor
+@Test("A scroll just above the items that a scroll laid out keeps their text in place")
+func scrollJustAboveLaidOutItemsKeepsTheirText() async throws {
+    let document = TestDocument([
+        .list(TestList(items: (1...400).map { (nil, [.paragraph([.text("Item number \($0)")])]) }))
+    ])
+    let jobs = HeldJobs()
+    let reply = unlaidOut(document, jobs: jobs)
+    reply.synchronousBudget = .zero
+    reply.layOutFirstScreen(in: 0..<300)
+    reply.anchor = 6_000
+    reply.layOutFirstScreen(in: 6_000..<6_300)
+    let firstTop = try #require(reply.allUnits().first).top
+    let area = CGRect(x: 0, y: firstTop + 100, width: LayoutSample.width, height: 1)
+    let before = try #require(reply.units(in: area).first)
+    var shift: CGFloat = 0
+    reply.onChange = { shift += $0 }
+    let visible = (firstTop - 5)..<(firstTop + 295)
+    reply.anchor = visible.lowerBound
+    try #require(reply.needsLayout(in: visible))
+    reply.layOutFirstScreen(in: visible)
+    let after = try #require(reply.allUnits().first { $0.layout.text == before.layout.text })
+    #expect(
+        abs(after.top - shift - before.top) < 1,
+        "The text moved from \(before.top) to \(after.top) and the reply reported \(shift)."
+    )
+}
+
+@MainActor
+@Test("A short scroll down within the items that a scroll laid out keeps those items")
+func shortScrollWithinLaidOutItemsKeepsThem() async throws {
+    let document = TestDocument([
+        .list(TestList(items: (1...400).map { (nil, [.paragraph([.text("Item number \($0)")])]) }))
+    ])
+    let jobs = HeldJobs()
+    let reply = unlaidOut(document, jobs: jobs)
+    reply.synchronousBudget = .zero
+    reply.layOutFirstScreen(in: 0..<300)
+    reply.anchor = 6_000
+    reply.layOutFirstScreen(in: 6_000..<6_300)
+    let firstTop = try #require(reply.allUnits().first).top
+    let area = CGRect(x: 0, y: firstTop + 100, width: LayoutSample.width, height: 1)
+    let before = try #require(reply.units(in: area).first)
+    let visible = (firstTop + 10)..<(firstTop + 400)
+    reply.anchor = visible.lowerBound
+    try #require(reply.needsLayout(in: visible))
+    reply.layOutFirstScreen(in: visible)
+    let after = try #require(reply.units(in: area).first)
+    #expect(after.serial == before.serial, "\(after.layout.text) replaced \(before.layout.text).")
+}
+
+@MainActor
+@Test("A list that new text shortens lays out after a scroll laid out items deep inside it")
+func shortenedListLaysOutAfterDeepScroll() async throws {
+    let long = TestDocument([
+        .list(TestList(items: (1...400).map { (nil, [.paragraph([.text("Item number \($0)")])]) }))
+    ])
+    let short = TestDocument([
+        .list(TestList(items: (1...10).map { (nil, [.paragraph([.text("Entry \($0)")])]) }))
+    ])
+    let jobs = HeldJobs()
+    let reply = unlaidOut(long, jobs: jobs)
+    reply.synchronousBudget = .zero
+    reply.layOutFirstScreen(in: 0..<300)
+    reply.anchor = 6_000
+    reply.layOutFirstScreen(in: 6_000..<6_300)
+    var replacement = PatchChanges()
+    replacement.isFullReplacement = true
+    reply.apply(replacement, blocks: short.blocks, source: short.source, plainTextFrom: nil)
+    reply.anchor = 0
+    reply.layOutFirstScreen(in: 0..<300)
+    let area = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 300)
+    let texts = reply.units(in: area).map(\.layout.text)
+    #expect(texts.first?.contains("Entry 1") == true, "The reply shows \(texts).")
+}
+
+@MainActor
+@Test("A scroll to a paragraph too long to lay out within a frame reports no change until the job")
+func scrollToLongParagraphReportsNoChange() async throws {
+    let long = String(repeating: "A sentence that keeps the paragraph going. ", count: 200)
+    let document = TestDocument([
+        .paragraph([.text("Short opening.")]), .paragraph([.text(long)]),
+    ])
+    let jobs = HeldJobs()
+    let reply = unlaidOut(document, jobs: jobs)
+    reply.synchronousBudget = .zero
+    reply.layOutFirstScreen(in: 0..<100)
+    var changes = 0
+    reply.onChange = { _ in changes += 1 }
+    try #require(reply.needsLayout(in: 200..<500))
+    reply.layOutFirstScreen(in: 200..<500)
+    #expect(changes == 0)
 }
 
 @MainActor

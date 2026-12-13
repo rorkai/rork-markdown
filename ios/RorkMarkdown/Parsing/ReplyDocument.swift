@@ -71,6 +71,7 @@ package final class ReplyDocument {
                 try parser.reset(generation: generation, text: text[...])
             }
             changes.isFullReplacement = true
+            changes.startsNewGeneration = true
         }
         self.text = text
         self.isComplete = isComplete
@@ -170,10 +171,12 @@ extension PatchChanges {
     /// Adds the changes of a later patch.
     ///
     /// A block keeps the earliest changed record that either patch names, and a later full
-    /// replacement makes the sum one too.
+    /// replacement makes the sum one too. The sum starts a new generation if either part does.
     mutating func merge(_ later: PatchChanges) {
         if later.isFullReplacement {
+            let startsNewGeneration = startsNewGeneration || later.startsNewGeneration
             self = later
+            self.startsNewGeneration = startsNewGeneration
             return
         }
         for (id, record) in later.changedBlocks {

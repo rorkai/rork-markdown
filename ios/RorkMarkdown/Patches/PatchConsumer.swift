@@ -79,6 +79,12 @@ package struct PatchChanges: Equatable, Sendable {
     /// Whether the patch replaced the whole model, in which case every block counts as changed.
     package var isFullReplacement = false
 
+    /// Whether a reset made a newer generation live, so that a block id no longer names the block
+    /// it named before.
+    ///
+    /// The changes then count as a full replacement too.
+    package var startsNewGeneration = false
+
     /// For each block that the patch inserted or changed, the index of its first changed record.
     ///
     /// An inserted block maps to 0.
