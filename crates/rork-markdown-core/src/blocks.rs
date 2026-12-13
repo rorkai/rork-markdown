@@ -39,6 +39,10 @@ const DIGIT_LIMIT: usize = 9;
 /// cell, an inline record and a text segment.
 const TABLE_LEVELS: usize = 5;
 
+/// The number of empty cells that short table rows may add to a reply, unless the reply has
+/// more bytes up to the row, which then bound the cells instead.
+const PADDING_FLOOR: usize = 10_000;
+
 /// The blocks of a reply, with the model that shows them.
 #[derive(Clone, Debug)]
 pub struct Blocks {
@@ -53,6 +57,8 @@ pub struct Blocks {
     plain: bool,
     /// The link reference definitions that the reply holds so far.
     references: References,
+    /// The number of empty cells that short table rows added to the reply so far.
+    padded: usize,
 }
 
 /// An open quote, list or list item.
@@ -444,6 +450,7 @@ impl Blocks {
             open: Open::None,
             plain: false,
             references: References::default(),
+            padded: 0,
         }
     }
 
@@ -1325,13 +1332,14 @@ impl Blocks {
             open,
             stack,
             references,
+            padded,
             ..
         } = self;
         match &mut line.status {
             Status::Settled(Role::Row) => {
                 if let Open::Table(table) = open
                     && let Some(mut row) = table.row.take()
-                    && !row.end(model, source, references, &table.alignments, depth)
+                    && !row.end(model, source, references, &table.alignments, depth, padded)
                 {
                     empty = Some(row.first);
                 }
@@ -1437,6 +1445,7 @@ impl Blocks {
             &mut self.references,
             &alignments,
             depth,
+            &mut self.padded,
         );
         self.model.raise(at(source, end));
         self.open = Open::Table(Table {
@@ -1792,6 +1801,7 @@ impl Blocks {
                     &mut self.references,
                     &alignments,
                     depth,
+                    &mut self.padded,
                 );
             }
             _ => {}
@@ -2346,7 +2356,11 @@ impl Row {
     /// Ends the row at the end of its line, which fills it with empty cells up to the table's
     /// columns.
     ///
-    /// Returns false when the row holds no cell, so that the line is no row at all.
+    /// `padded` counts the empty cells that rows added to the reply so far. They stay within the
+    /// bytes of the reply up to the row, or within [`PADDING_FLOOR`] when that is more, so that
+    /// many short rows under many columns cannot make the records grow faster than the reply. A
+    /// short row that would go past that bound keeps only its own cells. Returns false when the
+    /// row holds no cell, so that the line is no row at all.
     fn end(
         &mut self,
         model: &mut Model,
@@ -2354,6 +2368,7 @@ impl Row {
         references: &mut References,
         alignments: &[u32],
         depth: usize,
+        padded: &mut usize,
     ) -> bool {
         if self.cell.is_some() {
             self.end_cell(model, source, references, depth, self.read);
@@ -2362,11 +2377,15 @@ impl Row {
             return false;
         }
         model.raise(at(source, self.read));
-        let end = at(source, self.end);
-        for &alignment in alignments.iter().skip(self.cells) {
-            let mut cell = record(Kind::Cell, end, end);
-            cell.values[0] = alignment;
-            model.push(cell);
+        let missing = alignments.len().saturating_sub(self.cells);
+        if *padded + missing <= self.read.max(PADDING_FLOOR) {
+            *padded += missing;
+            let end = at(source, self.end);
+            for &alignment in alignments.iter().skip(self.cells) {
+                let mut cell = record(Kind::Cell, end, end);
+                cell.values[0] = alignment;
+                model.push(cell);
+            }
         }
         model.close(depth + 1);
         true

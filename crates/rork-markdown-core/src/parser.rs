@@ -34,7 +34,10 @@ use crate::writer::Writer;
 /// underline below its paragraph clears them again. A table shows once the line ending of its
 /// delimiter row arrives, and it takes its header row back from the paragraph above it, which
 /// loses that line. A paragraph whose only line starts with a pipe waits for its next line before
-/// it shows. Later rows and their cells show and grow as their bytes arrive. A list shows as tight until a blank line
+/// it shows. Later rows and their cells show and grow as their bytes arrive. A row with fewer
+/// cells than the table has columns gets empty cells up to the columns, while the empty cells add
+/// up to at most the length of the reply up to the row, or 10,000 when that is more. A short row
+/// past that bound keeps only its own cells. A list shows as tight until a blank line
 /// inside it turns it loose, which sets the loose flag of a list record that showed already. Records nest at most 63 levels below the root of
 /// their block, so a reply that nests deeper shows as plain text from the first line that would
 /// go past that depth. A paragraph or heading counts one level below it for the inline records it

@@ -280,6 +280,14 @@ fn a_table_shows_once_its_delimiter_row_ends_and_a_cell_as_soon_as_its_bytes_arr
 }
 
 #[test]
+fn short_table_rows_add_at_most_as_many_empty_cells_as_the_reply_has_bytes_or_10_000() {
+    let columns = "|a".repeat(1000) + "\n" + &"|-".repeat(1000);
+    let text = columns + "\n" + &"x\n".repeat(20);
+    let blocks = parsed(&text, true);
+    assert_eq!(blocks.matches("cell ").count(), 1000 + 10 * 1000 + 10);
+}
+
+#[test]
 fn a_link_to_a_definition_later_in_the_reply_shows_at_the_finish() {
     let text = "[a]\n\n[a]: /u\n";
     assert_eq!(
