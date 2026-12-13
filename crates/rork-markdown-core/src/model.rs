@@ -42,6 +42,15 @@ pub struct Run {
     pub segment: Option<usize>,
 }
 
+/// The right edge of the last block at one moment, which [`Model::restore`] can return to.
+#[derive(Clone, Copy, Debug)]
+pub struct Checkpoint {
+    /// The number of records that the last block held.
+    length: usize,
+    /// The run that showed the text up to that moment.
+    pub run: Run,
+}
+
 impl Model {
     pub fn new() -> Self {
         Self {
@@ -123,6 +132,49 @@ impl Model {
     /// Closes the open records from depth `depth` on.
     pub fn close(&mut self, depth: usize) {
         self.path.truncate(depth);
+    }
+
+    /// Returns the number of open records.
+    pub fn depth(&self) -> usize {
+        self.path.len()
+    }
+
+    /// Returns the right edge of the last block as it is now, with the run that shows its text.
+    pub fn checkpoint(&self, run: Run) -> Checkpoint {
+        Checkpoint {
+            length: self
+                .document
+                .blocks
+                .last()
+                .map_or(0, |block| block.records.len()),
+            run,
+        }
+    }
+
+    /// Takes the last block back to a checkpoint, which drops the records added since and moves
+    /// the end of the segment that the checkpoint's run extends back to where it was.
+    ///
+    /// The records added since must all lie inside the innermost open record, and that record
+    /// must have been open at the checkpoint.
+    pub fn restore(&mut self, source: &Source, checkpoint: Checkpoint) {
+        let end = at(source, checkpoint.run.end);
+        let Some(block) = self.document.blocks.last_mut() else {
+            return;
+        };
+        let removed = count(block.records.len().saturating_sub(checkpoint.length));
+        block.records.truncate(checkpoint.length);
+        for &open in &self.path {
+            let record = &mut block.records[open];
+            record.size = record.size.saturating_sub(removed);
+        }
+        if let Some(segment) = checkpoint
+            .run
+            .segment
+            .and_then(|index| block.records.get_mut(index))
+        {
+            segment.end = end;
+        }
+        self.touch(checkpoint.length);
     }
 
     /// Moves the end of a segment in the last block, and the ends of the open records that hold

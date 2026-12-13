@@ -17,11 +17,16 @@ use crate::writer::Writer;
 /// The work for a chunk grows with its length, except when the chunk settles text that waited,
 /// which then shows at once. Over a whole reply, the work grows linearly with its length.
 ///
-/// The parser reads quotes, lists and leaf blocks, while text inside paragraphs and headings shows
-/// as it is. A list shows as tight until a blank line inside it turns it loose, which sets the
-/// loose flag of a list record that showed already. Records nest at most 63 levels below the root
-/// of their block, so a reply that nests deeper shows as plain text from the first line that would
-/// go past that depth.
+/// The parser reads quotes, lists and leaf blocks. Inside paragraphs and headings it reads the
+/// inline syntax that needs no delimiter matching, such as code spans and autolinks, while
+/// emphasis and links in brackets show as their text. An inline construct shows once the bytes
+/// that decide it arrive, and until then its text shows as it is. A code span waits for the first
+/// byte after its closing backticks that is not a space or a tab, or for the line ending, and a
+/// hard break waits for the next line of its paragraph. A list shows as tight until a blank line
+/// inside it turns it loose, which sets the loose flag of a list record that showed already.
+/// Records nest at most 63 levels below the root of their block, so a reply that nests deeper
+/// shows as plain text from the first line that would go past that depth. A paragraph or heading
+/// counts one level below it for the inline records it may hold.
 #[derive(Clone, Debug)]
 pub struct Parser {
     source: Source,

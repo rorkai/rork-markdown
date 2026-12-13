@@ -1,16 +1,20 @@
 //! Checks the core parser against the examples of the `CommonMark` spec.
 //!
 //! The spec is not part of the repository, so `make check-spec` downloads a pinned copy first.
-//! Each example goes through two checks.
+//! Each example goes through these checks.
 //!
 //! - Its blocks must match the blocks that comrak finds, one for one, with the quotes, lists and
 //!   list items that hold them.
+//! - When its blocks match and comrak finds no inline construct that the parser does not read
+//!   yet, such as emphasis or a link that is not an autolink, the inline content of each
+//!   paragraph and heading must match too.
 //! - It must stream. At every byte the reference consumer applies the patch, and its model equals
 //!   a fresh parse of the text so far. A parse that splits the text in two at any byte ends with
 //!   the model that one push gives, and after the finish with a one-shot parse.
 
 use comrak::nodes::{AstNode, ListDelimType, ListType, NodeValue};
 use comrak::{Arena, Options, parse_document};
+use rork_markdown_core::Record;
 use rork_markdown_core::{Document, Kind, Parser};
 use rork_markdown_oracle::Consumer;
 
@@ -25,7 +29,6 @@ const KNOWN: [(usize, &str); 1] = [(
     34,
     "The parser does not decode named character references in info strings yet.",
 )];
-
 /// One example of the spec.
 pub struct Example {
     pub number: usize,
@@ -39,6 +42,8 @@ pub struct Report {
     pub problems: Vec<String>,
     pub known: Vec<String>,
     pub compared: usize,
+    /// The examples whose inline content was compared.
+    pub inlines: usize,
     pub streamed: usize,
 }
 
@@ -77,25 +82,39 @@ pub fn check(examples: &[Example]) -> Report {
         let context = format!("Example {} ({})", example.number, example.section);
         let expected = expected_blocks(&example.markdown);
         report.compared += 1;
-        let found = blocks(
-            one_shot(example.markdown.as_bytes()).document(),
-            &example.markdown,
-        );
+        let parsed = one_shot(example.markdown.as_bytes());
+        let found = blocks(parsed.document(), &example.markdown);
         let known = KNOWN
             .iter()
             .find(|(number, _)| *number == example.number)
             .map(|(_, reason)| *reason);
-        match (found == expected, known) {
-            (true, None) => {}
-            (true, Some(_)) => report.problems.push(format!(
-                "{context} now has the blocks that comrak finds. Remove it from the known differences."
-            )),
-            (false, Some(reason)) => report.known.push(format!("{context} differs. {reason}")),
-            (false, None) => report.problems.push(format!(
+        let mut same = found == expected;
+        if same && let Some(expected) = expected_inlines(&example.markdown) {
+            report.inlines += 1;
+            let found = inlines(parsed.document(), &example.markdown);
+            if found != expected {
+                same = false;
+                if known.is_none() {
+                    report.problems.push(format!(
+                        "{context} has other inline content than comrak finds.\n  comrak: {}\n  parser: {}",
+                        expected.join("\n          "),
+                        found.join("\n          ")
+                    ));
+                }
+            }
+        } else if !same && known.is_none() {
+            report.problems.push(format!(
                 "{context} has other blocks than comrak finds.\n  comrak: {}\n  parser: {}",
                 expected.join("\n          "),
                 found.join("\n          ")
+            ));
+        }
+        match (same, known) {
+            (true, Some(_)) => report.problems.push(format!(
+                "{context} now matches what comrak finds. Remove it from the known differences."
             )),
+            (false, Some(reason)) => report.known.push(format!("{context} differs. {reason}")),
+            (_, None) => {}
         }
         if let Err(problem) = stream(&example.markdown) {
             report.problems.push(format!("{context} {problem}"));
@@ -162,7 +181,7 @@ fn blocks(document: &Document, text: &str) -> Vec<String> {
             described.push(String::from("empty block"));
         }
         for (index, record) in block.records.iter().enumerate() {
-            if record.kind.is_segment() {
+            if is_inline(record.kind) {
                 continue;
             }
             let subtree = &block.records[index + 1..index + record.size as usize];
@@ -211,6 +230,171 @@ fn blocks(document: &Document, text: &str) -> Vec<String> {
         }
     }
     described
+}
+
+/// Returns whether records of a kind sit inside a paragraph or a heading.
+fn is_inline(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::Text
+            | Kind::Replaced
+            | Kind::Emphasis
+            | Kind::Strong
+            | Kind::Strikethrough
+            | Kind::CodeSpan
+            | Kind::Link
+            | Kind::Image
+            | Kind::InlineMath
+            | Kind::InlineHtml
+    )
+}
+
+/// Describes the inline content of each paragraph and heading that the parser found, in the
+/// form that [`expected_inlines`] uses.
+///
+/// A line ending in a text segment is a soft break, and a replaced segment that covers a line
+/// ending and shows one is a hard break.
+fn inlines(document: &Document, text: &str) -> Vec<String> {
+    let offsets = Utf16::new(text);
+    let shown = |records: &[Record]| -> String {
+        records
+            .iter()
+            .map(|segment| match segment.kind {
+                Kind::Replaced => document.strings.get(segment.values[0]),
+                _ => offsets.slice(segment.start, segment.end),
+            })
+            .collect()
+    };
+    let mut described = Vec::new();
+    for block in &document.blocks {
+        for (index, record) in block.records.iter().enumerate() {
+            if !matches!(record.kind, Kind::Paragraph | Kind::Heading) {
+                continue;
+            }
+            let mut tokens = Tokens::default();
+            let end = index + record.size as usize;
+            let mut child = index + 1;
+            while child < end {
+                let node = block.records[child];
+                let size = (node.size as usize).max(1);
+                let inside = &block.records[child + 1..child + size];
+                match node.kind {
+                    Kind::Text => tokens.text_with_breaks(offsets.slice(node.start, node.end)),
+                    Kind::Replaced
+                        if document.strings.get(node.values[0]) == "\n"
+                            && matches!(
+                                offsets.slice(node.start, node.end),
+                                "\n" | "\r\n" | "\r"
+                            ) =>
+                    {
+                        tokens.push("hard".to_owned());
+                    }
+                    Kind::Replaced => tokens.text(document.strings.get(node.values[0])),
+                    Kind::CodeSpan => tokens.push(format!("code {:?}", shown(inside))),
+                    Kind::InlineHtml => tokens.push(format!("html {:?}", shown(inside))),
+                    Kind::Link if node.flags & 1 == 1 => tokens.push(format!(
+                        "autolink {:?} {:?}",
+                        document.strings.get(node.values[0]),
+                        shown(inside)
+                    )),
+                    kind => tokens.push(format!("{kind:?}")),
+                }
+                child += size;
+            }
+            described.push(tokens.finish());
+        }
+    }
+    described
+}
+
+/// Describes the inline content of each paragraph and heading that comrak finds, with one line
+/// for each, or returns `None` when comrak finds a construct that the parser does not read yet.
+fn expected_inlines(text: &str) -> Option<Vec<String>> {
+    let arena = Arena::new();
+    let root = parse_document(&arena, text, &Options::default());
+    let lines = Lines::new(text);
+    let mut described = Vec::new();
+    for node in root.descendants() {
+        if !matches!(
+            node.data.borrow().value,
+            NodeValue::Paragraph | NodeValue::Heading(_)
+        ) {
+            continue;
+        }
+        let mut tokens = Tokens::default();
+        for child in node.children() {
+            let data = child.data.borrow();
+            match &data.value {
+                NodeValue::Text(text) => tokens.text(text),
+                NodeValue::SoftBreak => tokens.push("soft".to_owned()),
+                NodeValue::LineBreak => tokens.push("hard".to_owned()),
+                NodeValue::Code(code) => tokens.push(format!("code {:?}", code.literal)),
+                NodeValue::HtmlInline(html) => tokens.push(format!("html {html:?}")),
+                NodeValue::Link(link)
+                    if text.as_bytes().get(
+                        lines.offset(data.sourcepos.start.line, data.sourcepos.start.column),
+                    ) == Some(&b'<') =>
+                {
+                    let mut label = String::new();
+                    for part in child.descendants().skip(1) {
+                        if let NodeValue::Text(text) = &part.data.borrow().value {
+                            label.push_str(text);
+                        }
+                    }
+                    tokens.push(format!("autolink {:?} {label:?}", link.url));
+                }
+                _ => return None,
+            }
+        }
+        described.push(tokens.finish());
+    }
+    Some(described)
+}
+
+/// Builds the description of one paragraph or heading, joining the text that follows other
+/// text.
+#[derive(Default)]
+struct Tokens {
+    tokens: Vec<String>,
+    text: String,
+}
+
+impl Tokens {
+    fn text(&mut self, text: &str) {
+        self.text.push_str(text);
+    }
+
+    /// Adds text in which each line ending is a soft break.
+    fn text_with_breaks(&mut self, text: &str) {
+        let mut rest = text;
+        while let Some(index) = rest.find(['\n', '\r']) {
+            self.text(&rest[..index]);
+            self.push("soft".to_owned());
+            let length = if rest[index..].starts_with("\r\n") {
+                2
+            } else {
+                1
+            };
+            rest = &rest[index + length..];
+        }
+        self.text(rest);
+    }
+
+    fn push(&mut self, token: String) {
+        if !self.text.is_empty() {
+            self.tokens
+                .push(format!("text {:?}", std::mem::take(&mut self.text)));
+        }
+        self.tokens.push(token);
+    }
+
+    fn finish(mut self) -> String {
+        if !self.text.is_empty() {
+            self.tokens
+                .push(format!("text {:?}", std::mem::take(&mut self.text)));
+        }
+        self.tokens.join(" ")
+    }
 }
 
 /// Writes the text of a code or HTML block as comrak gives it, with each line ended by LF.
@@ -517,7 +701,7 @@ mod tests {
         let report = check(&examples(&spec(&samples)));
         assert_eq!(report.problems.len(), 1);
         assert!(
-            report.problems[0].starts_with("Example 34 (Samples) now has the blocks"),
+            report.problems[0].starts_with("Example 34 (Samples) now matches what comrak finds"),
             "{}",
             report.problems[0]
         );

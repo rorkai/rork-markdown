@@ -63,3 +63,19 @@ func sameCompleteTextKeepsLayouts() async {
     await document.layout.laidOut()
     #expect(document.layout.allUnits().map(\.serial) == serials)
 }
+
+@MainActor
+@Test(
+    "An inline construct that spans lines shows none of the markers and indentation between them",
+    arguments: [
+        ("> a <span\n> title=\"x\">b", "a <span\u{2028}title=\"x\">b"),
+        ("- a <span\n  title=\"x\">b", "•\ta <span\u{2028}title=\"x\">b"),
+        ("> a `b\n> c` d", "a b c d"),
+        ("> a\\\n> b", "a\u{2028}b"),
+    ]
+)
+func inlinesAcrossLinesShowOnlyTheirText(source: String, shown: String) async {
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    document.update(text: source, isComplete: true)
+    #expect(await shownText(of: document) == [shown])
+}

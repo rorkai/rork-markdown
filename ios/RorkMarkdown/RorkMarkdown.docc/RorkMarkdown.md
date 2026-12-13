@@ -33,7 +33,8 @@ spans, pass text attributes for a ``MarkdownInlineElement``. Set the space betwe
 `markdownBlockSpacing(_:)`.
 
 The library is in early development, and its API can change. The parser reads block structure
-but not inline syntax yet, so emphasis, code spans and links show as their source text.
+and the inline syntax that needs no delimiter matching, such as code spans and autolinks.
+Emphasis, links in brackets and images still show as their source text.
 
 ## Topics
 

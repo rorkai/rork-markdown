@@ -130,7 +130,32 @@ fn what_only_the_next_line_decides_waits_for_that_line() {
         shown(&["one  ", "\ntwo"]),
         [
             "block 1\n  paragraph 0..5\n    text 0..3 \"one\"\n",
-            "block 1\n  paragraph 0..9\n    text 0..3 \"one\"\n    text 5..6 \"\\n\"\n    text 6..9 \"two\"\n",
+            "block 1\n  paragraph 0..9\n    text 0..3 \"one\"\n    replaced 5..6 \"\\n\"\n    text 6..9 \"two\"\n",
+        ]
+    );
+}
+
+#[test]
+fn an_inline_construct_shows_as_text_until_its_last_byte_arrives() {
+    assert_eq!(
+        shown(&["a `b", "` c"]),
+        [
+            "block 1\n  paragraph 0..4\n    text 0..4 \"a `b\"\n",
+            "block 1\n  paragraph 0..7\n    text 0..2 \"a \"\n    code-span 2..5\n      text 3..4 \"b\"\n    text 5..7 \" c\"\n",
+        ]
+    );
+    assert_eq!(
+        shown(&["x <a href=", "'x'>b"]),
+        [
+            "block 1\n  paragraph 0..10\n    text 0..10 \"x <a href=\"\n",
+            "block 1\n  paragraph 0..15\n    text 0..2 \"x \"\n    inline-html 2..14\n      text 2..14 \"<a href='x'>\"\n    text 14..15 \"b\"\n",
+        ]
+    );
+    assert_eq!(
+        shown(&["a\\", "\nb"]),
+        [
+            "block 1\n  paragraph 0..2\n    text 0..2 \"a\\\\\"\n",
+            "block 1\n  paragraph 0..4\n    text 0..1 \"a\"\n    replaced 2..3 \"\\n\"\n    text 3..4 \"b\"\n",
         ]
     );
 }
@@ -274,14 +299,14 @@ fn a_reply_that_nests_too_deep_shows_as_plain_text_from_that_line() {
             .to_owned()
     };
     let shown = "model generation=1 revision=1";
-    assert_eq!(header(&format!("a\n{} b\n", ">".repeat(62))), shown);
+    assert_eq!(header(&format!("a\n{} b\n", ">".repeat(61))), shown);
     assert_eq!(
-        header(&format!("a\n{} b\n", ">".repeat(63))),
+        header(&format!("a\n{} b\n", ">".repeat(62))),
         format!("{shown} plain-text-from=2")
     );
-    assert_eq!(header(&format!("a\n{}b\n", "- ".repeat(31))), shown);
+    assert_eq!(header(&format!("a\n{}b\n", "- ".repeat(30))), shown);
     assert_eq!(
-        header(&format!("a\n{}b\n", "- ".repeat(32))),
+        header(&format!("a\n{}b\n", "- ".repeat(31))),
         format!("{shown} plain-text-from=2")
     );
 }

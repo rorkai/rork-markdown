@@ -240,8 +240,9 @@ fn check_spec(spec: &str) -> u8 {
         println!("{known}");
     }
     println!(
-        "Compared the blocks of {} examples with comrak, {} of them known to differ. Streamed {} of {}.",
+        "Compared the blocks of {} examples with comrak and the inline content of {}, {} of them known to differ. Streamed {} of {}.",
         report.compared,
+        report.inlines,
         report.known.len(),
         report.streamed,
         examples.len()
