@@ -9,12 +9,12 @@
 //!   a fresh parse of the text so far. A parse that splits the text in two at any byte ends with
 //!   the model that one push gives, and after the finish with a one-shot parse.
 
-use std::fmt::Write as _;
-
 use comrak::nodes::{AstNode, ListDelimType, ListType, NodeValue};
 use comrak::{Arena, Options, parse_document};
 use rork_markdown_core::{Document, Kind, Parser};
-use rork_markdown_oracle::{Consumer, Outcome};
+use rork_markdown_oracle::Consumer;
+
+use crate::stream::{consumer_model, deliver, fresh, model, one_shot};
 
 /// The fence line that opens and closes each example in the spec.
 const FENCE: &str = "````````````````````````````````";
@@ -77,7 +77,10 @@ pub fn check(examples: &[Example]) -> Report {
         let context = format!("Example {} ({})", example.number, example.section);
         let expected = expected_blocks(&example.markdown);
         report.compared += 1;
-        let found = blocks(&one_shot(&example.markdown), &example.markdown);
+        let found = blocks(
+            one_shot(example.markdown.as_bytes()).document(),
+            &example.markdown,
+        );
         let known = KNOWN
             .iter()
             .find(|(number, _)| *number == example.number)
@@ -103,21 +106,6 @@ pub fn check(examples: &[Example]) -> Report {
     report
 }
 
-/// Parses a text with one push and a finish.
-fn one_shot(text: &str) -> Document {
-    let mut parser = Parser::new();
-    parser.push(text.as_bytes());
-    parser.finish();
-    parser.document().clone()
-}
-
-/// Returns the document that one push of `bytes` gives, without a finish.
-fn fresh(bytes: &[u8]) -> Parser {
-    let mut parser = Parser::new();
-    parser.push(bytes);
-    parser
-}
-
 /// Streams a text one byte at a time and splits it in two at every byte.
 fn stream(text: &str) -> Result<(), String> {
     let bytes = text.as_bytes();
@@ -139,7 +127,7 @@ fn stream(text: &str) -> Result<(), String> {
     let patch = parser.finish();
     deliver(&mut consumer, &parser, &mut shown, patch.as_deref())
         .map_err(|problem| format!("fails at the finish: {problem}"))?;
-    let finished = model(&one_shot(text));
+    let finished = model(one_shot(bytes).document());
     if consumer_model(&consumer) != finished {
         return Err(format!(
             "streams into another model at the finish than a one-shot parse.\n  streamed: {}\n  one shot: {finished}",
@@ -163,81 +151,6 @@ fn stream(text: &str) -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-/// Hands the consumer the text it lacks and the patch, if any.
-fn deliver(
-    consumer: &mut Consumer,
-    parser: &Parser,
-    shown: &mut usize,
-    patch: Option<&[u8]>,
-) -> Result<(), String> {
-    let text = parser.text();
-    consumer.append(&text[*shown..]);
-    *shown = text.len();
-    let Some(patch) = patch else {
-        return Ok(());
-    };
-    let delivery = consumer.receive(patch);
-    if delivery.outcome == Outcome::Applied {
-        Ok(())
-    } else {
-        Err(format!(
-            "the consumer rejects the patch with {}",
-            delivery.outcome.line()
-        ))
-    }
-}
-
-/// Describes a document's blocks and records, with the strings they reference.
-fn model(document: &Document) -> String {
-    let mut text = String::new();
-    for block in &document.blocks {
-        let _ = write!(text, "[block {}", block.id);
-        for record in &block.records {
-            let count = record.kind.string_count();
-            let strings: Vec<&str> = record.values[..count]
-                .iter()
-                .map(|&id| document.strings.get(id))
-                .collect();
-            let values = if count == 0 { record.values } else { [0; 4] };
-            let _ = write!(
-                text,
-                " ({} {} {} {} {}..{} {values:?} {strings:?})",
-                record.kind as u16,
-                record.flags,
-                record.depth,
-                record.size,
-                record.start,
-                record.end,
-            );
-        }
-        text.push(']');
-    }
-    text
-}
-
-/// Describes the consumer's model in the form that [`model`] uses.
-fn consumer_model(consumer: &Consumer) -> String {
-    let mut text = String::new();
-    for (id, records) in consumer.blocks() {
-        let _ = write!(text, "[block {id}");
-        for record in records {
-            let values = if record.strings.is_empty() {
-                record.values
-            } else {
-                [0; 4]
-            };
-            let strings: Vec<&str> = record.strings.iter().map(String::as_str).collect();
-            let _ = write!(
-                text,
-                " ({} {} {} {} {}..{} {values:?} {strings:?})",
-                record.kind, record.flags, record.depth, record.size, record.start, record.end,
-            );
-        }
-        text.push(']');
-    }
-    text
 }
 
 /// Describes the blocks that the parser found, in the form that [`expected_blocks`] uses.
