@@ -164,6 +164,33 @@ func highlightAcrossUnitsColoursEachUnit() throws {
     #expect(redText(of: texts[1]) == "value32 = 32\nvalue33")
 }
 
+@Test("Overlapping highlights keep one run for each part of a line that a highlight shows in")
+func overlappingHighlightsKeepVisibleRuns() {
+    let lines = (0..<200).map { "line \($0)" }
+    let text = lines.joined(separator: "\n")
+    let palette: [Color] = [Color(uiColor: .systemRed), Color(uiColor: .systemBlue)]
+    var highlights: [MarkdownCodeHighlight] = []
+    var lineStart = text.startIndex
+    for (index, line) in lines.enumerated() {
+        highlights.append(
+            MarkdownCodeHighlight(
+                range: lineStart..<text.endIndex,
+                color: palette[index % palette.count]
+            )
+        )
+        lineStart = text.index(lineStart, offsetBy: line.count)
+        if lineStart < text.endIndex {
+            lineStart = text.index(after: lineStart)
+        }
+    }
+    let colors = CodeColors(highlights, lines: lines, text: text)
+    #expect(colors.lines.map(\.count) == Array(repeating: 1, count: lines.count))
+    for (index, runs) in colors.lines.enumerated() {
+        #expect(runs.first?.range == 0..<lines[index].utf16.count)
+        #expect(runs.first?.color == palette[index % palette.count])
+    }
+}
+
 private func redText(of text: BlockText) -> String {
     let traits = UITraitCollection(userInterfaceStyle: .light)
     let red = UIColor.systemRed.resolvedColor(with: traits)
