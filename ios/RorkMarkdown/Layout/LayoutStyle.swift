@@ -73,21 +73,24 @@ package struct TaskBoxStyle: Sendable {
 }
 
 /// The space in points that a block keeps between its edges and its text.
+///
+/// The sides are those of the screen, because the view resolves its leading and trailing edges
+/// with its layout direction before the layout.
 package struct BlockPadding: Hashable, Sendable {
     package var top: CGFloat
-    package var leading: CGFloat
+    package var left: CGFloat
     package var bottom: CGFloat
-    package var trailing: CGFloat
+    package var right: CGFloat
 
     /// No space around the text.
     package static let zero = BlockPadding(top: 0, bottom: 0)
 
     /// Creates a padding.
-    package init(top: CGFloat, leading: CGFloat = 0, bottom: CGFloat, trailing: CGFloat = 0) {
+    package init(top: CGFloat, left: CGFloat = 0, bottom: CGFloat, right: CGFloat = 0) {
         self.top = top
-        self.leading = leading
+        self.left = left
         self.bottom = bottom
-        self.trailing = trailing
+        self.right = right
     }
 }
 
