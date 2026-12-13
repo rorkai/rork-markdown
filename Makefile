@@ -35,6 +35,8 @@ LINK_CHECK_PRODUCTS := $(LINK_CHECK_BUILD)/xcode/Build/Products
 LINK_CHECK_APP := $(LINK_CHECK_PRODUCTS)/Release-iphonesimulator/RorkMarkdownLinkCheck.app
 LINK_CHECK_BINARIES = $(LINK_CHECK_PRODUCTS)/Release-iphoneos/RorkMarkdownLinkCheck.app/RorkMarkdownLinkCheck $(LINK_CHECK_APP)/RorkMarkdownLinkCheck $(LINK_CHECK_PRODUCTS)/Release-maccatalyst/RorkMarkdownLinkCheck.app/Contents/MacOS/RorkMarkdownLinkCheck
 NEIGHBOR_LIBRARY := release/librork_markdown_neighbor.a
+LINK_CHECK_BUNDLE := com.example.RorkMarkdownLinkCheck
+LINK_CHECK_LOG := process == "RorkMarkdownLinkCheck" OR (eventMessage CONTAINS "RorkMarkdownLinkCheck" AND (category IN {"process", "Process", "ProcessWorkspace", "Watchdog"} OR process == "launchd_sim" OR eventMessage CONTAINS "termination"))
 SPEC := .build/spec/commonmark-0.31.2.txt
 SPEC_URL := https://raw.githubusercontent.com/commonmark/commonmark-spec/0.31.2/spec.txt
 SPEC_SHA256 := 257c41ad946f7a1414a499aca402a1aa8fdac3678532266611348c1cf54f4b80
@@ -215,8 +217,9 @@ check-link: xcframework
 	@for binary in $(LINK_CHECK_BINARIES); do for arch in $$(lipo -archs $$binary); do count=$$(nm -m -arch $$arch $$binary | grep -c ' _rust_eh_personality$$'); [ $$count -eq 2 ] || { echo "The $$arch code in $$binary does not hold a Rust personality routine for each library, so the core shares the other library's Rust runtime." >&2; exit 1; }; done; done
 	xcrun simctl bootstatus $(SIMULATOR) -b
 	xcrun simctl install $(SIMULATOR) $(LINK_CHECK_APP)
-	xcrun simctl launch --console-pty --terminate-running-process $(SIMULATOR) com.example.RorkMarkdownLinkCheck > $(LINK_CHECK_BUILD)/launch.txt
-	@grep -q '^LINK-CHECK passed' $(LINK_CHECK_BUILD)/launch.txt || { cat $(LINK_CHECK_BUILD)/launch.txt >&2; reports=$$(find $(HOME)/Library/Logs/DiagnosticReports -name 'RorkMarkdownLinkCheck*' -newer $(LINK_CHECK_APP) 2>/dev/null); [ -z "$$reports" ] || head -n 60 "$$(ls -t $$reports | head -1)" >&2; echo "The app in $(LINK_CHECK_APP) did not pass. Its output is above, followed by the start of its crash report if this build of the app crashed." >&2; exit 1; }
+	date '+%Y-%m-%d %H:%M:%S' > $(LINK_CHECK_BUILD)/launched.txt
+	xcrun simctl launch --console-pty --terminate-running-process $(SIMULATOR) $(LINK_CHECK_BUNDLE) > $(LINK_CHECK_BUILD)/launch.txt
+	@grep -q '^LINK-CHECK passed' $(LINK_CHECK_BUILD)/launch.txt || { cat $(LINK_CHECK_BUILD)/launch.txt >&2; reports=$$(find $(HOME)/Library/Logs/DiagnosticReports -name 'RorkMarkdownLinkCheck*' -newer $(LINK_CHECK_APP) 2>/dev/null); [ -z "$$reports" ] || head -n 60 "$$(ls -t $$reports | head -1)" >&2; xcrun simctl spawn $(SIMULATOR) log show --info --style compact --start "$$(cat $(LINK_CHECK_BUILD)/launched.txt)" --predicate '$(LINK_CHECK_LOG)' >&2 || true; echo "The app in $(LINK_CHECK_APP) did not pass. Its output is above, followed by the start of its crash report if this build of the app crashed, and then by what the simulator logged about the app from its launch, including how it exited." >&2; exit 1; }
 	@grep '^LINK-CHECK' $(LINK_CHECK_BUILD)/launch.txt
 
 check-android:
