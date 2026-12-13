@@ -18,8 +18,8 @@ use crate::writer::Writer;
 /// which then shows at once. Over a whole reply, the work grows linearly with its length.
 ///
 /// The parser reads quotes, lists and leaf blocks, and the inline syntax inside paragraphs and
-/// headings, with strikethrough and links for bare URLs and email addresses from GitHub Flavored
-/// Markdown. An inline construct shows once the bytes that decide it arrive, and until then its
+/// headings, with task list items, strikethrough and links for bare URLs and email addresses from
+/// GitHub Flavored Markdown. An inline construct shows once the bytes that decide it arrive, and until then its
 /// text shows as it is. A code span waits for the first byte after its closing backticks that is
 /// not a space or a tab, or for the line ending, and a hard break waits for the next line of its
 /// paragraph. Emphasis and strikethrough wait for the byte after their closing delimiters, and
@@ -29,8 +29,10 @@ use crate::writer::Writer;
 /// definition that comes later in the reply shows at the finish, which then reads the whole reply
 /// again. The destinations and titles that reference links copy from their definitions add up to
 /// at most the length of the reply up to the link, or 100,000 bytes when that is more, and a
-/// reference link past that bound shows as text. A list shows as tight until a blank line inside it turns it loose, which sets the loose
-/// flag of a list record that showed already. Records nest at most 63 levels below the root of
+/// reference link past that bound shows as text. A task list marker sets the task flags of a list
+/// item record that showed already once the byte after the marker arrives, and a setext
+/// underline below its paragraph clears them again. A list shows as tight until a blank line
+/// inside it turns it loose, which sets the loose flag of a list record that showed already. Records nest at most 63 levels below the root of
 /// their block, so a reply that nests deeper shows as plain text from the first line that would
 /// go past that depth. A paragraph or heading counts one level below it for the inline records it
 /// may hold, and emphasis, strikethrough or a link that would nest deeper shows its delimiters as

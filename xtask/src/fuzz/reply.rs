@@ -21,7 +21,7 @@ const CONTAINERS: [&str; 14] = [
 ];
 
 /// Text that may turn a line into a leaf block of its own, or close one.
-const LEADERS: [&str; 44] = [
+const LEADERS: [&str; 49] = [
     "# ",
     "## ",
     "###### ",
@@ -61,6 +61,11 @@ const LEADERS: [&str; 44] = [
     "[a]: /url \"title\"",
     "[a]:",
     "[a]: <b c>",
+    "[ ] ",
+    "[x]",
+    "[X]\t",
+    "[ ]\\",
+    "[x]: /x",
     "'title'",
     "| a | b |",
     "| --- | :-: |",

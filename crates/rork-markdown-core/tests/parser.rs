@@ -235,6 +235,22 @@ fn a_bare_url_or_email_address_shows_as_a_link_once_the_byte_after_it_arrives() 
 }
 
 #[test]
+fn a_task_marker_flags_its_item_until_an_underline_or_a_later_definition_takes_it_back() {
+    assert_eq!(
+        shown(&["- [", "x]", " a\n", "  ---\n"]),
+        [
+            "block 1\n  list 0..3\n    item 0..3\n",
+            "block 1\n  list 0..5\n    item 0..5\n",
+            "block 1\n  list 0..7\n    item 0..7 flags=3\n      paragraph 6..7\n        text 6..7 \"a\"\n",
+            "block 1\n  list 0..13\n    item 0..13\n      heading 2..13 flags=1 values=2,0,0,0\n        text 2..7 \"[x] a\"\n",
+        ]
+    );
+    let text = "- [x] a\n\n[x]: /u\n";
+    assert!(parsed(text, false).contains("item 0..7 flags=3\n"));
+    assert!(parsed(text, true).contains("item 0..7\n      paragraph 2..7\n        link 2..5"));
+}
+
+#[test]
 fn a_link_to_a_definition_later_in_the_reply_shows_at_the_finish() {
     let text = "[a]\n\n[a]: /u\n";
     assert_eq!(

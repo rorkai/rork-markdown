@@ -9,11 +9,13 @@
 //! underline or a code fence, stays out of the model until its line ending arrives.
 //!
 //! Every change lands at the right edge of the document, apart from the flag of a list that a
-//! later item, or a later block inside one of its items, turns loose. The model takes back only
-//! text at that edge, inside a paragraph or heading, which a later byte turns into an inline
-//! construct. Three parts of a block wait until later text tells whether they belong to
-//! it. These are the line ending after a paragraph's last line, blank lines after indented code,
-//! and a paragraph's opening lines while they could still be link reference definitions.
+//! later item, or a later block inside one of its items, turns loose, and the task flags of a
+//! list item. The model takes back only text at that edge, inside a paragraph or heading, which a
+//! later byte turns into an inline construct, and the content of a paragraph after a task list
+//! marker, which a setext underline turns back into heading text. Three parts of a block wait
+//! until later text tells whether they belong to it. These are the line ending after a
+//! paragraph's last line, blank lines after indented code, and a paragraph's opening lines while
+//! they could still be link reference definitions or a task list marker.
 
 use std::ops::Range;
 
@@ -276,6 +278,54 @@ struct Paragraph {
     read: usize,
     /// The inline content that the model shows, once it shows the paragraph.
     inlines: Option<Inlines>,
+    task: Task,
+}
+
+/// Whether a paragraph starts with the marker of a task list item, such as `[ ]` or `[x]`.
+///
+/// The marker counts only in the first block of a list item, and only when a space, a tab or the
+/// end of the line follows it. The paragraph's own content starts after that space or tab. When
+/// nothing else follows the marker on its line, the content starts right after the marker, at
+/// the line break, and only once a later line joins the paragraph. Without one, the item shows
+/// no paragraph at all, though its blocks still count the marker as one for looseness. A
+/// backslash that ends the marker's line also counts once a later line joins the paragraph,
+/// because it then makes a hard line break, which starts the content.
+#[derive(Clone, Debug)]
+enum Task {
+    No,
+    /// The paragraph is the first block of the list item whose record is open at depth `item`,
+    /// and its first line that is not a definition decides.
+    Maybe {
+        item: usize,
+    },
+    /// The marker starts at `start`, and the item at depth `item` shows its task flags.
+    ///
+    /// Once the paragraph shows, `lines` holds its lines from the marker's line on, apart from
+    /// the latest one, because a setext underline turns the marker back into heading text.
+    Marker {
+        item: usize,
+        start: usize,
+        lines: Vec<Span>,
+    },
+}
+
+/// How much of a paragraph has arrived.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Arrived {
+    /// More of the latest line may arrive.
+    Part,
+    /// The latest line has ended, and a later line may still join the paragraph.
+    Line,
+    /// The paragraph has ended.
+    All,
+}
+
+/// What the first line of a paragraph says about a task list marker so far.
+enum Decision {
+    Wait,
+    Text,
+    /// A marker, and whether it shows a checked task.
+    Task(bool),
 }
 
 /// Tracks the content of an ATX heading, which leaves out a closing run of `#`.
@@ -314,6 +364,10 @@ impl Blocks {
             Open::Paragraph(paragraph) => {
                 memory::reserved(&paragraph.hidden)
                     + paragraph.inlines.as_ref().map_or(0, Inlines::memory)
+                    + match &paragraph.task {
+                        Task::Marker { lines, .. } => memory::reserved(lines),
+                        _ => 0,
+                    }
             }
             Open::Heading(inlines) => inlines.as_ref().map_or(0, Inlines::memory),
             Open::Indented { blanks } => memory::reserved(blanks),
@@ -812,7 +866,8 @@ impl Blocks {
                     paragraph.continue_with(&mut self.model, source, &mut self.references, first);
                 } else {
                     self.close_leaf(source);
-                    self.open = Open::Paragraph(Paragraph::new(first));
+                    let task = self.task_item();
+                    self.open = Open::Paragraph(Paragraph::new(first, task));
                 }
                 Role::Text
             }
@@ -840,6 +895,16 @@ impl Blocks {
             }
         };
         self.line.status = Status::Settled(role);
+    }
+
+    /// Returns the depth of the list item that a new paragraph would be the first block of, when
+    /// the paragraph may start with a task list marker.
+    fn task_item(&self) -> Option<usize> {
+        let item = self.stack.len().checked_sub(1)?;
+        let first = matches!(self.stack[item].frame, Frame::Item { .. })
+            && !self.model.has_children(item)
+            && self.model.flags(item) & 1 == 0;
+        first.then_some(item)
     }
 
     /// Closes the containers that the line does not continue and opens the first `kept` of the
@@ -1052,9 +1117,9 @@ impl Blocks {
         match role {
             Role::Text => {
                 if let Open::Paragraph(paragraph) = open {
-                    let shown = paragraph.shown();
+                    let counted = paragraph.counts();
                     paragraph.extend(model, source, references, to, reach);
-                    revealed = !shown && paragraph.shown();
+                    revealed = !counted && paragraph.counts();
                 }
             }
             Role::Heading { closing, read } => {
@@ -1091,6 +1156,7 @@ impl Blocks {
             }
             self.extend(source, ending.start);
         }
+        let mut revealed = false;
         let Self {
             model,
             line,
@@ -1103,6 +1169,11 @@ impl Blocks {
             Status::Settled(Role::Text) => {
                 if let Open::Paragraph(paragraph) = open {
                     paragraph.last.ending_end = ending.end;
+                    if !paragraph.shown() && paragraph.definitions.is_done() {
+                        let counted = paragraph.counts();
+                        paragraph.reveal(model, source, references, Arrived::Line);
+                        revealed = !counted && paragraph.counts();
+                    }
                     if let Some(inlines) = &mut paragraph.inlines {
                         inlines.end_line(model, source, references);
                     }
@@ -1132,6 +1203,9 @@ impl Blocks {
                     model.close(stack.len());
                 }
             }
+        }
+        if revealed {
+            self.add_child();
         }
     }
 
@@ -1413,17 +1487,18 @@ impl Blocks {
         let Open::Paragraph(paragraph) = &mut self.open else {
             return false;
         };
-        let hidden = !paragraph.shown();
-        if hidden {
+        let counted = paragraph.counts();
+        paragraph.cancel_task(&mut self.model, source, &mut self.references);
+        if !paragraph.shown() {
             paragraph.definitions.finish();
-            paragraph.reveal(&mut self.model, source, &mut self.references);
+            paragraph.reveal(&mut self.model, source, &mut self.references, Arrived::All);
         }
         let shown = paragraph.shown();
         if let Some(inlines) = &mut paragraph.inlines {
             inlines.finish(&mut self.model, source, &mut self.references);
         }
         self.open = Open::None;
-        if hidden && shown {
+        if !counted && shown {
             self.add_child();
         }
         if shown {
@@ -1442,22 +1517,23 @@ impl Blocks {
     /// Closes the open leaf block, which settles the definitions of a paragraph.
     ///
     /// Returns false when the block was a paragraph that held only definitions, so that it never
-    /// showed.
+    /// counted as a block.
     fn close_leaf(&mut self, source: &Source) -> bool {
         let mut shown = true;
         match std::mem::replace(&mut self.open, Open::None) {
             Open::Paragraph(mut paragraph) => {
+                let counted = paragraph.counts();
                 if !paragraph.shown() {
                     paragraph.definitions.finish();
-                    paragraph.reveal(&mut self.model, source, &mut self.references);
-                    if paragraph.shown() {
-                        self.add_child();
-                    }
+                    paragraph.reveal(&mut self.model, source, &mut self.references, Arrived::All);
+                }
+                if !counted && paragraph.counts() {
+                    self.add_child();
                 }
                 if let Some(inlines) = &mut paragraph.inlines {
                     inlines.finish(&mut self.model, source, &mut self.references);
                 }
-                shown = paragraph.shown();
+                shown = paragraph.counts();
             }
             Open::Heading(Some(mut inlines)) => {
                 inlines.finish(&mut self.model, source, &mut self.references);
@@ -1567,7 +1643,9 @@ fn show_line(model: &mut Model, source: &Source, run: &mut Run, to: usize) {
 }
 
 impl Paragraph {
-    fn new(first: usize) -> Self {
+    /// Starts a paragraph at `first`, which may start with a task list marker when it is the
+    /// first block of the list item at depth `item`.
+    fn new(first: usize, item: Option<usize>) -> Self {
         Self {
             definitions: Definitions::new(),
             hidden: Vec::new(),
@@ -1575,6 +1653,7 @@ impl Paragraph {
             last: span(first),
             read: first,
             inlines: None,
+            task: item.map_or(Task::No, |item| Task::Maybe { item }),
         }
     }
 
@@ -1582,6 +1661,12 @@ impl Paragraph {
     /// line that is not a link reference definition.
     fn shown(&self) -> bool {
         self.inlines.is_some()
+    }
+
+    /// Returns whether the paragraph counts as a block of its container, which it does once it
+    /// shows or once it starts with a task list marker.
+    fn counts(&self) -> bool {
+        self.shown() || matches!(self.task, Task::Marker { .. })
     }
 
     /// Starts the paragraph's next line at `first`.
@@ -1595,6 +1680,9 @@ impl Paragraph {
         let previous = self.last;
         if let Some(inlines) = &mut self.inlines {
             inlines.line_break(model, source, references, previous, first);
+            if let Task::Marker { lines, .. } = &mut self.task {
+                lines.push(previous);
+            }
         } else {
             self.definitions.line_break();
             self.hidden.push(previous);
@@ -1630,7 +1718,7 @@ impl Paragraph {
         if !self.shown() {
             self.definitions.feed(new);
             if self.definitions.is_done() {
-                self.reveal(model, source, references);
+                self.reveal(model, source, references, Arrived::Part);
             }
         }
         self.read = to;
@@ -1644,7 +1732,16 @@ impl Paragraph {
 
     /// Shows the lines after the definitions, once the definitions are known, and adds the
     /// definitions to `references`.
-    fn reveal(&mut self, model: &mut Model, source: &Source, references: &mut References) {
+    ///
+    /// The paragraph stays hidden while its first line after the definitions could still be a
+    /// task list marker, and while a marker has no content after it.
+    fn reveal(
+        &mut self,
+        model: &mut Model,
+        source: &Source,
+        references: &mut References,
+        arrived: Arrived,
+    ) {
         let skip = self.definitions.defined().saturating_sub(self.dropped);
         if skip > self.hidden.len() {
             let mut lines = std::mem::take(&mut self.hidden);
@@ -1653,26 +1750,125 @@ impl Paragraph {
             return;
         }
         define(source, references, &self.hidden[..skip]);
-        let lines = &self.hidden[skip..];
-        let first = lines.first().map_or(self.last.first, |line| line.first);
+        self.hidden.drain(..skip);
+        self.dropped += skip;
+        let line = self.hidden.first().copied().unwrap_or(self.last);
+        let later = !self.hidden.is_empty();
+        let bytes = source.text().as_bytes();
+        if let Task::Maybe { item } = self.task {
+            match decide(bytes, line, later, arrived) {
+                Decision::Wait => return,
+                Decision::Task(checked) if !(checked && references.holds("x")) => {
+                    let flags = 1 | u16::from(checked) << 1;
+                    model.change(item, |record| record.flags |= flags);
+                    self.task = Task::Marker {
+                        item,
+                        start: line.first,
+                        lines: Vec::new(),
+                    };
+                }
+                Decision::Task(_) | Decision::Text => self.task = Task::No,
+            }
+        }
+        let start = match self.task {
+            Task::Marker { start, .. } => {
+                let end = start + MARKER;
+                if line.content_end > end && bytes[end] != b'\\' {
+                    end + 1
+                } else if later {
+                    end
+                } else {
+                    return;
+                }
+            }
+            _ => line.first,
+        };
+        self.show(model, source, references, start);
+    }
+
+    /// Opens the paragraph's record at `start` and shows its lines, which are the hidden lines
+    /// followed by the latest one.
+    fn show(
+        &mut self,
+        model: &mut Model,
+        source: &Source,
+        references: &mut References,
+        start: usize,
+    ) {
         model.open(record(
             Kind::Paragraph,
-            at(source, first),
+            at(source, start),
             at(source, self.last.end),
         ));
-        let mut inlines = Inlines::new(first);
-        let starts = lines
+        let mut inlines = Inlines::new(start);
+        let starts = self
+            .hidden
             .iter()
             .skip(1)
             .map(|line| line.first)
             .chain([self.last.first]);
-        for (&line, next) in lines.iter().zip(starts) {
+        for (&line, next) in self.hidden.iter().zip(starts) {
             inlines.feed(model, source, references, line.content_end);
             inlines.line_break(model, source, references, line, next);
         }
         inlines.feed(model, source, references, self.last.content_end);
-        self.hidden = Vec::new();
+        let lines = std::mem::take(&mut self.hidden);
+        if let Task::Marker { lines: kept, .. } = &mut self.task {
+            *kept = lines;
+        }
         self.inlines = Some(inlines);
+    }
+
+    /// Turns a task list marker back into text, as a setext underline needs, and clears the
+    /// task flags of its item.
+    ///
+    /// When the paragraph shows already, its record goes and opens again at the marker, so that
+    /// the model reads its lines once more from there.
+    fn cancel_task(&mut self, model: &mut Model, source: &Source, references: &mut References) {
+        let Task::Marker { item, start, lines } = std::mem::replace(&mut self.task, Task::No)
+        else {
+            self.task = Task::No;
+            return;
+        };
+        model.change(item, |record| record.flags &= !3);
+        if self.inlines.take().is_some() {
+            model.close(item + 1);
+            model.cut(at(source, start + MARKER));
+            self.hidden = lines;
+            self.show(model, source, references, start);
+        }
+    }
+}
+
+/// The length of a task list marker, such as `[x]`.
+const MARKER: usize = 3;
+
+/// Reads what the first line of a paragraph after its definitions says about a task list marker,
+/// where `later` says that a later line joins the paragraph.
+fn decide(bytes: &[u8], line: Span, later: bool, arrived: Arrived) -> Decision {
+    let text = &bytes[line.first..line.end];
+    let ended = later || arrived != Arrived::Part;
+    for (index, &byte) in text.iter().take(MARKER + 1).enumerate() {
+        let fits = match index {
+            0 => byte == b'[',
+            1 => matches!(byte, b' ' | b'x' | b'X'),
+            2 => byte == b']',
+            _ => matches!(byte, b' ' | b'\t' | b'\\'),
+        };
+        if !fits {
+            return Decision::Text;
+        }
+    }
+    let checked = text.get(1) != Some(&b' ');
+    match text.get(MARKER) {
+        Some(b'\\') if text.len() > MARKER + 1 => Decision::Text,
+        Some(b'\\') if later => Decision::Task(checked),
+        Some(b'\\') if arrived == Arrived::All => Decision::Text,
+        Some(b'\\') => Decision::Wait,
+        Some(_) => Decision::Task(checked),
+        None if text.len() == MARKER && ended => Decision::Task(checked),
+        None if ended => Decision::Text,
+        None => Decision::Wait,
     }
 }
 

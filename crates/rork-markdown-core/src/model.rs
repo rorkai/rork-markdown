@@ -316,6 +316,17 @@ impl Model {
             .is_some_and(|block| block.records[index].size > 1)
     }
 
+    /// Returns the flags of the open record at `depth`, or 0 when no record is open there.
+    pub fn flags(&self, depth: usize) -> u16 {
+        let Some(&index) = self.path.get(depth) else {
+            return 0;
+        };
+        self.document
+            .blocks
+            .last()
+            .map_or(0, |block| block.records[index].flags)
+    }
+
     /// Returns whether the last record of the last block is a thematic break at `depth`.
     pub fn last_is_rule(&self, depth: usize) -> bool {
         self.document

@@ -43,12 +43,9 @@ pub const GFM_KNOWN: &[(usize, &str)] = &[
     (202, TABLES),
     (204, TABLES),
     (205, TABLES),
-    (279, TASKS),
-    (280, TASKS),
 ];
 
 const TABLES: &str = "The parser does not read tables yet.";
-const TASKS: &str = "The parser does not read task list items yet.";
 
 /// One example of a spec.
 pub struct Example {
@@ -250,6 +247,9 @@ fn blocks(document: &Document, text: &str) -> Vec<String> {
                     record.flags & 2 == 2
                 ),
                 Kind::List => format!("list bullet loose={} {range}", record.flags & 2 == 2),
+                Kind::Item if record.flags & 1 == 1 => {
+                    format!("item task checked={} {range}", record.flags & 2 == 2)
+                }
                 Kind::Item => format!("item {range}"),
                 kind => format!("{kind:?} {range}"),
             };
@@ -563,7 +563,10 @@ fn expected_block<'a>(
                 html.literal
             )
         }
-        NodeValue::BlockQuote | NodeValue::List(_) | NodeValue::Item(_) => {
+        NodeValue::BlockQuote
+        | NodeValue::List(_)
+        | NodeValue::Item(_)
+        | NodeValue::TaskItem(_) => {
             for child in node.children() {
                 end = end.max(expected_block(child, depth + 1, lines, offsets, described));
             }
@@ -582,6 +585,11 @@ fn expected_block<'a>(
                     format!("list bullet loose={} {}", !list.tight, range(start, end))
                 }
                 NodeValue::Item(_) => format!("item {}", range(start, end)),
+                NodeValue::TaskItem(task) => format!(
+                    "item task checked={} {}",
+                    task.symbol.is_some(),
+                    range(start, end)
+                ),
                 _ => format!("quote {}", range(start, end)),
             }
         }

@@ -76,6 +76,16 @@ impl References {
         Some(definition)
     }
 
+    /// Returns whether a definition holds a normalized label, and remembers the label when none
+    /// does, without counting anything that a link copies.
+    pub fn holds(&mut self, label: &str) -> bool {
+        let held = self.definitions.contains_key(label);
+        if !held {
+            self.missed.insert(self.hasher.hash_one(label));
+        }
+        held
+    }
+
     /// Returns whether a definition now holds a label that a lookup missed, or one whose hash
     /// matches such a label.
     pub fn defines_missed(&self) -> bool {
