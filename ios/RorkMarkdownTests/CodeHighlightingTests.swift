@@ -48,6 +48,20 @@ func linesDuringACallWaitForOneLaterCall() async {
     #expect(highlighter.receivedCode.last?.text == "let a = 1\nlet b = 2\nlet c = 3\nlet d")
 }
 
+@MainActor
+@Test("A reply that replaces a complete one colours its first line once the line ends")
+func replacementReplyColoursItsFirstLine() async {
+    let highlighter = RecordingHighlighter()
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    document.layout.codeHighlighter = CodeHighlighter(highlighter)
+    document.update(text: "Done.", isComplete: true)
+    document.update(text: "```swift\nle", isComplete: false)
+    await document.layout.laidOut()
+    document.update(text: "```swift\nlet x = 1\n```", isComplete: true)
+    await document.layout.laidOut()
+    #expect(highlighter.receivedCode == [MarkdownCode(text: "let x = 1", language: "swift")])
+}
+
 @Test("A highlight across the lines of two units colours the same characters in each unit")
 func highlightAcrossUnitsColoursEachUnit() throws {
     let lines = (0..<40).map { "value\($0) = \($0)" }

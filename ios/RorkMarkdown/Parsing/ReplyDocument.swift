@@ -79,7 +79,6 @@ package final class ReplyDocument {
             changes.merge(deliver { parser throws(CoreParser.Failure) in try parser.finish() })
         }
         showModel(changes)
-        layout.isComplete = isComplete
     }
 
     /// Returns whether the UTF-8 bytes of a text start with the bytes of a prefix.
@@ -152,7 +151,13 @@ package final class ReplyDocument {
             changes.changedBlocks = [:]
             changes.removedBlocks = []
             showsOnlyPlainText = true
-            layout.apply(changes, blocks: [], source: consumer.source, plainTextFrom: 0)
+            layout.apply(
+                changes,
+                blocks: [],
+                source: consumer.source,
+                plainTextFrom: 0,
+                isComplete: isComplete
+            )
             return
         }
         if showsOnlyPlainText {
@@ -163,7 +168,8 @@ package final class ReplyDocument {
             changes,
             blocks: consumer.blocks,
             source: consumer.source,
-            plainTextFrom: consumer.plainTextFrom
+            plainTextFrom: consumer.plainTextFrom,
+            isComplete: isComplete
         )
     }
 }

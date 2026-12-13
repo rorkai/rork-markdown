@@ -51,7 +51,13 @@ final class Message {
         var changes = PatchChanges()
         changes.isFullReplacement = true
         if let stream {
-            reply.apply(changes, blocks: stream.blocks, source: source, plainTextFrom: nil)
+            reply.apply(
+                changes,
+                blocks: stream.blocks,
+                source: source,
+                plainTextFrom: nil,
+                isComplete: isComplete
+            )
         } else {
             reply.apply(
                 changes,
@@ -77,9 +83,9 @@ final class Message {
             changes,
             blocks: stream?.blocks ?? [],
             source: source,
-            plainTextFrom: nil
+            plainTextFrom: nil,
+            isComplete: isComplete
         )
-        replyLayout?.isComplete = isComplete
     }
 
     /// Waits until the message's layout and its highlighter calls have finished.

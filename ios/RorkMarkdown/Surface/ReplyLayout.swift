@@ -116,7 +116,8 @@ package final class ReplyLayout {
     /// The highlighter that colours code blocks, or `nil` to show code in the code style's colour.
     ///
     /// The reply calls the highlighter off the main actor each time a line of a code block ends,
-    /// and once more for each block's last line when ``isComplete`` turns `true`. Each block has at
+    /// and once more for a block whose last line has no line break when ``isComplete`` turns
+    /// `true`. Each block has at
     /// most one call at a time, and lines that end during a call wait for it to return, so a
     /// block gets one more call with its newest lines and not one for each line. A block lays out
     /// again from the first unit whose colours changed. Another highlighter clears every block's
@@ -139,18 +140,9 @@ package final class ReplyLayout {
         }
     }
 
-    /// Whether the reply's text is final, so that the last line of each code block counts as
-    /// ended even without a line break.
-    package var isComplete = false {
-        didSet {
-            guard isComplete, !oldValue else {
-                return
-            }
-            for index in entries.indices {
-                highlightIfNeeded(at: index)
-            }
-        }
-    }
+    /// Whether the text of the latest changes is final, so that the last line of each code block
+    /// counts as ended even without a line break.
+    package private(set) var isComplete = false
 
     private var entries: [Entry] = []
     private var positions: [Key: Int] = [:]
@@ -357,12 +349,16 @@ package final class ReplyLayout {
     ///   - source: The reply's source as UTF-16 code units.
     ///   - plainTextFrom: The UTF-16 offset from which the reply shows its source as plain text, or
     ///     `nil` when it has no plain text tail.
+    ///   - isComplete: Whether the text after the changes is final.
     package func apply(
         _ changes: PatchChanges,
         blocks: [PatchBlock],
         source: [UInt16],
-        plainTextFrom: UInt32?
+        plainTextFrom: UInt32?,
+        isComplete: Bool = false
     ) {
+        let completes = isComplete && !self.isComplete
+        self.isComplete = isComplete
         let anchorLocation = locateAnchor()
         var firstMoved = 0
         var replacedBlocks = false
@@ -396,7 +392,7 @@ package final class ReplyLayout {
         restack(from: firstMoved)
         report(anchorLocation)
         if codeHighlighter != nil {
-            if replacedBlocks {
+            if replacedBlocks || completes {
                 for index in 0..<blockCount {
                     highlightIfNeeded(at: index)
                 }
