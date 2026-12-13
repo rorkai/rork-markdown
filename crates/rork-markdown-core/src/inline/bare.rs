@@ -14,9 +14,10 @@
 //!
 //! An address never links when what shows next to it would seem to continue it, because a tap
 //! would then write to someone other than the address the reader sees. An escape or a character
-//! reference right before it that shows a character of a local part does that, and so does a
-//! run of `_` that may still show. After the domain, an escape or a reference that shows more of
-//! a domain does it. A letter outside ASCII that has case, or a combining mark, does it on
+//! reference right before it that shows a character of a mailbox name does that, and so does a
+//! run of `_` that may still show. A character that a mailbox name may hold but a local part may
+//! not, such as the `'` in `o'brien@example.com`, does it when more such text comes before it.
+//! After the domain, an escape or a reference that shows more of a domain does it. A letter outside ASCII that has case, or a combining mark, does it on
 //! either side. comrak 1.4.0 also links no address next to a reference that shows such a
 //! character (2026-12-13).
 
@@ -275,7 +276,7 @@ impl Email {
         while prefix.is_some() && start > text && local_byte(bytes[start - 1]) {
             start -= 1;
         }
-        if character_before(bytes, start).is_some_and(joins) {
+        if character_before(bytes, start).is_some_and(joins) || joined(bytes, text, start) {
             return None;
         }
         Some(Self {
@@ -617,6 +618,23 @@ fn email_domain_byte(byte: u8) -> bool {
 /// Returns whether a byte may be part of the local part of an email address.
 pub fn local_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'+' | b'-' | b'_')
+}
+
+/// Returns whether a byte may be part of a mailbox name, which allows more than the local part
+/// of an address that GitHub Flavored Markdown links, such as `&` and `'`.
+pub fn mailbox_byte(byte: u8) -> bool {
+    local_byte(byte) || b"!#$%&'*/=?^`{|}~".contains(&byte)
+}
+
+/// Returns whether the bytes right before `start` join an address that starts there to the
+/// text before it, as the `'` in `o'brien@example.com` does. That takes a byte that a mailbox
+/// name may hold but a local part may not, after a byte that a mailbox name may hold, both in
+/// the text that starts at `text`.
+fn joined(bytes: &[u8], text: usize, start: usize) -> bool {
+    start >= text + 2
+        && !local_byte(bytes[start - 1])
+        && mailbox_byte(bytes[start - 1])
+        && mailbox_byte(bytes[start - 2])
 }
 
 /// Returns where a URL from `start` to `end` ends once trailing punctuation, a `)` that no `(`

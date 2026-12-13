@@ -38,7 +38,7 @@ use crate::escape::{self, Reference, Step};
 use crate::model::{DEPTH_LIMIT, Model, Run, Wrap, at, record, text};
 use crate::reference::{References, normalize};
 use crate::source::Source;
-use bare::{Email, Mail, Read, Url, joins, local_byte};
+use bare::{Email, Mail, Read, Url, joins, mailbox_byte};
 use delimiters::{Delimiters, Match};
 use tag::{Found, Tag};
 use tail::Tail;
@@ -111,16 +111,17 @@ pub struct Inlines {
     /// Where the text before the cursor that the local part of an email address may start in
     /// begins.
     plain: usize,
-    /// The end of the latest construct that may show a character of a local part right before
-    /// an email address. That is a run of `_` that could open and closed nothing, or an escape
-    /// or a character reference that shows such a character.
+    /// The end of the latest construct that may show a character of a mailbox name right before
+    /// an email address. That is a run that could open and closed nothing, which is any run of
+    /// `_` and a run of `*` or `~` after such a character, or an escape or a character reference
+    /// that shows such a character.
     ///
     /// An address that starts at this offset would read as part of a longer one, so it shows as
     /// text rather than as a link to part of what the reader sees. comrak 1.4.0 links all of
     /// `first._last@example.com` when the run of `_` never matches, and only the part after the
     /// run when it does (2026-12-13), and only later text decides that.
     joined: usize,
-    /// The length of the run of `_` that ends at `joined`, or 0 for an escape or a reference. An
+    /// The length of the run of `_` that ends at `joined`, or 0 for anything else. An
     /// address after such a run still links when a run of `_` of this length ends its domain and
     /// closes emphasis, because the two runs then match and neither shows.
     joined_run: usize,
@@ -923,7 +924,7 @@ impl Inlines {
                 plain = false;
             }
             Act::Escape => {
-                if local_byte(source.text().as_bytes()[start + 1]) {
+                if mailbox_byte(source.text().as_bytes()[start + 1]) {
                     self.joined = start + 2;
                     self.joined_run = 0;
                 }
@@ -939,7 +940,7 @@ impl Inlines {
             Act::Break => self.line_ending(model, source),
             Act::Reference { end, shown } => {
                 if shown.chars().next_back().is_some_and(|character| {
-                    joins(character) || u8::try_from(character).is_ok_and(local_byte)
+                    joins(character) || u8::try_from(character).is_ok_and(mailbox_byte)
                 }) {
                     self.joined = end;
                     self.joined_run = 0;
@@ -1022,9 +1023,15 @@ impl Inlines {
             self.apply(model, source, &mut matches, None);
             self.matches = matches;
         }
-        if byte == b'_' && open && !found {
-            self.joined = end;
-            self.joined_run = end - start;
+        let bytes = source.text().as_bytes();
+        if open && !found {
+            if byte == b'_' {
+                self.joined = end;
+                self.joined_run = end - start;
+            } else if start > 0 && mailbox_byte(bytes[start - 1]) {
+                self.joined = end;
+                self.joined_run = 0;
+            }
         }
         open || found
     }
