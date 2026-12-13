@@ -105,9 +105,9 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
     ) -> UITextPosition? {
         switch direction {
         case .left:
-            return self.position(from: position, offset: -offset)
+            return self.position(position, movedByCharacters: -offset)
         case .right:
-            return self.position(from: position, offset: offset)
+            return self.position(position, movedByCharacters: offset)
         case .up, .down:
             guard let reply, let start = self.position(position),
                 var caret = reply.caretRect(at: start)
@@ -172,10 +172,26 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
     ) -> UITextRange? {
         switch direction {
         case .left, .up:
-            self.position(from: position, offset: -1).flatMap { textRange(from: $0, to: position) }
+            self.position(position, movedByCharacters: -1).flatMap {
+                textRange(from: $0, to: position)
+            }
         default:
-            self.position(from: position, offset: 1).flatMap { textRange(from: position, to: $0) }
+            self.position(position, movedByCharacters: 1).flatMap {
+                textRange(from: position, to: $0)
+            }
         }
+    }
+
+    private func position(
+        _ position: UITextPosition,
+        movedByCharacters count: Int
+    ) -> UITextPosition? {
+        guard let reply, let start = self.position(position),
+            let moved = reply.position(start, movedByCharacters: count)
+        else {
+            return nil
+        }
+        return SurfaceTextPosition(moved)
     }
 
     /// Returns the direction of the paragraph that holds a position.

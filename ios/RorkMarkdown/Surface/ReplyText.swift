@@ -116,6 +116,51 @@ extension ReplyLayout {
         }
     }
 
+    /// Returns the position a number of characters away from another.
+    ///
+    /// A character is what the reader sees as one, so an emoji with a skin tone or a letter with
+    /// a combining accent counts once.
+    ///
+    /// - Parameters:
+    ///   - position: The position to start from.
+    ///   - count: The number of characters to move, which is negative to move back. The line
+    ///     break between two units counts as one.
+    /// - Returns: The position, or `nil` if it lies outside the text or the reply removed or
+    ///   replaced the block of `position`.
+    package func position(
+        _ position: ReplyTextPosition,
+        movedByCharacters count: Int
+    ) -> ReplyTextPosition? {
+        guard let start = resolve(position) else {
+            return nil
+        }
+        var unit = start.unit
+        var offset = start.offset
+        for _ in 0..<count.magnitude {
+            let text = unit.layout.text as NSString
+            if count > 0 {
+                if offset < unit.layout.textLength {
+                    offset = NSMaxRange(text.rangeOfComposedCharacterSequence(at: offset))
+                } else {
+                    guard let next = self.unit(after: unit.id) else {
+                        return nil
+                    }
+                    unit = next
+                    offset = 0
+                }
+            } else if offset > 0 {
+                offset = text.rangeOfComposedCharacterSequence(at: offset - 1).location
+            } else {
+                guard let previous = self.unit(before: unit.id) else {
+                    return nil
+                }
+                unit = previous
+                offset = previous.layout.textLength
+            }
+        }
+        return ReplyTextPosition(unit: unit.id, offset: offset)
+    }
+
     /// Returns the number of UTF-16 code units from one position to another, with the line break
     /// between two units counted as one.
     ///

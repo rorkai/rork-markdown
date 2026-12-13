@@ -1,6 +1,7 @@
 import CoreGraphics
 import RorkMarkdown
 import Testing
+import UIKit
 
 @MainActor
 private func laidOutReply(_ text: String) async -> ReplyDocument {
@@ -102,4 +103,20 @@ func selectionFollowsStreamingAndEndsOnReplacement() async throws {
     document.update(text: "Something else", isComplete: true)
     await document.layout.laidOut()
     #expect(document.layout.resolve(start) == nil)
+}
+
+@MainActor
+@Test("Moving or extending by one character steps over a whole emoji or accented letter")
+func characterStepsKeepGraphemeClusters() async throws {
+    let surface = MarkdownSurfaceView(frame: .zero)
+    surface.reply = await laidOutReply("👍🏾e\u{301}x").layout
+    let start = surface.beginningOfDocument
+    let thumb = try #require(surface.characterRange(byExtending: start, in: .right))
+    #expect(surface.text(in: thumb) == "👍🏾")
+    let afterAccent = try #require(surface.position(from: thumb.end, in: .right, offset: 1))
+    #expect(surface.offset(from: start, to: afterAccent) == 6)
+    let accent = try #require(surface.characterRange(byExtending: afterAccent, in: .left))
+    #expect(surface.text(in: accent) == "e\u{301}")
+    let back = try #require(surface.position(from: afterAccent, in: .left, offset: 2))
+    #expect(surface.offset(from: start, to: back) == 0)
 }
