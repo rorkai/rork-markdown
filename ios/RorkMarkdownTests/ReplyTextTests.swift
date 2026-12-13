@@ -120,3 +120,49 @@ func characterStepsKeepGraphemeClusters() async throws {
     let back = try #require(surface.position(from: afterAccent, in: .left, offset: 2))
     #expect(surface.offset(from: start, to: back) == 0)
 }
+
+@MainActor
+@Test("A letter followed by a zero-width non-joiner moves as one character")
+func characterStepsFollowSwiftClusters() async throws {
+    let reply = await laidOutReply("می\u{200C}خواهم").layout
+    let start = try #require(reply.textStart)
+    let moved = try #require(reply.position(start, movedByCharacters: 2))
+    #expect(reply.distance(from: start, to: moved) == 3)
+    #expect(reply.position(moved, movedByCharacters: -1) == reply.position(start, movedBy: 1))
+}
+
+@MainActor
+@Test("A point on either half of a letter finds that letter")
+func pointsFindTheLetterUnderThem() async throws {
+    let surface = MarkdownSurfaceView(frame: .zero)
+    surface.reply = await laidOutReply("Word\n\nNext").layout
+    let start = surface.beginningOfDocument
+    func character(at fraction: CGFloat, from offset: Int) throws -> String? {
+        let leading = try #require(surface.position(from: start, offset: offset))
+        let trailing = try #require(surface.position(from: start, offset: offset + 1))
+        let left = surface.caretRect(for: leading)
+        let right = surface.caretRect(for: trailing)
+        let point = CGPoint(x: left.midX + (right.midX - left.midX) * fraction, y: left.midY)
+        return surface.characterRange(at: point).flatMap { surface.text(in: $0) }
+    }
+    #expect(try character(at: 0.2, from: 0) == "W")
+    #expect(try character(at: 0.8, from: 0) == "W")
+    #expect(try character(at: 0.8, from: 3) == "d")
+}
+
+@MainActor
+@Test("A selection that ends inside a character after the reply streams covers the character")
+func selectionCoversStreamedCharacter() async throws {
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    document.update(text: "Hi 👩", isComplete: false)
+    await document.layout.laidOut()
+    let surface = MarkdownSurfaceView(frame: .zero)
+    surface.reply = document.layout
+    let start = try #require(surface.position(from: surface.beginningOfDocument, offset: 3))
+    surface.selectedTextRange = surface.textRange(from: start, to: surface.endOfDocument)
+
+    document.update(text: "Hi 👩\u{200D}🚀", isComplete: false)
+    await document.layout.laidOut()
+    let selected = try #require(surface.selectedTextRange)
+    #expect(surface.text(in: selected) == "👩\u{200D}🚀")
+}

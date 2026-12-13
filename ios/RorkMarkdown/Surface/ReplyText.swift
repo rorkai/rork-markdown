@@ -118,8 +118,8 @@ extension ReplyLayout {
 
     /// Returns the position a number of characters away from another.
     ///
-    /// A character is what the reader sees as one, so an emoji with a skin tone or a letter with
-    /// a combining accent counts once.
+    /// A character is a grapheme cluster, as in
+    /// ``BlockLayout/characterRange(containing:)``.
     ///
     /// - Parameters:
     ///   - position: The position to start from.
@@ -137,10 +137,9 @@ extension ReplyLayout {
         var unit = start.unit
         var offset = start.offset
         for _ in 0..<count.magnitude {
-            let text = unit.layout.text as NSString
             if count > 0 {
                 if offset < unit.layout.textLength {
-                    offset = NSMaxRange(text.rangeOfComposedCharacterSequence(at: offset))
+                    offset = unit.layout.characterRange(containing: offset).upperBound
                 } else {
                     guard let next = self.unit(after: unit.id) else {
                         return nil
@@ -149,7 +148,7 @@ extension ReplyLayout {
                     offset = 0
                 }
             } else if offset > 0 {
-                offset = text.rangeOfComposedCharacterSequence(at: offset - 1).location
+                offset = unit.layout.characterRange(containing: offset - 1).lowerBound
             } else {
                 guard let previous = self.unit(before: unit.id) else {
                     return nil
@@ -236,6 +235,64 @@ extension ReplyLayout {
         }
         let offset = unit.layout.offset(closestTo: CGPoint(x: point.x, y: point.y - unit.top))
         return ReplyTextPosition(unit: unit.id, offset: offset)
+    }
+
+    /// Returns the character under a point.
+    ///
+    /// The point picks the character on its side of the nearest caret. If that caret is at the
+    /// start or the end of a unit's text, the point picks the unit's first or last character.
+    ///
+    /// - Parameter point: A point in points from the top-left corner of the reply.
+    /// - Returns: The start and the end of the character, or `nil` if the nearest unit has no
+    ///   text or no unit is laid out.
+    package func character(
+        at point: CGPoint
+    ) -> (start: ReplyTextPosition, end: ReplyTextPosition)? {
+        guard let unit = unit(nearestTo: point.y), unit.layout.textLength > 0 else {
+            return nil
+        }
+        let layout = unit.layout
+        let local = CGPoint(x: point.x, y: point.y - unit.top)
+        let caret = layout.offset(closestTo: local)
+        let caretX = layout.caretRect(at: caret).midX
+        let isAfterCaret = layout.isRightToLeft(at: caret) ? local.x < caretX : local.x > caretX
+        let range =
+            caret == 0 || (isAfterCaret && caret < layout.textLength)
+            ? layout.characterRange(containing: caret)
+            : layout.characterRange(containing: caret - 1)
+        return (
+            ReplyTextPosition(unit: unit.id, offset: range.lowerBound),
+            ReplyTextPosition(unit: unit.id, offset: range.upperBound)
+        )
+    }
+
+    /// Returns a range whose ends lie between characters.
+    ///
+    /// A start inside a character moves to the character's start, and an end inside one moves
+    /// to its end. An empty range stays empty at the start of its character.
+    ///
+    /// - Returns: The range, or `nil` once the reply removed or replaced the block of either
+    ///   position.
+    package func characterAlignedRange(
+        from start: ReplyTextPosition,
+        to end: ReplyTextPosition
+    ) -> (start: ReplyTextPosition, end: ReplyTextPosition)? {
+        guard let first = resolve(start), let last = resolve(end) else {
+            return nil
+        }
+        var startOffset = first.offset
+        if startOffset < first.unit.layout.textLength {
+            startOffset = first.unit.layout.characterRange(containing: startOffset).lowerBound
+        }
+        let alignedStart = ReplyTextPosition(unit: first.unit.id, offset: startOffset)
+        guard first.unit.id != last.unit.id || first.offset != last.offset else {
+            return (alignedStart, alignedStart)
+        }
+        var endOffset = last.offset
+        if endOffset > 0 {
+            endOffset = last.unit.layout.characterRange(containing: endOffset - 1).upperBound
+        }
+        return (alignedStart, ReplyTextPosition(unit: last.unit.id, offset: endOffset))
     }
 
     /// Returns the caret at a position.

@@ -280,6 +280,20 @@ package final class BlockLayout {
         return rects
     }
 
+    /// Returns the character of ``text`` that holds a UTF-16 offset.
+    ///
+    /// A character is a grapheme cluster as Swift counts it. An emoji with a skin tone, or a
+    /// letter with a combining accent or a zero-width non-joiner, is one character.
+    ///
+    /// - Parameter offset: A UTF-16 offset smaller than ``textLength``.
+    /// - Returns: The character's range in UTF-16 code units.
+    package func characterRange(containing offset: Int) -> Range<Int> {
+        let index = String.Index(utf16Offset: offset, in: text)
+        let end = text.index(after: index)
+        let start = text.index(before: end)
+        return start.utf16Offset(in: text)..<end.utf16Offset(in: text)
+    }
+
     /// Returns whether the paragraph that holds a UTF-16 offset of ``text`` runs right to left.
     package func isRightToLeft(at offset: Int) -> Bool {
         guard let line = line(containing: min(max(0, offset), max(0, textLength - 1))) else {

@@ -2,6 +2,8 @@ package import UIKit
 
 extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
     /// The selected range, from its start to its end.
+    ///
+    /// The view widens a new range so that it does not split a character.
     package var selectedTextRange: UITextRange? {
         get {
             selection.map { SurfaceTextRange(start: $0.start, end: $0.end) }
@@ -13,8 +15,11 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
                 selection = nil
                 return
             }
-            let isReversed = reply.compare(start, end) == .orderedDescending
-            selection = isReversed ? (end, start) : (start, end)
+            if reply.compare(start, end) == .orderedDescending {
+                selection = reply.characterAlignedRange(from: end, to: start)
+            } else {
+                selection = reply.characterAlignedRange(from: start, to: end)
+            }
         }
     }
 
@@ -266,13 +271,12 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
         return closest
     }
 
-    /// Returns the range of the character at a point.
+    /// Returns the range of the character under a point.
     package func characterRange(at point: CGPoint) -> UITextRange? {
-        guard let closest = closestPosition(to: point) else {
+        guard let reply, let character = reply.character(at: point) else {
             return nil
         }
-        return characterRange(byExtending: closest, in: .right)
-            ?? characterRange(byExtending: closest, in: .left)
+        return SurfaceTextRange(start: character.start, end: character.end)
     }
 
     /// Copies the selected text to the general pasteboard.
@@ -317,14 +321,23 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
 
     /// Ends the selection if the reply removed or replaced its text, and otherwise asks UIKit to
     /// place the selection where the reply's text now is.
+    ///
+    /// If new text joined a selection's end to the character after it, such as a skin tone
+    /// after an emoji, the selection grows to cover the whole character.
     func selectionDidMove() {
         guard let selection else {
             return
         }
-        guard let reply, reply.resolve(selection.start) != nil, reply.resolve(selection.end) != nil
+        guard let reply,
+            let aligned = reply.characterAlignedRange(from: selection.start, to: selection.end)
         else {
             clearSelection()
             return
+        }
+        if aligned.start != selection.start || aligned.end != selection.end {
+            inputDelegate?.selectionWillChange(self)
+            self.selection = aligned
+            inputDelegate?.selectionDidChange(self)
         }
         for case let display as UITextSelectionDisplayInteraction in interactions {
             display.setNeedsSelectionUpdate()
