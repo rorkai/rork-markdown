@@ -1482,11 +1482,43 @@ package final class ReplyLayout {
         let version = entry.version
         let generation = entry.colorGeneration
         schedule { [weak self] in
+            guard let self else {
+                return
+            }
+            guard isCurrent(key: key, version: version, generation: generation) else {
+                skipHighlight(key: key, version: version)
+                return
+            }
             Task { [weak self] in
                 let result = await Self.highlight(request, with: codeHighlighter)
                 self?.finishHighlight(result, key: key, version: version, generation: generation)
             }
         }
+    }
+
+    /// Returns whether a block still holds the code and the highlighter of a call that has not
+    /// started yet.
+    ///
+    /// A view that sets another highlighter and then shows another reply in the same update
+    /// would otherwise send the earlier reply's code to the new highlighter.
+    private func isCurrent(key: Key, version: UInt64, generation: UInt64) -> Bool {
+        guard let index = positions[key], entries[index].version == version else {
+            return false
+        }
+        return entries[index].colorGeneration == generation
+    }
+
+    /// Ends a call that did not start because its block changed, and calls the highlighter again
+    /// for the block if it still needs a call.
+    private func skipHighlight(key: Key, version: UInt64) {
+        runningHighlights -= 1
+        defer { resumeIdleWaiters() }
+        guard let index = positions[key], entries[index].version == version else {
+            return
+        }
+        entries[index].isHighlighting = false
+        entries[index].needsHighlight = false
+        highlightIfNeeded(at: index)
     }
 
     /// Shows the colors of a highlighter call, then waits as long as the call took before the

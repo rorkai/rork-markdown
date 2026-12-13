@@ -130,7 +130,12 @@ func replacementReplyColorsItsFirstLine() async {
 @Test("A replacement that changes the text or language of highlighted lines colors them again")
 func replacementOfHighlightedLinesColorsAgain() async {
     let highlighter = RecordingHighlighter()
-    let reply = ReplyLayout(width: LayoutSample.width, style: TextSize.standard.style)
+    let jobs = HeldJobs()
+    let reply = ReplyLayout(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        schedule: jobs.schedule
+    )
     reply.codeHighlighter = CodeHighlighter(highlighter)
     var replacement = PatchChanges()
     replacement.isFullReplacement = true
@@ -145,6 +150,10 @@ func replacementOfHighlightedLinesColorsAgain() async {
         )
     }
     show("swift", "let a")
+    while jobs.isHoldingAJob {
+        jobs.startNext()
+    }
+    jobs.isHolding = false
     show("swift", "var b")
     await reply.laidOut()
     show("python", "var b")
@@ -156,6 +165,19 @@ func replacementOfHighlightedLinesColorsAgain() async {
             MarkdownCode(text: "var b", language: "python"),
         ]
     )
+}
+
+@MainActor
+@Test("A highlighter set together with a new reply receives only the new reply's code")
+func newHighlighterWithNewReplyGetsOnlyItsCode() async {
+    let highlighter = RecordingHighlighter()
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    document.update(text: "```swift\nlet a = 1\n```", isComplete: true)
+    await document.layout.laidOut()
+    document.layout.codeHighlighter = CodeHighlighter(highlighter)
+    document.update(text: "```python\nb = 2\n```", isComplete: true)
+    await document.layout.laidOut()
+    #expect(highlighter.receivedCode == [MarkdownCode(text: "b = 2", language: "python")])
 }
 
 @Test("Code that differs only in its Unicode normalization is other code")
