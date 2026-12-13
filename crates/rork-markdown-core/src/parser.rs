@@ -17,16 +17,18 @@ use crate::writer::Writer;
 /// The work for a chunk grows with its length, except when the chunk settles text that waited,
 /// which then shows at once. Over a whole reply, the work grows linearly with its length.
 ///
-/// The parser reads quotes, lists and leaf blocks. Inside paragraphs and headings it reads the
-/// inline syntax that needs no delimiter matching, such as code spans and autolinks, while
-/// emphasis and links in brackets show as their text. An inline construct shows once the bytes
-/// that decide it arrive, and until then its text shows as it is. A code span waits for the first
-/// byte after its closing backticks that is not a space or a tab, or for the line ending, and a
-/// hard break waits for the next line of its paragraph. A list shows as tight until a blank line
-/// inside it turns it loose, which sets the loose flag of a list record that showed already.
-/// Records nest at most 63 levels below the root of their block, so a reply that nests deeper
-/// shows as plain text from the first line that would go past that depth. A paragraph or heading
-/// counts one level below it for the inline records it may hold.
+/// The parser reads quotes, lists and leaf blocks, and the inline syntax inside paragraphs and
+/// headings. An inline construct shows once the bytes that decide it arrive, and until then its
+/// text shows as it is. A code span waits for the first byte after its closing backticks that is
+/// not a space or a tab, or for the line ending, and a hard break waits for the next line of its
+/// paragraph. Emphasis waits for the byte after its closing delimiters, and emphasis inside
+/// brackets also waits until the brackets make a link or cannot make one. A link to a reference
+/// definition that comes later in the reply shows at the finish, which then reads the whole reply
+/// again. A list shows as tight until a blank line inside it turns it loose, which sets the loose
+/// flag of a list record that showed already. Records nest at most 63 levels below the root of
+/// their block, so a reply that nests deeper shows as plain text from the first line that would
+/// go past that depth. A paragraph or heading counts one level below it for the inline records it
+/// may hold, and emphasis or a link that would nest deeper shows its delimiters as text.
 #[derive(Clone, Debug)]
 pub struct Parser {
     source: Source,

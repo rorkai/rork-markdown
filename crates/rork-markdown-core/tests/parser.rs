@@ -161,6 +161,44 @@ fn an_inline_construct_shows_as_text_until_its_last_byte_arrives() {
 }
 
 #[test]
+fn emphasis_shows_once_the_byte_after_it_arrives_and_no_bracket_before_it_waits() {
+    assert_eq!(
+        shown(&["a *b*", " c"]),
+        [
+            "block 1\n  paragraph 0..5\n    text 0..5 \"a *b*\"\n",
+            "block 1\n  paragraph 0..7\n    text 0..2 \"a \"\n    emphasis 2..5\n      text 3..4 \"b\"\n    text 5..7 \" c\"\n",
+        ]
+    );
+    assert_eq!(
+        shown(&["x [a *b* c", "](u)"]),
+        [
+            "block 1\n  paragraph 0..10\n    text 0..10 \"x [a *b* c\"\n",
+            "block 1\n  paragraph 0..14\n    text 0..2 \"x \"\n    link 2..14 destination=\"u\" title=\"\"\n      text 3..5 \"a \"\n      emphasis 5..8\n        text 6..7 \"b\"\n      text 8..10 \" c\"\n",
+        ]
+    );
+    assert_eq!(
+        shown(&["x [a *b* c", "] d"]),
+        [
+            "block 1\n  paragraph 0..10\n    text 0..10 \"x [a *b* c\"\n",
+            "block 1\n  paragraph 0..13\n    text 0..5 \"x [a \"\n    emphasis 5..8\n      text 6..7 \"b\"\n    text 8..13 \" c] d\"\n",
+        ]
+    );
+}
+
+#[test]
+fn a_link_to_a_definition_later_in_the_reply_shows_at_the_finish() {
+    let text = "[a]\n\n[a]: /u\n";
+    assert_eq!(
+        parsed(text, false),
+        "block 1\n  paragraph 0..3\n    text 0..3 \"[a]\"\n"
+    );
+    assert_eq!(
+        parsed(text, true),
+        "block 1\n  paragraph 0..3\n    link 0..3 destination=\"/u\" title=\"\"\n      text 1..2 \"a\"\n"
+    );
+}
+
+#[test]
 fn a_tab_that_code_strips_in_part_shows_the_columns_it_keeps() {
     assert_eq!(
         shown(&["  ```\n\tx\n"]),

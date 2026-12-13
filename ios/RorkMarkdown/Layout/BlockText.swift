@@ -2,7 +2,7 @@ import CoreText
 package import UIKit
 
 extension NSAttributedString.Key {
-    /// The destination of a link as the source wrote it.
+    /// The destination of a link, with its backslash escapes and character references resolved.
     ///
     /// Links use this key instead of `.link`. The layout manager draws text under `.link` with its
     /// own link rendering attributes, which would hide the style's colour.

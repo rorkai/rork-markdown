@@ -5,10 +5,10 @@
 //! with its length even when a long title fails at its end.
 
 /// The most characters that a link label may hold between its brackets.
-const LABEL_LIMIT: usize = 999;
+pub const LABEL_LIMIT: usize = 999;
 
 /// The deepest nesting of parentheses that a link destination may hold.
-const PARENTHESES_LIMIT: u32 = 32;
+pub const PARENTHESES_LIMIT: u32 = 32;
 
 /// Reads the text of one paragraph and counts the lines that its definitions hold.
 ///

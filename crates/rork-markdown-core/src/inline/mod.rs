@@ -1,0 +1,1210 @@
+//! Reads the inline syntax in the text of a paragraph or a heading while the text streams in.
+//!
+//! A cursor reads the text in order, as `CommonMark` describes it, and the model shows what lies
+//! before the cursor. A construct whose deciding bytes have not arrived, such as a code span
+//! before its closing backticks, holds the cursor at its first byte, and the text after the
+//! cursor shows as it is until those bytes arrive. A state machine reads each byte that arrives
+//! once, so a construct that waits costs nothing more than its length. A construct that fails
+//! leaves its first byte as text, and the cursor reads the bytes after that byte again. At the
+//! end of the content, tables of where each kind of closing text last occurs let a construct that
+//! cannot end fail at once, so that the cursor does not read to the end again and again.
+//!
+//! Runs of `*` and `_` and brackets wait in [`delimiters`] for a match. Once two runs match, or
+//! a bracket and the text after its `]` make a link, the model puts the records between them in
+//! a container.
+//!
+//! The bytes that this reads are the inline content of `CommonMark`. Each line starts at its first
+//! byte that is not a space or a tab, and the line endings between lines are part of it.
+
+mod delimiters;
+mod tag;
+mod tail;
+
+use std::collections::{HashMap, VecDeque};
+
+use crate::characters;
+use crate::definition::LABEL_LIMIT;
+use crate::document::Kind;
+use crate::escape::{self, Reference, Step};
+use crate::model::{DEPTH_LIMIT, Model, Run, Wrap, at, record, text};
+use crate::reference::{References, normalize};
+use crate::source::Source;
+use delimiters::{Delimiters, Match};
+use tag::{Found, Tag};
+use tail::Tail;
+
+/// One line of a paragraph.
+#[derive(Clone, Copy, Debug)]
+pub struct Span {
+    /// The first byte that is not a space or a tab.
+    pub first: usize,
+    /// The end of the line's last byte that is not a space or a tab.
+    pub content_end: usize,
+    /// The end of the line before its line ending.
+    pub end: usize,
+    /// The end of the line's line ending, which equals `end` while it has none.
+    pub ending_end: usize,
+}
+
+/// The inline content of a paragraph or a heading, read up to a cursor.
+#[derive(Clone, Debug)]
+pub struct Inlines {
+    /// The lines that ended, from the one that holds the cursor on.
+    lines: VecDeque<Span>,
+    /// The first byte of the current line.
+    first: usize,
+    /// The end of the bytes of the current line received so far.
+    read: usize,
+    /// Whether the current line ended, so that no more of its bytes arrive.
+    ended: bool,
+    /// The bytes before the cursor are read, and the model shows them.
+    cursor: usize,
+    /// The run that shows the text before the cursor.
+    run: Run,
+    /// The run that shows the text after the cursor while a construct holds the cursor.
+    tail: Option<Run>,
+    /// The construct at the cursor that waits for more bytes.
+    pending: Pending,
+    /// Whether the backslash before the cursor's line ending makes it a hard break.
+    hard: bool,
+    delimiters: Delimiters,
+    /// The text inside the latest bracket, which a link may look up as a label.
+    label: Label,
+    /// The tables that the end of the content gives.
+    terminators: Option<Terminators>,
+    /// Buffers that each step empties and reuses, so matching allocates only as it grows.
+    matches: Vec<Match>,
+    wraps: Vec<Wrap>,
+}
+
+/// A position in the inline content.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct At {
+    /// The index of the line in [`Inlines::lines`], or the number of those lines for the current
+    /// line.
+    line: usize,
+    offset: usize,
+}
+
+impl At {
+    /// Returns the position of an offset in the cursor's line.
+    fn on_cursor_line(offset: usize) -> Self {
+        Self { line: 0, offset }
+    }
+}
+
+/// A construct at the cursor that waits for more bytes.
+#[derive(Clone, Debug)]
+enum Pending {
+    None,
+    /// A backslash, a `!`, a `&` or a `]`, which the cursor reads again from its start once more
+    /// bytes arrive.
+    Again,
+    /// A run of the byte at the cursor, of which `length` bytes arrived.
+    Run {
+        length: usize,
+    },
+    /// A code span whose opening run of `length` backticks starts at the cursor, while it looks
+    /// for a closing run. `count` is the length of the run of backticks that ends at `at`.
+    Code {
+        length: usize,
+        at: At,
+        count: usize,
+    },
+    /// An autolink or a piece of raw HTML whose `<` is at the cursor.
+    Tag {
+        tag: Tag,
+        at: At,
+    },
+    /// The text after the `]` at the cursor.
+    Tail {
+        tail: Tail,
+        at: At,
+    },
+}
+
+/// The text inside the brackets of the latest bracket.
+///
+/// The buffer outlives each bracket, so a reply with many brackets reuses one allocation.
+#[derive(Clone, Debug, Default)]
+struct Label {
+    /// The index of the bracket that the text follows, or `None` when the latest bracket cannot
+    /// be a label.
+    bracket: Option<usize>,
+    text: Vec<u8>,
+    /// The characters of the text, which can no longer be a label once they pass
+    /// [`LABEL_LIMIT`].
+    characters: usize,
+}
+
+/// What reading at the cursor led to.
+enum Outcome {
+    /// The cursor reached the end of the bytes received so far.
+    Idle,
+    /// A construct at the cursor waits for more bytes.
+    Blocked,
+    /// The construct at the cursor changed what it waits for.
+    Moved,
+    /// The construct at the cursor is decided.
+    Act(Act),
+}
+
+/// What the cursor does with a decided construct.
+enum Act {
+    /// The bytes from the cursor up to an offset in its line show as text.
+    Text(usize),
+    /// A backslash escapes the byte after it.
+    Escape,
+    /// A backslash makes the line ending after it a hard break.
+    Hard,
+    /// The line ending after the cursor's line.
+    Break,
+    Reference {
+        end: usize,
+        shown: String,
+    },
+    Code {
+        length: usize,
+        end: At,
+    },
+    Tag {
+        found: Found,
+        end: At,
+    },
+    Run {
+        byte: u8,
+        end: usize,
+        open: bool,
+        close: bool,
+    },
+    Bracket {
+        image: bool,
+    },
+    /// A `]`, which either shows as text or ends a link.
+    Close(Close),
+}
+
+enum Close {
+    Text,
+    Link {
+        destination: String,
+        title: String,
+        end: At,
+    },
+}
+
+/// Where each kind of closing text last occurs in the content after the cursor, once the content
+/// has ended.
+#[derive(Clone, Debug, Default)]
+struct Terminators {
+    /// For each length of a run of backticks, where the last run of that length starts.
+    ticks: HashMap<usize, usize>,
+    double: Option<usize>,
+    single: Option<usize>,
+    parenthesis: Option<usize>,
+    angle: Option<usize>,
+    /// Where the `>` of the last `-->` is.
+    comment: Option<usize>,
+    /// Where the `>` of the last `]]>` is.
+    cdata: Option<usize>,
+    /// Where the `>` of the last `?>` is.
+    instruction: Option<usize>,
+}
+
+impl Inlines {
+    /// Starts the inline content at its first byte.
+    pub fn new(first: usize) -> Self {
+        Self {
+            lines: VecDeque::new(),
+            first,
+            read: first,
+            ended: false,
+            cursor: first,
+            run: Run::new(first),
+            tail: None,
+            pending: Pending::None,
+            hard: false,
+            delimiters: Delimiters::new(),
+            label: Label::default(),
+            terminators: None,
+            matches: Vec::new(),
+            wraps: Vec::new(),
+        }
+    }
+
+    /// Returns the bytes that the lines, the waiting constructs and the tables reserve on the
+    /// heap.
+    pub fn memory(&self) -> usize {
+        self.lines.capacity() * size_of::<Span>()
+            + self.delimiters.memory()
+            + self.label.text.capacity()
+            + self.matches.capacity() * size_of::<Match>()
+            + self.wraps.capacity() * size_of::<Wrap>()
+            + match &self.pending {
+                Pending::Tail { tail, .. } => tail.memory(),
+                _ => 0,
+            }
+            + self.terminators.as_ref().map_or(0, |terminators| {
+                terminators.ticks.capacity() * size_of::<(usize, usize)>()
+            })
+    }
+
+    /// Reads the current line up to `to` and lets the model show it.
+    pub fn feed(
+        &mut self,
+        model: &mut Model,
+        source: &Source,
+        references: &mut References,
+        to: usize,
+    ) {
+        self.read = self.read.max(to);
+        self.scan(model, source, references);
+    }
+
+    /// Ends the current line where the bytes read so far end.
+    pub fn end_line(&mut self, model: &mut Model, source: &Source, references: &mut References) {
+        self.ended = true;
+        self.scan(model, source, references);
+    }
+
+    /// Reads the line ending of `line`, and starts the next line at `next`.
+    pub fn line_break(
+        &mut self,
+        model: &mut Model,
+        source: &Source,
+        references: &mut References,
+        line: Span,
+        next: usize,
+    ) {
+        if !self.ended {
+            self.end_line(model, source, references);
+        }
+        let line = Span {
+            first: self.first,
+            ..line
+        };
+        self.lines.push_back(line);
+        self.first = next;
+        self.read = next;
+        self.ended = false;
+        if let Some(mut tail) = self.tail {
+            soft_break(model, source, &mut tail, line);
+            self.tail = Some(Run::new(next));
+        }
+        self.scan(model, source, references);
+    }
+
+    /// Ends the inline content, which decides every construct that still waits.
+    pub fn finish(&mut self, model: &mut Model, source: &Source, references: &mut References) {
+        self.ended = true;
+        self.terminators = Some(self.terminators(source));
+        self.scan(model, source, references);
+        let mut matches = std::mem::take(&mut self.matches);
+        self.delimiters.drop_brackets(nesting(model), &mut matches);
+        self.apply(model, source, &mut matches, None);
+        self.lines = VecDeque::new();
+        self.label = Label::default();
+        self.terminators = None;
+        self.delimiters = Delimiters::new();
+        self.matches = Vec::new();
+        self.wraps = Vec::new();
+    }
+
+    /// Reads from the cursor until a construct waits or the bytes received so far end.
+    fn scan(&mut self, model: &mut Model, source: &Source, references: &mut References) {
+        loop {
+            let outcome = match std::mem::replace(&mut self.pending, Pending::None) {
+                Pending::None => self.start(source),
+                pending => self.resume(source, references, pending),
+            };
+            match outcome {
+                Outcome::Idle | Outcome::Blocked => break,
+                Outcome::Moved => {}
+                Outcome::Act(act) => {
+                    if self.tail.take().is_some() {
+                        model.cut(at(source, self.cursor));
+                    }
+                    self.act(model, source, act);
+                }
+            }
+        }
+        if !matches!(self.pending, Pending::None) {
+            self.show_tail(model, source);
+        }
+    }
+
+    /// Reads the byte at the cursor when no construct waits there.
+    fn start(&mut self, source: &Source) -> Outcome {
+        let bytes = source.text().as_bytes();
+        let limit = self.limit();
+        if self.cursor >= limit {
+            return if self.lines.is_empty() {
+                Outcome::Idle
+            } else {
+                Outcome::Act(Act::Break)
+            };
+        }
+        match bytes[self.cursor] {
+            b'\\' | b'!' | b'&' | b']' => {
+                self.pending = Pending::Again;
+                Outcome::Moved
+            }
+            b'`' | b'*' | b'_' => {
+                self.pending = Pending::Run { length: 0 };
+                Outcome::Moved
+            }
+            b'<' => {
+                self.pending = Pending::Tag {
+                    tag: Tag::new(),
+                    at: At::on_cursor_line(self.cursor + 1),
+                };
+                Outcome::Moved
+            }
+            b'[' => Outcome::Act(Act::Bracket { image: false }),
+            _ => {
+                let end = bytes[self.cursor..limit]
+                    .iter()
+                    .position(|&byte| {
+                        matches!(
+                            byte,
+                            b'\\' | b'!' | b'&' | b']' | b'`' | b'*' | b'_' | b'<' | b'['
+                        )
+                    })
+                    .map_or(limit, |index| self.cursor + index);
+                Outcome::Act(Act::Text(end))
+            }
+        }
+    }
+
+    /// Reads on in the construct that waits at the cursor.
+    fn resume(
+        &mut self,
+        source: &Source,
+        references: &mut References,
+        pending: Pending,
+    ) -> Outcome {
+        let bytes = source.text().as_bytes();
+        match pending {
+            Pending::None => Outcome::Idle,
+            Pending::Again => match bytes[self.cursor] {
+                b'\\' => self.backslash(bytes),
+                b'!' => self.bang(bytes),
+                b'&' => self.entity(source),
+                _ => self.close(bytes, references),
+            },
+            Pending::Run { length } => self.run(source, length),
+            Pending::Code { length, at, count } => self.code(bytes, length, at, count),
+            Pending::Tag { tag, at } => self.tag(bytes, tag, at),
+            Pending::Tail { tail, at } => self.tail(bytes, references, tail, at),
+        }
+    }
+
+    fn backslash(&mut self, bytes: &[u8]) -> Outcome {
+        let next = self.cursor + 1;
+        if next < self.limit() {
+            return Outcome::Act(if bytes[next].is_ascii_punctuation() {
+                Act::Escape
+            } else {
+                Act::Text(next)
+            });
+        }
+        if let Some(line) = self.lines.front() {
+            return Outcome::Act(if next == line.end {
+                Act::Hard
+            } else {
+                Act::Text(next)
+            });
+        }
+        if self.terminators.is_some() {
+            return Outcome::Act(Act::Text(next));
+        }
+        self.wait(Pending::Again)
+    }
+
+    fn bang(&mut self, bytes: &[u8]) -> Outcome {
+        let next = self.cursor + 1;
+        if next < self.limit() {
+            return Outcome::Act(if bytes[next] == b'[' {
+                Act::Bracket { image: true }
+            } else {
+                Act::Text(next)
+            });
+        }
+        if self.closed() {
+            return Outcome::Act(Act::Text(next));
+        }
+        self.wait(Pending::Again)
+    }
+
+    fn entity(&mut self, source: &Source) -> Outcome {
+        let text = source.text();
+        let bytes = text.as_bytes();
+        let limit = self.limit();
+        let mut state = Reference::Start;
+        let mut end = self.cursor + 1;
+        while end < limit {
+            match state.step(bytes[end]) {
+                Step::Continue => end += 1,
+                Step::Fail => return Outcome::Act(Act::Text(self.cursor + 1)),
+                Step::Done => {
+                    let mut buffer = [0; 4];
+                    return Outcome::Act(
+                        match state.text(&text[self.cursor + 1..end], &mut buffer) {
+                            Some(shown) => Act::Reference {
+                                end: end + 1,
+                                shown: shown.to_owned(),
+                            },
+                            None => Act::Text(self.cursor + 1),
+                        },
+                    );
+                }
+            }
+        }
+        if self.closed() {
+            return Outcome::Act(Act::Text(self.cursor + 1));
+        }
+        self.wait(Pending::Again)
+    }
+
+    /// Reads a run of `*`, `_` or backticks at the cursor.
+    fn run(&mut self, source: &Source, length: usize) -> Outcome {
+        let text = source.text();
+        let bytes = text.as_bytes();
+        let limit = self.limit();
+        let byte = bytes[self.cursor];
+        let mut end = self.cursor + length;
+        while end < limit && bytes[end] == byte {
+            end += 1;
+        }
+        if end == limit && !self.closed() {
+            return self.wait(Pending::Run {
+                length: end - self.cursor,
+            });
+        }
+        if byte == b'`' {
+            self.pending = Pending::Code {
+                length: end - self.cursor,
+                at: At::on_cursor_line(end),
+                count: 0,
+            };
+            return Outcome::Moved;
+        }
+        let before = (self.cursor > self.line_first())
+            .then(|| text[..self.cursor].chars().next_back())
+            .flatten();
+        let after = (end < limit).then(|| text[end..].chars().next()).flatten();
+        let space = |character: Option<char>| character.is_none_or(characters::is_whitespace);
+        let punctuation =
+            |character: Option<char>| character.is_some_and(characters::is_punctuation);
+        let left = !space(after) && (!punctuation(after) || space(before) || punctuation(before));
+        let right = !space(before) && (!punctuation(before) || space(after) || punctuation(after));
+        let (open, close) = if byte == b'*' {
+            (left, right)
+        } else {
+            (
+                left && (!right || punctuation(before)),
+                right && (!left || punctuation(after)),
+            )
+        };
+        Outcome::Act(Act::Run {
+            byte,
+            end,
+            open,
+            close,
+        })
+    }
+
+    /// Looks for the run that closes a code span whose opening run of `length` backticks starts
+    /// at the cursor.
+    fn code(&mut self, bytes: &[u8], length: usize, mut at: At, mut count: usize) -> Outcome {
+        let fail = Outcome::Act(Act::Text(self.cursor + length));
+        if let Some(terminators) = &self.terminators
+            && terminators
+                .ticks
+                .get(&length)
+                .is_none_or(|&start| start < at.offset - count)
+        {
+            return fail;
+        }
+        loop {
+            let position = at;
+            match self.next_byte(bytes, &mut at) {
+                Some(b'`') => count += 1,
+                Some(_) if count == length => {
+                    return Outcome::Act(Act::Code {
+                        length,
+                        end: position,
+                    });
+                }
+                Some(_) => count = 0,
+                None if count == length && (self.ended || self.terminators.is_some()) => {
+                    return Outcome::Act(Act::Code { length, end: at });
+                }
+                None if self.terminators.is_some() => return fail,
+                None => return self.wait(Pending::Code { length, at, count }),
+            }
+        }
+    }
+
+    /// Reads on in an autolink or a piece of raw HTML whose `<` is at the cursor.
+    fn tag(&mut self, bytes: &[u8], mut tag: Tag, mut at: At) -> Outcome {
+        let fail = Outcome::Act(Act::Text(self.cursor + 1));
+        loop {
+            if let Some(terminators) = &self.terminators
+                && !terminators.allows_tag(tag.wait(), at.offset)
+            {
+                return fail;
+            }
+            match self.next_byte(bytes, &mut at) {
+                Some(byte) => {
+                    if let Some(found) = tag.step(byte) {
+                        return Outcome::Act(Act::Tag { found, end: at });
+                    }
+                    if tag.failed() {
+                        return fail;
+                    }
+                }
+                None if self.terminators.is_some() => return fail,
+                None => return self.wait(Pending::Tag { tag, at }),
+            }
+        }
+    }
+
+    /// Reads a `]` at the cursor, which may end a link.
+    fn close(&mut self, bytes: &[u8], references: &mut References) -> Outcome {
+        let Some(bracket) = self.delimiters.bracket() else {
+            return Outcome::Act(Act::Close(Close::Text));
+        };
+        if !bracket.active {
+            return Outcome::Act(Act::Close(Close::Text));
+        }
+        let next = self.cursor + 1;
+        if next < self.limit() {
+            let tail = match bytes[next] {
+                b'(' => Tail::inline(),
+                b'[' => Tail::label(),
+                _ => return self.bracket_label(references, At::on_cursor_line(next)),
+            };
+            self.pending = Pending::Tail {
+                tail,
+                at: At::on_cursor_line(next + 1),
+            };
+            return Outcome::Moved;
+        }
+        if self.closed() {
+            return self.bracket_label(references, At::on_cursor_line(next));
+        }
+        self.wait(Pending::Again)
+    }
+
+    /// Reads on in the text after the `]` at the cursor.
+    fn tail(
+        &mut self,
+        bytes: &[u8],
+        references: &mut References,
+        mut tail: Tail,
+        mut at: At,
+    ) -> Outcome {
+        let fallback = At::on_cursor_line(self.cursor + 1);
+        loop {
+            if let Some(terminators) = &self.terminators
+                && !terminators.allows_tail(tail.wait(), at.offset)
+            {
+                return self.bracket_label(references, fallback);
+            }
+            match self.next_byte(bytes, &mut at) {
+                Some(byte) => match tail.step(byte) {
+                    Step::Continue => {}
+                    Step::Fail => return self.bracket_label(references, fallback),
+                    Step::Done => break,
+                },
+                None if self.terminators.is_some() => {
+                    return self.bracket_label(references, fallback);
+                }
+                None => return self.wait(Pending::Tail { tail, at }),
+            }
+        }
+        match tail {
+            Tail::Inline(inline) => Outcome::Act(Act::Close(Close::Link {
+                destination: escape::unescape(&String::from_utf8_lossy(&inline.destination)),
+                title: escape::unescape(&String::from_utf8_lossy(&inline.title)),
+                end: at,
+            })),
+            Tail::Label(label) => match normalize(&String::from_utf8_lossy(&label.text)) {
+                Some(label) => Outcome::Act(Act::Close(references.get(&label).map_or(
+                    Close::Text,
+                    |definition| Close::Link {
+                        destination: definition.destination.clone(),
+                        title: definition.title.clone(),
+                        end: at,
+                    },
+                ))),
+                None => self.bracket_label(references, at),
+            },
+        }
+    }
+
+    /// Looks up the text inside the innermost bracket as a link label, for a link that ends at
+    /// `end`.
+    ///
+    /// Only the latest bracket can be a label, since a label holds no other bracket.
+    fn bracket_label(&mut self, references: &mut References, end: At) -> Outcome {
+        let definition = self
+            .delimiters
+            .bracket()
+            .filter(|bracket| {
+                self.label.bracket == Some(bracket.index) && self.label.characters <= LABEL_LIMIT
+            })
+            .and_then(|_| normalize(&String::from_utf8_lossy(&self.label.text)))
+            .and_then(|label| references.get(&label));
+        Outcome::Act(Act::Close(definition.map_or(Close::Text, |definition| {
+            Close::Link {
+                destination: definition.destination.clone(),
+                title: definition.title.clone(),
+                end,
+            }
+        })))
+    }
+
+    /// Keeps a construct waiting at the cursor.
+    fn wait(&mut self, pending: Pending) -> Outcome {
+        self.pending = pending;
+        Outcome::Blocked
+    }
+
+    /// Shows a decided construct and moves the cursor past it.
+    fn act(&mut self, model: &mut Model, source: &Source, act: Act) {
+        let start = self.cursor;
+        match act {
+            Act::Text(end) => {
+                self.show(model, source, end);
+                self.delimiters.note(1);
+                self.advance(source, At::on_cursor_line(end));
+            }
+            Act::Escape => {
+                self.run = Run::new(start + 1);
+                self.show(model, source, start + 2);
+                self.delimiters.note(1);
+                self.advance(source, At::on_cursor_line(start + 2));
+            }
+            Act::Hard => {
+                self.hard = true;
+                self.advance(source, At::on_cursor_line(start + 1));
+            }
+            Act::Break => self.line_ending(model, source),
+            Act::Reference { end, shown } => {
+                let mut replaced = record(Kind::Replaced, at(source, start), at(source, end));
+                replaced.values[0] = model.intern(&shown);
+                model.push(replaced);
+                self.run = Run::new(end);
+                self.delimiters.note(1);
+                self.advance(source, At::on_cursor_line(end));
+            }
+            Act::Code { length, end } => {
+                self.code_span(model, source, length, end);
+                self.run = Run::new(end.offset);
+                self.delimiters.note(2);
+                self.advance(source, end);
+            }
+            Act::Tag { found, end } => {
+                if found == Found::Html {
+                    self.html(model, source, end);
+                } else {
+                    autolink(model, source, start..end.offset, found);
+                }
+                self.run = Run::new(end.offset);
+                self.delimiters.note(2);
+                self.advance(source, end);
+            }
+            Act::Run {
+                byte,
+                end,
+                open,
+                close,
+            } => {
+                self.show(model, source, end);
+                self.delimiters.push_run(start, end, byte, open, close);
+                self.advance(source, At::on_cursor_line(end));
+                if close {
+                    let mut matches = std::mem::take(&mut self.matches);
+                    self.delimiters.settle(nesting(model), &mut matches);
+                    self.apply(model, source, &mut matches, None);
+                    self.matches = matches;
+                }
+            }
+            Act::Bracket { image } => {
+                let end = start + 1 + usize::from(image);
+                self.show(model, source, end);
+                self.advance(source, At::on_cursor_line(end));
+                let bracket = self.delimiters.push_bracket(start, end, image);
+                self.label.bracket = Some(bracket);
+                self.label.text.clear();
+                self.label.characters = 0;
+            }
+            Act::Close(Close::Link {
+                destination,
+                title,
+                end,
+            }) => self.link(model, source, &destination, &title, end),
+            Act::Close(Close::Text) => self.close_text(model, source),
+        }
+    }
+
+    /// Turns the innermost bracket and the `]` at the cursor into a link that ends at `end`, or
+    /// shows the `]` as text when the link would nest too deep.
+    fn link(
+        &mut self,
+        model: &mut Model,
+        source: &Source,
+        destination: &str,
+        title: &str,
+        end: At,
+    ) {
+        let start = self.cursor;
+        let bracket = self.delimiters.bracket();
+        let mut matches = std::mem::take(&mut self.matches);
+        if let Some(bracket) = bracket
+            && self.delimiters.link(nesting(model), &mut matches).is_some()
+        {
+            let mut link = record(
+                if bracket.image {
+                    Kind::Image
+                } else {
+                    Kind::Link
+                },
+                at(source, bracket.start),
+                at(source, end.offset),
+            );
+            link.values[0] = model.intern(destination);
+            link.values[1] = model.intern(title);
+            let wrap = Wrap {
+                record: link,
+                content_start: at(source, bracket.end),
+                content_end: at(source, start),
+            };
+            self.label.bracket = None;
+            self.apply(model, source, &mut matches, Some(wrap));
+            self.run = Run::new(end.offset);
+            self.advance(source, end);
+        } else {
+            self.close_text(model, source);
+        }
+        self.matches = matches;
+    }
+
+    /// Shows the `]` at the cursor as text, and drops the innermost bracket, which can no longer
+    /// start a link.
+    fn close_text(&mut self, model: &mut Model, source: &Source) {
+        let start = self.cursor;
+        self.show(model, source, start + 1);
+        self.advance(source, At::on_cursor_line(start + 1));
+        if let Some(bracket) = self.delimiters.bracket() {
+            if self.label.bracket == Some(bracket.index) {
+                self.label.bracket = None;
+            }
+            let mut matches = std::mem::take(&mut self.matches);
+            self.delimiters.drop_bracket(nesting(model), &mut matches);
+            self.apply(model, source, &mut matches, None);
+            self.matches = matches;
+        }
+    }
+
+    /// Shows the line ending after the cursor's line as a soft or a hard break, and moves the
+    /// cursor to the next line.
+    fn line_ending(&mut self, model: &mut Model, source: &Source) {
+        let bytes = source.text().as_bytes();
+        let line = self.lines[0];
+        let spaces = line.end >= line.content_end + 2 && bytes[line.end - 2..line.end] == *b"  ";
+        if std::mem::take(&mut self.hard) || spaces {
+            let mut replaced = record(
+                Kind::Replaced,
+                at(source, line.end),
+                at(source, line.ending_end),
+            );
+            replaced.values[0] = model.intern("\n");
+            model.push(replaced);
+        } else {
+            soft_break(model, source, &mut self.run, line);
+        }
+        self.delimiters.note(1);
+        let next = self.lines.get(1).map_or(self.first, |line| line.first);
+        self.advance(
+            source,
+            At {
+                line: 1,
+                offset: next,
+            },
+        );
+        self.run = Run::new(next);
+    }
+
+    /// Puts the containers of new matches, and of a new link, around the records they hold.
+    ///
+    /// Empties `matches` and keeps its buffer for the next step.
+    fn apply(
+        &mut self,
+        model: &mut Model,
+        source: &Source,
+        matches: &mut Vec<Match>,
+        link: Option<Wrap>,
+    ) {
+        let mut wraps = std::mem::take(&mut self.wraps);
+        wraps.clear();
+        wraps.extend(matches.drain(..).map(|found| Wrap {
+            record: record(
+                if found.strong {
+                    Kind::Strong
+                } else {
+                    Kind::Emphasis
+                },
+                at(source, found.start),
+                at(source, found.end),
+            ),
+            content_start: at(source, found.content_start),
+            content_end: at(source, found.content_end),
+        }));
+        wraps.extend(link);
+        if !wraps.is_empty() {
+            model.wrap(&mut wraps);
+            self.run = Run {
+                end: self.cursor,
+                segment: model.last_segment(at(source, self.cursor)),
+            };
+        }
+        self.wraps = wraps;
+    }
+
+    /// Shows the text after the cursor as it is, while a construct holds the cursor.
+    fn show_tail(&mut self, model: &mut Model, source: &Source) {
+        let mut tail = if let Some(tail) = self.tail {
+            tail
+        } else {
+            let mut run = self.run;
+            for index in 0..self.lines.len() {
+                let line = self.lines[index];
+                model.show(source, &mut run, line.content_end);
+                soft_break(model, source, &mut run, line);
+                run = Run::new(
+                    self.lines
+                        .get(index + 1)
+                        .map_or(self.first, |line| line.first),
+                );
+            }
+            run
+        };
+        model.show(source, &mut tail, self.read);
+        self.tail = Some(tail);
+    }
+
+    /// Moves the cursor to `to`, which adds the bytes it passes to the text of the latest
+    /// bracket.
+    fn advance(&mut self, source: &Source, to: At) {
+        if self.label.bracket.is_some() {
+            let bytes = source.text().as_bytes();
+            let mut at = At::on_cursor_line(self.cursor);
+            let mut label = std::mem::take(&mut self.label);
+            while at < to && label.characters <= LABEL_LIMIT {
+                let Some(byte) = self.next_byte(bytes, &mut at) else {
+                    break;
+                };
+                label.characters += usize::from(byte & 0xC0 != 0x80);
+                label.text.push(byte);
+            }
+            if label.characters > LABEL_LIMIT {
+                label.text.clear();
+            }
+            self.label = label;
+        }
+        for _ in 0..to.line {
+            self.lines.pop_front();
+        }
+        self.cursor = to.offset;
+    }
+
+    fn show(&mut self, model: &mut Model, source: &Source, to: usize) {
+        model.show(source, &mut self.run, to);
+    }
+
+    /// Returns the end of the content of the cursor's line that arrived.
+    fn limit(&self) -> usize {
+        self.lines
+            .front()
+            .map_or(self.read, |line| line.content_end)
+    }
+
+    fn line_first(&self) -> usize {
+        self.lines.front().map_or(self.first, |line| line.first)
+    }
+
+    /// Returns whether no more content of the cursor's line arrives.
+    fn closed(&self) -> bool {
+        !self.lines.is_empty() || self.ended || self.terminators.is_some()
+    }
+
+    /// Returns the byte of the content at `at` and moves `at` past it, or returns `None` at the
+    /// end of the bytes received so far.
+    fn next_byte(&self, bytes: &[u8], at: &mut At) -> Option<u8> {
+        if let Some(line) = self.lines.get(at.line) {
+            let byte = bytes[at.offset];
+            at.offset += 1;
+            if at.offset >= line.ending_end {
+                at.line += 1;
+                at.offset = self
+                    .lines
+                    .get(at.line)
+                    .map_or(self.first, |line| line.first);
+            }
+            Some(byte)
+        } else if at.offset < self.read {
+            at.offset += 1;
+            Some(bytes[at.offset - 1])
+        } else {
+            None
+        }
+    }
+
+    /// Finds where each kind of closing text last occurs from the cursor to the end.
+    fn terminators(&self, source: &Source) -> Terminators {
+        let bytes = source.text().as_bytes();
+        let mut terminators = Terminators::default();
+        let mut at = At::on_cursor_line(self.cursor);
+        let mut ticks: Option<(usize, usize)> = None;
+        let mut previous = [0; 2];
+        loop {
+            let offset = at.offset;
+            let Some(byte) = self.next_byte(bytes, &mut at) else {
+                break;
+            };
+            if byte == b'`' {
+                ticks = Some(ticks.map_or((offset, 1), |(start, count)| (start, count + 1)));
+            } else if let Some((start, count)) = ticks.take() {
+                terminators.ticks.insert(count, start);
+            }
+            match byte {
+                b'"' => terminators.double = Some(offset),
+                b'\'' => terminators.single = Some(offset),
+                b')' => terminators.parenthesis = Some(offset),
+                b'>' => {
+                    terminators.angle = Some(offset);
+                    if previous == *b"--" {
+                        terminators.comment = Some(offset);
+                    }
+                    if previous == *b"]]" {
+                        terminators.cdata = Some(offset);
+                    }
+                    if previous[1] == b'?' {
+                        terminators.instruction = Some(offset);
+                    }
+                }
+                _ => {}
+            }
+            previous = [previous[1], byte];
+        }
+        if let Some((start, count)) = ticks {
+            terminators.ticks.insert(count, start);
+        }
+        terminators
+    }
+
+    /// Returns the parts of the lines from `start` in the cursor's line up to `end`.
+    fn pieces(&self, start: usize, end: At) -> Vec<Piece> {
+        let mut pieces = Vec::new();
+        for (index, line) in self.lines.iter().take(end.line).enumerate() {
+            pieces.push(Piece {
+                start: if index == 0 { start } else { line.first },
+                end: line.end,
+                ending: Some((line.end, line.ending_end)),
+            });
+        }
+        let first = if end.line == 0 {
+            start
+        } else {
+            self.lines
+                .get(end.line)
+                .map_or(self.first, |line| line.first)
+        };
+        pieces.push(Piece {
+            start: first,
+            end: end.offset,
+            ending: None,
+        });
+        pieces
+    }
+
+    /// Shows a code span from the cursor to `end`, whose backtick runs are `length` long.
+    ///
+    /// Each line ending inside the span shows as a space. When the content both starts and ends
+    /// with a space and holds more than spaces, the first and the last space stay uncovered.
+    fn code_span(&self, model: &mut Model, source: &Source, length: usize, end: At) {
+        let bytes = source.text().as_bytes();
+        let start = self.cursor;
+        let mut pieces = self.pieces(
+            start + length,
+            At {
+                line: end.line,
+                offset: end.offset - length,
+            },
+        );
+        let units = |piece: &Piece| {
+            bytes[piece.start..piece.end]
+                .iter()
+                .map(|&byte| byte == b' ')
+                .chain(piece.ending.map(|_| true))
+        };
+        let first = pieces.iter().flat_map(units).next();
+        let last = pieces.iter().flat_map(units).next_back();
+        let blank = pieces.iter().flat_map(units).all(|space| space);
+        if first == Some(true) && last == Some(true) && !blank {
+            if let Some(index) = pieces
+                .iter()
+                .position(|piece| piece.start < piece.end || piece.ending.is_some())
+            {
+                let piece = &mut pieces[index];
+                if piece.start < piece.end {
+                    piece.start += 1;
+                } else {
+                    piece.ending = None;
+                }
+            }
+            if let Some(index) = pieces
+                .iter()
+                .rposition(|piece| piece.start < piece.end || piece.ending.is_some())
+            {
+                let piece = &mut pieces[index];
+                if piece.ending.is_some() {
+                    piece.ending = None;
+                } else {
+                    piece.end -= 1;
+                }
+            }
+        }
+        let depth = model.depth();
+        model.open(record(
+            Kind::CodeSpan,
+            at(source, start),
+            at(source, end.offset),
+        ));
+        for piece in pieces {
+            let mut run = Run::new(piece.start);
+            model.show(source, &mut run, piece.end);
+            if let Some((end, ending_end)) = piece.ending {
+                let mut space = record(Kind::Replaced, at(source, end), at(source, ending_end));
+                space.values[0] = model.intern(" ");
+                model.push(space);
+            }
+        }
+        model.close(depth);
+    }
+
+    /// Shows a piece of raw HTML from the cursor to `end`.
+    fn html(&self, model: &mut Model, source: &Source, end: At) {
+        let depth = model.depth();
+        model.open(record(
+            Kind::InlineHtml,
+            at(source, self.cursor),
+            at(source, end.offset),
+        ));
+        for piece in self.pieces(self.cursor, end) {
+            let mut run = Run::new(piece.start);
+            model.show(
+                source,
+                &mut run,
+                piece.ending.map_or(piece.end, |(_, ending_end)| ending_end),
+            );
+        }
+        model.close(depth);
+    }
+}
+
+/// The part of one line that a code span or an HTML tag covers.
+#[derive(Clone, Copy, Debug)]
+struct Piece {
+    start: usize,
+    end: usize,
+    /// The line ending after the piece, when the construct goes on past it.
+    ending: Option<(usize, usize)>,
+}
+
+impl Terminators {
+    /// Returns whether what a tag waits for occurs at or after `offset`.
+    fn allows_tag(&self, wait: tag::Wait, offset: usize) -> bool {
+        let last = match wait {
+            tag::Wait::Bracket => self.angle,
+            tag::Wait::Quote(b'"') => self.double,
+            tag::Wait::Quote(_) => self.single,
+            tag::Wait::Comment => self.comment,
+            tag::Wait::Cdata => self.cdata,
+            tag::Wait::Instruction => self.instruction,
+        };
+        last.is_some_and(|last| last >= offset)
+    }
+
+    /// Returns whether what the text after a `]` waits for occurs at or after `offset`.
+    fn allows_tail(&self, wait: tail::Wait, offset: usize) -> bool {
+        let last = match wait {
+            tail::Wait::Parenthesis | tail::Wait::Title(b')') => self.parenthesis,
+            tail::Wait::Title(b'"') => self.double,
+            tail::Wait::Title(_) => self.single,
+            tail::Wait::Bracket => return true,
+        };
+        last.is_some_and(|last| last >= offset)
+    }
+}
+
+/// Shows the line ending of `line` as a soft break, which continues the text before it unless
+/// spaces come between them.
+fn soft_break(model: &mut Model, source: &Source, run: &mut Run, line: Span) {
+    if line.content_end == line.end {
+        model.show(source, run, line.ending_end);
+    } else {
+        model.push(text(source, line.end, line.ending_end));
+    }
+}
+
+/// Shows an autolink that covers `range`.
+///
+/// The character references in a URI autolink show as the text they stand for, both in its
+/// destination and in its text.
+fn autolink(model: &mut Model, source: &Source, range: std::ops::Range<usize>, found: Found) {
+    let text = source.text();
+    let content = range.start + 1..range.end - 1;
+    let address = &text[content.clone()];
+    let mut link = record(Kind::Link, at(source, range.start), at(source, range.end));
+    link.flags = 1;
+    link.values[0] = if found == Found::Email {
+        model.intern(&format!("mailto:{address}"))
+    } else {
+        model.intern(&escape::decode(address))
+    };
+    let depth = model.depth();
+    model.open(link);
+    let mut run = Run::new(content.start);
+    if found == Found::Uri {
+        let mut index = content.start;
+        while let Some(ampersand) = text[index..content.end]
+            .find('&')
+            .map(|offset| index + offset)
+        {
+            let mut shown = String::new();
+            match escape::reference(text, ampersand, &mut shown) {
+                Some(end) if end <= content.end => {
+                    model.show(source, &mut run, ampersand);
+                    let mut replaced =
+                        record(Kind::Replaced, at(source, ampersand), at(source, end));
+                    replaced.values[0] = model.intern(&shown);
+                    model.push(replaced);
+                    run = Run::new(end);
+                    index = end;
+                }
+                _ => index = ampersand + 1,
+            }
+        }
+    }
+    model.show(source, &mut run, content.end);
+    model.close(depth);
+}
+
+/// Returns how many levels deep the records inside the innermost open record may nest.
+fn nesting(model: &Model) -> u8 {
+    u8::try_from((DEPTH_LIMIT + 1).saturating_sub(model.depth())).unwrap_or(u8::MAX)
+}

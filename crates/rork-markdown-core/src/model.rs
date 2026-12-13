@@ -1,7 +1,7 @@
 //! The document that the parser shows, which grows only at its right edge while a reply streams
 //! in.
 
-use crate::document::{Block, Document, Kind, Record};
+use crate::document::{Block, Document, Kind, Record, Strings};
 use crate::memory;
 use crate::source::Source;
 use crate::writer::Position;
@@ -22,6 +22,9 @@ pub struct Model {
     changed: Option<Position>,
     /// The indices of the open records of the last block, from its root down.
     path: Vec<usize>,
+    /// Buffers that [`Model::wrap`] empties and reuses, so wrapping allocates only as it grows.
+    stream: Vec<Record>,
+    opened: Vec<(usize, Wrap)>,
 }
 
 /// A position in the indentation of a line, which may lie inside a tab.
@@ -42,13 +45,16 @@ pub struct Run {
     pub segment: Option<usize>,
 }
 
-/// The right edge of the last block at one moment, which [`Model::restore`] can return to.
+/// A container that [`Model::wrap`] puts around part of the content of the innermost open record.
 #[derive(Clone, Copy, Debug)]
-pub struct Checkpoint {
-    /// The number of records that the last block held.
-    length: usize,
-    /// The run that showed the text up to that moment.
-    pub run: Run,
+pub struct Wrap {
+    /// The container. Its range runs from the start of its opening delimiter to the end of its
+    /// closing one, and its size and depth are set by the wrap.
+    pub record: Record,
+    /// Where the content between the delimiters starts.
+    pub content_start: u32,
+    /// Where the content between the delimiters ends.
+    pub content_end: u32,
 }
 
 impl Model {
@@ -58,6 +64,8 @@ impl Model {
             next_id: 1,
             changed: None,
             path: Vec::new(),
+            stream: Vec::new(),
+            opened: Vec::new(),
         }
     }
 
@@ -67,7 +75,10 @@ impl Model {
 
     /// Returns the bytes that the document and the open records reserve on the heap.
     pub fn memory(&self) -> usize {
-        self.document.memory() + memory::reserved(&self.path)
+        self.document.memory()
+            + memory::reserved(&self.path)
+            + memory::reserved(&self.stream)
+            + memory::reserved(&self.opened)
     }
 
     /// Returns the first record that changed since the last call, if any changed.
@@ -139,42 +150,117 @@ impl Model {
         self.path.len()
     }
 
-    /// Returns the right edge of the last block as it is now, with the run that shows its text.
-    pub fn checkpoint(&self, run: Run) -> Checkpoint {
-        Checkpoint {
-            length: self
-                .document
-                .blocks
-                .last()
-                .map_or(0, |block| block.records.len()),
-            run,
+    /// Drops the content of the innermost open record from `from` on.
+    ///
+    /// A text segment that starts before `from` and ends after it keeps its part before `from`.
+    /// Every record that starts at `from` or later must lie below the innermost open record.
+    pub fn cut(&mut self, from: u32) {
+        let (Some(&parent), Some(block)) = (self.path.last(), self.document.blocks.last_mut())
+        else {
+            return;
+        };
+        let first = parent + 1;
+        let index = first + block.records[first..].partition_point(|record| record.start < from);
+        let removed = count(block.records.len() - index);
+        block.records.truncate(index);
+        for &open in &self.path {
+            block.records[open].size -= removed;
+        }
+        let mut changed = (removed > 0).then_some(index);
+        if index > first {
+            let last = &mut block.records[index - 1];
+            if last.kind == Kind::Text
+                && usize::from(last.depth) == self.path.len()
+                && last.end > from
+            {
+                last.end = from;
+                changed = Some(index - 1);
+            }
+        }
+        if let Some(record) = changed {
+            self.touch(record);
         }
     }
 
-    /// Takes the last block back to a checkpoint, which drops the records added since and moves
-    /// the end of the segment that the checkpoint's run extends back to where it was.
+    /// Puts containers around parts of the content of the innermost open record.
     ///
-    /// The records added since must all lie inside the innermost open record, and that record
-    /// must have been open at the checkpoint.
-    pub fn restore(&mut self, source: &Source, checkpoint: Checkpoint) {
-        let end = at(source, checkpoint.run.end);
-        let Some(block) = self.document.blocks.last_mut() else {
+    /// The records in a wrap's content move one level deeper, into the wrap's record. The text of
+    /// its delimiters shows nothing, so a text segment that holds part of a delimiter splits
+    /// around it. Two wraps either follow one another or nest, one inside the content of the
+    /// other. A wrap's delimiters lie in text segments right below the innermost open record, and
+    /// no wrap crosses a record other than such a segment.
+    pub fn wrap(&mut self, wraps: &mut [Wrap]) {
+        wraps.sort_unstable_by_key(|wrap| wrap.record.start);
+        let Some(from) = wraps.first().map(|wrap| wrap.record.start) else {
             return;
         };
-        let removed = count(block.records.len().saturating_sub(checkpoint.length));
-        block.records.truncate(checkpoint.length);
+        let (Some(&parent), Some(block)) = (self.path.last(), self.document.blocks.last_mut())
+        else {
+            return;
+        };
+        let base = self.path.len();
+        let first = parent + 1;
+        let index = first + block.records[first..].partition_point(|record| record.start < from);
+        let removed = count(block.records.len() - index);
+        let stream = &mut self.stream;
+        stream.clear();
+        let mut changed = index;
+        if index > first {
+            let last = &mut block.records[index - 1];
+            if last.kind == Kind::Text && usize::from(last.depth) == base && last.end > from {
+                let mut rest = *last;
+                rest.start = from;
+                last.end = from;
+                stream.push(rest);
+                changed = index - 1;
+            }
+        }
+        stream.extend(block.records.drain(index..));
+        self.opened.clear();
+        let mut replay = Replay {
+            records: &mut block.records,
+            wraps,
+            base,
+            next: 0,
+            opened: &mut self.opened,
+            skip: 0,
+        };
+        let mut position = 0;
+        while let Some(&record) = stream.get(position) {
+            let size = (record.size as usize).max(1);
+            if record.kind == Kind::Text && usize::from(record.depth) == base {
+                replay.text(record);
+            } else {
+                replay.events_until(record.start);
+                let shift = u16::try_from(replay.opened.len()).unwrap_or(u16::MAX);
+                for &inner in &stream[position..(position + size).min(stream.len())] {
+                    let mut inner = inner;
+                    inner.depth = inner.depth.saturating_add(shift);
+                    replay.records.push(inner);
+                }
+            }
+            position += size;
+        }
+        replay.events_until(u32::MAX);
+        let added = count(block.records.len() - index);
         for &open in &self.path {
             let record = &mut block.records[open];
-            record.size = record.size.saturating_sub(removed);
+            record.size = record.size - removed + added;
         }
-        if let Some(segment) = checkpoint
-            .run
-            .segment
-            .and_then(|index| block.records.get_mut(index))
-        {
-            segment.end = end;
-        }
-        self.touch(checkpoint.length);
+        self.touch(changed);
+    }
+
+    /// Returns the index of the last record of the last block when it is a text segment right
+    /// below the innermost open record that ends at `end`.
+    pub fn last_segment(&self, end: u32) -> Option<usize> {
+        let block = self.document.blocks.last()?;
+        let index = block.records.len().checked_sub(1)?;
+        let record = block.records[index];
+        (self.path.last().is_some_and(|&parent| parent < index)
+            && record.kind == Kind::Text
+            && usize::from(record.depth) == self.path.len()
+            && record.end == end)
+            .then_some(index)
     }
 
     /// Moves the end of a segment in the last block, and the ends of the open records that hold
@@ -334,6 +420,111 @@ impl Model {
     pub fn intern(&mut self, text: &str) -> u32 {
         self.document.strings.intern(text)
     }
+
+    /// Takes the table of strings, which leaves the model with one that holds only the empty
+    /// string.
+    pub fn take_strings(&mut self) -> Strings {
+        std::mem::take(&mut self.document.strings)
+    }
+
+    /// Replaces the table of strings and notes that every block may have changed.
+    ///
+    /// A model that reads the reply again takes the table of the model it replaces, so that each
+    /// string id that the writer kept still names the same string.
+    pub fn reuse_strings(&mut self, strings: Strings) {
+        self.document.strings = strings;
+        self.note(Position {
+            block: 0,
+            record: 0,
+        });
+    }
+}
+
+/// The state of one call to [`Model::wrap`] while it puts records back.
+struct Replay<'a> {
+    records: &'a mut Vec<Record>,
+    wraps: &'a [Wrap],
+    /// The depth of the records right below the innermost open record.
+    base: usize,
+    /// The first wrap that is not open yet.
+    next: usize,
+    /// The index of each open wrap's record, with the wrap.
+    opened: &'a mut Vec<(usize, Wrap)>,
+    /// Text before this offset belongs to a delimiter and shows nothing.
+    skip: u32,
+}
+
+impl Replay<'_> {
+    /// Puts back a text segment right below the innermost open record, split around the
+    /// delimiters of the wraps that start or end inside it.
+    fn text(&mut self, segment: Record) {
+        let mut start = segment.start;
+        while let Some((at, open)) = self.event()
+            && at < segment.end
+        {
+            self.segment(segment, start, at);
+            self.apply(open);
+            start = start.max(at);
+        }
+        self.segment(segment, start, segment.end);
+    }
+
+    /// Opens and closes the wraps whose events lie at or before `offset`.
+    fn events_until(&mut self, offset: u32) {
+        while let Some((at, open)) = self.event()
+            && at <= offset
+        {
+            self.apply(open);
+        }
+    }
+
+    /// Returns where the next wrap opens or the innermost open wrap's content ends, whichever
+    /// comes first, and whether it is an opening.
+    fn event(&self) -> Option<(u32, bool)> {
+        let open = self.wraps.get(self.next).map(|wrap| wrap.record.start);
+        let close = self.opened.last().map(|(_, wrap)| wrap.content_end);
+        match (open, close) {
+            (Some(open), Some(close)) if open < close => Some((open, true)),
+            (_, Some(close)) => Some((close, false)),
+            (Some(open), None) => Some((open, true)),
+            (None, None) => None,
+        }
+    }
+
+    fn apply(&mut self, open: bool) {
+        if open {
+            let wrap = self.wraps[self.next];
+            self.next += 1;
+            let mut record = wrap.record;
+            record.depth = depth(self.base + self.opened.len());
+            record.size = 1;
+            self.opened.push((self.records.len(), wrap));
+            self.records.push(record);
+            self.skip = self.skip.max(wrap.content_start);
+        } else if let Some((index, wrap)) = self.opened.pop() {
+            self.records[index].size = count(self.records.len() - index);
+            self.skip = self.skip.max(wrap.record.end);
+        }
+    }
+
+    /// Puts back the part of a text segment from `start` to `end` that no delimiter holds.
+    fn segment(&mut self, segment: Record, start: u32, end: u32) {
+        let start = start.max(self.skip);
+        if start < end {
+            self.records.push(Record {
+                start,
+                end,
+                depth: depth(self.base + self.opened.len()),
+                size: 1,
+                ..segment
+            });
+        }
+    }
+}
+
+/// Converts a depth to the width that records use.
+fn depth(value: usize) -> u16 {
+    u16::try_from(value).unwrap_or(u16::MAX)
 }
 
 impl Run {

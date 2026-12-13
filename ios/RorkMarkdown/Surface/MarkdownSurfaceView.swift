@@ -37,8 +37,11 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
-    /// Called with a link's destination, as the source wrote it, when the reader taps the link or
-    /// activates it with VoiceOver.
+    /// Called with a link's destination when the reader taps the link or activates it with
+    /// VoiceOver.
+    ///
+    /// The destination has its backslash escapes and character references resolved, and the
+    /// destination of an email autolink starts with `mailto:`.
     package var onOpenLink: ((String) -> Void)?
 
     /// Called after the reply changes, with the distance in points that the content at the top of

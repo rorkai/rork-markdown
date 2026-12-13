@@ -24,6 +24,7 @@ use crate::inline::{Inlines, Span};
 use crate::leaf::{self, Begin, CODE_INDENT, Context, Pending, Verdict};
 use crate::memory;
 use crate::model::{Cursor, DEPTH_LIMIT, Model, Run, at, count, next_stop, record, text};
+use crate::reference::{self, Definition, References};
 use crate::source::Source;
 use crate::writer::Position;
 
@@ -42,6 +43,8 @@ pub struct Blocks {
     /// Whether the reply nests deeper than records may, so that the rest of it shows as plain
     /// text.
     plain: bool,
+    /// The link reference definitions that the reply holds so far.
+    references: References,
 }
 
 /// An open quote, list or list item.
@@ -296,6 +299,7 @@ impl Blocks {
             stack: Vec::new(),
             open: Open::None,
             plain: false,
+            references: References::default(),
         }
     }
 
@@ -316,6 +320,7 @@ impl Blocks {
             _ => 0,
         };
         self.model.memory()
+            + self.references.memory()
             + memory::reserved(&self.line.started)
             + memory::reserved(&self.stack)
             + open
@@ -351,7 +356,25 @@ impl Blocks {
     }
 
     /// Ends the reply, so that its last line ends and every open block closes.
+    ///
+    /// When a link looked up a label that only a later definition holds, the reply is read again
+    /// from its start with every definition known, and the model notes that every block may have
+    /// changed.
     pub fn finish(&mut self, source: &Source) {
+        self.close_all(source);
+        if self.references.defines_missed() {
+            let mut references = std::mem::take(&mut self.references);
+            references.forget_missed();
+            let strings = self.model.take_strings();
+            *self = Self::new();
+            self.references = references;
+            self.model.reuse_strings(strings);
+            self.close_all(source);
+        }
+    }
+
+    /// Reads the rest of the reply and closes every open block.
+    fn close_all(&mut self, source: &Source) {
         self.advance(source);
         let end = source.text().len();
         if !self.plain && self.line.start < end {
@@ -757,7 +780,7 @@ impl Blocks {
             && self.line.matched < self.stack.len()
             && let Open::Paragraph(paragraph) = &mut self.open
         {
-            paragraph.continue_with(&mut self.model, source, first);
+            paragraph.continue_with(&mut self.model, source, &mut self.references, first);
             self.line.status = Status::Settled(Role::Text);
             return;
         }
@@ -786,7 +809,7 @@ impl Blocks {
         let role = match verdict {
             Verdict::Text => {
                 if let Open::Paragraph(paragraph) = &mut self.open {
-                    paragraph.continue_with(&mut self.model, source, first);
+                    paragraph.continue_with(&mut self.model, source, &mut self.references, first);
                 } else {
                     self.close_leaf(source);
                     self.open = Open::Paragraph(Paragraph::new(first));
@@ -1016,7 +1039,11 @@ impl Blocks {
         let reach = self.hidden_reach();
         let mut revealed = false;
         let Self {
-            model, line, open, ..
+            model,
+            line,
+            open,
+            references,
+            ..
         } = self;
         let Status::Settled(role) = &mut line.status else {
             return;
@@ -1026,7 +1053,7 @@ impl Blocks {
             Role::Text => {
                 if let Open::Paragraph(paragraph) = open {
                     let shown = paragraph.shown();
-                    paragraph.extend(model, source, to, reach);
+                    paragraph.extend(model, source, references, to, reach);
                     revealed = !shown && paragraph.shown();
                 }
             }
@@ -1040,7 +1067,7 @@ impl Blocks {
                 {
                     inlines
                         .get_or_insert_with(|| Inlines::new(content.start))
-                        .feed(model, source, content.end);
+                        .feed(model, source, references, content.end);
                 }
                 model.raise(at(source, to));
             }
@@ -1069,6 +1096,7 @@ impl Blocks {
             line,
             open,
             stack,
+            references,
             ..
         } = self;
         match &mut line.status {
@@ -1076,7 +1104,7 @@ impl Blocks {
                 if let Open::Paragraph(paragraph) = open {
                     paragraph.last.ending_end = ending.end;
                     if let Some(inlines) = &mut paragraph.inlines {
-                        inlines.end_line(model, source);
+                        inlines.end_line(model, source, references);
                     }
                 }
             }
@@ -1098,7 +1126,7 @@ impl Blocks {
             _ => {
                 if let Open::Heading(inlines) = open {
                     if let Some(inlines) = inlines {
-                        inlines.finish(model, source);
+                        inlines.finish(model, source, references);
                     }
                     *open = Open::None;
                     model.close(stack.len());
@@ -1388,11 +1416,11 @@ impl Blocks {
         let hidden = !paragraph.shown();
         if hidden {
             paragraph.definitions.finish();
-            paragraph.reveal(&mut self.model, source);
+            paragraph.reveal(&mut self.model, source, &mut self.references);
         }
         let shown = paragraph.shown();
         if let Some(inlines) = &mut paragraph.inlines {
-            inlines.finish(&mut self.model, source);
+            inlines.finish(&mut self.model, source, &mut self.references);
         }
         self.open = Open::None;
         if hidden && shown {
@@ -1421,17 +1449,19 @@ impl Blocks {
             Open::Paragraph(mut paragraph) => {
                 if !paragraph.shown() {
                     paragraph.definitions.finish();
-                    paragraph.reveal(&mut self.model, source);
+                    paragraph.reveal(&mut self.model, source, &mut self.references);
                     if paragraph.shown() {
                         self.add_child();
                     }
                 }
                 if let Some(inlines) = &mut paragraph.inlines {
-                    inlines.finish(&mut self.model, source);
+                    inlines.finish(&mut self.model, source, &mut self.references);
                 }
                 shown = paragraph.shown();
             }
-            Open::Heading(Some(mut inlines)) => inlines.finish(&mut self.model, source),
+            Open::Heading(Some(mut inlines)) => {
+                inlines.finish(&mut self.model, source, &mut self.references);
+            }
             _ => {}
         }
         self.model.close(self.stack.len());
@@ -1555,15 +1585,22 @@ impl Paragraph {
     }
 
     /// Starts the paragraph's next line at `first`.
-    fn continue_with(&mut self, model: &mut Model, source: &Source, first: usize) {
+    fn continue_with(
+        &mut self,
+        model: &mut Model,
+        source: &Source,
+        references: &mut References,
+        first: usize,
+    ) {
         let previous = self.last;
         if let Some(inlines) = &mut self.inlines {
-            inlines.line_break(model, source, previous, first);
+            inlines.line_break(model, source, references, previous, first);
         } else {
             self.definitions.line_break();
             self.hidden.push(previous);
             let defined = self.definitions.defined().saturating_sub(self.dropped);
             let defined = defined.min(self.hidden.len());
+            define(source, references, &self.hidden[..defined]);
             self.hidden.drain(..defined);
             self.dropped += defined;
         }
@@ -1575,7 +1612,14 @@ impl Paragraph {
     ///
     /// While the paragraph is hidden, the outermost `reach` open records still grow to hold its
     /// text.
-    fn extend(&mut self, model: &mut Model, source: &Source, to: usize, reach: usize) {
+    fn extend(
+        &mut self,
+        model: &mut Model,
+        source: &Source,
+        references: &mut References,
+        to: usize,
+        reach: usize,
+    ) {
         let bytes = source.text().as_bytes();
         let new = &bytes[self.read..to];
         if let Some(last) = new.iter().rposition(|&byte| byte != b' ' && byte != b'\t') {
@@ -1586,24 +1630,29 @@ impl Paragraph {
         if !self.shown() {
             self.definitions.feed(new);
             if self.definitions.is_done() {
-                self.reveal(model, source);
+                self.reveal(model, source, references);
             }
         }
         self.read = to;
         if let Some(inlines) = &mut self.inlines {
-            inlines.feed(model, source, self.last.content_end);
+            inlines.feed(model, source, references, self.last.content_end);
             model.raise(at(source, to));
         } else {
             model.raise_to(reach, at(source, to));
         }
     }
 
-    /// Shows the lines after the definitions, once the definitions are known.
-    fn reveal(&mut self, model: &mut Model, source: &Source) {
+    /// Shows the lines after the definitions, once the definitions are known, and adds the
+    /// definitions to `references`.
+    fn reveal(&mut self, model: &mut Model, source: &Source, references: &mut References) {
         let skip = self.definitions.defined().saturating_sub(self.dropped);
         if skip > self.hidden.len() {
+            let mut lines = std::mem::take(&mut self.hidden);
+            lines.push(self.last);
+            define(source, references, &lines);
             return;
         }
+        define(source, references, &self.hidden[..skip]);
         let lines = &self.hidden[skip..];
         let first = lines.first().map_or(self.last.first, |line| line.first);
         model.open(record(
@@ -1618,13 +1667,28 @@ impl Paragraph {
             .map(|line| line.first)
             .chain([self.last.first]);
         for (&line, next) in lines.iter().zip(starts) {
-            inlines.feed(model, source, line.content_end);
-            inlines.line_break(model, source, line, next);
+            inlines.feed(model, source, references, line.content_end);
+            inlines.line_break(model, source, references, line, next);
         }
-        inlines.feed(model, source, self.last.content_end);
+        inlines.feed(model, source, references, self.last.content_end);
         self.hidden = Vec::new();
         self.inlines = Some(inlines);
     }
+}
+
+/// Adds the link reference definitions that whole lines of a paragraph hold to `references`.
+fn define(source: &Source, references: &mut References, lines: &[Span]) {
+    if lines.is_empty() {
+        return;
+    }
+    let text = source.text();
+    let mut joined = String::new();
+    for line in lines {
+        joined.push_str(&text[line.first..line.ending_end]);
+    }
+    reference::parse(&joined, |label, definition: Definition| {
+        references.define(label, definition);
+    });
 }
 
 /// Returns a line of a paragraph that starts at `first` and holds nothing yet.
