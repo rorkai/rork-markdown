@@ -37,6 +37,7 @@ The [pull-request](.agents/skills/pull-request/SKILL.md) skill takes a change fr
 - Fix the cause, not the place where the symptom showed up. Nearby code is not a specification, so do not copy a workaround because it is already there.
 - Prove a change on its real surface before you open its pull request. That surface is the demo app on a simulator, the benchmark or the parity harness, as [docs/Testing.md](docs/Testing.md) explains. Add a test only when it fails without your change or covers logic nobody can check by reading it.
 - Write no `//` or `/* */` comments in Swift, Rust or Kotlin. A reason a caller needs goes in a doc comment, and the history of a change goes in its commit message. The one exception is a `// SAFETY:` comment directly above the `unsafe` code it justifies. `make lint` enforces the rule in Swift and Rust, and reviewers enforce it in Kotlin.
+- Write code, identifiers, tests, documents, commit messages and pull requests in US English, as [docs/Writing.md](docs/Writing.md#commits-pull-requests-and-review-replies) describes. `make lint` checks the spelling with typos.
 - Write every text for a reader who has none of your context. The work is the author's, so never write that someone asked for it, that an agent acted for someone, or what was said in a private conversation, and never credit a tool or a model.
 - Never bypass a hook with `--no-verify`, and never merge a pull request. A maintainer merges it with a merge commit, which takes the pull request's title and description.
 - Every commit on a branch lands in `main` as it is, so each one stands on its own. It has a Conventional Commits subject, a message that explains why, and nothing internal. Once review starts, never rewrite the branch's commits or force-push it.
@@ -45,7 +46,7 @@ The [pull-request](.agents/skills/pull-request/SKILL.md) skill takes a change fr
 
 ## Review guidelines
 
-`codex review` reads this file when it reviews a branch, as the [pull-request](.agents/skills/pull-request/SKILL.md) skill describes. Judge a change against these rules. The checks in `xtask` and `ios/CheckSwift` and swift-format already check formatting, `//` and `/* */` comments in Swift and Rust, missing doc comments on public API and the punctuation rules of [docs/Writing.md](docs/Writing.md), so leave those to CI.
+`codex review` reads this file when it reviews a branch, as the [pull-request](.agents/skills/pull-request/SKILL.md) skill describes. Judge a change against these rules. The checks in `xtask` and `ios/CheckSwift` and swift-format already check formatting, spelling in files, `//` and `/* */` comments in Swift and Rust, missing doc comments on public API and the punctuation rules of [docs/Writing.md](docs/Writing.md), so leave those to CI.
 
 ### Prose
 

@@ -13,7 +13,7 @@ Clone the repository, read `mise.toml`, and run `make setup` once. It installs t
 | Command | What it does |
 | --- | --- |
 | `make format` | Formats the Swift sources in place. |
-| `make lint` | Runs swift-format, then checks comments and documentation in Swift and Rust, and Markdown prose. |
+| `make lint` | Runs swift-format, then checks comments and documentation in Swift and Rust, Markdown prose, and spelling in US English with typos. |
 | `make check-commits` | Checks the message of each commit on the branch that is not on `main`. |
 | `make test-check-swift` | Runs the tests of the Swift checks in `ios/CheckSwift`. |
 | `make build` | Builds the package for the iOS simulator. |
