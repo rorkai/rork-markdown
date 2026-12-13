@@ -69,7 +69,7 @@ const LEADERS: [&str; 44] = [
 ];
 
 /// Words and inline syntax, with text that UTF-8 and UTF-16 encode in more than one unit.
-const WORDS: [&str; 31] = [
+const WORDS: [&str; 44] = [
     "word",
     "alpha beta",
     "`code`",
@@ -101,6 +101,19 @@ const WORDS: [&str; 31] = [
     "~",
     "<",
     "[",
+    "]",
+    "*",
+    "_",
+    "***",
+    "![",
+    "](",
+    ")",
+    "](/u \"t\")",
+    "[a]",
+    "[a][]",
+    "[b][a]",
+    "<https://a.example/?b=1&amp;c=2>",
+    "*a **b** c*",
 ];
 
 /// Line ends, weighted toward LF, with a hard break and a missing end among them.
