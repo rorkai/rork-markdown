@@ -15,6 +15,9 @@ package import UIKit
 /// Colours resolve when a tile draws, so a change of appearance or contrast draws the tiles again
 /// without a new layout. A tap on a link calls ``onOpenLink``, and VoiceOver reads each unit as
 /// one element, with headings marked as headers and links that can be activated.
+///
+/// If ``allowsTextSelection`` is on, the reader selects text with a long press or a double tap
+/// and copies it from the edit menu, as in a text view that cannot be edited.
 @MainActor
 package final class MarkdownSurfaceView: UIView {
     /// The reply that the view draws.
@@ -33,6 +36,7 @@ package final class MarkdownSurfaceView: UIView {
             }
             removeAllTiles()
             pendingScroll = .none
+            clearSelection()
             replyDidChange(anchorShift: 0)
         }
     }
@@ -51,11 +55,76 @@ package final class MarkdownSurfaceView: UIView {
     /// the reader keeps seeing the same text.
     ///
     /// If the scroll view showed the end of its content before the change, it scrolls to the new
-    /// end, unless the reader scrolls first. Otherwise it scrolls by the distance that the change
-    /// moved the text at the top of the visible area. It scrolls in the layout pass that gives
+    /// end, unless the reader touches the scroll view first or holds a selection in one of its
+    /// Markdown views. Otherwise it scrolls by the distance that the change moved the text at the
+    /// top of the visible area. It scrolls in the layout pass that gives
     /// the view the reply's new height, so the text stays where it is in every frame. Turn this on
     /// when the host sizes the view to its intrinsic height, as SwiftUI does.
     package var keepsVisibleContentInPlace = false
+
+    /// Whether the reader can select the text and copy it.
+    ///
+    /// The view then becomes the first responder when the reader starts a selection, and it ends
+    /// the selection when it stops being the first responder.
+    package var allowsTextSelection = false {
+        didSet {
+            guard allowsTextSelection != oldValue else {
+                return
+            }
+            updateTextInteraction()
+        }
+    }
+
+    /// The selected text, from its start to its end.
+    var selection: (start: ReplyTextPosition, end: ReplyTextPosition)? {
+        didSet {
+            holdSelectedUnitTexts()
+            if selection != nil {
+                Self.selectingView = self
+            } else if Self.selectingView === self {
+                Self.selectingView = nil
+            }
+        }
+    }
+
+    /// The texts of the units that hold the two ends of the selection, from the layout that the
+    /// selection last matched.
+    private var selectedUnitTexts: (start: ReplyUnitText, end: ReplyUnitText)?
+
+    /// Remembers the current texts of the units that hold the two ends of the selection.
+    func holdSelectedUnitTexts() {
+        guard let selection, let start = reply?.unitText(at: selection.start),
+            let end = reply?.unitText(at: selection.end)
+        else {
+            selectedUnitTexts = nil
+            return
+        }
+        selectedUnitTexts = (start, end)
+    }
+
+    /// Returns whether the text before both ends of the selection is the text that the selection
+    /// last matched.
+    func selectionKeepsItsText() -> Bool {
+        guard let selection, let reply, let texts = selectedUnitTexts else {
+            return false
+        }
+        return reply.hasSameText(before: selection.start, as: texts.start)
+            && reply.hasSameText(before: selection.end, as: texts.end)
+    }
+
+    /// The view whose text the reader has selected, if any.
+    ///
+    /// Only the first responder holds a selection, so there is at most one.
+    private static weak var selectingView: MarkdownSurfaceView?
+
+    /// The object that UIKit tells when the selection changes.
+    package weak var inputDelegate: (any UITextInputDelegate)?
+
+    /// Finds words, sentences and paragraphs in the text for the selection gestures.
+    package private(set) lazy var tokenizer: any UITextInputTokenizer =
+        UITextInputStringTokenizer(textInput: self)
+
+    private var textInteraction: UITextInteraction?
 
     private var pendingScroll = PendingScroll.none
 
@@ -166,7 +235,8 @@ package final class MarkdownSurfaceView: UIView {
                 scrollView.contentOffset.y = scroll.target
             }
         case .toEnd(let offset):
-            if let scrollView, !scrollView.isDragging,
+            if let scrollView, !scrollView.isTracking,
+                Self.selectingView?.scrollView !== scrollView,
                 abs(scrollView.contentOffset.y - offset) < 1
             {
                 let insets = scrollView.adjustedContentInset
@@ -214,6 +284,7 @@ package final class MarkdownSurfaceView: UIView {
         invalidateIntrinsicContentSize()
         cachedElements = nil
         setNeedsLayout()
+        selectionDidMove()
         if keepsVisibleContentInPlace, let scrollView {
             let offset = scrollView.contentOffset.y
             switch pendingScroll {
@@ -329,7 +400,7 @@ package final class MarkdownSurfaceView: UIView {
                 } else {
                     tilesOffScreen.append((tile, distance))
                 }
-                layer.addSublayer(tile)
+                layer.insertSublayer(tile, at: 0)
                 tiles[key] = tile
             }
         }
@@ -339,6 +410,40 @@ package final class MarkdownSurfaceView: UIView {
         for (key, tile) in tiles where !needed.contains(key) {
             tiles[key] = nil
             recycle(tile)
+        }
+    }
+
+    /// Whether the view can become the first responder, which it can while the reader can select
+    /// its text.
+    package override var canBecomeFirstResponder: Bool {
+        allowsTextSelection
+    }
+
+    /// Stops being the first responder and ends the selection.
+    package override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned {
+            clearSelection()
+        }
+        return resigned
+    }
+
+    private func updateTextInteraction() {
+        if allowsTextSelection {
+            let interaction = UITextInteraction(for: .nonEditable)
+            interaction.textInput = self
+            interaction.delegate = self
+            addInteraction(interaction)
+            textInteraction = interaction
+        } else {
+            if let textInteraction {
+                removeInteraction(textInteraction)
+            }
+            textInteraction = nil
+            clearSelection()
+            if isFirstResponder {
+                _ = resignFirstResponder()
+            }
         }
     }
 

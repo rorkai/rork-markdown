@@ -21,6 +21,9 @@ import UIKit
 /// let a view read `foregroundStyle` or `tint`, so text colours come from
 /// ``SwiftUICore/View/markdownTextAttributes(_:for:)`` and the block styles instead.
 ///
+/// The reader can select and copy the text unless
+/// ``SwiftUICore/View/markdownTextSelection(_:)`` turns selection off.
+///
 /// The parser reads block structure, such as headings, lists and code blocks, and the inline
 /// syntax that needs no delimiter matching, such as code spans and autolinks. Emphasis, links in
 /// brackets and images still show as their source text, so link taps and the text attributes
@@ -87,6 +90,7 @@ private struct MarkdownSurface: UIViewRepresentable {
         if view.reply !== document.layout {
             view.reply = document.layout
         }
+        view.allowsTextSelection = context.environment.markdownAllowsTextSelection
     }
 
     func sizeThatFits(
