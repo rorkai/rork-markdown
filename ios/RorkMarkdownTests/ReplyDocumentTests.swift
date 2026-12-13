@@ -30,6 +30,29 @@ func replyShowsLatestText() async {
 }
 
 @MainActor
+@Test("A reply replaced by other text shows none of the old text before its first screen")
+func replacedReplyShowsNoOldText() async {
+    let jobs = HeldJobs()
+    jobs.isHolding = false
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        schedule: jobs.schedule
+    )
+    document.update(text: "# Plan\n\nFirst step", isComplete: true)
+    await document.layout.laidOut()
+    document.layout.didDraw()
+    jobs.isHolding = true
+    document.update(text: "Another reply\n\nWith a second paragraph", isComplete: true)
+    #expect(document.layout.allUnits().isEmpty)
+    document.layout.layOutFirstScreen(in: 0..<800)
+    let shown = document.layout.allUnits().map {
+        $0.layout.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    #expect(shown == ["Another reply", "With a second paragraph"])
+}
+
+@MainActor
 @Test("A complete reply given the same text again keeps its layouts")
 func sameCompleteTextKeepsLayouts() async {
     let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)

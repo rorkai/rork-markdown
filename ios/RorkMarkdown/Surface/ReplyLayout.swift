@@ -35,7 +35,9 @@ package struct PlacedUnit {
 /// swaps in their exact heights at once. A view that takes its height from the reply calls
 /// ``layOutFromTop()`` before it reports its size, so that a short reply needs no estimate. A
 /// scroll can show blocks with estimated heights before the job reaches them, and the view then
-/// lays out their visible units the same way.
+/// lays out their visible units the same way. If changes start a new generation, the reply drops
+/// every layout and starts over this way, so it never shows the lines of the text that a reset
+/// replaced.
 ///
 /// Every change reports how far it moved the content at ``anchor``, so that a scroll view can keep
 /// the content the reader is looking at where it is.
@@ -249,6 +251,9 @@ package final class ReplyLayout {
     ) {
         let anchorLocation = locateAnchor()
         var firstMoved = 0
+        if changes.startsNewGeneration {
+            forgetBlocks()
+        }
         if changes.isFullReplacement || !mirrors(blocks, after: changes) {
             replaceBlocks(with: blocks, source: source)
         } else {
@@ -430,6 +435,21 @@ package final class ReplyLayout {
         pending = replacementPending
         positions = [:]
         reindex(from: 0)
+    }
+
+    /// Forgets every block and its layout, so that the next blocks have estimated heights and lay
+    /// out their first screen again, as the blocks of a new reply do.
+    ///
+    /// A view that already drew the reply keeps it marked as drawn, so a measurement at another
+    /// width still leaves the layout alone.
+    private func forgetBlocks() {
+        entries = []
+        positions = [:]
+        pending = [:]
+        blockCount = 0
+        hasLaidOut = false
+        hasLaidOutFirstScreen = false
+        leftBlocksForFirstScreen = false
     }
 
     /// Removes blocks and returns the first index that moved.

@@ -47,7 +47,7 @@ private func lines(of reply: ReplyLayout) -> [CGFloat] {
 
 /// Holds the start of each layout job until the test lets it run.
 @MainActor
-private final class HeldJobs {
+final class HeldJobs {
     private var starts: [@MainActor @Sendable () -> Void] = []
     private var holdWaiters: [CheckedContinuation<Void, Never>] = []
     var isHolding = true
