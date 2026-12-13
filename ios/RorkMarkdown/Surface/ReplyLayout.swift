@@ -88,7 +88,7 @@ package final class ReplyLayout {
     /// The width in points that the text wraps at.
     package private(set) var width: CGFloat
 
-    /// The fonts, colours and spacing of the reply.
+    /// The fonts, colors and spacing of the reply.
     package private(set) var style: LayoutStyle
 
     /// The height in points of the whole reply, with estimated heights for blocks that are not
@@ -368,7 +368,7 @@ package final class ReplyLayout {
     ///
     /// - Parameters:
     ///   - width: The width in points that the text wraps at.
-    ///   - style: The fonts, colours and spacing of the reply.
+    ///   - style: The fonts, colors and spacing of the reply.
     ///   - schedule: Runs the start of each layout job later. A job takes the blocks that wait
     ///     for layout when it starts, so blocks that a first layout lays out before then stay out
     ///     of it. Tests pass their own function to choose that moment.
@@ -531,7 +531,7 @@ package final class ReplyLayout {
         hasBeenDrawn = true
     }
 
-    /// Lays out the whole reply again with new fonts, colours or spacing.
+    /// Lays out the whole reply again with new fonts, colors or spacing.
     package func setStyle(_ style: LayoutStyle) {
         self.style = style
         layOutEverythingAgain()

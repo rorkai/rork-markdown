@@ -4,7 +4,7 @@ Thank you for helping. The library is in early development, so open an issue bef
 
 ## Set up
 
-You need a Mac with Xcode 27.2 and an iOS 26 or later simulator runtime. The Android library also needs the Android SDK, which Gradle finds through `ANDROID_HOME` or through `sdk.dir` in `android/local.properties`. Once the SDK's licences are accepted, Gradle installs the SDK platform that the library compiles against. CI lints with Xcode 27.2. swift-format ships with Xcode and its output can change between versions, so format with the same Xcode.
+You need a Mac with Xcode 27.2 and an iOS 26 or later simulator runtime. The Android library also needs the Android SDK, which Gradle finds through `ANDROID_HOME` or through `sdk.dir` in `android/local.properties`. Once the SDK's licenses are accepted, Gradle installs the SDK platform that the library compiles against. CI lints with Xcode 27.2. swift-format ships with Xcode and its output can change between versions, so format with the same Xcode.
 
 The Rust crates also need rustup, which installs the toolchain that `rust-toolchain.toml` pins the first time Cargo runs. Every other command-line tool, including the JDK that Gradle runs on, comes from [mise](https://mise.jdx.dev), which `mise.toml` configures and `mise.lock` pins to exact versions with their checksums. Install mise 2026.11.14 or later. Swift and swift-format still come from Xcode. Gradle comes from the wrapper in `android/`, which downloads the pinned version the first time it runs and checks it against the SHA-256 in `gradle-wrapper.properties`.
 

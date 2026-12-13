@@ -37,7 +37,7 @@ struct ScenarioStyle: ViewModifier {
     }
 }
 
-/// Headings one step smaller than the default, in the accent colour, with room above them.
+/// Headings one step smaller than the default, in the accent color, with room above them.
 struct CompactHeadingStyle: MarkdownHeadingStyle {
     func makeBody(configuration: Configuration) -> MarkdownBlock {
         let font: Font =

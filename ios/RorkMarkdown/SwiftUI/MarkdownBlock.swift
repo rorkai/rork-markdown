@@ -4,7 +4,7 @@ public import SwiftUI
 ///
 /// A block style receives the default look of its blocks as `configuration.content` and returns
 /// it with the changes it wants. A property that no style sets keeps the default, and the default
-/// colour and line height are those of the reply's text.
+/// color and line height are those of the reply's text.
 ///
 /// ```swift
 /// struct ChatHeadingStyle: MarkdownHeadingStyle {
@@ -35,10 +35,10 @@ public struct MarkdownBlock: Hashable, Sendable {
         return block
     }
 
-    /// Returns the block with a colour for its text.
+    /// Returns the block with a color for its text.
     ///
-    /// The colour follows the appearance and the contrast setting of the view without a new
-    /// layout, as any SwiftUI colour does.
+    /// The color follows the appearance and the contrast setting of the view without a new
+    /// layout, as any SwiftUI color does.
     public func foregroundStyle(_ color: Color) -> MarkdownBlock {
         var block = self
         block.foregroundColor = color

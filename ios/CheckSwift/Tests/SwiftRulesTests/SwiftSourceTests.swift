@@ -19,7 +19,7 @@ struct SwiftSourceTests {
             lines: [3, 5]
         ),
         SwiftSample(
-            name: "A licence header, a directive look-alike and undocumented members",
+            name: "A license header, a directive look-alike and undocumented members",
             source: """
                 // Copyright 2026 Example Authors
                 // Permission is hereby granted, free of charge, to any person.

@@ -297,7 +297,7 @@ impl Consumer {
             id,
             records: records.to_vec(),
         };
-        check_neighbours(&state.blocks, at, block.range(), None)?;
+        check_neighbors(&state.blocks, at, block.range(), None)?;
         if records
             .iter()
             .any(|record| !self.holds(record.start, record.end))
@@ -337,7 +337,7 @@ impl Consumer {
         let root = updated
             .first()
             .map_or((0, 0), |root| (root.start, root.end));
-        check_neighbours(&state.blocks, at, root, Some(at))?;
+        check_neighbors(&state.blocks, at, root, Some(at))?;
         let changed_inside_source = run
             .records
             .iter()
@@ -484,7 +484,7 @@ fn position(blocks: &[Block], id: u64) -> Result<usize, Failure> {
         .ok_or(Failure::MissingBlock)
 }
 
-fn check_neighbours(
+fn check_neighbors(
     blocks: &[Block],
     at: usize,
     (start, end): (u32, u32),

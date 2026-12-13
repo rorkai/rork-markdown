@@ -6,7 +6,7 @@ extension NSAttributedString.Key {
     /// The destination of a link, with its backslash escapes and character references resolved.
     ///
     /// Links use this key instead of `.link`. The layout manager draws text under `.link` with its
-    /// own link rendering attributes, which would hide the style's colour.
+    /// own link rendering attributes, which would hide the style's color.
     static let markdownLinkDestination = NSAttributedString.Key("MarkdownLinkDestination")
 }
 
@@ -33,7 +33,7 @@ struct TaskBoxSpan {
 /// ``string``, and so does each paragraph inside a list item or a quote. A line break inside a
 /// paragraph becomes U+2028, so it breaks the line without ending the paragraph.
 package struct BlockText {
-    /// The text with its fonts, colours, paragraph styles and link destinations.
+    /// The text with its fonts, colors, paragraph styles and link destinations.
     package private(set) var string = NSMutableAttributedString()
     private(set) var quotes: [QuoteSpan] = []
     private(set) var taskBoxes: [TaskBoxSpan] = []
@@ -65,7 +65,7 @@ package struct BlockText {
     /// - Parameters:
     ///   - block: The block, whose ranges count UTF-16 code units of `source`.
     ///   - source: The reply's source as UTF-16 code units.
-    ///   - style: The fonts, colours and spacing of the text.
+    ///   - style: The fonts, colors and spacing of the text.
     ///   - width: The width in points that the text wraps at. Nested quotes and lists stop
     ///     indenting at half of it, so deeply nested text still has room. A heading or a code
     ///     block at the root wraps inside the left and right space of its padding.

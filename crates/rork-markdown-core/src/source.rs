@@ -57,7 +57,7 @@ impl Source {
     /// Decodes a chunk of UTF-8 and appends it to the text.
     ///
     /// Returns the UTF-16 ranges of the U+FFFD characters that replaced malformed input, in order
-    /// and with neighbouring ranges joined. The result is empty when the input was well formed.
+    /// and with neighboring ranges joined. The result is empty when the input was well formed.
     pub fn push(&mut self, bytes: &[u8]) -> Vec<Range<usize>> {
         let joined;
         let input = if self.pending.is_empty() {

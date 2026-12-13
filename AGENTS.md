@@ -33,7 +33,7 @@ The [pull-request](.agents/skills/pull-request/SKILL.md) skill takes a change fr
 
 ## Rules for every change
 
-- Write the code from scratch. Study other renderers for behaviour, test cases and benchmarks, but never copy, port or translate their source. The only exception is a dedicated pull request that a maintainer approves first, which adapts code under its licence and adds a `NOTICE` entry, as [docs/CleanRoom.md](docs/CleanRoom.md) describes.
+- Write the code from scratch. Study other renderers for behavior, test cases and benchmarks, but never copy, port or translate their source. The only exception is a dedicated pull request that a maintainer approves first, which adapts code under its license and adds a `NOTICE` entry, as [docs/CleanRoom.md](docs/CleanRoom.md) describes.
 - Fix the cause, not the place where the symptom showed up. Nearby code is not a specification, so do not copy a workaround because it is already there.
 - Prove a change on its real surface before you open its pull request. That surface is the demo app on a simulator, the benchmark or the parity harness, as [docs/Testing.md](docs/Testing.md) explains. Add a test only when it fails without your change or covers logic nobody can check by reading it.
 - Write no `//` or `/* */` comments in Swift, Rust or Kotlin. A reason a caller needs goes in a doc comment, and the history of a change goes in its commit message. The one exception is a `// SAFETY:` comment directly above the `unsafe` code it justifies. `make lint` enforces the rule in Swift and Rust, and reviewers enforce it in Kotlin.

@@ -4,7 +4,7 @@ public import SwiftUI
 ///
 /// Apply a style with ``SwiftUICore/View/markdownCodeBlockStyle(_:)``. A view calls
 /// ``makeBody(configuration:)`` when it appears and again after the environment changes, not for
-/// every update of its text. Until math gets a style of its own, it takes the font, colour and
+/// every update of its text. Until math gets a style of its own, it takes the font, color and
 /// line height of this style as well, but not its padding or its background.
 @MainActor
 @preconcurrency

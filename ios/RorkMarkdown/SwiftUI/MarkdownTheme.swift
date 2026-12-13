@@ -90,7 +90,7 @@ struct MarkdownTheme: Equatable {
 
     /// Returns the layout style of the theme.
     ///
-    /// Colours become dynamic UIKit colours, so a change of appearance or contrast draws the
+    /// Colors become dynamic UIKit colors, so a change of appearance or contrast draws the
     /// reply again without a new layout.
     @MainActor
     func layoutStyle() -> LayoutStyle {
