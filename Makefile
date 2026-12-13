@@ -219,6 +219,7 @@ check-link: xcframework
 	xcrun simctl bootstatus $(SIMULATOR) -b
 	xcrun simctl install $(SIMULATOR) $(LINK_CHECK_APP)
 	date '+%Y-%m-%d %H:%M:%S' > $(LINK_CHECK_BUILD)/launched.txt
+	: > $(LINK_CHECK_BUILD)/outcome.txt
 	xcrun simctl launch --console-pty --terminate-running-process $(SIMULATOR) $(LINK_CHECK_BUNDLE) > $(LINK_CHECK_BUILD)/launch.txt
 	container=$$(xcrun simctl get_app_container $(SIMULATOR) $(LINK_CHECK_BUNDLE) data) && find "$$container/$(LINK_CHECK_OUTCOME)" -newer $(LINK_CHECK_BUILD)/launched.txt -exec cat {} + > $(LINK_CHECK_BUILD)/outcome.txt 2>/dev/null || true
 	@grep -q '^LINK-CHECK passed' $(LINK_CHECK_BUILD)/outcome.txt || { cat $(LINK_CHECK_BUILD)/outcome.txt $(LINK_CHECK_BUILD)/launch.txt >&2; reports=$$(find $(HOME)/Library/Logs/DiagnosticReports -name 'RorkMarkdownLinkCheck*' -newer $(LINK_CHECK_APP) 2>/dev/null); [ -z "$$reports" ] || head -n 60 "$$(ls -t $$reports | head -1)" >&2; xcrun simctl spawn $(SIMULATOR) log show --info --style compact --start "$$(cat $(LINK_CHECK_BUILD)/launched.txt)" --predicate '$(LINK_CHECK_LOG)' >&2 || true; echo "The app in $(LINK_CHECK_APP) did not pass. The outcome it wrote to $(LINK_CHECK_OUTCOME) in its data container during this launch and its output are above, followed by the start of its crash report if this build of the app crashed, and then by what the simulator logged about the app from its launch, including how it exited." >&2; exit 1; }
