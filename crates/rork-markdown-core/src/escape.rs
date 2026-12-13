@@ -131,13 +131,12 @@ fn resolve(text: &str, backslashes: bool) -> String {
                 index += 2;
             }
             b'&' => {
-                let before = shown.len();
                 shown.push_str(&text[copied..index]);
+                copied = index;
                 if let Some(end) = reference(text, index, &mut shown) {
                     copied = end;
                     index = end;
                 } else {
-                    shown.truncate(before);
                     index += 1;
                 }
             }
