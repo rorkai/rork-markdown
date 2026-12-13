@@ -10,15 +10,17 @@
 //!
 //! An email address is a local part made of ASCII letters, digits and the characters `.+-_`,
 //! then an `@` and a domain. It may start with `mailto:` or `xmpp:`, and an `xmpp:` address may
-//! end in a resource after a `/`. An address ends where a character reference starts, while
-//! comrak 1.4.0 links no address at all when a reference next to it shows such a character
-//! (2026-12-13).
+//! end in a resource after a `/`. An address ends where a character reference starts.
 //!
 //! An address never links when what shows next to it would seem to continue it, because a tap
 //! would then write to someone other than the address the reader sees. An escape or a character
 //! reference right before it that shows a character of a local part does that, and so does a
-//! run of `_` that may still show. After the domain, an escape that shows `.`, `-` or `_` before
-//! a letter or a digit does it, and so does an escaped `@`.
+//! run of `_` that may still show. After the domain, an escape or a reference that shows more of
+//! a domain does it. A letter outside ASCII that has case, or a combining mark, does it on
+//! either side. comrak 1.4.0 also links no address next to a reference that shows such a
+//! character (2026-12-13).
+
+use crate::escape::{Reference, Step};
 
 /// What the bytes at the start of a URL say about its prefix.
 enum Prefix {
@@ -270,6 +272,9 @@ impl Email {
         while prefix.is_some() && start > text && local_byte(bytes[start - 1]) {
             start -= 1;
         }
+        if character_before(bytes, start).is_some_and(joins) {
+            return None;
+        }
         Some(Self {
             start,
             prefixed: prefix.is_some(),
@@ -376,7 +381,7 @@ impl Email {
         if end < limit && bytes[end] == b'@' {
             return Mail::Fail;
         }
-        match escape_continues(bytes, end, limit, closed) {
+        match continues(bytes, end, limit, closed) {
             None => return Mail::Wait(self),
             Some(true) => return Mail::Fail,
             Some(false) => {}
@@ -424,20 +429,89 @@ impl Email {
     }
 }
 
-/// Returns whether an escape at `end`, where a domain ends, shows a character that seems to
-/// continue the domain, as `\.` before a letter does. Returns `None` while the bytes that decide
-/// it can still arrive.
-fn escape_continues(bytes: &[u8], end: usize, limit: usize, closed: bool) -> Option<bool> {
-    if end == limit || bytes[end] != b'\\' {
+/// Returns whether what shows from `end`, where a domain ends, seems to continue the domain.
+/// Returns `None` while the bytes that decide it can still arrive.
+///
+/// An escape does that when it shows `@`, or `.`, `-` or `_` before a letter or a digit. A
+/// character reference does it when it shows a character of an address, and so does a
+/// character that [`joins`] the letters before it.
+fn continues(bytes: &[u8], end: usize, limit: usize, closed: bool) -> Option<bool> {
+    if end == limit {
         return Some(false);
     }
     let arrived = |offset: usize| bytes.get(end + offset).filter(|_| end + offset < limit);
-    match (arrived(1), arrived(2)) {
-        (None, _) | (Some(b'.' | b'-' | b'_'), None) if !closed => None,
-        (Some(b'@'), _) => Some(true),
-        (Some(b'.' | b'-' | b'_'), Some(next)) => Some(next.is_ascii_alphanumeric()),
+    match bytes[end] {
+        b'\\' => match (arrived(1), arrived(2)) {
+            (None, _) | (Some(b'.' | b'-' | b'_'), None) if !closed => None,
+            (Some(b'@'), _) => Some(true),
+            (Some(b'.' | b'-' | b'_'), Some(next)) => Some(next.is_ascii_alphanumeric()),
+            _ => Some(false),
+        },
+        b'&' => {
+            let mut state = Reference::Start;
+            let mut next = end + 1;
+            loop {
+                let Some(&byte) = arrived(next - end) else {
+                    return if closed { Some(false) } else { None };
+                };
+                match state.step(byte) {
+                    Step::Continue => next += 1,
+                    Step::Fail => return Some(false),
+                    Step::Done => break,
+                }
+            }
+            let mut buffer = [0; 4];
+            let shown = std::str::from_utf8(&bytes[end + 1..next])
+                .ok()
+                .and_then(|name| state.text(name, &mut buffer))
+                .and_then(|shown| shown.chars().next());
+            Some(shown.is_some_and(|character| {
+                character.is_ascii_alphanumeric()
+                    || matches!(character, '.' | '-' | '_' | '@' | '+')
+                    || joins(character)
+            }))
+        }
+        byte if !byte.is_ascii() => Some(character_at(bytes, end, limit).is_some_and(joins)),
         _ => Some(false),
     }
+}
+
+/// Returns whether a character outside ASCII reads as part of the letters next to it, so that
+/// an address that ends or starts beside it would seem longer than its link. A letter that has
+/// case does, as `é` does, and so does a combining mark. A letter of a script without case, such
+/// as Chinese, does not, because text in such a script often runs into an address without a
+/// space.
+fn joins(character: char) -> bool {
+    !character.is_ascii()
+        && (character.is_lowercase()
+            || character.is_uppercase()
+            || matches!(
+                character,
+                '\u{300}'..='\u{36F}'
+                    | '\u{1AB0}'..='\u{1AFF}'
+                    | '\u{1DC0}'..='\u{1DFF}'
+                    | '\u{20D0}'..='\u{20FF}'
+                    | '\u{FE20}'..='\u{FE2F}'
+            ))
+}
+
+/// Returns the character that ends right before `at`, in bytes that hold UTF-8.
+fn character_before(bytes: &[u8], at: usize) -> Option<char> {
+    let mut start = at.checked_sub(1)?;
+    while start > 0 && at - start < 4 && bytes[start] & 0xC0 == 0x80 {
+        start -= 1;
+    }
+    std::str::from_utf8(&bytes[start..at]).ok()?.chars().next()
+}
+
+/// Returns the character that starts at `at`, in bytes that hold UTF-8 up to `limit`.
+fn character_at(bytes: &[u8], at: usize, limit: usize) -> Option<char> {
+    let slice = &bytes[at..limit.min(at + 4)];
+    let valid = match std::str::from_utf8(slice) {
+        Ok(text) => text,
+        Err(error) => std::str::from_utf8(&slice[..error.valid_up_to()]).ok()?,
+    };
+    valid.chars().next()
 }
 
 /// A run of `_` in the domain of an email address that starts at `at`, read up to `end`, with

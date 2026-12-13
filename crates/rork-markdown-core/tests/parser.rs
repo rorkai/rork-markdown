@@ -242,10 +242,14 @@ fn an_address_that_the_text_shown_next_to_it_would_continue_shows_as_text() {
         "first\\+tag@example.com",
         "first&#43;tag@example.com",
         "first@example.com\\.uk",
+        "first@example.com&#46;uk",
+        "tést@example.com",
+        "first@example.cafe\u{301}",
     ] {
         assert!(!parsed(text, true).contains("link "), "{text}");
     }
     assert!(parsed("_alerts@example.com_", true).contains("link 1..19"));
+    assert!(parsed("请联系a@example.com", true).contains("link 3..16"));
 }
 
 #[test]
