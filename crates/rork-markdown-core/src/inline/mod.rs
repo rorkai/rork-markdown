@@ -38,7 +38,7 @@ use crate::escape::{self, Reference, Step};
 use crate::model::{DEPTH_LIMIT, Model, Run, Wrap, at, record, text};
 use crate::reference::{References, normalize};
 use crate::source::Source;
-use bare::{Email, Mail, Read, Url, local_byte};
+use bare::{Email, Mail, Read, Url, joins, local_byte};
 use delimiters::{Delimiters, Match};
 use tag::{Found, Tag};
 use tail::Tail;
@@ -938,11 +938,9 @@ impl Inlines {
             }
             Act::Break => self.line_ending(model, source),
             Act::Reference { end, shown } => {
-                if shown
-                    .bytes()
-                    .next_back()
-                    .is_some_and(|byte| byte.is_ascii() && local_byte(byte))
-                {
+                if shown.chars().next_back().is_some_and(|character| {
+                    joins(character) || u8::try_from(character).is_ok_and(local_byte)
+                }) {
                     self.joined = end;
                     self.joined_run = 0;
                 }

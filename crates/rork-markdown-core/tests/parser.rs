@@ -245,6 +245,8 @@ fn an_address_that_the_text_shown_next_to_it_would_continue_shows_as_text() {
         "first@example.com&#46;uk",
         "tést@example.com",
         "first@example.cafe\u{301}",
+        "t&eacute;st@example.com",
+        "first@example.&#99;om",
     ] {
         assert!(!parsed(text, true).contains("link "), "{text}");
     }

@@ -213,6 +213,9 @@ pub struct Email {
     run: Option<RunRead>,
     /// The length of the run of `_` that ended the domain because it closes emphasis.
     closer: Option<usize>,
+    /// How far the periods right after the domain were read, so that a long run of them that
+    /// arrives in many chunks is read once.
+    periods: usize,
     /// The URL that starts at `at` inside the domain, while it waits for the bytes that decide
     /// it.
     pub url: Option<Url>,
@@ -283,6 +286,7 @@ impl Email {
             resource: None,
             run: None,
             closer: None,
+            periods: 0,
             url: None,
         })
     }
@@ -381,7 +385,7 @@ impl Email {
         if end < limit && bytes[end] == b'@' {
             return Mail::Fail;
         }
-        match continues(bytes, end, limit, closed) {
+        match self.continued(bytes, end, limit, closed) {
             None => return Mail::Wait(self),
             Some(true) => return Mail::Fail,
             Some(false) => {}
@@ -399,6 +403,17 @@ impl Email {
             end,
             closer: self.closer,
         }
+    }
+
+    /// Returns whether what shows after the domain that ends at `end` seems to continue it, past
+    /// any periods right after it, or `None` while the bytes that decide it can still arrive.
+    fn continued(&mut self, bytes: &[u8], end: usize, limit: usize, closed: bool) -> Option<bool> {
+        let mut after = self.periods.max(end);
+        while after < limit && bytes[after] == b'.' {
+            after += 1;
+        }
+        self.periods = after;
+        continues(bytes, after, limit, closed)
     }
 
     /// Reads the resource of an `xmpp:` address, which starts at `first`.
@@ -429,15 +444,15 @@ impl Email {
     }
 }
 
-/// Returns whether what shows from `end`, where a domain ends, seems to continue the domain.
-/// Returns `None` while the bytes that decide it can still arrive.
+/// Returns whether what shows from `end`, right after a domain and any periods after it, seems
+/// to continue the domain. Returns `None` while the bytes that decide it can still arrive.
 ///
-/// An escape does that when it shows `@`, or `.`, `-` or `_` before a letter or a digit. A
-/// character reference does it when it shows a character of an address, and so does a
-/// character that [`joins`] the letters before it.
+/// An escape continues the domain when it shows `@`, or `.`, `-` or `_` before a letter or a
+/// digit. A character reference continues it when it shows a character of an address, and so
+/// does a character that [`joins`] the letters before it.
 fn continues(bytes: &[u8], end: usize, limit: usize, closed: bool) -> Option<bool> {
     if end == limit {
-        return Some(false);
+        return if closed { Some(false) } else { None };
     }
     let arrived = |offset: usize| bytes.get(end + offset).filter(|_| end + offset < limit);
     match bytes[end] {
@@ -481,7 +496,7 @@ fn continues(bytes: &[u8], end: usize, limit: usize, closed: bool) -> Option<boo
 /// case does, as `é` does, and so does a combining mark. A letter of a script without case, such
 /// as Chinese, does not, because text in such a script often runs into an address without a
 /// space.
-fn joins(character: char) -> bool {
+pub fn joins(character: char) -> bool {
     !character.is_ascii()
         && (character.is_lowercase()
             || character.is_uppercase()
