@@ -203,8 +203,8 @@ check-link: xcframework
 	xcrun simctl bootstatus $(SIMULATOR) -b
 	xcrun simctl install $(SIMULATOR) $(LINK_CHECK_APP)
 	xcrun simctl launch --console-pty --terminate-running-process $(SIMULATOR) com.example.RorkMarkdownLinkCheck > $(LINK_CHECK_BUILD)/launch.txt
+	@grep -q '^LINK-CHECK passed' $(LINK_CHECK_BUILD)/launch.txt || { cat $(LINK_CHECK_BUILD)/launch.txt >&2; reports=$$(find $(HOME)/Library/Logs/DiagnosticReports -name 'RorkMarkdownLinkCheck*' -newer $(LINK_CHECK_APP) 2>/dev/null); [ -z "$$reports" ] || head -n 60 "$$(ls -t $$reports | head -1)" >&2; echo "The app in $(LINK_CHECK_APP) did not pass. Its output is above, followed by the start of its crash report if this build of the app crashed." >&2; exit 1; }
 	@grep '^LINK-CHECK' $(LINK_CHECK_BUILD)/launch.txt
-	@grep -q '^LINK-CHECK passed' $(LINK_CHECK_BUILD)/launch.txt || { echo "The app in $(LINK_CHECK_APP) did not pass. Its output is in $(LINK_CHECK_BUILD)/launch.txt." >&2; exit 1; }
 
 check-android:
 	$(GRADLE) build
