@@ -14,7 +14,7 @@
 //!   a fresh parse of the text so far. A parse that splits the text in two at any byte ends with
 //!   the model that one push gives, and after the finish with a one-shot parse.
 
-use comrak::nodes::{AstNode, ListDelimType, ListType, NodeValue};
+use comrak::nodes::{AstNode, ListDelimType, ListType, NodeValue, TableAlignment};
 use comrak::{Arena, Options, parse_document};
 use rork_markdown_core::Record;
 use rork_markdown_core::{Document, Kind, Parser};
@@ -35,17 +35,7 @@ pub const COMMONMARK_KNOWN: &[(usize, &str)] = &[(
 
 /// The extension examples of the pinned `GitHub` Flavored Markdown spec that differ from what
 /// comrak finds for a known reason, in the form of [`COMMONMARK_KNOWN`].
-pub const GFM_KNOWN: &[(usize, &str)] = &[
-    (198, TABLES),
-    (199, TABLES),
-    (200, TABLES),
-    (201, TABLES),
-    (202, TABLES),
-    (204, TABLES),
-    (205, TABLES),
-];
-
-const TABLES: &str = "The parser does not read tables yet.";
+pub const GFM_KNOWN: &[(usize, &str)] = &[];
 
 /// One example of a spec.
 pub struct Example {
@@ -251,6 +241,9 @@ fn blocks(document: &Document, text: &str) -> Vec<String> {
                     format!("item task checked={} {range}", record.flags & 2 == 2)
                 }
                 Kind::Item => format!("item {range}"),
+                Kind::Table => format!("table columns={} {range}", record.values[0]),
+                Kind::Row => format!("row header={} {range}", record.flags & 1 == 1),
+                Kind::Cell => format!("cell align={} {range}", record.values[0]),
                 kind => format!("{kind:?} {range}"),
             };
             described.push(format!(
@@ -279,8 +272,8 @@ fn is_inline(kind: Kind) -> bool {
     )
 }
 
-/// Describes the inline content of each paragraph and heading that the parser found, in the
-/// form that [`expected_inlines`] uses.
+/// Describes the inline content of each paragraph, heading and table cell that the parser found,
+/// in the form that [`expected_inlines`] uses.
 ///
 /// A line ending in a text segment is a soft break, and a replaced segment that covers a line
 /// ending and shows one is a hard break.
@@ -289,7 +282,7 @@ fn inlines(document: &Document, text: &str) -> Vec<String> {
     let mut described = Vec::new();
     for block in &document.blocks {
         for (index, record) in block.records.iter().enumerate() {
-            if matches!(record.kind, Kind::Paragraph | Kind::Heading) {
+            if matches!(record.kind, Kind::Paragraph | Kind::Heading | Kind::Cell) {
                 let end = index + record.size as usize;
                 described.push(describe(document, &offsets, &block.records[index + 1..end]));
             }
@@ -365,7 +358,7 @@ fn expected_inlines(text: &str) -> Option<Vec<String>> {
     for node in root.descendants() {
         if matches!(
             node.data.borrow().value,
-            NodeValue::Paragraph | NodeValue::Heading(_)
+            NodeValue::Paragraph | NodeValue::Heading(_) | NodeValue::TableCell
         ) {
             described.push(expected_children(node, text, &lines)?);
         }
@@ -593,10 +586,42 @@ fn expected_block<'a>(
                 _ => format!("quote {}", range(start, end)),
             }
         }
+        NodeValue::Table(_) | NodeValue::TableRow(_) => {
+            for child in node.children() {
+                expected_block(child, depth + 1, lines, offsets, described);
+            }
+            format!("{} {}", table_part(node, &data.value), range(start, end))
+        }
+        NodeValue::TableCell => format!("{} {}", table_part(node, &data.value), range(start, end)),
         value => format!("{value:?} {}", range(start, end)),
     };
     described[index] = format!("{}{description}", "  ".repeat(depth));
     end
+}
+
+/// Describes a table, a table row or a table cell without its range.
+fn table_part<'a>(node: &'a AstNode<'a>, value: &NodeValue) -> String {
+    match value {
+        NodeValue::Table(table) => format!("table columns={}", table.num_columns),
+        NodeValue::TableRow(row) => format!("row header={}", row.header),
+        _ => {
+            let column = node.preceding_siblings().skip(1).count();
+            let alignment = node
+                .parent()
+                .and_then(AstNode::parent)
+                .and_then(|table| match &table.data.borrow().value {
+                    NodeValue::Table(table) => table.alignments.get(column).copied(),
+                    _ => None,
+                });
+            let align = match alignment {
+                Some(TableAlignment::Left) => 1,
+                Some(TableAlignment::Center) => 2,
+                Some(TableAlignment::Right) => 3,
+                _ => 0,
+            };
+            format!("cell align={align}")
+        }
+    }
 }
 
 /// Returns comrak's options with the tables, task lists, strikethrough and bare-URL autolinks of

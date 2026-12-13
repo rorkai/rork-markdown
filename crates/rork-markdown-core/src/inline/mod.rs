@@ -43,6 +43,34 @@ use delimiters::{Delimiters, Match};
 use tag::{Found, Tag};
 use tail::Tail;
 
+/// The class of each byte for a run of text, which ends before a byte that starts an inline
+/// construct and may end before a byte where a URL or an email address starts.
+const CLASSES: [u8; 256] = classes();
+
+/// The class of a byte that starts an inline construct.
+const STARTS: u8 = 1;
+
+/// The class of a byte where a URL or an email address without angle brackets may start.
+const BARE: u8 = 2;
+
+/// Returns the table of [`CLASSES`].
+const fn classes() -> [u8; 256] {
+    let mut classes = [0; 256];
+    let starts = b"\\!&]`*_~<[";
+    let mut index = 0;
+    while index < starts.len() {
+        classes[starts[index] as usize] = STARTS;
+        index += 1;
+    }
+    let bare = b"whHfF@";
+    let mut index = 0;
+    while index < bare.len() {
+        classes[bare[index] as usize] = BARE;
+        index += 1;
+    }
+    classes
+}
+
 /// One line of a paragraph.
 #[derive(Clone, Copy, Debug)]
 pub struct Span {
@@ -88,6 +116,9 @@ pub struct Inlines {
     failed: usize,
     /// The tables that the end of the content gives.
     terminators: Option<Terminators>,
+    /// Whether a table reads the content, where `\|` stands for `|` in every construct, so that
+    /// its backslash shows nothing even inside a code span.
+    pipes: bool,
     /// Buffers that each step empties and reuses, so matching allocates only as it grows.
     matches: Vec<Match>,
     wraps: Vec<Wrap>,
@@ -258,8 +289,18 @@ impl Inlines {
             plain: first,
             failed: first,
             terminators: None,
+            pipes: false,
             matches: Vec::new(),
             wraps: Vec::new(),
+        }
+    }
+
+    /// Starts inline content that a table reads at its first byte, which is a table cell or the
+    /// paragraph before the table's header row.
+    pub fn table(first: usize) -> Self {
+        Self {
+            pipes: true,
+            ..Self::new(first)
         }
     }
 
@@ -402,13 +443,13 @@ impl Inlines {
                     return self.start_bare(bytes, first);
                 }
                 let mut end = self.cursor + 1;
-                while end < limit
-                    && !matches!(
-                        bytes[end],
-                        b'\\' | b'!' | b'&' | b']' | b'`' | b'*' | b'_' | b'~' | b'<' | b'['
-                    )
-                    && !(links && self.bare(bytes, end, first, limit))
-                {
+                while end < limit {
+                    let class = CLASSES[usize::from(bytes[end])];
+                    if class == STARTS
+                        || (class == BARE && links && self.bare(bytes, end, first, limit))
+                    {
+                        break;
+                    }
                     end += 1;
                 }
                 Outcome::Act(Act::Text(end))
@@ -800,7 +841,7 @@ impl Inlines {
                 title: escape::unescape(&String::from_utf8_lossy(&inline.title)),
                 end: at,
             })),
-            Tail::Label(label) => match normalize(&String::from_utf8_lossy(&label.text)) {
+            Tail::Label(label) => match normalize(&self.label_text(&label.text)) {
                 Some(label) => Outcome::Act(Act::Close(
                     references
                         .expand(&label, at.offset)
@@ -826,7 +867,7 @@ impl Inlines {
             .filter(|bracket| {
                 self.label.bracket == Some(bracket.index) && self.label.characters <= LABEL_LIMIT
             })
-            .and_then(|_| normalize(&String::from_utf8_lossy(&self.label.text)))
+            .and_then(|_| normalize(&self.label_text(&self.label.text)))
             .and_then(|label| references.expand(&label, end.offset));
         Outcome::Act(Act::Close(definition.map_or(Close::Text, |definition| {
             Close::Link {
@@ -835,6 +876,16 @@ impl Inlines {
                 end,
             }
         })))
+    }
+
+    /// Returns the text of a link label, with `|` for each `\|` in content that a table reads.
+    fn label_text(&self, label: &[u8]) -> String {
+        let text = String::from_utf8_lossy(label);
+        if self.pipes {
+            text.replace("\\|", "|")
+        } else {
+            text.into_owned()
+        }
     }
 
     /// Keeps a construct waiting at the cursor.
@@ -883,7 +934,7 @@ impl Inlines {
                 if found == Found::Html {
                     self.html(model, source, end);
                 } else {
-                    autolink(model, source, start..end.offset, found);
+                    autolink(model, source, start..end.offset, found, self.pipes);
                 }
                 self.run = Run::new(end.offset);
                 self.delimiters.note(2);
@@ -962,11 +1013,15 @@ impl Inlines {
         }
         let mut link = record(Kind::Link, at(source, start), at(source, end));
         link.flags = 1;
-        link.values[0] = model.intern(destination);
+        link.values[0] = if self.pipes {
+            model.intern(&destination.replace("\\|", "|"))
+        } else {
+            model.intern(destination)
+        };
         let depth = model.depth();
         model.open(link);
         let mut run = Run::new(start);
-        model.show(source, &mut run, end);
+        show_text(model, source, &mut run, end, self.pipes);
         model.close(depth);
         self.run = Run::new(end);
         self.delimiters.note(2);
@@ -1301,7 +1356,7 @@ impl Inlines {
         ));
         for piece in pieces {
             let mut run = Run::new(piece.start);
-            model.show(source, &mut run, piece.end);
+            show_text(model, source, &mut run, piece.end, self.pipes);
             if let Some((end, ending_end)) = piece.ending {
                 let mut space = record(Kind::Replaced, at(source, end), at(source, ending_end));
                 space.values[0] = model.intern(" ");
@@ -1321,11 +1376,8 @@ impl Inlines {
         ));
         for piece in self.pieces(self.cursor, end) {
             let mut run = Run::new(piece.start);
-            model.show(
-                source,
-                &mut run,
-                piece.ending.map_or(piece.end, |(_, ending_end)| ending_end),
-            );
+            let end = piece.ending.map_or(piece.end, |(_, ending_end)| ending_end);
+            show_text(model, source, &mut run, end, self.pipes);
         }
         model.close(depth);
     }
@@ -1376,14 +1428,42 @@ fn soft_break(model: &mut Model, source: &Source, run: &mut Run, line: Span) {
     }
 }
 
-/// Shows an autolink that covers `range`.
+/// Shows text from the end of `run` up to `to`, which leaves out the backslash of each `\|` when
+/// `pipes` says that a table reads the text.
+fn show_text(model: &mut Model, source: &Source, run: &mut Run, to: usize, pipes: bool) {
+    if pipes {
+        let bytes = source.text().as_bytes();
+        let mut at = run.end;
+        while let Some(offset) = bytes[at..to].windows(2).position(|pair| pair == b"\\|") {
+            let backslash = at + offset;
+            model.show(source, run, backslash);
+            *run = Run::new(backslash + 1);
+            at = backslash + 2;
+        }
+    }
+    model.show(source, run, to);
+}
+
+/// Shows an autolink that covers `range`, in content that a table reads when `pipes` says so.
 ///
 /// The character references in a URI autolink show as the text they stand for, both in its
 /// destination and in its text.
-fn autolink(model: &mut Model, source: &Source, range: std::ops::Range<usize>, found: Found) {
+fn autolink(
+    model: &mut Model,
+    source: &Source,
+    range: std::ops::Range<usize>,
+    found: Found,
+    pipes: bool,
+) {
     let text = source.text();
     let content = range.start + 1..range.end - 1;
-    let address = &text[content.clone()];
+    let unescaped;
+    let address = if pipes {
+        unescaped = text[content.clone()].replace("\\|", "|");
+        unescaped.as_str()
+    } else {
+        &text[content.clone()]
+    };
     let mut link = record(Kind::Link, at(source, range.start), at(source, range.end));
     link.flags = 1;
     link.values[0] = if found == Found::Email {
@@ -1403,7 +1483,7 @@ fn autolink(model: &mut Model, source: &Source, range: std::ops::Range<usize>, f
             let mut shown = String::new();
             match escape::reference(text, ampersand, &mut shown) {
                 Some(end) if end <= content.end => {
-                    model.show(source, &mut run, ampersand);
+                    show_text(model, source, &mut run, ampersand, pipes);
                     let mut replaced =
                         record(Kind::Replaced, at(source, ampersand), at(source, end));
                     replaced.values[0] = model.intern(&shown);
@@ -1415,7 +1495,7 @@ fn autolink(model: &mut Model, source: &Source, range: std::ops::Range<usize>, f
             }
         }
     }
-    model.show(source, &mut run, content.end);
+    show_text(model, source, &mut run, content.end, pipes);
     model.close(depth);
 }
 

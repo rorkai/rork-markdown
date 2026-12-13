@@ -251,6 +251,35 @@ fn a_task_marker_flags_its_item_until_an_underline_or_a_later_definition_takes_i
 }
 
 #[test]
+fn a_table_shows_once_its_delimiter_row_ends_and_a_cell_as_soon_as_its_bytes_arrive() {
+    let header = "    row 0..9 flags=1\n      cell 1..4\n        text 2..3 \"a\"\n      cell 5..8\n        text 6..7 \"b\"\n";
+    assert_eq!(
+        shown(&[
+            "| a |", " b |\n", "|--", "-|---|\n", "| c", " | d", " | e |\n"
+        ]),
+        [
+            String::new(),
+            String::new(),
+            String::new(),
+            format!("block 1\n  table 0..19 values=2,0,0,0\n{header}"),
+            format!(
+                "block 1\n  table 0..23 values=2,0,0,0\n{header}    row 20..23\n      cell 21..23\n        text 22..23 \"c\"\n"
+            ),
+            format!(
+                "block 1\n  table 0..27 values=2,0,0,0\n{header}    row 20..27\n      cell 21..24\n        text 22..23 \"c\"\n      cell 25..27\n        text 26..27 \"d\"\n"
+            ),
+            format!(
+                "block 1\n  table 0..33 values=2,0,0,0\n{header}    row 20..33\n      cell 21..24\n        text 22..23 \"c\"\n      cell 25..28\n        text 26..27 \"d\"\n"
+            ),
+        ]
+    );
+    assert_eq!(
+        parsed("*a\nb|c*\n-|-\n", true),
+        "block 2\n  paragraph 0..2\n    text 0..2 \"*a\"\nblock 3\n  table 3..11 values=2,0,0,0\n    row 3..7 flags=1\n      cell 3..4\n        text 3..4 \"b\"\n      cell 5..7\n        text 5..7 \"c*\"\n"
+    );
+}
+
+#[test]
 fn a_link_to_a_definition_later_in_the_reply_shows_at_the_finish() {
     let text = "[a]\n\n[a]: /u\n";
     assert_eq!(

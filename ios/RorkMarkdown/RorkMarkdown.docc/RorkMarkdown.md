@@ -36,8 +36,8 @@ The reader can select the text with a long press and copy it. Turn selection off
 `markdownTextSelection(_:)`.
 
 The library is in early development, and its API can change. The parser reads block structure
-and the inline syntax of CommonMark, with task list items, strikethrough and links for bare URLs
-and email addresses from GitHub Flavored Markdown. The view does not load images yet, so an image shows
+and the inline syntax of CommonMark. From GitHub Flavored Markdown it also reads tables and task
+list items, and strikethrough and links for bare URLs and email addresses. The view does not load images yet, so an image shows
 its alternative text.
 
 ## Topics

@@ -182,6 +182,32 @@ impl Model {
         }
     }
 
+    /// Drops the open record at `depth` with its subtree, and with its block when `depth` is 0.
+    ///
+    /// The record's subtree must be the last one of the last block, as it is for every open
+    /// record.
+    pub fn drop_open(&mut self, depth: usize) {
+        let Some(&index) = self.path.get(depth) else {
+            return;
+        };
+        self.path.truncate(depth);
+        if depth == 0 {
+            self.document.blocks.pop();
+            let block = self.document.blocks.len();
+            self.note(Position { block, record: 0 });
+            return;
+        }
+        let Some(block) = self.document.blocks.last_mut() else {
+            return;
+        };
+        let removed = count(block.records.len() - index);
+        block.records.truncate(index);
+        for &open in &self.path {
+            block.records[open].size -= removed;
+        }
+        self.touch(index);
+    }
+
     /// Puts containers around parts of the content of the innermost open record.
     ///
     /// The records in a wrap's content move one level deeper, into the wrap's record. The text of
