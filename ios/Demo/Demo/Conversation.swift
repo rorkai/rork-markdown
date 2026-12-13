@@ -19,6 +19,11 @@ struct Message: Identifiable {
 @Observable
 final class Conversation {
     private(set) var messages: [Message] = []
+
+    /// The messages older than the first one in ``messages``, oldest first.
+    ///
+    /// The transcript shows them only after the reader asks for them.
+    private(set) var earlierMessages: [Message] = []
     private(set) var scenario: DemoScenario
     private var nextID = 0
     private var stream: Task<Void, Never>?
@@ -30,6 +35,9 @@ final class Conversation {
     private let charactersPerUpdate = 32
     private let updateInterval = Duration.milliseconds(80)
 
+    /// The number of messages that the history scenario shows first and adds on each request.
+    private let batchSize = 20
+
     init(scenario: DemoScenario) {
         self.scenario = scenario
         show(scenario)
@@ -39,10 +47,15 @@ final class Conversation {
         stream != nil
     }
 
+    var hasEarlierMessages: Bool {
+        !earlierMessages.isEmpty
+    }
+
     func show(_ scenario: DemoScenario) {
         stopStreaming()
         self.scenario = scenario
         messages = []
+        earlierMessages = []
         switch scenario {
         case .chat, .styled:
             add(.reader, SampleReplies.gaugeQuestion)
@@ -60,7 +73,28 @@ final class Conversation {
         case .rightToLeft:
             add(.reader, SampleReplies.arabicQuestion)
             add(.assistant, SampleReplies.arabicAnswer)
+        case .history:
+            let exchanges = [
+                (SampleReplies.gaugeQuestion, SampleReplies.gaugeAnswer),
+                (SampleReplies.hikeQuestion, SampleReplies.hikeAnswer),
+                (SampleReplies.summaryQuestion, SampleReplies.summaryAnswer),
+            ]
+            for number in 1...60 {
+                let (question, answer) = exchanges[(number - 1) % exchanges.count]
+                add(.reader, "\(number). \(question)")
+                add(.assistant, answer)
+            }
+            earlierMessages = Array(messages.dropLast(batchSize))
+            messages.removeFirst(earlierMessages.count)
         }
+    }
+
+    /// Moves the latest batch of earlier messages to the start of the transcript, the way an app
+    /// shows a page of history that it loads from storage.
+    func showEarlierMessages() {
+        let batch = earlierMessages.suffix(batchSize)
+        earlierMessages.removeLast(batch.count)
+        messages.insert(contentsOf: batch, at: 0)
     }
 
     func askForHike() {

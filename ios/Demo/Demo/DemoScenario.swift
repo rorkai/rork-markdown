@@ -10,6 +10,7 @@ enum DemoScenario: String, CaseIterable, Identifiable {
     case long
     case rightToLeft = "rtl"
     case styled
+    case history
 
     var id: String {
         rawValue
@@ -22,6 +23,7 @@ enum DemoScenario: String, CaseIterable, Identifiable {
         case .long: "Long reply"
         case .rightToLeft: "Right to left"
         case .styled: "Custom styles"
+        case .history: "Earlier messages"
         }
     }
 

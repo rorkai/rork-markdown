@@ -65,6 +65,7 @@ The demo app in `ios/Demo` shows the `Markdown` view in a chat, the way an app u
 | `long` | A reply of about 34 KB, which shows its last screen in its first frame. |
 | `rtl` | An Arabic reply in a right-to-left layout. |
 | `styled` | Custom heading and code block styles, text attributes and block spacing. |
+| `history` | The latest 20 of 120 messages, with a button above them that shows 20 earlier ones. |
 
 The sample replies are invented, and their links point only to example.com.
 

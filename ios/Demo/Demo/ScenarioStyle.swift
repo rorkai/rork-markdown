@@ -27,7 +27,7 @@ struct ScenarioStyle: ViewModifier {
                 )
         case .rightToLeft:
             content.environment(\.layoutDirection, .rightToLeft)
-        case .chat, .streaming, .long:
+        case .chat, .streaming, .long, .history:
             content
         }
     }
