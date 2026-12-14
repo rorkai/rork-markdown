@@ -238,7 +238,10 @@ public final class MarkdownStreamingCode {
     /// The last line can still grow while ``isComplete`` is `false`.
     public private(set) var lines: [MarkdownCodeLine] = []
 
-    /// Whether the block has closed, so that its lines no longer change.
+    /// Whether the block has closed, so that no more lines arrive and the text of its lines no
+    /// longer changes.
+    ///
+    /// A ``MarkdownCodeHighlighter`` can still color the lines after the block closes.
     public private(set) var isComplete = false
 
     package init(language: String?) {

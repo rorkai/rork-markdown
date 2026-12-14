@@ -887,23 +887,23 @@ package final class ReplyLayout {
         report(anchorLocation)
     }
 
-    /// Returns the lines of a code block at the root from one of them to the end, as a renderer's
-    /// view receives them.
+    /// Returns the code of a code block at the root after a place in it, as a renderer's view
+    /// receives it.
     ///
-    /// The time this takes grows with the lines it returns, not with the block.
+    /// The time this takes grows with the code it returns, not with the block.
     ///
     /// - Parameters:
     ///   - id: The id of the block.
-    ///   - first: The index of the first line.
-    /// - Returns: The lines without their line breaks, or `nil` if the reply has no code block at
-    ///   the root with the id.
-    package func codeLines(ofBlock id: UInt64, from first: Int) -> [String]? {
+    ///   - place: The end of the code that the view already has, or ``CodePlace/start``.
+    /// - Returns: The code after the place with its line endings as the source writes them, and
+    ///   the place where it ends. Returns `nil` if the reply has no code block at the root with
+    ///   the id, or if the code before the place changed.
+    package func code(ofBlock id: UInt64, after place: CodePlace) -> (text: String, end: CodePlace)?
+    {
         guard let index = positions[Key(id: id)], entries[index].plan.rootKind == .code else {
             return nil
         }
-        let plan = entries[index].plan
-        let count = plan.codeLineCounts.all
-        return first < count ? plan.codeLines(first..<count) : []
+        return entries[index].plan.code(after: place)
     }
 
     /// Returns the code of a code block as a reader copies it, with its lines joined by line

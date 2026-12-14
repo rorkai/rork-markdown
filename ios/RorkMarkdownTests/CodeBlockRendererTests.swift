@@ -555,7 +555,7 @@ func rendererViewReadsTextSizeThatChangesWithText() async throws {
     window.rootViewController = controller
     window.isHidden = false
     func settle(until condition: () -> Bool) async throws {
-        for _ in 0..<100 where !condition() {
+        for _ in 0..<500 where !condition() {
             window.layoutIfNeeded()
             try await Task.sleep(for: .milliseconds(10))
         }

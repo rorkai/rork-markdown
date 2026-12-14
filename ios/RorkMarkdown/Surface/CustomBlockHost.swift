@@ -23,11 +23,18 @@ final class CustomBlockHost {
     private let root: AnyView?
     private let renderer: CodeBlockRenderer?
 
-    /// The number of the block's lines that the UIKit view received at least a part of.
-    private var receivedLineCount = 0
+    /// The end of the block's code that the UIKit view received.
+    private var received = CodePlace.start
 
-    /// The part of the last of those lines that the UIKit view received.
-    private var receivedLastLine = ""
+    /// Whether that code ends with a line break that the view gets only once more code follows.
+    private var holdsLineBreak = false
+
+    /// Whether that code ends with a carriage return, so that a line feed after it ends no line.
+    private var endsWithCarriageReturn = false
+
+    /// The last character of the line that the view received last, or `nil` if that line is
+    /// empty or a held line break ends it.
+    private var lastCharacter: Character?
 
     /// Makes the view of a block's content.
     ///
@@ -91,45 +98,57 @@ final class CustomBlockHost {
 
     /// Gives a UIKit view the code of its block that arrived since its last call.
     ///
-    /// The host reads only the lines from the last one that the view received, so the time this
-    /// takes grows with the new code. A SwiftUI view receives nothing.
+    /// The host reads only the code after the end of what the view received, so the time this
+    /// takes grows with the new code. The view receives lines joined by line feeds. A line break
+    /// reaches it once the code after it starts. A SwiftUI view receives nothing.
     ///
     /// - Parameters:
     ///   - id: The id of the block.
     ///   - reply: The reply that holds the block.
-    /// - Returns: `false` if the block's code no longer starts with the code that the view
-    ///   received, or if that code now ends inside a character, so that the view needs
-    ///   replacing.
+    /// - Returns: `false` if the code that the view received changed, or if the new code
+    ///   continues its last character, so that the view needs replacing.
     func appendCode(ofBlock id: UInt64, in reply: ReplyLayout) -> Bool {
         guard let renderer else {
             return true
         }
-        let start = max(0, receivedLineCount - 1)
-        guard let lines = reply.codeLines(ofBlock: id, from: start) else {
+        guard let code = reply.code(ofBlock: id, after: received) else {
             return false
         }
-        var added = ""
-        if receivedLineCount == 0 {
-            added = lines.joined(separator: "\n")
-        } else {
-            let scalars = receivedLastLine.unicodeScalars
-            guard let first = lines.first, first.unicodeScalars.starts(with: scalars),
-                let end = String.Index(
-                    first.unicodeScalars.index(first.startIndex, offsetBy: scalars.count),
-                    within: first
-                )
-            else {
+        var scalars = String.UnicodeScalarView()
+        for scalar in code.text.unicodeScalars {
+            if scalar == "\n", endsWithCarriageReturn {
+                endsWithCarriageReturn = false
+                continue
+            }
+            endsWithCarriageReturn = scalar == "\r"
+            if scalar == "\n" || scalar == "\r" {
+                if holdsLineBreak {
+                    scalars.append("\n")
+                }
+                holdsLineBreak = true
+            } else {
+                if holdsLineBreak {
+                    scalars.append("\n")
+                    holdsLineBreak = false
+                }
+                scalars.append(scalar)
+            }
+        }
+        let added = String(scalars)
+        if let last = lastCharacter, let first = scalars.first, first != "\n" {
+            let joined = String(last) + added.prefix { $0 != "\n" }
+            guard joined.first?.unicodeScalars.count == last.unicodeScalars.count else {
                 return false
             }
-            added = String(first[end...])
-            for line in lines.dropFirst() {
-                added += "\n" + line
-            }
         }
-        if let last = lines.last {
-            receivedLineCount = start + lines.count
-            receivedLastLine = last
+        if holdsLineBreak {
+            lastCharacter = nil
+        } else if let lineFeed = added.lastIndex(of: "\n") {
+            lastCharacter = added[added.index(after: lineFeed)...].last
+        } else if !added.isEmpty {
+            lastCharacter = (lastCharacter.map(String.init) ?? "").appending(added).last
         }
+        received = code.end
         if !added.isEmpty {
             renderer.append(added, to: view)
         }
