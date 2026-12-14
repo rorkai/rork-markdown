@@ -31,15 +31,23 @@ package final class ReplyDocument {
     ///   - style: The fonts, colors and spacing of the reply.
     ///   - schedule: Runs the start of each layout job later, as ``ReplyLayout`` describes.
     ///   - pause: Waits after each highlighter call, as ``ReplyLayout`` describes.
+    ///   - nextFrame: Runs work at the start of the next frame, as ``ReplyLayout`` describes.
     package init(
         width: CGFloat,
         style: LayoutStyle,
         schedule: @escaping ReplyLayout.JobScheduler = { start in Task { start() } },
         pause: @escaping ReplyLayout.HighlightPause = { duration in
             try? await Task.sleep(for: duration)
-        }
+        },
+        nextFrame: @escaping ReplyLayout.FrameScheduler = { NextFrame.main.schedule($0) }
     ) {
-        layout = ReplyLayout(width: width, style: style, schedule: schedule, pause: pause)
+        layout = ReplyLayout(
+            width: width,
+            style: style,
+            schedule: schedule,
+            pause: pause,
+            nextFrame: nextFrame
+        )
         parser = try? CoreParser()
         if parser == nil {
             consumer.receiveNoSnapshot()
