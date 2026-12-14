@@ -38,7 +38,7 @@ use crate::escape::{self, Reference, Step};
 use crate::model::{DEPTH_LIMIT, Model, Run, Wrap, at, record, text};
 use crate::reference::{References, normalize};
 use crate::source::Source;
-use bare::{Email, Mail, Read, Url, joins, mailbox_byte};
+use bare::{Email, Mail, Read, Url, character_before, joins, mailbox_byte};
 use delimiters::{Delimiters, Match};
 use tag::{Found, Tag};
 use tail::Tail;
@@ -112,9 +112,9 @@ pub struct Inlines {
     /// begins.
     plain: usize,
     /// The end of the latest construct that may show a character of a mailbox name right before
-    /// an email address. That is a run that could open and closed nothing, which is any run of
-    /// `_` and a run of `*` or `~` after such a character on its line, or an escape or a character
-    /// reference that shows such a character.
+    /// an email address. That is an escape or a character reference that shows such a character,
+    /// a run of delimiters that comes after such a character on its line, whether or not the run
+    /// shows, or a run of `_` that could open and closed nothing.
     ///
     /// An address that starts at this offset would read as part of a longer one, so it shows as
     /// text rather than as a link to part of what the reader sees. comrak 1.4.0 links all of
@@ -126,6 +126,10 @@ pub struct Inlines {
     /// links when a run of `_` of this length ends its domain and closes emphasis, because the
     /// two runs then match and neither shows.
     joined_run: usize,
+    /// The end of the latest run of delimiters. A run that starts where another ends comes after
+    /// a character of a mailbox name when that run does, because the runs show nothing or only
+    /// delimiters.
+    run_end: usize,
     /// The end of the domain of the last `www.` URL that failed. Every `www.` that starts inside
     /// that domain fails too, so the cursor does not read the domain again for each of them.
     failed: usize,
@@ -304,6 +308,7 @@ impl Inlines {
             plain: first,
             joined: usize::MAX,
             joined_run: 0,
+            run_end: usize::MAX,
             failed: first,
             terminators: None,
             pipes: false,
@@ -1013,6 +1018,16 @@ impl Inlines {
         close: bool,
     ) -> bool {
         let start = self.cursor;
+        let bytes = source.text().as_bytes();
+        let connected = if start == self.run_end {
+            self.joined == start && self.joined_run == 0
+        } else {
+            start > self.line_first()
+                && (self.joined == start
+                    || mailbox_byte(bytes[start - 1])
+                    || character_before(bytes, start).is_some_and(joins))
+        };
+        self.run_end = end;
         self.show(model, source, end);
         self.delimiters.push_run(start, end, byte, open, close);
         self.advance(source, At::on_cursor_line(end));
@@ -1024,14 +1039,12 @@ impl Inlines {
             self.apply(model, source, &mut matches, None);
             self.matches = matches;
         }
-        let connected = start > self.first && mailbox_byte(source.text().as_bytes()[start - 1]);
-        if open && !found && (byte == b'_' || connected) {
+        if connected {
             self.joined = end;
-            self.joined_run = if byte == b'_' && !connected {
-                end - start
-            } else {
-                0
-            };
+            self.joined_run = 0;
+        } else if open && !found && byte == b'_' {
+            self.joined = end;
+            self.joined_run = end - start;
         }
         open || found
     }

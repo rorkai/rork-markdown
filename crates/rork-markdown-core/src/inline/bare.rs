@@ -14,12 +14,14 @@
 //!
 //! An address never links when what shows next to it would seem to continue it, because a tap
 //! would then write to someone other than the address the reader sees. An escape or a character
-//! reference right before it that shows a character of a mailbox name does that, and so does a
-//! run of `_` that may still show. A character that a mailbox name may hold but a local part may
-//! not, such as the `'` in `o'brien@example.com`, does it when more such text comes before it.
-//! After the domain, an escape or a reference that shows more of a domain does it. A letter outside ASCII that has case, or a combining mark, does it on
-//! either side. comrak 1.4.0 also links no address next to a reference that shows such a
-//! character (2026-12-13).
+//! reference right before it that shows a character of a mailbox name does that. So does a run
+//! of delimiters after such a character, whether or not the run shows, and a run of `_` that may
+//! still show. A character that a mailbox name may hold but a local part may not, such as the
+//! `'` in `o'brien@example.com`, does it when more such text comes before it. After the domain,
+//! an escape or a reference that shows more of a domain does it, and so does a letter or a digit
+//! after a run of delimiters, which may show nothing. A letter outside ASCII that has case, or a
+//! combining mark, does it on either side. comrak 1.4.0 also links no address next to a
+//! reference that shows such a character (2026-12-13).
 
 use crate::escape::{Reference, Step};
 
@@ -214,9 +216,13 @@ pub struct Email {
     run: Option<RunRead>,
     /// The length of the run of `_` that ended the domain because it closes emphasis.
     closer: Option<usize>,
-    /// How far the periods right after the domain were read, so that a long run of them that
-    /// arrives in many chunks is read once.
-    periods: usize,
+    /// How far the periods and delimiters right after the domain were read, so that a long run
+    /// of them that arrives in many chunks is read once.
+    after: usize,
+    /// How many periods, up to 2, and whether any delimiter, came right after the domain up to
+    /// `after`.
+    periods: u8,
+    delimited: bool,
     /// The URL that starts at `at` inside the domain, while it waits for the bytes that decide
     /// it.
     pub url: Option<Url>,
@@ -287,7 +293,9 @@ impl Email {
             resource: None,
             run: None,
             closer: None,
+            after: 0,
             periods: 0,
+            delimited: false,
             url: None,
         })
     }
@@ -407,13 +415,29 @@ impl Email {
     }
 
     /// Returns whether what shows after the domain that ends at `end` seems to continue it, past
-    /// any periods right after it, or `None` while the bytes that decide it can still arrive.
+    /// any periods and delimiters right after it, or `None` while the bytes that decide it can
+    /// still arrive.
+    ///
+    /// Delimiters may show nothing, so after them a letter, a digit, `-` or `@` continues the
+    /// domain unless two periods come before it, as in an ellipsis.
     fn continued(&mut self, bytes: &[u8], end: usize, limit: usize, closed: bool) -> Option<bool> {
-        let mut after = self.periods.max(end);
-        while after < limit && bytes[after] == b'.' {
+        let mut after = self.after.max(end);
+        while after < limit && matches!(bytes[after], b'.' | b'_' | b'*' | b'~') {
+            if bytes[after] == b'.' {
+                self.periods = self.periods.saturating_add(1).min(2);
+            } else {
+                self.delimited = true;
+            }
             after += 1;
         }
-        self.periods = after;
+        self.after = after;
+        if self.delimited
+            && self.periods < 2
+            && after < limit
+            && (bytes[after].is_ascii_alphanumeric() || matches!(bytes[after], b'-' | b'@'))
+        {
+            return Some(true);
+        }
         continues(bytes, after, limit, closed)
     }
 
@@ -525,7 +549,7 @@ pub fn joins(character: char) -> bool {
 }
 
 /// Returns the character that ends right before `at`, in bytes that hold UTF-8.
-fn character_before(bytes: &[u8], at: usize) -> Option<char> {
+pub fn character_before(bytes: &[u8], at: usize) -> Option<char> {
     let mut start = at.checked_sub(1)?;
     while start > 0 && at - start < 4 && bytes[start] & 0xC0 == 0x80 {
         start -= 1;

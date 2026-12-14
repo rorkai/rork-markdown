@@ -251,6 +251,9 @@ fn an_address_that_the_text_shown_next_to_it_would_continue_shows_as_text() {
         "ops&amp;alerts@example.com",
         "ops+_alerts@example.com_",
         "user@sub.example\\.&#99;om",
+        "ops&#43;_alerts@example.com_",
+        "**ops**+alerts@example.com",
+        "_user@example.com_.uk",
     ] {
         assert!(!parsed(text, true).contains("link "), "{text}");
     }
@@ -259,6 +262,7 @@ fn an_address_that_the_text_shown_next_to_it_would_continue_shows_as_text() {
     assert!(parsed("'a@example.com'", true).contains("link 1..14"));
     assert!(parsed("|**a@example.com**|\n|-|\n", true).contains("link 3..16"));
     assert!(parsed("a@example.com...then", true).contains("link 0..13"));
+    assert!(parsed("**_a@example.com_**", true).contains("link 3..16"));
 }
 
 #[test]
