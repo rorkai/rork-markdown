@@ -1363,8 +1363,7 @@ package final class ReplyLayout {
         }
         let (characters, paragraphs) = plan.textCounts(ofUnits: units)
         if plan.rootKind == .code {
-            let font = style.code.font
-            let distance = style.code.lineHeight.requestedDistance(for: font) ?? font.lineHeight
+            let distance = BlockText.lineDistance(of: style.code)
             return (CGFloat(max(1, paragraphs)) * distance).rounded(.up)
         }
         let font = style.body.font

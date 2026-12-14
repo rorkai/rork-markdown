@@ -63,19 +63,25 @@ struct MarkdownTheme: Equatable {
         Font.headline, Font.subheadline.weight(.semibold), Font.footnote.weight(.semibold),
     ].map { MarkdownBlock(font: $0) }
 
-    /// Returns the default look of code blocks at a text size.
+    /// Returns the default look of code blocks at a text size and legibility weight.
     ///
     /// It is the look that ``LayoutStyle/standard(for:)`` gives code blocks, in SwiftUI values, so
     /// that a code block style changes it the way it changes any block.
     @MainActor
-    static func defaultCodeBlock(for dynamicTypeSize: DynamicTypeSize) -> MarkdownBlock {
-        let traits = UITraitCollection(
-            preferredContentSizeCategory: UIContentSizeCategory(dynamicTypeSize)
-        )
+    static func defaultCodeBlock(
+        for dynamicTypeSize: DynamicTypeSize,
+        legibilityWeight: LegibilityWeight?
+    ) -> MarkdownBlock {
+        let traits = UITraitCollection { traits in
+            traits.preferredContentSizeCategory = UIContentSizeCategory(dynamicTypeSize)
+            if let legibilityWeight {
+                traits.legibilityWeight = UILegibilityWeight(legibilityWeight)
+            }
+        }
         let font = LayoutStyle.codeFont(for: traits)
         let insets = LayoutStyle.codeBlockInsets
         let card = LayoutStyle.codeBlockCard
-        return MarkdownBlock(font: .system(size: font.pointSize, design: .monospaced))
+        return MarkdownBlock(font: Font(font as CTFont))
             .foregroundStyle(Color(uiColor: LayoutStyle.codeTextColor))
             .lineHeight(.exact(points: LayoutStyle.codeLineDistance(for: font)))
             .padding(.top, insets.top)
@@ -104,7 +110,10 @@ struct MarkdownTheme: Equatable {
             )
             return inputs.headingStyle?.makeBody(configuration: configuration) ?? content
         }
-        let code = Self.defaultCodeBlock(for: inputs.dynamicTypeSize)
+        let code = Self.defaultCodeBlock(
+            for: inputs.dynamicTypeSize,
+            legibilityWeight: inputs.legibilityWeight
+        )
         codeBlock =
             inputs.codeBlockStyle?.makeBody(
                 configuration: MarkdownCodeBlockStyleConfiguration(content: code)

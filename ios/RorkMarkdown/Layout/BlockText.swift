@@ -481,6 +481,16 @@ package struct BlockText {
         }
     }
 
+    /// Returns the distance in points between consecutive baselines of a text style.
+    ///
+    /// The distance is the one that the style asks for, but never less than the font's natural
+    /// distance.
+    static func lineDistance(of text: TextStyle) -> CGFloat {
+        let font = text.font
+        let natural = font.lineHeight + max(0, font.leading)
+        return max(natural, text.lineHeight.requestedDistance(for: font) ?? natural)
+    }
+
     /// Sets the space around each line of a paragraph so that consecutive baselines are as far
     /// apart as the text style asks, with half of the added space above the glyphs and half below.
     ///
@@ -492,8 +502,7 @@ package struct BlockText {
     static func applyLineHeight(_ text: TextStyle, to paragraph: NSMutableParagraphStyle) {
         let font = text.font
         let natural = font.lineHeight + max(0, font.leading)
-        let distance = max(natural, text.lineHeight.requestedDistance(for: font) ?? natural)
-        let extra = distance - natural
+        let extra = lineDistance(of: text) - natural
         paragraph.minimumLineHeight = font.lineHeight + extra / 2
         paragraph.lineSpacing = extra / 2
     }

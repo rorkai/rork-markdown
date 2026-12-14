@@ -183,6 +183,11 @@ final class CodeBlockView: UIView, UIScrollViewDelegate {
         onScroll = nil
         onCopy = nil
         showsCopied = false
+        scrollToStart()
+    }
+
+    /// Stops the code's scrolling and shows the start of its lines, without telling the surface.
+    func scrollToStart() {
         isConfiguring = true
         scrollView.setContentOffset(.zero, animated: false)
         isConfiguring = false

@@ -584,7 +584,11 @@ package final class BlockLayout {
                 let bounds = line.typographicBounds.offsetBy(dx: frame.minX, dy: frame.minY)
                 widestLine = max(widestLine, bounds.maxX)
                 if !wrapsLines {
-                    widestLine = max(widestLine, bounds.minX + Self.textEnd(of: line))
+                    widestLine = max(
+                        widestLine,
+                        bounds.minX + Self.textEnd(of: line),
+                        fragmentSurface.maxX
+                    )
                 }
                 let spacing = index == lastIndex ? lineSpacing + paragraphSpacing : lineSpacing
                 typographic.append((bounds, bounds.minY + line.glyphOrigin.y, spacing))

@@ -673,6 +673,10 @@ package final class MarkdownSurfaceView: UIView {
             confirmation.cancel()
         }
         copyConfirmations = [:]
+        for card in codeViews.values {
+            card.scrollToStart()
+            card.showsCopied = false
+        }
     }
 
     /// Returns whether a code block's copy button shows its check mark.

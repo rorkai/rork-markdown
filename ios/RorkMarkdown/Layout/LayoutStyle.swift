@@ -423,11 +423,14 @@ extension LayoutStyle {
     /// Returns the font of code blocks, the system's monospaced font at 15 points scaled with
     /// the body text.
     ///
-    /// - Parameter traits: The traits whose content size the font scales to.
+    /// With Bold Text on, the font is semibold, as the system's text styles are.
+    ///
+    /// - Parameter traits: The traits whose content size and legibility weight the font follows.
     /// - Returns: The font at the content size of `traits`.
     package static func codeFont(for traits: UITraitCollection) -> UIFont {
         let size = UIFontMetrics(forTextStyle: .body).scaledValue(for: 15, compatibleWith: traits)
-        return UIFont.monospacedSystemFont(ofSize: size, weight: .regular)
+        let weight: UIFont.Weight = traits.legibilityWeight == .bold ? .semibold : .regular
+        return UIFont.monospacedSystemFont(ofSize: size, weight: weight)
     }
 
     /// Returns the distance between the baselines of code.
