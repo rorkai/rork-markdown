@@ -959,12 +959,10 @@ impl Inlines {
                 self.advance(source, At::on_cursor_line(end));
             }
             Act::Code { length, end } => {
-                let content = &source.text().as_bytes()[start + length..end.offset - length];
-                if code_ends_in_mailbox(content) {
+                if self.code_span(model, source, length, end) {
                     self.joined = end.offset;
                     self.joined_run = 0;
                 }
-                self.code_span(model, source, length, end);
                 self.run = Run::new(end.offset);
                 self.delimiters.note(2);
                 self.advance(source, end);
@@ -1021,7 +1019,9 @@ impl Inlines {
     /// whether the local part of an email address can no longer reach back past it.
     ///
     /// A run of `_` that can neither open nor close shows as text that a local part may hold, so
-    /// it leaves the record of what shows before an address as it was.
+    /// it leaves the record of what shows before an address as it was. A second run of `_` that
+    /// may still show, right after runs that carry a first one, leaves no single closer that
+    /// hides both, so an address after it shows as text.
     fn delimiter_run(
         &mut self,
         model: &mut Model,
@@ -1063,6 +1063,9 @@ impl Inlines {
             self.joined_run = 0;
         } else if carried {
             self.joined = end;
+            if open && !found && byte == b'_' {
+                self.joined_run = 0;
+            }
         } else if open && !found && byte == b'_' {
             self.joined = end;
             self.joined_run = end - start;
@@ -1379,7 +1382,9 @@ impl Inlines {
     ///
     /// Each line ending inside the span shows as a space. When the content both starts and ends
     /// with a space and holds more than spaces, the first and the last space stay uncovered.
-    fn code_span(&self, model: &mut Model, source: &Source, length: usize, end: At) {
+    /// Returns whether the last character that the span shows may be part of a mailbox name or
+    /// [`joins`] the letters next to it.
+    fn code_span(&self, model: &mut Model, source: &Source, length: usize, end: At) -> bool {
         let bytes = source.text().as_bytes();
         let start = self.cursor;
         let mut pieces = self.pieces(
@@ -1422,6 +1427,14 @@ impl Inlines {
                 }
             }
         }
+        let mailbox = pieces
+            .iter()
+            .rfind(|piece| piece.start < piece.end || piece.ending.is_some())
+            .is_some_and(|piece| {
+                piece.ending.is_none()
+                    && character_before(&bytes[..piece.end], piece.end)
+                        .is_some_and(mailbox_character)
+            });
         let depth = model.depth();
         model.open(record(
             Kind::CodeSpan,
@@ -1438,6 +1451,7 @@ impl Inlines {
             }
         }
         model.close(depth);
+        mailbox
     }
 
     /// Shows a piece of raw HTML from the cursor to `end`.
@@ -1516,22 +1530,6 @@ fn show_text(model: &mut Model, source: &Source, run: &mut Run, to: usize, pipes
         }
     }
     model.show(source, run, to);
-}
-
-/// Returns whether the last character that a code span with this content shows may be part of
-/// a mailbox name. A line ending shows as a space, and a space at each end of content that is
-/// not all spaces shows nothing.
-fn code_ends_in_mailbox(content: &[u8]) -> bool {
-    let space = |byte: &u8| matches!(byte, b' ' | b'\n' | b'\r');
-    let stripped = content.first().is_some_and(space)
-        && content.last().is_some_and(space)
-        && !content.iter().all(space);
-    let shown = if stripped {
-        &content[..content.len() - 1]
-    } else {
-        content
-    };
-    character_before(shown, shown.len()).is_some_and(mailbox_character)
 }
 
 /// Shows an autolink that covers `range`, in content that a table reads when `pipes` says so.
