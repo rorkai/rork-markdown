@@ -143,6 +143,9 @@ pub struct Inlines {
     /// Buffers that each step empties and reuses, so matching allocates only as it grows.
     matches: Vec<Match>,
     wraps: Vec<Wrap>,
+    /// The buffer that each link without angle brackets builds its destination in, so that
+    /// building one allocates only as the buffer grows.
+    destination: String,
 }
 
 /// A position in the inline content.
@@ -261,8 +264,18 @@ enum Act {
     Bare {
         start: usize,
         end: usize,
-        destination: String,
+        link: BareLink,
     },
+}
+
+/// How the destination of a link without angle brackets follows from the text that it shows.
+#[derive(Clone, Copy)]
+enum BareLink {
+    /// A URL, whose character references the destination resolves. A `www.` URL gains
+    /// `http://`.
+    Url { www: bool },
+    /// An email address, which gains `mailto:` unless it starts with a protocol of its own.
+    Email { prefixed: bool },
 }
 
 enum Close {
@@ -316,6 +329,7 @@ impl Inlines {
             pipes: false,
             matches: Vec::new(),
             wraps: Vec::new(),
+            destination: String::new(),
         }
     }
 
@@ -328,6 +342,58 @@ impl Inlines {
         }
     }
 
+    /// Starts the content of another table cell at its first byte.
+    ///
+    /// The content keeps the buffers that the content before it grew, so that the cells of a
+    /// table share them instead of growing their own.
+    pub fn restart(&mut self, first: usize) {
+        let Self {
+            lines,
+            first: line_first,
+            read,
+            ended,
+            cursor,
+            run,
+            tail,
+            pending,
+            hard,
+            delimiters,
+            label,
+            plain,
+            joined,
+            joined_run,
+            run_end,
+            failed,
+            terminators,
+            pipes,
+            matches,
+            wraps,
+            destination: _,
+        } = self;
+        lines.clear();
+        *line_first = first;
+        *read = first;
+        *ended = false;
+        *cursor = first;
+        *run = Run::new(first);
+        *tail = None;
+        *pending = Pending::None;
+        *hard = false;
+        delimiters.clear();
+        label.bracket = None;
+        label.text.clear();
+        label.characters = 0;
+        *plain = first;
+        *joined = usize::MAX;
+        *joined_run = 0;
+        *run_end = usize::MAX;
+        *failed = first;
+        *terminators = None;
+        *pipes = true;
+        matches.clear();
+        wraps.clear();
+    }
+
     /// Returns the bytes that the lines, the waiting constructs and the tables reserve on the
     /// heap.
     pub fn memory(&self) -> usize {
@@ -336,6 +402,7 @@ impl Inlines {
             + self.label.text.capacity()
             + self.matches.capacity() * size_of::<Match>()
             + self.wraps.capacity() * size_of::<Wrap>()
+            + self.destination.capacity()
             + match &self.pending {
                 Pending::Tail { tail, .. } => tail.memory(),
                 _ => 0,
@@ -391,6 +458,8 @@ impl Inlines {
     }
 
     /// Ends the inline content, which decides every construct that still waits.
+    ///
+    /// The content keeps the buffers that it grew, for [`restart`](Self::restart) to reuse.
     pub fn finish(&mut self, model: &mut Model, source: &Source, references: &mut References) {
         self.ended = true;
         self.terminators = Some(self.terminators(source));
@@ -398,12 +467,15 @@ impl Inlines {
         let mut matches = std::mem::take(&mut self.matches);
         self.delimiters.drop_brackets(nesting(model), &mut matches);
         self.apply(model, source, &mut matches, None);
-        self.lines = VecDeque::new();
-        self.label = Label::default();
+        matches.clear();
+        self.matches = matches;
+        self.lines.clear();
+        self.label.text.clear();
+        self.label.bracket = None;
+        self.label.characters = 0;
         self.terminators = None;
-        self.delimiters = Delimiters::new();
-        self.matches = Vec::new();
-        self.wraps = Vec::new();
+        self.delimiters.clear();
+        self.wraps.clear();
     }
 
     /// Reads from the cursor until a construct waits or the bytes received so far end.
@@ -512,23 +584,11 @@ impl Inlines {
                 }
                 Outcome::Act(Act::Text(self.cursor + 1))
             }
-            Read::Found { end, www } => {
-                let shown = &text[self.cursor..end];
-                let address = if self.pipes {
-                    escape::decode(&shown.replace("\\|", "|"))
-                } else {
-                    escape::decode(shown)
-                };
-                Outcome::Act(Act::Bare {
-                    start: self.cursor,
-                    end,
-                    destination: if www {
-                        format!("http://{address}")
-                    } else {
-                        address
-                    },
-                })
-            }
+            Read::Found { end, www } => Outcome::Act(Act::Bare {
+                start: self.cursor,
+                end,
+                link: BareLink::Url { www },
+            }),
         }
     }
 
@@ -549,14 +609,11 @@ impl Inlines {
                     {
                         return Outcome::Act(Act::Text(self.cursor + 1));
                     }
-                    let shown = &text[email.start..end];
                     return Outcome::Act(Act::Bare {
                         start: email.start,
                         end,
-                        destination: if email.prefixed {
-                            shown.to_owned()
-                        } else {
-                            format!("mailto:{shown}")
+                        link: BareLink::Email {
+                            prefixed: email.prefixed,
                         },
                     });
                 }
@@ -1005,11 +1062,7 @@ impl Inlines {
                 end,
             }) => self.link(model, source, &destination, &title, end),
             Act::Close(Close::Text) => self.close_text(model, source),
-            Act::Bare {
-                start,
-                end,
-                destination,
-            } => self.bare_link(model, source, start, end, &destination),
+            Act::Bare { start, end, link } => self.bare_link(model, source, start, end, link),
         }
         if plain {
             self.plain = self.cursor;
@@ -1083,14 +1136,41 @@ impl Inlines {
         source: &Source,
         start: usize,
         end: usize,
-        destination: &str,
+        link: BareLink,
     ) {
         if start < self.cursor {
             model.cut(at(source, start));
         }
+        let shown = &source.text()[start..end];
+        let mut destination = std::mem::take(&mut self.destination);
+        destination.clear();
+        match link {
+            BareLink::Url { www } => {
+                if www {
+                    destination.push_str("http://");
+                }
+                if self.pipes {
+                    for (index, piece) in shown.split("\\|").enumerate() {
+                        if index > 0 {
+                            destination.push('|');
+                        }
+                        escape::decode_into(piece, &mut destination);
+                    }
+                } else {
+                    escape::decode_into(shown, &mut destination);
+                }
+            }
+            BareLink::Email { prefixed } => {
+                if !prefixed {
+                    destination.push_str("mailto:");
+                }
+                destination.push_str(shown);
+            }
+        }
         let mut link = record(Kind::Link, at(source, start), at(source, end));
         link.flags = 1;
-        link.values[0] = model.intern(destination);
+        link.values[0] = model.intern(&destination);
+        self.destination = destination;
         let depth = model.depth();
         model.open(link);
         let mut run = Run::new(start);

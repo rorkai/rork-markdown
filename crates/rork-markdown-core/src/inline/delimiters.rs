@@ -149,6 +149,32 @@ impl Delimiters {
         }
     }
 
+    /// Empties the stack for new content and keeps the buffers that it grew.
+    pub fn clear(&mut self) {
+        let Self {
+            entries,
+            base,
+            last,
+            brackets,
+            settled,
+            bottoms,
+            searched,
+            found,
+            inactive,
+            tail,
+        } = self;
+        entries.clear();
+        *base = 0;
+        *last = NONE;
+        brackets.clear();
+        *settled = 0;
+        *bottoms = [0; KEYS];
+        *searched = [0; KEYS];
+        *found = [NONE; KEYS];
+        *inactive = 0;
+        *tail = 0;
+    }
+
     /// Returns the bytes that the list reserves on the heap.
     pub fn memory(&self) -> usize {
         self.entries.capacity() * size_of::<Entry>()

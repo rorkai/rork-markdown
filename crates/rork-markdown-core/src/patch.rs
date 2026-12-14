@@ -188,21 +188,19 @@ impl<'a> Encoder<'a> {
         self.records.reserve(records.len() * RECORD_LENGTH);
         for record in records {
             let values = self.values(record);
-            let fields = [
-                (record.kind as u16).to_le_bytes(),
-                record.flags.to_le_bytes(),
-                record.depth.to_le_bytes(),
-                0_u16.to_le_bytes(),
-            ];
-            for field in fields {
-                self.records.extend_from_slice(&field);
-            }
-            for field in [record.size, record.start, record.end]
+            let mut bytes = [0; RECORD_LENGTH];
+            let halves = [record.kind as u16, record.flags, record.depth, 0];
+            let words = [record.size, record.start, record.end]
                 .into_iter()
-                .chain(values)
-            {
-                self.records.extend_from_slice(&field.to_le_bytes());
+                .chain(values);
+            let (fields, rest) = bytes.split_at_mut(8);
+            for (slot, half) in fields.as_chunks_mut::<2>().0.iter_mut().zip(halves) {
+                *slot = half.to_le_bytes();
             }
+            for (slot, word) in rest.as_chunks_mut::<4>().0.iter_mut().zip(words) {
+                *slot = word.to_le_bytes();
+            }
+            self.records.extend_from_slice(&bytes);
         }
         first
     }

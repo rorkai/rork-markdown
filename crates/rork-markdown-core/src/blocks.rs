@@ -307,6 +307,9 @@ struct Table {
     alignments: Vec<u32>,
     /// The row of the current line, while it streams in.
     row: Option<Row>,
+    /// The inline content of the open cell, which each cell restarts, so that the cells of the
+    /// table share its buffers instead of growing their own.
+    scanner: Inlines,
 }
 
 /// A row of a table, read up to the bytes of its line that have arrived.
@@ -334,12 +337,21 @@ struct Row {
     end: usize,
 }
 
+/// The columns of a table and the inline content of its open cell, which a row borrows while it
+/// reads a line.
+struct Cells<'a> {
+    /// The alignment of each column, as the value of a cell record.
+    alignments: &'a [u32],
+    /// The inline content of the open cell.
+    scanner: &'a mut Inlines,
+}
+
 /// The open cell of a row.
 #[derive(Clone, Debug)]
 struct Cell {
-    /// The cell's inline content, which a cell that holds only spaces and tabs lacks, and so
-    /// does a cell past the table's columns.
-    inlines: Option<Inlines>,
+    /// Whether the table's scanner reads the cell's inline content, which a cell that holds only
+    /// spaces and tabs lacks, and so does a cell past the table's columns.
+    reads: bool,
 }
 
 /// A blank line after indented code, which shows once a code line follows it.
@@ -469,15 +481,7 @@ impl Blocks {
             }
             Open::Heading(inlines) => inlines.as_ref().map_or(0, Inlines::memory),
             Open::Indented { blanks } => memory::reserved(blanks),
-            Open::Table(table) => {
-                memory::reserved(&table.alignments)
-                    + table
-                        .row
-                        .as_ref()
-                        .and_then(|row| row.cell.as_ref())
-                        .and_then(|cell| cell.inlines.as_ref())
-                        .map_or(0, Inlines::memory)
-            }
+            Open::Table(table) => memory::reserved(&table.alignments) + table.scanner.memory(),
             _ => 0,
         };
         self.model.memory()
@@ -1301,7 +1305,11 @@ impl Blocks {
                 if let Open::Table(table) = open
                     && let Some(row) = &mut table.row
                 {
-                    row.feed(model, source, references, &table.alignments, depth, to);
+                    let mut cells = Cells {
+                        alignments: &table.alignments,
+                        scanner: &mut table.scanner,
+                    };
+                    row.feed(model, source, references, &mut cells, depth, to);
                 }
             }
         }
@@ -1339,7 +1347,17 @@ impl Blocks {
             Status::Settled(Role::Row) => {
                 if let Open::Table(table) = open
                     && let Some(mut row) = table.row.take()
-                    && !row.end(model, source, references, &table.alignments, depth, padded)
+                    && !row.end(
+                        model,
+                        source,
+                        references,
+                        &mut Cells {
+                            alignments: &table.alignments,
+                            scanner: &mut table.scanner,
+                        },
+                        depth,
+                        padded,
+                    )
                 {
                     empty = Some(row.first);
                 }
@@ -1430,12 +1448,17 @@ impl Blocks {
         root.values[0] = count(columns);
         self.model.open(root);
         let alignments = alignments(bytes, self.line.first, end);
+        let mut scanner = Inlines::table(header.first);
         let mut row = Row::new(header.first, true);
+        let mut cells = Cells {
+            alignments: &alignments,
+            scanner: &mut scanner,
+        };
         row.feed(
             &mut self.model,
             source,
             &mut self.references,
-            &alignments,
+            &mut cells,
             depth,
             header.end,
         );
@@ -1443,7 +1466,7 @@ impl Blocks {
             &mut self.model,
             source,
             &mut self.references,
-            &alignments,
+            &mut cells,
             depth,
             &mut self.padded,
         );
@@ -1452,6 +1475,7 @@ impl Blocks {
         self.open = Open::Table(Table {
             alignments,
             row: None,
+            scanner,
         });
         true
     }
@@ -1795,13 +1819,17 @@ impl Blocks {
             Open::Table(Table {
                 alignments,
                 row: Some(mut row),
+                mut scanner,
             }) => {
                 let depth = self.stack.len();
                 row.end(
                     &mut self.model,
                     source,
                     &mut self.references,
-                    &alignments,
+                    &mut Cells {
+                        alignments: &alignments,
+                        scanner: &mut scanner,
+                    },
                     depth,
                     &mut self.padded,
                 );
@@ -2249,13 +2277,13 @@ impl Row {
     }
 
     /// Reads the row's line up to `to` and lets the model show it, in a table at `depth` whose
-    /// columns have `alignments`.
+    /// columns and open cell `cells` gives.
     fn feed(
         &mut self,
         model: &mut Model,
         source: &Source,
         references: &mut References,
-        alignments: &[u32],
+        cells: &mut Cells<'_>,
         depth: usize,
         to: usize,
     ) {
@@ -2273,15 +2301,15 @@ impl Row {
                 at += 1;
             }
             let end = pipe.unwrap_or(to);
-            self.content(model, source, references, alignments, end);
+            self.content(model, source, references, cells, end);
             let Some(pipe) = pipe else {
                 break;
             };
             if self.cells > 0 || self.cell.is_some() || pipe != self.first {
                 if self.cell.is_none() {
-                    self.start_cell(model, source, alignments, None);
+                    self.start_cell(model, source, cells, None);
                 }
-                self.end_cell(model, source, references, depth, pipe);
+                self.end_cell(model, source, references, cells.scanner, depth, pipe);
             }
             self.next = pipe + 1;
             self.read = pipe + 1;
@@ -2295,7 +2323,7 @@ impl Row {
         model: &mut Model,
         source: &Source,
         references: &mut References,
-        alignments: &[u32],
+        cells: &mut Cells<'_>,
         end: usize,
     ) {
         let bytes = source.text().as_bytes();
@@ -2304,14 +2332,14 @@ impl Row {
         if self.cell.is_none()
             && let Some(first) = text.iter().position(|&byte| byte != b' ' && byte != b'\t')
         {
-            self.start_cell(model, source, alignments, Some(self.read + first));
+            self.start_cell(model, source, cells, Some(self.read + first));
         }
         if let Some(last) = last
-            && let Some(Cell {
-                inlines: Some(inlines),
-            }) = &mut self.cell
+            && let Some(Cell { reads: true }) = self.cell
         {
-            inlines.feed(model, source, references, self.read + last + 1);
+            cells
+                .scanner
+                .feed(model, source, references, self.read + last + 1);
         }
         self.read = end;
         if self.cells > 0 {
@@ -2325,7 +2353,7 @@ impl Row {
         &mut self,
         model: &mut Model,
         source: &Source,
-        alignments: &[u32],
+        cells: &mut Cells<'_>,
         content: Option<usize>,
     ) {
         if self.cells == 0 {
@@ -2335,16 +2363,19 @@ impl Row {
         }
         let column = self.cells;
         self.cells += 1;
-        let Some(&alignment) = alignments.get(column) else {
-            self.cell = Some(Cell { inlines: None });
+        let Some(&alignment) = cells.alignments.get(column) else {
+            self.cell = Some(Cell { reads: false });
             return;
         };
         let start = at(source, self.next);
         let mut cell = record(Kind::Cell, start, start);
         cell.values[0] = alignment;
         model.open(cell);
+        if let Some(content) = content {
+            cells.scanner.restart(content);
+        }
         self.cell = Some(Cell {
-            inlines: content.map(Inlines::table),
+            reads: content.is_some(),
         });
     }
 
@@ -2354,14 +2385,15 @@ impl Row {
         model: &mut Model,
         source: &Source,
         references: &mut References,
+        scanner: &mut Inlines,
         depth: usize,
         end: usize,
     ) {
         let Some(cell) = self.cell.take() else {
             return;
         };
-        if let Some(mut inlines) = cell.inlines {
-            inlines.finish(model, source, references);
+        if cell.reads {
+            scanner.finish(model, source, references);
         }
         model.raise(at(source, end));
         model.close(depth + 2);
@@ -2381,12 +2413,13 @@ impl Row {
         model: &mut Model,
         source: &Source,
         references: &mut References,
-        alignments: &[u32],
+        cells: &mut Cells<'_>,
         depth: usize,
         padded: &mut usize,
     ) -> bool {
+        let alignments = cells.alignments;
         if self.cell.is_some() {
-            self.end_cell(model, source, references, depth, self.read);
+            self.end_cell(model, source, references, cells.scanner, depth, self.read);
         }
         if self.cells == 0 {
             return false;
