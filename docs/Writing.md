@@ -82,7 +82,7 @@ An error description, a precondition message or a log line names what failed, th
 [CONTRIBUTING.md](../CONTRIBUTING.md) gives the shape of commits and pull requests. These rules cover how they read.
 
 - Open with the outcome and the number that measures it, such as "A 300 KB document renders in 310 ms instead of 460 ms on an iPhone 17 simulator."
-- Write in US English, such as color, behavior and license, in code and identifiers as well as on GitHub. `make lint` runs typos with the en-us locale and the British words that `_typos.toml` lists. A name that comes from Apple or a dependency keeps its spelling, such as `Task.isCancelled`.
+- Write in US English, such as color, behavior and license, in code and identifiers as well as on GitHub. `make lint` runs typos with the en-us locale and the British words that `.typos.toml` lists. A name that comes from Apple or a dependency keeps its spelling, such as `Task.isCancelled`.
 - The work is the author's. Never write that someone asked for a change, that an agent acted on someone's behalf, or what was said in a private conversation, and never add a line that credits a tool or a model. Describe the task, the code and the result.
 - Leave out what the reader would not miss, such as the steps you tried along the way or a list of every command you ran.
 - Answer a review finding in one or two sentences. Say what you changed and in which commit, or why you did not change it.
