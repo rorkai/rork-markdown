@@ -6,7 +6,9 @@
 //! or one of `*_~(`, and a scheme counts when no ASCII letter comes right before it. Trailing
 //! punctuation then leaves the URL, and so do a `)` without a `(` to match it inside the URL and
 //! a trailing character reference such as `&amp;`. What is left must hold a valid domain right
-//! after the prefix.
+//! after the prefix. A character reference inside a URL shows as the text it stands for, in its
+//! destination and in its text, as it does in a URI autolink. comrak 1.4.0 keeps such a reference
+//! as written in both (2026-12-14).
 //!
 //! An email address is a local part made of ASCII letters, digits and the characters `.+-_`,
 //! then an `@` and a domain. It may start with `mailto:` or `xmpp:`, and an `xmpp:` address may
