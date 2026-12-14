@@ -215,9 +215,9 @@ extension ReplyLayout {
     /// Returns the position a number of lines above or below another, nearest to the horizontal
     /// place of its caret.
     ///
-    /// Each step lands on the middle of the next laid-out line, and every step keeps the caret's
-    /// first horizontal place. A caret in a code block at the root keeps its place past the edge
-    /// of the block's card, so a move from a part of a line that the card hides keeps its column.
+    /// The move counts the laid-out lines from the caret's line and lands on the middle of the
+    /// last one. A caret in a code block at the root keeps its place past the edge of the block's
+    /// card, so a move from a part of a line that the card hides keeps its column.
     ///
     /// - Parameters:
     ///   - position: The position to start from.
@@ -234,43 +234,45 @@ extension ReplyLayout {
         guard let start = resolve(position) else {
             return nil
         }
-        let x =
-            start.unit.layout.caretRect(at: start.offset).midX - offset(of: start.unit, in: offsets)
-        var current = position
+        let caret = start.unit.layout.caretRect(at: start.offset)
+        let startLines = start.unit.layout.lines
+        var unit = start.unit
+        var line = min(
+            startLines.partitioningIndex { $0.bounds.maxY > caret.midY },
+            startLines.count - 1
+        )
         for _ in 0..<lines.magnitude {
-            guard let resolved = resolve(current),
-                let y = middleOfLine(
-                    besideOffset: resolved.offset,
-                    in: resolved.unit,
-                    below: lines > 0
-                ),
-                let next = closestPosition(to: CGPoint(x: x, y: y), scrolledBy: offsets)
-            else {
+            guard let next = self.line(besideLine: line, of: unit, below: lines > 0) else {
                 return nil
             }
-            current = next
+            (unit, line) = next
         }
-        return current
+        guard unit.layout.lines.indices.contains(line) else {
+            return nil
+        }
+        let point = CGPoint(
+            x: caret.midX - offset(of: start.unit, in: offsets),
+            y: unit.top + unit.layout.lines[line].bounds.midY
+        )
+        return closestPosition(to: point, scrolledBy: offsets)
     }
 
-    /// Returns the height in the reply of the middle of the laid-out line above or below the line
-    /// that holds an offset of a unit, or `nil` if no line is there.
-    private func middleOfLine(
-        besideOffset offset: Int,
-        in unit: PlacedUnit,
+    /// Returns the unit and the index of the laid-out line above or below a line of a unit, or
+    /// `nil` if no line is there.
+    private func line(
+        besideLine line: Int,
+        of unit: PlacedUnit,
         below: Bool
-    ) -> CGFloat? {
-        let lines = unit.layout.lines
-        let caret = unit.layout.caretRect(at: offset)
-        let index = min(lines.partitioningIndex { $0.bounds.maxY > caret.midY }, lines.count - 1)
-        let target = below ? index + 1 : index - 1
-        if lines.indices.contains(target) {
-            return unit.top + lines[target].bounds.midY
+    ) -> (unit: PlacedUnit, line: Int)? {
+        let target = below ? line + 1 : line - 1
+        if unit.layout.lines.indices.contains(target) {
+            return (unit, target)
         }
         var neighbor = below ? self.unit(after: unit.id) : self.unit(before: unit.id)
         while let candidate = neighbor {
-            if let line = below ? candidate.layout.lines.first : candidate.layout.lines.last {
-                return candidate.top + line.bounds.midY
+            let count = candidate.layout.lines.count
+            if count > 0 {
+                return (candidate, below ? 0 : count - 1)
             }
             neighbor = below ? self.unit(after: candidate.id) : self.unit(before: candidate.id)
         }

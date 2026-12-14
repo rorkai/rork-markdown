@@ -551,7 +551,7 @@ package final class BlockLayout {
         var lineDrawingExtents: [(minX: CGFloat, maxX: CGFloat)] = []
         var surface = CGRect(x: 0, y: 0, width: width, height: 0)
         var widestLine: CGFloat = 0
-        var tabbedLines: [NSTextRange] = []
+        var tabbedParagraphs: [NSTextRange] = []
         var lineParagraphs: [LineParagraph] = []
         var paragraphStart = 0
         var lastParagraphSpacing: CGFloat = 0
@@ -570,6 +570,10 @@ package final class BlockLayout {
             let paragraphSpacing = paragraphStyle?.paragraphSpacing ?? 0
             let location = fragment.rangeInElement.location
             let isRightToLeft = layoutManager.baseWritingDirection(at: location) == .rightToLeft
+            let tabbedText = wrapsLines ? nil : tabbedTextRange(of: fragment)
+            if let tabbedText {
+                tabbedParagraphs.append(tabbedText)
+            }
             let lastIndex = fragment.textLineFragments.count - 1
             for (index, line) in fragment.textLineFragments.enumerated() {
                 lineFragments.append((fragment, index))
@@ -583,9 +587,7 @@ package final class BlockLayout {
                     )
                 )
                 let bounds = line.typographicBounds.offsetBy(dx: frame.minX, dy: frame.minY)
-                if !wrapsLines, let range = tabbedTextRange(of: line, from: location) {
-                    tabbedLines.append(range)
-                } else {
+                if tabbedText == nil {
                     widestLine = max(widestLine, bounds.maxX)
                 }
                 let spacing = index == lastIndex ? lineSpacing + paragraphSpacing : lineSpacing
@@ -599,7 +601,7 @@ package final class BlockLayout {
                 (fragment.textElement as? NSTextParagraph)?.attributedString.length ?? 0
             return true
         }
-        for range in tabbedLines {
+        for range in tabbedParagraphs {
             layoutManager.enumerateTextSegments(
                 in: range,
                 type: .standard,
@@ -626,7 +628,9 @@ package final class BlockLayout {
         contentWidth = width
         if !wrapsLines {
             let trailing = style.padding(kind: .code, headingLevel: nil).right
-            contentWidth = max(width, (widestLine + trailing).rounded(.up))
+            if widestLine + trailing > width {
+                contentWidth = (widestLine + trailing).rounded(.up)
+            }
         }
         drawingBounds = CGRect(
             x: min(0, surface.minX),
@@ -636,30 +640,28 @@ package final class BlockLayout {
         )
     }
 
-    /// Returns the range of a line's text without its line break if the line holds a tab, or
-    /// `nil` for a line without one.
+    /// Returns the range of a paragraph's text without its line break if the paragraph holds a
+    /// tab, or `nil` for a paragraph without one.
     ///
     /// The typographic bounds of a line with a tab can end before the tab's stop, before a
     /// right-to-left run after it, or past the text by the line's indent. The selection segments
-    /// of the line's text end where the text ends.
-    private func tabbedTextRange(
-        of line: NSTextLineFragment,
-        from paragraph: any NSTextLocation
-    ) -> NSTextRange? {
-        let text = line.attributedString.string as NSString
-        let range = line.characterRange
-        guard text.range(of: "\t", range: range).location != NSNotFound else {
+    /// of the text end where the text ends.
+    private func tabbedTextRange(of fragment: NSTextLayoutFragment) -> NSTextRange? {
+        guard let paragraph = fragment.textElement as? NSTextParagraph else {
             return nil
         }
-        var end = range.upperBound
-        while end > range.location,
+        let text = paragraph.attributedString.string as NSString
+        guard text.range(of: "\t").location != NSNotFound else {
+            return nil
+        }
+        var end = text.length
+        while end > 0,
             CharacterSet.newlines.contains(Unicode.Scalar(text.character(at: end - 1)) ?? " ")
         {
             end -= 1
         }
-        guard let start = contentStorage.location(paragraph, offsetBy: range.location),
-            let finish = contentStorage.location(start, offsetBy: end - range.location)
-        else {
+        let start = fragment.rangeInElement.location
+        guard let finish = contentStorage.location(start, offsetBy: end) else {
             return nil
         }
         return NSTextRange(location: start, end: finish)

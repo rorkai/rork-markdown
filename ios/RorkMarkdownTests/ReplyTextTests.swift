@@ -233,3 +233,16 @@ func lineMovesKeepHiddenCodeColumn() async throws {
     #expect(surface.position(from: below, in: .down, offset: 1) == nil)
     #expect(surface.position(from: start, in: .up, offset: 1) == nil)
 }
+
+@MainActor
+@Test("Moving up more lines than a wrapped paragraph has finds no position")
+func lineMovesCountWrappedLines() async throws {
+    let surface = MarkdownSurfaceView(frame: .zero)
+    surface.reply = await laidOutReply("short " + String(repeating: "M", count: 22)).layout
+    let end = surface.endOfDocument
+    #expect(
+        surface.caretRect(for: end).minY > surface.caretRect(for: surface.beginningOfDocument).minY
+    )
+    #expect(surface.position(from: end, in: .up, offset: 1) != nil)
+    #expect(surface.position(from: end, in: .up, offset: 2) == nil)
+}
