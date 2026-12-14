@@ -112,11 +112,11 @@ pub struct Inlines {
     /// begins.
     plain: usize,
     /// The end of the latest construct that may show a character of a mailbox name right before
-    /// an email address. That is an escape, a character reference, a code span or an autolink
-    /// that shows such a character last, or any link or image. It is also a run of delimiters
-    /// after such a character on its line, whether or not the run shows, and a run of `_` that
-    /// could open and closed nothing, along with any runs right after it. A run of `_` that can
-    /// neither open nor close is text that a local part may hold, so it changes nothing here.
+    /// an email address. That is an escape, a character reference or a code span that shows such
+    /// a character last, or any link, image or autolink. It is also a run of delimiters after
+    /// such a character on its line, whether or not the run shows, and a run of `_` that could
+    /// open and closed nothing, along with any runs right after it. A run of `_` that can neither
+    /// open nor close is text that a local part may hold, so it changes nothing here.
     ///
     /// An address that starts at this offset would read as part of a longer one, so it shows as
     /// text rather than as a link to part of what the reader sees. comrak 1.4.0 links all of
@@ -971,12 +971,8 @@ impl Inlines {
                 if found == Found::Html {
                     self.html(model, source, end);
                 } else {
-                    if character_before(source.text().as_bytes(), end.offset - 1)
-                        .is_some_and(mailbox_character)
-                    {
-                        self.joined = end.offset;
-                        self.joined_run = 0;
-                    }
+                    self.joined = end.offset;
+                    self.joined_run = 0;
                     autolink(model, source, start..end.offset, found, self.pipes);
                 }
                 self.run = Run::new(end.offset);

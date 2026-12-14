@@ -15,7 +15,7 @@
 //! An address never links when what shows next to it would seem to continue it, because a tap would
 //! then write to someone other than the address the reader sees. Before the address, an escape or a
 //! character reference that shows a character of a mailbox name does that, and so does a code span
-//! or an autolink that shows one last, or any link. So does a run of delimiters after such a
+//! that shows one last, or any link or autolink. So does a run of delimiters after such a
 //! character, whether or not the run shows, and a run of `_` that may still show. A character that
 //! a mailbox name may hold but a local part may not, such as the `'` in `o'brien@example.com`, does
 //! it when more such text comes before it.
