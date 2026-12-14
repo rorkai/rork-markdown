@@ -118,9 +118,20 @@ pub fn decode(text: &str) -> String {
     resolve(text, false)
 }
 
+/// Appends text to `shown` with its character references replaced by what they stand for, as
+/// [`decode`] returns it.
+pub fn decode_into(text: &str, shown: &mut String) {
+    resolve_into(text, false, shown);
+}
+
 fn resolve(text: &str, backslashes: bool) -> String {
-    let bytes = text.as_bytes();
     let mut shown = String::with_capacity(text.len());
+    resolve_into(text, backslashes, &mut shown);
+    shown
+}
+
+fn resolve_into(text: &str, backslashes: bool, shown: &mut String) {
+    let bytes = text.as_bytes();
     let mut copied = 0;
     let mut index = 0;
     while index < bytes.len() {
@@ -133,7 +144,7 @@ fn resolve(text: &str, backslashes: bool) -> String {
             b'&' => {
                 shown.push_str(&text[copied..index]);
                 copied = index;
-                if let Some(end) = reference(text, index, &mut shown) {
+                if let Some(end) = reference(text, index, shown) {
                     copied = end;
                     index = end;
                 } else {
@@ -144,5 +155,4 @@ fn resolve(text: &str, backslashes: bool) -> String {
         }
     }
     shown.push_str(&text[copied..]);
-    shown
 }

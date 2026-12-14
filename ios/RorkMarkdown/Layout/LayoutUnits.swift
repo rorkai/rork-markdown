@@ -25,7 +25,7 @@ package struct LayoutUnits: Sendable {
     private struct Shared: Equatable, Sendable {
         var kind: RecordKind?
         var flags: UInt16 = 0
-        var values: [UInt32] = []
+        var values = RecordValues()
         var strings: [String] = []
 
         /// The number of digits in the largest number of an ordered list, which sets the width of

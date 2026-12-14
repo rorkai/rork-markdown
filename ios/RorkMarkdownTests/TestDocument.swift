@@ -71,7 +71,7 @@ struct TestDocument {
     private mutating func open(
         _ kind: RecordKind,
         flags: UInt16 = 0,
-        values: [UInt32] = [0, 0, 0, 0],
+        values: RecordValues = [0, 0, 0, 0],
         strings: [String] = []
     ) -> Int {
         records.append(
