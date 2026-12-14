@@ -551,6 +551,7 @@ package final class BlockLayout {
         var lineDrawingExtents: [(minX: CGFloat, maxX: CGFloat)] = []
         var surface = CGRect(x: 0, y: 0, width: width, height: 0)
         var widestLine: CGFloat = 0
+        var tabbedLines: [NSTextRange] = []
         var lineParagraphs: [LineParagraph] = []
         var paragraphStart = 0
         var lastParagraphSpacing: CGFloat = 0
@@ -582,9 +583,10 @@ package final class BlockLayout {
                     )
                 )
                 let bounds = line.typographicBounds.offsetBy(dx: frame.minX, dy: frame.minY)
-                widestLine = max(widestLine, bounds.maxX)
-                if !wrapsLines {
-                    widestLine = max(widestLine, bounds.minX + Self.textExtent(of: line))
+                if !wrapsLines, let range = tabbedTextRange(of: line, from: location) {
+                    tabbedLines.append(range)
+                } else {
+                    widestLine = max(widestLine, bounds.maxX)
                 }
                 let spacing = index == lastIndex ? lineSpacing + paragraphSpacing : lineSpacing
                 typographic.append((bounds, bounds.minY + line.glyphOrigin.y, spacing))
@@ -596,6 +598,16 @@ package final class BlockLayout {
             paragraphStart +=
                 (fragment.textElement as? NSTextParagraph)?.attributedString.length ?? 0
             return true
+        }
+        for range in tabbedLines {
+            layoutManager.enumerateTextSegments(
+                in: range,
+                type: .standard,
+                options: [.rangeNotRequired]
+            ) { _, segment, _, _ in
+                widestLine = max(widestLine, segment.maxX)
+                return true
+            }
         }
         lines = typographic.indices.map { index in
             var bounds = typographic[index].bounds
@@ -624,16 +636,20 @@ package final class BlockLayout {
         )
     }
 
-    /// Returns where the text of a line ends on the right, in points from the start of the line.
+    /// Returns the range of a line's text without its line break if the line holds a tab, or
+    /// `nil` for a line without one.
     ///
-    /// The typographic bounds of a line with a tab can end before the tab's stop or before a
-    /// right-to-left run after it. The extent of such a line is the rightmost caret between its
-    /// characters. Any other line ends where its typographic bounds end.
-    private static func textExtent(of line: NSTextLineFragment) -> CGFloat {
+    /// The typographic bounds of a line with a tab can end before the tab's stop, before a
+    /// right-to-left run after it, or past the text by the line's indent. The selection segments
+    /// of the line's text end where the text ends.
+    private func tabbedTextRange(
+        of line: NSTextLineFragment,
+        from paragraph: any NSTextLocation
+    ) -> NSTextRange? {
         let text = line.attributedString.string as NSString
         let range = line.characterRange
         guard text.range(of: "\t", range: range).location != NSNotFound else {
-            return line.typographicBounds.width
+            return nil
         }
         var end = range.upperBound
         while end > range.location,
@@ -641,11 +657,12 @@ package final class BlockLayout {
         {
             end -= 1
         }
-        var extent = line.typographicBounds.width
-        for offset in range.location...end {
-            extent = max(extent, line.locationForCharacter(at: offset).x)
+        guard let start = contentStorage.location(paragraph, offsetBy: range.location),
+            let finish = contentStorage.location(start, offsetBy: end - range.location)
+        else {
+            return nil
         }
-        return extent
+        return NSTextRange(location: start, end: finish)
     }
 
     private static func paragraphStyle(of fragment: NSTextLayoutFragment) -> NSParagraphStyle? {

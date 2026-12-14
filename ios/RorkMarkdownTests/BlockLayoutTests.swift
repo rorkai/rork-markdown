@@ -95,6 +95,36 @@ func blockInkStaysInsideItsFrame(sample: LayoutSample, size: TextSize) {
 }
 
 @Test(
+    "A code line with a tab scrolls far enough to show its ink and no farther",
+    arguments: [
+        "abcde\t" + String(repeating: "\u{05E9}", count: 42),
+        "1234\t" + String(repeating: "X", count: 44),
+        "\t" + String(repeating: "x", count: 28),
+    ]
+)
+func tabbedCodeLineScrollsToItsInk(line: String) throws {
+    let style = TextSize.standard.style
+    let document = TestDocument([.code(info: "", lines: [line])])
+    let block = try #require(document.blocks.first)
+    let layout = BlockLayout(
+        block: block,
+        source: SourceSpan(document.source),
+        style: style,
+        width: LayoutSample.width
+    )
+    let canvas = InkCanvas(width: layout.contentWidth * 2, height: layout.height) { context in
+        layout.draw(in: context, for: .standard)
+    }
+    let ink = try #require(canvas.inkBounds)
+    let sideBearing: CGFloat = 4
+    #expect(ink.maxX <= layout.contentWidth)
+    #expect(
+        layout.contentWidth
+            <= max(layout.width, ink.maxX + style.codeBlockPadding.right + sideBearing).rounded(.up)
+    )
+}
+
+@Test(
     "Drawing a block line by line paints the same pixels as drawing it whole",
     arguments: try LayoutSamples.all()
 )
