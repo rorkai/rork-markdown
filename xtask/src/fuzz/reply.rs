@@ -21,7 +21,7 @@ const CONTAINERS: [&str; 14] = [
 ];
 
 /// Text that may turn a line into a leaf block of its own, or close one.
-const LEADERS: [&str; 44] = [
+const LEADERS: [&str; 54] = [
     "# ",
     "## ",
     "###### ",
@@ -61,15 +61,25 @@ const LEADERS: [&str; 44] = [
     "[a]: /url \"title\"",
     "[a]:",
     "[a]: <b c>",
+    "[ ] ",
+    "[x]",
+    "[X]\t",
+    "[ ]\\",
+    "[x]: /x",
     "'title'",
     "| a | b |",
     "| --- | :-: |",
+    "a | b",
+    "-|-",
+    "|:-|",
+    "|",
+    "| `c\\|d` |",
     "$$",
     "\\",
 ];
 
 /// Words and inline syntax, with text that UTF-8 and UTF-16 encode in more than one unit.
-const WORDS: [&str; 44] = [
+const WORDS: [&str; 56] = [
     "word",
     "alpha beta",
     "`code`",
@@ -114,6 +124,18 @@ const WORDS: [&str; 44] = [
     "[b][a]",
     "<https://a.example/?b=1&amp;c=2>",
     "*a **b** c*",
+    "~~struck~~",
+    "~a~",
+    "~~",
+    "~~~",
+    "www.example.com",
+    "https://a.example/b_c?d=(e)",
+    "(www.a.example).",
+    "a.b@example.com",
+    "mailto:a@b.example",
+    "xmpp:a@b.example/c",
+    "@",
+    "http://",
 ];
 
 /// Line ends, weighted toward LF, with a hard break and a missing end among them.

@@ -9,11 +9,15 @@
 //! underline or a code fence, stays out of the model until its line ending arrives.
 //!
 //! Every change lands at the right edge of the document, apart from the flag of a list that a
-//! later item, or a later block inside one of its items, turns loose. The model takes back only
-//! text at that edge, inside a paragraph or heading, which a later byte turns into an inline
-//! construct. Three parts of a block wait until later text tells whether they belong to
-//! it. These are the line ending after a paragraph's last line, blank lines after indented code,
-//! and a paragraph's opening lines while they could still be link reference definitions.
+//! later item, or a later block inside one of its items, turns loose, and the task flags of a
+//! list item. The model takes back only content at that edge. A later byte can turn text inside a
+//! paragraph or heading into an inline construct. A setext underline turns the content of a
+//! paragraph after a task list marker back into heading text, and a delimiter row turns the last
+//! line of a paragraph into the header row of a table. Three parts of a block wait
+//! until later text tells whether they belong to it. These are the line ending after a
+//! paragraph's last line, blank lines after indented code, and a paragraph's opening lines while
+//! they could still be link reference definitions, a task list marker or the header row of a
+//! table.
 
 use std::ops::Range;
 
@@ -31,6 +35,14 @@ use crate::writer::Position;
 /// The most digits that the number of an ordered list item may have.
 const DIGIT_LIMIT: usize = 9;
 
+/// The levels of records that a table adds below its container, which are the table, a row, a
+/// cell, an inline record and a text segment.
+const TABLE_LEVELS: usize = 5;
+
+/// The number of empty cells that short table rows may add to a reply, unless the reply has
+/// more bytes up to the row, which then bound the cells instead.
+const PADDING_FLOOR: usize = 10_000;
+
 /// The blocks of a reply, with the model that shows them.
 #[derive(Clone, Debug)]
 pub struct Blocks {
@@ -45,6 +57,8 @@ pub struct Blocks {
     plain: bool,
     /// The link reference definitions that the reply holds so far.
     references: References,
+    /// The number of empty cells that short table rows added to the reply so far.
+    padded: usize,
 }
 
 /// An open quote, list or list item.
@@ -124,6 +138,9 @@ struct Line {
     /// A thematic break or setext underline that the line can still be, which began at a marker
     /// that also starts a list item.
     rule: Option<Rule>,
+    /// The delimiter row of a table that the line can still be, below the header row that the
+    /// open paragraph's latest line would give.
+    delimiter: Option<Delimiter>,
     /// The first byte of the leaf block that is not a space or a tab, and its column after
     /// `base`.
     first: usize,
@@ -185,6 +202,35 @@ enum Started {
     Item { marker: ItemMarker, indent: usize },
 }
 
+/// The delimiter row of a table that a line can still be, read from the line's first byte.
+///
+/// Each cell holds at least one `-`, with an optional `:` on either side that sets the column's
+/// alignment, and pipes separate the cells. A pipe may also start and end the row. A row of
+/// only `-` marks is a setext underline instead, which the classifier finds first.
+#[derive(Clone, Copy, Debug)]
+struct Delimiter {
+    /// The cells that a pipe ended.
+    cells: usize,
+    part: Part,
+}
+
+/// The part of a delimiter row that a byte falls in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Part {
+    /// The line's first byte, where a pipe starts the row.
+    Start,
+    /// Before the marks of a cell.
+    Before,
+    /// After the `:` that starts the marks of a cell.
+    Colon,
+    /// In the run of `-` of a cell.
+    Dashes,
+    /// After the `:` that ends the marks of a cell.
+    Closed,
+    /// After the marks of a cell.
+    After,
+}
+
 /// The marks of a thematic break or a setext underline, read from the marker that started them.
 #[derive(Clone, Copy, Debug)]
 struct Rule {
@@ -219,6 +265,8 @@ enum Role {
     Heading { closing: Closing, read: usize },
     /// A line of a code or HTML block.
     Lines(Run),
+    /// A row of the open table, which tracks the line itself.
+    Row,
 }
 
 /// The kind that a line settles as at its end.
@@ -249,6 +297,49 @@ enum Open {
         indent: usize,
     },
     Html(u8),
+    Table(Table),
+}
+
+/// A table whose rows the next line may continue.
+#[derive(Clone, Debug)]
+struct Table {
+    /// The alignment of each column, as the value of a cell record.
+    alignments: Vec<u32>,
+    /// The row of the current line, while it streams in.
+    row: Option<Row>,
+}
+
+/// A row of a table, read up to the bytes of its line that have arrived.
+///
+/// Pipes that no backslash escapes split the line into cells. A pipe may start and end the row
+/// without starting or ending a cell. The row shows once its first cell starts, so a line that
+/// holds only a pipe is no row. Cells past the table's columns show nothing, and empty cells at
+/// the end of the last cell fill a row that has fewer.
+#[derive(Clone, Debug)]
+struct Row {
+    /// The row's first byte.
+    first: usize,
+    header: bool,
+    /// The bytes before this offset went through the row.
+    read: usize,
+    /// Whether the byte at `read` follows an odd number of backslashes.
+    escaped: bool,
+    /// The cells that started, past the table's columns too.
+    cells: usize,
+    /// Where the next cell starts, before any of its bytes that is not a space or a tab arrived.
+    next: usize,
+    /// The open cell.
+    cell: Option<Cell>,
+    /// The end of the last cell that ended.
+    end: usize,
+}
+
+/// The open cell of a row.
+#[derive(Clone, Debug)]
+struct Cell {
+    /// The cell's inline content, which a cell that holds only spaces and tabs lacks, and so
+    /// does a cell past the table's columns.
+    inlines: Option<Inlines>,
 }
 
 /// A blank line after indented code, which shows once a code line follows it.
@@ -276,6 +367,65 @@ struct Paragraph {
     read: usize,
     /// The inline content that the model shows, once it shows the paragraph.
     inlines: Option<Inlines>,
+    /// The first byte of each line before `last` that the model shows, because a table that
+    /// takes `last` as its header row reads them again without it.
+    starts: Vec<usize>,
+    /// What `definitions` held when `last` started, while the paragraph is hidden.
+    before: Definitions,
+    /// Whether a delimiter row can still turn the paragraph's latest line into the header row of
+    /// a table, so that a first line that starts with `|` waits for the next line.
+    ///
+    /// The container must have room for a table. Once a delimiter row fails to match the cells
+    /// of the line above it, no later line of the paragraph starts a table, as comrak 1.4.0 does
+    /// (2026-12-13).
+    table: bool,
+    /// Whether a table took the paragraph's latest line, so that `\|` stands for `|` in the
+    /// lines before it, as in the table's cells and as comrak 1.4.0 reads them (2026-12-13).
+    split: bool,
+    task: Task,
+}
+
+/// Whether a paragraph starts with the marker of a task list item, such as `[ ]` or `[x]`.
+///
+/// The marker counts only in the first block of a list item, and only when a space, a tab or the
+/// end of the line follows it. The paragraph's own content starts after that space or tab. When
+/// nothing else follows the marker on its line, the content starts right after the marker, at
+/// the line break, and only once a later line joins the paragraph. Without one, the item shows
+/// no paragraph at all, though its blocks still count the marker as one for looseness. A
+/// backslash that ends the marker's line also counts once a later line joins the paragraph,
+/// because it then makes a hard line break, which starts the content.
+#[derive(Clone, Debug)]
+enum Task {
+    No,
+    /// The paragraph is the first block of the list item whose record is open at depth `item`,
+    /// and its first line that is not a definition decides.
+    Maybe {
+        item: usize,
+    },
+    /// The marker starts at `start`, and the item at depth `item` shows its task flags.
+    Marker {
+        item: usize,
+        start: usize,
+    },
+}
+
+/// How much of a paragraph has arrived.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Arrived {
+    /// More of the latest line may arrive.
+    Part,
+    /// The latest line has ended, and a later line may still join the paragraph.
+    Line,
+    /// The paragraph has ended.
+    All,
+}
+
+/// What the first line of a paragraph says about a task list marker so far.
+enum Decision {
+    Wait,
+    Text,
+    /// A marker, and whether it shows a checked task.
+    Task(bool),
 }
 
 /// Tracks the content of an ATX heading, which leaves out a closing run of `#`.
@@ -300,6 +450,7 @@ impl Blocks {
             open: Open::None,
             plain: false,
             references: References::default(),
+            padded: 0,
         }
     }
 
@@ -314,9 +465,19 @@ impl Blocks {
             Open::Paragraph(paragraph) => {
                 memory::reserved(&paragraph.hidden)
                     + paragraph.inlines.as_ref().map_or(0, Inlines::memory)
+                    + memory::reserved(&paragraph.starts)
             }
             Open::Heading(inlines) => inlines.as_ref().map_or(0, Inlines::memory),
             Open::Indented { blanks } => memory::reserved(blanks),
+            Open::Table(table) => {
+                memory::reserved(&table.alignments)
+                    + table
+                        .row
+                        .as_ref()
+                        .and_then(|row| row.cell.as_ref())
+                        .and_then(|cell| cell.inlines.as_ref())
+                        .map_or(0, Inlines::memory)
+            }
             _ => 0,
         };
         self.model.memory()
@@ -427,7 +588,20 @@ impl Blocks {
             && !rule.step(byte)
         {
             self.line.rule = None;
-            if let Status::Known(verdict) = self.line.status {
+            if self.line.delimiter.is_none()
+                && let Status::Known(verdict) = self.line.status
+            {
+                self.apply(source, verdict);
+                return;
+            }
+        }
+        if let Some(delimiter) = &mut self.line.delimiter
+            && !delimiter.step(byte)
+        {
+            self.line.delimiter = None;
+            if self.line.rule.is_none()
+                && let Status::Known(verdict) = self.line.status
+            {
                 self.apply(source, verdict);
                 return;
             }
@@ -679,6 +853,7 @@ impl Blocks {
                 }
                 self.line.first = at;
                 self.line.first_column = column - self.line.base;
+                self.start_delimiter(&bytes[at..=at]);
                 match leaf::begin(context, byte, self.line.first_column) {
                     Begin::Known(verdict) => self.settle(source, verdict),
                     Begin::Pending(pending) => self.line.status = Status::Pending(pending),
@@ -711,6 +886,7 @@ impl Blocks {
         self.line.stage = Stage::Leaf;
         self.line.first = offset;
         self.line.first_column = column - self.line.base;
+        self.start_delimiter(&bytes[offset..to]);
         let context = self.context();
         match leaf::begin(context, bytes[offset], self.line.first_column) {
             Begin::Known(verdict) => return self.settle(source, verdict),
@@ -762,10 +938,37 @@ impl Blocks {
         }
     }
 
+    /// Starts reading the leaf block of the line as a delimiter row, from its first byte up to the
+    /// end of `bytes`, when the line continues the open paragraph and could add a table to it.
+    fn start_delimiter(&mut self, bytes: &[u8]) {
+        if !self.line.started.is_empty()
+            || self.line.matched < self.stack.len()
+            || self.line.first_column >= CODE_INDENT
+            || !matches!(&self.open, Open::Paragraph(paragraph) if paragraph.table)
+        {
+            return;
+        }
+        let mut delimiter = Delimiter {
+            cells: 0,
+            part: Part::Start,
+        };
+        if bytes.iter().all(|&byte| delimiter.step(byte)) {
+            self.line.delimiter = Some(delimiter);
+        }
+    }
+
+    /// Returns whether a table fits below the innermost container without nesting deeper than
+    /// records may.
+    fn fits_table(&self) -> bool {
+        self.stack.len() + TABLE_LEVELS <= DEPTH_LIMIT + 1
+    }
+
     /// Applies a leaf kind that the classifier found, unless a thematic break can still take the
     /// line.
     fn settle(&mut self, source: &Source, verdict: Verdict) {
-        if self.line.rule.is_some() {
+        if self.line.rule.is_some()
+            || (matches!(verdict, Verdict::Text) && self.line.delimiter.is_some())
+        {
             self.line.status = Status::Known(verdict);
         } else {
             self.apply(source, verdict);
@@ -788,7 +991,7 @@ impl Blocks {
             && self.line.matched == self.stack.len()
             && matches!(
                 (verdict, &self.open),
-                (Verdict::Text, Open::Paragraph(_))
+                (Verdict::Text, Open::Paragraph(_) | Open::Table(_))
                     | (Verdict::Code, Open::Indented { .. } | Open::Fenced { .. })
                     | (Verdict::Html, Open::Html(_))
             );
@@ -810,11 +1013,15 @@ impl Blocks {
             Verdict::Text => {
                 if let Open::Paragraph(paragraph) = &mut self.open {
                     paragraph.continue_with(&mut self.model, source, &mut self.references, first);
+                    Role::Text
+                } else if let Open::Table(table) = &mut self.open {
+                    table.row = Some(Row::new(first, false));
+                    Role::Row
                 } else {
                     self.close_leaf(source);
-                    self.open = Open::Paragraph(Paragraph::new(first));
+                    self.open_paragraph(first);
+                    Role::Text
                 }
-                Role::Text
             }
             Verdict::Heading(level) => {
                 self.close_leaf(source);
@@ -840,6 +1047,23 @@ impl Blocks {
             }
         };
         self.line.status = Status::Settled(role);
+    }
+
+    /// Opens a paragraph whose first line starts at `first`.
+    fn open_paragraph(&mut self, first: usize) {
+        let task = self.task_item();
+        let table = self.fits_table();
+        self.open = Open::Paragraph(Paragraph::new(first, task, table));
+    }
+
+    /// Returns the depth of the list item that a new paragraph would be the first block of, when
+    /// the paragraph may start with a task list marker.
+    fn task_item(&self) -> Option<usize> {
+        let item = self.stack.len().checked_sub(1)?;
+        let first = matches!(self.stack[item].frame, Frame::Item { .. })
+            && !self.model.has_children(item)
+            && self.model.flags(item) & 1 == 0;
+        first.then_some(item)
     }
 
     /// Closes the containers that the line does not continue and opens the first `kept` of the
@@ -1037,6 +1261,7 @@ impl Blocks {
     /// Lets the model show the bytes of a settled line up to `to`.
     fn extend(&mut self, source: &Source, to: usize) {
         let reach = self.hidden_reach();
+        let depth = self.stack.len();
         let mut revealed = false;
         let Self {
             model,
@@ -1052,9 +1277,9 @@ impl Blocks {
         match role {
             Role::Text => {
                 if let Open::Paragraph(paragraph) = open {
-                    let shown = paragraph.shown();
+                    let counted = paragraph.counts();
                     paragraph.extend(model, source, references, to, reach);
-                    revealed = !shown && paragraph.shown();
+                    revealed = !counted && paragraph.counts();
                 }
             }
             Role::Heading { closing, read } => {
@@ -1072,6 +1297,13 @@ impl Blocks {
                 model.raise(at(source, to));
             }
             Role::Lines(run) => show_line(model, source, run, to),
+            Role::Row => {
+                if let Open::Table(table) = open
+                    && let Some(row) = &mut table.row
+                {
+                    row.feed(model, source, references, &table.alignments, depth, to);
+                }
+            }
         }
         if revealed {
             self.add_child();
@@ -1091,18 +1323,35 @@ impl Blocks {
             }
             self.extend(source, ending.start);
         }
+        let mut revealed = false;
+        let mut empty = None;
+        let depth = self.stack.len();
         let Self {
             model,
             line,
             open,
             stack,
             references,
+            padded,
             ..
         } = self;
         match &mut line.status {
+            Status::Settled(Role::Row) => {
+                if let Open::Table(table) = open
+                    && let Some(mut row) = table.row.take()
+                    && !row.end(model, source, references, &table.alignments, depth, padded)
+                {
+                    empty = Some(row.first);
+                }
+            }
             Status::Settled(Role::Text) => {
                 if let Open::Paragraph(paragraph) = open {
                     paragraph.last.ending_end = ending.end;
+                    if !paragraph.shown() && paragraph.definitions.is_done() {
+                        let counted = paragraph.counts();
+                        paragraph.reveal(model, source, references, Arrived::Line);
+                        revealed = !counted && paragraph.counts();
+                    }
                     if let Some(inlines) = &mut paragraph.inlines {
                         inlines.end_line(model, source, references);
                     }
@@ -1133,12 +1382,84 @@ impl Blocks {
                 }
             }
         }
+        if revealed {
+            self.add_child();
+        }
+        if let Some(first) = empty {
+            self.close_leaf(source);
+            self.open_paragraph(first);
+            self.line.status = Status::Settled(Role::Text);
+            self.extend(source, ending.start);
+            self.end_line(source, ending);
+        }
+    }
+
+    /// Turns the open paragraph into a paragraph of the lines before its latest one and a table,
+    /// which takes that line as its header row, under a delimiter row of `columns` cells that
+    /// ends at `end`.
+    ///
+    /// Returns false when the header row has another number of cells, which keeps any later line
+    /// of the paragraph from starting a table, or when the table would nest deeper than records
+    /// may.
+    fn table(&mut self, source: &Source, columns: usize, end: usize) -> bool {
+        let bytes = source.text().as_bytes();
+        let Open::Paragraph(paragraph) = &mut self.open else {
+            return false;
+        };
+        let header = paragraph.last;
+        if !paragraph.table || count_cells(bytes, header.first, header.end) != columns {
+            paragraph.table = false;
+            return false;
+        }
+        let Open::Paragraph(mut paragraph) = std::mem::replace(&mut self.open, Open::None) else {
+            return false;
+        };
+        let depth = self.stack.len();
+        let counted = paragraph.counts();
+        paragraph.end_before_last(&mut self.model, source, &mut self.references, depth);
+        if !counted && paragraph.counts() {
+            self.add_child();
+        }
+        if let Some(inlines) = &mut paragraph.inlines {
+            inlines.finish(&mut self.model, source, &mut self.references);
+            self.model.close(depth);
+        }
+        self.add_child();
+        let start = at(source, header.first);
+        let mut root = record(Kind::Table, start, start);
+        root.values[0] = count(columns);
+        self.model.open(root);
+        let alignments = alignments(bytes, self.line.first, end);
+        let mut row = Row::new(header.first, true);
+        row.feed(
+            &mut self.model,
+            source,
+            &mut self.references,
+            &alignments,
+            depth,
+            header.end,
+        );
+        row.end(
+            &mut self.model,
+            source,
+            &mut self.references,
+            &alignments,
+            depth,
+            &mut self.padded,
+        );
+        self.model.raise(at(source, end));
+        self.open = Open::Table(Table {
+            alignments,
+            row: None,
+        });
+        true
     }
 
     /// Decides what a line is when its line ending arrives before its structure settled.
     ///
     /// Returns false when the line is done, so that nothing of it is left to show.
     fn resolve_line(&mut self, source: &Source, ending: Range<usize>) -> bool {
+        let delimiter = self.line.delimiter.take();
         if let Some(rule) = self.line.rule.take() {
             if rule.setext {
                 if self.setext(source, 2, ending.start) {
@@ -1158,6 +1479,11 @@ impl Blocks {
             _ if self.plain => return false,
             Status::Settled(_) => return true,
             Status::Known(verdict) => {
+                if let Some(columns) = delimiter.and_then(Delimiter::columns)
+                    && self.table(source, columns, ending.start)
+                {
+                    return false;
+                }
                 self.apply(source, verdict);
                 return true;
             }
@@ -1340,7 +1666,7 @@ impl Blocks {
         } else {
             let shown = match self.open {
                 Open::Paragraph(_) => self.close_leaf(source),
-                Open::Html(_) => {
+                Open::Html(_) | Open::Table(_) => {
                     self.close_leaf(source);
                     true
                 }
@@ -1413,17 +1739,18 @@ impl Blocks {
         let Open::Paragraph(paragraph) = &mut self.open else {
             return false;
         };
-        let hidden = !paragraph.shown();
-        if hidden {
+        let counted = paragraph.counts();
+        paragraph.cancel_task(&mut self.model, source, &mut self.references);
+        if !paragraph.shown() {
             paragraph.definitions.finish();
-            paragraph.reveal(&mut self.model, source, &mut self.references);
+            paragraph.reveal(&mut self.model, source, &mut self.references, Arrived::All);
         }
         let shown = paragraph.shown();
         if let Some(inlines) = &mut paragraph.inlines {
             inlines.finish(&mut self.model, source, &mut self.references);
         }
         self.open = Open::None;
-        if hidden && shown {
+        if !counted && shown {
             self.add_child();
         }
         if shown {
@@ -1442,25 +1769,40 @@ impl Blocks {
     /// Closes the open leaf block, which settles the definitions of a paragraph.
     ///
     /// Returns false when the block was a paragraph that held only definitions, so that it never
-    /// showed.
+    /// counted as a block.
     fn close_leaf(&mut self, source: &Source) -> bool {
         let mut shown = true;
         match std::mem::replace(&mut self.open, Open::None) {
             Open::Paragraph(mut paragraph) => {
+                let counted = paragraph.counts();
                 if !paragraph.shown() {
                     paragraph.definitions.finish();
-                    paragraph.reveal(&mut self.model, source, &mut self.references);
-                    if paragraph.shown() {
-                        self.add_child();
-                    }
+                    paragraph.reveal(&mut self.model, source, &mut self.references, Arrived::All);
+                }
+                if !counted && paragraph.counts() {
+                    self.add_child();
                 }
                 if let Some(inlines) = &mut paragraph.inlines {
                     inlines.finish(&mut self.model, source, &mut self.references);
                 }
-                shown = paragraph.shown();
+                shown = paragraph.counts();
             }
             Open::Heading(Some(mut inlines)) => {
                 inlines.finish(&mut self.model, source, &mut self.references);
+            }
+            Open::Table(Table {
+                alignments,
+                row: Some(mut row),
+            }) => {
+                let depth = self.stack.len();
+                row.end(
+                    &mut self.model,
+                    source,
+                    &mut self.references,
+                    &alignments,
+                    depth,
+                    &mut self.padded,
+                );
             }
             _ => {}
         }
@@ -1501,9 +1843,41 @@ impl Line {
             started: Vec::new(),
             stage,
             rule: None,
+            delimiter: None,
             first: start,
             first_column: 0,
             status: Status::Blank,
+        }
+    }
+}
+
+impl Delimiter {
+    /// Reads one more byte of the line and returns whether the line can still be a delimiter row.
+    fn step(&mut self, byte: u8) -> bool {
+        let space = byte == b' ' || byte == b'\t';
+        self.part = match (self.part, byte) {
+            (Part::Start, b'|') => Part::Before,
+            (Part::Before, _) if space => Part::Before,
+            (Part::Start | Part::Before, b':') => Part::Colon,
+            (Part::Start | Part::Before | Part::Colon | Part::Dashes, b'-') => Part::Dashes,
+            (Part::Dashes, b':') => Part::Closed,
+            (Part::Dashes | Part::Closed | Part::After, _) if space => Part::After,
+            (Part::Dashes | Part::Closed | Part::After, b'|') => {
+                self.cells += 1;
+                Part::Before
+            }
+            _ => return false,
+        };
+        true
+    }
+
+    /// Returns the number of columns once the line has ended, or `None` when the line is not a
+    /// delimiter row.
+    fn columns(self) -> Option<usize> {
+        match self.part {
+            Part::Dashes | Part::Closed | Part::After => Some(self.cells + 1),
+            Part::Before if self.cells > 0 => Some(self.cells),
+            _ => None,
         }
     }
 }
@@ -1527,7 +1901,7 @@ impl Rule {
 impl Open {
     fn context(&self) -> Context {
         match self {
-            Self::None | Self::Heading(_) => Context::None,
+            Self::None | Self::Heading(_) | Self::Table(_) => Context::None,
             Self::Paragraph(_) => Context::Paragraph,
             Self::Indented { .. } => Context::Indented,
             Self::Fenced { marker, length, .. } => Context::Fenced {
@@ -1567,7 +1941,10 @@ fn show_line(model: &mut Model, source: &Source, run: &mut Run, to: usize) {
 }
 
 impl Paragraph {
-    fn new(first: usize) -> Self {
+    /// Starts a paragraph at `first`, which may start with a task list marker when it is the
+    /// first block of the list item at depth `item`, in a container with room for a table when
+    /// `table` says so.
+    fn new(first: usize, item: Option<usize>, table: bool) -> Self {
         Self {
             definitions: Definitions::new(),
             hidden: Vec::new(),
@@ -1575,6 +1952,11 @@ impl Paragraph {
             last: span(first),
             read: first,
             inlines: None,
+            starts: Vec::new(),
+            before: Definitions::new(),
+            table,
+            split: false,
+            task: item.map_or(Task::No, |item| Task::Maybe { item }),
         }
     }
 
@@ -1582,6 +1964,12 @@ impl Paragraph {
     /// line that is not a link reference definition.
     fn shown(&self) -> bool {
         self.inlines.is_some()
+    }
+
+    /// Returns whether the paragraph counts as a block of its container, which it does once it
+    /// shows or once it starts with a task list marker.
+    fn counts(&self) -> bool {
+        self.shown() || matches!(self.task, Task::Marker { .. })
     }
 
     /// Starts the paragraph's next line at `first`.
@@ -1595,6 +1983,7 @@ impl Paragraph {
         let previous = self.last;
         if let Some(inlines) = &mut self.inlines {
             inlines.line_break(model, source, references, previous, first);
+            self.starts.push(previous.first);
         } else {
             self.definitions.line_break();
             self.hidden.push(previous);
@@ -1603,6 +1992,7 @@ impl Paragraph {
             define(source, references, &self.hidden[..defined]);
             self.hidden.drain(..defined);
             self.dropped += defined;
+            self.before = self.definitions;
         }
         self.last = span(first);
         self.read = first;
@@ -1630,7 +2020,7 @@ impl Paragraph {
         if !self.shown() {
             self.definitions.feed(new);
             if self.definitions.is_done() {
-                self.reveal(model, source, references);
+                self.reveal(model, source, references, Arrived::Part);
             }
         }
         self.read = to;
@@ -1644,7 +2034,16 @@ impl Paragraph {
 
     /// Shows the lines after the definitions, once the definitions are known, and adds the
     /// definitions to `references`.
-    fn reveal(&mut self, model: &mut Model, source: &Source, references: &mut References) {
+    ///
+    /// The paragraph stays hidden while its first line after the definitions could still be a
+    /// task list marker, and while a marker has no content after it.
+    fn reveal(
+        &mut self,
+        model: &mut Model,
+        source: &Source,
+        references: &mut References,
+        arrived: Arrived,
+    ) {
         let skip = self.definitions.defined().saturating_sub(self.dropped);
         if skip > self.hidden.len() {
             let mut lines = std::mem::take(&mut self.hidden);
@@ -1653,27 +2052,395 @@ impl Paragraph {
             return;
         }
         define(source, references, &self.hidden[..skip]);
-        let lines = &self.hidden[skip..];
-        let first = lines.first().map_or(self.last.first, |line| line.first);
+        self.hidden.drain(..skip);
+        self.dropped += skip;
+        let line = self.hidden.first().copied().unwrap_or(self.last);
+        let later = !self.hidden.is_empty();
+        let bytes = source.text().as_bytes();
+        if let Task::Maybe { item } = self.task {
+            match decide(bytes, line, later, arrived) {
+                Decision::Wait => return,
+                Decision::Task(checked) if !(checked && references.holds("x")) => {
+                    let flags = 1 | u16::from(checked) << 1;
+                    model.change(item, |record| record.flags |= flags);
+                    self.task = Task::Marker {
+                        item,
+                        start: line.first,
+                    };
+                }
+                Decision::Task(_) | Decision::Text => self.task = Task::No,
+            }
+        }
+        if self.table && !later && arrived != Arrived::All && bytes[line.first] == b'|' {
+            return;
+        }
+        let start = match self.task {
+            Task::Marker { start, .. } => {
+                let end = start + MARKER;
+                if line.content_end > end && bytes[end] != b'\\' {
+                    end + 1
+                } else if later {
+                    end
+                } else {
+                    return;
+                }
+            }
+            _ => line.first,
+        };
+        self.show(model, source, references, start);
+    }
+
+    /// Opens the paragraph's record at `start` and shows its lines, which are the hidden lines
+    /// followed by the latest one.
+    fn show(
+        &mut self,
+        model: &mut Model,
+        source: &Source,
+        references: &mut References,
+        start: usize,
+    ) {
         model.open(record(
             Kind::Paragraph,
-            at(source, first),
+            at(source, start),
             at(source, self.last.end),
         ));
-        let mut inlines = Inlines::new(first);
-        let starts = lines
+        let mut inlines = if self.split {
+            Inlines::table(start)
+        } else {
+            Inlines::new(start)
+        };
+        let starts = self
+            .hidden
             .iter()
             .skip(1)
             .map(|line| line.first)
             .chain([self.last.first]);
-        for (&line, next) in lines.iter().zip(starts) {
+        for (&line, next) in self.hidden.iter().zip(starts) {
             inlines.feed(model, source, references, line.content_end);
             inlines.line_break(model, source, references, line, next);
         }
         inlines.feed(model, source, references, self.last.content_end);
-        self.hidden = Vec::new();
+        self.starts
+            .extend(self.hidden.drain(..).map(|line| line.first));
         self.inlines = Some(inlines);
     }
+
+    /// Drops the paragraph's record, which the model shows, and hides its lines again.
+    fn retract(&mut self, model: &mut Model, source: &Source, depth: usize) {
+        if self.inlines.take().is_some() {
+            model.drop_open(depth);
+            let bytes = source.text().as_bytes();
+            self.hidden = self
+                .starts
+                .drain(..)
+                .map(|first| line_span(bytes, first))
+                .collect();
+        }
+    }
+
+    /// Ends the paragraph before its latest line, which a table takes as its header row, for a
+    /// paragraph whose record would sit at `depth`.
+    ///
+    /// The lines before it show again as a paragraph of their own, if any of them is not a
+    /// definition. When the latest line is the paragraph's first, a task list marker on it turns
+    /// into text of the header row.
+    fn end_before_last(
+        &mut self,
+        model: &mut Model,
+        source: &Source,
+        references: &mut References,
+        depth: usize,
+    ) {
+        if self.shown() {
+            self.retract(model, source, depth);
+        } else {
+            self.definitions = self.before;
+        }
+        if let Some(previous) = self.hidden.pop() {
+            self.last = previous;
+            self.split = true;
+            self.definitions.finish();
+            self.reveal(model, source, references, Arrived::All);
+        } else {
+            if let Task::Marker { item, .. } = self.task {
+                model.change(item, |record| record.flags &= !3);
+            }
+            self.task = Task::No;
+        }
+    }
+
+    /// Turns a task list marker back into text, as a setext underline needs, and clears the
+    /// task flags of its item.
+    ///
+    /// When the paragraph shows already, its record goes and opens again at the marker, so that
+    /// the model reads its lines once more from there.
+    fn cancel_task(&mut self, model: &mut Model, source: &Source, references: &mut References) {
+        let Task::Marker { item, start } = std::mem::replace(&mut self.task, Task::No) else {
+            return;
+        };
+        model.change(item, |record| record.flags &= !3);
+        if self.shown() {
+            self.retract(model, source, item + 1);
+            self.show(model, source, references, start);
+        }
+    }
+}
+
+/// The length of a task list marker, such as `[x]`.
+const MARKER: usize = 3;
+
+/// Reads what the first line of a paragraph after its definitions says about a task list marker,
+/// where `later` says that a later line joins the paragraph.
+fn decide(bytes: &[u8], line: Span, later: bool, arrived: Arrived) -> Decision {
+    let text = &bytes[line.first..line.end];
+    let ended = later || arrived != Arrived::Part;
+    for (index, &byte) in text.iter().take(MARKER + 1).enumerate() {
+        let fits = match index {
+            0 => byte == b'[',
+            1 => matches!(byte, b' ' | b'x' | b'X'),
+            2 => byte == b']',
+            _ => matches!(byte, b' ' | b'\t' | b'\\'),
+        };
+        if !fits {
+            return Decision::Text;
+        }
+    }
+    let checked = text.get(1) != Some(&b' ');
+    match text.get(MARKER) {
+        Some(b'\\') if text.len() > MARKER + 1 => Decision::Text,
+        Some(b'\\') if later => Decision::Task(checked),
+        Some(b'\\') if arrived == Arrived::All => Decision::Text,
+        Some(b'\\') => Decision::Wait,
+        Some(_) => Decision::Task(checked),
+        None if text.len() == MARKER && ended => Decision::Task(checked),
+        None if ended => Decision::Text,
+        None => Decision::Wait,
+    }
+}
+
+impl Row {
+    /// Starts a row at the first byte of its line.
+    fn new(first: usize, header: bool) -> Self {
+        Self {
+            first,
+            header,
+            read: first,
+            escaped: false,
+            cells: 0,
+            next: first,
+            cell: None,
+            end: first,
+        }
+    }
+
+    /// Reads the row's line up to `to` and lets the model show it, in a table at `depth` whose
+    /// columns have `alignments`.
+    fn feed(
+        &mut self,
+        model: &mut Model,
+        source: &Source,
+        references: &mut References,
+        alignments: &[u32],
+        depth: usize,
+        to: usize,
+    ) {
+        let bytes = source.text().as_bytes();
+        while self.read < to {
+            let mut pipe = None;
+            let mut at = self.read;
+            while at < to {
+                let byte = bytes[at];
+                if byte == b'|' && !self.escaped {
+                    pipe = Some(at);
+                    break;
+                }
+                self.escaped = byte == b'\\' && !self.escaped;
+                at += 1;
+            }
+            let end = pipe.unwrap_or(to);
+            self.content(model, source, references, alignments, end);
+            let Some(pipe) = pipe else {
+                break;
+            };
+            if self.cells > 0 || self.cell.is_some() || pipe != self.first {
+                if self.cell.is_none() {
+                    self.start_cell(model, source, alignments, None);
+                }
+                self.end_cell(model, source, references, depth, pipe);
+            }
+            self.next = pipe + 1;
+            self.read = pipe + 1;
+        }
+    }
+
+    /// Reads the bytes of the current cell from `read` up to `end`, before which no pipe splits
+    /// the row.
+    fn content(
+        &mut self,
+        model: &mut Model,
+        source: &Source,
+        references: &mut References,
+        alignments: &[u32],
+        end: usize,
+    ) {
+        let bytes = source.text().as_bytes();
+        let text = &bytes[self.read..end];
+        let last = text.iter().rposition(|&byte| byte != b' ' && byte != b'\t');
+        if self.cell.is_none()
+            && let Some(first) = text.iter().position(|&byte| byte != b' ' && byte != b'\t')
+        {
+            self.start_cell(model, source, alignments, Some(self.read + first));
+        }
+        if let Some(last) = last
+            && let Some(Cell {
+                inlines: Some(inlines),
+            }) = &mut self.cell
+        {
+            inlines.feed(model, source, references, self.read + last + 1);
+        }
+        self.read = end;
+        if self.cells > 0 {
+            model.raise(at(source, end));
+        }
+    }
+
+    /// Opens the next cell, whose inline content starts at `content` when it has any, along with
+    /// the row's record when the cell is the row's first.
+    fn start_cell(
+        &mut self,
+        model: &mut Model,
+        source: &Source,
+        alignments: &[u32],
+        content: Option<usize>,
+    ) {
+        if self.cells == 0 {
+            let mut row = record(Kind::Row, at(source, self.first), at(source, self.first));
+            row.flags = u16::from(self.header);
+            model.open(row);
+        }
+        let column = self.cells;
+        self.cells += 1;
+        let Some(&alignment) = alignments.get(column) else {
+            self.cell = Some(Cell { inlines: None });
+            return;
+        };
+        let start = at(source, self.next);
+        let mut cell = record(Kind::Cell, start, start);
+        cell.values[0] = alignment;
+        model.open(cell);
+        self.cell = Some(Cell {
+            inlines: content.map(Inlines::table),
+        });
+    }
+
+    /// Ends the open cell at `end`.
+    fn end_cell(
+        &mut self,
+        model: &mut Model,
+        source: &Source,
+        references: &mut References,
+        depth: usize,
+        end: usize,
+    ) {
+        let Some(cell) = self.cell.take() else {
+            return;
+        };
+        if let Some(mut inlines) = cell.inlines {
+            inlines.finish(model, source, references);
+        }
+        model.raise(at(source, end));
+        model.close(depth + 2);
+        self.end = end;
+    }
+
+    /// Ends the row at the end of its line, which fills it with empty cells up to the table's
+    /// columns.
+    ///
+    /// `padded` counts the empty cells that rows added to the reply so far. They stay within the
+    /// bytes of the reply up to the row, or within [`PADDING_FLOOR`] when that is more, so that
+    /// many short rows under many columns cannot make the records grow faster than the reply. A
+    /// short row that would go past that bound keeps only its own cells. Returns false when the
+    /// row holds no cell, so that the line is no row at all.
+    fn end(
+        &mut self,
+        model: &mut Model,
+        source: &Source,
+        references: &mut References,
+        alignments: &[u32],
+        depth: usize,
+        padded: &mut usize,
+    ) -> bool {
+        if self.cell.is_some() {
+            self.end_cell(model, source, references, depth, self.read);
+        }
+        if self.cells == 0 {
+            return false;
+        }
+        model.raise(at(source, self.read));
+        let missing = alignments.len().saturating_sub(self.cells);
+        if *padded + missing <= self.read.max(PADDING_FLOOR) {
+            *padded += missing;
+            let end = at(source, self.end);
+            for &alignment in alignments.iter().skip(self.cells) {
+                let mut cell = record(Kind::Cell, end, end);
+                cell.values[0] = alignment;
+                model.push(cell);
+            }
+        }
+        model.close(depth + 1);
+        true
+    }
+}
+
+/// Returns the number of cells in the header row of a table, which a line from `first` up to
+/// `end` gives.
+fn count_cells(bytes: &[u8], first: usize, end: usize) -> usize {
+    cells(bytes, first, end).len()
+}
+
+/// Returns the alignment of each cell of the delimiter row of a table, which a line from `first`
+/// up to `end` gives, as the value of a cell record.
+fn alignments(bytes: &[u8], first: usize, end: usize) -> Vec<u32> {
+    cells(bytes, first, end)
+        .into_iter()
+        .map(|cell| {
+            let marks = bytes[cell].trim_ascii();
+            match (marks.first() == Some(&b':'), marks.last() == Some(&b':')) {
+                (true, true) => 2,
+                (true, false) => 1,
+                (false, true) => 3,
+                (false, false) => 0,
+            }
+        })
+        .collect()
+}
+
+/// Returns the cells of a row of a table, which a line from `first` up to `end` gives.
+///
+/// Pipes that no backslash escapes split the line. A pipe at its start or at its end, before
+/// spaces and tabs, starts or ends the row without a cell of its own.
+fn cells(bytes: &[u8], first: usize, end: usize) -> Vec<Range<usize>> {
+    let mut cells = Vec::new();
+    let mut start = first;
+    let mut escaped = false;
+    for (at, &byte) in bytes.iter().enumerate().take(end).skip(first) {
+        if byte == b'|' && !escaped {
+            if at != first {
+                cells.push(start..at);
+            }
+            start = at + 1;
+        }
+        escaped = byte == b'\\' && !escaped;
+    }
+    if !blank(&bytes[start..end]) {
+        cells.push(start..end);
+    }
+    cells
+}
+
+/// Returns whether bytes hold only spaces and tabs.
+fn blank(bytes: &[u8]) -> bool {
+    bytes.iter().all(|&byte| byte == b' ' || byte == b'\t')
 }
 
 /// Adds the link reference definitions that whole lines of a paragraph hold to `references`.
@@ -1689,6 +2456,29 @@ fn define(source: &Source, references: &mut References, lines: &[Span]) {
     reference::parse(&joined, |label, definition: Definition| {
         references.define(label, definition);
     });
+}
+
+/// Returns the line of a paragraph that starts at `first` and ends with a line ending.
+fn line_span(bytes: &[u8], first: usize) -> Span {
+    let end = bytes[first..]
+        .iter()
+        .position(|&byte| byte == b'\n' || byte == b'\r')
+        .map_or(bytes.len(), |offset| first + offset);
+    let ending_end = if bytes[end..].starts_with(b"\r\n") {
+        end + 2
+    } else {
+        (end + 1).min(bytes.len())
+    };
+    let content_end = bytes[first..end]
+        .iter()
+        .rposition(|&byte| byte != b' ' && byte != b'\t')
+        .map_or(first, |offset| first + offset + 1);
+    Span {
+        first,
+        content_end,
+        end,
+        ending_end,
+    }
 }
 
 /// Returns a line of a paragraph that starts at `first` and holds nothing yet.

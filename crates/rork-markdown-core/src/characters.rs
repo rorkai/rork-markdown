@@ -54,6 +54,15 @@ pub fn is_whitespace(character: char) -> bool {
         || in_ranges(&tables::SPACE_SEPARATORS, character)
 }
 
+/// Returns whether a character is in the Unicode general categories Lt, N, M or Cf. Such a
+/// character reads as part of the word around it. It is a titlecase letter, a digit or another
+/// number, a mark that shows as part of the character before it, or a format character such as a
+/// zero-width joiner that shows nothing between the characters around it.
+#[must_use]
+pub fn is_word_part(character: char) -> bool {
+    in_ranges(&tables::WORD_PARTS, character)
+}
+
 fn in_ranges(ranges: &[(char, char)], character: char) -> bool {
     ranges
         .binary_search_by(|&(first, last)| {

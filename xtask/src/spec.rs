@@ -1,7 +1,9 @@
-//! Checks the core parser against the examples of the `CommonMark` spec.
+//! Checks the core parser against the examples of the `CommonMark` spec and the examples of the
+//! extensions in the `GitHub` Flavored Markdown spec.
 //!
-//! The spec is not part of the repository, so `make check-spec` downloads a pinned copy first.
-//! Each example goes through these checks.
+//! The specs are not part of the repository, so `make check-spec` downloads pinned copies first.
+//! comrak reads each example with the tables, task lists, strikethrough and bare-URL autolinks of
+//! `GitHub` Flavored Markdown turned on. Each example goes through these checks.
 //!
 //! - Its blocks must match the blocks that comrak finds, one for one, with the quotes, lists and
 //!   list items that hold them.
@@ -12,7 +14,7 @@
 //!   a fresh parse of the text so far. A parse that splits the text in two at any byte ends with
 //!   the model that one push gives, and after the finish with a one-shot parse.
 
-use comrak::nodes::{AstNode, ListDelimType, ListType, NodeValue};
+use comrak::nodes::{AstNode, ListDelimType, ListType, NodeValue, TableAlignment};
 use comrak::{Arena, Options, parse_document};
 use rork_markdown_core::Record;
 use rork_markdown_core::{Document, Kind, Parser};
@@ -23,17 +25,26 @@ use crate::stream::{consumer_model, deliver, fresh, model, one_shot};
 /// The fence line that opens and closes each example in the spec.
 const FENCE: &str = "````````````````````````````````";
 
-/// The examples of the pinned spec whose blocks differ from comrak's for a known reason, with
-/// that reason. The check fails once one of them matches, so that the list stays current.
-const KNOWN: [(usize, &str); 1] = [(
+/// The examples of the pinned `CommonMark` spec that differ from what comrak finds for a known
+/// reason, with that reason. The check fails once one of them matches, so that the list stays
+/// current.
+pub const COMMONMARK_KNOWN: &[(usize, &str)] = &[(
     34,
     "The parser does not decode named character references in info strings yet.",
 )];
-/// One example of the spec.
+
+/// The extension examples of the pinned `GitHub` Flavored Markdown spec that differ from what
+/// comrak finds for a known reason, in the form of [`COMMONMARK_KNOWN`].
+pub const GFM_KNOWN: &[(usize, &str)] = &[];
+
+/// One example of a spec.
 pub struct Example {
     pub number: usize,
     pub section: String,
     pub markdown: String,
+    /// The name of the extension that the example shows, such as `table`, or `None` for an
+    /// example of `CommonMark` itself.
+    pub extension: Option<String>,
 }
 
 /// What the check found for the examples.
@@ -55,7 +66,10 @@ pub fn examples(spec: &str) -> Vec<Example> {
     while let Some(line) = lines.next() {
         if let Some(heading) = line.strip_prefix("## ").or_else(|| line.strip_prefix("# ")) {
             heading.clone_into(&mut section);
-        } else if line == format!("{FENCE} example") {
+        } else if let Some(name) = line
+            .strip_prefix(FENCE)
+            .and_then(|rest| rest.strip_prefix(" example"))
+        {
             let mut markdown = String::new();
             for line in lines.by_ref() {
                 if line == "." {
@@ -65,18 +79,21 @@ pub fn examples(spec: &str) -> Vec<Example> {
                 markdown.push('\n');
             }
             lines.by_ref().find(|line| *line == FENCE);
+            let name = name.trim();
             examples.push(Example {
                 number: examples.len() + 1,
                 section: section.clone(),
                 markdown,
+                extension: (!name.is_empty()).then(|| name.to_owned()),
             });
         }
     }
     examples
 }
 
-/// Runs both checks on every example.
-pub fn check(examples: &[Example]) -> Report {
+/// Runs both checks on every example, where `known` lists the examples that differ from comrak
+/// for a known reason.
+pub fn check(examples: &[Example], known: &[(usize, &str)]) -> Report {
     let mut report = Report::default();
     for example in examples {
         let context = format!("Example {} ({})", example.number, example.section);
@@ -84,7 +101,7 @@ pub fn check(examples: &[Example]) -> Report {
         report.compared += 1;
         let parsed = one_shot(example.markdown.as_bytes());
         let found = blocks(parsed.document(), &example.markdown);
-        let known = KNOWN
+        let known = known
             .iter()
             .find(|(number, _)| *number == example.number)
             .map(|(_, reason)| *reason);
@@ -220,7 +237,13 @@ fn blocks(document: &Document, text: &str) -> Vec<String> {
                     record.flags & 2 == 2
                 ),
                 Kind::List => format!("list bullet loose={} {range}", record.flags & 2 == 2),
+                Kind::Item if record.flags & 1 == 1 => {
+                    format!("item task checked={} {range}", record.flags & 2 == 2)
+                }
                 Kind::Item => format!("item {range}"),
+                Kind::Table => format!("table columns={} {range}", record.values[0]),
+                Kind::Row => format!("row header={} {range}", record.flags & 1 == 1),
+                Kind::Cell => format!("cell align={} {range}", record.values[0]),
                 kind => format!("{kind:?} {range}"),
             };
             described.push(format!(
@@ -249,8 +272,8 @@ fn is_inline(kind: Kind) -> bool {
     )
 }
 
-/// Describes the inline content of each paragraph and heading that the parser found, in the
-/// form that [`expected_inlines`] uses.
+/// Describes the inline content of each paragraph, heading and table cell that the parser found,
+/// in the form that [`expected_inlines`] uses.
 ///
 /// A line ending in a text segment is a soft break, and a replaced segment that covers a line
 /// ending and shows one is a hard break.
@@ -259,7 +282,7 @@ fn inlines(document: &Document, text: &str) -> Vec<String> {
     let mut described = Vec::new();
     for block in &document.blocks {
         for (index, record) in block.records.iter().enumerate() {
-            if matches!(record.kind, Kind::Paragraph | Kind::Heading) {
+            if matches!(record.kind, Kind::Paragraph | Kind::Heading | Kind::Cell) {
                 let end = index + record.size as usize;
                 described.push(describe(document, &offsets, &block.records[index + 1..end]));
             }
@@ -315,6 +338,9 @@ fn describe(document: &Document, offsets: &Utf16<'_>, records: &[Record]) -> Str
             Kind::Strong => {
                 tokens.push(format!("strong({})", describe(document, offsets, inside)));
             }
+            Kind::Strikethrough => {
+                tokens.push(format!("strike({})", describe(document, offsets, inside)));
+            }
             kind => tokens.push(format!("{kind:?}")),
         }
         child += size;
@@ -326,13 +352,13 @@ fn describe(document: &Document, offsets: &Utf16<'_>, records: &[Record]) -> Str
 /// for each, or returns `None` when comrak finds a construct that the parser does not read yet.
 fn expected_inlines(text: &str) -> Option<Vec<String>> {
     let arena = Arena::new();
-    let root = parse_document(&arena, text, &Options::default());
+    let root = parse_document(&arena, text, &options());
     let lines = Lines::new(text);
     let mut described = Vec::new();
     for node in root.descendants() {
         if matches!(
             node.data.borrow().value,
-            NodeValue::Paragraph | NodeValue::Heading(_)
+            NodeValue::Paragraph | NodeValue::Heading(_) | NodeValue::TableCell
         ) {
             described.push(expected_children(node, text, &lines)?);
         }
@@ -356,7 +382,7 @@ fn expected_children<'a>(node: &'a AstNode<'a>, text: &str, lines: &Lines<'_>) -
                 if text
                     .as_bytes()
                     .get(lines.offset(data.sourcepos.start.line, data.sourcepos.start.column))
-                    == Some(&b'<') =>
+                    != Some(&b'[') =>
             {
                 let mut label = String::new();
                 for part in child.descendants().skip(1) {
@@ -383,6 +409,12 @@ fn expected_children<'a>(node: &'a AstNode<'a>, text: &str, lines: &Lines<'_>) -
             NodeValue::Strong(_) => {
                 tokens.push(format!(
                     "strong({})",
+                    expected_children(child, text, lines)?
+                ));
+            }
+            NodeValue::Strikethrough(_) => {
+                tokens.push(format!(
+                    "strike({})",
                     expected_children(child, text, lines)?
                 ));
             }
@@ -461,7 +493,7 @@ fn literal(shown: &str) -> String {
 /// - A container ends no earlier than the last block inside it.
 fn expected_blocks(text: &str) -> Vec<String> {
     let arena = Arena::new();
-    let root = parse_document(&arena, text, &Options::default());
+    let root = parse_document(&arena, text, &options());
     let lines = Lines::new(text);
     let offsets = Utf16::new(text);
     let mut described = Vec::new();
@@ -524,7 +556,10 @@ fn expected_block<'a>(
                 html.literal
             )
         }
-        NodeValue::BlockQuote | NodeValue::List(_) | NodeValue::Item(_) => {
+        NodeValue::BlockQuote
+        | NodeValue::List(_)
+        | NodeValue::Item(_)
+        | NodeValue::TaskItem(_) => {
             for child in node.children() {
                 end = end.max(expected_block(child, depth + 1, lines, offsets, described));
             }
@@ -543,13 +578,61 @@ fn expected_block<'a>(
                     format!("list bullet loose={} {}", !list.tight, range(start, end))
                 }
                 NodeValue::Item(_) => format!("item {}", range(start, end)),
+                NodeValue::TaskItem(task) => format!(
+                    "item task checked={} {}",
+                    task.symbol.is_some(),
+                    range(start, end)
+                ),
                 _ => format!("quote {}", range(start, end)),
             }
         }
+        NodeValue::Table(_) | NodeValue::TableRow(_) => {
+            for child in node.children() {
+                expected_block(child, depth + 1, lines, offsets, described);
+            }
+            format!("{} {}", table_part(node, &data.value), range(start, end))
+        }
+        NodeValue::TableCell => format!("{} {}", table_part(node, &data.value), range(start, end)),
         value => format!("{value:?} {}", range(start, end)),
     };
     described[index] = format!("{}{description}", "  ".repeat(depth));
     end
+}
+
+/// Describes a table, a table row or a table cell without its range.
+fn table_part<'a>(node: &'a AstNode<'a>, value: &NodeValue) -> String {
+    match value {
+        NodeValue::Table(table) => format!("table columns={}", table.num_columns),
+        NodeValue::TableRow(row) => format!("row header={}", row.header),
+        _ => {
+            let column = node.preceding_siblings().skip(1).count();
+            let alignment = node
+                .parent()
+                .and_then(AstNode::parent)
+                .and_then(|table| match &table.data.borrow().value {
+                    NodeValue::Table(table) => table.alignments.get(column).copied(),
+                    _ => None,
+                });
+            let align = match alignment {
+                Some(TableAlignment::Left) => 1,
+                Some(TableAlignment::Center) => 2,
+                Some(TableAlignment::Right) => 3,
+                _ => 0,
+            };
+            format!("cell align={align}")
+        }
+    }
+}
+
+/// Returns comrak's options with the tables, task lists, strikethrough and bare-URL autolinks of
+/// `GitHub` Flavored Markdown turned on.
+fn options() -> Options<'static> {
+    let mut options = Options::default();
+    options.extension.table = true;
+    options.extension.tasklist = true;
+    options.extension.strikethrough = true;
+    options.extension.autolink = true;
+    options
 }
 
 /// Counts the lines at the end of a literal that hold only spaces and tabs.
@@ -688,7 +771,7 @@ impl<'a> Utf16<'a> {
 mod tests {
     use std::fmt::Write as _;
 
-    use super::{check, examples};
+    use super::{COMMONMARK_KNOWN, check, examples};
 
     fn spec(examples: &[&str]) -> String {
         let mut spec = String::from("# Leaf blocks\n\n## Samples\n\n");
@@ -714,10 +797,13 @@ mod tests {
 
     #[test]
     fn accepts_blocks_that_match_comrak() {
-        let report = check(&examples(&spec(&[
-            "Title\n===\n\n    code\n\n~~~ sh\nls\n~~~\n<div>\n\n[a]: /b\n***\n",
-            "> quoted\nlazy\n\n1) one\n\n2) two\n   - nested\n",
-        ])));
+        let report = check(
+            &examples(&spec(&[
+                "Title\n===\n\n    code\n\n~~~ sh\nls\n~~~\n<div>\n\n[a]: /b\n***\n",
+                "> quoted\nlazy\n\n1) one\n\n2) two\n   - nested\n",
+            ])),
+            &[],
+        );
         assert!(report.problems.is_empty(), "{:?}", report.problems);
         assert_eq!((report.compared, report.streamed), (2, 2));
     }
@@ -725,7 +811,7 @@ mod tests {
     /// The parser does not decode entities yet, so an info string that holds one differs.
     #[test]
     fn reports_blocks_that_differ_from_comrak() {
-        let report = check(&examples(&spec(&["``` f&ouml;\nfoo\n```\n"])));
+        let report = check(&examples(&spec(&["``` f&ouml;\nfoo\n```\n"])), &[]);
         assert_eq!(report.problems.len(), 1);
         assert!(
             report.problems[0]
@@ -739,7 +825,7 @@ mod tests {
     fn reports_a_known_difference_that_no_longer_differs() {
         let mut samples = vec!["text\n"; 33];
         samples.push("now the same\n");
-        let report = check(&examples(&spec(&samples)));
+        let report = check(&examples(&spec(&samples)), COMMONMARK_KNOWN);
         assert_eq!(report.problems.len(), 1);
         assert!(
             report.problems[0].starts_with("Example 34 (Samples) now matches what comrak finds"),

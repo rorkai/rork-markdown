@@ -186,6 +186,166 @@ fn emphasis_shows_once_the_byte_after_it_arrives_and_no_bracket_before_it_waits(
 }
 
 #[test]
+fn tildes_strike_through_only_between_runs_of_one_length() {
+    assert_eq!(
+        parsed("~~a~~ ~b~ ~~~c~~~", true),
+        "block 1\n  paragraph 0..17\n    strikethrough 0..5\n      text 2..3 \"a\"\n    text 5..6 \" \"\n    strikethrough 6..9\n      text 7..8 \"b\"\n    text 9..17 \" ~~~c~~~\"\n"
+    );
+    assert_eq!(
+        parsed("~a ~~b~ c", true),
+        "block 1\n  paragraph 0..9\n    text 0..9 \"~a ~~b~ c\"\n"
+    );
+}
+
+#[test]
+fn tildes_next_to_emphasis_delimiters_do_not_decide_whether_they_open_or_close() {
+    assert_eq!(
+        parsed("*a~*b", true),
+        "block 1\n  paragraph 0..5\n    emphasis 0..4\n      text 1..3 \"a~\"\n    text 4..5 \"b\"\n"
+    );
+    assert_eq!(
+        parsed("a~_z_", true),
+        "block 1\n  paragraph 0..5\n    text 0..5 \"a~_z_\"\n"
+    );
+}
+
+#[test]
+fn a_bare_url_or_email_address_shows_as_a_link_once_the_byte_after_it_arrives() {
+    assert_eq!(
+        shown(&["x www.a", ".b", "/c). y"]),
+        [
+            "block 1\n  paragraph 0..7\n    text 0..7 \"x www.a\"\n",
+            "block 1\n  paragraph 0..9\n    text 0..9 \"x www.a.b\"\n",
+            "block 1\n  paragraph 0..15\n    text 0..2 \"x \"\n    link 2..11 flags=1 destination=\"http://www.a.b/c\" title=\"\"\n      text 2..11 \"www.a.b/c\"\n    text 11..15 \"). y\"\n",
+        ]
+    );
+    assert_eq!(
+        shown(&["x a.b", "@c", ".d", " y"]),
+        [
+            "block 1\n  paragraph 0..5\n    text 0..5 \"x a.b\"\n",
+            "block 1\n  paragraph 0..7\n    text 0..7 \"x a.b@c\"\n",
+            "block 1\n  paragraph 0..9\n    text 0..9 \"x a.b@c.d\"\n",
+            "block 1\n  paragraph 0..11\n    text 0..2 \"x \"\n    link 2..9 flags=1 destination=\"mailto:a.b@c.d\" title=\"\"\n      text 2..9 \"a.b@c.d\"\n    text 9..11 \" y\"\n",
+        ]
+    );
+    assert_eq!(
+        parsed("_a@b.c_", true),
+        "block 1\n  paragraph 0..7\n    emphasis 0..7\n      link 1..6 flags=1 destination=\"mailto:a@b.c\" title=\"\"\n        text 1..6 \"a@b.c\"\n"
+    );
+}
+
+#[test]
+fn an_address_that_the_text_shown_next_to_it_would_continue_shows_as_text() {
+    for text in [
+        "first._last@example.com",
+        "_alerts@example.com",
+        "first\\+tag@example.com",
+        "first&#43;tag@example.com",
+        "first@example.com\\.uk",
+        "first@example.com&#46;uk",
+        "tést@example.com",
+        "first@example.cafe\u{301}",
+        "t&eacute;st@example.com",
+        "first@example.&#99;om",
+        "o'brien@example.com",
+        "ops&amp;alerts@example.com",
+        "ops+_alerts@example.com_",
+        "user@sub.example\\.&#99;om",
+        "ops&#43;_alerts@example.com_",
+        "**ops**+alerts@example.com",
+        "_user@example.com_.uk",
+        "**ops**&alerts@example.com",
+        "&#111;'brien@example.com",
+        "é'brien@example.com",
+        "user@sub.example\\.**com**",
+        "_**alerts@example.com**",
+        "first`+`tag@example.com",
+        "first+tag@example.org`.uk`",
+        "[first](https://example.com)+tag@example.com",
+        "ops@sub.example[](https://example.com).com",
+        "ops@sub.example![](https://example.com/a.png).com",
+        "ops@sub.example` .com `",
+        "_alerts_team@example.com",
+        "first&#43;last_name@example.com",
+        "_**_ops@example.com_**",
+        "first` +\r\n`tag@example.com",
+        "> first` +\n> `tag@example.com",
+        "first&zwj;last@example.com",
+        "user@sub.example&zwj;.com",
+        "t\u{483}est@example.com",
+        "\u{1C5}uro@example.com",
+        "ops\u{FF12}team@example.com",
+        "ops@sub.example.\u{6D4B}\u{8BD5}",
+        "ops@sub.example\\.\u{6D4B}\u{8BD5}",
+        "ops@sub.example\u{FF0E}com",
+        "ops@sub.example&#xFF0E;com",
+    ] {
+        assert!(!parsed(text, true).contains("mailto:"), "{text}");
+    }
+    assert!(!parsed("<mailto:first&#43;>tag@example.com", true).contains("mailto:tag@"));
+    assert!(parsed("_alerts@example.com_", true).contains("link 1..19"));
+    assert!(parsed("请联系a@example.com", true).contains("link 3..16"));
+    assert!(parsed("a@example.com\u{3002}谢谢", true).contains("link 0..13"));
+    assert!(parsed("'a@example.com'", true).contains("link 1..14"));
+    assert!(parsed("|**a@example.com**|\n|-|\n", true).contains("link 3..16"));
+    assert!(parsed("a@example.com...then", true).contains("link 0..13"));
+    assert!(parsed("**_a@example.com_**", true).contains("link 3..16"));
+}
+
+#[test]
+fn a_task_marker_flags_its_item_until_an_underline_or_a_later_definition_takes_it_back() {
+    assert_eq!(
+        shown(&["- [", "x]", " a\n", "  ---\n"]),
+        [
+            "block 1\n  list 0..3\n    item 0..3\n",
+            "block 1\n  list 0..5\n    item 0..5\n",
+            "block 1\n  list 0..7\n    item 0..7 flags=3\n      paragraph 6..7\n        text 6..7 \"a\"\n",
+            "block 1\n  list 0..13\n    item 0..13\n      heading 2..13 flags=1 values=2,0,0,0\n        text 2..7 \"[x] a\"\n",
+        ]
+    );
+    let text = "- [x] a\n\n[x]: /u\n";
+    assert!(parsed(text, false).contains("item 0..7 flags=3\n"));
+    assert!(parsed(text, true).contains("item 0..7\n      paragraph 2..7\n        link 2..5"));
+}
+
+#[test]
+fn a_table_shows_once_its_delimiter_row_ends_and_a_cell_as_soon_as_its_bytes_arrive() {
+    let header = "    row 0..9 flags=1\n      cell 1..4\n        text 2..3 \"a\"\n      cell 5..8\n        text 6..7 \"b\"\n";
+    assert_eq!(
+        shown(&[
+            "| a |", " b |\n", "|--", "-|---|\n", "| c", " | d", " | e |\n"
+        ]),
+        [
+            String::new(),
+            String::new(),
+            String::new(),
+            format!("block 1\n  table 0..19 values=2,0,0,0\n{header}"),
+            format!(
+                "block 1\n  table 0..23 values=2,0,0,0\n{header}    row 20..23\n      cell 21..23\n        text 22..23 \"c\"\n"
+            ),
+            format!(
+                "block 1\n  table 0..27 values=2,0,0,0\n{header}    row 20..27\n      cell 21..24\n        text 22..23 \"c\"\n      cell 25..27\n        text 26..27 \"d\"\n"
+            ),
+            format!(
+                "block 1\n  table 0..33 values=2,0,0,0\n{header}    row 20..33\n      cell 21..24\n        text 22..23 \"c\"\n      cell 25..28\n        text 26..27 \"d\"\n"
+            ),
+        ]
+    );
+    assert_eq!(
+        parsed("*a\nb|c*\n-|-\n", true),
+        "block 2\n  paragraph 0..2\n    text 0..2 \"*a\"\nblock 3\n  table 3..11 values=2,0,0,0\n    row 3..7 flags=1\n      cell 3..4\n        text 3..4 \"b\"\n      cell 5..7\n        text 5..7 \"c*\"\n"
+    );
+}
+
+#[test]
+fn short_table_rows_add_at_most_as_many_empty_cells_as_the_reply_has_bytes_or_10_000() {
+    let columns = "|a".repeat(1000) + "\n" + &"|-".repeat(1000);
+    let text = columns + "\n" + &"x\n".repeat(20);
+    let blocks = parsed(&text, true);
+    assert_eq!(blocks.matches("cell ").count(), 1000 + 10 * 1000 + 10);
+}
+
+#[test]
 fn a_link_to_a_definition_later_in_the_reply_shows_at_the_finish() {
     let text = "[a]\n\n[a]: /u\n";
     assert_eq!(

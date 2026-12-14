@@ -25,7 +25,7 @@ pub struct Sources<'a> {
 /// Returns the Rust module that holds the tables, or a message that names the line it could not
 /// read.
 pub fn module(sources: &Sources<'_>) -> Result<String, String> {
-    let (punctuation, space_separators) = categories(sources.categories)?;
+    let (punctuation, space_separators, word_parts) = categories(sources.categories)?;
     let case_folding = case_folding(sources.case_folding)?;
     let entities = entities(sources.entities)?;
     let mut module = String::from(
@@ -43,6 +43,13 @@ pub fn module(sources: &Sources<'_>) -> Result<String, String> {
         "SPACE_SEPARATORS",
         "The characters in the Unicode general category Zs, as inclusive ranges in order.",
         &space_separators,
+    );
+    write_ranges(
+        &mut module,
+        "WORD_PARTS",
+        "The characters in the Unicode general categories Lt, N, M and Cf, as inclusive ranges in \
+         order.",
+        &word_parts,
     );
     let _ = write!(
         module,
@@ -74,10 +81,12 @@ pub fn module(sources: &Sources<'_>) -> Result<String, String> {
     Ok(module)
 }
 
-/// Returns the ranges of the categories P and S, and the ranges of the category Zs.
-fn categories(text: &str) -> Result<(Ranges, Ranges), String> {
+/// Returns the ranges of the categories P and S, the ranges of the category Zs, and the ranges of
+/// the categories Lt, N, M and Cf.
+fn categories(text: &str) -> Result<(Ranges, Ranges, Ranges), String> {
     let mut punctuation = Vec::new();
     let mut space_separators = Vec::new();
+    let mut word_parts = Vec::new();
     for (number, line) in data_lines(text) {
         let problem =
             || format!("DerivedGeneralCategory.txt line {number} is not a range and a category.");
@@ -92,16 +101,23 @@ fn categories(text: &str) -> Result<(Ranges, Ranges), String> {
         );
         match category.trim() {
             "Zs" => space_separators.push(range),
+            "Lt" | "Cf" => word_parts.push(range),
             category if category.starts_with(['P', 'S']) => punctuation.push(range),
+            category if category.starts_with(['N', 'M']) => word_parts.push(range),
             _ => {}
         }
     }
-    if punctuation.is_empty() || space_separators.is_empty() {
+    if punctuation.is_empty() || space_separators.is_empty() || word_parts.is_empty() {
         return Err(
-            "DerivedGeneralCategory.txt lists no punctuation or no space separators.".to_owned(),
+            "DerivedGeneralCategory.txt lists no punctuation, no space separators or no marks."
+                .to_owned(),
         );
     }
-    Ok((merged(punctuation), merged(space_separators)))
+    Ok((
+        merged(punctuation),
+        merged(space_separators),
+        merged(word_parts),
+    ))
 }
 
 /// Returns the common and full case foldings, which the statuses C and F mark, in order.
@@ -227,10 +243,19 @@ mod tests {
 
     #[test]
     fn joins_touching_ranges_of_punctuation_and_keeps_space_separators_apart() {
-        let text = "# A header\n\n0021..0023    ; Po # ! to #\n0024          ; Sc # $\n0030..0039    ; Nd # digits\n0020          ; Zs # SPACE\n00A0          ; Zs # NO-BREAK SPACE\n";
-        let (punctuation, space_separators) = categories(text).unwrap();
+        let text = "# A header\n\n0021..0023    ; Po # ! to #\n0024          ; Sc # $\n0030..0039    ; Nd # digits\n0020          ; Zs # SPACE\n00A0          ; Zs # NO-BREAK SPACE\n0300..036F    ; Mn # combining marks\n01C5          ; Lt # TITLECASE DZ\n200D          ; Cf # ZERO WIDTH JOINER\n";
+        let (punctuation, space_separators, word_parts) = categories(text).unwrap();
         assert_eq!(punctuation, [(0x21, 0x24)]);
         assert_eq!(space_separators, [(0x20, 0x20), (0xA0, 0xA0)]);
+        assert_eq!(
+            word_parts,
+            [
+                (0x30, 0x39),
+                (0x1C5, 0x1C5),
+                (0x300, 0x36F),
+                (0x200D, 0x200D)
+            ]
+        );
     }
 
     #[test]

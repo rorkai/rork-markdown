@@ -28,11 +28,12 @@ never shorter than the natural height of its fonts, so a smaller line height tha
 effect.
 
 Code blocks at the top level show their language and a button that copies the code, and their
-long lines scroll sideways. Code blocks inside lists and quotes wrap their lines. To change how headings and code blocks look, write a ``MarkdownHeadingStyle`` or a
-``MarkdownCodeBlockStyle``. A block style can set a font, a color, padding and a background
-box with a border, and a code block style can hide the row with the language. To color or
-underline text inside the blocks, such as links and code spans, pass text attributes for a
-``MarkdownInlineElement``. Set the space between blocks with `markdownBlockSpacing(_:)`.
+long lines scroll sideways. Code blocks inside lists and quotes wrap their lines. To change how
+headings and code blocks look, write a ``MarkdownHeadingStyle`` or a ``MarkdownCodeBlockStyle``.
+A block style can set a font, a color, padding and a background box with a border, and a code
+block style can hide the row with the language. To color or underline text inside the blocks,
+such as links and code spans, pass text attributes for a ``MarkdownInlineElement``. Set the
+space between blocks with `markdownBlockSpacing(_:)`.
 
 The reader can select the text with a long press and copy it. Turn selection off with
 `markdownTextSelection(_:)`.
@@ -42,8 +43,9 @@ To color code by its syntax, pass a ``MarkdownCodeHighlighter`` to
 arrive.
 
 The library is in early development, and its API can change. The parser reads block structure
-and the inline syntax of CommonMark. The view does not load images yet, so an image shows its
-alternative text.
+and the inline syntax of CommonMark. From GitHub Flavored Markdown it also reads tables and task
+list items, and strikethrough and links for bare URLs and email addresses. The view does not
+load images yet, so an image shows its alternative text.
 
 ## Topics
 
