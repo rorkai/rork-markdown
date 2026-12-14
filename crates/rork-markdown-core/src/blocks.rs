@@ -1447,6 +1447,7 @@ impl Blocks {
             depth,
             &mut self.padded,
         );
+        self.references.settle();
         self.model.raise(at(source, end));
         self.open = Open::Table(Table {
             alignments,
@@ -1749,6 +1750,7 @@ impl Blocks {
         if let Some(inlines) = &mut paragraph.inlines {
             inlines.finish(&mut self.model, source, &mut self.references);
         }
+        self.references.settle();
         self.open = Open::None;
         if !counted && shown {
             self.add_child();
@@ -2099,6 +2101,7 @@ impl Paragraph {
         references: &mut References,
         start: usize,
     ) {
+        references.track();
         model.open(record(
             Kind::Paragraph,
             at(source, start),
@@ -2126,9 +2129,19 @@ impl Paragraph {
     }
 
     /// Drops the paragraph's record, which the model shows, and hides its lines again.
-    fn retract(&mut self, model: &mut Model, source: &Source, depth: usize) {
+    ///
+    /// The links in its lines may take over the copies of definitions that they made, once the
+    /// model reads the lines again, until the caller settles `references`.
+    fn retract(
+        &mut self,
+        model: &mut Model,
+        source: &Source,
+        references: &mut References,
+        depth: usize,
+    ) {
         if self.inlines.take().is_some() {
             model.drop_open(depth);
+            references.take_back();
             let bytes = source.text().as_bytes();
             self.hidden = self
                 .starts
@@ -2143,7 +2156,8 @@ impl Paragraph {
     ///
     /// The lines before it show again as a paragraph of their own, if any of them is not a
     /// definition. When the latest line is the paragraph's first, a task list marker on it turns
-    /// into text of the header row.
+    /// into text of the header row. The caller settles `references` once the table has read that
+    /// row.
     fn end_before_last(
         &mut self,
         model: &mut Model,
@@ -2152,7 +2166,7 @@ impl Paragraph {
         depth: usize,
     ) {
         if self.shown() {
-            self.retract(model, source, depth);
+            self.retract(model, source, references, depth);
         } else {
             self.definitions = self.before;
         }
@@ -2173,14 +2187,15 @@ impl Paragraph {
     /// task flags of its item.
     ///
     /// When the paragraph shows already, its record goes and opens again at the marker, so that
-    /// the model reads its lines once more from there.
+    /// the model reads its lines once more from there. The caller settles `references` once the
+    /// paragraph's inline content finishes.
     fn cancel_task(&mut self, model: &mut Model, source: &Source, references: &mut References) {
         let Task::Marker { item, start } = std::mem::replace(&mut self.task, Task::No) else {
             return;
         };
         model.change(item, |record| record.flags &= !3);
         if self.shown() {
-            self.retract(model, source, item + 1);
+            self.retract(model, source, references, item + 1);
             self.show(model, source, references, start);
         }
     }
