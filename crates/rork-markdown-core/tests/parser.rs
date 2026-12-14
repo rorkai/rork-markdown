@@ -273,6 +273,10 @@ fn an_address_that_the_text_shown_next_to_it_would_continue_shows_as_text() {
         "first&zwj;last@example.com",
         "user@sub.example&zwj;.com",
         "t\u{483}est@example.com",
+        "\u{1C5}uro@example.com",
+        "ops\u{FF12}team@example.com",
+        "ops@sub.example.\u{6D4B}\u{8BD5}",
+        "ops@sub.example\\.\u{6D4B}\u{8BD5}",
     ] {
         assert!(!parsed(text, true).contains("mailto:"), "{text}");
     }

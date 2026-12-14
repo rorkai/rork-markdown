@@ -25,7 +25,7 @@ pub struct Sources<'a> {
 /// Returns the Rust module that holds the tables, or a message that names the line it could not
 /// read.
 pub fn module(sources: &Sources<'_>) -> Result<String, String> {
-    let (punctuation, space_separators, marks_and_formats) = categories(sources.categories)?;
+    let (punctuation, space_separators, word_parts) = categories(sources.categories)?;
     let case_folding = case_folding(sources.case_folding)?;
     let entities = entities(sources.entities)?;
     let mut module = String::from(
@@ -46,9 +46,10 @@ pub fn module(sources: &Sources<'_>) -> Result<String, String> {
     );
     write_ranges(
         &mut module,
-        "MARKS_AND_FORMATS",
-        "The characters in the Unicode general categories M and Cf, as inclusive ranges in order.",
-        &marks_and_formats,
+        "WORD_PARTS",
+        "The characters in the Unicode general categories Lt, N, M and Cf, as inclusive ranges in \
+         order.",
+        &word_parts,
     );
     let _ = write!(
         module,
@@ -81,11 +82,11 @@ pub fn module(sources: &Sources<'_>) -> Result<String, String> {
 }
 
 /// Returns the ranges of the categories P and S, the ranges of the category Zs, and the ranges of
-/// the categories M and Cf.
+/// the categories Lt, N, M and Cf.
 fn categories(text: &str) -> Result<(Ranges, Ranges, Ranges), String> {
     let mut punctuation = Vec::new();
     let mut space_separators = Vec::new();
-    let mut marks_and_formats = Vec::new();
+    let mut word_parts = Vec::new();
     for (number, line) in data_lines(text) {
         let problem =
             || format!("DerivedGeneralCategory.txt line {number} is not a range and a category.");
@@ -100,13 +101,13 @@ fn categories(text: &str) -> Result<(Ranges, Ranges, Ranges), String> {
         );
         match category.trim() {
             "Zs" => space_separators.push(range),
-            "Cf" => marks_and_formats.push(range),
+            "Lt" | "Cf" => word_parts.push(range),
             category if category.starts_with(['P', 'S']) => punctuation.push(range),
-            category if category.starts_with('M') => marks_and_formats.push(range),
+            category if category.starts_with(['N', 'M']) => word_parts.push(range),
             _ => {}
         }
     }
-    if punctuation.is_empty() || space_separators.is_empty() || marks_and_formats.is_empty() {
+    if punctuation.is_empty() || space_separators.is_empty() || word_parts.is_empty() {
         return Err(
             "DerivedGeneralCategory.txt lists no punctuation, no space separators or no marks."
                 .to_owned(),
@@ -115,7 +116,7 @@ fn categories(text: &str) -> Result<(Ranges, Ranges, Ranges), String> {
     Ok((
         merged(punctuation),
         merged(space_separators),
-        merged(marks_and_formats),
+        merged(word_parts),
     ))
 }
 
@@ -242,11 +243,19 @@ mod tests {
 
     #[test]
     fn joins_touching_ranges_of_punctuation_and_keeps_space_separators_apart() {
-        let text = "# A header\n\n0021..0023    ; Po # ! to #\n0024          ; Sc # $\n0030..0039    ; Nd # digits\n0020          ; Zs # SPACE\n00A0          ; Zs # NO-BREAK SPACE\n0300..036F    ; Mn # combining marks\n200D          ; Cf # ZERO WIDTH JOINER\n";
-        let (punctuation, space_separators, marks_and_formats) = categories(text).unwrap();
+        let text = "# A header\n\n0021..0023    ; Po # ! to #\n0024          ; Sc # $\n0030..0039    ; Nd # digits\n0020          ; Zs # SPACE\n00A0          ; Zs # NO-BREAK SPACE\n0300..036F    ; Mn # combining marks\n01C5          ; Lt # TITLECASE DZ\n200D          ; Cf # ZERO WIDTH JOINER\n";
+        let (punctuation, space_separators, word_parts) = categories(text).unwrap();
         assert_eq!(punctuation, [(0x21, 0x24)]);
         assert_eq!(space_separators, [(0x20, 0x20), (0xA0, 0xA0)]);
-        assert_eq!(marks_and_formats, [(0x300, 0x36F), (0x200D, 0x200D)]);
+        assert_eq!(
+            word_parts,
+            [
+                (0x30, 0x39),
+                (0x1C5, 0x1C5),
+                (0x300, 0x36F),
+                (0x200D, 0x200D)
+            ]
+        );
     }
 
     #[test]

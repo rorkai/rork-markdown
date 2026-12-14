@@ -23,10 +23,11 @@
 //! After the domain, an escape or a reference that shows more of a domain does it, and so does a
 //! letter or a digit after a run of delimiters, which may show nothing. A `` ` ``, a `[` or a `![`
 //! there does it too, because the code span, link or image it may start can show more of a domain,
-//! or show nothing and let the text after it run into the domain. A letter outside ASCII that has
-//! case, a combining mark or a character that shows nothing, such as a zero-width joiner, does it
-//! on either side. comrak 1.4.0 also links no address next to a reference that shows such a
-//! character (2026-12-13).
+//! or show nothing and let the text after it run into the domain. After a single period, a letter
+//! or a digit of any script does it, as the next label of an international domain would. A letter
+//! outside ASCII that has case, a digit outside ASCII, a combining mark or a character that shows
+//! nothing, such as a zero-width joiner, does it on either side. comrak 1.4.0 also links no address
+//! next to a reference that shows such a character (2026-12-13).
 
 use crate::characters;
 use crate::escape::{Reference, Step};
@@ -464,7 +465,7 @@ impl Email {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'@') {
             return Some(gap.hides && gap.periods < 2);
         }
-        shows_address(bytes, at, limit, closed)
+        shows_address(bytes, at, limit, closed, gap.periods == 1)
     }
 
     /// Reads the resource of an `xmpp:` address, which starts at `first`.
@@ -498,7 +499,10 @@ impl Email {
 /// Returns whether what shows from `at` starts with a character reference that shows a
 /// character of an address, or with a character that [`joins`] the letters before it. Returns
 /// `None` while the bytes that decide it can still arrive.
-fn shows_address(bytes: &[u8], at: usize, limit: usize, closed: bool) -> Option<bool> {
+///
+/// `label` tells whether a single period comes right before `at`, so that a letter or a digit of
+/// any script, shown directly or by a reference, would read as the next label of the domain.
+fn shows_address(bytes: &[u8], at: usize, limit: usize, closed: bool, label: bool) -> Option<bool> {
     let undecided = || if closed { Some(false) } else { None };
     if at == limit {
         return undecided();
@@ -526,23 +530,28 @@ fn shows_address(bytes: &[u8], at: usize, limit: usize, closed: bool) -> Option<
                 character.is_ascii_alphanumeric()
                     || matches!(character, '.' | '-' | '_' | '@' | '+')
                     || joins(character)
+                    || label && character.is_alphanumeric()
             }))
         }
-        byte if !byte.is_ascii() => Some(character_at(bytes, at, limit).is_some_and(joins)),
+        byte if !byte.is_ascii() => Some(
+            character_at(bytes, at, limit)
+                .is_some_and(|character| joins(character) || label && character.is_alphanumeric()),
+        ),
         _ => Some(false),
     }
 }
 
 /// Returns whether a character outside ASCII reads as part of the letters next to it, so that
 /// an address that ends or starts beside it would seem longer than its link. A letter that has
-/// case does, as `é` does, and so does a combining mark, a variation selector or a character that
-/// shows nothing, such as a zero-width joiner. A letter of a script without case, such as Chinese,
-/// does not, because text in such a script often runs into an address without a space.
+/// case does, as `é` and `ǅ` do, and so does a digit or another number, a combining mark, a
+/// variation selector or a character that shows nothing, such as a zero-width joiner. A letter of
+/// a script without case, such as Chinese, does not, because text in such a script often runs
+/// into an address without a space.
 pub fn joins(character: char) -> bool {
     !character.is_ascii()
         && (character.is_lowercase()
             || character.is_uppercase()
-            || characters::is_mark_or_format(character))
+            || characters::is_word_part(character))
 }
 
 /// Returns the character that ends right before `at`, in bytes that hold UTF-8.
