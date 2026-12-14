@@ -115,7 +115,8 @@ pub struct Inlines {
     /// an email address. That is an escape, a character reference, a code span or an autolink
     /// that shows such a character last, or any link or image. It is also a run of delimiters
     /// after such a character on its line, whether or not the run shows, and a run of `_` that
-    /// could open and closed nothing, along with any runs right after it.
+    /// could open and closed nothing, along with any runs right after it. A run of `_` that can
+    /// neither open nor close is text that a local part may hold, so it changes nothing here.
     ///
     /// An address that starts at this offset would read as part of a longer one, so it shows as
     /// text rather than as a link to part of what the reader sees. comrak 1.4.0 links all of
@@ -127,9 +128,9 @@ pub struct Inlines {
     /// links when a run of `_` of this length ends its domain and closes emphasis, because the
     /// two runs then match and neither shows.
     joined_run: usize,
-    /// The end of the latest run of delimiters. A run that starts where another ends comes after
-    /// a character of a mailbox name when that run does, because the runs show nothing or only
-    /// delimiters.
+    /// The end of the latest run of delimiters that can open or close, or that is not made of
+    /// `_`. A run that starts where another ends comes after a character of a mailbox name when
+    /// that run does, because the runs show nothing or only delimiters.
     run_end: usize,
     /// The end of the domain of the last `www.` URL that failed. Every `www.` that starts inside
     /// that domain fails too, so the cursor does not read the domain again for each of them.
@@ -1018,6 +1019,9 @@ impl Inlines {
 
     /// Shows a run of delimiters that ends at `end` and matches it when it can close, and returns
     /// whether the local part of an email address can no longer reach back past it.
+    ///
+    /// A run of `_` that can neither open nor close shows as text that a local part may hold, so
+    /// it leaves the record of what shows before an address as it was.
     fn delimiter_run(
         &mut self,
         model: &mut Model,
@@ -1038,7 +1042,6 @@ impl Inlines {
                     || mailbox_byte(bytes[start - 1])
                     || character_before(bytes, start).is_some_and(joins))
         };
-        self.run_end = end;
         self.show(model, source, end);
         self.delimiters.push_run(start, end, byte, open, close);
         self.advance(source, At::on_cursor_line(end));
@@ -1050,6 +1053,11 @@ impl Inlines {
             self.apply(model, source, &mut matches, None);
             self.matches = matches;
         }
+        let interrupts = open || found;
+        if !interrupts && byte == b'_' {
+            return false;
+        }
+        self.run_end = end;
         if connected {
             self.joined = end;
             self.joined_run = 0;
@@ -1059,7 +1067,7 @@ impl Inlines {
             self.joined = end;
             self.joined_run = end - start;
         }
-        open || found
+        interrupts
     }
 
     /// Shows a URL or an email address without angle brackets from `start` to `end` as a link,
