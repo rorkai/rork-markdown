@@ -552,3 +552,15 @@ fn a_reset_shows_what_a_new_parser_shows_and_takes_more_text_after_a_finish() {
     let blocks = deliver(&mut consumer, &parser, &mut length, patch.as_deref());
     assert_eq!(blocks, parsed("# New\n\n- a\n- b\n- c\n", false));
 }
+
+#[test]
+fn a_character_reference_in_a_bare_url_shows_and_links_as_the_text_it_stands_for() {
+    assert_eq!(
+        parsed("https://example.com/?a=1&amp;b=2", true),
+        "block 1\n  paragraph 0..32\n    link 0..32 flags=1 destination=\"https://example.com/?a=1&b=2\" title=\"\"\n      text 0..24 \"https://example.com/?a=1\"\n      replaced 24..29 \"&\"\n      text 29..32 \"b=2\"\n"
+    );
+    assert!(
+        parsed("|www.example.com/?a=&#92;&#124;\\|b|\n|-|\n", true)
+            .contains("destination=\"http://www.example.com/?a=\\\\||b\"")
+    );
+}
