@@ -60,10 +60,10 @@ builds their text off the main actor. The Markdown view applies at most one upda
 frame. SwiftUI draws again only the lines whose text changed, but it still visits every line of
 your view on each update, so the time of an update grows with the block. Make each line's view
 `Equatable`, as the example of ``MarkdownStreamingCodeBlockRenderer`` does, so that SwiftUI
-compares a line instead of running its body again. In the package's benchmark on the iOS 27.2
-simulator on an M5 Max Mac, such a view kept every update within one frame at 120 Hz for blocks
-of up to 100 lines, and went over it at 200 lines (2026-12-14). A phone is slower than that Mac,
-so measure your view on a device.
+compares a line instead of running its body again. In the package's benchmark on an iPhone 17
+Pro, the longest frame of such a view took about 8 ms of main thread time for a block of 50 lines,
+close to the 8.3 ms of one frame at 120 Hz. For 100 lines it took about 10 ms, and about 25 frames
+ran longer than that (2026-12-14). Measure your own view on a device.
 
 Pick a ``MarkdownCodeBlockViewRepresentable`` for a long block that streams, such as a log of
 hundreds of lines. Your view receives only the text that each update adds and extends its own
