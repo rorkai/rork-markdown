@@ -7,8 +7,17 @@ protocol SpareTimeWork: AnyObject {
     /// Whether a piece of the work is left to do.
     var isWaiting: Bool { get }
 
+    /// Whether the next piece goes ahead in a turn that has no time left.
+    var isUrgent: Bool { get }
+
     /// Does the next piece of the work.
     func doNextPiece()
+}
+
+extension SpareTimeWork {
+    var isUrgent: Bool {
+        false
+    }
 }
 
 /// Does work that can wait in main run loop turns that leave time to spare.
@@ -17,8 +26,8 @@ protocol SpareTimeWork: AnyObject {
 /// before the run loop sleeps, after Core Animation has committed the turn's frame, the queue
 /// does one piece of each waiting work, in the order that the work was added. It checks the time
 /// before each piece and does no more pieces once the turn has run for ``turnLimit``, so a long
-/// turn does no work. If work is still waiting after that, the queue wakes the run loop again
-/// after about one frame.
+/// turn does only the pieces of urgent work. If work is still waiting after that, the queue wakes
+/// the run loop again after about one frame.
 ///
 /// Surface views draw their tiles that are not on screen yet in these pieces, and they make and
 /// measure the views of renderers.
@@ -107,7 +116,7 @@ package final class SpareTimeQueue {
         waiting = []
         var isWorking = false
         for work in works {
-            if work.isWaiting, now() - turnStart < Self.turnLimit {
+            if work.isWaiting, now() - turnStart < Self.turnLimit || work.isUrgent {
                 if !isWorking {
                     CATransaction.begin()
                     isWorking = true

@@ -205,8 +205,8 @@ package final class MarkdownSurfaceView: UIView {
     /// Until it is measured, the reply shows the built-in block, or the view keeps its height.
     private var hasWaitingBlocks = false
 
-    /// The ``SpareTimeQueue/turn`` in which a layout pass last made a view or measured it for the
-    /// first time.
+    /// The ``SpareTimeQueue/turn`` in which a block on screen last took a step toward a view that
+    /// the reply shows.
     private var preparedTurn: UInt64?
 
     /// The clock that times how long a copy button shows its check mark.
@@ -537,6 +537,9 @@ package final class MarkdownSurfaceView: UIView {
         }
         for block in nearestFirst {
             needed.insert(block.id)
+            if let host = customHosts[block.id], host.serial != block.serial {
+                removeHost(of: block.id)
+            }
             guard needsWork(block) else {
                 continue
             }
@@ -586,13 +589,13 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Returns whether a layout pass can make, feed and measure the view of a block on screen.
     ///
-    /// A view that has been measured is shown at its height, so it always gets the code and the
-    /// height that it needs. Otherwise it would show lines that its frame cuts off. A new view
-    /// takes the time that the main run loop turn has left. If no time is left and no layout pass
-    /// has made a view in this turn, the view still goes ahead. The blocks on screen then get their
-    /// views even while every turn runs long.
+    /// A view that the reply shows always gets the code and the height that it needs. Otherwise it
+    /// would show lines that its frame cuts off, or keep a height measured at another width. A
+    /// view that the reply does not show yet takes the time that the main run loop turn has left.
+    /// If no time is left and no view on screen has taken a step in this turn, the view still goes
+    /// ahead. The blocks on screen then get their views even while every turn runs long.
     private func mayPrepare(_ block: PlacedCustomBlock) -> Bool {
-        if let host = customHosts[block.id], host.serial == block.serial, host.isMeasured {
+        if showsView(of: block) {
             return true
         }
         let turn = spareTimeQueue.turn
@@ -601,6 +604,28 @@ package final class MarkdownSurfaceView: UIView {
         }
         preparedTurn = turn
         return true
+    }
+
+    /// Returns whether the reply shows a block's view and the surface has the view.
+    private func showsView(of block: PlacedCustomBlock) -> Bool {
+        block.isShown && customHosts[block.id]?.serial == block.serial
+    }
+
+    /// Returns the block nearest the visible area whose view waits to be made, receive code or be
+    /// measured, and whether the block is on screen.
+    private func nearestWaitingBlock() -> (block: PlacedCustomBlock, isOnScreen: Bool)? {
+        guard let reply, window != nil else {
+            return nil
+        }
+        let visible = visibleRect()
+        let area = nearArea(of: visible, in: reply)
+        guard !area.isNull, !area.isEmpty else {
+            return nil
+        }
+        let nearest = reply.customBlocks(in: area).filter(needsWork).min {
+            Self.distance(of: $0.frame, from: visible) < Self.distance(of: $1.frame, from: visible)
+        }
+        return nearest.map { ($0, Self.distance(of: $0.frame, from: visible) == 0) }
     }
 
     /// Returns how far in points a frame lies above or below the visible area, or 0 if it
@@ -1379,34 +1404,36 @@ extension MarkdownSurfaceView: SpareTimeWork {
         hasWaitingBlocks && window != nil && reply != nil
     }
 
+    /// Whether the nearest waiting block is on screen and no view on screen has taken a step in
+    /// this turn.
+    var isUrgent: Bool {
+        guard isWaiting, preparedTurn != spareTimeQueue.turn else {
+            return false
+        }
+        return nearestWaitingBlock()?.isOnScreen == true
+    }
+
     /// Takes the next step for the waiting block nearest the visible area.
     ///
     /// The steps make the block's view and give a UIKit view its code, measure the view, lay out
-    /// a hidden view at that height, and give the reply the height. Each step takes a turn of its
-    /// own, so the costs of a new SwiftUI view, its first drawing and the move of the blocks below
-    /// it never add up in one frame.
+    /// a hidden view at that height, and give the reply the height. The queue takes one step for
+    /// the view in each turn. A turn then pays for at most one of these costs of a new SwiftUI
+    /// view, unless a layout pass in it also brings a view on screen up to date.
     func doNextPiece() {
-        guard let reply, window != nil else {
+        guard let reply, let (block, isOnScreen) = nearestWaitingBlock() else {
             hasWaitingBlocks = false
             return
         }
-        let visible = visibleRect()
-        let area = nearArea(of: visible, in: reply)
-        let isNear = !area.isNull && !area.isEmpty
-        let waiting = isNear ? reply.customBlocks(in: area).filter(needsWork) : []
-        guard
-            let block = waiting.min(by: {
-                Self.distance(of: $0.frame, from: visible)
-                    < Self.distance(of: $1.frame, from: visible)
-            })
-        else {
-            hasWaitingBlocks = false
-            return
+        if isOnScreen, !showsView(of: block) {
+            preparedTurn = spareTimeQueue.turn
         }
         guard let host = customHosts[block.id], host.serial == block.serial,
             !needsCode(host, block)
         else {
             _ = preparedHost(for: block, in: reply)
+            if block.isShown {
+                setNeedsLayout()
+            }
             return
         }
         let width = reply.width

@@ -683,3 +683,94 @@ func layoutPassLeavesViewsForSpareTime() async throws {
     #expect(probe.uiKitViews == 25)
     #expect(measuredViews() == 25)
 }
+
+/// Returns the views of a type that a view shows, at any depth below it.
+@MainActor
+private func shownViews<Shown: UIView>(_ type: Shown.Type, in view: UIView) -> [Shown] {
+    view.subviews.flatMap { subview -> [Shown] in
+        guard !subview.isHidden else {
+            return []
+        }
+        if let shown = subview as? Shown {
+            return [shown]
+        }
+        return shownViews(type, in: subview)
+    }
+}
+
+/// Returns a reply of three code blocks that a ``CountingViewRenderer`` draws.
+@MainActor
+private func threeViewReply(probe: RendererProbe) async -> ReplyDocument {
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    document.layout.codeBlockRenderers = [CodeBlockRenderer(CountingViewRenderer(probe: probe))]
+    let blocks = (1...3).map { "```swift\nlet value\($0) = \($0)\n```" }
+    document.update(text: blocks.joined(separator: "\n\n"), isComplete: true)
+    await document.layout.laidOut()
+    return document
+}
+
+/// Returns a surface as tall as its reply can be, which shows a reply in a window.
+@MainActor
+private func tallSurface(
+    showing reply: ReplyLayout,
+    in window: UIWindow,
+    queue: SpareTimeQueue
+) -> MarkdownSurfaceView {
+    let surface = MarkdownSurfaceView(
+        frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 4_000)
+    )
+    surface.spareTimeQueue = queue
+    surface.reply = reply
+    window.addSubview(surface)
+    surface.layoutIfNeeded()
+    return surface
+}
+
+@MainActor
+@Test("A renderer's old views go away while the new renderer's views wait for spare time")
+func replacedViewsGoWhileNewViewsWait() async throws {
+    let time = TestTime()
+    let queue = SpareTimeQueue(now: { time.now })
+    let document = await threeViewReply(probe: RendererProbe())
+    let window = try makeWindow()
+    window.isHidden = false
+    let surface = tallSurface(showing: document.layout, in: window, queue: queue)
+    let oldViews = shownViews(FixedHeightView.self, in: surface)
+    try #require(oldViews.count == 3)
+
+    document.layout.codeBlockRenderers = [
+        CodeBlockRenderer(CountingViewRenderer(probe: RendererProbe()))
+    ]
+    await document.layout.laidOut()
+    time.now = 1
+    surface.layoutIfNeeded()
+
+    let shown = shownViews(FixedHeightView.self, in: surface)
+    #expect(!shown.contains { view in oldViews.contains { $0 === view } })
+}
+
+@MainActor
+@Test("Views that spare time makes for a measured reply show once the surface lays out")
+func viewsMadeInSpareTimeShow() async throws {
+    let time = TestTime()
+    let queue = SpareTimeQueue(now: { time.now })
+    let document = await threeViewReply(probe: RendererProbe())
+    let window = try makeWindow()
+    window.isHidden = false
+    let first = tallSurface(showing: document.layout, in: window, queue: queue)
+    try #require(shownViews(FixedHeightView.self, in: first).count == 3)
+    first.reply = nil
+    first.removeFromSuperview()
+
+    time.now = 1
+    let second = tallSurface(showing: document.layout, in: window, queue: queue)
+    for _ in 0..<20 where queue.hasWaitingWork {
+        queue.startTurn()
+        queue.doWaitingWork()
+    }
+    second.layoutIfNeeded()
+
+    let shown = shownViews(FixedHeightView.self, in: second)
+    #expect(shown.count == 3)
+    #expect(shown.allSatisfy { $0.bounds.height == 40 })
+}
