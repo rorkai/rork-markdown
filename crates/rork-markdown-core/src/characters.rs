@@ -54,6 +54,14 @@ pub fn is_whitespace(character: char) -> bool {
         || in_ranges(&tables::SPACE_SEPARATORS, character)
 }
 
+/// Returns whether a character is in the Unicode general categories M or Cf. Such a character
+/// shows as part of the character before it, as a combining mark does, or shows nothing between
+/// the characters around it, as a zero-width joiner does.
+#[must_use]
+pub fn is_mark_or_format(character: char) -> bool {
+    in_ranges(&tables::MARKS_AND_FORMATS, character)
+}
+
 fn in_ranges(ranges: &[(char, char)], character: char) -> bool {
     ranges
         .binary_search_by(|&(first, last)| {

@@ -124,6 +124,9 @@ pub struct Delimiters {
     /// For each kind of closing run, the index below which [`opens_for`](Self::opens_for) found
     /// no run that opens for it.
     searched: [usize; KEYS],
+    /// For each kind of closing run, the run that [`opens_for`](Self::opens_for) last found to
+    /// open for it, or `NONE`.
+    found: [usize; KEYS],
     /// Brackets for links that start before this index cannot start links any more.
     inactive: usize,
     /// The height of the tallest record shown after the last live entry.
@@ -140,6 +143,7 @@ impl Delimiters {
             settled: 0,
             bottoms: [0; KEYS],
             searched: [0; KEYS],
+            found: [NONE; KEYS],
             inactive: 0,
             tail: 0,
         }
@@ -240,7 +244,10 @@ impl Delimiters {
     ///
     /// Whether a run opens for a kind of closing run depends only on the two runs, so a run that
     /// did not open for it never starts to. A search that finds nothing keeps its bound, and
-    /// later searches for that kind read only the entries pushed since.
+    /// later searches for that kind read only the entries pushed since. A search that finds a run
+    /// keeps it, and later searches for that kind find it again at once while it waits. A match
+    /// that takes it also drops every entry after it that the search read, so no entry is read
+    /// twice.
     pub fn opens_for(&mut self, byte: u8, length: usize, open: bool) -> bool {
         let run = Run {
             byte,
@@ -252,6 +259,10 @@ impl Delimiters {
         };
         let key = run.key();
         let floor = self.bottoms[key].max(self.searched[key]);
+        let found = self.found[key];
+        if found != NONE && found >= floor && found >= self.base && self.get(found).live {
+            return true;
+        }
         let mut opener = self.last;
         while opener != NONE && opener >= floor {
             if let Mark::Run(other) = self.get(opener).mark
@@ -259,6 +270,7 @@ impl Delimiters {
                 && other.byte == byte
                 && !rule_of_three(&other, &run)
             {
+                self.found[key] = opener;
                 return true;
             }
             opener = self.get(opener).previous;

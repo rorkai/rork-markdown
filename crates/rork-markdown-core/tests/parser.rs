@@ -270,6 +270,9 @@ fn an_address_that_the_text_shown_next_to_it_would_continue_shows_as_text() {
         "_**_ops@example.com_**",
         "first` +\r\n`tag@example.com",
         "> first` +\n> `tag@example.com",
+        "first&zwj;last@example.com",
+        "user@sub.example&zwj;.com",
+        "t\u{483}est@example.com",
     ] {
         assert!(!parsed(text, true).contains("mailto:"), "{text}");
     }

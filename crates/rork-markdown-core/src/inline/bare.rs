@@ -12,19 +12,23 @@
 //! then an `@` and a domain. It may start with `mailto:` or `xmpp:`, and an `xmpp:` address may
 //! end in a resource after a `/`. An address ends where a character reference starts.
 //!
-//! An address never links when what shows next to it would seem to continue it, because a tap
-//! would then write to someone other than the address the reader sees. An escape or a character
-//! reference right before it that shows a character of a mailbox name does that, and so does a
-//! code span or an autolink that shows one last, or any link. So does a run of delimiters after
-//! such a character, whether or not the run shows, and a run of `_` that may still show. A character that a mailbox name may hold but a local part may not, such as the
-//! `'` in `o'brien@example.com`, does it when more such text comes before it. After the domain,
-//! an escape or a reference that shows more of a domain does it, and so does a letter or a digit
-//! after a run of delimiters, which may show nothing. A `` ` ``, a `[` or a `![` there does it
-//! too, because the code span, link or image it may start can show more of a domain, or show
-//! nothing and let the text after it run into the domain. A letter outside ASCII that has case, or a
-//! combining mark, does it on either side. comrak 1.4.0 also links no address next to a
-//! reference that shows such a character (2026-12-13).
+//! An address never links when what shows next to it would seem to continue it, because a tap would
+//! then write to someone other than the address the reader sees. Before the address, an escape or a
+//! character reference that shows a character of a mailbox name does that, and so does a code span
+//! or an autolink that shows one last, or any link. So does a run of delimiters after such a
+//! character, whether or not the run shows, and a run of `_` that may still show. A character that
+//! a mailbox name may hold but a local part may not, such as the `'` in `o'brien@example.com`, does
+//! it when more such text comes before it.
+//!
+//! After the domain, an escape or a reference that shows more of a domain does it, and so does a
+//! letter or a digit after a run of delimiters, which may show nothing. A `` ` ``, a `[` or a `![`
+//! there does it too, because the code span, link or image it may start can show more of a domain,
+//! or show nothing and let the text after it run into the domain. A letter outside ASCII that has
+//! case, a combining mark or a character that shows nothing, such as a zero-width joiner, does it
+//! on either side. comrak 1.4.0 also links no address next to a reference that shows such a
+//! character (2026-12-13).
 
+use crate::characters;
 use crate::escape::{Reference, Step};
 
 /// What the bytes at the start of a URL say about its prefix.
@@ -531,21 +535,14 @@ fn shows_address(bytes: &[u8], at: usize, limit: usize, closed: bool) -> Option<
 
 /// Returns whether a character outside ASCII reads as part of the letters next to it, so that
 /// an address that ends or starts beside it would seem longer than its link. A letter that has
-/// case does, as `é` does, and so does a combining mark. A letter of a script without case, such
-/// as Chinese, does not, because text in such a script often runs into an address without a
-/// space.
+/// case does, as `é` does, and so does a combining mark, a variation selector or a character that
+/// shows nothing, such as a zero-width joiner. A letter of a script without case, such as Chinese,
+/// does not, because text in such a script often runs into an address without a space.
 pub fn joins(character: char) -> bool {
     !character.is_ascii()
         && (character.is_lowercase()
             || character.is_uppercase()
-            || matches!(
-                character,
-                '\u{300}'..='\u{36F}'
-                    | '\u{1AB0}'..='\u{1AFF}'
-                    | '\u{1DC0}'..='\u{1DFF}'
-                    | '\u{20D0}'..='\u{20FF}'
-                    | '\u{FE20}'..='\u{FE2F}'
-            ))
+            || characters::is_mark_or_format(character))
 }
 
 /// Returns the character that ends right before `at`, in bytes that hold UTF-8.
