@@ -81,7 +81,7 @@ private struct MarkdownSurface: UIViewRepresentable {
     }
 
     func updateUIView(_ view: MarkdownSurfaceView, context: Context) {
-        let document = context.coordinator.update(
+        let (document, changed) = context.coordinator.update(
             text: text,
             isComplete: isComplete,
             environment: context.environment
@@ -89,6 +89,7 @@ private struct MarkdownSurface: UIViewRepresentable {
         if view.reply !== document.layout {
             view.reply = document.layout
         }
+        view.setRendererEnvironment(context.environment, updatesShownViews: !changed)
         view.allowsTextSelection = context.environment.markdownAllowsTextSelection
     }
 
@@ -117,7 +118,13 @@ private final class MarkdownSurfaceCoordinator {
     private var openURL: OpenURLAction?
 
     /// Shows new text, after it lays the reply out again if the environment changed its style.
-    func update(text: String, isComplete: Bool, environment: EnvironmentValues) -> ReplyDocument {
+    ///
+    /// - Returns: The reply, and whether its text or completion changed.
+    func update(
+        text: String,
+        isComplete: Bool,
+        environment: EnvironmentValues
+    ) -> (document: ReplyDocument, changed: Bool) {
         openURL = environment.openURL
         let inputs = MarkdownStyleInputs(environment)
         let document: ReplyDocument
@@ -139,8 +146,8 @@ private final class MarkdownSurfaceCoordinator {
         }
         document.layout.codeHighlighter = environment.markdownCodeHighlighter
         document.layout.codeBlockRenderers = environment.markdownCodeBlockRenderers
-        document.update(text: text, isComplete: isComplete)
-        return document
+        let changed = document.update(text: text, isComplete: isComplete)
+        return (document, changed)
     }
 
     func open(_ destination: String) {

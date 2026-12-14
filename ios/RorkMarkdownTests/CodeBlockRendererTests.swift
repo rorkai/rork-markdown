@@ -199,6 +199,29 @@ func liveLinesChangeOncePerFrame() async throws {
 }
 
 @MainActor
+@Test("A closed view that measured zero points is measured again at a new width")
+func zeroHeightClosedViewMeasuresAtNewWidth() async throws {
+    let probe = RendererProbe()
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    let layout = document.layout
+    layout.codeBlockRenderers = [CodeBlockRenderer(CountingRenderer(probe: probe))]
+    document.update(text: "```swift\nlet a = 1\n```", isComplete: true)
+    await layout.laidOut()
+    let block = try #require(layout.customBlocks(in: wholeReply(of: document)).first)
+    layout.setHeight(0, ofCustomBlock: block.id)
+
+    #expect(layout.height == 0)
+
+    layout.setWidth(LayoutSample.width / 2)
+    await layout.laidOut()
+    let resized = layout.customBlocks(in: wholeReply(of: document))
+
+    #expect(layout.height > 0)
+    #expect(resized.map(\.id) == [block.id])
+    #expect(resized.first?.needsHeight == true)
+}
+
+@MainActor
 @Test("A renderer's view keeps the height measured at each width")
 func customHeightPerWidth() async throws {
     let probe = RendererProbe()

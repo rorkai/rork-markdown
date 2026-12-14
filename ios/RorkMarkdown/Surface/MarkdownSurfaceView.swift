@@ -1,3 +1,4 @@
+package import SwiftUI
 package import UIKit
 
 /// A view that draws a ``ReplyLayout`` in tiles near the visible area.
@@ -187,6 +188,11 @@ package final class MarkdownSurfaceView: UIView {
     /// The views of the code blocks near the visible area that renderers of the app draw, by the
     /// ids of their blocks.
     private var customHosts: [UInt64: CustomBlockHost] = [:]
+
+    /// The environment that the SwiftUI views of renderers read.
+    ///
+    /// If it is `nil`, the views read only what their hosting controllers get from traits.
+    private var rendererEnvironment: EnvironmentValues?
 
     /// How long measuring the views of renderers may take in one layout pass once one of them is
     /// measured.
@@ -571,13 +577,52 @@ package final class MarkdownSurfaceView: UIView {
         return measured
     }
 
+    /// Gives the SwiftUI views of renderers the environment of the view that shows the reply.
+    ///
+    /// A new view always gets the latest environment. Views on screen get it only when
+    /// `updatesShownViews` is `true`. SwiftUI cannot compare two environments, so passing one
+    /// with every streamed change of the text would update every view each time.
+    ///
+    /// - Parameters:
+    ///   - environment: The environment that the views read.
+    ///   - updatesShownViews: Whether the views on screen take the environment now.
+    package func setRendererEnvironment(
+        _ environment: EnvironmentValues,
+        updatesShownViews: Bool
+    ) {
+        rendererEnvironment = environment
+        guard updatesShownViews else {
+            return
+        }
+        for host in customHosts.values {
+            host.setEnvironment(environment)
+        }
+    }
+
+    /// Returns whether a selection can start at a point.
+    ///
+    /// A selection cannot start on a view that a renderer of the app draws, because that view
+    /// has no text. A selection that started in the text can still grow over such a view.
+    package func interactionShouldBegin(
+        _ interaction: UITextInteraction,
+        at point: CGPoint
+    ) -> Bool {
+        !customHosts.values.contains { host in
+            !host.view.isHidden && host.view.convert(host.view.bounds, to: self).contains(point)
+        }
+    }
+
     /// Returns the host of a block's view, which shows the block's current content.
     private func host(for block: PlacedCustomBlock) -> CustomBlockHost {
         if let host = customHosts[block.id], host.serial == block.serial {
             return host
         }
         removeHost(of: block.id)
-        let host = CustomBlockHost(content: block.content, serial: block.serial)
+        let host = CustomBlockHost(
+            content: block.content,
+            serial: block.serial,
+            environment: rendererEnvironment
+        )
         host.view.isHidden = true
         codeContainer.addSubview(host.view)
         customHosts[block.id] = host

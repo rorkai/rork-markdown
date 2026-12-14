@@ -20,6 +20,7 @@ final class CustomBlockHost {
     var receivedRevision: UInt64?
 
     private let controller: UIHostingController<AnyView>?
+    private let root: AnyView?
     private let renderer: CodeBlockRenderer?
 
     /// The number of the block's lines that the UIKit view received at least a part of.
@@ -28,24 +29,49 @@ final class CustomBlockHost {
     /// The part of the last of those lines that the UIKit view received.
     private var receivedLastLine = ""
 
-    init(content: CustomBlockContent, serial: UInt64) {
+    /// Makes the view of a block's content.
+    ///
+    /// - Parameters:
+    ///   - content: What draws the block.
+    ///   - serial: The serial of the content.
+    ///   - environment: The environment that a SwiftUI view reads, or `nil` to give it only what
+    ///     the hosting controller gets from its traits.
+    init(content: CustomBlockContent, serial: UInt64, environment: EnvironmentValues?) {
         self.serial = serial
         switch content {
         case .swiftUI(let root):
             let controller = UIHostingController(
-                rootView: AnyView(root.fixedSize(horizontal: false, vertical: true))
+                rootView: Self.rootView(root, environment: environment)
             )
             controller.sizingOptions = []
             controller.safeAreaRegions = []
             controller.view.backgroundColor = .clear
             self.controller = controller
+            self.root = root
             renderer = nil
             view = controller.view
         case .uiKit(let renderer, let language):
             controller = nil
+            root = nil
             self.renderer = renderer
             view = renderer.makeUIView(language: language)
         }
+    }
+
+    /// Gives a SwiftUI view a new environment.
+    func setEnvironment(_ environment: EnvironmentValues) {
+        guard let controller, let root else {
+            return
+        }
+        controller.rootView = Self.rootView(root, environment: environment)
+    }
+
+    private static func rootView(_ root: AnyView, environment: EnvironmentValues?) -> AnyView {
+        let sized = root.fixedSize(horizontal: false, vertical: true)
+        guard let environment else {
+            return AnyView(sized)
+        }
+        return AnyView(sized.environment(\.self, environment))
     }
 
     /// Returns the height in points that the view asks for at a width.

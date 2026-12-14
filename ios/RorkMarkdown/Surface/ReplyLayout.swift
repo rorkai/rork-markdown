@@ -623,21 +623,24 @@ package final class ReplyLayout {
             return
         }
         self.width = width
-        let measured = entries.indices.filter { index in
-            guard let custom = entries[index].custom, custom.height != nil,
-                let height = custom.heights[width]
-            else {
-                return false
+        let anchorLocation = locateAnchor()
+        var firstResized = entries.count
+        for index in entries.indices {
+            guard let custom = entries[index].custom, let height = custom.height else {
+                continue
             }
-            return height != custom.height
+            if let measured = custom.heights[width] {
+                guard measured != height else {
+                    continue
+                }
+                entries[index].custom?.height = measured
+                firstResized = min(firstResized, index)
+            } else if forgetEmptyMeasurement(at: index) {
+                firstResized = min(firstResized, index)
+            }
         }
-        if let first = measured.first {
-            let anchorLocation = locateAnchor()
-            for index in measured {
-                let height = entries[index].custom?.heights[width]
-                entries[index].custom?.height = height
-            }
-            restack(from: first)
+        if firstResized < entries.count {
+            restack(from: firstResized)
             report(anchorLocation)
         }
         if !hasBeenDrawn {
@@ -690,6 +693,7 @@ package final class ReplyLayout {
         var hasCustomBlocks = false
         for index in entries.indices where entries[index].custom != nil {
             entries[index].custom?.heights = [:]
+            forgetEmptyMeasurement(at: index)
             markLinesStale(at: index, from: 0)
             hasCustomBlocks = true
         }
@@ -2148,6 +2152,26 @@ extension ReplyLayout {
         return true
     }
 
+    /// Forgets a measurement of zero points once it no longer holds, so that the block shows
+    /// what it showed before its view was first measured.
+    ///
+    /// The surface finds the views to measure by their area, and a block without height has
+    /// none. A live block takes its estimated height and a closed block shows the built-in block
+    /// until the view is measured again.
+    ///
+    /// - Returns: Whether the block's height changed.
+    @discardableResult
+    private func forgetEmptyMeasurement(at index: Int) -> Bool {
+        guard let custom = entries[index].custom, custom.height == 0 else {
+            return false
+        }
+        entries[index].custom?.height = nil
+        let plan = entries[index].plan
+        entries[index].estimate = estimateHeight(of: plan, units: 0..<plan.count)
+        layOutAgain(at: index, fromUnit: 0)
+        return true
+    }
+
     /// Lets go of a block's laid-out units once a renderer's view shows the block in their place.
     private func dropUnits(at index: Int) {
         pending[entries[index].key] = nil
@@ -2324,10 +2348,7 @@ extension ReplyLayout {
     /// Gives the views that show blocks while they stream the changes since the last frame, and
     /// asks for their measurement.
     ///
-    /// This runs at most once in each frame, however many updates arrived since the last one. If
-    /// a view measured zero points, its block takes the estimated height until the view is
-    /// measured again. The surface finds the views to measure by their area, and a block without
-    /// height has none.
+    /// This runs at most once in each frame, however many updates arrived since the last one.
     private func showLiveChanges() {
         isLiveFrameScheduled = false
         guard !changedLiveBlocks.isEmpty else {
@@ -2353,12 +2374,11 @@ extension ReplyLayout {
                 custom.content = .streaming(code, view, lines)
             }
             custom.heights = [:]
-            if custom.height == 0 {
-                custom.height = nil
-                firstResized = min(firstResized, index)
-            }
             entries[index].custom = custom
             entries[index].liveRevision += 1
+            if forgetEmptyMeasurement(at: index) {
+                firstResized = min(firstResized, index)
+            }
         }
         if firstResized < entries.count {
             restack(from: firstResized)

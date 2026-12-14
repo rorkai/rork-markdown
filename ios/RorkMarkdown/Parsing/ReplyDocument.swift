@@ -63,10 +63,13 @@ package final class ReplyDocument {
     ///   - text: The whole text of the reply so far.
     ///   - isComplete: Whether the text is final. A complete reply shows what a parse of the
     ///     whole text gives, including the end that the parser held back.
-    package func update(text: String, isComplete: Bool) {
+    /// - Returns: `false` if the text and whether it is final are the same as before, so that the
+    ///   reply did not change.
+    @discardableResult
+    package func update(text: String, isComplete: Bool) -> Bool {
         let startsWithText = Self.utf8(of: text, startsWith: self.text)
         if startsWithText, text.utf8.count == self.text.utf8.count, isComplete == self.isComplete {
-            return
+            return false
         }
         var changes = PatchChanges()
         if startsWithText, !self.isComplete {
@@ -91,6 +94,7 @@ package final class ReplyDocument {
             changes.merge(deliver { parser throws(CoreParser.Failure) in try parser.finish() })
         }
         showModel(changes)
+        return true
     }
 
     /// Returns whether the UTF-8 bytes of a text start with the bytes of a prefix.
