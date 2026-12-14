@@ -39,8 +39,28 @@ package struct LinkArea: Equatable, Sendable {
 /// Nested quotes and lists stop indenting at half the width, so deeply nested text stays inside
 /// the block.
 package final class BlockLayout {
-    /// The width in points that the text wraps at.
+    /// The width in points of the area that the block fills.
+    ///
+    /// Lines wrap at this width when ``wrapsLines`` is true.
     package let width: CGFloat
+
+    /// Whether lines wrap at ``width``.
+    ///
+    /// The lines of a code block at the root of the reply do not wrap. A line wraps only past
+    /// ``maximumUnwrappedWidth``.
+    package let wrapsLines: Bool
+
+    /// The width in points of the widest line and the padding after it, which is at least
+    /// ``width``.
+    ///
+    /// It is larger than ``width`` only when lines do not wrap.
+    package private(set) var contentWidth: CGFloat = 0
+
+    /// The width in points at which a line that does not wrap at ``width`` wraps after all.
+    ///
+    /// Core Animation places layers in single precision, which is exact to a hundredth of a
+    /// point up to this width. A line of any length then scrolls and draws in place.
+    package nonisolated static let maximumUnwrappedWidth: CGFloat = 100_000
 
     /// The height in points, which holds every line and its ink.
     package private(set) var height: CGFloat = 0
@@ -83,6 +103,9 @@ package final class BlockLayout {
     private let contentStorage = NSTextContentStorage()
     private let layoutManager = NSTextLayoutManager()
     private var lineFragments: [(fragment: NSTextLayoutFragment, index: Int)] = []
+
+    /// The horizontal extent in points of the area that each line's paragraph draws, by line.
+    private var lineDrawingExtents: [(minX: CGFloat, maxX: CGFloat)] = []
     private var lineParagraphs: [LineParagraph] = []
     private var quoteRules: [CGRect] = []
     private var quoteRulesByLine: [[Int]] = []
@@ -123,6 +146,7 @@ package final class BlockLayout {
     ) {
         self.width = width
         self.style = style
+        wrapsLines = block.records.first?.kind != .code
         let text = BlockText(
             block: block,
             source: source,
@@ -144,7 +168,9 @@ package final class BlockLayout {
         }
         string.fixAttributes(in: fullRange)
         let inkChecked = Self.paragraphsToCheckForInk(in: string, styleFonts: styleFonts)
-        let container = NSTextContainer(size: CGSize(width: width, height: 0))
+        let container = NSTextContainer(
+            size: CGSize(width: wrapsLines ? width : Self.maximumUnwrappedWidth, height: 0)
+        )
         container.lineFragmentPadding = 0
         contentStorage.addTextLayoutManager(layoutManager)
         layoutManager.textContainer = container
@@ -215,7 +241,7 @@ package final class BlockLayout {
             anchors: [],
             modifiers: [],
             selecting: false,
-            bounds: CGRect(x: 0, y: 0, width: width, height: height)
+            bounds: CGRect(x: 0, y: 0, width: contentWidth, height: height)
         )
         guard let location = selections.first?.textRanges.first?.location else {
             return point.y < first.bounds.minY ? 0 : textLength
@@ -253,6 +279,8 @@ package final class BlockLayout {
     /// Returns the rectangles that a selection of a range of ``text`` covers, as tall as their
     /// lines.
     ///
+    /// A rectangle that runs to the end of a line stops at ``contentWidth``.
+    ///
     /// - Parameter range: UTF-16 offsets of ``text``.
     /// - Returns: One rectangle for each part of a line that the range covers, in the block's
     ///   coordinates and in the order of the text, with whether its paragraph runs right to left.
@@ -276,9 +304,10 @@ package final class BlockLayout {
                 return true
             }
             let line = lines[index].bounds
+            let width = max(0, min(frame.maxX, contentWidth) - frame.minX)
             rects.append(
                 (
-                    CGRect(x: frame.minX, y: line.minY, width: frame.width, height: line.height),
+                    CGRect(x: frame.minX, y: line.minY, width: width, height: line.height),
                     lineParagraphs[index].isRightToLeft
                 )
             )
@@ -382,7 +411,9 @@ package final class BlockLayout {
     /// Draws some of the block's lines, with the parts of quote rules and task boxes beside them.
     ///
     /// Each line draws where ``draw(in:for:)`` draws it, so a tall block can draw only the lines
-    /// that are on screen.
+    /// that are on screen. A line whose paragraph draws nothing inside the context's clip rectangle
+    /// is skipped, so a tile that covers one column of a wide code block records only the lines
+    /// that reach that column.
     ///
     /// - Parameters:
     ///   - range: The indices in ``lines`` to draw. Indices outside ``lines`` draw nothing.
@@ -394,15 +425,21 @@ package final class BlockLayout {
         guard let first = range.first, let last = range.last else {
             return
         }
+        let clip = context.boundingBoxOfClipPath
+        let clipsHorizontally = !clip.isNull && !clip.isInfinite
         traits.performAsCurrent {
             for position in range {
                 let (fragment, index) = lineFragments[position]
                 let line = fragment.textLineFragments[index]
                 let frame = fragment.layoutFragmentFrame
-                let origin = CGPoint(
-                    x: frame.minX + line.typographicBounds.minX,
-                    y: frame.minY + line.typographicBounds.minY
-                )
+                let bounds = line.typographicBounds
+                let origin = CGPoint(x: frame.minX + bounds.minX, y: frame.minY + bounds.minY)
+                if clipsHorizontally {
+                    let extent = lineDrawingExtents[position]
+                    guard extent.minX < clip.maxX, extent.maxX > clip.minX else {
+                        continue
+                    }
+                }
                 line.draw(at: origin, in: context)
             }
         }
@@ -511,7 +548,10 @@ package final class BlockLayout {
     private func measure() {
         var typographic: [(bounds: CGRect, baseline: CGFloat, spacing: CGFloat)] = []
         var lineFragments: [(fragment: NSTextLayoutFragment, index: Int)] = []
+        var lineDrawingExtents: [(minX: CGFloat, maxX: CGFloat)] = []
         var surface = CGRect(x: 0, y: 0, width: width, height: 0)
+        var widestLine: CGFloat = 0
+        var tabbedParagraphs: [NSTextRange] = []
         var lineParagraphs: [LineParagraph] = []
         var paragraphStart = 0
         var lastParagraphSpacing: CGFloat = 0
@@ -520,17 +560,24 @@ package final class BlockLayout {
             options: [.ensuresLayout]
         ) { fragment in
             let frame = fragment.layoutFragmentFrame
-            surface = surface.union(
-                fragment.renderingSurfaceBounds.offsetBy(dx: frame.minX, dy: frame.minY)
+            let fragmentSurface = fragment.renderingSurfaceBounds.offsetBy(
+                dx: frame.minX,
+                dy: frame.minY
             )
+            surface = surface.union(fragmentSurface)
             let paragraphStyle = Self.paragraphStyle(of: fragment)
             let lineSpacing = paragraphStyle?.lineSpacing ?? 0
             let paragraphSpacing = paragraphStyle?.paragraphSpacing ?? 0
             let location = fragment.rangeInElement.location
             let isRightToLeft = layoutManager.baseWritingDirection(at: location) == .rightToLeft
+            let tabbedText = wrapsLines ? nil : tabbedTextRange(of: fragment)
+            if let tabbedText {
+                tabbedParagraphs.append(tabbedText)
+            }
             let lastIndex = fragment.textLineFragments.count - 1
             for (index, line) in fragment.textLineFragments.enumerated() {
                 lineFragments.append((fragment, index))
+                lineDrawingExtents.append((fragmentSurface.minX, fragmentSurface.maxX))
                 lineParagraphs.append(
                     LineParagraph(
                         start: paragraphStart,
@@ -540,6 +587,9 @@ package final class BlockLayout {
                     )
                 )
                 let bounds = line.typographicBounds.offsetBy(dx: frame.minX, dy: frame.minY)
+                if tabbedText == nil {
+                    widestLine = max(widestLine, bounds.maxX)
+                }
                 let spacing = index == lastIndex ? lineSpacing + paragraphSpacing : lineSpacing
                 typographic.append((bounds, bounds.minY + line.glyphOrigin.y, spacing))
             }
@@ -551,6 +601,16 @@ package final class BlockLayout {
                 (fragment.textElement as? NSTextParagraph)?.attributedString.length ?? 0
             return true
         }
+        for range in tabbedParagraphs {
+            layoutManager.enumerateTextSegments(
+                in: range,
+                type: .standard,
+                options: [.rangeNotRequired]
+            ) { _, segment, _, _ in
+                widestLine = max(widestLine, segment.maxX)
+                return true
+            }
+        }
         lines = typographic.indices.map { index in
             var bounds = typographic[index].bounds
             var bottom = bounds.maxY + typographic[index].spacing
@@ -561,15 +621,50 @@ package final class BlockLayout {
             return LaidOutLine(bounds: bounds, baseline: typographic[index].baseline)
         }
         self.lineFragments = lineFragments
+        self.lineDrawingExtents = lineDrawingExtents
         self.lineParagraphs = lineParagraphs
         height = (lines.last?.bounds.maxY ?? 0).rounded(.up)
         advance = (typographic.last?.bounds.maxY ?? 0) + lastParagraphSpacing
+        contentWidth = width
+        if !wrapsLines {
+            let trailing = style.padding(kind: .code, headingLevel: nil).right
+            if widestLine + trailing > width {
+                contentWidth = (widestLine + trailing).rounded(.up)
+            }
+        }
         drawingBounds = CGRect(
             x: min(0, surface.minX),
             y: 0,
-            width: max(width, surface.maxX) - min(0, surface.minX),
+            width: max(contentWidth, surface.maxX) - min(0, surface.minX),
             height: height
         )
+    }
+
+    /// Returns the range of a paragraph's text without its line break if the paragraph holds a
+    /// tab, or `nil` for a paragraph without one.
+    ///
+    /// The typographic bounds of a line with a tab can end before the tab's stop, before a
+    /// right-to-left run after it, or past the text by the line's indent. The selection segments
+    /// of the text end where the text ends.
+    private func tabbedTextRange(of fragment: NSTextLayoutFragment) -> NSTextRange? {
+        guard let paragraph = fragment.textElement as? NSTextParagraph else {
+            return nil
+        }
+        let text = paragraph.attributedString.string as NSString
+        guard text.range(of: "\t").location != NSNotFound else {
+            return nil
+        }
+        var end = text.length
+        while end > 0,
+            CharacterSet.newlines.contains(Unicode.Scalar(text.character(at: end - 1)) ?? " ")
+        {
+            end -= 1
+        }
+        let start = fragment.rangeInElement.location
+        guard let finish = contentStorage.location(start, offsetBy: end) else {
+            return nil
+        }
+        return NSTextRange(location: start, end: finish)
     }
 
     private static func paragraphStyle(of fragment: NSTextLayoutFragment) -> NSParagraphStyle? {

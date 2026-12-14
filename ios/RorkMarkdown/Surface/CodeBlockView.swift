@@ -1,0 +1,308 @@
+import UIKit
+
+/// The card of a code block at the root of a reply, with the row that names its language and
+/// copies its code, above code that scrolls sideways.
+///
+/// The ``MarkdownSurfaceView`` adds the tiles of the block's lines to ``contentView`` in the
+/// horizontal coordinates of the block's layouts, so the code scrolls without drawing again. The
+/// card clips the code to its rounded corners and draws its border above the code.
+///
+/// Touches anywhere on the card except the copy button go to the surface below, because the
+/// surface's text interaction selects only text under touches that land on the surface itself.
+/// The surface holds the scroll view's pan gesture recognizer, which begins only on the card.
+@MainActor
+final class CodeBlockView: UIView, UIScrollViewDelegate {
+    /// Scrolls the code sideways.
+    let scrollView = CardScrollView()
+
+    /// Holds the tiles of the block's lines, as wide as the widest line and its padding.
+    let contentView = UIView()
+
+    /// Called with the scroll view's horizontal content offset after the reader scrolls the code.
+    var onScroll: ((CGFloat) -> Void)?
+
+    /// Called when the reader taps the copy button.
+    var onCopy: (() -> Void)?
+
+    /// How long the copy button shows a check mark after a copy.
+    static let copyConfirmation = Duration.seconds(2.5)
+
+    private let languageLabel = UILabel()
+    private let copyButton = UIButton(type: .system)
+    private var card: BlockBackground?
+    private var symbolSize: CGFloat = 0
+    private var isConfiguring = false
+
+    /// What the row with the language was last placed for, so that a card that only grows while
+    /// its block streams leaves the row alone.
+    private var headerLayout: HeaderLayout?
+
+    /// Whether the copy button shows a check mark in place of its copy symbol.
+    var showsCopied = false {
+        didSet {
+            guard showsCopied != oldValue else {
+                return
+            }
+            updateCopyButton()
+        }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        layer.cornerCurve = .continuous
+        layer.masksToBounds = true
+        scrollView.delegate = self
+        scrollView.showsVerticalScrollIndicator = false
+        scrollView.alwaysBounceVertical = false
+        scrollView.alwaysBounceHorizontal = false
+        scrollView.isDirectionalLockEnabled = true
+        scrollView.scrollsToTop = false
+        scrollView.contentInsetAdjustmentBehavior = .never
+        scrollView.semanticContentAttribute = .forceLeftToRight
+        scrollView.horizontalScrollIndicatorInsets = UIEdgeInsets(
+            top: 0,
+            left: 12,
+            bottom: 4,
+            right: 12
+        )
+        scrollView.addSubview(contentView)
+        addSubview(scrollView)
+        languageLabel.lineBreakMode = .byTruncatingTail
+        addSubview(languageLabel)
+        copyButton.accessibilityHint = "Copies the complete source to the clipboard"
+        copyButton.addAction(
+            UIAction { [weak self] _ in
+                self?.onCopy?()
+            },
+            for: .primaryActionTriggered
+        )
+        addSubview(copyButton)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("CodeBlockView is created in code only.")
+    }
+
+    /// Returns where the language's name and the copy button sit in a card, in the card's
+    /// coordinates.
+    ///
+    /// - Parameters:
+    ///   - width: The width of the card in points.
+    ///   - style: The style of the reply.
+    /// - Returns: The frames, or `nil` if code blocks have no row with the language.
+    static func headerFrames(
+        width: CGFloat,
+        style: LayoutStyle
+    ) -> (label: CGRect, button: CGRect)? {
+        guard let header = style.codeHeader else {
+            return nil
+        }
+        let padding = style.codeBlockPadding
+        let side = header.buttonSide
+        let buttonY = header.topSpacing + (header.rowHeight - side) / 2
+        let labelWidth = max(0, width - padding.left - padding.right - side - 8)
+        let labelY = header.topSpacing
+        if header.isRightToLeft {
+            return (
+                CGRect(
+                    x: width - padding.right - labelWidth,
+                    y: labelY,
+                    width: labelWidth,
+                    height: header.rowHeight
+                ),
+                CGRect(x: padding.left, y: buttonY, width: side, height: side)
+            )
+        }
+        return (
+            CGRect(x: padding.left, y: labelY, width: labelWidth, height: header.rowHeight),
+            CGRect(x: width - padding.right - side, y: buttonY, width: side, height: side)
+        )
+    }
+
+    /// Places the card and its code.
+    ///
+    /// - Parameters:
+    ///   - block: The code block.
+    ///   - frame: The card's frame in the surface's coordinates, on whole pixels.
+    ///   - style: The style of the reply.
+    ///   - contentOffset: The horizontal content offset to show, which the view keeps inside the
+    ///     code's width.
+    ///   - traits: The traits that the card's colors resolve with.
+    /// - Returns: The horizontal content offset that the view shows.
+    @discardableResult
+    func configure(
+        _ block: PlacedCodeBlock,
+        frame: CGRect,
+        style: LayoutStyle,
+        contentOffset: CGFloat,
+        traits: UITraitCollection
+    ) -> CGFloat {
+        isConfiguring = true
+        defer { isConfiguring = false }
+        if self.frame != frame {
+            self.frame = frame
+        }
+        if card != style.codeBlockBackground {
+            card = style.codeBlockBackground
+            layer.cornerRadius = card?.cornerRadius ?? 0
+            layer.borderWidth = card?.borderWidth ?? 0
+            updateColors(traits: traits)
+        }
+        let headerHeight = configureHeader(block, width: frame.width, style: style)
+        let scrollFrame = CGRect(
+            x: 0,
+            y: headerHeight,
+            width: frame.width,
+            height: max(0, frame.height - headerHeight)
+        )
+        if scrollView.frame != scrollFrame {
+            scrollView.frame = scrollFrame
+        }
+        let contentSize = CGSize(
+            width: max(frame.width, block.contentWidth),
+            height: scrollFrame.height
+        )
+        if scrollView.contentSize != contentSize {
+            scrollView.contentSize = contentSize
+            contentView.frame = CGRect(origin: .zero, size: contentSize)
+        }
+        let largest = max(0, contentSize.width - scrollFrame.width)
+        let offset = min(max(0, contentOffset), largest)
+        if !scrollView.isTracking, !scrollView.isDecelerating,
+            abs(scrollView.contentOffset.x - offset) > 0.01
+        {
+            scrollView.contentOffset = CGPoint(x: offset, y: 0)
+        }
+        return scrollView.contentOffset.x
+    }
+
+    /// Hides the card and stops its scrolling, so that it can show another code block later.
+    func prepareForReuse() {
+        isHidden = true
+        onScroll = nil
+        onCopy = nil
+        showsCopied = false
+        scrollToStart()
+    }
+
+    /// Stops the code's scrolling and shows the start of its lines, without telling the surface.
+    func scrollToStart() {
+        isConfiguring = true
+        scrollView.setContentOffset(.zero, animated: false)
+        isConfiguring = false
+    }
+
+    /// Resolves the card's colors again with new traits.
+    func updateColors(traits: UITraitCollection) {
+        layer.backgroundColor = card?.color.resolvedColor(with: traits).cgColor
+        layer.borderColor = card?.borderColor.resolvedColor(with: traits).cgColor
+    }
+
+    /// Plays the haptic that confirms a copy.
+    func playCopyFeedback() {
+        UINotificationFeedbackGenerator(view: copyButton).notificationOccurred(.success)
+    }
+
+    /// Returns the copy button for a touch on it, and `nil` for a touch elsewhere, so that the
+    /// touch reaches the surface.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let view = super.hitTest(point, with: event)
+        guard let view, view === copyButton || view.isDescendant(of: copyButton) else {
+            return nil
+        }
+        return view
+    }
+
+    /// Tells the surface where the reader scrolled the code, but not when the view itself moves
+    /// the code while it places the card.
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard !isConfiguring else {
+            return
+        }
+        onScroll?(scrollView.contentOffset.x)
+    }
+
+    private func configureHeader(
+        _ block: PlacedCodeBlock,
+        width: CGFloat,
+        style: LayoutStyle
+    ) -> CGFloat {
+        let layout = HeaderLayout(
+            language: block.language,
+            width: width,
+            header: style.codeHeader,
+            padding: style.codeBlockPadding
+        )
+        guard layout != headerLayout else {
+            return style.codeHeader?.height ?? 0
+        }
+        headerLayout = layout
+        guard let header = style.codeHeader,
+            let frames = Self.headerFrames(width: width, style: style)
+        else {
+            languageLabel.isHidden = true
+            copyButton.isHidden = true
+            return 0
+        }
+        languageLabel.isHidden = false
+        copyButton.isHidden = false
+        languageLabel.text = block.language
+        languageLabel.font = header.font
+        languageLabel.textColor = header.color
+        languageLabel.textAlignment = header.isRightToLeft ? .right : .left
+        languageLabel.frame = frames.label
+        copyButton.tintColor = header.color
+        copyButton.frame = frames.button
+        if symbolSize != header.symbolSize {
+            symbolSize = header.symbolSize
+            updateCopyButton()
+        }
+        return header.height
+    }
+
+    private func updateCopyButton() {
+        let configuration = UIImage.SymbolConfiguration(pointSize: symbolSize, weight: .medium)
+        let name = showsCopied ? "checkmark" : "square.on.square"
+        copyButton.setImage(
+            UIImage(systemName: name, withConfiguration: configuration),
+            for: .normal
+        )
+        copyButton.accessibilityLabel = showsCopied ? "Code copied" : "Copy code"
+    }
+}
+
+/// A scroll view whose pan gesture recognizer can sit on another view and begins only for
+/// touches inside the scroll view.
+final class CardScrollView: UIScrollView {
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === panGestureRecognizer,
+            !bounds.contains(gestureRecognizer.location(in: self))
+        {
+            return false
+        }
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
+    }
+}
+
+/// The inputs that place the row with the language in a card.
+private struct HeaderLayout: Equatable {
+    var language: String?
+    var width: CGFloat
+    var header: CodeHeaderStyle?
+    var padding: BlockPadding
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        guard lhs.width == rhs.width, lhs.header == rhs.header, lhs.padding == rhs.padding else {
+            return false
+        }
+        switch (lhs.language, rhs.language) {
+        case (nil, nil):
+            return true
+        case let (left?, right?):
+            return left.unicodeScalars.elementsEqual(right.unicodeScalars)
+        default:
+            return false
+        }
+    }
+}

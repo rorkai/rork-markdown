@@ -66,7 +66,7 @@ The demo app in `ios/Demo` shows the `Markdown` view in a chat, the way an app u
 | `rtl` | An Arabic reply in a right-to-left layout. |
 | `styled` | Custom heading and code block styles, text attributes and block spacing. |
 | `history` | The latest 20 of 120 messages, with a button above them that shows 20 earlier ones. |
-| `code` | A reply with Swift and Python code that streams in, colored by a small highlighter in boxed code blocks. |
+| `code` | A reply with Swift and Python code that streams in, colored by a small highlighter. |
 
 The sample replies are invented, and their links point only to example.com.
 

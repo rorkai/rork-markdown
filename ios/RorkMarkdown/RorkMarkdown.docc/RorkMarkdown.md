@@ -27,11 +27,12 @@ The view takes its font and line height from the environment, so `.font(_:)` and
 never shorter than the natural height of its fonts, so a smaller line height than that has no
 effect.
 
-To change how headings and code blocks look, write a ``MarkdownHeadingStyle`` or a
+Code blocks at the top level show their language and a button that copies the code, and their
+long lines scroll sideways. Code blocks inside lists and quotes wrap their lines. To change how headings and code blocks look, write a ``MarkdownHeadingStyle`` or a
 ``MarkdownCodeBlockStyle``. A block style can set a font, a color, padding and a background
-box. To color or underline text inside the blocks, such as links and code spans, pass text
-attributes for a ``MarkdownInlineElement``. Set the space between blocks with
-`markdownBlockSpacing(_:)`.
+box with a border, and a code block style can hide the row with the language. To color or
+underline text inside the blocks, such as links and code spans, pass text attributes for a
+``MarkdownInlineElement``. Set the space between blocks with `markdownBlockSpacing(_:)`.
 
 The reader can select the text with a long press and copy it. Turn selection off with
 `markdownTextSelection(_:)`.
