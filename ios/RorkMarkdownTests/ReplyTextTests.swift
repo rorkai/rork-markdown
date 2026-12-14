@@ -185,3 +185,74 @@ func selectionEndsWhenTextBeforeItChanges() async throws {
     await document.layout.laidOut()
     #expect(surface.selectedTextRange.flatMap { surface.text(in: $0) } == nil)
 }
+
+@MainActor
+@Test(
+    "A code block scrolled sideways keeps its selection inside its card and maps points to the code under them"
+)
+func scrolledCodeKeepsSelectionInsideItsCard() async throws {
+    let line = String(repeating: "let total = rain.reduce(0, +) ", count: 4)
+    let reply = await laidOutReply("Intro.\n\n```swift\n\(line)\nlet b = 2\n```").layout
+    let bounds = CGRect(x: 0, y: 0, width: LayoutSample.width, height: reply.height)
+    let block = try #require(reply.codeBlocks(in: bounds).first)
+    let border = try #require(TextSize.standard.style.codeBlockBackground).borderWidth
+    let card = block.frame.insetBy(dx: border, dy: 0)
+    let scrollRange = block.contentWidth - block.frame.width
+    #expect(scrollRange > 0)
+    let start = try #require(reply.textStart)
+    let end = try #require(reply.textEnd)
+    var positions: [ReplyTextPosition] = []
+    for offset in [0, scrollRange / 2, scrollRange] {
+        let rects = reply.selectionRects(from: start, to: end, scrolledBy: [block.id: offset])
+            .map(\.rect)
+            .filter { $0.minY >= block.frame.minY && $0.maxY <= block.frame.maxY }
+        let firstLine = try #require(rects.first)
+        for rect in rects {
+            #expect(rect.minX >= card.minX && rect.maxX <= card.maxX)
+        }
+        let point = CGPoint(x: block.frame.midX, y: firstLine.midY)
+        positions.append(
+            try #require(reply.closestPosition(to: point, scrolledBy: [block.id: offset]))
+        )
+    }
+    #expect(reply.distance(from: positions[0], to: positions[1]) > 0)
+    #expect(reply.distance(from: positions[1], to: positions[2]) > 0)
+}
+
+@MainActor
+@Test("Moving up or down in a code block keeps a hidden column and stops at the block's lines")
+func lineMovesKeepHiddenCodeColumn() async throws {
+    let line = String(repeating: "abcdefghij", count: 10)
+    let surface = MarkdownSurfaceView(frame: .zero)
+    surface.reply = await laidOutReply("```\n\(line)\n\(line)\n```").layout
+    let start = try #require(surface.position(from: surface.beginningOfDocument, offset: 60))
+    let below = try #require(surface.position(from: start, in: .down, offset: 1))
+    #expect(surface.offset(from: start, to: below) == 101)
+    let above = try #require(surface.position(from: below, in: .up, offset: 1))
+    #expect(surface.offset(from: start, to: above) == 0)
+    #expect(surface.position(from: below, in: .down, offset: 1) == nil)
+    #expect(surface.position(from: start, in: .up, offset: 1) == nil)
+}
+
+@MainActor
+@Test("Moving up more lines than a wrapped paragraph has finds no position")
+func lineMovesCountWrappedLines() async throws {
+    let surface = MarkdownSurfaceView(frame: .zero)
+    surface.reply = await laidOutReply("short " + String(repeating: "M", count: 22)).layout
+    let end = surface.endOfDocument
+    #expect(
+        surface.caretRect(for: end).minY > surface.caretRect(for: surface.beginningOfDocument).minY
+    )
+    #expect(surface.position(from: end, in: .up, offset: 1) != nil)
+    #expect(surface.position(from: end, in: .up, offset: 2) == nil)
+}
+
+@MainActor
+@Test("Moving by no lines keeps the position at a change of direction")
+func zeroLineMoveKeepsPosition() async throws {
+    let surface = MarkdownSurfaceView(frame: .zero)
+    surface.reply = await laidOutReply("abc \u{05D0}\u{05D1}\u{05D2}\u{05D3} def").layout
+    let start = try #require(surface.position(from: surface.beginningOfDocument, offset: 8))
+    let moved = try #require(surface.position(from: start, in: .down, offset: 0))
+    #expect(surface.offset(from: start, to: moved) == 0)
+}

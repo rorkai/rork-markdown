@@ -115,23 +115,15 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
             return self.position(position, movedByCharacters: offset)
         case .up, .down:
             guard let reply, let start = self.position(position),
-                var caret = reply.caretRect(at: start)
+                let moved = reply.position(
+                    start,
+                    movedByLines: direction == .up ? -offset : offset,
+                    scrolledBy: codeOffsets
+                )
             else {
                 return nil
             }
-            var current = start
-            for _ in 0..<offset {
-                let y = direction == .up ? caret.minY - 1 : caret.maxY + 1
-                guard y >= 0, y < reply.height,
-                    let next = reply.closestPosition(to: CGPoint(x: caret.midX, y: y)),
-                    let nextCaret = reply.caretRect(at: next)
-                else {
-                    return nil
-                }
-                current = next
-                caret = nextCaret
-            }
-            return SurfaceTextPosition(current)
+            return SurfaceTextPosition(moved)
         @unknown default:
             return nil
         }
@@ -221,9 +213,13 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
         guard let reply, let bounds = positions(of: range) else {
             return .null
         }
-        let rects = reply.selectionRects(from: bounds.start, to: bounds.end)
+        let rects = reply.selectionRects(
+            from: bounds.start,
+            to: bounds.end,
+            scrolledBy: codeOffsets
+        )
         guard let first = rects.first else {
-            return reply.caretRect(at: bounds.start) ?? .null
+            return reply.caretRect(at: bounds.start, scrolledBy: codeOffsets) ?? .null
         }
         return rects.lazy.map(\.rect).prefix { $0.minY == first.rect.minY }
             .reduce(first.rect) { $0.union($1) }
@@ -234,7 +230,7 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
         guard let reply, let start = self.position(position) else {
             return .null
         }
-        return reply.caretRect(at: start) ?? .null
+        return reply.caretRect(at: start, scrolledBy: codeOffsets) ?? .null
     }
 
     /// Returns the rectangles that a selection of a range covers.
@@ -242,7 +238,11 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
         guard let reply, let bounds = positions(of: range) else {
             return []
         }
-        let rects = reply.selectionRects(from: bounds.start, to: bounds.end)
+        let rects = reply.selectionRects(
+            from: bounds.start,
+            to: bounds.end,
+            scrolledBy: codeOffsets
+        )
         return rects.enumerated().map { index, part in
             SurfaceSelectionRect(
                 part,
@@ -254,7 +254,7 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
 
     /// Returns the position nearest to a point.
     package func closestPosition(to point: CGPoint) -> UITextPosition? {
-        reply?.closestPosition(to: point).map(SurfaceTextPosition.init)
+        reply?.closestPosition(to: point, scrolledBy: codeOffsets).map(SurfaceTextPosition.init)
     }
 
     /// Returns the position in a range nearest to a point.
@@ -273,7 +273,7 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
 
     /// Returns the range of the character under a point.
     package func characterRange(at point: CGPoint) -> UITextRange? {
-        guard let reply, let character = reply.character(at: point) else {
+        guard let reply, let character = reply.character(at: point, scrolledBy: codeOffsets) else {
             return nil
         }
         return SurfaceTextRange(start: character.start, end: character.end)

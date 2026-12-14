@@ -4,6 +4,9 @@ extension View {
     /// Sets whether the reader can select and copy the text of the Markdown views inside this
     /// view.
     ///
+    /// The copy button of a code block copies the block's code either way. A code block style
+    /// hides the button with `header(.hidden)`.
+    ///
     /// Selection is on by default. A long press or a double tap selects a word and shows the edit
     /// menu, and the reader drags the handles to select more of the same view's text. The copied
     /// text joins the blocks with empty lines, and list markers and numbers stay in it. Turn

@@ -20,6 +20,13 @@ package struct PlacedUnit {
 
     /// Whether the unit belongs to a heading.
     package let isHeading: Bool
+
+    /// The id of the code block at the root of the reply that holds the unit, or `nil` for a unit
+    /// of another block.
+    ///
+    /// The lines of such a unit do not wrap, and the view scrolls them sideways with the rest of
+    /// the block.
+    package let codeBlock: UInt64?
 }
 
 /// Names a unit of a reply across the layouts of its block, until the reply removes or replaces
@@ -49,6 +56,23 @@ package struct PlacedBackground {
 
     /// The color and corners of the box.
     package let background: BlockBackground
+}
+
+/// A code block at the root of a reply and the card it sits on.
+package struct PlacedCodeBlock {
+    /// The id of the block.
+    package let id: UInt64
+
+    /// The block's code and padding across the reply's width, in points from the top-left corner
+    /// of the reply.
+    package let frame: CGRect
+
+    /// The width in points of the block's widest laid-out line and the padding on both sides of
+    /// it, which is at least the reply's width.
+    package let contentWidth: CGFloat
+
+    /// The language that the block's info string names, or `nil` if it names none.
+    package let language: String?
 }
 
 /// The layout of one reply, kept up to date as patches change its blocks.
@@ -163,6 +187,11 @@ package final class ReplyLayout {
     private var layoutGeneration: UInt64 = 0
     private var nextSerial: UInt64 = 1
     private var nextVersion: UInt64 = 1
+
+    /// The number of resets that made a block id name a different block.
+    ///
+    /// A view that keeps state for a block by its id drops that state when the count changes.
+    package private(set) var resets: UInt64 = 0
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
 
     /// The number of highlighter calls that have not returned yet.
@@ -197,6 +226,12 @@ package final class ReplyLayout {
         /// The layout that the reply shows can be from an older revision.
         var plan: LayoutUnits
         var units: [Unit] = []
+
+        /// The width in points of the widest of ``units``.
+        ///
+        /// A code block reads the width on every frame, so ``measureContentWidth()`` stores it
+        /// after the units change rather than reading each unit's layout every time.
+        private(set) var contentWidth: CGFloat = 0
 
         /// The index in ``plan`` of the first of ``units``, which is more than 0 while the units
         /// above it have only an estimated height.
@@ -265,6 +300,11 @@ package final class ReplyLayout {
                 return false
             }
             return dropCodeColors()
+        }
+
+        /// Sets ``contentWidth`` from the units that the block has now.
+        mutating func measureContentWidth() {
+            contentWidth = units.reduce(0) { max($0, $1.layout.contentWidth) }
         }
     }
 
@@ -496,6 +536,7 @@ package final class ReplyLayout {
             for index in entries.indices {
                 let plan = entries[index].plan
                 entries[index].units = []
+                entries[index].measureContentWidth()
                 entries[index].firstUnitIndex = 0
                 entries[index].laidOutRevision = nil
                 entries[index].isPartial = false
@@ -561,7 +602,8 @@ package final class ReplyLayout {
     /// Finds the block backgrounds that overlap an area of the reply.
     ///
     /// A background fills the block's text and its padding across the whole width. A block that
-    /// waits for its first layout fills its estimated height.
+    /// waits for its first layout fills its estimated height. Code blocks at the root draw their
+    /// own card, so ``codeBlocks(in:)`` finds them instead.
     ///
     /// - Parameter rect: The area to look in, in points from the top of the reply.
     /// - Returns: The backgrounds from top to bottom.
@@ -575,7 +617,7 @@ package final class ReplyLayout {
             guard top < rect.maxY else {
                 break
             }
-            if entry.height > 0, !entry.key.isPlainText,
+            if entry.height > 0, !entry.key.isPlainText, entry.plan.rootKind != .code,
                 let background = style.background(of: entry.plan)
             {
                 placed.append(
@@ -594,6 +636,58 @@ package final class ReplyLayout {
             index += 1
         }
         return placed
+    }
+
+    /// Finds the code blocks at the root of the reply that overlap an area of the reply.
+    ///
+    /// A block that waits for its first layout fills its estimated height.
+    ///
+    /// - Parameter rect: The area to look in, in points from the top of the reply.
+    /// - Returns: The code blocks from top to bottom.
+    package func codeBlocks(in rect: CGRect) -> [PlacedCodeBlock] {
+        var placed: [PlacedCodeBlock] = []
+        var index = entries.partitioningIndex { bottom(of: $0) > rect.minY }
+        while index < entries.count {
+            let entry = entries[index]
+            let padding = style.padding(of: entry.plan)
+            let top = entry.top - padding.top
+            guard top < rect.maxY else {
+                break
+            }
+            if entry.height > 0, !entry.key.isPlainText, entry.plan.rootKind == .code {
+                placed.append(
+                    PlacedCodeBlock(
+                        id: entry.key.id,
+                        frame: CGRect(
+                            x: 0,
+                            y: top,
+                            width: width,
+                            height: padding.top + entry.height + padding.bottom
+                        ),
+                        contentWidth: max(width, entry.contentWidth),
+                        language: entry.plan.codeLanguage
+                    )
+                )
+            }
+            index += 1
+        }
+        return placed
+    }
+
+    /// Returns the code of a code block as a reader copies it, with its lines joined by line
+    /// feeds.
+    ///
+    /// The time this takes grows with the length of the block.
+    ///
+    /// - Parameter id: The id of the block.
+    /// - Returns: Every line of the block that has arrived, or `nil` if the reply has no code block
+    ///   at the root with the id.
+    package func code(ofBlock id: UInt64) -> String? {
+        guard let index = positions[Key(id: id)], entries[index].plan.rootKind == .code else {
+            return nil
+        }
+        let plan = entries[index].plan
+        return plan.codeLines(0..<plan.codeLineCounts.all).joined(separator: "\n")
     }
 
     /// Returns every laid-out unit from top to bottom.
@@ -721,7 +815,8 @@ package final class ReplyLayout {
             layout: unit.layout,
             lineRuns: unit.lineRuns,
             top: entry.top + unit.offset,
-            isHeading: entry.plan.rootKind == .heading
+            isHeading: entry.plan.rootKind == .heading,
+            codeBlock: !entry.key.isPlainText && entry.plan.rootKind == .code ? entry.key.id : nil
         )
     }
 
@@ -777,6 +872,7 @@ package final class ReplyLayout {
     /// A view that already drew the reply keeps it marked as drawn, so a measurement at another
     /// width still leaves the layout alone.
     private func forgetBlocks() {
+        resets += 1
         entries = []
         positions = [:]
         pending = [:]
@@ -1191,6 +1287,7 @@ package final class ReplyLayout {
         }
         let end = result.firstUnit + result.units.count
         entries[index].units = units
+        entries[index].measureContentWidth()
         if !extendsUnits {
             entries[index].firstUnitIndex = result.firstUnit
         }
@@ -1265,6 +1362,10 @@ package final class ReplyLayout {
             return 0
         }
         let (characters, paragraphs) = plan.textCounts(ofUnits: units)
+        if plan.rootKind == .code {
+            let distance = BlockText.lineDistance(of: style.code)
+            return (CGFloat(max(1, paragraphs)) * distance).rounded(.up)
+        }
         let font = style.body.font
         let charactersPerLine = max(1, width / (font.pointSize * 0.5))
         let lines = CGFloat(max(1, paragraphs)) + CGFloat(characters) / charactersPerLine
@@ -1358,6 +1459,7 @@ package final class ReplyLayout {
                 previous.offset + previous.layout.advance
                 + entries[index].units[position].layout.leadingSpacing
         }
+        entries[index].measureContentWidth()
         entries[index].firstUnitIndex = 0
         entries[index].laidOutRevision = result.revision
         entries[index].isPartial = !result.isComplete
