@@ -75,10 +75,16 @@ final class CustomBlockHost {
     }
 
     /// Returns the height in points that the view asks for at a width.
+    ///
+    /// If the surface placed a SwiftUI view before, the view first applies the changes that it
+    /// has not drawn yet, such as new lines of a live block. The height then includes them.
     func height(at width: CGFloat) -> CGFloat {
         let size = CGSize(width: width, height: .greatestFiniteMagnitude)
         guard let controller else {
             return view.sizeThatFits(size).height
+        }
+        if !view.bounds.isEmpty {
+            view.layoutIfNeeded()
         }
         return controller.sizeThatFits(in: size).height
     }

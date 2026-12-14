@@ -81,7 +81,7 @@ private struct MarkdownSurface: UIViewRepresentable {
     }
 
     func updateUIView(_ view: MarkdownSurfaceView, context: Context) {
-        let (document, changed) = context.coordinator.update(
+        let (document, updatesRendererViews) = context.coordinator.update(
             text: text,
             isComplete: isComplete,
             environment: context.environment
@@ -89,7 +89,7 @@ private struct MarkdownSurface: UIViewRepresentable {
         if view.reply !== document.layout {
             view.reply = document.layout
         }
-        view.setRendererEnvironment(context.environment, updatesShownViews: !changed)
+        view.setRendererEnvironment(context.environment, updatesShownViews: updatesRendererViews)
         view.allowsTextSelection = context.environment.markdownAllowsTextSelection
     }
 
@@ -114,19 +114,28 @@ private struct MarkdownSurface: UIViewRepresentable {
 private final class MarkdownSurfaceCoordinator {
     private(set) var document: ReplyDocument?
     private var inputs: MarkdownStyleInputs?
+    private var colorScheme: ColorScheme?
+    private var colorSchemeContrast: ColorSchemeContrast?
     private var theme: MarkdownTheme?
     private var openURL: OpenURLAction?
 
     /// Shows new text, after it lays the reply out again if the environment changed its style.
     ///
-    /// - Returns: The reply, and whether its text or completion changed.
+    /// - Returns: The reply, and whether the views of renderers on screen should read the new
+    ///   environment. They should if the text and its completion stayed the same, or if the
+    ///   style or the color scheme changed.
     func update(
         text: String,
         isComplete: Bool,
         environment: EnvironmentValues
-    ) -> (document: ReplyDocument, changed: Bool) {
+    ) -> (document: ReplyDocument, updatesRendererViews: Bool) {
         openURL = environment.openURL
         let inputs = MarkdownStyleInputs(environment)
+        let looksChanged =
+            inputs != self.inputs || environment.colorScheme != colorScheme
+            || environment.colorSchemeContrast != colorSchemeContrast
+        colorScheme = environment.colorScheme
+        colorSchemeContrast = environment.colorSchemeContrast
         let document: ReplyDocument
         if let current = self.document, inputs == self.inputs {
             document = current
@@ -147,7 +156,7 @@ private final class MarkdownSurfaceCoordinator {
         document.layout.codeHighlighter = environment.markdownCodeHighlighter
         document.layout.codeBlockRenderers = environment.markdownCodeBlockRenderers
         let changed = document.update(text: text, isComplete: isComplete)
-        return (document, changed)
+        return (document, !changed || looksChanged)
     }
 
     func open(_ destination: String) {

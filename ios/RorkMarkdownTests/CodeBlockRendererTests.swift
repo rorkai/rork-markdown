@@ -387,3 +387,184 @@ func builtInBlockColorsAfterUIKitRenderer() async {
 
     #expect(highlighter.calls == 1)
 }
+
+/// Makes a window without a scene, so that views in it lay out as on screen.
+///
+/// The test app has no scene, and UIKit deprecates the initializers of `UIWindow` that take
+/// none. The call goes through the initializer of `UIView` instead.
+@MainActor
+private func makeWindow() throws -> UIWindow {
+    let frame = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 800)
+    return try #require((UIWindow.self as UIView.Type).init(frame: frame) as? UIWindow)
+}
+
+@MainActor
+@Test("A live view on screen takes the height of the lines that reach it in the same frame")
+func liveViewMeasuresNewLines() async throws {
+    let frames = Frames()
+    let probe = RendererProbe()
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        nextFrame: { frames.schedule($0) }
+    )
+    document.layout.codeBlockRenderers = [CodeBlockRenderer(LineRenderer(probe: probe))]
+    let window = try makeWindow()
+    let surface = MarkdownSurfaceView(frame: window.bounds)
+    window.addSubview(surface)
+    window.isHidden = false
+    surface.reply = document.layout
+    document.update(text: "```swift\nlet a = 1", isComplete: false)
+    await document.layout.laidOut()
+    frames.run()
+    surface.layoutIfNeeded()
+    let oneLine = try #require(document.layout.customBlocks(in: wholeReply(of: document)).first)
+
+    document.update(text: "```swift\nlet a = 1\nlet b = 2", isComplete: false)
+    await document.layout.laidOut()
+    frames.run()
+    surface.layoutIfNeeded()
+    let twoLines = try #require(document.layout.customBlocks(in: wholeReply(of: document)).first)
+
+    #expect(!twoLines.needsHeight)
+    #expect(twoLines.frame.height > oneLine.frame.height)
+}
+
+@MainActor
+@Test("Views measured one after another move the anchored text only by their own change")
+func measurementsKeepOneAnchor() async throws {
+    let probe = RendererProbe()
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    document.layout.codeBlockRenderers = [CodeBlockRenderer(CountingRenderer(probe: probe))]
+    let lines = (1...12).map { "let value\($0) = \($0)" }.joined(separator: "\n")
+    let code = "```swift\n" + lines + "\n```\n\n"
+    document.update(text: code + code + "After", isComplete: true)
+    await document.layout.laidOut()
+    let layout = document.layout
+    let blocks = layout.customBlocks(in: wholeReply(of: document))
+    try #require(blocks.count == 2)
+    layout.anchor = blocks[0].frame.minY + 200
+    var shifts: [CGFloat] = []
+    layout.onChange = { shifts.append($0) }
+
+    layout.setHeight(50, ofCustomBlock: blocks[0].id)
+    layout.setHeight(50, ofCustomBlock: blocks[1].id)
+
+    #expect(shifts.count == 2)
+    #expect(shifts.first.map { $0 < 0 } == true)
+    #expect(shifts.last == 0)
+}
+
+@MainActor
+@Test("A closed view takes its height again at a width where it was measured before")
+func closedViewKeepsHeightsAfterEmptyMeasurement() async throws {
+    let probe = RendererProbe()
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    document.layout.codeBlockRenderers = [CodeBlockRenderer(CountingRenderer(probe: probe))]
+    document.update(text: "```swift\nlet a = 1\n```", isComplete: true)
+    await document.layout.laidOut()
+    let layout = document.layout
+    let id = try #require(layout.customBlocks(in: wholeReply(of: document)).first).id
+    layout.setHeight(120, ofCustomBlock: id)
+    layout.setWidth(LayoutSample.width / 2)
+    layout.setHeight(0, ofCustomBlock: id)
+    layout.setWidth(LayoutSample.width / 3)
+
+    layout.setWidth(LayoutSample.width)
+    let block = try #require(layout.customBlocks(in: wholeReply(of: document)).first)
+
+    #expect(block.isShown)
+    #expect(!block.needsHeight)
+    #expect(block.frame.height == 120)
+}
+
+@MainActor
+@Test("A closed live block stays complete while two style changes rebuild its lines")
+func liveBlockStaysCompleteWhileRestyled() async throws {
+    let frames = Frames()
+    let probe = RendererProbe()
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        nextFrame: { frames.schedule($0) }
+    )
+    document.layout.codeBlockRenderers = [CodeBlockRenderer(LineRenderer(probe: probe))]
+    document.update(text: "```swift\nlet a = 1\n```", isComplete: true)
+    await document.layout.laidOut()
+    frames.run()
+    let block = try #require(document.layout.customBlocks(in: wholeReply(of: document)).first)
+    guard case .swiftUI(let view) = block.content else {
+        Issue.record("A live SwiftUI renderer gave content of another kind.")
+        return
+    }
+    _ = UIHostingController(rootView: view).sizeThatFits(in: CGSize(width: 300, height: 1_000))
+    let code = try #require(probe.streamingCode)
+    try #require(code.isComplete)
+
+    document.layout.setStyle(TextSize.largest.style)
+    await document.layout.laidOut()
+    document.layout.setStyle(TextSize.standard.style)
+    frames.run()
+
+    #expect(code.isComplete)
+}
+
+/// Records the Dynamic Type sizes that the views of ``SizeRenderer`` read.
+@MainActor
+private final class SizeProbe {
+    var sizes: [DynamicTypeSize] = []
+}
+
+/// Shows the Dynamic Type size of its environment and records it.
+private struct SizeReader: View {
+    let probe: SizeProbe
+    @Environment(\.dynamicTypeSize) private var size
+
+    var body: some View {
+        probe.sizes.append(size)
+        return Text(verbatim: "\(size)")
+    }
+}
+
+/// Draws closed code blocks with a ``SizeReader``.
+private struct SizeRenderer: MarkdownCodeBlockRenderer {
+    let probe: SizeProbe
+
+    func makeBody(code: MarkdownCode) -> some View {
+        SizeReader(probe: probe)
+    }
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.probe === rhs.probe
+    }
+}
+
+@MainActor
+@Test("A view that a renderer draws reads a text size that changes together with the text")
+func rendererViewReadsTextSizeThatChangesWithText() async throws {
+    let probe = SizeProbe()
+    func reply(_ text: String, size: DynamicTypeSize) -> AnyView {
+        AnyView(
+            Markdown("```swift\nlet a = 1\n```\n\n" + text, isComplete: false)
+                .markdownCodeBlockRenderer(SizeRenderer(probe: probe))
+                .dynamicTypeSize(size)
+        )
+    }
+    let controller = UIHostingController(rootView: reply("One", size: .large))
+    let window = try makeWindow()
+    window.rootViewController = controller
+    window.isHidden = false
+    func settle(until condition: () -> Bool) async throws {
+        for _ in 0..<100 where !condition() {
+            window.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+    try await settle { probe.sizes.last == .large }
+    try #require(probe.sizes.last == .large)
+
+    controller.rootView = reply("One two", size: .xxxLarge)
+    try await settle { probe.sizes.last == .xxxLarge }
+
+    #expect(probe.sizes.last == .xxxLarge)
+}

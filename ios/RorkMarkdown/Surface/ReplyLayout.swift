@@ -127,6 +127,9 @@ package final class ReplyLayout {
 
     /// The distance in points from the top of the reply to the content that should stay in place,
     /// such as the top of the visible area.
+    ///
+    /// Each change that moves this content also moves the anchor with it. Several changes before
+    /// the view sets the anchor again then report the distance of the same content.
     package var anchor: CGFloat = 0
 
     /// Called after the layout changes, with the distance in points that the content at
@@ -455,6 +458,14 @@ package final class ReplyLayout {
             distanceBelowBlock: CGFloat
         )
 
+        /// The anchor is above the text of a block, at a distance below the top of the block's
+        /// padding.
+        ///
+        /// The distance is negative if the anchor is in the space above the padding. The anchor
+        /// then stays in place when the block's padding changes, as it does when a renderer's
+        /// view starts to show the block.
+        case aboveText(y: CGFloat, key: Key, version: UInt64, distanceBelowPadding: CGFloat)
+
         /// The anchor is below the reply, so it moves with the reply's height.
         case below(height: CGFloat)
     }
@@ -626,14 +637,18 @@ package final class ReplyLayout {
         let anchorLocation = locateAnchor()
         var firstResized = entries.count
         for index in entries.indices {
-            guard let custom = entries[index].custom, let height = custom.height else {
+            guard let custom = entries[index].custom else {
                 continue
             }
             if let measured = custom.heights[width] {
-                guard measured != height else {
+                guard measured != custom.height else {
                     continue
                 }
+                let wasCustom = entries[index].isCustom
                 entries[index].custom?.height = measured
+                if !wasCustom {
+                    dropUnits(at: index)
+                }
                 firstResized = min(firstResized, index)
             } else if forgetEmptyMeasurement(at: index) {
                 firstResized = min(firstResized, index)
@@ -1980,6 +1995,14 @@ package final class ReplyLayout {
             return .below(height: height)
         }
         let entry = entries[index]
+        guard anchor >= entry.top else {
+            return .aboveText(
+                y: anchor,
+                key: entry.key,
+                version: entry.version,
+                distanceBelowPadding: anchor - entry.top + padding(of: entry).top
+            )
+        }
         let unit = entry.units.partitioningIndex {
             entry.top + $0.offset + $0.layout.height > anchor
         }
@@ -2001,6 +2024,12 @@ package final class ReplyLayout {
             break
         case let .below(oldHeight):
             shift = height - oldHeight
+        case let .aboveText(y, key, version, distanceBelowPadding):
+            guard let index = positions[key], entries[index].version == version else {
+                break
+            }
+            let entry = entries[index]
+            shift = entry.top - padding(of: entry).top + distanceBelowPadding - y
         case let .inside(y, key, version, unit, distanceBelowUnit, distanceBelowBlock):
             guard let index = positions[key], entries[index].version == version else {
                 break
@@ -2014,6 +2043,7 @@ package final class ReplyLayout {
                 shift = entry.top + min(distanceBelowBlock, entry.height) - y
             }
         }
+        anchor += shift
         onChange?(shift)
     }
 }
@@ -2369,7 +2399,9 @@ extension ReplyLayout {
                     lines.pending = nil
                 }
                 code.setComplete(
-                    entries[index].isClosed && lines.firstStaleLine == nil && !lines.isBuilding
+                    code.isComplete
+                        || entries[index].isClosed && lines.firstStaleLine == nil
+                            && !lines.isBuilding
                 )
                 custom.content = .streaming(code, view, lines)
             }
