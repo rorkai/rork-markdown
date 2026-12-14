@@ -277,11 +277,14 @@ fn an_address_that_the_text_shown_next_to_it_would_continue_shows_as_text() {
         "ops\u{FF12}team@example.com",
         "ops@sub.example.\u{6D4B}\u{8BD5}",
         "ops@sub.example\\.\u{6D4B}\u{8BD5}",
+        "ops@sub.example\u{FF0E}com",
+        "ops@sub.example&#xFF0E;com",
     ] {
         assert!(!parsed(text, true).contains("mailto:"), "{text}");
     }
     assert!(parsed("_alerts@example.com_", true).contains("link 1..19"));
     assert!(parsed("请联系a@example.com", true).contains("link 3..16"));
+    assert!(parsed("a@example.com\u{3002}谢谢", true).contains("link 0..13"));
     assert!(parsed("'a@example.com'", true).contains("link 1..14"));
     assert!(parsed("|**a@example.com**|\n|-|\n", true).contains("link 3..16"));
     assert!(parsed("a@example.com...then", true).contains("link 0..13"));

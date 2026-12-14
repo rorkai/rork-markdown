@@ -23,11 +23,12 @@
 //! After the domain, an escape or a reference that shows more of a domain does it, and so does a
 //! letter or a digit after a run of delimiters, which may show nothing. A `` ` ``, a `[` or a `![`
 //! there does it too, because the code span, link or image it may start can show more of a domain,
-//! or show nothing and let the text after it run into the domain. After a single period, a letter
-//! or a digit of any script does it, as the next label of an international domain would. A letter
-//! outside ASCII that has case, a digit outside ASCII, a combining mark or a character that shows
-//! nothing, such as a zero-width joiner, does it on either side. comrak 1.4.0 also links no address
-//! next to a reference that shows such a character (2026-12-13).
+//! or show nothing and let the text after it run into the domain. After a single ASCII period, a
+//! letter or a digit of any script does it, as the next label of an international domain would. A
+//! full stop outside ASCII that separates such labels, such as U+FF0E, does it before an ASCII
+//! letter or digit. A letter outside ASCII that has case, a digit outside ASCII, a combining mark
+//! or a character that shows nothing, such as a zero-width joiner, does it on either side. comrak
+//! 1.4.0 also links no address next to a reference that shows such a character (2026-12-13).
 
 use crate::characters;
 use crate::escape::{Reference, Step};
@@ -424,9 +425,12 @@ impl Email {
     /// The check reads past the periods, the delimiters and the escaped `.`, `-` and `_` right
     /// after the domain. A delimiter may show nothing and an escape shows punctuation that a
     /// domain may hold, so after either a letter, a digit, `-` or `@` continues the domain unless
-    /// two periods come before it, as in an ellipsis. A `` ` ``, a `[` or a `![` among them
-    /// continues it whatever follows, because the code span, link or image it may start can show
-    /// anything, even nothing. An escaped `@` continues it too, and so does
+    /// two periods come before it, as in an ellipsis. A full stop outside ASCII that separates
+    /// the labels of an international domain counts as a period, and an ASCII letter or digit
+    /// after it continues the domain too. A letter of a script without case does not, because
+    /// such a full stop also ends a sentence in that script. A `` ` ``, a `[` or a `![` among
+    /// them continues the domain whatever follows, because the code span, link or image it may
+    /// start can show anything, even nothing. An escaped `@` continues it too, and so does
     /// whatever passes [`shows_address`].
     fn continued(&mut self, bytes: &[u8], end: usize, limit: usize, closed: bool) -> Option<bool> {
         let undecided = if closed { Some(false) } else { None };
@@ -435,6 +439,11 @@ impl Email {
         while at < limit {
             match bytes[at] {
                 b'.' => gap.periods = gap.periods.saturating_add(1).min(2),
+                0xE3 | 0xEF if separator(bytes, at, limit) => {
+                    gap.periods = gap.periods.saturating_add(1).min(2);
+                    gap.wide = true;
+                    at += 2;
+                }
                 b'_' | b'*' | b'~' => gap.hides = true,
                 b'`' | b'[' => return Some(true),
                 b'!' => match bytes.get(at + 1).filter(|_| at + 1 < limit) {
@@ -463,9 +472,9 @@ impl Email {
         }
         let byte = bytes[at];
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'@') {
-            return Some(gap.hides && gap.periods < 2);
+            return Some((gap.hides || gap.wide) && gap.periods < 2);
         }
-        shows_address(bytes, at, limit, closed, gap.periods == 1)
+        shows_address(bytes, at, limit, closed, gap.periods == 1 && !gap.wide)
     }
 
     /// Reads the resource of an `xmpp:` address, which starts at `first`.
@@ -528,7 +537,10 @@ fn shows_address(bytes: &[u8], at: usize, limit: usize, closed: bool, label: boo
                 .and_then(|shown| shown.chars().next());
             Some(shown.is_some_and(|character| {
                 character.is_ascii_alphanumeric()
-                    || matches!(character, '.' | '-' | '_' | '@' | '+')
+                    || matches!(
+                        character,
+                        '.' | '-' | '_' | '@' | '+' | '\u{3002}' | '\u{FF0E}' | '\u{FF61}'
+                    )
                     || joins(character)
                     || label && character.is_alphanumeric()
             }))
@@ -583,6 +595,18 @@ struct Gap {
     /// Whether it holds a delimiter, which may show nothing, or an escape, which shows
     /// punctuation that a domain may hold.
     hides: bool,
+    /// Whether one of its periods is a full stop outside ASCII that separates the labels of an
+    /// international domain.
+    wide: bool,
+}
+
+/// Returns whether a full stop outside ASCII that separates the labels of an international
+/// domain starts at `at`. That is U+3002, U+FF0E or U+FF61.
+fn separator(bytes: &[u8], at: usize, limit: usize) -> bool {
+    matches!(
+        bytes.get(at..at + 3).filter(|_| at + 3 <= limit),
+        Some([0xE3, 0x80, 0x82] | [0xEF, 0xBC, 0x8E] | [0xEF, 0xBD, 0xA1])
+    )
 }
 
 /// A run of `_` in the domain of an email address that starts at `at`, read up to `end`, with
