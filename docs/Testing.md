@@ -15,9 +15,9 @@ Run on iOS 26, the oldest supported version, and on the newest version that CI t
 
 ## When a test earns its place
 
-Add a test when it fails without your change, such as a regression test for a bug you fixed, or when it covers logic with branches or state that nobody can check by reading it. Do not add a test for coverage, to mirror a neighbouring file, or because a review bot asked for one. A test that cannot fail for a reason someone could ship costs time on every run and protects nothing.
+Add a test when it fails without your change, such as a regression test for a bug you fixed, or when it covers logic with branches or state that nobody can check by reading it. Do not add a test for coverage, to mirror a neighboring file, or because a review bot asked for one. A test that cannot fail for a reason someone could ship costs time on every run and protects nothing.
 
-Swift tests use Swift Testing. Kotlin tests use kotlin-test with JUnit Jupiter and run on the JVM. Every test is deterministic. A test never waits for a fixed time. Inject the clock or the queue that the code uses instead. A test's name states the behaviour it protects, such as `@Test("A tap on the last column of a link in a table cell opens the link")`.
+Swift tests use Swift Testing. Kotlin tests use kotlin-test with JUnit Jupiter and run on the JVM. Every test is deterministic. A test never waits for a fixed time. Inject the clock or the queue that the code uses instead. A test's name states the behavior it protects, such as `@Test("A tap on the last column of a link in a table cell opens the link")`.
 
 ## Test categories
 
@@ -29,7 +29,7 @@ A change that touches one of the areas below adds to the tests of its category, 
 | Line height and Dynamic Type | Renders every block type at the smallest, the default and the largest text size, checks baseline distances against the theme, and counts ink that overlaps the next line. | Unit test and pixel count |
 | Scripts and fallback fonts | Runs the text-correctness corpus through every other category. | Pixel comparison |
 | Offsets and text identity | Runs each offset conversion over surrogate pairs, clusters and glyphs that span a boundary, and compares text by scalars. | Unit test |
-| Colours and traits | Switches an installed view between light, dark and Increase Contrast, changes its size class, and expects new colours without a new render. | Simulator test |
+| Colors and traits | Switches an installed view between light, dark and Increase Contrast, changes its size class, and expects new colors without a new render. | Simulator test |
 | Streaming | Replays recorded streams in 80 ms chunks and checks that text shown earlier stays where it was, across links, tables, escapes and CRLF. | Unit test and simulator replay |
 | Long code blocks | Jumps through 1,000 highlighted lines and checks each visible line against the reference. | Pixel comparison and benchmark |
 | Hit-testing | Taps every painted pixel of each link, edge columns included, in text and in table cells, and checks that plain text next to a link opens nothing. | Unit test |
@@ -40,7 +40,7 @@ A change that touches one of the areas below adds to the tests of its category, 
 | Scaling | Checks that ten times the input takes about ten times as long. | Benchmark |
 | Copy and export | Compares the copied text of selections over a set of documents with the expected text. | Unit test |
 | Parser conformance | Compares parsing with a reference parser on the shared documents and the specification examples. | Unit test |
-| Accessibility | Checks VoiceOver elements, traits and reading order, and the behaviour under Reduce Motion, Bold Text and Smart Invert. | Simulator test |
+| Accessibility | Checks VoiceOver elements, traits and reading order, and the behavior under Reduce Motion, Bold Text and Smart Invert. | Simulator test |
 
 The text-correctness corpus is the set of documents that these tests render. It lives in `ios/RorkMarkdownTests/Fixtures/TextCorrectness.json`, and the layout tests run each entry in a paragraph, a heading, a list item followed by another item, and a quote. It covers these cases, and its text follows the fixture rules in [CleanRoom.md](CleanRoom.md#nothing-internal).
 
@@ -66,6 +66,7 @@ The demo app in `ios/Demo` shows the `Markdown` view in a chat, the way an app u
 | `rtl` | An Arabic reply in a right-to-left layout. |
 | `styled` | Custom heading and code block styles, text attributes and block spacing. |
 | `history` | The latest 20 of 120 messages, with a button above them that shows 20 earlier ones. |
+| `code` | A reply with Swift and Python code that streams in, colored by a small highlighter in boxed code blocks. |
 
 The sample replies are invented, and their links point only to example.com.
 
@@ -79,7 +80,7 @@ Performance numbers in a pull request come from a benchmark, measured this way.
 
 A timing from a simulator compares two versions of the code. It says nothing about how fast a phone is, so name the hardware with every number.
 
-The benchmark app in `ios/Benchmark` streams and scrolls replies in a collection view, the way a chat shows them. It builds the library's sources into the app, so it can drive the package's internal layout API directly. `make benchmark` builds it in Release, runs it on the newest iPhone simulator or on `SIMULATOR`, and prints one `BENCHMARK` line of JSON for each scenario. `BENCHMARK_ARGUMENTS="-scenario stream-code,scroll-long -seconds 20"` picks the scenarios and how long each one runs.
+The benchmark app in `ios/Benchmark` streams and scrolls replies in a collection view, the way a chat shows them. It builds the library's sources into the app, so it can drive the package's internal layout API directly. `make benchmark` builds it in Release, runs it on the newest iPhone simulator or on `SIMULATOR`, and prints one `BENCHMARK` line of JSON for each scenario. `BENCHMARK_ARGUMENTS="-scenario stream-code,scroll-long -seconds 20"` picks the scenarios and how long each one runs. `-highlight 1` colors the code of `stream-code` and `stream-long-code` with a highlighter that matches a regular expression over each block. The result then gives the number of calls, their total time and the longest call, and the median and longest time that a code line waits after it ends until a call that includes it returns. `-code-lines 2000` sets the length of the code block of `stream-code`.
 
 The documents are synthetic. Each scenario lays out its finished messages in the background before it starts, the way an app lays out a conversation as it loads. `scroll-transcript-cold` and `stream-long-swiftui` are the exceptions, and lay out each message only once their view shows it. Streaming reveals 40 UTF-16 code units every 80 ms, about 500 characters per second, and follows the end of the reply. These are the scenarios.
 

@@ -105,16 +105,21 @@ package final class BlockLayout {
     /// - Parameters:
     ///   - block: The block. Its ranges count UTF-16 code units of `source`.
     ///   - source: The reply's source as UTF-16 code units.
-    ///   - style: The fonts, colours and spacing of the block.
+    ///   - style: The fonts, colors and spacing of the block.
     ///   - width: The width in points that the text wraps at.
     ///   - children: The positions among the root's children to lay out, as ``LayoutUnits`` splits
     ///     them, or `nil` for the whole block.
+    ///   - codeColors: The colors of the lines of a code block. Only a code block at the root
+    ///     shows them.
+    ///   - firstCodeLine: The index in the whole code block of the first line to lay out.
     package init(
         block: PatchBlock,
         source: SourceSpan,
         style: LayoutStyle,
         width: CGFloat,
-        children: UnitChildren? = nil
+        children: UnitChildren? = nil,
+        codeColors: CodeColors = CodeColors(),
+        firstCodeLine: Int = 0
     ) {
         self.width = width
         self.style = style
@@ -123,7 +128,9 @@ package final class BlockLayout {
             source: source,
             style: style,
             width: width,
-            children: children
+            children: children,
+            codeColors: codeColors,
+            firstCodeLine: firstCodeLine
         )
         let string = text.string
         self.text = string.string
@@ -346,12 +353,12 @@ package final class BlockLayout {
 
     /// Draws the block with its top-left corner at the origin of a context.
     ///
-    /// The context's y axis points down, as in a UIKit drawing context. Dynamic colours resolve
+    /// The context's y axis points down, as in a UIKit drawing context. Dynamic colors resolve
     /// with `traits`, so the same layout draws in light and dark appearance.
     ///
     /// - Parameters:
     ///   - context: The context to draw into.
-    ///   - traits: The traits that dynamic colours resolve with.
+    ///   - traits: The traits that dynamic colors resolve with.
     package func draw(in context: CGContext, for traits: UITraitCollection) {
         traits.performAsCurrent {
             layoutManager.enumerateTextLayoutFragments(
@@ -380,7 +387,7 @@ package final class BlockLayout {
     /// - Parameters:
     ///   - range: The indices in ``lines`` to draw. Indices outside ``lines`` draw nothing.
     ///   - context: The context to draw into, with its y axis pointing down.
-    ///   - traits: The traits that dynamic colours resolve with.
+    ///   - traits: The traits that dynamic colors resolve with.
     package func draw(lines range: Range<Int>, in context: CGContext, for traits: UITraitCollection)
     {
         let range = range.clamped(to: lineFragments.indices)
@@ -855,5 +862,10 @@ extension Array {
             }
         }
         return low
+    }
+
+    /// Returns the element at an index, or `nil` if the index is outside the array.
+    subscript(safe index: Int) -> Element? {
+        indices.contains(index) ? self[index] : nil
     }
 }

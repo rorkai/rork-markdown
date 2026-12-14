@@ -20,8 +20,8 @@ struct SwiftFormatTests {
         #expect(result.output.contains("[NeverForceUnwrap]"))
     }
 
-    @Test("Honours an ignore directive in the form the comment check allows")
-    func honoursDirective() throws {
+    @Test("Honors an ignore directive in the form the comment check allows")
+    func honorsDirective() throws {
         let source = """
             /// Returns the text to render.
             public func render(_ text: String?) -> String {

@@ -8,19 +8,92 @@ final class Message {
     private var stream: StreamedDocument?
     private var source: [UInt16] = []
     private var replyLayout: ReplyLayout?
+    private let highlighter: BenchmarkHighlighter?
+
+    /// The UTF-16 offset after the line break of the opening code fence, or `nil` when the
+    /// message has no code block.
+    private var codeStart: Int?
+
+    /// The number of code lines that had ended when the message started streaming.
+    private var initialCodeLines = 0
+
+    /// The number of code lines that have ended so far.
+    private var endedCodeLines = 0
+
+    /// The number of ended code lines after each streamed update that ended one, and when.
+    private var codeLineEnds: [(lines: Int, time: ContinuousClock.Instant)] = []
 
     /// Creates a finished message.
     init(_ document: TestDocument) {
         self.document = document
+        highlighter = nil
     }
 
     /// Creates a message that has shown its text up to an offset and streams the rest.
-    init(_ document: TestDocument, streamingFrom offset: Int) {
+    ///
+    /// - Parameters:
+    ///   - document: The message's whole text.
+    ///   - offset: The UTF-16 offset up to which the message shows its text at the start.
+    ///   - highlighter: The highlighter that colors the message's code, or `nil` for none.
+    init(
+        _ document: TestDocument,
+        streamingFrom offset: Int,
+        highlighter: BenchmarkHighlighter? = nil
+    ) {
         self.document = document
+        self.highlighter = highlighter
         var stream = StreamedDocument(document)
         _ = stream.reveal(upTo: offset)
         source = Array(document.source[..<stream.length])
         self.stream = stream
+        let fence = Array("```".utf16)
+        if highlighter != nil,
+            let start = document.source.indices.first(where: {
+                document.source[$0...].starts(with: fence)
+            }),
+            let lineBreak = document.source[start...].firstIndex(of: 10)
+        {
+            codeStart = lineBreak + 1
+            endedCodeLines = countCodeLineEnds(in: 0..<source.count)
+            initialCodeLines = endedCodeLines
+        }
+    }
+
+    private func countCodeLineEnds(in range: Range<Int>) -> Int {
+        guard let codeStart else {
+            return 0
+        }
+        let start = max(range.lowerBound, codeStart)
+        guard start < range.upperBound else {
+            return 0
+        }
+        return source[start..<range.upperBound].count { $0 == 10 }
+    }
+
+    /// Returns how long each code line that ended while the message streamed waited for a
+    /// highlighter call to return with it, in milliseconds.
+    ///
+    /// - Parameter returns: The highlighter's returns, oldest first.
+    /// - Returns: One time for each line, in the order the lines ended.
+    func colorLags(_ returns: [BenchmarkHighlighter.Return]) -> [Double] {
+        var lags: [Double] = []
+        var previous = initialCodeLines
+        var next = 0
+        for end in codeLineEnds {
+            while next < returns.count, returns[next].lines < end.lines {
+                next += 1
+            }
+            guard next < returns.count else {
+                break
+            }
+            let wait = returns[next].time - end.time
+            let milliseconds =
+                Double(wait.components.seconds) * 1_000
+                + Double(wait.components.attoseconds) / 1_000_000_000_000_000
+            lags += Array(repeating: milliseconds, count: end.lines - previous)
+            previous = end.lines
+        }
+        return lags
     }
 
     /// Whether the message has streamed all of its text.
@@ -35,10 +108,17 @@ final class Message {
             return replyLayout
         }
         let reply = ReplyLayout(width: width, style: style)
+        reply.codeHighlighter = highlighter.map(CodeHighlighter.init)
         var changes = PatchChanges()
         changes.isFullReplacement = true
         if let stream {
-            reply.apply(changes, blocks: stream.blocks, source: source, plainTextFrom: nil)
+            reply.apply(
+                changes,
+                blocks: stream.blocks,
+                source: source,
+                plainTextFrom: nil,
+                isComplete: isComplete
+            )
         } else {
             reply.apply(
                 changes,
@@ -60,11 +140,22 @@ final class Message {
             return
         }
         source.append(contentsOf: document.source[start..<end])
+        let ended = countCodeLineEnds(in: start..<end)
+        if ended > 0 {
+            endedCodeLines += ended
+            codeLineEnds.append((lines: endedCodeLines, time: ContinuousClock.now))
+        }
         replyLayout?.apply(
             changes,
             blocks: stream?.blocks ?? [],
             source: source,
-            plainTextFrom: nil
+            plainTextFrom: nil,
+            isComplete: isComplete
         )
+    }
+
+    /// Waits until the message's layout and its highlighter calls have finished.
+    func laidOut() async {
+        await replyLayout?.laidOut()
     }
 }

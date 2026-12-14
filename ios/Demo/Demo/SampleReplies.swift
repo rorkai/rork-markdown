@@ -7,7 +7,7 @@ enum SampleReplies {
     static let gaugeAnswer = """
         # Setting up the rain gauge
 
-        The gauge measures rain in **millimetres** and sends a reading every *five minutes*. \
+        The gauge measures rain in **millimeters** and sends a reading every *five minutes*. \
         Mount it before you pair it, so the first readings are level.
 
         ## What you need
@@ -56,7 +56,7 @@ enum SampleReplies {
         ### Before you leave
 
         - Check the forecast the evening before. Wind on the ridge is stronger than in the valley.
-        - Pack 2 litres of water each. There is no tap after the car park.
+        - Pack 2 liters of water each. There is no tap after the car park.
         - Tell someone where you are going and when you expect to be back.
 
         ### The route
@@ -65,7 +65,7 @@ enum SampleReplies {
         2. After 4 km, take the left fork up to the ridge.
         3. Walk along the ridge to the lake, then follow the river back down.
 
-        > The last kilometre before the lake is steep and loose. Walking poles help on the way down.
+        > The last kilometer before the lake is steep and loose. Walking poles help on the way down.
 
         ### What to pack
 
@@ -101,7 +101,7 @@ enum SampleReplies {
         back at the ridge, so you can see the whole loop you walked.
 
         If you want to log your pace, this script turns the times you note at each marker into \
-        minutes per kilometre:
+        minutes per kilometer:
 
         ```python
         markers = [(0.0, "09:00"), (4.0, "10:10"), (9.5, "12:20"), (14.0, "14:05")]
@@ -154,6 +154,49 @@ enum SampleReplies {
     static let summaryAnswer = """
         Turn the station **off** before you open it. Everything else in the manual can wait for \
         a dry day.
+        """
+
+    static let codeQuestion = "Can I read the rain total from the station in an app?"
+
+    static let codeAnswer = """
+        Yes. The station serves its readings as JSON, so a few lines of Swift are enough:
+
+        ```swift
+        import Foundation
+
+        struct RainReading: Decodable {
+            let station: Int
+            let rainMillimeters: Double
+        }
+
+        // Reads the rain of the last five minutes.
+        func latestRain(station: Int) async throws -> Double {
+            let url = URL(string: "https://example.com/api/stations/\\(station)/rain")!
+            let (data, _) = try await URLSession.shared.data(from: url)
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            let reading = try decoder.decode(RainReading.self, from: data)
+            return reading.rainMillimeters
+        }
+        ```
+
+        To add up a whole day from the readings you saved, Python is handy:
+
+        ```python
+        import json
+
+        # Each line of the file holds one reading.
+        def daily_total(path):
+            total = 0.0
+            with open(path) as readings:
+                for line in readings:
+                    total += json.loads(line)["rain_mm"]
+            return round(total, 1)
+
+        print(daily_total("readings.jsonl"))
+        ```
+
+        A day with more than 20 mm counts as heavy rain.
         """
 
     static let arabicQuestion = "ما الذي أحتاجه لنزهة في نهاية الأسبوع؟"

@@ -27,13 +27,17 @@ struct ScenarioStyle: ViewModifier {
                 )
         case .rightToLeft:
             content.environment(\.layoutDirection, .rightToLeft)
+        case .code:
+            content
+                .markdownCodeHighlighter(DemoCodeHighlighter())
+                .markdownCodeBlockStyle(BoxedCodeBlockStyle())
         case .chat, .streaming, .long, .history:
             content
         }
     }
 }
 
-/// Headings one step smaller than the default, in the accent colour, with room above them.
+/// Headings one step smaller than the default, in the accent color, with room above them.
 struct CompactHeadingStyle: MarkdownHeadingStyle {
     func makeBody(configuration: Configuration) -> MarkdownBlock {
         let font: Font =

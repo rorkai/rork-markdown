@@ -146,8 +146,8 @@ func backgroundLayoutMatchesMainLayout() async throws {
     }
 }
 
-@Test("A layout draws in the colours of the traits it is given, without a new layout")
-func drawingResolvesColoursWithTraits() throws {
+@Test("A layout draws in the colors of the traits it is given, without a new layout")
+func drawingResolvesColorsWithTraits() throws {
     let document = TestDocument.paragraph(LayoutSamples.latin)
     let block = try #require(document.blocks.first)
     let layout = BlockLayout(

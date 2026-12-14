@@ -1,10 +1,10 @@
 package import UIKit
 
-/// The font, colour and line height of a run of text.
+/// The font, color and line height of a run of text.
 package struct TextStyle: Sendable {
     package var font: UIFont
 
-    /// The colour of the text, which may be dynamic.
+    /// The color of the text, which may be dynamic.
     package var color: UIColor
 
     package var lineHeight: LineHeightRule
@@ -47,13 +47,13 @@ package struct TaskBoxStyle: Sendable {
 
     package var cornerRadius: CGFloat
 
-    /// The colour of the outline of an open task.
+    /// The color of the outline of an open task.
     package var borderColor: UIColor
 
-    /// The colour that fills the box of a done task.
+    /// The color that fills the box of a done task.
     package var fillColor: UIColor
 
-    /// The colour of the check mark inside the box of a done task.
+    /// The color of the check mark inside the box of a done task.
     package var checkColor: UIColor
 
     /// Creates a task box style.
@@ -72,24 +72,46 @@ package struct TaskBoxStyle: Sendable {
     }
 }
 
-/// The space in points that a block keeps above and below its text.
+/// The space in points that a block keeps between its edges and its text.
+///
+/// The sides are those of the screen, because the view resolves its leading and trailing edges
+/// with its layout direction before the layout.
 package struct BlockPadding: Hashable, Sendable {
     package var top: CGFloat
+    package var left: CGFloat
     package var bottom: CGFloat
+    package var right: CGFloat
 
-    /// No space above or below the text.
+    /// No space around the text.
     package static let zero = BlockPadding(top: 0, bottom: 0)
 
     /// Creates a padding.
-    package init(top: CGFloat, bottom: CGFloat) {
+    package init(top: CGFloat, left: CGFloat = 0, bottom: CGFloat, right: CGFloat = 0) {
         self.top = top
+        self.left = left
         self.bottom = bottom
+        self.right = right
     }
 }
 
-/// The fonts, colours and spacing that blocks are laid out and drawn with.
+/// The color and corners of the box that a block draws behind its text and its padding.
+package struct BlockBackground: Equatable, Sendable {
+    /// The color of the box, which may be dynamic.
+    package var color: UIColor
+
+    /// The radius in points of the box's corners.
+    package var cornerRadius: CGFloat
+
+    /// Creates a background.
+    package init(color: UIColor, cornerRadius: CGFloat) {
+        self.color = color
+        self.cornerRadius = cornerRadius
+    }
+}
+
+/// The fonts, colors and spacing that blocks are laid out and drawn with.
 ///
-/// Colours may be dynamic. A ``BlockLayout`` resolves them with the traits it draws for, so a
+/// Colors may be dynamic. A ``BlockLayout`` resolves them with the traits it draws for, so a
 /// change of appearance or contrast needs no new layout. A change of a font or a length does.
 package struct LayoutStyle: Sendable {
     /// The style of paragraphs, list items and quotes.
@@ -116,6 +138,11 @@ package struct LayoutStyle: Sendable {
 
     package var codeBlockPadding: BlockPadding
 
+    /// The backgrounds of headings of levels 1 to 6, in that order, where `nil` draws none.
+    package var headingBackgrounds: [BlockBackground?]
+
+    package var codeBlockBackground: BlockBackground?
+
     /// How far in points each level of a list moves its text from the leading edge.
     ///
     /// An ordered list moves its text further when its widest number needs the room.
@@ -124,7 +151,7 @@ package struct LayoutStyle: Sendable {
     /// The smallest space in points between a list number and the text of its item.
     package var markerSpacing: CGFloat
 
-    /// The colour of list bullets and numbers.
+    /// The color of list bullets and numbers.
     package var markerColor: UIColor
 
     package var taskBox: TaskBoxStyle
@@ -137,7 +164,7 @@ package struct LayoutStyle: Sendable {
 
     package var quoteRuleColor: UIColor
 
-    /// The colour of text inside a quote.
+    /// The color of text inside a quote.
     package var quoteTextColor: UIColor
 
     /// Creates a layout style.
@@ -151,6 +178,8 @@ package struct LayoutStyle: Sendable {
         blockSpacing: CGFloat,
         headingPadding: [BlockPadding],
         codeBlockPadding: BlockPadding,
+        headingBackgrounds: [BlockBackground?],
+        codeBlockBackground: BlockBackground?,
         listIndent: CGFloat,
         markerSpacing: CGFloat,
         markerColor: UIColor,
@@ -169,6 +198,8 @@ package struct LayoutStyle: Sendable {
         self.blockSpacing = blockSpacing
         self.headingPadding = headingPadding
         self.codeBlockPadding = codeBlockPadding
+        self.headingBackgrounds = headingBackgrounds
+        self.codeBlockBackground = codeBlockBackground
         self.listIndent = listIndent
         self.markerSpacing = markerSpacing
         self.markerColor = markerColor
@@ -189,14 +220,39 @@ package struct LayoutStyle: Sendable {
 
     /// Returns the padding of a block, which only headings and code blocks have.
     func padding(of block: LayoutUnits) -> BlockPadding {
-        if let level = block.headingLevel, !headingPadding.isEmpty {
+        padding(kind: block.rootKind, headingLevel: block.headingLevel)
+    }
+
+    /// Returns the padding of a block of a kind.
+    ///
+    /// Only headings and code blocks have padding.
+    ///
+    /// - Parameters:
+    ///   - kind: The kind of the block's root record.
+    ///   - headingLevel: The level of a heading, or `nil` for another kind of block.
+    /// - Returns: The heading's padding for its level, the padding of code blocks, or no padding.
+    func padding(kind: RecordKind?, headingLevel: Int?) -> BlockPadding {
+        if let level = headingLevel, !headingPadding.isEmpty {
             return headingPadding[min(max(level, 1), headingPadding.count) - 1]
         }
-        return block.rootKind == .code ? codeBlockPadding : .zero
+        return kind == .code ? codeBlockPadding : .zero
+    }
+
+    /// Returns the background of a block, or `nil` for a block without one.
+    ///
+    /// Only headings and code blocks can have a background.
+    func background(of block: LayoutUnits) -> BlockBackground? {
+        if let level = block.headingLevel {
+            guard !headingBackgrounds.isEmpty else {
+                return nil
+            }
+            return headingBackgrounds[min(max(level, 1), headingBackgrounds.count) - 1]
+        }
+        return block.rootKind == .code ? codeBlockBackground : nil
     }
 
     /// Returns the system's text styles at the content size of a trait collection, in the
-    /// system's dynamic colours.
+    /// system's dynamic colors.
     ///
     /// Lengths grow with the text size. Indents stop at twice their default length, so that a
     /// nested list keeps room for its text at the largest sizes.
@@ -242,6 +298,8 @@ package struct LayoutStyle: Sendable {
             blockSpacing: scaled(8),
             headingPadding: Array(repeating: .zero, count: headingStyles.count),
             codeBlockPadding: .zero,
+            headingBackgrounds: Array(repeating: nil, count: headingStyles.count),
+            codeBlockBackground: nil,
             listIndent: indent(22),
             markerSpacing: scaled(6),
             markerColor: .secondaryLabel,

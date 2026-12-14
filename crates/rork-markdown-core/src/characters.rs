@@ -2,7 +2,7 @@
 //!
 //! The answers come from tables that `make tables` generates from pinned copies of the Unicode
 //! Character Database and of the HTML Standard's named character references. `NOTICE` names the
-//! versions and carries their licences.
+//! versions and carries their licenses.
 
 mod tables;
 
@@ -13,7 +13,7 @@ use std::cmp::Ordering;
 ///
 /// The name comes without its leading `&` and trailing `;`, and it is case-sensitive, so `amp` and
 /// `AMP` both stand for `&` while `Amp` stands for nothing. Only the names that the HTML Standard
-/// defines with a trailing semicolon count, because `CommonMark` recognises a reference only when
+/// defines with a trailing semicolon count, because `CommonMark` recognizes a reference only when
 /// one ends it. The text holds one or two characters.
 #[must_use]
 pub fn entity(name: &str) -> Option<&'static str> {

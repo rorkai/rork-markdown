@@ -62,6 +62,11 @@ package struct LayoutUnits: Sendable {
         shared.kind == .heading ? Int(shared.values.first ?? 1) : nil
     }
 
+    /// The info string of a code block, or `nil` for another block or a code block without one.
+    var codeInfoString: String? {
+        shared.kind == .code ? shared.strings.first : nil
+    }
+
     /// Returns a unit by its index in document order.
     package subscript(unit: Int) -> LayoutUnit {
         units[unit]
@@ -218,7 +223,7 @@ package struct LayoutUnits: Sendable {
         return last == 0x0A || last == 0x0D
     }
 
-    private func unit(holding record: Int) -> Int {
+    func unit(holding record: Int) -> Int {
         var low = 0
         var high = units.count
         while low < high {

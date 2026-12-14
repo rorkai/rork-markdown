@@ -38,11 +38,11 @@ enum BenchmarkDocuments {
         return TestDocument(blocks)
     }
 
-    /// A reply that holds one code block of 400 lines.
-    static func codeReply() -> TestDocument {
+    /// A reply that holds one code block of `lines` lines.
+    static func codeReply(lines: Int = 400) -> TestDocument {
         TestDocument([
             .paragraph([.text("Here is the whole module:")]),
-            .code(info: "swift", lines: (0..<400).map(codeLine)),
+            .code(info: "swift", lines: (0..<lines).map(codeLine)),
         ])
     }
 

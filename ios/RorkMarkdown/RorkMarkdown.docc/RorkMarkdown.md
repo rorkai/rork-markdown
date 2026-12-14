@@ -28,12 +28,17 @@ never shorter than the natural height of its fonts, so a smaller line height tha
 effect.
 
 To change how headings and code blocks look, write a ``MarkdownHeadingStyle`` or a
-``MarkdownCodeBlockStyle``. To colour or underline text inside the blocks, such as links and code
-spans, pass text attributes for a ``MarkdownInlineElement``. Set the space between blocks with
+``MarkdownCodeBlockStyle``. A block style can set a font, a color, padding and a background
+box. To color or underline text inside the blocks, such as links and code spans, pass text
+attributes for a ``MarkdownInlineElement``. Set the space between blocks with
 `markdownBlockSpacing(_:)`.
 
 The reader can select the text with a long press and copy it. Turn selection off with
 `markdownTextSelection(_:)`.
+
+To color code by its syntax, pass a ``MarkdownCodeHighlighter`` to
+`markdownCodeHighlighter(_:)`. The view calls it off the main actor as the lines of a code block
+arrive.
 
 The library is in early development, and its API can change. The parser reads block structure
 and the inline syntax of CommonMark. From GitHub Flavored Markdown it also reads tables and task
@@ -58,3 +63,9 @@ its alternative text.
 ### Styling Text
 
 - ``MarkdownInlineElement``
+
+### Coloring Code
+
+- ``MarkdownCodeHighlighter``
+- ``MarkdownCode``
+- ``MarkdownCodeHighlight``
