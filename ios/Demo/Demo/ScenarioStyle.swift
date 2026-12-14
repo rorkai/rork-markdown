@@ -29,6 +29,10 @@ struct ScenarioStyle: ViewModifier {
             content.environment(\.layoutDirection, .rightToLeft)
         case .code:
             content.markdownCodeHighlighter(DemoCodeHighlighter())
+        case .blocks:
+            content
+                .markdownCodeBlockRenderer(RainChartRenderer())
+                .markdownCodeBlockRenderer(ConsoleRenderer())
         case .chat, .streaming, .long, .history:
             content
         }

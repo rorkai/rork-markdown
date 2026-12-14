@@ -12,6 +12,7 @@ enum DemoScenario: String, CaseIterable, Identifiable {
     case styled
     case history
     case code
+    case blocks
 
     var id: String {
         rawValue
@@ -26,6 +27,7 @@ enum DemoScenario: String, CaseIterable, Identifiable {
         case .styled: "Custom styles"
         case .history: "Earlier messages"
         case .code: "Code"
+        case .blocks: "Block views"
         }
     }
 

@@ -199,6 +199,33 @@ enum SampleReplies {
         A day with more than 20 mm counts as heavy rain.
         """
 
+    static let weekQuestion = "How much did it rain this week?"
+
+    static let weekAnswer = """
+        About 49 mm in total. Here is each day from the station's log:
+
+        ```rain
+        Mon 4.2
+        Tue 0
+        Wed 12.5
+        Thu 21.3
+        Fri 3.1
+        Sat 0
+        Sun 7.8
+        ```
+
+        Thursday counts as heavy rain. To export the log yourself, run this on the station:
+
+        ```console
+        $ station export --days 7
+        Reading 2016 samples
+        Writing rain.csv
+        Done in 1.4 s
+        ```
+
+        The file has one row for every five minutes.
+        """
+
     static let arabicQuestion = "ما الذي أحتاجه لنزهة في نهاية الأسبوع؟"
 
     static let arabicAnswer = """

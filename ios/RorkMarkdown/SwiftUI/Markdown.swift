@@ -89,6 +89,7 @@ private struct MarkdownSurface: UIViewRepresentable {
         if view.reply !== document.layout {
             view.reply = document.layout
         }
+        view.setRendererEnvironment(context.environment)
         view.allowsTextSelection = context.environment.markdownAllowsTextSelection
     }
 
@@ -117,7 +118,11 @@ private final class MarkdownSurfaceCoordinator {
     private var openURL: OpenURLAction?
 
     /// Shows new text, after it lays the reply out again if the environment changed its style.
-    func update(text: String, isComplete: Bool, environment: EnvironmentValues) -> ReplyDocument {
+    func update(
+        text: String,
+        isComplete: Bool,
+        environment: EnvironmentValues
+    ) -> ReplyDocument {
         openURL = environment.openURL
         let inputs = MarkdownStyleInputs(environment)
         let document: ReplyDocument
@@ -138,6 +143,7 @@ private final class MarkdownSurfaceCoordinator {
             self.theme = theme
         }
         document.layout.codeHighlighter = environment.markdownCodeHighlighter
+        document.layout.codeBlockRenderers = environment.markdownCodeBlockRenderers
         document.update(text: text, isComplete: isComplete)
         return document
     }

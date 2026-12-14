@@ -1,3 +1,4 @@
+package import SwiftUI
 package import UIKit
 
 /// A view that draws a ``ReplyLayout`` in tiles near the visible area.
@@ -183,6 +184,21 @@ package final class MarkdownSurfaceView: UIView {
 
     /// The reply's ``ReplyLayout/resets`` when the view last dropped the state of its code blocks.
     private var codeBlockResets: UInt64 = 0
+
+    /// The views of the code blocks near the visible area that renderers of the app draw, by the
+    /// ids of their blocks.
+    private var customHosts: [UInt64: CustomBlockHost] = [:]
+
+    /// The environment that the SwiftUI views of renderers read.
+    ///
+    /// If it is `nil`, the views read only what their hosting controllers get from traits.
+    private var rendererEnvironment: EnvironmentValues?
+
+    /// How long measuring the views of renderers may take in one layout pass once one of them is
+    /// measured.
+    ///
+    /// The views that wait show the built-in block, or keep their height, until a later pass.
+    private static let measurementBudget = Duration.milliseconds(4)
 
     /// The clock that times how long a copy button shows its check mark.
     package var copyConfirmationClock: any Clock<Duration> = ContinuousClock()
@@ -400,14 +416,19 @@ package final class MarkdownSurfaceView: UIView {
         }
         let visible = visibleRect()
         reply.anchor = visible.minY
-        let area = visible.insetBy(dx: 0, dy: -visible.height / 2).intersection(
-            CGRect(x: bounds.minX, y: 0, width: bounds.width, height: reply.height)
-        )
+        var area = nearArea(of: visible, in: reply)
         guard !area.isNull, !area.isEmpty else {
             removeAllLayers()
             return
         }
         let scale = max(1, traitCollection.displayScale)
+        if updateCustomBlocks(in: area, visible: visible, of: reply, scale: scale) {
+            area = nearArea(of: visible, in: reply)
+            guard !area.isNull, !area.isEmpty else {
+                removeAllLayers()
+                return
+            }
+        }
         updateCodeBlocks(in: area, of: reply, scale: scale)
         var needed: Set<TileKey> = []
         var tilesOffScreen: [(tile: TileLayer, distance: CGFloat)] = []
@@ -470,6 +491,141 @@ package final class MarkdownSurfaceView: UIView {
             recycle(tile)
         }
         updateBackgrounds(in: area, of: reply, scale: scale)
+    }
+
+    /// Returns the part of the reply within half a screen of the visible area.
+    private func nearArea(of visible: CGRect, in reply: ReplyLayout) -> CGRect {
+        visible.insetBy(dx: 0, dy: -visible.height / 2).intersection(
+            CGRect(x: bounds.minX, y: 0, width: bounds.width, height: reply.height)
+        )
+    }
+
+    /// Shows, feeds and measures the views of the code blocks near the visible area that
+    /// renderers of the app draw.
+    ///
+    /// The views nearest the visible area go first. After the first measurement, the pass
+    /// measures more views while ``measurementBudget`` lasts and asks for another pass for the
+    /// rest.
+    ///
+    /// - Returns: Whether the pass measured a view, which can move the blocks below it.
+    private func updateCustomBlocks(
+        in area: CGRect,
+        visible: CGRect,
+        of reply: ReplyLayout,
+        scale: CGFloat
+    ) -> Bool {
+        let blocks = reply.customBlocks(in: area)
+        guard !blocks.isEmpty || !customHosts.isEmpty else {
+            return false
+        }
+        func distance(_ frame: CGRect) -> CGFloat {
+            max(0, visible.minY - frame.maxY, frame.minY - visible.maxY)
+        }
+        let clock = ContinuousClock()
+        let deadline = clock.now + Self.measurementBudget
+        var measured = false
+        var waits = false
+        var needed: Set<UInt64> = []
+        for block in blocks.sorted(by: { distance($0.frame) < distance($1.frame) }) {
+            needed.insert(block.id)
+            var blockHost = host(for: block)
+            if case .uiKit = block.content, blockHost.receivedRevision != block.revision {
+                if !blockHost.appendCode(ofBlock: block.id, in: reply) {
+                    removeHost(of: block.id)
+                    blockHost = host(for: block)
+                    _ = blockHost.appendCode(ofBlock: block.id, in: reply)
+                }
+                blockHost.receivedRevision = block.revision
+            }
+            guard block.needsHeight else {
+                continue
+            }
+            guard !measured || clock.now < deadline else {
+                waits = true
+                continue
+            }
+            reply.setHeight(blockHost.height(at: reply.width), ofCustomBlock: block.id)
+            measured = true
+        }
+        for id in customHosts.keys where !needed.contains(id) {
+            removeHost(of: id)
+        }
+        if waits {
+            setNeedsLayout()
+        }
+        UIView.performWithoutAnimation {
+            for block in measured ? reply.customBlocks(in: area) : blocks {
+                guard let host = customHosts[block.id] else {
+                    continue
+                }
+                host.view.isHidden = !block.isShown
+                guard block.isShown else {
+                    continue
+                }
+                let top = Self.round(block.frame.minY, scale: scale)
+                let frame = CGRect(
+                    x: block.frame.minX,
+                    y: top,
+                    width: block.frame.width,
+                    height: Self.round(block.frame.maxY, scale: scale) - top
+                )
+                if host.view.frame != frame {
+                    host.view.frame = frame
+                }
+            }
+        }
+        return measured
+    }
+
+    /// Gives the SwiftUI views of renderers the environment of the view that shows the reply.
+    ///
+    /// New views and the views that exist already get it.
+    ///
+    /// - Parameter environment: The environment that the views read.
+    package func setRendererEnvironment(_ environment: EnvironmentValues) {
+        rendererEnvironment = environment
+        for host in customHosts.values {
+            host.setEnvironment(environment)
+        }
+    }
+
+    /// Returns whether a selection can start at a point.
+    ///
+    /// A selection cannot start on a view that a renderer of the app draws, because that view
+    /// has no text. A selection that started in the text can still grow over such a view.
+    package func interactionShouldBegin(
+        _ interaction: UITextInteraction,
+        at point: CGPoint
+    ) -> Bool {
+        !customHosts.values.contains { host in
+            !host.view.isHidden && host.view.convert(host.view.bounds, to: self).contains(point)
+        }
+    }
+
+    /// Returns the host of a block's view, which shows the block's current content.
+    private func host(for block: PlacedCustomBlock) -> CustomBlockHost {
+        if let host = customHosts[block.id], host.serial == block.serial {
+            return host
+        }
+        removeHost(of: block.id)
+        let host = CustomBlockHost(
+            content: block.content,
+            serial: block.serial,
+            environment: rendererEnvironment
+        )
+        host.view.isHidden = true
+        codeContainer.addSubview(host.view)
+        customHosts[block.id] = host
+        cachedElements = nil
+        return host
+    }
+
+    private func removeHost(of id: UInt64) {
+        guard let host = customHosts.removeValue(forKey: id) else {
+            return
+        }
+        host.view.removeFromSuperview()
+        cachedElements = nil
     }
 
     /// Where the tiles of a unit go, and which parts of the unit's width they draw.
@@ -776,6 +932,9 @@ package final class MarkdownSurfaceView: UIView {
             remove(card)
         }
         codeViews.removeAll()
+        for id in customHosts.keys {
+            removeHost(of: id)
+        }
     }
 
     private func recycle(_ tile: TileLayer) {
@@ -810,13 +969,24 @@ package final class MarkdownSurfaceView: UIView {
             return []
         }
         var elements: [Any] = []
+        let whole = CGRect(x: 0, y: 0, width: bounds.width, height: reply.height)
         let cards = Dictionary(
-            reply.codeBlocks(in: CGRect(x: 0, y: 0, width: bounds.width, height: reply.height))
-                .map { ($0.id, $0) },
+            reply.codeBlocks(in: whole).map { ($0.id, $0) },
             uniquingKeysWith: { first, _ in first }
         )
+        let customBlocks = reply.customBlocks(in: whole).filter(\.isShown)
+        var nextCustomBlock = 0
+        func appendCustomBlocks(above top: CGFloat) {
+            while nextCustomBlock < customBlocks.count,
+                customBlocks[nextCustomBlock].frame.minY < top
+            {
+                elements.append(customElement(for: customBlocks[nextCustomBlock], of: reply))
+                nextCustomBlock += 1
+            }
+        }
         var lastCodeBlock: UInt64?
         for unit in reply.allUnits() {
+            appendCustomBlocks(above: unit.top)
             if let id = unit.codeBlock, id != lastCodeBlock, let card = cards[id] {
                 elements.append(contentsOf: makeHeaderElements(of: card, style: reply.style))
             }
@@ -851,7 +1021,23 @@ package final class MarkdownSurfaceView: UIView {
                 elements.append(element)
             }
         }
+        appendCustomBlocks(above: .infinity)
         return elements
+    }
+
+    /// Returns what VoiceOver reads for a block that a renderer's view shows.
+    ///
+    /// It is the view itself near the visible area, and an element that reads the block's code
+    /// elsewhere, so that VoiceOver can move to the block before the view exists.
+    private func customElement(for block: PlacedCustomBlock, of reply: ReplyLayout) -> Any {
+        if let host = customHosts[block.id] {
+            return host.view
+        }
+        let element = UIAccessibilityElement(accessibilityContainer: self)
+        element.accessibilityLabel = reply.code(ofBlock: block.id)
+        element.accessibilityTraits = .staticText
+        element.accessibilityFrameInContainerSpace = block.frame
+        return element
     }
 
     /// Returns the VoiceOver elements of the row at the top of a code block, which are the

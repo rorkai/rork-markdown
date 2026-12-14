@@ -42,6 +42,10 @@ To color code by its syntax, pass a ``MarkdownCodeHighlighter`` to
 `markdownCodeHighlighter(_:)`. The view calls it off the main actor as the lines of a code block
 arrive.
 
+To show a code block as a view of your own, such as a chart of the data it holds, pass a renderer
+to `markdownCodeBlockRenderer(_:)`. <doc:DrawingCodeBlocksWithYourOwnViews> explains which kind
+of renderer to pick.
+
 The library is in early development, and its API can change. The parser reads block structure
 and the inline syntax of CommonMark. From GitHub Flavored Markdown it also reads tables and task
 list items, and strikethrough and links for bare URLs and email addresses. The view does not
@@ -71,3 +75,12 @@ load images yet, so an image shows its alternative text.
 - ``MarkdownCodeHighlighter``
 - ``MarkdownCode``
 - ``MarkdownCodeHighlight``
+
+### Drawing Code Blocks with Your Own Views
+
+- <doc:DrawingCodeBlocksWithYourOwnViews>
+- ``MarkdownCodeBlockRenderer``
+- ``MarkdownStreamingCodeBlockRenderer``
+- ``MarkdownCodeBlockViewRepresentable``
+- ``MarkdownStreamingCode``
+- ``MarkdownCodeLine``

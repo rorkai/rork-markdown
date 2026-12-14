@@ -127,6 +127,9 @@ package final class ReplyLayout {
 
     /// The distance in points from the top of the reply to the content that should stay in place,
     /// such as the top of the visible area.
+    ///
+    /// Each change that moves this content also moves the anchor with it. Several changes before
+    /// the view sets the anchor again then report the distance of the same content.
     package var anchor: CGFloat = 0
 
     /// Called after the layout changes, with the distance in points that the content at
@@ -156,10 +159,37 @@ package final class ReplyLayout {
             }
             for index in entries.indices where entries[index].plan.rootKind == .code {
                 if entries[index].dropCodeColors() {
-                    layOutAgain(at: index, fromUnit: 0)
+                    colorsDidChange(at: index, fromLine: 0)
                 }
                 highlightIfNeeded(at: index)
             }
+            startJob()
+        }
+    }
+
+    /// The renderers of the app that draw code blocks at the root of the reply in place of the
+    /// built-in block, the first one to try first.
+    ///
+    /// The first renderer that draws a block's language draws the block. A renderer of closed
+    /// blocks takes a block once a later block starts or the reply is complete, and the built-in
+    /// block draws it until then. A streaming renderer takes a block when it appears. Other
+    /// renderers drop every block's view and take the blocks again.
+    package var codeBlockRenderers: [CodeBlockRenderer] = [] {
+        didSet {
+            guard !codeBlockRenderers.elementsEqual(oldValue, by: { $0.isSame(as: $1) }) else {
+                return
+            }
+            let anchorLocation = locateAnchor()
+            var firstChange = entries.count
+            for index in 0..<blockCount {
+                let dropped = dropCustomBlock(at: index)
+                if updateCustomBlock(at: index) || dropped {
+                    firstChange = min(firstChange, index)
+                }
+                highlightIfNeeded(at: index)
+            }
+            restack(from: firstChange)
+            report(anchorLocation)
             startJob()
         }
     }
@@ -196,6 +226,17 @@ package final class ReplyLayout {
 
     /// The number of highlighter calls that have not returned yet.
     private var runningHighlights = 0
+
+    /// The number of blocks whose code or lines are being built off the main actor for a
+    /// renderer of the app.
+    private var runningCustomBuilds = 0
+
+    /// The blocks that a renderer's view shows while they stream and whose code changed since
+    /// the last frame.
+    private var changedLiveBlocks: Set<Key> = []
+
+    /// Whether the next frame shows the changes of ``changedLiveBlocks``.
+    private var isLiveFrameScheduled = false
 
     /// The lines of plain text in one block of the plain text tail.
     private static let plainTextLinesPerBlock = 32
@@ -262,8 +303,41 @@ package final class ReplyLayout {
         /// started before the latest drop colors nothing.
         var colorGeneration: UInt64 = 0
 
+        /// Whether the block is a code block that a later block or the end of the reply closed.
+        ///
+        /// It stays `true` until the block's records change.
+        var isClosed = false
+
+        /// What a renderer of the app draws for the block, or `nil` if the built-in block draws it.
+        var custom: CustomBlock?
+
+        /// Counts the frames that changed the code of a block that a renderer's view shows while
+        /// it streams.
+        var liveRevision: UInt64 = 0
+
+        /// Whether a renderer's view shows the block in place of its laid-out units, which the
+        /// block then lacks.
+        var isCustom: Bool {
+            custom.map { $0.height != nil || $0.isLive } ?? false
+        }
+
+        /// Whether what shows the block takes the colors of the code highlighter, which every
+        /// view does except a renderer's view that receives no colors.
+        var showsCodeColors: Bool {
+            guard isCustom, let custom else {
+                return true
+            }
+            if case .streaming = custom.content {
+                return true
+            }
+            return false
+        }
+
         var height: CGFloat {
-            (units.last.map { $0.offset + $0.layout.height } ?? 0) + estimate
+            if isCustom, let height = custom?.height {
+                return height
+            }
+            return (units.last.map { $0.offset + $0.layout.height } ?? 0) + estimate
         }
 
         /// Returns the language of a code block and its lines from the one that holds a record to
@@ -384,6 +458,14 @@ package final class ReplyLayout {
             distanceBelowBlock: CGFloat
         )
 
+        /// The anchor is above the text of a block, at a distance below the top of the block's
+        /// padding.
+        ///
+        /// The distance is negative if the anchor is in the space above the padding. The anchor
+        /// then stays in place when the block's padding changes, as it does when a renderer's
+        /// view starts to show the block.
+        case aboveText(y: CGFloat, key: Key, version: UInt64, distanceBelowPadding: CGFloat)
+
         /// The anchor is below the reply, so it moves with the reply's height.
         case below(height: CGFloat)
     }
@@ -393,6 +475,9 @@ package final class ReplyLayout {
 
     /// Waits after each highlighter call before the block may call the highlighter again.
     private let pause: HighlightPause
+
+    /// Runs the update of the views that show blocks while they stream at the next frame.
+    private let nextFrame: FrameScheduler
 
     /// A function that runs the start of a layout job on the main actor later, such as in a new
     /// task.
@@ -404,6 +489,9 @@ package final class ReplyLayout {
     /// A function that returns once a duration has passed, such as by sleeping.
     package typealias HighlightPause = @MainActor (_ duration: Duration) async -> Void
 
+    /// A function that runs work on the main actor at the start of the next frame.
+    package typealias FrameScheduler = @MainActor (_ work: @escaping @MainActor () -> Void) -> Void
+
     /// Creates an empty reply.
     ///
     /// - Parameters:
@@ -414,16 +502,21 @@ package final class ReplyLayout {
     ///     of it. Tests pass their own function to choose that moment.
     ///   - pause: Waits as long as a highlighter call took before the block calls the highlighter
     ///     again. Tests pass their own function to see each wait without waiting.
+    ///   - nextFrame: Runs work at the start of the next frame, when the views that show blocks
+    ///     while they stream take the changes of their blocks. Tests pass their own function to
+    ///     choose when a frame starts.
     package init(
         width: CGFloat,
         style: LayoutStyle,
         schedule: @escaping JobScheduler = { start in Task { start() } },
-        pause: @escaping HighlightPause = { duration in try? await Task.sleep(for: duration) }
+        pause: @escaping HighlightPause = { duration in try? await Task.sleep(for: duration) },
+        nextFrame: @escaping FrameScheduler = { NextFrame.main.schedule($0) }
     ) {
         self.width = width
         self.style = style
         self.schedule = schedule
         self.pause = pause
+        self.nextFrame = nextFrame
     }
 
     /// Applies the changes of one patch, or the text that an append adds to a plain text tail.
@@ -449,6 +542,7 @@ package final class ReplyLayout {
         let completes = isComplete && !self.isComplete
         self.isComplete = isComplete
         let anchorLocation = locateAnchor()
+        let lastBlock = blockCount > 0 ? entries[blockCount - 1].key : nil
         var firstMoved = 0
         var replacedBlocks = false
         if changes.startsNewGeneration {
@@ -478,6 +572,14 @@ package final class ReplyLayout {
             }
         }
         firstMoved = min(firstMoved, updatePlainText(from: plainTextFrom, source: source))
+        firstMoved = min(
+            firstMoved,
+            updateCustomBlocks(
+                changed: changes.changedBlocks.keys,
+                lastBlock: lastBlock,
+                all: replacedBlocks || completes
+            )
+        )
         restack(from: firstMoved)
         report(anchorLocation)
         if codeHighlighter != nil {
@@ -505,9 +607,9 @@ package final class ReplyLayout {
         await withCheckedContinuation { idleWaiters.append($0) }
     }
 
-    /// Whether no layout job and no highlighter call runs or waits.
+    /// Whether no layout job, highlighter call or build for a renderer runs or waits.
     private var isIdle: Bool {
-        !isLayingOut && pending.isEmpty && runningHighlights == 0
+        !isLayingOut && pending.isEmpty && runningHighlights == 0 && runningCustomBuilds == 0
     }
 
     private func resumeIdleWaiters() {
@@ -532,8 +634,32 @@ package final class ReplyLayout {
             return
         }
         self.width = width
+        let anchorLocation = locateAnchor()
+        var firstResized = entries.count
+        for index in entries.indices {
+            guard let custom = entries[index].custom else {
+                continue
+            }
+            if let measured = custom.heights[width] {
+                guard measured != custom.height else {
+                    continue
+                }
+                let wasCustom = entries[index].isCustom
+                entries[index].custom?.height = measured
+                if !wasCustom {
+                    dropUnits(at: index)
+                }
+                firstResized = min(firstResized, index)
+            } else if forgetEmptyMeasurement(at: index) {
+                firstResized = min(firstResized, index)
+            }
+        }
+        if firstResized < entries.count {
+            restack(from: firstResized)
+            report(anchorLocation)
+        }
         if !hasBeenDrawn {
-            for index in entries.indices {
+            for index in entries.indices where !entries[index].isCustom {
                 let plan = entries[index].plan
                 entries[index].units = []
                 entries[index].measureContentWidth()
@@ -573,8 +699,23 @@ package final class ReplyLayout {
     }
 
     /// Lays out the whole reply again with new fonts, colors or spacing.
+    ///
+    /// The views that renderers of the app draw for code blocks need a new measurement, and the
+    /// lines of a streaming block take the new code style.
     package func setStyle(_ style: LayoutStyle) {
         self.style = style
+        let anchorLocation = locateAnchor()
+        var hasCustomBlocks = false
+        for index in entries.indices where entries[index].custom != nil {
+            entries[index].custom?.heights = [:]
+            forgetEmptyMeasurement(at: index)
+            markLinesStale(at: index, from: 0)
+            hasCustomBlocks = true
+        }
+        if hasCustomBlocks {
+            restack(from: 0)
+            report(anchorLocation)
+        }
         layOutEverythingAgain()
     }
 
@@ -612,7 +753,7 @@ package final class ReplyLayout {
         var index = entries.partitioningIndex { bottom(of: $0) > rect.minY }
         while index < entries.count {
             let entry = entries[index]
-            let padding = style.padding(of: entry.plan)
+            let padding = padding(of: entry)
             let top = entry.top - padding.top
             guard top < rect.maxY else {
                 break
@@ -640,7 +781,8 @@ package final class ReplyLayout {
 
     /// Finds the code blocks at the root of the reply that overlap an area of the reply.
     ///
-    /// A block that waits for its first layout fills its estimated height.
+    /// A block that waits for its first layout fills its estimated height. A block whose view a
+    /// renderer of the app shows in place of the built-in block is not one of them.
     ///
     /// - Parameter rect: The area to look in, in points from the top of the reply.
     /// - Returns: The code blocks from top to bottom.
@@ -649,12 +791,14 @@ package final class ReplyLayout {
         var index = entries.partitioningIndex { bottom(of: $0) > rect.minY }
         while index < entries.count {
             let entry = entries[index]
-            let padding = style.padding(of: entry.plan)
+            let padding = padding(of: entry)
             let top = entry.top - padding.top
             guard top < rect.maxY else {
                 break
             }
-            if entry.height > 0, !entry.key.isPlainText, entry.plan.rootKind == .code {
+            if entry.height > 0, !entry.key.isPlainText, entry.plan.rootKind == .code,
+                !entry.isCustom
+            {
                 placed.append(
                     PlacedCodeBlock(
                         id: entry.key.id,
@@ -672,6 +816,94 @@ package final class ReplyLayout {
             index += 1
         }
         return placed
+    }
+
+    /// Finds the code blocks at the root of the reply that a renderer of the app draws and that
+    /// overlap an area of the reply.
+    ///
+    /// A closed block is one of them once the renderer has made its view, also while the reply
+    /// still shows the built-in block until the view has a height.
+    ///
+    /// - Parameter rect: The area to look in, in points from the top of the reply.
+    /// - Returns: The blocks from top to bottom.
+    package func customBlocks(in rect: CGRect) -> [PlacedCustomBlock] {
+        var placed: [PlacedCustomBlock] = []
+        var index = entries.partitioningIndex { bottom(of: $0) > rect.minY }
+        while index < entries.count {
+            let entry = entries[index]
+            let padding = padding(of: entry)
+            let top = entry.top - padding.top
+            guard top < rect.maxY else {
+                break
+            }
+            if let custom = entry.custom, let content = custom.hostedContent {
+                placed.append(
+                    PlacedCustomBlock(
+                        id: entry.key.id,
+                        serial: custom.serial,
+                        frame: CGRect(
+                            x: 0,
+                            y: top,
+                            width: width,
+                            height: padding.top + entry.height + padding.bottom
+                        ),
+                        content: content,
+                        needsHeight: custom.heights[width] == nil,
+                        isShown: entry.isCustom,
+                        revision: entry.liveRevision
+                    )
+                )
+            }
+            index += 1
+        }
+        return placed
+    }
+
+    /// Records the height that a renderer's view asks for at the reply's width, and shows the
+    /// view in place of the built-in block from then on.
+    ///
+    /// The block keeps the height at this width until its code changes, the style changes or
+    /// another renderer takes it.
+    ///
+    /// - Parameters:
+    ///   - height: The height in points.
+    ///   - id: The id of the block.
+    package func setHeight(_ height: CGFloat, ofCustomBlock id: UInt64) {
+        guard let index = positions[Key(id: id)], entries[index].custom != nil else {
+            return
+        }
+        let height = height.isFinite ? max(0, height) : 0
+        entries[index].custom?.heights[width] = height
+        let wasCustom = entries[index].isCustom
+        guard !wasCustom || entries[index].custom?.height != height else {
+            return
+        }
+        let anchorLocation = locateAnchor()
+        entries[index].custom?.height = height
+        if !wasCustom {
+            dropUnits(at: index)
+        }
+        restack(from: index)
+        report(anchorLocation)
+    }
+
+    /// Returns the code of a code block at the root after a place in it, as a renderer's view
+    /// receives it.
+    ///
+    /// The time this takes grows with the code it returns, not with the block.
+    ///
+    /// - Parameters:
+    ///   - id: The id of the block.
+    ///   - place: The end of the code that the view already has, or ``CodePlace/start``.
+    /// - Returns: The code after the place with its line endings as the source writes them, and
+    ///   the place where it ends. Returns `nil` if the reply has no code block at the root with
+    ///   the id, or if the code before the place changed.
+    package func code(ofBlock id: UInt64, after place: CodePlace) -> (text: String, end: CodePlace)?
+    {
+        guard let index = positions[Key(id: id)], entries[index].plan.rootKind == .code else {
+            return nil
+        }
+        return entries[index].plan.code(after: place)
     }
 
     /// Returns the code of a code block as a reader copies it, with its lines joined by line
@@ -832,9 +1064,14 @@ package final class ReplyLayout {
         let unit = entries[index].plan.update(to: block, source: source, fromRecord: record)
         entries[index].revision += 1
         let key = entries[index].key
-        pending[key] = min(pending[key] ?? unit, unit)
+        if !entries[index].isCustom {
+            pending[key] = min(pending[key] ?? unit, unit)
+        }
         if entries[index].dropCodeColors(unlessMatching: highlighted) {
-            layOutAgain(at: index, fromUnit: 0)
+            colorsDidChange(at: index, fromLine: 0)
+        }
+        if entries[index].custom != nil {
+            customBlockDidChange(at: index, fromRecord: record)
         }
     }
 
@@ -848,14 +1085,32 @@ package final class ReplyLayout {
             if let index = positions[key] {
                 var entry = entries[index]
                 let highlighted = entry.highlightedCode(from: 0)
+                let shownCode = entry.custom.flatMap { custom in
+                    custom.isLive
+                        ? nil
+                        : CodeExcerpt(of: entry.plan, lines: 0..<entry.plan.codeLineCounts.all)
+                }
                 entry.plan = LayoutUnits(of: block, source: source)
                 entry.revision += 1
                 entry.dropCodeColors(unlessMatching: highlighted)
+                if entry.custom != nil, shownCode?.matches(entry.plan) != true {
+                    changedLiveBlocks.remove(key)
+                    if entry.isCustom {
+                        entry.estimate = estimateHeight(
+                            of: entry.plan,
+                            units: 0..<entry.plan.count
+                        )
+                    }
+                    entry.custom = nil
+                    entry.isClosed = false
+                }
                 replacement.append(entry)
             } else {
                 replacement.append(makeEntry(key: key, block: block, source: source))
             }
-            replacementPending[key] = 0
+            if replacement.last?.isCustom != true {
+                replacementPending[key] = 0
+            }
         }
         entries = replacement
         blockCount = blocks.count
@@ -876,6 +1131,7 @@ package final class ReplyLayout {
         entries = []
         positions = [:]
         pending = [:]
+        changedLiveBlocks = []
         blockCount = 0
         hasLaidOut = false
         hasLaidOutFirstScreen = false
@@ -1056,9 +1312,15 @@ package final class ReplyLayout {
             if top > 0 {
                 top += style.blockSpacing
             }
-            top += style.padding(of: entries[index].plan).top
+            top += padding(of: entries[index]).top
         }
         entries[index].top = top
+    }
+
+    /// Returns the padding around a block's text, which a block that a renderer's view shows
+    /// does not have.
+    private func padding(of entry: Entry) -> BlockPadding {
+        entry.isCustom ? .zero : style.padding(of: entry.plan)
     }
 
     /// Returns the distance in points from the top of the reply to the end of a block's padding.
@@ -1072,12 +1334,12 @@ package final class ReplyLayout {
         guard entry.height > 0 else {
             return entry.top
         }
-        return entry.top + entry.height + style.padding(of: entry.plan).bottom
+        return entry.top + entry.height + padding(of: entry).bottom
     }
 
     private func layOutEverythingAgain() {
         layoutGeneration += 1
-        for index in entries.indices {
+        for index in entries.indices where !entries[index].isCustom {
             entries[index].revision += 1
             pending[entries[index].key] = 0
         }
@@ -1121,6 +1383,9 @@ package final class ReplyLayout {
     /// A block that is not laid out at all counts only if its estimated height is more than zero.
     /// A block that a patch adds after the first layout has no height until a job lays it out.
     private func showsEstimate(_ entry: Entry, in visible: Range<CGFloat>) -> Bool {
+        guard !entry.isCustom else {
+            return false
+        }
         guard let first = entry.units.first, let last = entry.units.last else {
             return entry.estimate > 0
         }
@@ -1150,7 +1415,9 @@ package final class ReplyLayout {
         let deadline = firstLayoutDeadline(from: clock.now)
         var index = 0
         while index < entries.count, clock.now < deadline {
-            if pending[entries[index].key] != nil, entries[index].laidOutRevision == nil {
+            if pending[entries[index].key] != nil, entries[index].laidOutRevision == nil,
+                !entries[index].isCustom
+            {
                 let result = Self.layOut(
                     work(at: index, fromUnit: 0),
                     width: width,
@@ -1165,7 +1432,9 @@ package final class ReplyLayout {
             }
             index += 1
         }
-        leftBlocksForFirstScreen = entries.contains { $0.laidOutRevision == nil || $0.isPartial }
+        leftBlocksForFirstScreen = entries.contains {
+            !$0.isCustom && ($0.laidOutRevision == nil || $0.isPartial)
+        }
         restack(from: 0)
         report(anchorLocation)
         startJob()
@@ -1236,7 +1505,8 @@ package final class ReplyLayout {
     /// - Returns: Whether the block got new units.
     private func layOutVisibleUnits(at index: Int, in visible: Range<CGFloat>) -> Bool {
         let entry = entries[index]
-        guard entry.laidOutRevision == nil || showsEstimate(entry, in: visible) else {
+        guard !entry.isCustom, entry.laidOutRevision == nil || showsEstimate(entry, in: visible)
+        else {
             return false
         }
         let plan = entry.plan
@@ -1340,7 +1610,7 @@ package final class ReplyLayout {
     /// Lays out a block that has no units yet, one unit after another while `shouldContinue`
     /// returns `true` for the bottom of the units so far.
     private func layOutNow(at index: Int, while shouldContinue: (_ bottom: CGFloat) -> Bool) {
-        guard entries[index].laidOutRevision == nil else {
+        guard entries[index].laidOutRevision == nil, !entries[index].isCustom else {
             return
         }
         let result = Self.layOut(
@@ -1400,7 +1670,9 @@ package final class ReplyLayout {
     /// Takes the blocks that wait for layout and lays them out off the main actor.
     private func runJob() {
         let work = pending.compactMap { key, unit in
-            positions[key].map { self.work(at: $0, fromUnit: unit) }
+            positions[key].flatMap {
+                entries[$0].isCustom ? nil : self.work(at: $0, fromUnit: unit)
+            }
         }
         pending.removeAll()
         let generation = layoutGeneration
@@ -1437,6 +1709,9 @@ package final class ReplyLayout {
     /// A result that the block already shows, or an older one, changes nothing. If the units that
     /// the result builds on are gone, the block lays out again whole.
     private func install(_ result: LaidOutBlock, at index: Int) {
+        guard !entries[index].isCustom else {
+            return
+        }
         if let shown = entries[index].laidOutRevision,
             result.revision < shown || (result.revision == shown && !entries[index].isPartial)
         {
@@ -1558,7 +1833,9 @@ package final class ReplyLayout {
     /// Calls the code highlighter for a code block if lines of the block ended since the last
     /// call, or marks the block for another call once the running one returns.
     private func highlightIfNeeded(at index: Int) {
-        guard let codeHighlighter, entries[index].plan.rootKind == .code else {
+        guard let codeHighlighter, entries[index].plan.rootKind == .code,
+            entries[index].showsCodeColors
+        else {
             return
         }
         let counts = entries[index].plan.codeLineCounts
@@ -1639,7 +1916,7 @@ package final class ReplyLayout {
         if generation == entries[index].colorGeneration {
             entries[index].codeColors = result.colors
             if let line = result.firstChange {
-                layOutAgain(at: index, fromUnit: line / LayoutUnits.linesPerUnit)
+                colorsDidChange(at: index, fromLine: line)
                 startJob()
             }
         }
@@ -1669,6 +1946,9 @@ package final class ReplyLayout {
     /// changed, such as its colors.
     private func layOutAgain(at index: Int, fromUnit unit: Int) {
         let entry = entries[index]
+        guard !entry.isCustom else {
+            return
+        }
         let first = entry.firstUnitIndex == 0 ? min(unit, entry.units.count) : 0
         entries[index].revision += 1
         pending[entry.key] = min(pending[entry.key] ?? first, first)
@@ -1715,6 +1995,14 @@ package final class ReplyLayout {
             return .below(height: height)
         }
         let entry = entries[index]
+        guard anchor >= entry.top else {
+            return .aboveText(
+                y: anchor,
+                key: entry.key,
+                version: entry.version,
+                distanceBelowPadding: anchor - entry.top + padding(of: entry).top
+            )
+        }
         let unit = entry.units.partitioningIndex {
             entry.top + $0.offset + $0.layout.height > anchor
         }
@@ -1736,6 +2024,12 @@ package final class ReplyLayout {
             break
         case let .below(oldHeight):
             shift = height - oldHeight
+        case let .aboveText(y, key, version, distanceBelowPadding):
+            guard let index = positions[key], entries[index].version == version else {
+                break
+            }
+            let entry = entries[index]
+            shift = entry.top - padding(of: entry).top + distanceBelowPadding - y
         case let .inside(y, key, version, unit, distanceBelowUnit, distanceBelowBlock):
             guard let index = positions[key], entries[index].version == version else {
                 break
@@ -1749,6 +2043,380 @@ package final class ReplyLayout {
                 shift = entry.top + min(distanceBelowBlock, entry.height) - y
             }
         }
+        anchor += shift
         onChange?(shift)
+    }
+}
+
+extension ReplyLayout {
+    /// Starts, keeps or drops the views of renderers for the code blocks that a change can
+    /// close or alter.
+    ///
+    /// Every block above the last one has already closed, unless its records changed. A change
+    /// can therefore close only the blocks it changed and the block that was last before it. If
+    /// the change replaced the blocks or completed the reply, every block can close.
+    ///
+    /// - Parameters:
+    ///   - ids: The ids of the blocks whose records changed.
+    ///   - lastBlock: The key of the last block before the change, or `nil` if the reply had none.
+    ///   - all: Whether every block can have closed or changed.
+    /// - Returns: The index of the first code block whose height can have changed, or the number
+    ///   of entries if none can.
+    private func updateCustomBlocks(
+        changed ids: some Collection<UInt64>,
+        lastBlock: Key?,
+        all: Bool
+    ) -> Int {
+        guard !codeBlockRenderers.isEmpty else {
+            return entries.count
+        }
+        var indexes: Set<Int> = []
+        if all {
+            indexes = Set(0..<blockCount)
+        } else {
+            for key in ids.map({ Key(id: $0) }) + [lastBlock].compactMap(\.self) {
+                if let index = positions[key], index < blockCount {
+                    indexes.insert(index)
+                }
+            }
+        }
+        var first = entries.count
+        for index in indexes {
+            updateCustomBlock(at: index)
+            if entries[index].plan.rootKind == .code {
+                first = min(first, index)
+            }
+        }
+        return first
+    }
+
+    /// Starts, keeps or drops the view that a renderer of the app draws for a block.
+    ///
+    /// A block that a later block or the end of the reply closed stays closed. The first renderer
+    /// that draws the block's language takes it, a closed renderer only once the block has closed.
+    ///
+    /// - Returns: Whether the block's height can have changed.
+    @discardableResult
+    private func updateCustomBlock(at index: Int) -> Bool {
+        guard index < blockCount, entries[index].plan.rootKind == .code else {
+            return dropCustomBlock(at: index)
+        }
+        let wasClosed = entries[index].isClosed
+        if index < blockCount - 1 || isComplete {
+            entries[index].isClosed = true
+        }
+        let language = entries[index].plan.codeLanguage
+        var heightChanged = false
+        if let custom = entries[index].custom {
+            if custom.hasLanguage(language) {
+                if !wasClosed, entries[index].isClosed, custom.isLive {
+                    changedLiveBlocks.insert(entries[index].key)
+                    scheduleLiveFrame()
+                }
+                return false
+            }
+            heightChanged = dropCustomBlock(at: index)
+        }
+        guard let renderer = codeBlockRenderers.first(where: { $0.drawsBlocks(in: language) })
+        else {
+            return heightChanged
+        }
+        let serial = nextSerial
+        switch renderer.kind {
+        case .closed:
+            guard entries[index].isClosed else {
+                return heightChanged
+            }
+            nextSerial += 1
+            entries[index].custom = CustomBlock(
+                serial: serial,
+                renderer: renderer,
+                language: language,
+                content: .awaitingCode
+            )
+            joinCode(at: index)
+            return heightChanged
+        case .streaming:
+            nextSerial += 1
+            let code = MarkdownStreamingCode(language: language)
+            entries[index].custom = CustomBlock(
+                serial: serial,
+                renderer: renderer,
+                language: language,
+                content: .streaming(code, renderer.makeView(code: code), .init())
+            )
+            dropUnits(at: index)
+            buildLines(at: index)
+            return true
+        case .uiKit:
+            nextSerial += 1
+            entries[index].custom = CustomBlock(
+                serial: serial,
+                renderer: renderer,
+                language: language,
+                content: .uiKit
+            )
+            dropUnits(at: index)
+            return true
+        }
+    }
+
+    /// Drops the view that a renderer draws for a block, so that the built-in block draws the
+    /// block again.
+    ///
+    /// - Returns: Whether the block's height can have changed.
+    @discardableResult
+    private func dropCustomBlock(at index: Int) -> Bool {
+        guard entries[index].custom != nil else {
+            return false
+        }
+        changedLiveBlocks.remove(entries[index].key)
+        let wasCustom = entries[index].isCustom
+        entries[index].custom = nil
+        guard wasCustom else {
+            return false
+        }
+        let plan = entries[index].plan
+        entries[index].estimate = estimateHeight(of: plan, units: 0..<plan.count)
+        layOutAgain(at: index, fromUnit: 0)
+        return true
+    }
+
+    /// Forgets a measurement of zero points once it no longer holds, so that the block shows
+    /// what it showed before its view was first measured.
+    ///
+    /// The surface finds the views to measure by their area, and a block without height has
+    /// none. A live block takes its estimated height and a closed block shows the built-in block
+    /// until the view is measured again.
+    ///
+    /// - Returns: Whether the block's height changed.
+    @discardableResult
+    private func forgetEmptyMeasurement(at index: Int) -> Bool {
+        guard let custom = entries[index].custom, custom.height == 0 else {
+            return false
+        }
+        entries[index].custom?.height = nil
+        let plan = entries[index].plan
+        entries[index].estimate = estimateHeight(of: plan, units: 0..<plan.count)
+        layOutAgain(at: index, fromUnit: 0)
+        return true
+    }
+
+    /// Lets go of a block's laid-out units once a renderer's view shows the block in their place.
+    private func dropUnits(at index: Int) {
+        pending[entries[index].key] = nil
+        entries[index].units = []
+        entries[index].measureContentWidth()
+        entries[index].firstUnitIndex = 0
+        entries[index].laidOutRevision = nil
+        entries[index].isPartial = false
+        let plan = entries[index].plan
+        let isLive = entries[index].custom?.isLive ?? false
+        entries[index].estimate = isLive ? estimateHeight(of: plan, units: 0..<plan.count) : 0
+    }
+
+    /// Brings a renderer's view up to date after a change to the records of its block.
+    ///
+    /// The records of a closed block do not change, so a change means that the block had not
+    /// closed, and its view goes until the block closes again.
+    private func customBlockDidChange(at index: Int, fromRecord record: Int) {
+        guard let custom = entries[index].custom else {
+            return
+        }
+        switch custom.content {
+        case .awaitingCode, .closed:
+            dropCustomBlock(at: index)
+            entries[index].isClosed = false
+        case .streaming:
+            markLinesStale(at: index, from: entries[index].plan.codeLine(holding: record))
+        case .uiKit:
+            changedLiveBlocks.insert(entries[index].key)
+            scheduleLiveFrame()
+        }
+        if entries[index].custom?.isLive == true {
+            let plan = entries[index].plan
+            entries[index].estimate = estimateHeight(of: plan, units: 0..<plan.count)
+        }
+    }
+
+    /// Shows new highlighter colors of a block from one of its lines.
+    private func colorsDidChange(at index: Int, fromLine line: Int) {
+        if entries[index].isCustom {
+            markLinesStale(at: index, from: line)
+        } else {
+            layOutAgain(at: index, fromUnit: line / LayoutUnits.linesPerUnit)
+        }
+    }
+
+    /// Joins the code of a closed block off the main actor, then has the renderer make its view.
+    private func joinCode(at index: Int) {
+        let entry = entries[index]
+        guard let serial = entry.custom?.serial else {
+            return
+        }
+        let units = entry.plan.units(from: 0)
+        let lineCount = entry.plan.codeLineCounts.all
+        let key = entry.key
+        let version = entry.version
+        runningCustomBuilds += 1
+        schedule { [weak self] in
+            Task { [weak self] in
+                let text = await Self.joinCode(of: units, lineCount: lineCount)
+                self?.finishCode(text, key: key, version: version, serial: serial)
+            }
+        }
+    }
+
+    private func finishCode(_ text: String, key: Key, version: UInt64, serial: UInt64) {
+        runningCustomBuilds -= 1
+        defer { resumeIdleWaiters() }
+        guard let index = positions[key], entries[index].version == version,
+            let custom = entries[index].custom, custom.serial == serial,
+            case .awaitingCode = custom.content
+        else {
+            return
+        }
+        let code = MarkdownCode(text: text, language: custom.language)
+        entries[index].custom?.content = .closed(custom.renderer.makeView(code: code))
+        onChange?(0)
+    }
+
+    /// Marks the lines of a streaming block from one of them as changed and builds them again.
+    private func markLinesStale(at index: Int, from line: Int) {
+        guard let custom = entries[index].custom,
+            case .streaming(let code, let view, var lines) = custom.content
+        else {
+            return
+        }
+        lines.firstStaleLine = min(lines.firstStaleLine ?? line, line)
+        entries[index].custom?.content = .streaming(code, view, lines)
+        buildLines(at: index)
+    }
+
+    /// Builds the changed lines of a streaming block off the main actor, unless a build for the
+    /// block runs already.
+    private func buildLines(at index: Int) {
+        guard let custom = entries[index].custom,
+            case .streaming(let code, let view, var lines) = custom.content,
+            let first = lines.firstStaleLine, !lines.isBuilding
+        else {
+            return
+        }
+        lines.firstStaleLine = nil
+        lines.isBuilding = true
+        entries[index].custom?.content = .streaming(code, view, lines)
+        let plan = entries[index].plan
+        let firstUnit = min(first / LayoutUnits.linesPerUnit, plan.count - 1)
+        let units = plan.units(from: firstUnit)
+        let lineCount = plan.codeLineCounts.all
+        let colors = entries[index].codeColors.lines
+        let style = CodeLineStyle(self.style.code)
+        let key = entries[index].key
+        let version = entries[index].version
+        let serial = custom.serial
+        runningCustomBuilds += 1
+        schedule { [weak self] in
+            Task { [weak self] in
+                let built = await Self.makeLines(
+                    of: units,
+                    firstUnit: firstUnit,
+                    from: first,
+                    lineCount: lineCount,
+                    colors: colors,
+                    style: style
+                )
+                self?.finishLines(built, from: first, key: key, version: version, serial: serial)
+            }
+        }
+    }
+
+    private func finishLines(
+        _ built: [MarkdownCodeLine],
+        from first: Int,
+        key: Key,
+        version: UInt64,
+        serial: UInt64
+    ) {
+        runningCustomBuilds -= 1
+        defer { resumeIdleWaiters() }
+        guard let index = positions[key], entries[index].version == version,
+            let custom = entries[index].custom, custom.serial == serial,
+            case .streaming(let code, let view, var lines) = custom.content
+        else {
+            return
+        }
+        lines.isBuilding = false
+        if let pending = lines.pending, pending.first < first {
+            let pendingEnd = pending.first + pending.lines.count
+            if first <= pendingEnd {
+                lines.pending = (
+                    pending.first,
+                    Array(pending.lines.prefix(first - pending.first)) + built
+                )
+            } else {
+                lines.firstStaleLine = min(lines.firstStaleLine ?? pendingEnd, pendingEnd)
+            }
+        } else {
+            lines.pending = (first, built)
+        }
+        entries[index].custom?.content = .streaming(code, view, lines)
+        changedLiveBlocks.insert(key)
+        scheduleLiveFrame()
+        buildLines(at: index)
+    }
+
+    private func scheduleLiveFrame() {
+        guard !isLiveFrameScheduled else {
+            return
+        }
+        isLiveFrameScheduled = true
+        nextFrame { [weak self] in
+            self?.showLiveChanges()
+        }
+    }
+
+    /// Gives the views that show blocks while they stream the changes since the last frame, and
+    /// asks for their measurement.
+    ///
+    /// This runs at most once in each frame, however many updates arrived since the last one.
+    private func showLiveChanges() {
+        isLiveFrameScheduled = false
+        guard !changedLiveBlocks.isEmpty else {
+            return
+        }
+        let anchorLocation = locateAnchor()
+        var firstResized = entries.count
+        let keys = changedLiveBlocks
+        changedLiveBlocks = []
+        for key in keys {
+            guard let index = positions[key], var custom = entries[index].custom, custom.isLive
+            else {
+                continue
+            }
+            if case .streaming(let code, let view, var lines) = custom.content {
+                if let pending = lines.pending {
+                    code.replaceLines(from: pending.first, with: pending.lines)
+                    lines.pending = nil
+                }
+                code.setComplete(
+                    code.isComplete
+                        || entries[index].isClosed && lines.firstStaleLine == nil
+                            && !lines.isBuilding
+                )
+                custom.content = .streaming(code, view, lines)
+            }
+            custom.heights = [:]
+            entries[index].custom = custom
+            entries[index].liveRevision += 1
+            if forgetEmptyMeasurement(at: index) {
+                firstResized = min(firstResized, index)
+            }
+        }
+        if firstResized < entries.count {
+            restack(from: firstResized)
+            report(anchorLocation)
+        } else {
+            onChange?(0)
+        }
     }
 }
