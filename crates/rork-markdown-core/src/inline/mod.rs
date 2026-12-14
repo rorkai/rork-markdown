@@ -514,13 +514,18 @@ impl Inlines {
             }
             Read::Found { end, www } => {
                 let shown = &text[self.cursor..end];
+                let address = if self.pipes {
+                    escape::decode(&shown.replace("\\|", "|"))
+                } else {
+                    escape::decode(shown)
+                };
                 Outcome::Act(Act::Bare {
                     start: self.cursor,
                     end,
                     destination: if www {
-                        format!("http://{shown}")
+                        format!("http://{address}")
                     } else {
-                        shown.to_owned()
+                        address
                     },
                 })
             }
@@ -1069,8 +1074,9 @@ impl Inlines {
         interrupts
     }
 
-    /// Shows a URL or an email address without angle brackets from `start` to `end` as a link,
-    /// after the model takes back the text of the local part that showed before the cursor.
+    /// Shows a URL or an email address without angle brackets from `start` to `end` as a link to
+    /// `destination`, after the model takes back the text of the local part that showed before the
+    /// cursor. The character references in a URL show as the text they stand for.
     fn bare_link(
         &mut self,
         model: &mut Model,
@@ -1084,15 +1090,11 @@ impl Inlines {
         }
         let mut link = record(Kind::Link, at(source, start), at(source, end));
         link.flags = 1;
-        link.values[0] = if self.pipes {
-            model.intern(&destination.replace("\\|", "|"))
-        } else {
-            model.intern(destination)
-        };
+        link.values[0] = model.intern(destination);
         let depth = model.depth();
         model.open(link);
         let mut run = Run::new(start);
-        show_text(model, source, &mut run, end, self.pipes);
+        show_decoded(model, source, &mut run, end, self.pipes);
         model.close(depth);
         self.run = Run::new(end);
         self.delimiters.note(2);
@@ -1559,28 +1561,33 @@ fn autolink(
     model.open(link);
     let mut run = Run::new(content.start);
     if found == Found::Uri {
-        let mut index = content.start;
-        while let Some(ampersand) = text[index..content.end]
-            .find('&')
-            .map(|offset| index + offset)
-        {
-            let mut shown = String::new();
-            match escape::reference(text, ampersand, &mut shown) {
-                Some(end) if end <= content.end => {
-                    show_text(model, source, &mut run, ampersand, pipes);
-                    let mut replaced =
-                        record(Kind::Replaced, at(source, ampersand), at(source, end));
-                    replaced.values[0] = model.intern(&shown);
-                    model.push(replaced);
-                    run = Run::new(end);
-                    index = end;
-                }
-                _ => index = ampersand + 1,
+        show_decoded(model, source, &mut run, content.end, pipes);
+    } else {
+        show_text(model, source, &mut run, content.end, pipes);
+    }
+    model.close(depth);
+}
+
+/// Shows the text from the end of `run` up to `to` the way `show_text` does, with each character
+/// reference that ends by `to` shown as the text it stands for.
+fn show_decoded(model: &mut Model, source: &Source, run: &mut Run, to: usize, pipes: bool) {
+    let text = source.text();
+    let mut index = run.end;
+    while let Some(ampersand) = text[index..to].find('&').map(|offset| index + offset) {
+        let mut shown = String::new();
+        match escape::reference(text, ampersand, &mut shown) {
+            Some(end) if end <= to => {
+                show_text(model, source, run, ampersand, pipes);
+                let mut replaced = record(Kind::Replaced, at(source, ampersand), at(source, end));
+                replaced.values[0] = model.intern(&shown);
+                model.push(replaced);
+                *run = Run::new(end);
+                index = end;
             }
+            _ => index = ampersand + 1,
         }
     }
-    show_text(model, source, &mut run, content.end, pipes);
-    model.close(depth);
+    show_text(model, source, run, to, pipes);
 }
 
 /// Returns whether a run of `byte` can open and whether it can close, given the characters
