@@ -3,8 +3,9 @@ public import SwiftUI
 /// The look of one kind of block, such as a heading or a code block.
 ///
 /// A block style receives the default look of its blocks as `configuration.content` and returns
-/// it with the changes it wants. A property that no style sets keeps the default, and the default
-/// color and line height are those of the reply's text.
+/// it with the changes it wants. A property that no style sets keeps the default. Headings take
+/// their default color and line height from the reply's text. Code blocks have a color and a line
+/// height of their own.
 ///
 /// ```swift
 /// struct ChatHeadingStyle: MarkdownHeadingStyle {

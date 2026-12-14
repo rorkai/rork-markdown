@@ -7,9 +7,9 @@ public import SwiftUI
 /// every update of its text. Until math gets a style of its own, it takes the font, color and
 /// line height of this style as well, but not its padding or its background.
 ///
-/// The lines of a code block at the top level of the reply do not wrap. When a line is wider
-/// than the block, the reader scrolls the block sideways, and the row with the language stays in
-/// place.
+/// The lines of a code block at the top level of the reply wrap only past 100,000 points. When a
+/// line is wider than the block, the reader scrolls the block sideways, and the row with the
+/// language stays in place.
 @MainActor
 @preconcurrency
 public protocol MarkdownCodeBlockStyle {

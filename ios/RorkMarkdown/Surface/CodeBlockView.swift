@@ -286,4 +286,18 @@ private struct HeaderLayout: Equatable {
     var width: CGFloat
     var header: CodeHeaderStyle?
     var padding: BlockPadding
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        guard lhs.width == rhs.width, lhs.header == rhs.header, lhs.padding == rhs.padding else {
+            return false
+        }
+        switch (lhs.language, rhs.language) {
+        case (nil, nil):
+            return true
+        case let (left?, right?):
+            return left.unicodeScalars.elementsEqual(right.unicodeScalars)
+        default:
+            return false
+        }
+    }
 }

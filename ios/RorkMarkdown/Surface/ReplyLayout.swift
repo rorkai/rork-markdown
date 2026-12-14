@@ -187,6 +187,11 @@ package final class ReplyLayout {
     private var layoutGeneration: UInt64 = 0
     private var nextSerial: UInt64 = 1
     private var nextVersion: UInt64 = 1
+
+    /// The number of resets that made a block id name a different block.
+    ///
+    /// A view that keeps state for a block by its id drops that state when the count changes.
+    package private(set) var resets: UInt64 = 0
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
 
     /// The number of highlighter calls that have not returned yet.
@@ -867,6 +872,7 @@ package final class ReplyLayout {
     /// A view that already drew the reply keeps it marked as drawn, so a measurement at another
     /// width still leaves the layout alone.
     private func forgetBlocks() {
+        resets += 1
         entries = []
         positions = [:]
         pending = [:]
@@ -1356,6 +1362,11 @@ package final class ReplyLayout {
             return 0
         }
         let (characters, paragraphs) = plan.textCounts(ofUnits: units)
+        if plan.rootKind == .code {
+            let font = style.code.font
+            let distance = style.code.lineHeight.requestedDistance(for: font) ?? font.lineHeight
+            return (CGFloat(max(1, paragraphs)) * distance).rounded(.up)
+        }
         let font = style.body.font
         let charactersPerLine = max(1, width / (font.pointSize * 0.5))
         let lines = CGFloat(max(1, paragraphs)) + CGFloat(characters) / charactersPerLine

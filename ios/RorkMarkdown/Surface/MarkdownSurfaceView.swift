@@ -42,11 +42,7 @@ package final class MarkdownSurfaceView: UIView {
                 }
             }
             removeAllLayers()
-            codeOffsets = [:]
-            for confirmation in copyConfirmations.values {
-                confirmation.cancel()
-            }
-            copyConfirmations = [:]
+            forgetCodeBlocks()
             pendingScroll = .none
             clearSelection()
             replyDidChange(anchorShift: 0)
@@ -184,6 +180,9 @@ package final class MarkdownSurfaceView: UIView {
 
     /// The waits that end the check marks of copy buttons, by the ids of their blocks.
     private var copyConfirmations: [UInt64: Task<Void, Never>] = [:]
+
+    /// The reply's ``ReplyLayout/resets`` when the view last dropped the state of its code blocks.
+    private var codeBlockResets: UInt64 = 0
 
     /// The clock that times how long a copy button shows its check mark.
     package var copyConfirmationClock: any Clock<Duration> = ContinuousClock()
@@ -330,6 +329,9 @@ package final class MarkdownSurfaceView: UIView {
     /// A collection view sets a cell's reply before it gives the cell its frame, so drawing here
     /// would lay out the first screen of the wrong area.
     private func replyDidChange(anchorShift: CGFloat) {
+        if let reply, reply.resets != codeBlockResets {
+            forgetCodeBlocks()
+        }
         invalidateIntrinsicContentSize()
         cachedElements = nil
         setNeedsLayout()
@@ -492,16 +494,7 @@ package final class MarkdownSurfaceView: UIView {
             guard let visible, drawing.width > 0 else {
                 return [(0, drawing.minX..<drawing.maxX)]
             }
-            let width = MarkdownSurfaceView.codeColumnWidth
-            let margin = (visible.upperBound - visible.lowerBound) / 2
-            let count = Int((drawing.width / width).rounded(.up))
-            let first = Int(((visible.lowerBound - margin - drawing.minX) / width).rounded(.down))
-            let last = Int(((visible.upperBound + margin - drawing.minX) / width).rounded(.down))
-            let needed = max(0, first)...min(count - 1, max(0, last))
-            return needed.map { index in
-                let lower = drawing.minX + CGFloat(index) * width
-                return (index, lower..<min(drawing.maxX, lower + width))
-            }
+            return MarkdownSurfaceView.codeColumns(of: drawing, near: visible)
         }
 
         /// Returns how far in points a column lies to the side of the visible part.
@@ -521,6 +514,35 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// A long line then needs tiles only for the part near the visible area, however wide it is.
     nonisolated static let codeColumnWidth: CGFloat = 512
+
+    /// Returns the columns of a code block's unit that lie within half the card's width of the
+    /// part that the reader sees.
+    ///
+    /// A unit narrower than the block has no columns once the reader scrolls past its end.
+    ///
+    /// - Parameters:
+    ///   - drawing: The area that the unit draws, in the unit's coordinates.
+    ///   - visible: The horizontal range that the reader sees, in the unit's coordinates.
+    /// - Returns: Each column's index and horizontal range, from left to right.
+    package nonisolated static func codeColumns(
+        of drawing: CGRect,
+        near visible: Range<CGFloat>
+    ) -> [(index: Int, span: Range<CGFloat>)] {
+        let width = codeColumnWidth
+        let margin = (visible.upperBound - visible.lowerBound) / 2
+        let count = Int((drawing.width / width).rounded(.up))
+        let first = Int(((visible.lowerBound - margin - drawing.minX) / width).rounded(.down))
+        let last = Int(((visible.upperBound + margin - drawing.minX) / width).rounded(.down))
+        let lowest = max(0, first)
+        let highest = min(count - 1, last)
+        guard lowest <= highest else {
+            return []
+        }
+        return (lowest...highest).map { index in
+            let lower = drawing.minX + CGFloat(index) * width
+            return (index, lower..<min(drawing.maxX, lower + width))
+        }
+    }
 
     /// Returns the host of a unit's tiles.
     ///
@@ -620,8 +642,10 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Copies the code of a block to the general pasteboard and shows a check mark on its copy
     /// button for ``CodeBlockView/copyConfirmation``.
+    ///
+    /// An empty block leaves the pasteboard as it is.
     func copyCode(of id: UInt64) {
-        guard let code = reply?.code(ofBlock: id) else {
+        guard let code = reply?.code(ofBlock: id), !code.isEmpty else {
             return
         }
         UIPasteboard.general.string = code
@@ -638,6 +662,17 @@ package final class MarkdownSurfaceView: UIView {
             self?.copyConfirmations[id] = nil
             self?.codeViews[id]?.showsCopied = false
         }
+    }
+
+    /// Drops the scroll offsets and check marks of code blocks, so that a block that reuses an id
+    /// starts unscrolled and without a check mark.
+    private func forgetCodeBlocks() {
+        codeBlockResets = reply?.resets ?? 0
+        codeOffsets = [:]
+        for confirmation in copyConfirmations.values {
+            confirmation.cancel()
+        }
+        copyConfirmations = [:]
     }
 
     /// Returns whether a code block's copy button shows its check mark.
