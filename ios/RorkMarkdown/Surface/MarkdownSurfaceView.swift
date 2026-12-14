@@ -579,21 +579,11 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Gives the SwiftUI views of renderers the environment of the view that shows the reply.
     ///
-    /// A new view always gets the latest environment. Views on screen get it only when
-    /// `updatesShownViews` is `true`. SwiftUI cannot compare two environments, so passing one
-    /// with every streamed change of the text would update every view each time.
+    /// New views and the views that exist already get it.
     ///
-    /// - Parameters:
-    ///   - environment: The environment that the views read.
-    ///   - updatesShownViews: Whether the views on screen take the environment now.
-    package func setRendererEnvironment(
-        _ environment: EnvironmentValues,
-        updatesShownViews: Bool
-    ) {
+    /// - Parameter environment: The environment that the views read.
+    package func setRendererEnvironment(_ environment: EnvironmentValues) {
         rendererEnvironment = environment
-        guard updatesShownViews else {
-            return
-        }
         for host in customHosts.values {
             host.setEnvironment(environment)
         }

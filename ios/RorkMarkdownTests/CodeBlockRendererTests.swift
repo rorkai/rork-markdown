@@ -509,29 +509,37 @@ func liveBlockStaysCompleteWhileRestyled() async throws {
     #expect(code.isComplete)
 }
 
-/// Records the Dynamic Type sizes that the views of ``SizeRenderer`` read.
-@MainActor
-private final class SizeProbe {
-    var sizes: [DynamicTypeSize] = []
+extension EnvironmentValues {
+    /// A value that a test sets around a reply and that the views of its renderers read.
+    @Entry var replyPhase = ""
 }
 
-/// Shows the Dynamic Type size of its environment and records it.
-private struct SizeReader: View {
-    let probe: SizeProbe
+/// Records what the views of ``EnvironmentRenderer`` read from their environment.
+@MainActor
+private final class EnvironmentProbe {
+    var sizes: [DynamicTypeSize] = []
+    var phases: [String] = []
+}
+
+/// Shows the Dynamic Type size and the reply phase of its environment and records them.
+private struct EnvironmentReader: View {
+    let probe: EnvironmentProbe
     @Environment(\.dynamicTypeSize) private var size
+    @Environment(\.replyPhase) private var phase
 
     var body: some View {
         probe.sizes.append(size)
-        return Text(verbatim: "\(size)")
+        probe.phases.append(phase)
+        return Text(verbatim: "\(size) \(phase)")
     }
 }
 
-/// Draws closed code blocks with a ``SizeReader``.
-private struct SizeRenderer: MarkdownCodeBlockRenderer {
-    let probe: SizeProbe
+/// Draws closed code blocks with an ``EnvironmentReader``.
+private struct EnvironmentRenderer: MarkdownCodeBlockRenderer {
+    let probe: EnvironmentProbe
 
     func makeBody(code: MarkdownCode) -> some View {
-        SizeReader(probe: probe)
+        EnvironmentReader(probe: probe)
     }
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
@@ -539,32 +547,71 @@ private struct SizeRenderer: MarkdownCodeBlockRenderer {
     }
 }
 
+/// A SwiftUI view in a window, laid out until it shows what a test waits for.
 @MainActor
-@Test("A view that a renderer draws reads a text size that changes together with the text")
-func rendererViewReadsTextSizeThatChangesWithText() async throws {
-    let probe = SizeProbe()
-    func reply(_ text: String, size: DynamicTypeSize) -> AnyView {
-        AnyView(
-            Markdown("```swift\nlet a = 1\n```\n\n" + text, isComplete: false)
-                .markdownCodeBlockRenderer(SizeRenderer(probe: probe))
-                .dynamicTypeSize(size)
-        )
+private final class HostedView {
+    let controller: UIHostingController<AnyView>
+    private let window: UIWindow
+
+    init(_ view: AnyView) throws {
+        controller = UIHostingController(rootView: view)
+        window = try makeWindow()
+        window.rootViewController = controller
+        window.isHidden = false
     }
-    let controller = UIHostingController(rootView: reply("One", size: .large))
-    let window = try makeWindow()
-    window.rootViewController = controller
-    window.isHidden = false
+
+    /// Lays the window out until a condition holds, for at most five seconds.
     func settle(until condition: () -> Bool) async throws {
         for _ in 0..<500 where !condition() {
             window.layoutIfNeeded()
             try await Task.sleep(for: .milliseconds(10))
         }
     }
-    try await settle { probe.sizes.last == .large }
+}
+
+@MainActor
+@Test("A view that a renderer draws reads a text size that changes together with the text")
+func rendererViewReadsTextSizeThatChangesWithText() async throws {
+    let probe = EnvironmentProbe()
+    func reply(_ text: String, size: DynamicTypeSize) -> AnyView {
+        AnyView(
+            Markdown("```swift\nlet a = 1\n```\n\n" + text, isComplete: false)
+                .markdownCodeBlockRenderer(EnvironmentRenderer(probe: probe))
+                .dynamicTypeSize(size)
+        )
+    }
+    let hosted = try HostedView(reply("One", size: .large))
+    try await hosted.settle { probe.sizes.last == .large }
     try #require(probe.sizes.last == .large)
 
-    controller.rootView = reply("One two", size: .xxxLarge)
-    try await settle { probe.sizes.last == .xxxLarge }
+    hosted.controller.rootView = reply("One two", size: .xxxLarge)
+    try await hosted.settle { probe.sizes.last == .xxxLarge }
 
     #expect(probe.sizes.last == .xxxLarge)
+}
+
+@MainActor
+@Test("A view that a renderer draws reads app values that change together with the text")
+func rendererViewReadsValuesThatChangeWithText() async throws {
+    let probe = EnvironmentProbe()
+    func reply(_ text: String, isComplete: Bool, phase: String) -> AnyView {
+        AnyView(
+            Markdown("```swift\nlet a = 1\n```\n\n" + text, isComplete: isComplete)
+                .markdownCodeBlockRenderer(EnvironmentRenderer(probe: probe))
+                .environment(\.replyPhase, phase)
+        )
+    }
+    let hosted = try HostedView(reply("One", isComplete: false, phase: "first"))
+    try await hosted.settle { probe.phases.last == "first" }
+    try #require(probe.phases.last == "first")
+
+    hosted.controller.rootView = reply("One two", isComplete: false, phase: "streaming")
+    try await hosted.settle { probe.phases.last == "streaming" }
+
+    #expect(probe.phases.last == "streaming")
+
+    hosted.controller.rootView = reply("One two three", isComplete: true, phase: "done")
+    try await hosted.settle { probe.phases.last == "done" }
+
+    #expect(probe.phases.last == "done")
 }
