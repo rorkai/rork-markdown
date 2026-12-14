@@ -30,10 +30,25 @@ pub struct References {
     hasher: RandomState,
     /// The bytes of destinations and titles that reference links copied so far.
     expanded: usize,
+    /// The copies that links made since the model last started to show a paragraph.
+    copies: Vec<Copy>,
+    /// The copies that the links of a paragraph made before its record went, with how many links
+    /// made each. While the model reads the paragraph's lines once more, the same links take them
+    /// over without counting their bytes again.
+    paid: HashMap<Copy, usize>,
+}
+
+/// A link that copied a definition, by the hash of its normalized label and the end of its text
+/// in the reply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct Copy {
+    label: u64,
+    end: usize,
 }
 
 impl References {
-    /// Returns the bytes that the definitions and the missed labels reserve on the heap.
+    /// Returns the bytes that the definitions, the missed labels and the copies that links made
+    /// since the model last started to show a paragraph reserve on the heap.
     pub fn memory(&self) -> usize {
         self.definitions.capacity() * size_of::<(String, Definition)>()
             + self
@@ -46,6 +61,8 @@ impl References {
                 })
                 .sum::<usize>()
             + self.missed.capacity() * size_of::<u64>()
+            + self.copies.capacity() * size_of::<Copy>()
+            + self.paid.capacity() * size_of::<(Copy, usize)>()
     }
 
     /// Adds a definition under a normalized label, unless an earlier definition holds that label.
@@ -62,18 +79,52 @@ impl References {
     /// or past [`EXPANSION_FLOOR`], whichever is larger. A long definition that many short links
     /// name would otherwise make the model and its patches grow with the square of the reply.
     /// The bound depends only on where the link ends, so a reply that streams in decides each
-    /// link as one push of the same text does.
+    /// link as one push of the same text does. A link that [`References::take_back`] lets take
+    /// over an earlier copy counts nothing.
     pub fn expand(&mut self, label: &str, end: usize) -> Option<&Definition> {
+        let hash = self.hasher.hash_one(label);
         let Some(definition) = self.definitions.get(label) else {
-            self.missed.insert(self.hasher.hash_one(label));
+            self.missed.insert(hash);
             return None;
         };
-        let expanded = self.expanded + definition.destination.len() + definition.title.len();
-        if expanded > end.max(EXPANSION_FLOOR) {
-            return None;
+        let copy = Copy { label: hash, end };
+        if let Some(count) = self.paid.get_mut(&copy).filter(|count| **count > 0) {
+            *count -= 1;
+        } else {
+            let expanded = self.expanded + definition.destination.len() + definition.title.len();
+            if expanded > end.max(EXPANSION_FLOOR) {
+                return None;
+            }
+            self.expanded = expanded;
         }
-        self.expanded = expanded;
+        self.copies.push(copy);
         Some(definition)
+    }
+
+    /// Starts to note the copies that links make anew, as the model starts to show a paragraph.
+    pub fn track(&mut self) {
+        self.copies.clear();
+    }
+
+    /// Lets the links of the paragraph that the model started to show last take over the copies
+    /// they made, once its record goes and before the model reads its lines once more.
+    ///
+    /// A link takes over a copy when it has the same label and ends at the same byte. The caller
+    /// calls [`References::settle`] once the model has read the lines again.
+    pub fn take_back(&mut self) {
+        for copy in self.copies.drain(..) {
+            *self.paid.entry(copy).or_default() += 1;
+        }
+    }
+
+    /// Ends what [`References::take_back`] started.
+    ///
+    /// A copy that no link took over stays counted. Its link may have gone out in a patch already
+    /// and may not show now, as when a table splits its label across two cells, so a reply cannot
+    /// send a long destination again with each such line. The copies go with their storage, so
+    /// that the next paragraph read again costs time in proportion to its own links.
+    pub fn settle(&mut self) {
+        self.paid = HashMap::new();
     }
 
     /// Returns whether a definition holds a normalized label, and remembers the label when none
@@ -101,6 +152,8 @@ impl References {
     pub fn restart(&mut self) {
         self.missed = HashSet::new();
         self.expanded = 0;
+        self.copies = Vec::new();
+        self.paid = HashMap::new();
     }
 }
 

@@ -552,3 +552,33 @@ fn a_reset_shows_what_a_new_parser_shows_and_takes_more_text_after_a_finish() {
     let blocks = deliver(&mut consumer, &parser, &mut length, patch.as_deref());
     assert_eq!(blocks, parsed("# New\n\n- a\n- b\n- c\n", false));
 }
+
+#[test]
+fn a_paragraph_read_again_charges_its_reference_links_once() {
+    let definition = format!("[r]: /{}\n\n", "a".repeat(60_000));
+    for text in ["[r] | B\n--|--\n", "- [x] [r]\n  ---\n"] {
+        assert!(
+            parsed(&format!("{definition}{text}"), true).contains("link "),
+            "{text:?}"
+        );
+    }
+    let mut parser = Parser::new();
+    parser.push(definition.replace("[r]", "[a|b]").as_bytes());
+    let sent: Vec<usize> = (0..3)
+        .map(|_| {
+            let line = parser.push(b"x [a|b] y\n").map_or(0, |patch| patch.len());
+            parser.push(b"--|--\n\n");
+            line
+        })
+        .collect();
+    assert!(
+        sent[0] > 60_000 && sent[1..].iter().all(|&bytes| bytes < 1_000),
+        "{sent:?}"
+    );
+    let mut parser = Parser::new();
+    parser.push(format!("[a|b]: /{0}\n[c|d]: /{0}\n\n", "a".repeat(40_000)).as_bytes());
+    parser.push(b"x [a|b] [c\\|d]\n");
+    parser.push(b"--|--\n\n");
+    let last = parser.push(b"[a|b]\n\n").map_or(0, |patch| patch.len());
+    assert!(last < 1_000, "{last} bytes");
+}
