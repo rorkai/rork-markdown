@@ -2277,7 +2277,7 @@ impl Row {
     }
 
     /// Reads the row's line up to `to` and lets the model show it, in a table at `depth` whose
-    /// columns and open cell `cells` gives.
+    /// column alignments and shared inline scanner `cells` lends.
     fn feed(
         &mut self,
         model: &mut Model,

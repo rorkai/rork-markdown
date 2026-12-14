@@ -274,7 +274,8 @@ enum BareLink {
     /// A URL, whose character references the destination resolves. A `www.` URL gains
     /// `http://`.
     Url { www: bool },
-    /// An email address, which gains `mailto:` unless it starts with a protocol of its own.
+    /// An email address, which gains `mailto:` unless the text it shows holds a `mailto:` or
+    /// `xmpp:` of its own.
     Email { prefixed: bool },
 }
 
