@@ -342,6 +342,10 @@ package struct LayoutStyle: Sendable {
     ///
     /// Lengths grow with the text size. Indents stop at twice their default length, so that a
     /// nested list keeps room for its text at the largest sizes.
+    ///
+    /// With Bold Text on, every font apart from the code span's is heavier, as ``weight(_:for:)``
+    /// describes. Strong text takes the bold face of its font, which a semibold font already is,
+    /// so a heavier code span would look the same as a strong one.
     package static func standard(for traits: UITraitCollection) -> LayoutStyle {
         func font(_ style: UIFont.TextStyle, weight: UIFont.Weight = .regular) -> UIFont {
             let base = UIFont.preferredFont(forTextStyle: style, compatibleWith: traits)
@@ -349,7 +353,7 @@ package struct LayoutStyle: Sendable {
                 return base
             }
             let descriptor = base.fontDescriptor.addingAttributes([
-                .traits: [UIFontDescriptor.TraitKey.weight: weight]
+                .traits: [UIFontDescriptor.TraitKey.weight: Self.weight(weight, for: traits)]
             ])
             return UIFont(descriptor: descriptor, size: base.pointSize)
         }
@@ -420,17 +424,43 @@ package struct LayoutStyle: Sendable {
 }
 
 extension LayoutStyle {
+    /// The weights of the system font from the lightest to the heaviest.
+    private static let weights: [UIFont.Weight] = [
+        .ultraLight, .thin, .light, .regular, .medium, .semibold, .bold, .heavy, .black,
+    ]
+
+    /// Returns the weight that text of a weight takes under the legibility weight of a trait
+    /// collection.
+    ///
+    /// With Bold Text on, the weight is two steps heavier on the scale from ultralight to black,
+    /// and black at most. The system's text styles and SwiftUI's fonts turn heavier the same way on
+    /// iOS 26.5, where regular turns semibold, semibold turns heavy and bold turns black
+    /// (2026-12-14). A weight between two steps counts as the heavier one.
+    ///
+    /// - Parameters:
+    ///   - weight: The weight of the text with Bold Text off.
+    ///   - traits: The traits whose legibility weight decides.
+    /// - Returns: The weight to draw the text in.
+    package static func weight(_ weight: UIFont.Weight, for traits: UITraitCollection)
+        -> UIFont.Weight
+    {
+        guard traits.legibilityWeight == .bold else {
+            return weight
+        }
+        let step = weights.firstIndex { $0.rawValue >= weight.rawValue } ?? weights.count - 1
+        return weights[min(step + 2, weights.count - 1)]
+    }
+
     /// Returns the font of code blocks, the system's monospaced font at 15 points scaled with
     /// the body text.
     ///
-    /// With Bold Text on, the font is semibold, as the system's text styles are.
+    /// With Bold Text on, the font is semibold, as ``weight(_:for:)`` describes.
     ///
     /// - Parameter traits: The traits whose content size and legibility weight the font follows.
     /// - Returns: The font at the content size of `traits`.
     package static func codeFont(for traits: UITraitCollection) -> UIFont {
         let size = UIFontMetrics(forTextStyle: .body).scaledValue(for: 15, compatibleWith: traits)
-        let weight: UIFont.Weight = traits.legibilityWeight == .bold ? .semibold : .regular
-        return UIFont.monospacedSystemFont(ofSize: size, weight: weight)
+        return UIFont.monospacedSystemFont(ofSize: size, weight: weight(.regular, for: traits))
     }
 
     /// Returns the distance between the baselines of code.
