@@ -1510,10 +1510,6 @@ fn show_text(model: &mut Model, source: &Source, run: &mut Run, to: usize, pipes
     model.show(source, run, to);
 }
 
-/// Shows an autolink that covers `range`, in content that a table reads when `pipes` says so.
-///
-/// The character references in a URI autolink show as the text they stand for, both in its
-/// destination and in its text.
 /// Returns whether the last character that a code span with this content shows may be part of
 /// a mailbox name. A line ending shows as a space, and a space at each end of content that is
 /// not all spaces shows nothing.
@@ -1530,6 +1526,10 @@ fn code_ends_in_mailbox(content: &[u8]) -> bool {
     character_before(shown, shown.len()).is_some_and(mailbox_character)
 }
 
+/// Shows an autolink that covers `range`, in content that a table reads when `pipes` says so.
+///
+/// The character references in a URI autolink show as the text they stand for, both in its
+/// destination and in its text.
 fn autolink(
     model: &mut Model,
     source: &Source,
