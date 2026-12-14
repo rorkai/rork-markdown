@@ -86,7 +86,7 @@ lint:
 	$(XTASK) doc-comments "$$documentation" && exit $$swift
 	$(XTASK) rust-source --root "$(ROOT)"
 	$(XTASK) markdown --root "$(ROOT)"
-	$(TYPOS) --config "$(ROOT)/_typos.toml" "$(ROOT)"
+	$(TYPOS) --config "$(ROOT)/.typos.toml" "$(ROOT)"
 
 check-message:
 	$(XTASK) commit-message "$(MESSAGE)"
