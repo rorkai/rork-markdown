@@ -212,6 +212,56 @@ extension ReplyLayout {
         return ReplyTextPosition(unit: unit.id, offset: offset)
     }
 
+    /// Returns the position a number of lines above or below another, nearest to the horizontal
+    /// place of its caret.
+    ///
+    /// A caret in a code block at the root keeps its place past the edge of the block's card, so
+    /// a move from a part of a line that the card hides keeps its column.
+    ///
+    /// - Parameters:
+    ///   - position: The position to start from.
+    ///   - lines: The number of lines to move, which is negative to move up.
+    ///   - offsets: The horizontal content offset in points of each code block at the root, by
+    ///     the block's id.
+    /// - Returns: The position, or `nil` if the move leaves the reply or the reply removed or
+    ///   replaced the block of `position`.
+    package func position(
+        _ position: ReplyTextPosition,
+        movedByLines lines: Int,
+        scrolledBy offsets: [UInt64: CGFloat] = [:]
+    ) -> ReplyTextPosition? {
+        guard var caret = scrolledCaretRect(at: position, by: offsets) else {
+            return nil
+        }
+        var current = position
+        for _ in 0..<lines.magnitude {
+            let y = lines < 0 ? caret.minY - 1 : caret.maxY + 1
+            guard y >= 0, y < height,
+                let next = closestPosition(to: CGPoint(x: caret.midX, y: y), scrolledBy: offsets),
+                let nextCaret = scrolledCaretRect(at: next, by: offsets)
+            else {
+                return nil
+            }
+            current = next
+            caret = nextCaret
+        }
+        return current
+    }
+
+    /// Returns the caret at a position, moved by its code block's scroll offset but not cut to
+    /// the block's card.
+    private func scrolledCaretRect(
+        at position: ReplyTextPosition,
+        by offsets: [UInt64: CGFloat]
+    ) -> CGRect? {
+        guard let resolved = resolve(position) else {
+            return nil
+        }
+        let unit = resolved.unit
+        return unit.layout.caretRect(at: resolved.offset)
+            .offsetBy(dx: -offset(of: unit, in: offsets), dy: unit.top)
+    }
+
     /// Returns the number of UTF-16 code units from one position to another, with the line break
     /// between two units counted as one.
     ///

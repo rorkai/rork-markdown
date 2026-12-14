@@ -218,3 +218,14 @@ func scrolledCodeKeepsSelectionInsideItsCard() async throws {
     #expect(reply.distance(from: positions[0], to: positions[1]) > 0)
     #expect(reply.distance(from: positions[1], to: positions[2]) > 0)
 }
+
+@MainActor
+@Test("Moving down from a part of a code line past the card's edge keeps the column")
+func movingDownKeepsHiddenCodeColumn() async throws {
+    let line = String(repeating: "abcdefghij", count: 10)
+    let surface = MarkdownSurfaceView(frame: .zero)
+    surface.reply = await laidOutReply("```\n\(line)\n\(line)\n```").layout
+    let start = try #require(surface.position(from: surface.beginningOfDocument, offset: 60))
+    let below = try #require(surface.position(from: start, in: .down, offset: 1))
+    #expect(surface.offset(from: start, to: below) == 101)
+}

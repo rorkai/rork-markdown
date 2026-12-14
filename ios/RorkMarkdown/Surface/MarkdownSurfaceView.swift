@@ -20,8 +20,8 @@ package import UIKit
 ///
 /// Each code block near the visible area sits on a ``CodeBlockView`` card. The card shows the
 /// block's language and a copy button, and its tiles scroll sideways when its lines are wider
-/// than the card. The view keeps the horizontal offset of each block, so the selection and the
-/// frames that VoiceOver reads move with the code.
+/// than the card. The view keeps the horizontal offset of each block, so the selection moves with
+/// the code. VoiceOver reads each unit of the block in a frame as wide as the card.
 ///
 /// If ``allowsTextSelection`` is on, the reader selects text with a long press or a double tap
 /// and copies it from the edit menu, as in a text view that cannot be edited.

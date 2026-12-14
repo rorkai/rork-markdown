@@ -115,26 +115,15 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
             return self.position(position, movedByCharacters: offset)
         case .up, .down:
             guard let reply, let start = self.position(position),
-                var caret = reply.caretRect(at: start, scrolledBy: codeOffsets)
+                let moved = reply.position(
+                    start,
+                    movedByLines: direction == .up ? -offset : offset,
+                    scrolledBy: codeOffsets
+                )
             else {
                 return nil
             }
-            var current = start
-            for _ in 0..<offset {
-                let y = direction == .up ? caret.minY - 1 : caret.maxY + 1
-                guard y >= 0, y < reply.height,
-                    let next = reply.closestPosition(
-                        to: CGPoint(x: caret.midX, y: y),
-                        scrolledBy: codeOffsets
-                    ),
-                    let nextCaret = reply.caretRect(at: next, scrolledBy: codeOffsets)
-                else {
-                    return nil
-                }
-                current = next
-                caret = nextCaret
-            }
-            return SurfaceTextPosition(current)
+            return SurfaceTextPosition(moved)
         @unknown default:
             return nil
         }
