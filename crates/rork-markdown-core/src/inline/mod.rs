@@ -113,17 +113,18 @@ pub struct Inlines {
     plain: usize,
     /// The end of the latest construct that may show a character of a mailbox name right before
     /// an email address. That is a run that could open and closed nothing, which is any run of
-    /// `_` and a run of `*` or `~` after such a character, or an escape or a character reference
-    /// that shows such a character.
+    /// `_` and a run of `*` or `~` after such a character on its line, or an escape or a character
+    /// reference that shows such a character.
     ///
     /// An address that starts at this offset would read as part of a longer one, so it shows as
     /// text rather than as a link to part of what the reader sees. comrak 1.4.0 links all of
     /// `first._last@example.com` when the run of `_` never matches, and only the part after the
     /// run when it does (2026-12-13), and only later text decides that.
     joined: usize,
-    /// The length of the run of `_` that ends at `joined`, or 0 for anything else. An
-    /// address after such a run still links when a run of `_` of this length ends its domain and
-    /// closes emphasis, because the two runs then match and neither shows.
+    /// The length of the run of `_` that ends at `joined` when no character of a mailbox name
+    /// comes right before the run, or 0 for anything else. An address after such a run still
+    /// links when a run of `_` of this length ends its domain and closes emphasis, because the
+    /// two runs then match and neither shows.
     joined_run: usize,
     /// The end of the domain of the last `www.` URL that failed. Every `www.` that starts inside
     /// that domain fails too, so the cursor does not read the domain again for each of them.
@@ -1023,15 +1024,14 @@ impl Inlines {
             self.apply(model, source, &mut matches, None);
             self.matches = matches;
         }
-        let bytes = source.text().as_bytes();
-        if open && !found {
-            if byte == b'_' {
-                self.joined = end;
-                self.joined_run = end - start;
-            } else if start > 0 && mailbox_byte(bytes[start - 1]) {
-                self.joined = end;
-                self.joined_run = 0;
-            }
+        let connected = start > self.first && mailbox_byte(source.text().as_bytes()[start - 1]);
+        if open && !found && (byte == b'_' || connected) {
+            self.joined = end;
+            self.joined_run = if byte == b'_' && !connected {
+                end - start
+            } else {
+                0
+            };
         }
         open || found
     }

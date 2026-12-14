@@ -448,36 +448,49 @@ impl Email {
 /// Returns whether what shows from `end`, right after a domain and any periods after it, seems
 /// to continue the domain. Returns `None` while the bytes that decide it can still arrive.
 ///
-/// An escape continues the domain when it shows `@`, or `.`, `-` or `_` before a letter or a
-/// digit. A character reference continues it when it shows a character of an address, and so
-/// does a character that [`joins`] the letters before it.
+/// An escape continues the domain when it shows `@`. It also does when it shows `.`, `-` or `_`
+/// and the character after it is an ASCII letter or digit or passes [`shows_address`]. Without
+/// an escape, the domain continues only when what follows passes [`shows_address`]. An ASCII
+/// letter after the periods does not count, so an ellipsis between an address and the next word
+/// leaves the address linked.
 fn continues(bytes: &[u8], end: usize, limit: usize, closed: bool) -> Option<bool> {
-    if end == limit {
-        return if closed { Some(false) } else { None };
-    }
-    let arrived = |offset: usize| bytes.get(end + offset).filter(|_| end + offset < limit);
-    match bytes[end] {
-        b'\\' => match (arrived(1), arrived(2)) {
-            (None, _) | (Some(b'.' | b'-' | b'_'), None) if !closed => None,
+    if end < limit && bytes[end] == b'\\' {
+        let arrived = |offset: usize| bytes.get(end + offset).filter(|_| end + offset < limit);
+        return match (arrived(1), arrived(2)) {
+            (None, _) if !closed => None,
             (Some(b'@'), _) => Some(true),
-            (Some(b'.' | b'-' | b'_'), Some(next)) => Some(next.is_ascii_alphanumeric()),
+            (Some(b'.' | b'-' | b'_'), Some(next)) if next.is_ascii_alphanumeric() => Some(true),
+            (Some(b'.' | b'-' | b'_'), _) => shows_address(bytes, end + 2, limit, closed),
             _ => Some(false),
-        },
+        };
+    }
+    shows_address(bytes, end, limit, closed)
+}
+
+/// Returns whether what shows from `at` starts with a character reference that shows a
+/// character of an address, or with a character that [`joins`] the letters before it. Returns
+/// `None` while the bytes that decide it can still arrive.
+fn shows_address(bytes: &[u8], at: usize, limit: usize, closed: bool) -> Option<bool> {
+    let undecided = || if closed { Some(false) } else { None };
+    if at == limit {
+        return undecided();
+    }
+    match bytes[at] {
         b'&' => {
             let mut state = Reference::Start;
-            let mut next = end + 1;
+            let mut next = at + 1;
             loop {
-                let Some(&byte) = arrived(next - end) else {
-                    return if closed { Some(false) } else { None };
-                };
-                match state.step(byte) {
+                if next == limit {
+                    return undecided();
+                }
+                match state.step(bytes[next]) {
                     Step::Continue => next += 1,
                     Step::Fail => return Some(false),
                     Step::Done => break,
                 }
             }
             let mut buffer = [0; 4];
-            let shown = std::str::from_utf8(&bytes[end + 1..next])
+            let shown = std::str::from_utf8(&bytes[at + 1..next])
                 .ok()
                 .and_then(|name| state.text(name, &mut buffer))
                 .and_then(|shown| shown.chars().next());
@@ -487,7 +500,7 @@ fn continues(bytes: &[u8], end: usize, limit: usize, closed: bool) -> Option<boo
                     || joins(character)
             }))
         }
-        byte if !byte.is_ascii() => Some(character_at(bytes, end, limit).is_some_and(joins)),
+        byte if !byte.is_ascii() => Some(character_at(bytes, at, limit).is_some_and(joins)),
         _ => Some(false),
     }
 }

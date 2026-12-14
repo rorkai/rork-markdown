@@ -249,12 +249,16 @@ fn an_address_that_the_text_shown_next_to_it_would_continue_shows_as_text() {
         "first@example.&#99;om",
         "o'brien@example.com",
         "ops&amp;alerts@example.com",
+        "ops+_alerts@example.com_",
+        "user@sub.example\\.&#99;om",
     ] {
         assert!(!parsed(text, true).contains("link "), "{text}");
     }
     assert!(parsed("_alerts@example.com_", true).contains("link 1..19"));
     assert!(parsed("请联系a@example.com", true).contains("link 3..16"));
     assert!(parsed("'a@example.com'", true).contains("link 1..14"));
+    assert!(parsed("|**a@example.com**|\n|-|\n", true).contains("link 3..16"));
+    assert!(parsed("a@example.com...then", true).contains("link 0..13"));
 }
 
 #[test]
