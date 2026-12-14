@@ -52,7 +52,7 @@ package struct PatchRecord: Equatable, Sendable {
     package var end: UInt32
 
     /// The four values, whose meaning depends on the kind.
-    package var values: [UInt32]
+    package var values: RecordValues
 
     /// The strings that the values reference, in the order of the values.
     package var strings: [String]
@@ -65,7 +65,7 @@ package struct PatchRecord: Equatable, Sendable {
         size: UInt32,
         start: UInt32,
         end: UInt32,
-        values: [UInt32],
+        values: RecordValues,
         strings: [String]
     ) {
         self.kind = kind
@@ -76,6 +76,71 @@ package struct PatchRecord: Equatable, Sendable {
         self.end = end
         self.values = values
         self.strings = strings
+    }
+}
+
+/// The four values of a record, whose meaning depends on the record's kind.
+///
+/// The values live inside the record, so a record allocates nothing for them when it is decoded,
+/// copied or released. A reply can hold tens of thousands of records. An array literal with fewer
+/// than four values leaves the rest at 0.
+package struct RecordValues: RandomAccessCollection, MutableCollection, Hashable, Sendable,
+    ExpressibleByArrayLiteral
+{
+    private var value0: UInt32 = 0
+    private var value1: UInt32 = 0
+    private var value2: UInt32 = 0
+    private var value3: UInt32 = 0
+
+    /// Creates four values that are all 0.
+    package init() {}
+
+    /// Creates the four values in order.
+    package init(_ value0: UInt32, _ value1: UInt32, _ value2: UInt32, _ value3: UInt32) {
+        self.value0 = value0
+        self.value1 = value1
+        self.value2 = value2
+        self.value3 = value3
+    }
+
+    /// Creates the values from at most four elements, and leaves the rest at 0.
+    package init(arrayLiteral elements: UInt32...) {
+        precondition(elements.count <= 4, "A record holds four values.")
+        for (index, element) in elements.enumerated() {
+            self[index] = element
+        }
+    }
+
+    /// The index of the first value, which is always 0.
+    package var startIndex: Int {
+        0
+    }
+
+    /// The index past the last value, which is always 4.
+    package var endIndex: Int {
+        4
+    }
+
+    /// Accesses a value by its index from 0 to 3.
+    package subscript(position: Int) -> UInt32 {
+        get {
+            switch position {
+            case 0: value0
+            case 1: value1
+            case 2: value2
+            case 3: value3
+            default: preconditionFailure("A record holds four values.")
+            }
+        }
+        set {
+            switch position {
+            case 0: value0 = newValue
+            case 1: value1 = newValue
+            case 2: value2 = newValue
+            case 3: value3 = newValue
+            default: preconditionFailure("A record holds four values.")
+            }
+        }
     }
 }
 
@@ -124,7 +189,7 @@ package enum PatchOperation: Sendable {
         index: UInt32,
         kind: RecordKind,
         flags: UInt16,
-        values: [UInt32],
+        values: RecordValues,
         strings: [String]
     )
 
@@ -308,15 +373,19 @@ private struct PatchBytes {
         guard offset >= 0, offset <= bytes.count - width else {
             return nil
         }
-        var value: Value = 0
-        for index in (offset..<offset + width).reversed() {
-            value = value << 8 | Value(bytes[index])
+        let value = bytes.withUnsafeBytes {
+            $0.loadUnaligned(fromByteOffset: offset, as: Value.self)
         }
-        return value
+        return Value(littleEndian: value)
     }
 
-    func values(at offset: Int) -> [UInt32] {
-        (0..<4).map { load(UInt32.self, at: offset + $0 * 4) ?? 0 }
+    func values(at offset: Int) -> RecordValues {
+        RecordValues(
+            load(UInt32.self, at: offset) ?? 0,
+            load(UInt32.self, at: offset + 4) ?? 0,
+            load(UInt32.self, at: offset + 8) ?? 0,
+            load(UInt32.self, at: offset + 12) ?? 0
+        )
     }
 }
 
@@ -545,21 +614,25 @@ private struct OperationReader {
         )
     }
 
-    private mutating func strings(kind: RecordKind, values: [UInt32]) throws(PatchFailure)
+    private mutating func strings(kind: RecordKind, values: RecordValues) throws(PatchFailure)
         -> [String]
     {
+        let count = kind.referenceCount
+        guard count > 0 else {
+            return []
+        }
         let pool = sections.strings
-        var ranges: [Range<Int>] = []
-        for reference in 0..<kind.referenceCount {
+        func poolRange(of reference: Int) -> Range<Int> {
             let offset = Int(values[reference * 2])
-            let length = Int(values[reference * 2 + 1])
-            guard offset + length <= pool.length else {
-                throw .stringReference
-            }
-            ranges.append(pool.offset + offset..<pool.offset + offset + length)
+            return pool.offset + offset..<pool.offset + offset + Int(values[reference * 2 + 1])
+        }
+        for reference in 0..<count where poolRange(of: reference).upperBound > pool.end {
+            throw .stringReference
         }
         var strings: [String] = []
-        for range in ranges {
+        strings.reserveCapacity(count)
+        for reference in 0..<count {
+            let range = poolRange(of: reference)
             let isPooled = range.count >= Self.minimumPooledLength
             if isPooled, let text = pooledStrings[range] {
                 strings.append(text)
