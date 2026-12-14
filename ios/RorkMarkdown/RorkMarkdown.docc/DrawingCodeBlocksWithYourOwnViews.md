@@ -51,7 +51,9 @@ Start with a ``MarkdownCodeBlockRenderer``. A chart or a diagram cannot draw hal
 and a block that waits until it closes costs nothing while the reply streams. A block closes once
 a later block starts or the reply is complete. The Markdown view then calls `makeBody(code:)` once
 for the block and measures the result once for each width. Your view sits in a layer of its own,
-so redrawing it never lays out the rest of the reply.
+so redrawing it never lays out the rest of the reply. While the reader scrolls, the Markdown view
+makes and measures the views within half a screen of the visible area when the main thread has
+time to spare. A view therefore usually replaces the built-in block before it comes on screen.
 
 Pick a ``MarkdownStreamingCodeBlockRenderer`` when the reader should watch a short block take
 shape, such as a terminal session of a few dozen lines. Your view reads a

@@ -29,6 +29,11 @@ package struct PlacedCustomBlock {
 
     /// Counts the updates of a streaming block's code, which change at most once in each frame.
     package let revision: UInt64
+
+    /// Counts the times that the reply dropped the heights measured for the view.
+    ///
+    /// A height measured earlier still applies while this number stays the same.
+    package let heightGeneration: UInt64
 }
 
 /// What draws a code block in place of the built-in block.
@@ -53,6 +58,9 @@ struct CustomBlock {
     /// The height that the reply gives the view, which is the latest measurement, or `nil`
     /// before the first.
     var height: CGFloat?
+
+    /// Counts the times that the reply dropped ``heights``.
+    var heightGeneration: UInt64 = 0
 
     enum Content {
         /// A closed block whose code is being joined off the main actor.

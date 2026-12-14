@@ -8,6 +8,7 @@ import UIKit
 @MainActor
 private final class RendererProbe {
     var closedViews = 0
+    var uiKitViews = 0
     var streamingCode: MarkdownStreamingCode?
 }
 
@@ -614,4 +615,71 @@ func rendererViewReadsValuesThatChangeWithText() async throws {
     try await hosted.settle { probe.phases.last == "done" }
 
     #expect(probe.phases.last == "done")
+}
+
+/// Counts the UIKit views it makes, each of which asks for a height of 40 points.
+private struct CountingViewRenderer: MarkdownCodeBlockViewRepresentable {
+    let probe: RendererProbe
+
+    func makeUIView(language: String?) -> FixedHeightView {
+        probe.uiKitViews += 1
+        return FixedHeightView()
+    }
+
+    func append(_ code: String, to view: FixedHeightView) {}
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.probe === rhs.probe
+    }
+}
+
+/// A view that asks for a height of 40 points at any width.
+private final class FixedHeightView: UIView {
+    override func sizeThatFits(_ size: CGSize) -> CGSize {
+        CGSize(width: size.width, height: 40)
+    }
+}
+
+/// A time in seconds that a test sets.
+@MainActor
+private final class TestTime {
+    var now = 0.0
+}
+
+@MainActor
+@Test("A layout pass past its frame budget makes one view and leaves the rest for spare time")
+func layoutPassLeavesViewsForSpareTime() async throws {
+    let time = TestTime()
+    let queue = SpareTimeQueue(now: { time.now })
+    let probe = RendererProbe()
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    document.layout.codeBlockRenderers = [CodeBlockRenderer(CountingViewRenderer(probe: probe))]
+    let blocks = (1...25).map { "```swift\nlet value\($0) = \($0)\n```" }
+    document.update(text: blocks.joined(separator: "\n\n"), isComplete: true)
+    await document.layout.laidOut()
+    let window = try makeWindow()
+    let surface = MarkdownSurfaceView(
+        frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 4_000)
+    )
+    surface.spareTimeQueue = queue
+    surface.reply = document.layout
+    func measuredViews() -> Int {
+        document.layout.customBlocks(in: wholeReply(of: document)).count { !$0.needsHeight }
+    }
+
+    time.now = 1
+    window.addSubview(surface)
+    window.isHidden = false
+    surface.layoutIfNeeded()
+
+    #expect(probe.uiKitViews == 1)
+    #expect(measuredViews() == 1)
+
+    for _ in 0..<200 where queue.hasWaitingWork {
+        queue.startTurn()
+        queue.doWaitingWork()
+    }
+
+    #expect(probe.uiKitViews == 25)
+    #expect(measuredViews() == 25)
 }

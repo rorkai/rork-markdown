@@ -19,6 +19,16 @@ final class CustomBlockHost {
     /// received any.
     var receivedRevision: UInt64?
 
+    /// Whether the view has been measured.
+    private(set) var isMeasured = false
+
+    /// A height measured before the reply takes it, with the width and the
+    /// ``PlacedCustomBlock/heightGeneration`` that it was measured for.
+    private var heightAhead: (height: CGFloat, width: CGFloat, generation: UInt64)?
+
+    /// The size that the view laid itself out at while it was hidden, or `nil` if it has not.
+    private(set) var hiddenLayoutSize: CGSize?
+
     private let controller: UIHostingController<AnyView>?
     private let root: AnyView?
     private let renderer: CodeBlockRenderer?
@@ -86,6 +96,7 @@ final class CustomBlockHost {
     /// If the surface placed a SwiftUI view before, the view first applies the changes that it
     /// has not drawn yet, such as new lines of a live block. The height then includes them.
     func height(at width: CGFloat) -> CGFloat {
+        isMeasured = true
         let size = CGSize(width: width, height: .greatestFiniteMagnitude)
         guard let controller else {
             return view.sizeThatFits(size).height
@@ -94,6 +105,32 @@ final class CustomBlockHost {
             view.layoutIfNeeded()
         }
         return controller.sizeThatFits(in: size).height
+    }
+
+    /// Measures the view ahead of the reply, which takes the height in a later turn of the main
+    /// run loop.
+    func measureAhead(at width: CGFloat, generation: UInt64) {
+        heightAhead = (height(at: width), width, generation)
+    }
+
+    /// Returns the height that ``measureAhead(at:generation:)`` measured, or `nil` if it measured
+    /// none at the width or the reply has dropped the block's heights since.
+    func heightAhead(at width: CGFloat, generation: UInt64) -> CGFloat? {
+        guard let heightAhead, heightAhead.width == width, heightAhead.generation == generation
+        else {
+            return nil
+        }
+        return heightAhead.height
+    }
+
+    /// Lays out and draws a hidden view at the size it will show at.
+    ///
+    /// A SwiftUI view draws its content the first time that it lays out. Doing that before the
+    /// reply shows the view keeps it out of the turn that moves the blocks below.
+    func layOutWhileHidden(at size: CGSize) {
+        view.bounds.size = size
+        view.layoutIfNeeded()
+        hiddenLayoutSize = size
     }
 
     /// Gives a UIKit view the code of its block that arrived since its last call.

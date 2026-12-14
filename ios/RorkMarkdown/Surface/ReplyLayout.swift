@@ -708,6 +708,7 @@ package final class ReplyLayout {
         var hasCustomBlocks = false
         for index in entries.indices where entries[index].custom != nil {
             entries[index].custom?.heights = [:]
+            entries[index].custom?.heightGeneration += 1
             forgetEmptyMeasurement(at: index)
             markLinesStale(at: index, from: 0)
             hasCustomBlocks = true
@@ -850,7 +851,8 @@ package final class ReplyLayout {
                         content: content,
                         needsHeight: custom.heights[width] == nil,
                         isShown: entry.isCustom,
-                        revision: entry.liveRevision
+                        revision: entry.liveRevision,
+                        heightGeneration: custom.heightGeneration
                     )
                 )
             }
@@ -869,21 +871,43 @@ package final class ReplyLayout {
     ///   - height: The height in points.
     ///   - id: The id of the block.
     package func setHeight(_ height: CGFloat, ofCustomBlock id: UInt64) {
-        guard let index = positions[Key(id: id)], entries[index].custom != nil else {
+        setHeights([id: height])
+    }
+
+    /// Records the heights that renderers' views ask for at the reply's width, and shows each
+    /// view in place of its built-in block from then on.
+    ///
+    /// The blocks below the views move once for all of them. The time this takes therefore
+    /// grows with the number of blocks in the reply plus the number of heights, not with their
+    /// product.
+    ///
+    /// - Parameter heights: The heights in points, by the ids of their blocks.
+    package func setHeights(_ heights: [UInt64: CGFloat]) {
+        var anchorLocation: AnchorLocation?
+        var firstChange: Int?
+        for (id, height) in heights {
+            guard let index = positions[Key(id: id)], entries[index].custom != nil else {
+                continue
+            }
+            let height = height.isFinite ? max(0, height) : 0
+            entries[index].custom?.heights[width] = height
+            let wasCustom = entries[index].isCustom
+            guard !wasCustom || entries[index].custom?.height != height else {
+                continue
+            }
+            if firstChange == nil {
+                anchorLocation = locateAnchor()
+            }
+            entries[index].custom?.height = height
+            if !wasCustom {
+                dropUnits(at: index)
+            }
+            firstChange = min(firstChange ?? index, index)
+        }
+        guard let firstChange else {
             return
         }
-        let height = height.isFinite ? max(0, height) : 0
-        entries[index].custom?.heights[width] = height
-        let wasCustom = entries[index].isCustom
-        guard !wasCustom || entries[index].custom?.height != height else {
-            return
-        }
-        let anchorLocation = locateAnchor()
-        entries[index].custom?.height = height
-        if !wasCustom {
-            dropUnits(at: index)
-        }
-        restack(from: index)
+        restack(from: firstChange)
         report(anchorLocation)
     }
 
@@ -2406,6 +2430,7 @@ extension ReplyLayout {
                 custom.content = .streaming(code, view, lines)
             }
             custom.heights = [:]
+            custom.heightGeneration += 1
             entries[index].custom = custom
             entries[index].liveRevision += 1
             if forgetEmptyMeasurement(at: index) {
