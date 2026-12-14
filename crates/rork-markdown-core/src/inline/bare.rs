@@ -19,8 +19,9 @@
 //! such a character, whether or not the run shows, and a run of `_` that may still show. A character that a mailbox name may hold but a local part may not, such as the
 //! `'` in `o'brien@example.com`, does it when more such text comes before it. After the domain,
 //! an escape or a reference that shows more of a domain does it, and so does a letter or a digit
-//! after a run of delimiters, which may show nothing, or after a `` ` `` or a `[` that may start
-//! a code span or a link. A letter outside ASCII that has case, or a
+//! after a run of delimiters, which may show nothing. A `` ` ``, a `[` or a `![` there does it
+//! too, because the code span, link or image it may start can show more of a domain, or show
+//! nothing and let the text after it run into the domain. A letter outside ASCII that has case, or a
 //! combining mark, does it on either side. comrak 1.4.0 also links no address next to a
 //! reference that shows such a character (2026-12-13).
 
@@ -415,11 +416,12 @@ impl Email {
     /// Returns whether what shows after the domain that ends at `end` seems to continue it, or
     /// `None` while the bytes that decide it can still arrive.
     ///
-    /// The check reads past the periods, the delimiters, the escaped `.`, `-` and `_`, and any
-    /// `` ` `` or `[` right after the domain. A delimiter may show nothing, an escape shows
-    /// punctuation that a domain may hold, and a `` ` `` or a `[` may start a code span or a link
-    /// whose text shows right after the domain. So after any of them a letter, a digit, `-` or `@`
-    /// continues the domain unless two periods come before it, as in an ellipsis. An escaped `@` continues it too, and so does
+    /// The check reads past the periods, the delimiters and the escaped `.`, `-` and `_` right
+    /// after the domain. A delimiter may show nothing and an escape shows punctuation that a
+    /// domain may hold, so after either a letter, a digit, `-` or `@` continues the domain unless
+    /// two periods come before it, as in an ellipsis. A `` ` ``, a `[` or a `![` among them
+    /// continues it whatever follows, because the code span, link or image it may start can show
+    /// anything, even nothing. An escaped `@` continues it too, and so does
     /// whatever passes [`shows_address`].
     fn continued(&mut self, bytes: &[u8], end: usize, limit: usize, closed: bool) -> Option<bool> {
         let undecided = if closed { Some(false) } else { None };
@@ -428,7 +430,12 @@ impl Email {
         while at < limit {
             match bytes[at] {
                 b'.' => gap.periods = gap.periods.saturating_add(1).min(2),
-                b'_' | b'*' | b'~' | b'`' | b'[' => gap.hides = true,
+                b'_' | b'*' | b'~' => gap.hides = true,
+                b'`' | b'[' => return Some(true),
+                b'!' => match bytes.get(at + 1).filter(|_| at + 1 < limit) {
+                    Some(b'[') => return Some(true),
+                    _ => break,
+                },
                 b'\\' => match bytes.get(at + 1).filter(|_| at + 1 < limit) {
                     None => break,
                     Some(b'@') => return Some(true),
@@ -446,7 +453,7 @@ impl Email {
             at += 1;
         }
         gap.after = at;
-        if at == limit || bytes[at] == b'\\' {
+        if at == limit || matches!(bytes[at], b'\\' | b'!') && at + 1 == limit {
             return undecided;
         }
         let byte = bytes[at];
@@ -567,8 +574,8 @@ struct Gap {
     after: usize,
     /// How many periods it shows, up to 2.
     periods: u8,
-    /// Whether it holds a delimiter, a `` ` `` or a `[`, which may show nothing, or an escape,
-    /// which shows punctuation that a domain may hold.
+    /// Whether it holds a delimiter, which may show nothing, or an escape, which shows
+    /// punctuation that a domain may hold.
     hides: bool,
 }
 

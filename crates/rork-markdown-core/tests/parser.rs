@@ -262,6 +262,9 @@ fn an_address_that_the_text_shown_next_to_it_would_continue_shows_as_text() {
         "first`+`tag@example.com",
         "first+tag@example.org`.uk`",
         "[first](https://example.com)+tag@example.com",
+        "ops@sub.example[](https://example.com).com",
+        "ops@sub.example![](https://example.com/a.png).com",
+        "ops@sub.example` .com `",
     ] {
         assert!(!parsed(text, true).contains("mailto:"), "{text}");
     }
