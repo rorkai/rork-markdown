@@ -552,6 +552,7 @@ package final class ReplyLayout {
             replaceBlocks(with: blocks, source: source)
             replacedBlocks = true
         } else {
+            let inserted = Set(changes.changedBlocks.keys.filter { positions[Key(id: $0)] == nil })
             firstMoved = min(
                 removeBlocks(changes.removedBlocks),
                 insertBlocks(changes.changedBlocks, from: blocks, source: source)
@@ -562,7 +563,7 @@ package final class ReplyLayout {
             if changed.allSatisfy({
                 $0.index < blockCount && blocks[$0.index].id == entries[$0.index].key.id
             }) {
-                for (index, record) in changed {
+                for (index, record) in changed where !inserted.contains(blocks[index].id) {
                     update(at: index, to: blocks[index], source: source, from: record)
                 }
             } else {
