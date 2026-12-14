@@ -234,6 +234,9 @@ extension ReplyLayout {
         guard let start = resolve(position) else {
             return nil
         }
+        guard lines != 0 else {
+            return position
+        }
         let caret = start.unit.layout.caretRect(at: start.offset)
         let startLines = start.unit.layout.lines
         var unit = start.unit

@@ -246,3 +246,13 @@ func lineMovesCountWrappedLines() async throws {
     #expect(surface.position(from: end, in: .up, offset: 1) != nil)
     #expect(surface.position(from: end, in: .up, offset: 2) == nil)
 }
+
+@MainActor
+@Test("Moving by no lines keeps the position at a change of direction")
+func zeroLineMoveKeepsPosition() async throws {
+    let surface = MarkdownSurfaceView(frame: .zero)
+    surface.reply = await laidOutReply("abc \u{05D0}\u{05D1}\u{05D2}\u{05D3} def").layout
+    let start = try #require(surface.position(from: surface.beginningOfDocument, offset: 8))
+    let moved = try #require(surface.position(from: start, in: .down, offset: 0))
+    #expect(surface.offset(from: start, to: moved) == 0)
+}
