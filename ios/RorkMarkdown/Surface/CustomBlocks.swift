@@ -189,9 +189,11 @@ extension ReplyLayout {
             var line = AttributedString(text)
             line.swiftUI.font = style.font
             line.swiftUI.foregroundColor = style.color
-            if index < colors.count {
+            if index < colors.count, !colors[index].isEmpty {
+                let starts = characterStarts(of: text)
                 for run in colors[index] {
-                    if let range = attributedRange(of: run.range, in: text, of: line) {
+                    if let range = attributedRange(of: run.range, from: starts, in: text, of: line)
+                    {
                         line[range].swiftUI.foregroundColor = run.color
                     }
                 }
@@ -215,23 +217,52 @@ extension ReplyLayout {
         return Array(lines[start..<end])
     }
 
-    /// Returns the range of an attributed line that covers UTF-16 offsets of its text, cut to
-    /// whole characters.
+    /// Returns the UTF-16 offset of each character of a line, followed by the line's length.
+    private nonisolated static func characterStarts(of text: String) -> [Int] {
+        var starts: [Int] = []
+        var offset = 0
+        for character in text {
+            starts.append(offset)
+            offset += character.utf16.count
+        }
+        starts.append(offset)
+        return starts
+    }
+
+    /// Finds the characters of a line that a highlighter's run colors.
+    ///
+    /// A character takes the color of the run that covers its first part, as in the built-in
+    /// block.
+    ///
+    /// - Parameters:
+    ///   - offsets: The UTF-16 offsets of the run in the line.
+    ///   - starts: The UTF-16 offsets of the line's characters, followed by its length.
+    ///   - text: The text of the line.
+    ///   - line: The attributed line made from `text`.
+    /// - Returns: The range of `line` with those characters, or `nil` if the run colors none.
     private nonisolated static func attributedRange(
         of offsets: Range<Int>,
+        from starts: [Int],
         in text: String,
         of line: AttributedString
     ) -> Range<AttributedString.Index>? {
+        let lowerIndex = starts.partitioningIndex { $0 >= offsets.lowerBound }
+        let upperIndex = starts.partitioningIndex { $0 >= offsets.upperBound }
         let utf16 = text.utf16
-        guard offsets.lowerBound >= 0, offsets.upperBound <= utf16.count,
-            !offsets.isEmpty
-        else {
+        guard lowerIndex < starts.count else {
             return nil
         }
-        let lower = utf16.index(utf16.startIndex, offsetBy: offsets.lowerBound)
-        let upper = utf16.index(utf16.startIndex, offsetBy: offsets.upperBound)
-        guard let start = AttributedString.Index(lower, within: line),
-            let end = AttributedString.Index(upper, within: line)
+        let lower = starts[lowerIndex]
+        let upper = upperIndex < starts.count ? starts[upperIndex] : utf16.count
+        guard lower < upper,
+            let start = AttributedString.Index(
+                utf16.index(utf16.startIndex, offsetBy: lower),
+                within: line
+            ),
+            let end = AttributedString.Index(
+                utf16.index(utf16.startIndex, offsetBy: upper),
+                within: line
+            )
         else {
             return nil
         }

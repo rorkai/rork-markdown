@@ -71,7 +71,8 @@ struct Scenario {
     /// Without `-scenario`, every kind runs once. `-scenario` takes a comma-separated list.
     /// `-highlight 1` colors the code of the streamed reply, `-code-lines 2000` sets the
     /// length of the code block of `stream-code`, and `-renderer streaming` draws code blocks
-    /// with a renderer of the kind that ``RendererKind`` names.
+    /// with a renderer of the kind that ``RendererKind`` names. The SwiftUI transcript always
+    /// draws the built-in block, so its runs have no renderer.
     static func parse(_ arguments: [String]) -> [Scenario] {
         var seconds = 30.0
         var highlightsCode = false
@@ -104,7 +105,7 @@ struct Scenario {
                 seconds: seconds,
                 highlightsCode: highlightsCode,
                 codeLines: codeLines,
-                renderer: renderer
+                renderer: $0 == .streamLongSwiftUI ? nil : renderer
             )
         }
     }

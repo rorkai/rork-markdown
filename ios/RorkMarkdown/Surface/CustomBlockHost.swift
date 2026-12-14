@@ -66,7 +66,8 @@ final class CustomBlockHost {
     ///   - id: The id of the block.
     ///   - reply: The reply that holds the block.
     /// - Returns: `false` if the block's code no longer starts with the code that the view
-    ///   received, so that the view needs replacing.
+    ///   received, or if that code now ends inside a character, so that the view needs
+    ///   replacing.
     func appendCode(ofBlock id: UInt64, in reply: ReplyLayout) -> Bool {
         guard let renderer else {
             return true
@@ -79,12 +80,16 @@ final class CustomBlockHost {
         if receivedLineCount == 0 {
             added = lines.joined(separator: "\n")
         } else {
-            guard let first = lines.first,
-                first.unicodeScalars.starts(with: receivedLastLine.unicodeScalars)
+            let scalars = receivedLastLine.unicodeScalars
+            guard let first = lines.first, first.unicodeScalars.starts(with: scalars),
+                let end = String.Index(
+                    first.unicodeScalars.index(first.startIndex, offsetBy: scalars.count),
+                    within: first
+                )
             else {
                 return false
             }
-            added = String(first.unicodeScalars.dropFirst(receivedLastLine.unicodeScalars.count))
+            added = String(first[end...])
             for line in lines.dropFirst() {
                 added += "\n" + line
             }

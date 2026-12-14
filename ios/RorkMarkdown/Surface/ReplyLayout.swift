@@ -183,6 +183,7 @@ package final class ReplyLayout {
                 if updateCustomBlock(at: index) || dropped {
                     firstChange = min(firstChange, index)
                 }
+                highlightIfNeeded(at: index)
             }
             restack(from: firstChange)
             report(anchorLocation)
@@ -530,6 +531,7 @@ package final class ReplyLayout {
         let completes = isComplete && !self.isComplete
         self.isComplete = isComplete
         let anchorLocation = locateAnchor()
+        let lastBlock = blockCount > 0 ? entries[blockCount - 1].key : nil
         var firstMoved = 0
         var replacedBlocks = false
         if changes.startsNewGeneration {
@@ -563,6 +565,7 @@ package final class ReplyLayout {
             firstMoved,
             updateCustomBlocks(
                 changed: changes.changedBlocks.keys,
+                lastBlock: lastBlock,
                 all: replacedBlocks || completes
             )
         )
@@ -683,9 +686,16 @@ package final class ReplyLayout {
     /// lines of a streaming block take the new code style.
     package func setStyle(_ style: LayoutStyle) {
         self.style = style
+        let anchorLocation = locateAnchor()
+        var hasCustomBlocks = false
         for index in entries.indices where entries[index].custom != nil {
             entries[index].custom?.heights = [:]
             markLinesStale(at: index, from: 0)
+            hasCustomBlocks = true
+        }
+        if hasCustomBlocks {
+            restack(from: 0)
+            report(anchorLocation)
         }
         layOutEverythingAgain()
     }
@@ -2008,12 +2018,21 @@ extension ReplyLayout {
     /// Starts, keeps or drops the views of renderers for the code blocks that a change can
     /// close or alter.
     ///
-    /// Only the changed blocks and the block before the last one can close, unless the change
-    /// replaced the blocks or completed the reply.
+    /// Every block above the last one has already closed, unless its records changed. A change
+    /// can therefore close only the blocks it changed and the block that was last before it. If
+    /// the change replaced the blocks or completed the reply, every block can close.
     ///
+    /// - Parameters:
+    ///   - ids: The ids of the blocks whose records changed.
+    ///   - lastBlock: The key of the last block before the change, or `nil` if the reply had none.
+    ///   - all: Whether every block can have closed or changed.
     /// - Returns: The index of the first code block whose height can have changed, or the number
     ///   of entries if none can.
-    private func updateCustomBlocks(changed ids: some Collection<UInt64>, all: Bool) -> Int {
+    private func updateCustomBlocks(
+        changed ids: some Collection<UInt64>,
+        lastBlock: Key?,
+        all: Bool
+    ) -> Int {
         guard !codeBlockRenderers.isEmpty else {
             return entries.count
         }
@@ -2021,13 +2040,10 @@ extension ReplyLayout {
         if all {
             indexes = Set(0..<blockCount)
         } else {
-            for id in ids {
-                if let index = positions[Key(id: id)], index < blockCount {
+            for key in ids.map({ Key(id: $0) }) + [lastBlock].compactMap(\.self) {
+                if let index = positions[key], index < blockCount {
                     indexes.insert(index)
                 }
-            }
-            if blockCount >= 2 {
-                indexes.insert(blockCount - 2)
             }
         }
         var first = entries.count
@@ -2308,12 +2324,17 @@ extension ReplyLayout {
     /// Gives the views that show blocks while they stream the changes since the last frame, and
     /// asks for their measurement.
     ///
-    /// This runs at most once in each frame, however many updates arrived since the last one.
+    /// This runs at most once in each frame, however many updates arrived since the last one. If
+    /// a view measured zero points, its block takes the estimated height until the view is
+    /// measured again. The surface finds the views to measure by their area, and a block without
+    /// height has none.
     private func showLiveChanges() {
         isLiveFrameScheduled = false
         guard !changedLiveBlocks.isEmpty else {
             return
         }
+        let anchorLocation = locateAnchor()
+        var firstResized = entries.count
         let keys = changedLiveBlocks
         changedLiveBlocks = []
         for key in keys {
@@ -2332,9 +2353,18 @@ extension ReplyLayout {
                 custom.content = .streaming(code, view, lines)
             }
             custom.heights = [:]
+            if custom.height == 0 {
+                custom.height = nil
+                firstResized = min(firstResized, index)
+            }
             entries[index].custom = custom
             entries[index].liveRevision += 1
         }
-        onChange?(0)
+        if firstResized < entries.count {
+            restack(from: firstResized)
+            report(anchorLocation)
+        } else {
+            onChange?(0)
+        }
     }
 }

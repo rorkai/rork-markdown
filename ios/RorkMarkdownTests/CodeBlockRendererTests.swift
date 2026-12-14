@@ -1,5 +1,6 @@
 import RorkMarkdown
 import SwiftUI
+import Synchronization
 import Testing
 import UIKit
 
@@ -116,6 +117,48 @@ func lastCodeBlockClosesLater() async {
 }
 
 @MainActor
+@Test("A code block at the end of a streaming reply closes when one update adds several blocks")
+func lastCodeBlockClosesOnLongAppend() async {
+    let probe = RendererProbe()
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    document.layout.codeBlockRenderers = [CodeBlockRenderer(CountingRenderer(probe: probe))]
+    let code = "Intro\n\n```swift\nlet a = 1\n```\n\n"
+    document.update(text: code, isComplete: false)
+    await document.layout.laidOut()
+    document.update(text: code + "Hello\n\nWorld", isComplete: false)
+    await document.layout.laidOut()
+
+    #expect(probe.closedViews == 1)
+}
+
+@MainActor
+@Test("A live view that measured zero points is measured again when its code grows")
+func zeroHeightLiveViewMeasuresAgain() async throws {
+    let frames = Frames()
+    let probe = RendererProbe()
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        nextFrame: { frames.schedule($0) }
+    )
+    document.layout.codeBlockRenderers = [CodeBlockRenderer(LineRenderer(probe: probe))]
+    document.update(text: "```swift\nlet a = 1", isComplete: false)
+    await document.layout.laidOut()
+    frames.run()
+    let block = try #require(document.layout.customBlocks(in: wholeReply(of: document)).first)
+    document.layout.setHeight(0, ofCustomBlock: block.id)
+
+    document.update(text: "```swift\nlet a = 1\nlet b = 2", isComplete: false)
+    await document.layout.laidOut()
+    frames.run()
+    let grown = document.layout.customBlocks(in: wholeReply(of: document))
+
+    #expect(document.layout.height > 0)
+    #expect(grown.map(\.id) == [block.id])
+    #expect(grown.first?.needsHeight == true)
+}
+
+@MainActor
 @Test("Streamed lines reach a live view in one change per frame")
 func liveLinesChangeOncePerFrame() async throws {
     let frames = Frames()
@@ -202,4 +245,122 @@ func customBlockKeepsReadingOrder() async throws {
     }
 
     #expect(labels == ["Before", "let a = 1", "After"])
+}
+
+/// Colors the first four Unicode scalars of a block's code.
+private struct PrefixHighlighter: MarkdownCodeHighlighter {
+    func highlights(for code: MarkdownCode) -> [MarkdownCodeHighlight] {
+        let scalars = code.text.unicodeScalars
+        guard scalars.count >= 4 else {
+            return []
+        }
+        let end = scalars.index(scalars.startIndex, offsetBy: 4)
+        return [MarkdownCodeHighlight(range: code.text.startIndex..<end, color: .red)]
+    }
+}
+
+@MainActor
+@Test("A live line gives a character the color of the run that covers its first part")
+func liveLineColorsWholeCharacters() async throws {
+    let frames = Frames()
+    let probe = RendererProbe()
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        nextFrame: { frames.schedule($0) }
+    )
+    document.layout.codeHighlighter = CodeHighlighter(PrefixHighlighter())
+    document.layout.codeBlockRenderers = [CodeBlockRenderer(LineRenderer(probe: probe))]
+    document.update(text: "```swift\ncafe\u{301}\n```", isComplete: true)
+    await document.layout.laidOut()
+    frames.run()
+    await document.layout.laidOut()
+    frames.run()
+    let block = try #require(document.layout.customBlocks(in: wholeReply(of: document)).first)
+    guard case .swiftUI(let view) = block.content else {
+        Issue.record("A live SwiftUI renderer gave content of another kind.")
+        return
+    }
+    let host = UIHostingController(rootView: view)
+    _ = host.sizeThatFits(in: CGSize(width: LayoutSample.width, height: 10_000))
+    let line = try #require(probe.streamingCode?.lines.first?.text)
+
+    #expect(line.runs.map(\.swiftUI.foregroundColor) == [.red])
+}
+
+@MainActor
+@Test("Renderers' views move apart when the block spacing grows")
+func customBlocksTakeNewSpacing() async throws {
+    let probe = RendererProbe()
+    var style = TextSize.standard.style
+    let document = ReplyDocument(width: LayoutSample.width, style: style)
+    let layout = document.layout
+    layout.codeBlockRenderers = [CodeBlockRenderer(CountingRenderer(probe: probe))]
+    document.update(text: "```\na\n```\n\n```\nb\n```", isComplete: true)
+    await layout.laidOut()
+    let ids = layout.customBlocks(in: wholeReply(of: document)).map(\.id)
+    try #require(ids.count == 2)
+    for id in ids {
+        layout.setHeight(50, ofCustomBlock: id)
+    }
+    style.blockSpacing = 55
+    layout.setStyle(style)
+    for id in ids {
+        layout.setHeight(50, ofCustomBlock: id)
+    }
+
+    #expect(layout.height == 155)
+}
+
+/// Draws code blocks with an empty UIKit view.
+private struct EmptyViewRenderer: MarkdownCodeBlockViewRepresentable {
+    func makeUIView(language: String?) -> UIView {
+        UIView()
+    }
+
+    func append(_ code: String, to view: UIView) {}
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        true
+    }
+}
+
+/// Counts its calls and colors nothing.
+private final class CountingHighlighter: MarkdownCodeHighlighter {
+    private let count = Mutex(0)
+
+    var calls: Int {
+        count.withLock { $0 }
+    }
+
+    func highlights(for code: MarkdownCode) -> [MarkdownCodeHighlight] {
+        count.withLock { $0 += 1 }
+        return []
+    }
+
+    static func == (lhs: CountingHighlighter, rhs: CountingHighlighter) -> Bool {
+        lhs === rhs
+    }
+}
+
+@MainActor
+@Test("The built-in block calls the highlighter once a UIKit renderer stops drawing it")
+func builtInBlockColorsAfterUIKitRenderer() async {
+    let highlighter = CountingHighlighter()
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        nextFrame: { _ in }
+    )
+    document.layout.codeHighlighter = CodeHighlighter(highlighter)
+    document.layout.codeBlockRenderers = [CodeBlockRenderer(EmptyViewRenderer())]
+    document.update(text: "```swift\nlet a = 1\n```", isComplete: true)
+    await document.layout.laidOut()
+
+    #expect(highlighter.calls == 0)
+
+    document.layout.codeBlockRenderers = []
+    await document.layout.laidOut()
+
+    #expect(highlighter.calls == 1)
 }
