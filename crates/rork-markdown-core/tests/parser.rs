@@ -333,7 +333,7 @@ fn a_table_shows_once_its_delimiter_row_ends_and_a_cell_as_soon_as_its_bytes_arr
     );
     assert_eq!(
         parsed("*a\nb|c*\n-|-\n", true),
-        "block 2\n  paragraph 0..2\n    text 0..2 \"*a\"\nblock 3\n  table 3..11 values=2,0,0,0\n    row 3..7 flags=1\n      cell 3..4\n        text 3..4 \"b\"\n      cell 5..7\n        text 5..7 \"c*\"\n"
+        "block 1\n  paragraph 0..2\n    text 0..2 \"*a\"\nblock 2\n  table 3..11 values=2,0,0,0\n    row 3..7 flags=1\n      cell 3..4\n        text 3..4 \"b\"\n      cell 5..7\n        text 5..7 \"c*\"\n"
     );
 }
 
@@ -593,4 +593,19 @@ fn a_character_reference_in_a_bare_url_shows_and_links_as_the_text_it_stands_for
         parsed("|www.example.com/?a=&#92;&#124;\\|b|\n|-|\n", true)
             .contains("destination=\"http://www.example.com/?a=\\\\||b\"")
     );
+}
+
+#[test]
+fn a_table_sends_only_the_line_it_takes_from_a_paragraph() {
+    let paragraph = "A line of a paragraph with *emphasis* and `code`.\n".repeat(20);
+    let mut parser = Parser::new();
+    let mut consumer = Consumer::new();
+    let mut length = 0;
+    let patch = parser.push(format!("{paragraph}a | b\n").as_bytes());
+    deliver(&mut consumer, &parser, &mut length, patch.as_deref());
+    let patch = parser.push(b"--|--\n");
+    let sent = patch.as_ref().map_or(0, Vec::len);
+    let blocks = deliver(&mut consumer, &parser, &mut length, patch.as_deref());
+    assert_eq!(blocks, parsed(&format!("{paragraph}a | b\n--|--\n"), false));
+    assert!(sent < paragraph.len() / 2, "{sent} bytes");
 }
