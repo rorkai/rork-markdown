@@ -63,6 +63,29 @@ struct MarkdownTheme: Equatable {
         Font.headline, Font.subheadline.weight(.semibold), Font.footnote.weight(.semibold),
     ].map { MarkdownBlock(font: $0) }
 
+    /// Returns the default look of code blocks at a text size.
+    ///
+    /// It is the look that ``LayoutStyle/standard(for:)`` gives code blocks, in SwiftUI values, so
+    /// that a code block style changes it the way it changes any block.
+    @MainActor
+    static func defaultCodeBlock(for dynamicTypeSize: DynamicTypeSize) -> MarkdownBlock {
+        let traits = UITraitCollection(
+            preferredContentSizeCategory: UIContentSizeCategory(dynamicTypeSize)
+        )
+        let font = LayoutStyle.codeFont(for: traits)
+        let insets = LayoutStyle.codeBlockInsets
+        let card = LayoutStyle.codeBlockCard
+        return MarkdownBlock(font: .system(size: font.pointSize, design: .monospaced))
+            .foregroundStyle(Color(uiColor: LayoutStyle.codeTextColor))
+            .lineHeight(.exact(points: LayoutStyle.codeLineDistance(for: font)))
+            .padding(.top, insets.top)
+            .padding(.leading, insets.left)
+            .padding(.bottom, insets.bottom)
+            .padding(.trailing, insets.right)
+            .background(Color(uiColor: card.color), cornerRadius: card.cornerRadius)
+            .border(Color(uiColor: card.borderColor), width: card.borderWidth)
+    }
+
     /// Runs the styles of the environment.
     @MainActor
     init(_ inputs: MarkdownStyleInputs) {
@@ -81,7 +104,7 @@ struct MarkdownTheme: Equatable {
             )
             return inputs.headingStyle?.makeBody(configuration: configuration) ?? content
         }
-        let code = MarkdownBlock(font: .footnote.monospaced())
+        let code = Self.defaultCodeBlock(for: inputs.dynamicTypeSize)
         codeBlock =
             inputs.codeBlockStyle?.makeBody(
                 configuration: MarkdownCodeBlockStyleConfiguration(content: code)
@@ -120,7 +143,15 @@ struct MarkdownTheme: Equatable {
         style.headingPadding = headings.map { $0.padding(in: layoutDirection) }
         style.headingBackgrounds = headings.map(\.background)
         style.code = textStyle(codeBlock)
-        style.codeBlockPadding = codeBlock.padding(in: layoutDirection)
+        var codeBlockPadding = codeBlock.padding(in: layoutDirection)
+        if codeBlock.headerVisibility != .hidden, var header = style.codeHeader {
+            header.isRightToLeft = layoutDirection == .rightToLeft
+            codeBlockPadding.top += header.height
+            style.codeHeader = header
+        } else {
+            style.codeHeader = nil
+        }
+        style.codeBlockPadding = codeBlockPadding
         style.codeBlockBackground = codeBlock.background
         style.codeSpan = inlineStyle(.codeSpan, over: style.codeSpan)
         style.link = inlineStyle(.link, over: style.link)
@@ -170,8 +201,15 @@ extension MarkdownBlock {
     }
 
     var background: BlockBackground? {
-        backgroundColor.map {
-            BlockBackground(color: UIColor($0), cornerRadius: max(0, cornerRadius))
+        let border = borderColor.flatMap { borderWidth > 0 ? UIColor($0) : nil }
+        guard backgroundColor != nil || border != nil else {
+            return nil
         }
+        return BlockBackground(
+            color: backgroundColor.map { UIColor($0) } ?? .clear,
+            cornerRadius: max(0, cornerRadius),
+            borderColor: border ?? .clear,
+            borderWidth: border == nil ? 0 : borderWidth
+        )
     }
 }

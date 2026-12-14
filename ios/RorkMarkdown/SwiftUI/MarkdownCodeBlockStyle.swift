@@ -6,6 +6,10 @@ public import SwiftUI
 /// ``makeBody(configuration:)`` when it appears and again after the environment changes, not for
 /// every update of its text. Until math gets a style of its own, it takes the font, color and
 /// line height of this style as well, but not its padding or its background.
+///
+/// The lines of a code block at the top level of the reply do not wrap. When a line is wider
+/// than the block, the reader scrolls the block sideways, and the row with the language stays in
+/// place.
 @MainActor
 @preconcurrency
 public protocol MarkdownCodeBlockStyle {
@@ -18,7 +22,10 @@ public protocol MarkdownCodeBlockStyle {
 
 /// The properties of code blocks that a code block style receives.
 public struct MarkdownCodeBlockStyleConfiguration: Sendable {
-    /// The default look of code blocks, in the system's monospaced font at the footnote size.
+    /// The default look of code blocks.
+    ///
+    /// The code is in the system's monospaced font, on a card with rounded corners and a thin
+    /// border. A row above the code shows the block's language and a button that copies the code.
     public let content: MarkdownBlock
 }
 

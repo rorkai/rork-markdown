@@ -25,6 +25,9 @@ public struct MarkdownBlock: Hashable, Sendable {
     var trailingPadding: CGFloat = 0
     var backgroundColor: Color?
     var cornerRadius: CGFloat = 0
+    var borderColor: Color?
+    var borderWidth: CGFloat = 0
+    var headerVisibility: Visibility = .automatic
 
     /// Returns the block with a font for its text.
     ///
@@ -59,8 +62,9 @@ public struct MarkdownBlock: Hashable, Sendable {
     ///
     /// Space at the top or the bottom adds to the spacing between blocks and to any padding the
     /// block already has. A block at the top or the bottom of the reply keeps its padding there
-    /// too. Space at the leading or trailing edge moves the text in from that edge of the view, and
-    /// the text wraps at the narrower width. A background fills the padding as well as the text.
+    /// too. Space at the leading or trailing edge moves the text in from that edge of the view.
+    /// Text wraps at the narrower width, and the lines of a code block scroll sideways within it.
+    /// A background fills the padding as well as the text.
     /// Only headings and code blocks at the top level of the reply get padding, not those inside a
     /// list or a quote.
     ///
@@ -113,6 +117,44 @@ public struct MarkdownBlock: Hashable, Sendable {
         var block = self
         block.backgroundColor = color
         block.cornerRadius = cornerRadius
+        return block
+    }
+
+    /// Returns the block with a line of a color along the edge of its background.
+    ///
+    /// The line follows the corners of the background and draws over code that scrolls under
+    /// it. Its color follows the appearance and the contrast setting of the view without a new
+    /// layout. A block without a background color draws the line around a clear box. Only headings
+    /// and code blocks at the top level of the reply get a border, as with padding.
+    ///
+    /// - Parameters:
+    ///   - color: The color of the line.
+    ///   - width: The width of the line in points, inside the edge of the background.
+    /// - Returns: A copy of the block with the border.
+    public func border(_ color: Color, width: CGFloat = 1) -> MarkdownBlock {
+        var block = self
+        block.borderColor = color
+        block.borderWidth = width
+        return block
+    }
+
+    /// Returns the block with or without the row at its top that names the language of a code
+    /// block and holds a button that copies its code.
+    ///
+    /// Code blocks at the top level of the reply show the row unless a style hides it. The row
+    /// sits above the top padding, and its height adds to the space above the code. Other blocks
+    /// have no row.
+    ///
+    /// ```swift
+    /// configuration.content
+    ///     .header(.hidden)
+    /// ```
+    ///
+    /// - Parameter visibility: Whether the row shows. `.automatic` and `.visible` show it.
+    /// - Returns: A copy of the block with the visibility of the row.
+    public func header(_ visibility: Visibility) -> MarkdownBlock {
+        var block = self
+        block.headerVisibility = visibility
         return block
     }
 }

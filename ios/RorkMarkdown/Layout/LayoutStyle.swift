@@ -94,7 +94,7 @@ package struct BlockPadding: Hashable, Sendable {
     }
 }
 
-/// The color and corners of the box that a block draws behind its text and its padding.
+/// The color, corners and border of the box that a block draws behind its text and its padding.
 package struct BlockBackground: Equatable, Sendable {
     /// The color of the box, which may be dynamic.
     package var color: UIColor
@@ -102,10 +102,86 @@ package struct BlockBackground: Equatable, Sendable {
     /// The radius in points of the box's corners.
     package var cornerRadius: CGFloat
 
+    /// The color of the line along the box's edge, which may be dynamic.
+    package var borderColor: UIColor
+
+    /// The width in points of the line along the box's edge, where 0 draws none.
+    package var borderWidth: CGFloat
+
     /// Creates a background.
-    package init(color: UIColor, cornerRadius: CGFloat) {
+    package init(
+        color: UIColor,
+        cornerRadius: CGFloat,
+        borderColor: UIColor = .clear,
+        borderWidth: CGFloat = 0
+    ) {
         self.color = color
         self.cornerRadius = cornerRadius
+        self.borderColor = borderColor
+        self.borderWidth = borderWidth
+    }
+}
+
+/// The look of the row at the top of a code block that shows the block's language and a button
+/// that copies its code.
+///
+/// The row sits inside the top padding of the block, so ``LayoutStyle/codeBlockPadding`` includes
+/// its ``height``.
+package struct CodeHeaderStyle: Equatable, Sendable {
+    /// The font of the language's name.
+    package var font: UIFont
+
+    /// The color of the language's name and of the copy button, which may be dynamic.
+    package var color: UIColor
+
+    /// The space in points between the top of the block and the row.
+    package var topSpacing: CGFloat
+
+    /// The height in points of the row, which holds the name and the button.
+    package var rowHeight: CGFloat
+
+    /// The space in points between the row and the top padding of the code.
+    package var bottomSpacing: CGFloat
+
+    /// The length in points of the side of the copy button's square.
+    package var buttonSide: CGFloat
+
+    /// The size in points of the copy button's symbol.
+    package var symbolSize: CGFloat
+
+    /// Whether the name sits at the right edge and the button at the left edge, as in a
+    /// right-to-left layout.
+    package var isRightToLeft: Bool
+
+    /// The height in points of the row with the space above and below it.
+    package var height: CGFloat {
+        topSpacing + rowHeight + bottomSpacing
+    }
+
+    /// Creates the look of the row for a font, with a row tall enough for the font's line and for
+    /// the button.
+    ///
+    /// - Parameters:
+    ///   - font: The font of the language's name.
+    ///   - color: The color of the name and of the button.
+    ///   - symbolSize: The size in points of the button's symbol.
+    ///   - buttonSide: The length in points of the side of the button's square.
+    ///   - isRightToLeft: Whether the name sits at the right edge.
+    package init(
+        font: UIFont,
+        color: UIColor,
+        symbolSize: CGFloat,
+        buttonSide: CGFloat,
+        isRightToLeft: Bool = false
+    ) {
+        self.font = font
+        self.color = color
+        topSpacing = 12
+        bottomSpacing = 2
+        self.buttonSide = buttonSide
+        self.symbolSize = symbolSize
+        rowHeight = max(buttonSide, font.lineHeight.rounded(.up))
+        self.isRightToLeft = isRightToLeft
     }
 }
 
@@ -142,6 +218,10 @@ package struct LayoutStyle: Sendable {
     package var headingBackgrounds: [BlockBackground?]
 
     package var codeBlockBackground: BlockBackground?
+
+    /// The row with the language and the copy button at the top of each code block at the root
+    /// of the reply, or `nil` for code blocks without one.
+    package var codeHeader: CodeHeaderStyle?
 
     /// How far in points each level of a list moves its text from the leading edge.
     ///
@@ -180,6 +260,7 @@ package struct LayoutStyle: Sendable {
         codeBlockPadding: BlockPadding,
         headingBackgrounds: [BlockBackground?],
         codeBlockBackground: BlockBackground?,
+        codeHeader: CodeHeaderStyle?,
         listIndent: CGFloat,
         markerSpacing: CGFloat,
         markerColor: UIColor,
@@ -200,6 +281,7 @@ package struct LayoutStyle: Sendable {
         self.codeBlockPadding = codeBlockPadding
         self.headingBackgrounds = headingBackgrounds
         self.codeBlockBackground = codeBlockBackground
+        self.codeHeader = codeHeader
         self.listIndent = listIndent
         self.markerSpacing = markerSpacing
         self.markerColor = markerColor
@@ -254,6 +336,10 @@ package struct LayoutStyle: Sendable {
     /// Returns the system's text styles at the content size of a trait collection, in the
     /// system's dynamic colors.
     ///
+    /// Code blocks at the root of the reply sit on a card with a row at its top that shows the
+    /// language and a copy button. The card and the code have colors of their own for light and
+    /// dark appearance.
+    ///
     /// Lengths grow with the text size. Indents stop at twice their default length, so that a
     /// nested list keeps room for its text at the largest sizes.
     package static func standard(for traits: UITraitCollection) -> LayoutStyle {
@@ -283,12 +369,26 @@ package struct LayoutStyle: Sendable {
             (.title1, .bold), (.title2, .bold), (.title3, .semibold),
             (.headline, .semibold), (.subheadline, .semibold), (.footnote, .semibold),
         ]
+        let codeFont = Self.codeFont(for: traits)
+        let headerMetrics = UIFontMetrics(forTextStyle: .subheadline)
+        let codeHeader = CodeHeaderStyle(
+            font: font(.subheadline, weight: .medium),
+            color: Self.codeHeaderColor,
+            symbolSize: headerMetrics.scaledValue(for: 17, compatibleWith: traits).rounded(),
+            buttonSide: headerMetrics.scaledValue(for: 32, compatibleWith: traits).rounded()
+        )
+        var codeBlockPadding = Self.codeBlockInsets
+        codeBlockPadding.top += codeHeader.height
         return LayoutStyle(
             body: TextStyle(font: font(.body), color: label, lineHeight: .natural),
             headings: headingStyles.map { style, weight in
                 TextStyle(font: font(style, weight: weight), color: label, lineHeight: .natural)
             },
-            code: TextStyle(font: monospaced(.footnote), color: label, lineHeight: .natural),
+            code: TextStyle(
+                font: codeFont,
+                color: Self.codeTextColor,
+                lineHeight: .exact(points: Self.codeLineDistance(for: codeFont))
+            ),
             codeSpan: InlineStyle(
                 font: monospaced(.callout),
                 background: .secondarySystemFill
@@ -297,9 +397,10 @@ package struct LayoutStyle: Sendable {
             paragraphSpacing: scaled(8),
             blockSpacing: scaled(8),
             headingPadding: Array(repeating: .zero, count: headingStyles.count),
-            codeBlockPadding: .zero,
+            codeBlockPadding: codeBlockPadding,
             headingBackgrounds: Array(repeating: nil, count: headingStyles.count),
-            codeBlockBackground: nil,
+            codeBlockBackground: Self.codeBlockCard,
+            codeHeader: codeHeader,
             listIndent: indent(22),
             markerSpacing: scaled(6),
             markerColor: .secondaryLabel,
@@ -315,5 +416,81 @@ package struct LayoutStyle: Sendable {
             quoteRuleColor: .separator,
             quoteTextColor: .secondaryLabel
         )
+    }
+}
+
+extension LayoutStyle {
+    /// Returns the font of code blocks, the system's monospaced font at 15 points scaled with
+    /// the body text.
+    ///
+    /// - Parameter traits: The traits whose content size the font scales to.
+    /// - Returns: The font at the content size of `traits`.
+    package static func codeFont(for traits: UITraitCollection) -> UIFont {
+        let size = UIFontMetrics(forTextStyle: .body).scaledValue(for: 15, compatibleWith: traits)
+        return UIFont.monospacedSystemFont(ofSize: size, weight: .regular)
+    }
+
+    /// Returns the distance between the baselines of code.
+    ///
+    /// The distance is 2 points more than the font's natural line height.
+    ///
+    /// - Parameter font: The font of the code.
+    /// - Returns: The distance in points.
+    package static func codeLineDistance(for font: UIFont) -> CGFloat {
+        font.lineHeight + max(0, font.leading) + 2
+    }
+
+    /// The color of the text of code blocks.
+    package static let codeTextColor = UIColor(
+        light: 0x111114,
+        dark: 0xF7F7F9,
+        increasedContrast: .label
+    )
+
+    /// The color of the language and the copy button at the top of code blocks.
+    package static let codeHeaderColor = UIColor(
+        light: 0x6C6C70,
+        dark: 0xB9B9BE,
+        increasedContrast: .label
+    )
+
+    /// The space in points between the edges of a code block and its code, before the row at its
+    /// top.
+    package static let codeBlockInsets = BlockPadding(top: 8, left: 16, bottom: 20, right: 16)
+
+    /// The card that code blocks draw behind their code.
+    package static let codeBlockCard = BlockBackground(
+        color: UIColor(light: 0xF7F7F8, dark: 0x1E1F20),
+        cornerRadius: 24,
+        borderColor: UIColor(light: 0xE4E4E7, dark: 0x323335, increasedContrast: .systemGray),
+        borderWidth: 1
+    )
+}
+
+extension UIColor {
+    /// Creates a color that takes one of two RGB values by the appearance it resolves in.
+    ///
+    /// - Parameters:
+    ///   - light: The color in light appearance, as `0xRRGGBB`.
+    ///   - dark: The color in dark appearance, as `0xRRGGBB`.
+    ///   - increasedContrast: The color to resolve instead when Increase Contrast is on, or `nil`
+    ///     to keep the two values.
+    convenience init(light: UInt32, dark: UInt32, increasedContrast: UIColor? = nil) {
+        func color(_ value: UInt32) -> UIColor {
+            UIColor(
+                red: CGFloat((value >> 16) & 0xFF) / 255,
+                green: CGFloat((value >> 8) & 0xFF) / 255,
+                blue: CGFloat(value & 0xFF) / 255,
+                alpha: 1
+            )
+        }
+        let lightColor = color(light)
+        let darkColor = color(dark)
+        self.init { traits in
+            if let increasedContrast, traits.accessibilityContrast == .high {
+                return increasedContrast.resolvedColor(with: traits)
+            }
+            return traits.userInterfaceStyle == .dark ? darkColor : lightColor
+        }
     }
 }

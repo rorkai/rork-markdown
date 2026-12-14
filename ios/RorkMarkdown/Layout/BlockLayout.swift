@@ -39,8 +39,28 @@ package struct LinkArea: Equatable, Sendable {
 /// Nested quotes and lists stop indenting at half the width, so deeply nested text stays inside
 /// the block.
 package final class BlockLayout {
-    /// The width in points that the text wraps at.
+    /// The width in points of the area that the block fills.
+    ///
+    /// Lines wrap at this width when ``wrapsLines`` is true.
     package let width: CGFloat
+
+    /// Whether lines wrap at ``width``.
+    ///
+    /// The lines of a code block at the root of the reply do not wrap. A line wraps only past
+    /// ``maximumUnwrappedWidth``.
+    package let wrapsLines: Bool
+
+    /// The width in points of the widest line and the padding after it, which is at least
+    /// ``width``.
+    ///
+    /// It is larger than ``width`` only when lines do not wrap.
+    package private(set) var contentWidth: CGFloat = 0
+
+    /// The width in points at which a line that does not wrap at ``width`` wraps after all.
+    ///
+    /// Core Animation places layers in single precision, which is exact to a hundredth of a
+    /// point up to this width. A line of any length then scrolls and draws in place.
+    package nonisolated static let maximumUnwrappedWidth: CGFloat = 100_000
 
     /// The height in points, which holds every line and its ink.
     package private(set) var height: CGFloat = 0
@@ -123,6 +143,7 @@ package final class BlockLayout {
     ) {
         self.width = width
         self.style = style
+        wrapsLines = block.records.first?.kind != .code
         let text = BlockText(
             block: block,
             source: source,
@@ -144,7 +165,9 @@ package final class BlockLayout {
         }
         string.fixAttributes(in: fullRange)
         let inkChecked = Self.paragraphsToCheckForInk(in: string, styleFonts: styleFonts)
-        let container = NSTextContainer(size: CGSize(width: width, height: 0))
+        let container = NSTextContainer(
+            size: CGSize(width: wrapsLines ? width : Self.maximumUnwrappedWidth, height: 0)
+        )
         container.lineFragmentPadding = 0
         contentStorage.addTextLayoutManager(layoutManager)
         layoutManager.textContainer = container
@@ -215,7 +238,7 @@ package final class BlockLayout {
             anchors: [],
             modifiers: [],
             selecting: false,
-            bounds: CGRect(x: 0, y: 0, width: width, height: height)
+            bounds: CGRect(x: 0, y: 0, width: contentWidth, height: height)
         )
         guard let location = selections.first?.textRanges.first?.location else {
             return point.y < first.bounds.minY ? 0 : textLength
@@ -253,6 +276,8 @@ package final class BlockLayout {
     /// Returns the rectangles that a selection of a range of ``text`` covers, as tall as their
     /// lines.
     ///
+    /// A rectangle that runs to the end of a line stops at ``contentWidth``.
+    ///
     /// - Parameter range: UTF-16 offsets of ``text``.
     /// - Returns: One rectangle for each part of a line that the range covers, in the block's
     ///   coordinates and in the order of the text, with whether its paragraph runs right to left.
@@ -276,9 +301,10 @@ package final class BlockLayout {
                 return true
             }
             let line = lines[index].bounds
+            let width = max(0, min(frame.maxX, contentWidth) - frame.minX)
             rects.append(
                 (
-                    CGRect(x: frame.minX, y: line.minY, width: frame.width, height: line.height),
+                    CGRect(x: frame.minX, y: line.minY, width: width, height: line.height),
                     lineParagraphs[index].isRightToLeft
                 )
             )
@@ -382,7 +408,9 @@ package final class BlockLayout {
     /// Draws some of the block's lines, with the parts of quote rules and task boxes beside them.
     ///
     /// Each line draws where ``draw(in:for:)`` draws it, so a tall block can draw only the lines
-    /// that are on screen.
+    /// that are on screen. A line that ends before the context's clip rectangle or starts after it
+    /// is skipped, so a tile that covers one column of a wide code block records only the lines
+    /// that reach that column.
     ///
     /// - Parameters:
     ///   - range: The indices in ``lines`` to draw. Indices outside ``lines`` draw nothing.
@@ -394,15 +422,23 @@ package final class BlockLayout {
         guard let first = range.first, let last = range.last else {
             return
         }
+        let clip = context.boundingBoxOfClipPath
+        let clipsHorizontally = !clip.isNull && !clip.isInfinite
         traits.performAsCurrent {
             for position in range {
                 let (fragment, index) = lineFragments[position]
                 let line = fragment.textLineFragments[index]
                 let frame = fragment.layoutFragmentFrame
-                let origin = CGPoint(
-                    x: frame.minX + line.typographicBounds.minX,
-                    y: frame.minY + line.typographicBounds.minY
-                )
+                let bounds = line.typographicBounds
+                let origin = CGPoint(x: frame.minX + bounds.minX, y: frame.minY + bounds.minY)
+                if clipsHorizontally {
+                    let overhang = bounds.height
+                    guard origin.x - overhang < clip.maxX,
+                        origin.x + bounds.width + overhang > clip.minX
+                    else {
+                        continue
+                    }
+                }
                 line.draw(at: origin, in: context)
             }
         }
@@ -512,6 +548,7 @@ package final class BlockLayout {
         var typographic: [(bounds: CGRect, baseline: CGFloat, spacing: CGFloat)] = []
         var lineFragments: [(fragment: NSTextLayoutFragment, index: Int)] = []
         var surface = CGRect(x: 0, y: 0, width: width, height: 0)
+        var widestLine: CGFloat = 0
         var lineParagraphs: [LineParagraph] = []
         var paragraphStart = 0
         var lastParagraphSpacing: CGFloat = 0
@@ -540,6 +577,7 @@ package final class BlockLayout {
                     )
                 )
                 let bounds = line.typographicBounds.offsetBy(dx: frame.minX, dy: frame.minY)
+                widestLine = max(widestLine, bounds.maxX)
                 let spacing = index == lastIndex ? lineSpacing + paragraphSpacing : lineSpacing
                 typographic.append((bounds, bounds.minY + line.glyphOrigin.y, spacing))
             }
@@ -564,10 +602,15 @@ package final class BlockLayout {
         self.lineParagraphs = lineParagraphs
         height = (lines.last?.bounds.maxY ?? 0).rounded(.up)
         advance = (typographic.last?.bounds.maxY ?? 0) + lastParagraphSpacing
+        contentWidth = width
+        if !wrapsLines {
+            let trailing = style.padding(kind: .code, headingLevel: nil).right
+            contentWidth = max(width, (widestLine + trailing).rounded(.up))
+        }
         drawingBounds = CGRect(
             x: min(0, surface.minX),
             y: 0,
-            width: max(width, surface.maxX) - min(0, surface.minX),
+            width: max(contentWidth, surface.maxX) - min(0, surface.minX),
             height: height
         )
     }

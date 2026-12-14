@@ -96,10 +96,18 @@ package struct BlockText {
                 kind: root.kind,
                 headingLevel: root.kind == .heading ? Int(root.values.first ?? 1) : nil
             )
-            var context = Context(text: style.body)
+            var context = Context(text: style.body, tabInterval: style.listIndent)
             context.indent = padding.left
             context.trailingIndent = padding.right
-            if padding.left > 0, style.listIndent > 0 {
+            if root.kind == .code {
+                context.tabInterval = Self.codeTabInterval(of: style.code.font)
+                context.tabStops = (1...Int(Self.maximumPaddedTabStops)).map {
+                    NSTextTab(
+                        textAlignment: .natural,
+                        location: padding.left + CGFloat($0) * context.tabInterval
+                    )
+                }
+            } else if padding.left > 0, style.listIndent > 0 {
                 let stops = min(
                     ((width - padding.left) / style.listIndent).rounded(.down),
                     Self.maximumPaddedTabStops
@@ -161,9 +169,11 @@ package struct BlockText {
         var trailingIndent: CGFloat = 0
 
         /// The tab stops of a block whose padding moves its text from the left edge, or `nil` for
-        /// a stop at ``indent`` followed by stops every ``LayoutStyle/listIndent`` from the left
-        /// edge.
+        /// a stop at ``indent`` followed by stops every ``tabInterval`` from the left edge.
         var tabStops: [NSTextTab]?
+
+        /// The distance in points between the tab stops after the last of ``tabStops``.
+        var tabInterval: CGFloat
 
         /// Whether the paragraphs run left to right whatever their first strong character, as
         /// lines of code do.
@@ -190,6 +200,20 @@ package struct BlockText {
         var isStruck = false
         var isCode = false
         var destination: String?
+    }
+
+    /// Returns the distance between the tab stops of a code block.
+    ///
+    /// The distance is the width of four spaces in the code's font. Core Text measures it,
+    /// because TextKit shapes lines with Core Text.
+    private static func codeTabInterval(of font: UIFont) -> CGFloat {
+        var character: UniChar = 0x20
+        var glyph = CGGlyph()
+        guard CTFontGetGlyphsForCharacters(font as CTFont, &character, &glyph, 1) else {
+            return font.pointSize * 2
+        }
+        let advance = CTFontGetAdvancesForGlyphs(font as CTFont, .horizontal, &glyph, nil, 1)
+        return advance * 4
     }
 
     /// The most tab stops that a block with left padding sets, however wide it is.
@@ -442,7 +466,7 @@ package struct BlockText {
         paragraph.tailIndent = -context.trailingIndent
         paragraph.tabStops =
             context.tabStops ?? [NSTextTab(textAlignment: .natural, location: indent)]
-        paragraph.defaultTabInterval = style.listIndent
+        paragraph.defaultTabInterval = context.tabInterval
         paragraph.paragraphSpacingBefore = spacingBefore
         paragraph.baseWritingDirection = context.isLeftToRight ? .leftToRight : .natural
         paragraph.lineBreakStrategy = .standard

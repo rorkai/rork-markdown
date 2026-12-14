@@ -14,8 +14,14 @@ package import UIKit
 ///
 /// Block backgrounds are layers below the tiles, one for each block near the visible area. Colors
 /// resolve when a tile draws, so a change of appearance or contrast draws the tiles again and
-/// recolors the backgrounds without a new layout. A tap on a link calls ``onOpenLink``, and VoiceOver reads each unit as
-/// one element, with headings marked as headers and links that can be activated.
+/// recolors the backgrounds without a new layout. A tap on a link calls ``onOpenLink``, and
+/// VoiceOver reads each unit as one element, with headings marked as headers and links that can
+/// be activated.
+///
+/// Each code block near the visible area sits on a ``CodeBlockView`` card. The card shows the
+/// block's language and a copy button, and its tiles scroll sideways when its lines are wider
+/// than the card. The view keeps the horizontal offset of each block, so the selection and the
+/// frames that VoiceOver reads move with the code.
 ///
 /// If ``allowsTextSelection`` is on, the reader selects text with a long press or a double tap
 /// and copies it from the edit menu, as in a text view that cannot be edited.
@@ -36,6 +42,11 @@ package final class MarkdownSurfaceView: UIView {
                 }
             }
             removeAllLayers()
+            codeOffsets = [:]
+            for confirmation in copyConfirmations.values {
+                confirmation.cancel()
+            }
+            copyConfirmations = [:]
             pendingScroll = .none
             clearSelection()
             replyDidChange(anchorShift: 0)
@@ -155,6 +166,28 @@ package final class MarkdownSurfaceView: UIView {
     /// Holds the block backgrounds below every tile.
     private let backgroundContainer = CALayer()
 
+    /// Holds the cards of code blocks, below the views that show the selection.
+    private let codeContainer = PassthroughView()
+
+    /// The cards of the code blocks near the visible area, by the ids of their blocks.
+    private var codeViews: [UInt64: CodeBlockView] = [:]
+
+    /// Hidden cards that the next code blocks near the visible area show, so that a cell that a
+    /// collection view reuses does not build its cards again.
+    private var reusableCodeViews: [CodeBlockView] = []
+
+    /// How far in points the reader scrolled each code block sideways, as the horizontal content
+    /// offset of its card's scroll view, by the ids of the blocks.
+    ///
+    /// A block keeps its offset while its card leaves the visible area and comes back.
+    private(set) var codeOffsets: [UInt64: CGFloat] = [:]
+
+    /// The waits that end the check marks of copy buttons, by the ids of their blocks.
+    private var copyConfirmations: [UInt64: Task<Void, Never>] = [:]
+
+    /// The clock that times how long a copy button shows its check mark.
+    package var copyConfirmationClock: any Clock<Duration> = ContinuousClock()
+
     /// The background layers by the ids of their blocks.
     private var backgrounds: [UInt64: BackgroundLayer] = [:]
     private weak var scrollView: UIScrollView?
@@ -169,6 +202,10 @@ package final class MarkdownSurfaceView: UIView {
     private struct TileKey: Hashable {
         var serial: UInt64
         var run: Int
+
+        /// The index of the tile's column, which is 0 unless the unit is a code block's and
+        /// wider than its card.
+        var column: Int
     }
 
     /// Creates an empty view.
@@ -176,6 +213,7 @@ package final class MarkdownSurfaceView: UIView {
         super.init(frame: frame)
         isOpaque = false
         layer.insertSublayer(backgroundContainer, at: 0)
+        addSubview(codeContainer)
         linkTap.addTarget(self, action: #selector(openTappedLink))
         addGestureRecognizer(linkTap)
         registerForTraitChanges(
@@ -368,51 +406,58 @@ package final class MarkdownSurfaceView: UIView {
             return
         }
         let scale = max(1, traitCollection.displayScale)
+        updateCodeBlocks(in: area, of: reply, scale: scale)
         var needed: Set<TileKey> = []
         var tilesOffScreen: [(tile: TileLayer, distance: CGFloat)] = []
         for unit in reply.units(in: area) {
             let unitTop = Self.round(unit.top, scale: scale)
-            let drawing = unit.layout.drawingBounds
+            let host = tileHost(for: unit)
             for (index, run) in unit.lineRuns.enumerated() {
                 let top = Self.round(unitTop + unit.layout.top(ofLines: run), scale: scale)
                 let bottom = Self.round(unitTop + unit.layout.bottom(ofLines: run), scale: scale)
                 guard bottom > area.minY, top < area.maxY, bottom > top else {
                     continue
                 }
-                let key = TileKey(serial: unit.serial, run: index)
-                needed.insert(key)
-                let frame = CGRect(
-                    x: drawing.minX,
-                    y: top,
-                    width: drawing.width,
-                    height: bottom - top
-                )
-                let distance = max(0, visible.minY - bottom, top - visible.maxY)
-                if let tile = tiles[key] {
-                    if tile.frame != frame {
-                        tile.frame = frame
+                let rowDistance = max(0, visible.minY - bottom, top - visible.maxY)
+                for (column, span) in host.columns(of: unit.layout.drawingBounds) {
+                    let key = TileKey(serial: unit.serial, run: index, column: column)
+                    needed.insert(key)
+                    let frame = CGRect(
+                        x: span.lowerBound - host.origin.x,
+                        y: top - host.origin.y,
+                        width: span.upperBound - span.lowerBound,
+                        height: bottom - top
+                    )
+                    let distance = max(rowDistance, host.distance(to: span))
+                    if let tile = tiles[key] {
+                        if tile.superlayer !== host.layer {
+                            insert(tile, into: host.layer)
+                        }
+                        if tile.frame != frame {
+                            tile.frame = frame
+                        }
+                        if distance == 0, tile.waitsToDraw {
+                            tile.drawInNextCommit()
+                        }
+                        continue
                     }
-                    if distance == 0, tile.waitsToDraw {
+                    let tile = reusableTiles.popLast() ?? TileLayer()
+                    tile.configure(
+                        layout: unit.layout,
+                        lines: run,
+                        origin: CGPoint(x: span.lowerBound, y: top - unitTop),
+                        traits: traitCollection,
+                        scale: scale
+                    )
+                    tile.frame = frame
+                    if distance == 0 {
                         tile.drawInNextCommit()
+                    } else {
+                        tilesOffScreen.append((tile, distance))
                     }
-                    continue
+                    insert(tile, into: host.layer)
+                    tiles[key] = tile
                 }
-                let tile = reusableTiles.popLast() ?? TileLayer()
-                tile.configure(
-                    layout: unit.layout,
-                    lines: run,
-                    origin: CGPoint(x: drawing.minX, y: top - unitTop),
-                    traits: traitCollection,
-                    scale: scale
-                )
-                tile.frame = frame
-                if distance == 0 {
-                    tile.drawInNextCommit()
-                } else {
-                    tilesOffScreen.append((tile, distance))
-                }
-                layer.insertSublayer(tile, above: backgroundContainer)
-                tiles[key] = tile
             }
         }
         for (tile, _) in tilesOffScreen.sorted(by: { $0.distance < $1.distance }) {
@@ -423,6 +468,181 @@ package final class MarkdownSurfaceView: UIView {
             recycle(tile)
         }
         updateBackgrounds(in: area, of: reply, scale: scale)
+    }
+
+    /// Where the tiles of a unit go, and which parts of the unit's width they draw.
+    private struct TileHost {
+        /// The layer that the tiles are sublayers of.
+        var layer: CALayer
+
+        /// The point in the view's coordinates at the origin of ``layer``.
+        var origin: CGPoint
+
+        /// The horizontal range in the unit's coordinates that the reader sees, or `nil` when the
+        /// unit does not scroll sideways and draws its whole width.
+        var visible: Range<CGFloat>?
+
+        /// Returns the columns of a unit to draw, each with its index and its horizontal range in
+        /// the unit's coordinates.
+        ///
+        /// A unit that does not scroll draws one column as wide as the unit. A unit of a code
+        /// block draws the columns of ``MarkdownSurfaceView/codeColumnWidth`` that lie within half
+        /// the card's width of the visible part.
+        func columns(of drawing: CGRect) -> [(index: Int, span: Range<CGFloat>)] {
+            guard let visible, drawing.width > 0 else {
+                return [(0, drawing.minX..<drawing.maxX)]
+            }
+            let width = MarkdownSurfaceView.codeColumnWidth
+            let margin = (visible.upperBound - visible.lowerBound) / 2
+            let count = Int((drawing.width / width).rounded(.up))
+            let first = Int(((visible.lowerBound - margin - drawing.minX) / width).rounded(.down))
+            let last = Int(((visible.upperBound + margin - drawing.minX) / width).rounded(.down))
+            let needed = max(0, first)...min(count - 1, max(0, last))
+            return needed.map { index in
+                let lower = drawing.minX + CGFloat(index) * width
+                return (index, lower..<min(drawing.maxX, lower + width))
+            }
+        }
+
+        /// Returns how far in points a column lies to the side of the visible part.
+        func distance(to span: Range<CGFloat>) -> CGFloat {
+            guard let visible else {
+                return 0
+            }
+            return max(
+                0,
+                visible.lowerBound - span.upperBound,
+                span.lowerBound - visible.upperBound
+            )
+        }
+    }
+
+    /// The width in points of the columns that the tiles of a code block draw.
+    ///
+    /// A long line then needs tiles only for the part near the visible area, however wide it is.
+    nonisolated static let codeColumnWidth: CGFloat = 512
+
+    /// Returns the host of a unit's tiles.
+    ///
+    /// A unit of a code block draws in its card's content, and any other unit draws in the view's
+    /// own layer.
+    private func tileHost(for unit: PlacedUnit) -> TileHost {
+        guard let id = unit.codeBlock, let card = codeViews[id] else {
+            return TileHost(layer: layer, origin: .zero)
+        }
+        let scroll = card.scrollView
+        return TileHost(
+            layer: card.contentView.layer,
+            origin: CGPoint(x: 0, y: card.frame.minY + scroll.frame.minY),
+            visible: scroll.bounds.minX..<scroll.bounds.maxX
+        )
+    }
+
+    private func insert(_ tile: TileLayer, into host: CALayer) {
+        if host === layer {
+            layer.insertSublayer(tile, above: backgroundContainer)
+        } else {
+            host.addSublayer(tile)
+        }
+    }
+
+    private func updateCodeBlocks(in area: CGRect, of reply: ReplyLayout, scale: CGFloat) {
+        var needed: Set<UInt64> = []
+        UIView.performWithoutAnimation {
+            for placed in reply.codeBlocks(in: area) {
+                needed.insert(placed.id)
+                let top = Self.round(placed.frame.minY, scale: scale)
+                let frame = CGRect(
+                    x: placed.frame.minX,
+                    y: top,
+                    width: placed.frame.width,
+                    height: Self.round(placed.frame.maxY, scale: scale) - top
+                )
+                let card = codeViews[placed.id] ?? makeCodeView(for: placed.id)
+                card.showsCopied = copyConfirmations[placed.id] != nil
+                codeOffsets[placed.id] = card.configure(
+                    placed,
+                    frame: frame,
+                    style: reply.style,
+                    contentOffset: codeOffsets[placed.id] ?? 0,
+                    traits: traitCollection
+                )
+            }
+        }
+        for (id, card) in codeViews where !needed.contains(id) {
+            codeViews[id] = nil
+            remove(card)
+        }
+    }
+
+    private func remove(_ card: CodeBlockView) {
+        removeGestureRecognizer(card.scrollView.panGestureRecognizer)
+        guard reusableCodeViews.count < 4 else {
+            card.removeFromSuperview()
+            return
+        }
+        card.prepareForReuse()
+        reusableCodeViews.append(card)
+    }
+
+    private func makeCodeView(for id: UInt64) -> CodeBlockView {
+        let card: CodeBlockView
+        if let reusable = reusableCodeViews.popLast() {
+            card = reusable
+            card.isHidden = false
+            card.updateColors(traits: traitCollection)
+        } else {
+            card = CodeBlockView()
+            codeContainer.addSubview(card)
+        }
+        card.onScroll = { [weak self] offset in
+            self?.codeBlockDidScroll(id, to: offset)
+        }
+        card.onCopy = { [weak self] in
+            self?.copyCode(of: id)
+        }
+        addGestureRecognizer(card.scrollView.panGestureRecognizer)
+        codeViews[id] = card
+        return card
+    }
+
+    /// Draws the columns that a sideways scroll brings near the visible area and moves the
+    /// selection with the code.
+    private func codeBlockDidScroll(_ id: UInt64, to offset: CGFloat) {
+        codeOffsets[id] = offset
+        updateTiles()
+        if selection != nil {
+            for case let display as UITextSelectionDisplayInteraction in interactions {
+                display.setNeedsSelectionUpdate()
+            }
+        }
+    }
+
+    /// Copies the code of a block to the general pasteboard and shows a check mark on its copy
+    /// button for ``CodeBlockView/copyConfirmation``.
+    func copyCode(of id: UInt64) {
+        guard let code = reply?.code(ofBlock: id) else {
+            return
+        }
+        UIPasteboard.general.string = code
+        codeViews[id]?.playCopyFeedback()
+        codeViews[id]?.showsCopied = true
+        copyConfirmations[id]?.cancel()
+        let clock = copyConfirmationClock
+        copyConfirmations[id] = Task { [weak self] in
+            do {
+                try await clock.sleep(for: CodeBlockView.copyConfirmation)
+            } catch {
+                return
+            }
+            self?.copyConfirmations[id] = nil
+            self?.codeViews[id]?.showsCopied = false
+        }
+    }
+
+    /// Returns whether a code block's copy button shows its check mark.
+    func showsCopied(_ id: UInt64) -> Bool {
+        copyConfirmations[id] != nil
     }
 
     private func updateBackgrounds(in area: CGRect, of reply: ReplyLayout, scale: CGFloat) {
@@ -499,6 +719,9 @@ package final class MarkdownSurfaceView: UIView {
         for box in backgrounds.values {
             box.update(traits: traitCollection)
         }
+        for card in codeViews.values {
+            card.updateColors(traits: traitCollection)
+        }
     }
 
     private func removeAllLayers() {
@@ -510,6 +733,10 @@ package final class MarkdownSurfaceView: UIView {
             box.removeFromSuperlayer()
         }
         backgrounds.removeAll()
+        for card in codeViews.values {
+            remove(card)
+        }
+        codeViews.removeAll()
     }
 
     private func recycle(_ tile: TileLayer) {
@@ -544,7 +771,17 @@ package final class MarkdownSurfaceView: UIView {
             return []
         }
         var elements: [Any] = []
+        let cards = Dictionary(
+            reply.codeBlocks(in: CGRect(x: 0, y: 0, width: bounds.width, height: reply.height))
+                .map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        var lastCodeBlock: UInt64?
         for unit in reply.allUnits() {
+            if let id = unit.codeBlock, id != lastCodeBlock, let card = cards[id] {
+                elements.append(contentsOf: makeHeaderElements(of: card, style: reply.style))
+            }
+            lastCodeBlock = unit.codeBlock
             let text = unit.layout.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else {
                 continue
@@ -576,6 +813,63 @@ package final class MarkdownSurfaceView: UIView {
             }
         }
         return elements
+    }
+
+    /// Returns the VoiceOver elements of the row at the top of a code block, which are the
+    /// language's name and the copy button.
+    private func makeHeaderElements(of card: PlacedCodeBlock, style: LayoutStyle) -> [Any] {
+        guard let frames = CodeBlockView.headerFrames(width: card.frame.width, style: style)
+        else {
+            return []
+        }
+        let origin = card.frame.origin
+        var elements: [Any] = []
+        if let language = card.language {
+            let name = UIAccessibilityElement(accessibilityContainer: self)
+            name.accessibilityLabel = language
+            name.accessibilityTraits = .staticText
+            name.accessibilityFrameInContainerSpace = frames.label.offsetBy(
+                dx: origin.x,
+                dy: origin.y
+            )
+            elements.append(name)
+        }
+        let id = card.id
+        let button = CopyCodeElement(accessibilityContainer: self)
+        button.accessibilityTraits = .button
+        button.accessibilityHint = "Copies the complete source to the clipboard"
+        button.accessibilityFrameInContainerSpace = frames.button.offsetBy(
+            dx: origin.x,
+            dy: origin.y
+        )
+        button.showsCopied = { [weak self] in
+            self?.showsCopied(id) ?? false
+        }
+        button.copy = { [weak self] in
+            self?.copyCode(of: id)
+        }
+        elements.append(button)
+        return elements
+    }
+}
+
+/// A VoiceOver element for the copy button of a code block.
+///
+/// Activating the element copies the block's code.
+private final class CopyCodeElement: UIAccessibilityElement {
+    var showsCopied: () -> Bool = { false }
+    var copy: (() -> Void)?
+
+    override var accessibilityLabel: String? {
+        get {
+            showsCopied() ? "Code copied" : "Copy code"
+        }
+        set {}
+    }
+
+    override func accessibilityActivate() -> Bool {
+        copy?()
+        return copy != nil
     }
 }
 
@@ -684,6 +978,24 @@ final class TileLayer: CALayer {
     }
 }
 
+/// A view of no size that holds other views and lets touches outside them reach the views below.
+///
+/// The view keeps its zero frame when its superview resizes, so a collection view that animates a
+/// cell's new height has no frame of this view to animate.
+final class PassthroughView: UIView {
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard !isHidden, isUserInteractionEnabled, alpha > 0.01 else {
+            return nil
+        }
+        for subview in subviews.reversed() {
+            if let view = subview.hitTest(convert(point, to: subview), with: event) {
+                return view
+            }
+        }
+        return nil
+    }
+}
+
 /// A layer that fills the box of a block's background.
 final class BackgroundLayer: CALayer {
     /// The color and corners that the layer fills its box with.
@@ -711,12 +1023,14 @@ final class BackgroundLayer: CALayer {
     func configure(_ background: BlockBackground, traits: UITraitCollection) {
         self.background = background
         cornerRadius = background.cornerRadius
+        borderWidth = background.borderWidth
         update(traits: traits)
     }
 
-    /// Resolves the color again with new traits.
+    /// Resolves the colors again with new traits.
     func update(traits: UITraitCollection) {
         backgroundColor = background?.color.resolvedColor(with: traits).cgColor
+        borderColor = background?.borderColor.resolvedColor(with: traits).cgColor
     }
 
     /// Returns no action for any change, so a box follows its block without animating.
