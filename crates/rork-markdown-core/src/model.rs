@@ -20,6 +20,9 @@ pub struct Model {
     document: Document,
     next_id: u64,
     changed: Option<Position>,
+    /// The id, root start and root kind of the last block, once [`Model::drop_open`] drops it,
+    /// until a block opens or the writer takes the changes.
+    dropped: Option<(u64, u32, Kind)>,
     /// The indices of the open records of the last block, from its root down.
     path: Vec<usize>,
     /// Buffers that [`Model::wrap`] empties and reuses, so wrapping allocates only as it grows.
@@ -63,6 +66,7 @@ impl Model {
             document: Document::default(),
             next_id: 1,
             changed: None,
+            dropped: None,
             path: Vec::new(),
             stream: Vec::new(),
             opened: Vec::new(),
@@ -83,6 +87,7 @@ impl Model {
 
     /// Returns the first record that changed since the last call, if any changed.
     pub fn take_changed(&mut self) -> Option<Position> {
+        self.dropped = None;
         self.changed.take()
     }
 
@@ -105,13 +110,24 @@ impl Model {
 
     /// Opens a record as the last child of the innermost open record, or as the root of a new
     /// block when no record is open, and returns its index.
+    ///
+    /// A new block takes the id of the block that [`Model::drop_open`] dropped last when its root
+    /// starts where that block's root started and has the same kind, as long as no block opened
+    /// and no write happened since. The writer then sends only what differs between the two,
+    /// such as the last line that a table takes from a paragraph, instead of the whole block.
     pub fn open(&mut self, record: Record) -> usize {
         if self.path.is_empty() {
+            let id = match self.dropped.take() {
+                Some((id, start, kind)) if start == record.start && kind == record.kind => id,
+                _ => {
+                    self.next_id += 1;
+                    self.next_id - 1
+                }
+            };
             self.document.blocks.push(Block {
-                id: self.next_id,
+                id,
                 records: vec![record],
             });
-            self.next_id += 1;
             self.path.push(0);
             self.touch(0);
             return 0;
@@ -183,6 +199,7 @@ impl Model {
     }
 
     /// Drops the open record at `depth` with its subtree, and with its block when `depth` is 0.
+    /// The next block to open may take the dropped block's id, as [`Model::open`] describes.
     ///
     /// The record's subtree must be the last one of the last block, as it is for every open
     /// record.
@@ -192,7 +209,11 @@ impl Model {
         };
         self.path.truncate(depth);
         if depth == 0 {
-            self.document.blocks.pop();
+            let block = self.document.blocks.pop();
+            self.dropped = block.and_then(|block| {
+                let root = block.records.first()?;
+                Some((block.id, root.start, root.kind))
+            });
             let block = self.document.blocks.len();
             self.note(Position { block, record: 0 });
             return;
