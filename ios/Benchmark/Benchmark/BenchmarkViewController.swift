@@ -130,6 +130,10 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             return
         }
         let next = messages(for: scenario)
+        let renderers = scenario.renderer.map { [$0.makeRenderer()] } ?? []
+        for message in next {
+            message.renderers = renderers
+        }
         guard scenario.kind == .scrollTranscriptCold else {
             let layoutStart = CACurrentMediaTime()
             let replies = next.map { $0.reply(width: replyWidth, style: style) }
@@ -324,6 +328,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                 device: Self.deviceName,
                 system: UIDevice.current.systemVersion,
                 codeLines: scenario.kind == .streamCode ? scenario.codeLines : nil,
+                renderer: scenario.renderer?.rawValue,
                 layoutMilliseconds: layoutMilliseconds,
                 result: result,
                 highlighter: highlighter?.calls,
@@ -351,6 +356,9 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         /// The number of lines in the code block of `stream-code`, or `nil` for another
         /// scenario.
         var codeLines: Int?
+
+        /// The kind of renderer that drew the run's code blocks, or `nil` for the built-in block.
+        var renderer: String?
 
         /// The time from creating the run's messages until all of them are laid out, or `nil`
         /// when the run lays out each message only once it scrolls into view.

@@ -89,6 +89,9 @@ final class Conversation {
         case .code:
             add(.reader, SampleReplies.codeQuestion)
             streamReply(SampleReplies.codeAnswer)
+        case .blocks:
+            add(.reader, SampleReplies.weekQuestion)
+            streamReply(SampleReplies.weekAnswer)
         }
     }
 

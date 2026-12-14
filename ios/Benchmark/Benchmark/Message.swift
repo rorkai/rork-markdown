@@ -10,6 +10,10 @@ final class Message {
     private var replyLayout: ReplyLayout?
     private let highlighter: BenchmarkHighlighter?
 
+    /// The renderers that draw the message's code blocks, which the message's layout takes when
+    /// the message first creates it.
+    var renderers: [CodeBlockRenderer] = []
+
     /// The UTF-16 offset after the line break of the opening code fence, or `nil` when the
     /// message has no code block.
     private var codeStart: Int?
@@ -109,6 +113,7 @@ final class Message {
         }
         let reply = ReplyLayout(width: width, style: style)
         reply.codeHighlighter = highlighter.map(CodeHighlighter.init)
+        reply.codeBlockRenderers = renderers
         var changes = PatchChanges()
         changes.isFullReplacement = true
         if let stream {
@@ -124,7 +129,8 @@ final class Message {
                 changes,
                 blocks: document.blocks,
                 source: document.source,
-                plainTextFrom: nil
+                plainTextFrom: nil,
+                isComplete: true
             )
         }
         replyLayout = reply

@@ -53,6 +53,9 @@ struct Scenario {
     /// The number of lines in the code block of `stream-code`.
     var codeLines = 400
 
+    /// How the run draws code blocks at the root of its replies, or `nil` for the built-in block.
+    var renderer: RendererKind?
+
     /// The UTF-16 code units that each streamed update adds, 40 units every 80 ms, about 500
     /// characters per second.
     static let unitsPerUpdate = 40
@@ -66,12 +69,14 @@ struct Scenario {
     /// Reads the runs from launch arguments such as `-scenario stream-code -seconds 20`.
     ///
     /// Without `-scenario`, every kind runs once. `-scenario` takes a comma-separated list.
-    /// `-highlight 1` colors the code of the streamed reply, and `-code-lines 2000` sets the
-    /// length of the code block of `stream-code`.
+    /// `-highlight 1` colors the code of the streamed reply, `-code-lines 2000` sets the
+    /// length of the code block of `stream-code`, and `-renderer streaming` draws code blocks
+    /// with a renderer of the kind that ``RendererKind`` names.
     static func parse(_ arguments: [String]) -> [Scenario] {
         var seconds = 30.0
         var highlightsCode = false
         var codeLines = 400
+        var renderer: RendererKind?
         var kinds = Kind.allCases
         var index = arguments.startIndex
         while index + 1 < arguments.endIndex {
@@ -82,6 +87,8 @@ struct Scenario {
                 highlightsCode = arguments[index + 1] == "1"
             case "-code-lines":
                 codeLines = Int(arguments[index + 1]) ?? codeLines
+            case "-renderer":
+                renderer = RendererKind(rawValue: arguments[index + 1])
             case "-scenario":
                 kinds = arguments[index + 1].split(separator: ",").compactMap {
                     Kind(rawValue: String($0))
@@ -96,7 +103,8 @@ struct Scenario {
                 kind: $0,
                 seconds: seconds,
                 highlightsCode: highlightsCode,
-                codeLines: codeLines
+                codeLines: codeLines,
+                renderer: renderer
             )
         }
     }
