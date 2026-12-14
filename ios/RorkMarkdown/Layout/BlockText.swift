@@ -186,6 +186,33 @@ package struct BlockText {
 
         /// The marker of the list item whose first paragraph comes next, if any.
         var marker: Marker?
+
+        /// The distance in points from the block's leading edge to where the marker of the
+        /// innermost list item starts, which a quote inside the item leaves unchanged.
+        var markerStart: CGFloat = 0
+
+        /// The markers of enclosing list items that still wait for their first paragraph,
+        /// outermost first, because each item's first block is a list, or a quote that starts
+        /// with one.
+        ///
+        /// The first item of the innermost list draws a marker of its own, so these markers come
+        /// before it on the same line rather than give their place to it.
+        var outerMarkers: [OuterMarker] = []
+    }
+
+    /// The marker of an enclosing list item that comes before the marker of a nested list's
+    /// first item.
+    private struct OuterMarker {
+        var marker: Marker
+
+        /// The distance in points from the block's leading edge to where the marker starts.
+        var start: CGFloat
+
+        /// The width in points of the space that the item's list sets aside for its markers.
+        var gutter: CGFloat
+
+        /// The style of the text that the item's list sized its markers for.
+        var text: TextStyle
     }
 
     private enum Marker {
@@ -288,6 +315,7 @@ package struct BlockText {
             appendBlock(at: child, context: inner)
             if isFirst {
                 inner.marker = nil
+                inner.outerMarkers = []
                 inner.spacingBefore = style.paragraphSpacing
                 isFirst = false
             }
@@ -321,9 +349,20 @@ package struct BlockText {
         }
         for (position, item) in items {
             var itemContext = context
+            itemContext.outerMarkers = []
+            if position == 0, let marker = context.marker {
+                let outer = OuterMarker(
+                    marker: marker,
+                    start: context.markerStart,
+                    gutter: context.gutter,
+                    text: context.text
+                )
+                itemContext.outerMarkers = context.outerMarkers + [outer]
+            }
             itemContext.listLevel += 1
             itemContext.indent = min(context.indent + gutter, maximumIndent)
             itemContext.gutter = gutter
+            itemContext.markerStart = max(0, itemContext.indent - gutter)
             if position > 0 {
                 itemContext.spacingBefore = isLoose ? style.paragraphSpacing : 0
             }
@@ -339,6 +378,7 @@ package struct BlockText {
                 appendBlock(at: child, context: itemContext)
                 if isFirst {
                     itemContext.marker = nil
+                    itemContext.outerMarkers = []
                     itemContext.spacingBefore = isLoose ? style.paragraphSpacing : 0
                     isFirst = false
                 }
@@ -399,6 +439,7 @@ package struct BlockText {
             }
             if isFirst {
                 context.marker = nil
+                context.outerMarkers = []
                 context.spacingBefore = 0
                 isFirst = false
             }
@@ -425,8 +466,63 @@ package struct BlockText {
                 }
             }
             row.marker = nil
+            row.outerMarkers = []
             row.spacingBefore = 0
         }
+    }
+
+    /// Appends a list item's marker followed by a tab, or for a task, the tab that holds the
+    /// place of its box.
+    private mutating func appendMarker(_ marker: Marker, style text: TextStyle) {
+        switch marker {
+        case let .text(marker):
+            var attributes = runAttributes(Inline(), text)
+            attributes[.foregroundColor] = style.markerColor
+            attributes[.font] = Self.monospacedDigits(text.font)
+            string.append(NSAttributedString(string: "\(marker)\t", attributes: attributes))
+        case let .task(isChecked):
+            taskBoxes.append(TaskBoxSpan(location: string.length, isChecked: isChecked))
+            string.append(
+                NSAttributedString(string: "\t", attributes: runAttributes(Inline(), text))
+            )
+        }
+    }
+
+    /// Returns the outer markers that have room on a first line before the marker that starts at
+    /// a given distance, outermost first.
+    ///
+    /// Each marker sits where its item's markers sit and needs its list's gutter. A text marker
+    /// whose glyph and the spacing after it are wider needs that width instead, or its tab would
+    /// skip the next marker's stop. Indents stop growing at half the width, so in deep or narrow
+    /// lists the columns of nested items close up. A marker without room is left out rather than
+    /// drawn over the next one.
+    ///
+    /// - Parameters:
+    ///   - outerMarkers: The markers of the enclosing items, outermost first.
+    ///   - start: The distance in points from the block's leading edge to where the paragraph's
+    ///     own marker, or its text, starts.
+    /// - Returns: The markers that fit, in their order.
+    private func fittingOuterMarkers(
+        _ outerMarkers: [OuterMarker],
+        before start: CGFloat
+    ) -> [OuterMarker] {
+        guard !outerMarkers.isEmpty else {
+            return []
+        }
+        var fitting: [OuterMarker] = []
+        var next = start
+        for outer in outerMarkers.reversed() {
+            var width = outer.gutter
+            if case let .text(marker) = outer.marker {
+                let font = Self.monospacedDigits(outer.text.font)
+                width = max(width, Self.width(of: marker, font: font) + style.markerSpacing)
+            }
+            if outer.start + width <= next + Self.columnTolerance {
+                fitting.append(outer)
+                next = outer.start
+            }
+        }
+        return fitting.reversed()
     }
 
     /// Appends one paragraph, ending the paragraph before it, and gives it its paragraph style.
@@ -444,28 +540,25 @@ package struct BlockText {
         if start == 0 {
             leadingSpacing = context.spacingBefore
         }
-        switch context.marker {
-        case let .text(marker):
-            var attributes = runAttributes(Inline(), context.text)
-            attributes[.foregroundColor] = style.markerColor
-            attributes[.font] = Self.monospacedDigits(context.text.font)
-            string.append(NSAttributedString(string: "\(marker)\t", attributes: attributes))
-        case let .task(isChecked):
-            taskBoxes.append(TaskBoxSpan(location: start, isChecked: isChecked))
-            string.append(
-                NSAttributedString(string: "\t", attributes: runAttributes(Inline(), context.text))
-            )
-        case nil:
-            break
+        let markerStart = context.marker == nil ? indent : context.markerStart
+        let outerMarkers = fittingOuterMarkers(context.outerMarkers, before: markerStart)
+        for outer in outerMarkers {
+            appendMarker(outer.marker, style: outer.text)
+        }
+        if let marker = context.marker {
+            appendMarker(marker, style: context.text)
         }
         content(&self)
         let paragraph = NSMutableParagraphStyle()
         paragraph.headIndent = indent
-        paragraph.firstLineHeadIndent =
-            context.marker == nil ? indent : max(0, indent - context.gutter)
+        paragraph.firstLineHeadIndent = outerMarkers.first?.start ?? markerStart
         paragraph.tailIndent = -context.trailingIndent
         paragraph.tabStops =
             context.tabStops ?? [NSTextTab(textAlignment: .natural, location: indent)]
+        if !outerMarkers.isEmpty {
+            let starts = outerMarkers.dropFirst().map(\.start) + [markerStart, indent]
+            paragraph.tabStops = starts.map { NSTextTab(textAlignment: .natural, location: $0) }
+        }
         paragraph.defaultTabInterval = context.tabInterval
         paragraph.paragraphSpacingBefore = spacingBefore
         paragraph.baseWritingDirection = context.isLeftToRight ? .leftToRight : .natural
@@ -711,11 +804,22 @@ package struct BlockText {
         return children
     }
 
-    /// Returns the typographic width of a single line of text.
+    /// How far in points a marker's column may reach past the start of the next one and still
+    /// count as clear of it.
+    ///
+    /// A column's start plus its gutter can differ in the last bit from the next column's
+    /// start, which is that column's indent minus the same gutter.
+    private static let columnTolerance: CGFloat = 0.001
+
+    /// Returns the typographic width of a single line of text in the fonts that layout draws it
+    /// with.
+    ///
+    /// Layout replaces the font of each character that the font can't draw, so the text is
+    /// measured after the same replacement.
     private static func width(of text: String, font: UIFont) -> CGFloat {
-        let line = CTLineCreateWithAttributedString(
-            NSAttributedString(string: text, attributes: [.font: font]) as CFAttributedString
-        )
+        let string = NSMutableAttributedString(string: text, attributes: [.font: font])
+        string.fixAttributes(in: NSRange(location: 0, length: string.length))
+        let line = CTLineCreateWithAttributedString(string as CFAttributedString)
         return CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
     }
 

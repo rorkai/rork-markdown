@@ -48,3 +48,112 @@ func styleRunsKeepClustersWhole(styled: String, rest: String) {
         #expect(splits.isEmpty, "\(inline) starts a style run inside a cluster at \(splits).")
     }
 }
+
+@Test(
+    "An item whose first block is a list, alone or in a quote, keeps its marker before the list's",
+    arguments: [(true, "\t"), (nil, "•\t")] as [(Bool?, String)],
+    [false, true]
+)
+func itemMarkerBeforeNestedList(marker: (task: Bool?, text: String), isQuoted: Bool) throws {
+    let child: [TestBlock] = [.paragraph([.text("child")])]
+    var nested = TestBlock.list(TestList(items: [(task: nil, blocks: child), (nil, child)]))
+    if isQuoted {
+        nested = .quote([nested])
+    }
+    let document = TestDocument([.list(TestList(items: [(task: marker.task, blocks: [nested])]))])
+    let style = TextSize.standard.style
+    let text = BlockText(
+        block: document.blocks[0],
+        source: SourceSpan(document.source),
+        style: style,
+        width: LayoutSample.width
+    )
+    let lines = text.string.string.components(separatedBy: "\n")
+    #expect(lines == [marker.text + "◦\tchild", "◦\tchild"])
+    let paragraph = try #require(
+        text.string.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
+    )
+    #expect(paragraph.firstLineHeadIndent == 0, "The item's marker sits in the quote.")
+    let quoteIndent = isQuoted ? style.quoteIndent : 0
+    #expect(paragraph.tabStops.first?.location == style.listIndent + quoteIndent)
+}
+
+@Test(
+    "An item whose first block is a quote keeps its marker left of the quote's rule",
+    arguments: [false, true]
+)
+func itemMarkerBeforeQuote(isNested: Bool) throws {
+    let quote = TestBlock.quote([.paragraph([.text("a")])])
+    var block = TestBlock.list(TestList(items: [(task: true, blocks: [quote])]))
+    if isNested {
+        block = .list(TestList(items: [(task: nil, blocks: [block])]))
+    }
+    let document = TestDocument([block])
+    let style = TextSize.standard.style
+    let text = BlockText(
+        block: document.blocks[0],
+        source: SourceSpan(document.source),
+        style: style,
+        width: LayoutSample.width
+    )
+    let paragraph = try #require(
+        text.string.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
+    )
+    let markers = [paragraph.firstLineHeadIndent] + paragraph.tabStops.dropLast().map(\.location)
+    #expect(markers.last == (isNested ? style.listIndent : 0), "\(markers)")
+}
+
+@Test("Markers before a nested list's own keep the font that sized them and never overlap")
+func outerMarkersKeepTheirGutterAndFont() throws {
+    let style = TextSize.standard.style
+    func blockText(of blocks: [TestBlock], style: LayoutStyle, width: CGFloat) -> BlockText {
+        let document = TestDocument(blocks)
+        return BlockText(
+            block: document.blocks[0],
+            source: SourceSpan(document.source),
+            style: style,
+            width: width
+        )
+    }
+    let task = TestBlock.list(TestList(items: [(task: false, blocks: [.paragraph([.text("a")])])]))
+    let middle = TestBlock.list(TestList(items: [(task: true, blocks: [task])]))
+    let deep = blockText(of: [.list(TestList(items: [(nil, [middle])]))], style: style, width: 100)
+    let paragraph = try #require(
+        deep.string.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
+    )
+    let columns = [paragraph.firstLineHeadIndent] + paragraph.tabStops.map(\.location)
+    #expect(
+        zip(columns, columns.dropFirst()).allSatisfy { $1 - $0 >= style.listIndent },
+        "\(columns)"
+    )
+    #expect(columns.last == paragraph.headIndent, "\(columns)")
+    var thirds = style
+    thirds.listIndent = 74 / 3
+    let bullet = TestBlock.list(TestList(items: [(nil, [.paragraph([.text("a")])])]))
+    let nested = TestBlock.list(TestList(items: [(nil, [bullet])]))
+    let exact = blockText(
+        of: [.list(TestList(items: [(nil, [nested])]))],
+        style: thirds,
+        width: 340
+    )
+    #expect(exact.string.string == "•\t◦\t▪\u{FE0E}\ta")
+    var arial = style
+    arial.body.font = try #require(UIFont(name: "ArialMT", size: 24))
+    let four = TestBlock.list(TestList(items: [(nil, [nested])]))
+    let fallback = blockText(
+        of: [.list(TestList(items: [(nil, [four])]))],
+        style: arial,
+        width: LayoutSample.width
+    )
+    #expect(fallback.string.string == "•\t◦\t•\ta", "Arial draws the square in a wider font.")
+    let heading = TestBlock.list(TestList(items: [(nil, [.heading(1, [.text("Hello")])])]))
+    let ordered = blockText(
+        of: [.list(TestList(isOrdered: true, items: [(nil, [heading])]))],
+        style: style,
+        width: LayoutSample.width
+    )
+    let number = try #require(
+        ordered.string.attribute(.font, at: 0, effectiveRange: nil) as? UIFont
+    )
+    #expect(number.pointSize == style.body.font.pointSize)
+}
