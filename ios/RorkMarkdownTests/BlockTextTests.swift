@@ -1,3 +1,4 @@
+import CoreText
 import Foundation
 import RorkMarkdown
 import Testing
@@ -156,4 +157,58 @@ func outerMarkersKeepTheirGutterAndFont() throws {
         ordered.string.attribute(.font, at: 0, effectiveRange: nil) as? UIFont
     )
     #expect(number.pointSize == style.body.font.pointSize)
+}
+
+@Test(
+    "Strong text is heavier than the text around it and emphasized text keeps its weight",
+    arguments: [UILegibilityWeight.regular, .bold],
+    [nil, 1, 2, 3, 4, 5, 6] as [Int?]
+)
+func strongAndEmphasizedFaces(legibility: UILegibilityWeight, headingLevel: Int?) throws {
+    let inlines: [TestInline] = [
+        .text("a"), .strong([.text("b")]), .emphasis([.text("c")]),
+        .strong([.emphasis([.text("d")])]), .code("e"), .strong([.code("f")]),
+        .emphasis([.code("g")]), .strong([.emphasis([.code("h")])]),
+    ]
+    let block = headingLevel.map { TestBlock.heading($0, inlines) } ?? .paragraph(inlines)
+    let document = TestDocument([block])
+    let traits = TextSize.standard.traits.modifyingTraits { $0.legibilityWeight = legibility }
+    let text = BlockText(
+        block: document.blocks[0],
+        source: SourceSpan(document.source),
+        style: LayoutStyle.standard(for: traits),
+        width: LayoutSample.width
+    )
+    func font(_ letter: String) throws -> UIFont {
+        let location = (text.string.string as NSString).range(of: letter).location
+        return try #require(
+            text.string.attribute(.font, at: location, effectiveRange: nil) as? UIFont
+        )
+    }
+    func weight(_ font: UIFont) -> Double {
+        let tag = NSNumber(value: 0x7767_6874)
+        let variation = CTFontCopyVariation(font as CTFont) as? [NSNumber: NSNumber]
+        return variation?[tag]?.doubleValue ?? 400
+    }
+    let black = weight(.systemFont(ofSize: 17, weight: .black))
+    for (plain, strong, emphasized, both) in [("a", "b", "c", "d"), ("e", "f", "g", "h")] {
+        let plain = try font(plain)
+        let strong = try font(strong)
+        let emphasized = try font(emphasized)
+        let both = try font(both)
+        #expect(
+            weight(strong) > weight(plain) || weight(plain) >= black,
+            "\(strong.fontName) is no heavier than \(plain.fontName)."
+        )
+        #expect(emphasized.fontDescriptor.symbolicTraits.contains(.traitItalic))
+        #expect(
+            abs(weight(emphasized) - weight(plain)) < 20,
+            "\(emphasized.fontName) has another weight than \(plain.fontName)."
+        )
+        #expect(both.fontDescriptor.symbolicTraits.contains(.traitItalic))
+        #expect(
+            abs(weight(both) - weight(strong)) < 20,
+            "\(both.fontName) has another weight than \(strong.fontName)."
+        )
+    }
 }
