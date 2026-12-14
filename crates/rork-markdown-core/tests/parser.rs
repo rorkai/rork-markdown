@@ -254,6 +254,10 @@ fn an_address_that_the_text_shown_next_to_it_would_continue_shows_as_text() {
         "ops&#43;_alerts@example.com_",
         "**ops**+alerts@example.com",
         "_user@example.com_.uk",
+        "**ops**&alerts@example.com",
+        "&#111;'brien@example.com",
+        "é'brien@example.com",
+        "user@sub.example\\.**com**",
     ] {
         assert!(!parsed(text, true).contains("link "), "{text}");
     }

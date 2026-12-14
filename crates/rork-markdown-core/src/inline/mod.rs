@@ -490,7 +490,7 @@ impl Inlines {
             self.pending = Pending::Url(Url::new(self.cursor));
             return Outcome::Moved;
         }
-        match Email::new(bytes, self.plain, first, self.cursor) {
+        match Email::new(bytes, self.plain, first, self.cursor, self.joined) {
             Some(email) => {
                 self.pending = Pending::Email(email);
                 Outcome::Moved

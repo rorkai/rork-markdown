@@ -216,13 +216,9 @@ pub struct Email {
     run: Option<RunRead>,
     /// The length of the run of `_` that ended the domain because it closes emphasis.
     closer: Option<usize>,
-    /// How far the periods and delimiters right after the domain were read, so that a long run
-    /// of them that arrives in many chunks is read once.
-    after: usize,
-    /// How many periods, up to 2, and whether any delimiter, came right after the domain up to
-    /// `after`.
-    periods: u8,
-    delimited: bool,
+    /// What came right after the domain, as far as it was read, so that a long stretch of it
+    /// that arrives in many chunks is read once.
+    gap: Gap,
     /// The URL that starts at `at` inside the domain, while it waits for the bytes that decide
     /// it.
     pub url: Option<Url>,
@@ -262,7 +258,10 @@ impl Email {
     /// A `mailto:` or `xmpp:` counts when no ASCII letter comes right before it. The address then
     /// also takes the characters of a local part right before it, as comrak 1.4.0 does
     /// (2026-12-13), so `1mailto:a@b.c` is one address.
-    pub fn new(bytes: &[u8], text: usize, first: usize, at: usize) -> Option<Self> {
+    ///
+    /// `shown` is the end of the latest construct that may show a character of a mailbox name,
+    /// which joins an address to it as text before it would.
+    pub fn new(bytes: &[u8], text: usize, first: usize, at: usize, shown: usize) -> Option<Self> {
         let mut local = at;
         while local > text && local_byte(bytes[local - 1]) {
             local -= 1;
@@ -282,7 +281,7 @@ impl Email {
         while prefix.is_some() && start > text && local_byte(bytes[start - 1]) {
             start -= 1;
         }
-        if character_before(bytes, start).is_some_and(joins) || joined(bytes, text, start) {
+        if character_before(bytes, start).is_some_and(joins) || joined(bytes, text, start, shown) {
             return None;
         }
         Some(Self {
@@ -293,9 +292,7 @@ impl Email {
             resource: None,
             run: None,
             closer: None,
-            after: 0,
-            periods: 0,
-            delimited: false,
+            gap: Gap::default(),
             url: None,
         })
     }
@@ -320,7 +317,7 @@ impl Email {
             return self.resource(bytes, first, limit, closed);
         }
         let mut ends = ends;
-        while self.at < limit && email_domain_byte(bytes[self.at]) {
+        while self.closer.is_none() && self.at < limit && email_domain_byte(bytes[self.at]) {
             let byte = bytes[self.at];
             if byte == b'.' {
                 match bytes.get(self.at + 1).filter(|_| self.at + 1 < limit) {
@@ -414,31 +411,47 @@ impl Email {
         }
     }
 
-    /// Returns whether what shows after the domain that ends at `end` seems to continue it, past
-    /// any periods and delimiters right after it, or `None` while the bytes that decide it can
-    /// still arrive.
+    /// Returns whether what shows after the domain that ends at `end` seems to continue it, or
+    /// `None` while the bytes that decide it can still arrive.
     ///
-    /// Delimiters may show nothing, so after them a letter, a digit, `-` or `@` continues the
-    /// domain unless two periods come before it, as in an ellipsis.
+    /// The check reads past the periods, the delimiters and the escaped `.`, `-` and `_` right
+    /// after the domain. A delimiter may show nothing and an escape shows punctuation that a
+    /// domain may hold, so after either a letter, a digit, `-` or `@` continues the domain unless
+    /// two periods come before it, as in an ellipsis. An escaped `@` continues it too, and so does
+    /// whatever passes [`shows_address`].
     fn continued(&mut self, bytes: &[u8], end: usize, limit: usize, closed: bool) -> Option<bool> {
-        let mut after = self.after.max(end);
-        while after < limit && matches!(bytes[after], b'.' | b'_' | b'*' | b'~') {
-            if bytes[after] == b'.' {
-                self.periods = self.periods.saturating_add(1).min(2);
-            } else {
-                self.delimited = true;
+        let undecided = if closed { Some(false) } else { None };
+        let gap = &mut self.gap;
+        let mut at = gap.after.max(end);
+        while at < limit {
+            match bytes[at] {
+                b'.' => gap.periods = gap.periods.saturating_add(1).min(2),
+                b'_' | b'*' | b'~' => gap.hides = true,
+                b'\\' => match bytes.get(at + 1).filter(|_| at + 1 < limit) {
+                    None => break,
+                    Some(b'@') => return Some(true),
+                    Some(&escaped @ (b'.' | b'-' | b'_')) => {
+                        if escaped == b'.' {
+                            gap.periods = gap.periods.saturating_add(1).min(2);
+                        }
+                        gap.hides = true;
+                        at += 1;
+                    }
+                    Some(_) => return Some(false),
+                },
+                _ => break,
             }
-            after += 1;
+            at += 1;
         }
-        self.after = after;
-        if self.delimited
-            && self.periods < 2
-            && after < limit
-            && (bytes[after].is_ascii_alphanumeric() || matches!(bytes[after], b'-' | b'@'))
-        {
-            return Some(true);
+        gap.after = at;
+        if at == limit || bytes[at] == b'\\' {
+            return undecided;
         }
-        continues(bytes, after, limit, closed)
+        let byte = bytes[at];
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'@') {
+            return Some(gap.hides && gap.periods < 2);
+        }
+        shows_address(bytes, at, limit, closed)
     }
 
     /// Reads the resource of an `xmpp:` address, which starts at `first`.
@@ -467,28 +480,6 @@ impl Email {
             closer: self.closer,
         }
     }
-}
-
-/// Returns whether what shows from `end`, right after a domain and any periods after it, seems
-/// to continue the domain. Returns `None` while the bytes that decide it can still arrive.
-///
-/// An escape continues the domain when it shows `@`. It also does when it shows `.`, `-` or `_`
-/// and the character after it is an ASCII letter or digit or passes [`shows_address`]. Without
-/// an escape, the domain continues only when what follows passes [`shows_address`]. An ASCII
-/// letter after the periods does not count, so an ellipsis between an address and the next word
-/// leaves the address linked.
-fn continues(bytes: &[u8], end: usize, limit: usize, closed: bool) -> Option<bool> {
-    if end < limit && bytes[end] == b'\\' {
-        let arrived = |offset: usize| bytes.get(end + offset).filter(|_| end + offset < limit);
-        return match (arrived(1), arrived(2)) {
-            (None, _) if !closed => None,
-            (Some(b'@'), _) => Some(true),
-            (Some(b'.' | b'-' | b'_'), Some(next)) if next.is_ascii_alphanumeric() => Some(true),
-            (Some(b'.' | b'-' | b'_'), _) => shows_address(bytes, end + 2, limit, closed),
-            _ => Some(false),
-        };
-    }
-    shows_address(bytes, end, limit, closed)
 }
 
 /// Returns whether what shows from `at` starts with a character reference that shows a
@@ -565,6 +556,18 @@ fn character_at(bytes: &[u8], at: usize, limit: usize) -> Option<char> {
         Err(error) => std::str::from_utf8(&slice[..error.valid_up_to()]).ok()?,
     };
     valid.chars().next()
+}
+
+/// The periods, delimiters and escaped punctuation right after the domain of an email address.
+#[derive(Clone, Copy, Debug, Default)]
+struct Gap {
+    /// Where the bytes that were not read yet start.
+    after: usize,
+    /// How many periods it shows, up to 2.
+    periods: u8,
+    /// Whether it holds a delimiter, which may show nothing, or an escape, which shows
+    /// punctuation that a domain may hold.
+    hides: bool,
 }
 
 /// A run of `_` in the domain of an email address that starts at `at`, read up to `end`, with
@@ -665,13 +668,19 @@ pub fn mailbox_byte(byte: u8) -> bool {
 
 /// Returns whether the bytes right before `start` join an address that starts there to the
 /// text before it, as the `'` in `o'brien@example.com` does. That takes a byte that a mailbox
-/// name may hold but a local part may not, after a byte that a mailbox name may hold, both in
-/// the text that starts at `text`.
-fn joined(bytes: &[u8], text: usize, start: usize) -> bool {
-    start >= text + 2
-        && !local_byte(bytes[start - 1])
-        && mailbox_byte(bytes[start - 1])
-        && mailbox_byte(bytes[start - 2])
+/// name may hold but a local part may not, in the text that starts at `text`. Before that byte
+/// comes a byte that a mailbox name may hold or a character that [`joins`], in that text too, or
+/// the end of a construct at `shown` that may show a character of a mailbox name.
+fn joined(bytes: &[u8], text: usize, start: usize, shown: usize) -> bool {
+    let Some(before) = start.checked_sub(1).filter(|&before| before >= text) else {
+        return false;
+    };
+    !local_byte(bytes[before])
+        && mailbox_byte(bytes[before])
+        && (shown == before
+            || before > text
+                && (mailbox_byte(bytes[before - 1])
+                    || character_before(bytes, before).is_some_and(joins)))
 }
 
 /// Returns where a URL from `start` to `end` ends once trailing punctuation, a `)` that no `(`
