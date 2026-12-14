@@ -215,51 +215,66 @@ extension ReplyLayout {
     /// Returns the position a number of lines above or below another, nearest to the horizontal
     /// place of its caret.
     ///
-    /// A caret in a code block at the root keeps its place past the edge of the block's card, so
-    /// a move from a part of a line that the card hides keeps its column.
+    /// Each step lands on the middle of the next laid-out line, and every step keeps the caret's
+    /// first horizontal place. A caret in a code block at the root keeps its place past the edge
+    /// of the block's card, so a move from a part of a line that the card hides keeps its column.
     ///
     /// - Parameters:
     ///   - position: The position to start from.
     ///   - lines: The number of lines to move, which is negative to move up.
     ///   - offsets: The horizontal content offset in points of each code block at the root, by
     ///     the block's id.
-    /// - Returns: The position, or `nil` if the move leaves the reply or the reply removed or
+    /// - Returns: The position, or `nil` if no line lies that far away or the reply removed or
     ///   replaced the block of `position`.
     package func position(
         _ position: ReplyTextPosition,
         movedByLines lines: Int,
         scrolledBy offsets: [UInt64: CGFloat] = [:]
     ) -> ReplyTextPosition? {
-        guard var caret = scrolledCaretRect(at: position, by: offsets) else {
+        guard let start = resolve(position) else {
             return nil
         }
+        let x =
+            start.unit.layout.caretRect(at: start.offset).midX - offset(of: start.unit, in: offsets)
         var current = position
         for _ in 0..<lines.magnitude {
-            let y = lines < 0 ? caret.minY - 1 : caret.maxY + 1
-            guard y >= 0, y < height,
-                let next = closestPosition(to: CGPoint(x: caret.midX, y: y), scrolledBy: offsets),
-                let nextCaret = scrolledCaretRect(at: next, by: offsets)
+            guard let resolved = resolve(current),
+                let y = middleOfLine(
+                    besideOffset: resolved.offset,
+                    in: resolved.unit,
+                    below: lines > 0
+                ),
+                let next = closestPosition(to: CGPoint(x: x, y: y), scrolledBy: offsets)
             else {
                 return nil
             }
             current = next
-            caret = nextCaret
         }
         return current
     }
 
-    /// Returns the caret at a position, moved by its code block's scroll offset but not cut to
-    /// the block's card.
-    private func scrolledCaretRect(
-        at position: ReplyTextPosition,
-        by offsets: [UInt64: CGFloat]
-    ) -> CGRect? {
-        guard let resolved = resolve(position) else {
-            return nil
+    /// Returns the height in the reply of the middle of the laid-out line above or below the line
+    /// that holds an offset of a unit, or `nil` if no line is there.
+    private func middleOfLine(
+        besideOffset offset: Int,
+        in unit: PlacedUnit,
+        below: Bool
+    ) -> CGFloat? {
+        let lines = unit.layout.lines
+        let caret = unit.layout.caretRect(at: offset)
+        let index = min(lines.partitioningIndex { $0.bounds.maxY > caret.midY }, lines.count - 1)
+        let target = below ? index + 1 : index - 1
+        if lines.indices.contains(target) {
+            return unit.top + lines[target].bounds.midY
         }
-        let unit = resolved.unit
-        return unit.layout.caretRect(at: resolved.offset)
-            .offsetBy(dx: -offset(of: unit, in: offsets), dy: unit.top)
+        var neighbor = below ? self.unit(after: unit.id) : self.unit(before: unit.id)
+        while let candidate = neighbor {
+            if let line = below ? candidate.layout.lines.first : candidate.layout.lines.last {
+                return candidate.top + line.bounds.midY
+            }
+            neighbor = below ? self.unit(after: candidate.id) : self.unit(before: candidate.id)
+        }
+        return nil
     }
 
     /// Returns the number of UTF-16 code units from one position to another, with the line break
