@@ -14,12 +14,13 @@
 //!
 //! An address never links when what shows next to it would seem to continue it, because a tap
 //! would then write to someone other than the address the reader sees. An escape or a character
-//! reference right before it that shows a character of a mailbox name does that. So does a run
-//! of delimiters after such a character, whether or not the run shows, and a run of `_` that may
-//! still show. A character that a mailbox name may hold but a local part may not, such as the
+//! reference right before it that shows a character of a mailbox name does that, and so does a
+//! code span or an autolink that shows one last, or any link. So does a run of delimiters after
+//! such a character, whether or not the run shows, and a run of `_` that may still show. A character that a mailbox name may hold but a local part may not, such as the
 //! `'` in `o'brien@example.com`, does it when more such text comes before it. After the domain,
 //! an escape or a reference that shows more of a domain does it, and so does a letter or a digit
-//! after a run of delimiters, which may show nothing. A letter outside ASCII that has case, or a
+//! after a run of delimiters, which may show nothing, or after a `` ` `` or a `[` that may start
+//! a code span or a link. A letter outside ASCII that has case, or a
 //! combining mark, does it on either side. comrak 1.4.0 also links no address next to a
 //! reference that shows such a character (2026-12-13).
 
@@ -414,10 +415,11 @@ impl Email {
     /// Returns whether what shows after the domain that ends at `end` seems to continue it, or
     /// `None` while the bytes that decide it can still arrive.
     ///
-    /// The check reads past the periods, the delimiters and the escaped `.`, `-` and `_` right
-    /// after the domain. A delimiter may show nothing and an escape shows punctuation that a
-    /// domain may hold, so after either a letter, a digit, `-` or `@` continues the domain unless
-    /// two periods come before it, as in an ellipsis. An escaped `@` continues it too, and so does
+    /// The check reads past the periods, the delimiters, the escaped `.`, `-` and `_`, and any
+    /// `` ` `` or `[` right after the domain. A delimiter may show nothing, an escape shows
+    /// punctuation that a domain may hold, and a `` ` `` or a `[` may start a code span or a link
+    /// whose text shows right after the domain. So after any of them a letter, a digit, `-` or `@`
+    /// continues the domain unless two periods come before it, as in an ellipsis. An escaped `@` continues it too, and so does
     /// whatever passes [`shows_address`].
     fn continued(&mut self, bytes: &[u8], end: usize, limit: usize, closed: bool) -> Option<bool> {
         let undecided = if closed { Some(false) } else { None };
@@ -426,7 +428,7 @@ impl Email {
         while at < limit {
             match bytes[at] {
                 b'.' => gap.periods = gap.periods.saturating_add(1).min(2),
-                b'_' | b'*' | b'~' => gap.hides = true,
+                b'_' | b'*' | b'~' | b'`' | b'[' => gap.hides = true,
                 b'\\' => match bytes.get(at + 1).filter(|_| at + 1 < limit) {
                     None => break,
                     Some(b'@') => return Some(true),
@@ -565,8 +567,8 @@ struct Gap {
     after: usize,
     /// How many periods it shows, up to 2.
     periods: u8,
-    /// Whether it holds a delimiter, which may show nothing, or an escape, which shows
-    /// punctuation that a domain may hold.
+    /// Whether it holds a delimiter, a `` ` `` or a `[`, which may show nothing, or an escape,
+    /// which shows punctuation that a domain may hold.
     hides: bool,
 }
 
@@ -664,6 +666,12 @@ pub fn local_byte(byte: u8) -> bool {
 /// of an address that GitHub Flavored Markdown links, such as `&` and `'`.
 pub fn mailbox_byte(byte: u8) -> bool {
     local_byte(byte) || b"!#$%&'*/=?^`{|}~".contains(&byte)
+}
+
+/// Returns whether a character may be part of a mailbox name or [`joins`] the letters next to
+/// it.
+pub fn mailbox_character(character: char) -> bool {
+    joins(character) || u8::try_from(character).is_ok_and(mailbox_byte)
 }
 
 /// Returns whether the bytes right before `start` join an address that starts there to the

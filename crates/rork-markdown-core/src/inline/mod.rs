@@ -38,7 +38,7 @@ use crate::escape::{self, Reference, Step};
 use crate::model::{DEPTH_LIMIT, Model, Run, Wrap, at, record, text};
 use crate::reference::{References, normalize};
 use crate::source::Source;
-use bare::{Email, Mail, Read, Url, character_before, joins, mailbox_byte};
+use bare::{Email, Mail, Read, Url, character_before, joins, mailbox_byte, mailbox_character};
 use delimiters::{Delimiters, Match};
 use tag::{Found, Tag};
 use tail::Tail;
@@ -112,9 +112,10 @@ pub struct Inlines {
     /// begins.
     plain: usize,
     /// The end of the latest construct that may show a character of a mailbox name right before
-    /// an email address. That is an escape or a character reference that shows such a character,
-    /// a run of delimiters that comes after such a character on its line, whether or not the run
-    /// shows, or a run of `_` that could open and closed nothing.
+    /// an email address. That is an escape, a character reference, a code span or an autolink
+    /// that shows such a character last, or any link or image. It is also a run of delimiters
+    /// after such a character on its line, whether or not the run shows, and a run of `_` that
+    /// could open and closed nothing, along with any runs right after it.
     ///
     /// An address that starts at this offset would read as part of a longer one, so it shows as
     /// text rather than as a link to part of what the reader sees. comrak 1.4.0 links all of
@@ -945,9 +946,7 @@ impl Inlines {
             }
             Act::Break => self.line_ending(model, source),
             Act::Reference { end, shown } => {
-                if shown.chars().next_back().is_some_and(|character| {
-                    joins(character) || u8::try_from(character).is_ok_and(mailbox_byte)
-                }) {
+                if shown.chars().next_back().is_some_and(mailbox_character) {
                     self.joined = end;
                     self.joined_run = 0;
                 }
@@ -959,6 +958,11 @@ impl Inlines {
                 self.advance(source, At::on_cursor_line(end));
             }
             Act::Code { length, end } => {
+                let content = &source.text().as_bytes()[start + length..end.offset - length];
+                if code_ends_in_mailbox(content) {
+                    self.joined = end.offset;
+                    self.joined_run = 0;
+                }
                 self.code_span(model, source, length, end);
                 self.run = Run::new(end.offset);
                 self.delimiters.note(2);
@@ -968,6 +972,12 @@ impl Inlines {
                 if found == Found::Html {
                     self.html(model, source, end);
                 } else {
+                    if character_before(source.text().as_bytes(), end.offset - 1)
+                        .is_some_and(mailbox_character)
+                    {
+                        self.joined = end.offset;
+                        self.joined_run = 0;
+                    }
                     autolink(model, source, start..end.offset, found, self.pipes);
                 }
                 self.run = Run::new(end.offset);
@@ -1019,8 +1029,9 @@ impl Inlines {
     ) -> bool {
         let start = self.cursor;
         let bytes = source.text().as_bytes();
+        let carried = start == self.run_end && self.joined == start;
         let connected = if start == self.run_end {
-            self.joined == start && self.joined_run == 0
+            carried && self.joined_run == 0
         } else {
             start > self.line_first()
                 && (self.joined == start
@@ -1042,6 +1053,8 @@ impl Inlines {
         if connected {
             self.joined = end;
             self.joined_run = 0;
+        } else if carried {
+            self.joined = end;
         } else if open && !found && byte == b'_' {
             self.joined = end;
             self.joined_run = end - start;
@@ -1115,6 +1128,8 @@ impl Inlines {
             self.apply(model, source, &mut matches, Some(wrap));
             self.run = Run::new(end.offset);
             self.advance(source, end);
+            self.joined = end.offset;
+            self.joined_run = 0;
         } else {
             self.close_text(model, source);
         }
@@ -1499,6 +1514,22 @@ fn show_text(model: &mut Model, source: &Source, run: &mut Run, to: usize, pipes
 ///
 /// The character references in a URI autolink show as the text they stand for, both in its
 /// destination and in its text.
+/// Returns whether the last character that a code span with this content shows may be part of
+/// a mailbox name. A line ending shows as a space, and a space at each end of content that is
+/// not all spaces shows nothing.
+fn code_ends_in_mailbox(content: &[u8]) -> bool {
+    let space = |byte: &u8| matches!(byte, b' ' | b'\n' | b'\r');
+    let stripped = content.first().is_some_and(space)
+        && content.last().is_some_and(space)
+        && !content.iter().all(space);
+    let shown = if stripped {
+        &content[..content.len() - 1]
+    } else {
+        content
+    };
+    character_before(shown, shown.len()).is_some_and(mailbox_character)
+}
+
 fn autolink(
     model: &mut Model,
     source: &Source,
