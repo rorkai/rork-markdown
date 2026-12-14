@@ -584,11 +584,7 @@ package final class BlockLayout {
                 let bounds = line.typographicBounds.offsetBy(dx: frame.minX, dy: frame.minY)
                 widestLine = max(widestLine, bounds.maxX)
                 if !wrapsLines {
-                    widestLine = max(
-                        widestLine,
-                        bounds.minX + Self.textEnd(of: line),
-                        fragmentSurface.maxX
-                    )
+                    widestLine = max(widestLine, bounds.minX + Self.textExtent(of: line))
                 }
                 let spacing = index == lastIndex ? lineSpacing + paragraphSpacing : lineSpacing
                 typographic.append((bounds, bounds.minY + line.glyphOrigin.y, spacing))
@@ -628,19 +624,28 @@ package final class BlockLayout {
         )
     }
 
-    /// Returns where the text of a line ends, in points from the start of the line.
+    /// Returns where the text of a line ends on the right, in points from the start of the line.
     ///
-    /// The typographic bounds of a line can end before a tab's stop, so the end comes from the
-    /// caret after the last character that is not a line break.
-    private static func textEnd(of line: NSTextLineFragment) -> CGFloat {
+    /// The typographic bounds of a line with a tab can end before the tab's stop or before a
+    /// right-to-left run after it. The extent of such a line is the rightmost caret between its
+    /// characters. Any other line ends where its typographic bounds end.
+    private static func textExtent(of line: NSTextLineFragment) -> CGFloat {
         let text = line.attributedString.string as NSString
-        var end = line.characterRange.upperBound
-        while end > line.characterRange.location,
+        let range = line.characterRange
+        guard text.range(of: "\t", range: range).location != NSNotFound else {
+            return line.typographicBounds.width
+        }
+        var end = range.upperBound
+        while end > range.location,
             CharacterSet.newlines.contains(Unicode.Scalar(text.character(at: end - 1)) ?? " ")
         {
             end -= 1
         }
-        return line.locationForCharacter(at: end).x
+        var extent = line.typographicBounds.width
+        for offset in range.location...end {
+            extent = max(extent, line.locationForCharacter(at: offset).x)
+        }
+        return extent
     }
 
     private static func paragraphStyle(of fragment: NSTextLayoutFragment) -> NSParagraphStyle? {
