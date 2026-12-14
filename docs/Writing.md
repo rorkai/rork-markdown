@@ -60,7 +60,7 @@ An internal or private declaration gets a doc comment only when it carries a con
 
 ## Comments
 
-Swift and Rust files contain no `//` or `/* */` comments, and `make lint` rejects them. In Rust, the one exception is a `// SAFETY:` comment on its own lines directly above the `unsafe` code it justifies, which states why that code is sound. Rustdoc is written as `///` and `//!` lines, never as a block comment. In Swift, two kinds of line stay because tools read them. One is `// swift-tools-version:` on the first line of a package manifest. The other is a swift-format directive written exactly as swift-format documents it, which is `// swift-format-ignore` or `// swift-format-ignore-file`, optionally followed by a colon and the names of rules. No file carries a licence header, because the `LICENSE` file covers the whole repository.
+Swift and Rust files contain no `//` or `/* */` comments, and `make lint` rejects them. In Rust, the one exception is a `// SAFETY:` comment on its own lines directly above the `unsafe` code it justifies, which states why that code is sound. Rustdoc is written as `///` and `//!` lines, never as a block comment. In Swift, two kinds of line stay because tools read them. One is `// swift-tools-version:` on the first line of a package manifest. The other is a swift-format directive written exactly as swift-format documents it, which is `// swift-format-ignore` or `// swift-format-ignore-file`, optionally followed by a colon and the names of rules. No file carries a license header, because the `LICENSE` file covers the whole repository.
 
 YAML files, shell scripts and the Makefile contain no `#` comments either, apart from the version after a pinned action SHA. No tool can tell a comment from data reliably in those languages, so reviewers check this rule. The Gradle wrapper scripts stay as Gradle generates them.
 
@@ -70,7 +70,7 @@ The rule is strict because a rule that allows good comments cannot be checked, a
 
 - A reason a caller needs goes in the declaration's doc comment.
 - A workaround becomes a function whose name says what it works around. Its doc comment says why it exists and when it can go, such as the iOS version that fixes the underlying bug.
-- A behaviour that must not regress gets a test whose name states the behaviour.
+- A behavior that must not regress gets a test whose name states the behavior.
 - The story of a change, the alternatives you rejected and how you measured them go in the commit message and the pull request.
 
 ## Messages the library prints or throws
@@ -82,7 +82,7 @@ An error description, a precondition message or a log line names what failed, th
 [CONTRIBUTING.md](../CONTRIBUTING.md) gives the shape of commits and pull requests. These rules cover how they read.
 
 - Open with the outcome and the number that measures it, such as "A 300 KB document renders in 310 ms instead of 460 ms on an iPhone 17 simulator."
-- Write in English on GitHub.
+- Write in US English, such as color, behavior and license, in code and identifiers as well as on GitHub. `make lint` runs typos with the en-us locale and the British words that `_typos.toml` lists. A name that comes from Apple or a dependency keeps its spelling, such as `Task.isCancelled`.
 - The work is the author's. Never write that someone asked for a change, that an agent acted on someone's behalf, or what was said in a private conversation, and never add a line that credits a tool or a model. Describe the task, the code and the result.
 - Leave out what the reader would not miss, such as the steps you tried along the way or a list of every command you ran.
 - Answer a review finding in one or two sentences. Say what you changed and in which commit, or why you did not change it.

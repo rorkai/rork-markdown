@@ -1,10 +1,10 @@
 package import UIKit
 
-/// The font, colour and line height of a run of text.
+/// The font, color and line height of a run of text.
 package struct TextStyle: Sendable {
     package var font: UIFont
 
-    /// The colour of the text, which may be dynamic.
+    /// The color of the text, which may be dynamic.
     package var color: UIColor
 
     package var lineHeight: LineHeightRule
@@ -47,13 +47,13 @@ package struct TaskBoxStyle: Sendable {
 
     package var cornerRadius: CGFloat
 
-    /// The colour of the outline of an open task.
+    /// The color of the outline of an open task.
     package var borderColor: UIColor
 
-    /// The colour that fills the box of a done task.
+    /// The color that fills the box of a done task.
     package var fillColor: UIColor
 
-    /// The colour of the check mark inside the box of a done task.
+    /// The color of the check mark inside the box of a done task.
     package var checkColor: UIColor
 
     /// Creates a task box style.
@@ -109,9 +109,9 @@ package struct BlockBackground: Equatable, Sendable {
     }
 }
 
-/// The fonts, colours and spacing that blocks are laid out and drawn with.
+/// The fonts, colors and spacing that blocks are laid out and drawn with.
 ///
-/// Colours may be dynamic. A ``BlockLayout`` resolves them with the traits it draws for, so a
+/// Colors may be dynamic. A ``BlockLayout`` resolves them with the traits it draws for, so a
 /// change of appearance or contrast needs no new layout. A change of a font or a length does.
 package struct LayoutStyle: Sendable {
     /// The style of paragraphs, list items and quotes.
@@ -151,7 +151,7 @@ package struct LayoutStyle: Sendable {
     /// The smallest space in points between a list number and the text of its item.
     package var markerSpacing: CGFloat
 
-    /// The colour of list bullets and numbers.
+    /// The color of list bullets and numbers.
     package var markerColor: UIColor
 
     package var taskBox: TaskBoxStyle
@@ -164,7 +164,7 @@ package struct LayoutStyle: Sendable {
 
     package var quoteRuleColor: UIColor
 
-    /// The colour of text inside a quote.
+    /// The color of text inside a quote.
     package var quoteTextColor: UIColor
 
     /// Creates a layout style.
@@ -252,7 +252,7 @@ package struct LayoutStyle: Sendable {
     }
 
     /// Returns the system's text styles at the content size of a trait collection, in the
-    /// system's dynamic colours.
+    /// system's dynamic colors.
     ///
     /// Lengths grow with the text size. Indents stop at twice their default length, so that a
     /// nested list keeps room for its text at the largest sizes.

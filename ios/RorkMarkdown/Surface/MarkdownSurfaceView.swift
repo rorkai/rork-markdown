@@ -627,7 +627,7 @@ final class TileLayer: CALayer {
     ///   - layout: The unit's layout.
     ///   - lines: The indices of the lines to draw.
     ///   - origin: The point of the unit's coordinates at the tile's top-left corner.
-    ///   - traits: The traits that colours resolve with.
+    ///   - traits: The traits that colors resolve with.
     ///   - scale: The display scale.
     func configure(
         layout: BlockLayout,

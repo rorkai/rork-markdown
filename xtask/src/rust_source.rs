@@ -227,7 +227,7 @@ mod tests {
                     unsafe { *pointer } // SAFETY: The pointer is valid.
                 }
 
-                fn unlabelled(pointer: *const u8) -> u8 {
+                fn unlabeled(pointer: *const u8) -> u8 {
                     // SAFETY:The pointer is valid.
                     unsafe { *pointer }
                 }

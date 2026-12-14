@@ -33,15 +33,15 @@ This document holds the standards that every change meets. It records what is se
 - Every offset names its unit. UTF-16 offsets, as in `NSRange` and TextKit, Unicode scalar offsets, UTF-8 offsets and `Character` offsets differ for any text outside ASCII. Convert at one boundary, and test the conversion with emoji, combining marks and CJK.
 - A range never splits a grapheme cluster. Streamed chunks, animated ranges, style runs and hit-test results start and end on cluster boundaries.
 - Text identity is compared by Unicode scalars. Swift's `==` on `String` uses canonical equivalence, so some distinct characters compare equal.
-- A change of appearance, contrast or size class updates colours without parsing or laying out the document again.
+- A change of appearance, contrast or size class updates colors without parsing or laying out the document again.
 - Line height comes from the theme and scales with Dynamic Type. Fallback fonts for scripts such as Burmese, Tibetan and Devanagari are taller than the primary font, and their lines must neither overlap nor clip.
 
 ## Dependencies
 
-Each dependency costs supply chain risk, an API that can break, build time in every app that uses the library, and a licence obligation. The library therefore has few, and each one earns its place.
+Each dependency costs supply chain risk, an API that can break, build time in every app that uses the library, and a license obligation. The library therefore has few, and each one earns its place.
 
-- A new dependency arrives in its own pull request. The description says what it does, why the platform or a small amount of our own code cannot do it, its licence, and how it changes build time and binary size.
-- Its licence is compatible with Apache 2.0, such as MIT, BSD or Apache 2.0. A dependency that only tests use never ships in the library, so it may also use a weak copyleft licence such as the Eclipse Public License 2.0.
+- A new dependency arrives in its own pull request. The description says what it does, why the platform or a small amount of our own code cannot do it, its license, and how it changes build time and binary size.
+- Its license is compatible with Apache 2.0, such as MIT, BSD or Apache 2.0. A dependency that only tests use never ships in the library, so it may also use a weak copyleft license such as the Eclipse Public License 2.0.
 - Public API never exposes a dependency's types. `InternalImportsByDefault` makes each import internal unless it is marked otherwise.
 - The library depends on other packages through a semantic version range, so apps can resolve them next to their own dependencies.
 - Tools that only maintainers run live in the `xtask` crate and the `ios/CheckSwift` package, and their lockfiles pin exact versions.
@@ -85,7 +85,7 @@ Every feature works with these settings, and a pull request that changes renderi
 
 - Dynamic Type at every size, from the smallest to the largest accessibility size. Text, line heights, spacing and images scale together.
 - VoiceOver. Headings are headings, links can be activated, lists and tables can be navigated, images read their alternative text, and code reads as text.
-- Bold Text, Increase Contrast, Reduce Motion and Smart Invert. Animations such as fading in streamed text stop when Reduce Motion is on, and images keep their colours under Smart Invert.
+- Bold Text, Increase Contrast, Reduce Motion and Smart Invert. Animations such as fading in streamed text stop when Reduce Motion is on, and images keep their colors under Smart Invert.
 - Light and dark appearance, switched while the view is on screen.
 - Selection and copy, which return the text the reader sees.
 

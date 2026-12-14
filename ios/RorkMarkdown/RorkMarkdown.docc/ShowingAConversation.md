@@ -56,7 +56,7 @@ struct LazyTranscript: View {
 }
 ```
 
-Apple's developer forums describe the same behaviour in the threads
+Apple's developer forums describe the same behavior in the threads
 [741406](https://developer.apple.com/forums/thread/741406),
 [839688](https://developer.apple.com/forums/thread/839688) and
 [848608](https://developer.apple.com/forums/thread/848608).

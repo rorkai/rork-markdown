@@ -16,6 +16,7 @@ XTASK_MANIFEST ?= Cargo.toml
 XTASK = $(CARGO) run --quiet --locked --manifest-path "$(XTASK_MANIFEST)" --package xtask --
 CBINDGEN ?= mise exec -- cbindgen
 GRADLE := mise exec -- android/gradlew --project-dir android
+TYPOS := mise exec -- typos
 FFI_CRATE := rork-markdown-ffi
 HEADER := crates/$(FFI_CRATE)/include/rork_markdown.h
 CBINDGEN_ARGUMENTS = --config crates/$(FFI_CRATE)/cbindgen.toml --crate $(FFI_CRATE)
@@ -85,6 +86,7 @@ lint:
 	$(XTASK) doc-comments "$$documentation" && exit $$swift
 	$(XTASK) rust-source --root "$(ROOT)"
 	$(XTASK) markdown --root "$(ROOT)"
+	$(TYPOS) --config "$(ROOT)/_typos.toml" "$(ROOT)"
 
 check-message:
 	$(XTASK) commit-message "$(MESSAGE)"

@@ -332,7 +332,7 @@ private class ReplyModel {
             reject(PatchFailure.DUPLICATE_BLOCK)
         }
         val block = ModelBlock(operation.block, ArrayList(operation.records))
-        checkNeighbours(block.start, block.end, at, replacesBlock = false)
+        checkNeighbors(block.start, block.end, at, replacesBlock = false)
         if (!operation.records.all { source.holds(it.start, it.end) }) {
             reject(PatchFailure.SOURCE_RANGE)
         }
@@ -400,7 +400,7 @@ private class ReplyModel {
         if (!rangesNest(run, records)) {
             reject(PatchFailure.RANGE)
         }
-        checkNeighbours(records[0].start, root.end, at, replacesBlock = true)
+        checkNeighbors(records[0].start, root.end, at, replacesBlock = true)
         val changedInsideSource =
             run.records.all { source.holds(it.start, it.end) } &&
                 run.ancestors.all { source.holds(it.end, it.end) }
@@ -428,7 +428,7 @@ private class ReplyModel {
         return block
     }
 
-    private fun checkNeighbours(start: Long, end: Long, at: Int, replacesBlock: Boolean) {
+    private fun checkNeighbors(start: Long, end: Long, at: Int, replacesBlock: Boolean) {
         val next = if (replacesBlock) at + 1 else at
         val afterPrevious = at == 0 || blocks[at - 1].end <= start
         val beforeNext = next >= blocks.size || end <= blocks[next].start

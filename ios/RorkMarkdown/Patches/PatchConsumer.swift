@@ -425,7 +425,7 @@ private struct ReplyModel: Sendable {
             throw .duplicateBlock
         }
         let block = PatchBlock(id: id, records: records)
-        try checkNeighbours(of: block.range, at: at, replacesBlock: false)
+        try checkNeighbors(of: block.range, at: at, replacesBlock: false)
         guard records.allSatisfy({ source.holds($0.start, $0.end) }) else {
             throw .sourceRange
         }
@@ -483,7 +483,7 @@ private struct ReplyModel: Sendable {
         guard Self.rangesNest(afterReplacing: run, in: records) else {
             throw .range
         }
-        try checkNeighbours(of: (records[0].start, root.end), at: at, replacesBlock: true)
+        try checkNeighbors(of: (records[0].start, root.end), at: at, replacesBlock: true)
         let changedInsideSource =
             run.records.allSatisfy { source.holds($0.start, $0.end) }
             && run.ancestors.allSatisfy { source.holds($0.end, $0.end) }
@@ -517,7 +517,7 @@ private struct ReplyModel: Sendable {
         return block
     }
 
-    private func checkNeighbours(
+    private func checkNeighbors(
         of range: (start: UInt32, end: UInt32),
         at index: Int,
         replacesBlock: Bool

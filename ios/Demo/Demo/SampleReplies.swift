@@ -7,7 +7,7 @@ enum SampleReplies {
     static let gaugeAnswer = """
         # Setting up the rain gauge
 
-        The gauge measures rain in **millimetres** and sends a reading every *five minutes*. \
+        The gauge measures rain in **millimeters** and sends a reading every *five minutes*. \
         Mount it before you pair it, so the first readings are level.
 
         ## What you need
@@ -56,7 +56,7 @@ enum SampleReplies {
         ### Before you leave
 
         - Check the forecast the evening before. Wind on the ridge is stronger than in the valley.
-        - Pack 2 litres of water each. There is no tap after the car park.
+        - Pack 2 liters of water each. There is no tap after the car park.
         - Tell someone where you are going and when you expect to be back.
 
         ### The route
@@ -65,7 +65,7 @@ enum SampleReplies {
         2. After 4 km, take the left fork up to the ridge.
         3. Walk along the ridge to the lake, then follow the river back down.
 
-        > The last kilometre before the lake is steep and loose. Walking poles help on the way down.
+        > The last kilometer before the lake is steep and loose. Walking poles help on the way down.
 
         ### What to pack
 
@@ -101,7 +101,7 @@ enum SampleReplies {
         back at the ridge, so you can see the whole loop you walked.
 
         If you want to log your pace, this script turns the times you note at each marker into \
-        minutes per kilometre:
+        minutes per kilometer:
 
         ```python
         markers = [(0.0, "09:00"), (4.0, "10:10"), (9.5, "12:20"), (14.0, "14:05")]

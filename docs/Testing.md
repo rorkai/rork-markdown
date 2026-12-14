@@ -15,9 +15,9 @@ Run on iOS 26, the oldest supported version, and on the newest version that CI t
 
 ## When a test earns its place
 
-Add a test when it fails without your change, such as a regression test for a bug you fixed, or when it covers logic with branches or state that nobody can check by reading it. Do not add a test for coverage, to mirror a neighbouring file, or because a review bot asked for one. A test that cannot fail for a reason someone could ship costs time on every run and protects nothing.
+Add a test when it fails without your change, such as a regression test for a bug you fixed, or when it covers logic with branches or state that nobody can check by reading it. Do not add a test for coverage, to mirror a neighboring file, or because a review bot asked for one. A test that cannot fail for a reason someone could ship costs time on every run and protects nothing.
 
-Swift tests use Swift Testing. Kotlin tests use kotlin-test with JUnit Jupiter and run on the JVM. Every test is deterministic. A test never waits for a fixed time. Inject the clock or the queue that the code uses instead. A test's name states the behaviour it protects, such as `@Test("A tap on the last column of a link in a table cell opens the link")`.
+Swift tests use Swift Testing. Kotlin tests use kotlin-test with JUnit Jupiter and run on the JVM. Every test is deterministic. A test never waits for a fixed time. Inject the clock or the queue that the code uses instead. A test's name states the behavior it protects, such as `@Test("A tap on the last column of a link in a table cell opens the link")`.
 
 ## Test categories
 
@@ -29,7 +29,7 @@ A change that touches one of the areas below adds to the tests of its category, 
 | Line height and Dynamic Type | Renders every block type at the smallest, the default and the largest text size, checks baseline distances against the theme, and counts ink that overlaps the next line. | Unit test and pixel count |
 | Scripts and fallback fonts | Runs the text-correctness corpus through every other category. | Pixel comparison |
 | Offsets and text identity | Runs each offset conversion over surrogate pairs, clusters and glyphs that span a boundary, and compares text by scalars. | Unit test |
-| Colours and traits | Switches an installed view between light, dark and Increase Contrast, changes its size class, and expects new colours without a new render. | Simulator test |
+| Colors and traits | Switches an installed view between light, dark and Increase Contrast, changes its size class, and expects new colors without a new render. | Simulator test |
 | Streaming | Replays recorded streams in 80 ms chunks and checks that text shown earlier stays where it was, across links, tables, escapes and CRLF. | Unit test and simulator replay |
 | Long code blocks | Jumps through 1,000 highlighted lines and checks each visible line against the reference. | Pixel comparison and benchmark |
 | Hit-testing | Taps every painted pixel of each link, edge columns included, in text and in table cells, and checks that plain text next to a link opens nothing. | Unit test |
@@ -40,7 +40,7 @@ A change that touches one of the areas below adds to the tests of its category, 
 | Scaling | Checks that ten times the input takes about ten times as long. | Benchmark |
 | Copy and export | Compares the copied text of selections over a set of documents with the expected text. | Unit test |
 | Parser conformance | Compares parsing with a reference parser on the shared documents and the specification examples. | Unit test |
-| Accessibility | Checks VoiceOver elements, traits and reading order, and the behaviour under Reduce Motion, Bold Text and Smart Invert. | Simulator test |
+| Accessibility | Checks VoiceOver elements, traits and reading order, and the behavior under Reduce Motion, Bold Text and Smart Invert. | Simulator test |
 
 The text-correctness corpus is the set of documents that these tests render. It lives in `ios/RorkMarkdownTests/Fixtures/TextCorrectness.json`, and the layout tests run each entry in a paragraph, a heading, a list item followed by another item, and a quote. It covers these cases, and its text follows the fixture rules in [CleanRoom.md](CleanRoom.md#nothing-internal).
 

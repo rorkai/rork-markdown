@@ -12,26 +12,26 @@ public struct MarkdownInlineElement: Hashable, Sendable {
 
     /// The text of every block, which code spans and links inside it build on.
     ///
-    /// A font for this element takes the place of the environment's font. Background colours and
+    /// A font for this element takes the place of the environment's font. Background colors and
     /// underlines have no effect on it.
     public static let text = MarkdownInlineElement(kind: .text)
 
     /// Code that the source wraps in backticks.
     ///
     /// By default it shows in the system's monospaced font at the callout size on the system's
-    /// secondary fill colour.
+    /// secondary fill color.
     public static let codeSpan = MarkdownInlineElement(kind: .codeSpan)
 
     /// The text of a link.
     ///
-    /// By default it shows in the system's link colour without an underline.
+    /// By default it shows in the system's link color without an underline.
     public static let link = MarkdownInlineElement(kind: .link)
 }
 
 extension View {
     /// Sets text attributes for one kind of inline text in the Markdown views inside this view.
     ///
-    /// A Markdown view reads the font, the foreground colour, the background colour and the
+    /// A Markdown view reads the font, the foreground color, the background color and the
     /// underline style of the SwiftUI attribute scope, and ignores other attributes. Attributes
     /// that a call closer to the view sets replace the ones that a call further out sets, and
     /// the others stay.

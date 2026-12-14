@@ -18,7 +18,7 @@ import UIKit
 ///
 /// The view reads the environment's font, line height, Dynamic Type size, Bold Text setting and
 /// `openURL` action. A tap on a link opens its destination with that action. SwiftUI does not
-/// let a view read `foregroundStyle` or `tint`, so text colours come from
+/// let a view read `foregroundStyle` or `tint`, so text colors come from
 /// ``SwiftUICore/View/markdownTextAttributes(_:for:)`` and the block styles instead.
 ///
 /// The reader can select and copy the text unless
