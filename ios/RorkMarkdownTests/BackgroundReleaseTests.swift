@@ -53,6 +53,24 @@ func lowMemoryFreesEverything() async {
     queue.runAll()
 }
 
+@Test("A block counts the link destinations that it keeps, before and after its layout")
+func blockCountsLinkDestinations() throws {
+    let destination = "https://example.com/" + String(repeating: "a", count: 10_000)
+    let document = TestDocument([
+        .paragraph((0..<31).flatMap { _ in [.link(destination, [.text("a")]), .text(" ")] })
+    ])
+    let block = try #require(document.blocks.first)
+    let destinations = 31 * destination.utf16.count
+    #expect(LayoutUnits(of: block, source: document.source).retainedLength >= destinations)
+    let layout = BlockLayout(
+        block: block,
+        source: SourceSpan(document.source),
+        style: TextSize.standard.style,
+        width: LayoutSample.width
+    )
+    #expect(layout.retainedLength >= destinations)
+}
+
 private final class Tracked {}
 
 private struct WeakReference {

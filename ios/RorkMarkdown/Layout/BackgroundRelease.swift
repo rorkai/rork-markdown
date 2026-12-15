@@ -14,11 +14,11 @@ package final class BackgroundRelease: Sendable {
 
     /// The most UTF-16 code units of text that the shared instance holds while work pauses it.
     ///
-    /// Eight replies of 350 KB hold about 2.3 million code units, whose layouts took 230 MB on an
-    /// iOS 27.2 simulator (2026-12-15). The app used that memory while it showed those replies.
-    /// The limit leaves room for them and for the layouts of the next reply, and it keeps a
-    /// stream whose layout jobs never stop from holding more.
-    static let sharedLimit = 3_000_000
+    /// Eight replies of 350 KB hold about 5 million code units in their source and layouts,
+    /// which took 230 MB on an iOS 27.2 simulator (2026-12-15). The app used that memory while it
+    /// showed those replies. The limit leaves room for them and for the layouts of the next
+    /// reply, and it keeps a stream whose layout jobs never stop from holding more.
+    static let sharedLimit = 6_000_000
 
     private let schedule: @Sendable (@escaping @Sendable () -> Void) -> Void
     private let state: Mutex<State>
@@ -117,7 +117,10 @@ package final class BackgroundRelease: Sendable {
 
     /// Runs work during which the queue frees nothing, such as a parse or a layout job.
     ///
-    /// A drain that runs when the work starts stops after the element that it frees.
+    /// A drain that runs when the work starts stops after the element that it frees. If the queue
+    /// holds more than its limit during the work, it frees elements until it holds no more than
+    /// the limit. If memory runs low, it frees everything that it holds, and pauses again once it
+    /// holds nothing.
     @MainActor
     package func pausing<Value>(_ work: () async -> Value) async -> Value {
         pause()

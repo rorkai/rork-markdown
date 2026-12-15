@@ -93,6 +93,10 @@ package final class BlockLayout {
     /// The length of ``text`` in UTF-16 code units.
     package let textLength: Int
 
+    /// The number of UTF-16 code units that the layout keeps in its text and its link
+    /// destinations.
+    package private(set) var retainedLength = 0
+
     /// The rectangle that drawing the block may paint, in the block's coordinates.
     ///
     /// It spans the block's height and can reach a few points past its sides, where glyphs at the
@@ -187,6 +191,7 @@ package final class BlockLayout {
         leadingSpacing = text.leadingSpacing + firstParagraphLineSpacing
         placeDecorations(text)
         links = findLinks(in: string)
+        retainedLength = links.reduce(textLength) { $0 + $1.destination.utf16.count }
     }
 
     /// Splits the lines into runs that each span at most a given height, so that a tall block can

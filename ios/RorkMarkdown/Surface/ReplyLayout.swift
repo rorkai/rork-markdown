@@ -593,16 +593,25 @@ package final class ReplyLayout {
             dropped[index].custom = nil
         }
         BackgroundRelease.shared.release(consume dropped) { entry in
-            max(
-                entry.plan.textCounts(ofUnits: 0..<entry.plan.count).characters,
-                entry.units.reduce(0) { $0 + $1.layout.textLength }
-            )
+            entry.units.reduce(entry.plan.retainedLength) { $0 + $1.layout.retainedLength }
         }
     }
 
     /// Hands laid-out units that the reply dropped to ``BackgroundRelease``.
     private static func release(_ dropped: consuming [Unit]) {
-        BackgroundRelease.shared.release(consume dropped) { $0.layout.textLength }
+        BackgroundRelease.shared.release(consume dropped) { $0.layout.retainedLength }
+    }
+
+    /// Hands layouts that the reply dropped to ``BackgroundRelease``.
+    private static func release(_ dropped: consuming [BlockLayout]) {
+        BackgroundRelease.shared.release(consume dropped) { $0.retainedLength }
+    }
+
+    /// Hands the results of a layout job that the reply does not show to ``BackgroundRelease``.
+    private static func release(_ results: consuming [LaidOutBlock]) {
+        BackgroundRelease.shared.release(consume results) { result in
+            result.units.reduce(0) { $0 + $1.layout.retainedLength }
+        }
     }
 
     /// Applies the changes of one patch, or the text that an append adds to a plain text tail.
@@ -1653,7 +1662,7 @@ package final class ReplyLayout {
                     break
                 }
                 pending[entries[index].key] = nil
-                Self.release(install(result, at: index))
+                Self.release(install(consume result, at: index))
             }
             index += 1
         }
@@ -1875,10 +1884,13 @@ package final class ReplyLayout {
             return false
         }
         guard startUnit > 0 || entries[index].laidOutRevision != nil else {
-            Self.release(install(result, at: index))
+            Self.release(install(consume result, at: index))
             return true
         }
-        var units = extendsUnits ? entries[index].units : []
+        var units: [Unit] = []
+        if extendsUnits {
+            swap(&units, &entries[index].units)
+        }
         for unit in result.units {
             let offset =
                 units.last.map { $0.offset + $0.layout.advance + unit.layout.leadingSpacing }
@@ -1964,7 +1976,7 @@ package final class ReplyLayout {
             return
         }
         pending[entries[index].key] = nil
-        Self.release(install(result, at: index))
+        Self.release(install(consume result, at: index))
     }
 
     private func estimateHeight(of plan: LayoutUnits, units: Range<Int>) -> CGFloat {
@@ -2022,39 +2034,42 @@ package final class ReplyLayout {
             let results = await BackgroundRelease.shared.pausing {
                 await Self.layOut(work, width: width, style: style)
             }
-            self?.finish(results, generation: generation)
-            BackgroundRelease.shared.release(consume results) { result in
-                result.units.reduce(0) { $0 + $1.layout.textLength }
+            guard let self else {
+                Self.release(consume results)
+                return
             }
+            finish(consume results, generation: generation)
         }
     }
 
-    private func finish(_ results: [LaidOutBlock], generation: UInt64) {
+    private func finish(_ results: consuming [LaidOutBlock], generation: UInt64) {
         isLayingOut = false
-        install(results, generation: generation)
+        install(consume results, generation: generation)
         startJob()
         resumeIdleWaiters()
     }
 
     /// Puts the results of a job in place, unless the blocks changed generation since it started.
-    private func install(_ results: [LaidOutBlock], generation: UInt64) {
+    private func install(_ results: consuming [LaidOutBlock], generation: UInt64) {
         guard generation == layoutGeneration else {
+            Self.release(consume results)
             return
         }
         let anchorLocation = locateAnchor()
         var firstMoved = entries.count
-        var replaced: [Unit] = []
+        var dropped: [BlockLayout] = []
         for result in results {
             guard let index = positions[result.key], entries[index].version == result.version
             else {
+                dropped += result.units.map(\.layout)
                 continue
             }
-            replaced += install(result, at: index)
+            dropped += install(result, at: index)
             firstMoved = min(firstMoved, index)
         }
         restack(from: firstMoved)
         report(anchorLocation)
-        Self.release(consume replaced)
+        Self.release(consume dropped)
     }
 
     /// Puts a block's new units in place after the units it keeps.
@@ -2062,24 +2077,27 @@ package final class ReplyLayout {
     /// A result that the block already shows, or an older one, changes nothing. If the units that
     /// the result builds on are gone, the block lays out again whole.
     ///
-    /// - Returns: The units that the new units replaced. The caller releases them with
-    ///   `release(_:)`.
-    private func install(_ result: LaidOutBlock, at index: Int) -> [Unit] {
+    /// - Returns: The layouts that the block no longer shows, and the layouts of the result that
+    ///   it does not show. The caller releases them with `release(_:)`.
+    private func install(_ result: consuming LaidOutBlock, at index: Int) -> [BlockLayout] {
         guard !entries[index].isCustom else {
-            return []
+            return result.units.map(\.layout)
         }
         if let shown = entries[index].laidOutRevision,
             result.revision < shown || (result.revision == shown && !entries[index].isPartial)
         {
-            return []
+            return result.units.map(\.layout)
         }
         guard let kept = keptUnitCount(for: result, at: index) else {
             pending[result.key] = 0
-            return []
+            return result.units.map(\.layout)
         }
-        let replaced = Array(entries[index].units[kept...])
+        let firstShown = kept - result.firstUnit
+        let dropped =
+            entries[index].units[kept...].map(\.layout)
+            + result.units.prefix(firstShown).map(\.layout)
         entries[index].units.removeSubrange(kept...)
-        for unit in result.units.dropFirst(kept - result.firstUnit) {
+        for unit in result.units.dropFirst(firstShown) {
             entries[index].units.append(
                 Unit(serial: nextSerial, layout: unit.layout, lineRuns: unit.lineRuns)
             )
@@ -2109,7 +2127,7 @@ package final class ReplyLayout {
             pending[result.key] = min(pending[result.key] ?? next, next)
         }
         hasLaidOut = true
-        return replaced
+        return dropped
     }
 
     /// Returns how many of a block's units stay in front of a result's units, or `nil` when the
