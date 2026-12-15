@@ -2709,11 +2709,10 @@ package struct TextCounts: Equatable {
 
     /// Counts a text.
     ///
-    /// It reads the text eight bytes at a time. Most words of eight bytes hold no line break, so
-    /// only their characters and whether their line holds text count, which bit operations on
-    /// the whole word give. Only a word with a line break goes through its bytes one by one.
-    /// On a Mac with an M5 Max, a reply of 350 KB takes a quarter of the time that a loop over
-    /// every byte takes.
+    /// It reads the text eight bytes at a time. For a word of eight bytes without a line break,
+    /// bit operations on the whole word give its characters and whether it holds more than
+    /// spaces. Only a word with a line break goes through its bytes one by one, so the count is
+    /// fastest when lines are long.
     ///
     /// - Parameter text: The text to count.
     package init(of text: String) {
