@@ -122,16 +122,25 @@ func colorImagesRoundLikeCoreText(scale: CGFloat) throws {
     arguments: [CGFloat(2), CGFloat(3)]
 )
 func colorFontOutlinesKeepTheirInk(scale: CGFloat) throws {
-    let font = CTFontCreateForString(
-        UIFont.systemFont(ofSize: 17) as CTFont,
-        "*\u{FE0F}" as CFString,
-        CFRange(location: 0, length: 2)
-    )
+    var enlarged = CGAffineTransform(scaleX: 8, y: 8)
+    let system = UIFont.systemFont(ofSize: 17) as CTFont
+    let bases = [system, CTFontCreateCopyWithAttributes(system, 17, &enlarged, nil)]
+    for base in bases {
+        let font = CTFontCreateForString(
+            base,
+            "*\u{FE0F}" as CFString,
+            CFRange(location: 0, length: 2)
+        )
+        try expectInkKept(of: "*#1", in: font, scale: scale)
+    }
+}
+
+private func expectInkKept(of text: String, in font: CTFont, scale: CGFloat) throws {
     let count = GlyphRasterizer.numberOfSubpixelPositions(for: font, scale: scale)
-    for glyph in glyphs(of: "*#1", in: font) {
+    for glyph in glyphs(of: text, in: font) {
         #expect(!GlyphRasterizer.isColorGlyph(glyph, in: font))
         for fraction in [CGFloat(0), 0.25, 0.5, 0.75] {
-            let pixel = CGPoint(x: 30 * scale + fraction, y: 60 * scale + fraction)
+            let pixel = CGPoint(x: 30 * scale + fraction, y: 150 * scale + fraction)
             let point = CGPoint(x: pixel.x / scale, y: pixel.y / scale)
             let position = GlyphRasterizer.subpixelPosition(
                 forOriginAt: pixel.x,
@@ -146,7 +155,7 @@ func colorFontOutlinesKeepTheirInk(scale: CGFloat) throws {
                 )
             )
             let origin = bitmap.metrics.originPixel(forGlyphAt: point, scale: scale)
-            let canvas = Canvas(scale: scale)
+            let canvas = Canvas(scale: scale, points: 200)
             let drawn = try #require(
                 canvas.inkBounds(of: canvas.drawing(glyph, font: font, at: point))
             )
@@ -359,8 +368,8 @@ private struct Canvas {
     let side: Int
     let scale: CGFloat
 
-    init(scale: CGFloat) {
-        side = Int(80 * scale)
+    init(scale: CGFloat, points: CGFloat = 80) {
+        side = Int(points * scale)
         self.scale = scale
     }
 

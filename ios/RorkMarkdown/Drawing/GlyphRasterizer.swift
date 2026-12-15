@@ -185,8 +185,8 @@ package enum GlyphRasterizer {
     /// the outline out, such as Arial for ŉ. A font with color glyphs can draw its outline glyphs
     /// away from both. At 17 points, Apple Color Emoji drew the `*` of a keycap smaller and about
     /// 6 points lower than its outline (iOS 27.2 simulator, 2026-12-15). For such a font, the
-    /// glyph is drawn into those bounds with half the font size added on each side. A color
-    /// glyph is drawn into the bounds of its image.
+    /// glyph is drawn into those bounds with half the font size added on each side, scaled by
+    /// the font's matrix. A color glyph is drawn into the bounds of its image.
     ///
     /// - Parameters:
     ///   - glyph: The glyph's index in `font`.
@@ -221,7 +221,9 @@ package enum GlyphRasterizer {
             return emptyBitmap(isColor: isColor)
         }
         if !isColor, CTFontGetSymbolicTraits(font).contains(.traitColorGlyphs) {
-            let margin = CTFontGetSize(font) / 2
+            let matrix = CTFontGetMatrix(font)
+            let stretch = max(hypot(matrix.a, matrix.b), hypot(matrix.c, matrix.d))
+            let margin = CTFontGetSize(font) * stretch / 2
             bounds = bounds.insetBy(dx: -margin, dy: -margin)
         }
         let deviceBounds = CGRect(
