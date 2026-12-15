@@ -583,17 +583,7 @@ impl Blocks {
     fn read_lines(&mut self, source: &Source, finished: bool) {
         let bytes = source.text().as_bytes();
         while !self.plain {
-            if self.model.math
-                && self.line.start == self.line.read
-                && self.stack.is_empty()
-                && match &self.open {
-                    Open::None => true,
-                    Open::Paragraph(paragraph) => {
-                        !paragraph.inlines.as_ref().is_some_and(Inlines::in_formula)
-                    }
-                    _ => false,
-                }
-            {
+            if self.model.math && self.line.start == self.line.read && self.display_may_open() {
                 match self.display_line(source, finished) {
                     Scan::Waiting => return,
                     Scan::Closed { next, end } => {
@@ -622,6 +612,22 @@ impl Blocks {
         }
     }
 
+    /// Returns whether a display formula may open at the start of the current line.
+    ///
+    /// A line that starts with a delimiter continues no container and no indented code, and
+    /// only a paragraph lets it continue lazily. A formula that waits for its closing delimiter
+    /// in the paragraph above takes that delimiter.
+    fn display_may_open(&self) -> bool {
+        match &self.open {
+            Open::None | Open::Indented { .. } => true,
+            Open::Paragraph(paragraph) => {
+                self.stack.is_empty()
+                    && !paragraph.inlines.as_ref().is_some_and(Inlines::in_formula)
+            }
+            _ => false,
+        }
+    }
+
     fn display_line(&mut self, source: &Source, finished: bool) -> Scan {
         let start = self.line.start;
         if self.display.is_none() {
@@ -632,6 +638,10 @@ impl Blocks {
             let Some(display) = Display::new(bytes, start) else {
                 return Scan::Text;
             };
+            if !self.stack.is_empty() || matches!(self.open, Open::Indented { .. }) {
+                self.close_leaf(source);
+                self.close_containers(0);
+            }
             self.display = Some(display);
         }
         let hidden = matches!(&self.open, Open::Paragraph(paragraph) if !paragraph.shown());

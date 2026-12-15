@@ -729,3 +729,19 @@ fn a_formula_that_a_paragraph_opened_closes_before_a_display_formula_can_open() 
     assert_eq!(blocks.matches("  math ").count(), 1, "{blocks}");
     assert!(blocks.contains("\"Text\""), "{blocks}");
 }
+
+#[test]
+fn a_display_formula_closes_the_containers_and_code_above_it() {
+    for text in ["- a\n\n$$x$$", "> a\n>\n$$x$$", "    code\n$$x$$"] {
+        let mut parser = Parser::with_math();
+        parser.push(text.as_bytes());
+        parser.finish();
+        let blocks = &parser.document().blocks;
+        assert_eq!(blocks.len(), 2, "{text:?}");
+        assert_eq!(
+            blocks[1].records[0].kind,
+            rork_markdown_core::Kind::Math,
+            "{text:?}"
+        );
+    }
+}
