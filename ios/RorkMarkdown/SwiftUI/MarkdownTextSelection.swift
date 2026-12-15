@@ -5,7 +5,7 @@ extension View {
     /// view.
     ///
     /// The copy button of a code block copies the block's code either way. A code block style
-    /// hides the button with `header(.hidden)`.
+    /// hides the button with `headerVisibility(.hidden)`.
     ///
     /// Selection is on by default. A long press or a double tap selects a word and shows the edit
     /// menu, and the reader drags the handles to select more of the same view's text. The copied

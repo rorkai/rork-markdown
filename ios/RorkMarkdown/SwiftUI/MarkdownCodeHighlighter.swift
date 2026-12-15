@@ -69,7 +69,13 @@ public struct MarkdownCode: Hashable, Sendable {
     /// language.
     public let language: String?
 
-    package init(text: String, language: String?) {
+    /// Creates the code of a block, for example to test a highlighter.
+    ///
+    /// - Parameters:
+    ///   - text: The lines of the block, joined by line feeds.
+    ///   - language: The first word of the block's info string, or `nil` if the block names no
+    ///     language.
+    public init(text: String, language: String? = nil) {
         self.text = text
         self.language = language
     }

@@ -2,13 +2,15 @@ SWIFT := xcrun swift
 SWIFT_FORMAT := xcrun swift-format
 CHECK_SWIFT_PACKAGE ?= ios/CheckSwift
 CHECK_SWIFT_BUILD ?= $(CHECK_SWIFT_PACKAGE)/.build
-CHECK_SWIFT = $(SWIFT) run --quiet --package-path "$(CHECK_SWIFT_PACKAGE)" --scratch-path "$(CHECK_SWIFT_BUILD)" check-swift
+BUILD_CHECK_SWIFT = env $(addprefix -u ,$(shell git rev-parse --local-env-vars)) $(SWIFT) build --package-path "$(CHECK_SWIFT_PACKAGE)" --scratch-path "$(CHECK_SWIFT_BUILD)"
+CHECK_SWIFT = $(BUILD_CHECK_SWIFT) --quiet --product check-swift && "$$($(BUILD_CHECK_SWIFT) --show-bin-path)/check-swift"
 SWIFT_SOURCES := Package.swift ios
 SCHEME := rork-markdown
 DERIVED_DATA := .build/xcode
 WARNINGS_AS_ERRORS := SWIFT_TREAT_WARNINGS_AS_ERRORS=YES
 NEWEST_IPHONE = $(shell xcrun simctl list devices available iPhone | grep -Eo '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}' | tail -1)
 DESTINATION ?= platform=iOS Simulator,id=$(NEWEST_IPHONE)
+TEST_RESULTS ?=
 ROOT ?= .
 REVISIONS ?= origin/main..HEAD
 CARGO := cargo
@@ -104,7 +106,7 @@ build: xcframework
 	xcodebuild build -quiet -scheme $(SCHEME) -destination 'generic/platform=iOS Simulator' -derivedDataPath $(DERIVED_DATA) $(WARNINGS_AS_ERRORS)
 
 test: xcframework
-	xcodebuild test -quiet -scheme $(SCHEME) -destination '$(DESTINATION)' -derivedDataPath $(DERIVED_DATA) $(WARNINGS_AS_ERRORS)
+	xcodebuild test -quiet -scheme $(SCHEME) -destination '$(DESTINATION)' -derivedDataPath $(DERIVED_DATA) $(if $(TEST_RESULTS),-resultBundlePath '$(TEST_RESULTS)') $(WARNINGS_AS_ERRORS)
 
 benchmark-build: xcframework
 	xcodebuild build -quiet -project $(BENCHMARK_PROJECT) -scheme RorkMarkdownBenchmark -configuration Release -destination 'generic/platform=iOS Simulator' -derivedDataPath $(BENCHMARK_DATA)
@@ -136,6 +138,7 @@ header:
 
 fixtures:
 	$(CARGO) run --quiet --locked --package rork-markdown-oracle --bin fixtures
+	RORK_MARKDOWN_WRITE_FIXTURES=1 $(CARGO) test --quiet --locked --package rork-markdown-layout --test display_list_fixtures
 
 documents:
 	$(CARGO) run --quiet --locked --package rork-markdown-benchmark --bin documents

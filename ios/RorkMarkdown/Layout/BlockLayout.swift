@@ -93,6 +93,13 @@ package final class BlockLayout {
     /// The length of ``text`` in UTF-16 code units.
     package let textLength: Int
 
+    /// About how many bytes of memory the layout keeps.
+    ///
+    /// A layout keeps its TextKit objects whatever the length of its text. On an iOS 27.2
+    /// simulator (2026-12-15), a layout of one character took 6.2 KB, and each further UTF-16 code
+    /// unit of text took about 49 bytes. The estimate also counts the link destinations.
+    package private(set) var retainedBytes = 0
+
     /// The rectangle that drawing the block may paint, in the block's coordinates.
     ///
     /// It spans the block's height and can reach a few points past its sides, where glyphs at the
@@ -190,6 +197,7 @@ package final class BlockLayout {
         leadingSpacing = text.leadingSpacing + firstParagraphLineSpacing
         placeDecorations(text)
         links = findLinks(in: string)
+        retainedBytes = links.reduce(6_200 + 49 * textLength) { $0 + $1.destination.utf8.count }
     }
 
     /// Splits the lines into runs that each span at most a given height, so that a tall block can
@@ -279,6 +287,39 @@ package final class BlockLayout {
         return CGRect(x: caret.minX, y: line.minY, width: 2, height: line.height)
     }
 
+    /// Returns the UTF-16 range of ``text`` on the lines that overlap a band of heights.
+    ///
+    /// - Parameter heights: Distances in points from the top of the block.
+    /// - Returns: The range from the start of the first line in the band to the end of the last,
+    ///   or an empty range when no line overlaps the band.
+    package func textRange(onLinesIn heights: Range<CGFloat>) -> Range<Int> {
+        let band = lineIndices(in: heights)
+        return start(ofLine: band.lowerBound)..<start(ofLine: band.upperBound)
+    }
+
+    /// Returns the rectangles that a selection of a range of ``text`` covers on the lines that
+    /// overlap a band of heights.
+    ///
+    /// The work grows with the lines in the band, not with the range. Each rectangle is one that
+    /// ``selectionRects(in:)`` returns for the whole range.
+    ///
+    /// - Parameters:
+    ///   - range: UTF-16 offsets of ``text``.
+    ///   - heights: Distances in points from the top of the block.
+    /// - Returns: The rectangles in the block's coordinates and in the order of the text, with
+    ///   whether their paragraphs run right to left.
+    package func selectionRects(
+        in range: Range<Int>,
+        onLinesIn heights: Range<CGFloat>
+    ) -> [(rect: CGRect, isRightToLeft: Bool)] {
+        let band = lineIndices(in: heights)
+        guard !band.isEmpty else {
+            return []
+        }
+        let around = start(ofLine: max(0, band.lowerBound - 2))..<start(ofLine: band.upperBound + 2)
+        return selectionRects(in: range.clamped(to: around), onLines: band)
+    }
+
     /// Returns the rectangles that a selection of a range of ``text`` covers, as tall as their
     /// lines.
     ///
@@ -288,6 +329,19 @@ package final class BlockLayout {
     /// - Returns: One rectangle for each part of a line that the range covers, in the block's
     ///   coordinates and in the order of the text, with whether its paragraph runs right to left.
     package func selectionRects(in range: Range<Int>) -> [(rect: CGRect, isRightToLeft: Bool)] {
+        selectionRects(in: range, onLines: lines.indices)
+    }
+
+    /// Returns the rectangles that a selection of a range of ``text`` covers on some of the lines.
+    ///
+    /// TextKit runs the rectangle of a line to the end of the line only when the range goes on
+    /// past it. When a line breaks inside a Burmese syllable, the range has to go past the next
+    /// line as well, so a caller that keeps only some lines passes a range that reaches two lines
+    /// beyond them.
+    private func selectionRects(
+        in range: Range<Int>,
+        onLines kept: Range<Int>
+    ) -> [(rect: CGRect, isRightToLeft: Bool)] {
         let range = range.clamped(to: 0..<textLength)
         let documentStart = layoutManager.documentRange.location
         guard !range.isEmpty,
@@ -303,7 +357,7 @@ package final class BlockLayout {
             type: .selection,
             options: [.rangeNotRequired]
         ) { _, frame, _, _ in
-            guard let index = lineIndex(around: frame.midY) else {
+            guard let index = lineIndex(around: frame.midY), kept.contains(index) else {
                 return true
             }
             let line = lines[index].bounds
@@ -339,6 +393,19 @@ package final class BlockLayout {
             return false
         }
         return lineParagraphs[line].isRightToLeft
+    }
+
+    /// Returns the indices of the lines that overlap a band of heights from the top of the block.
+    private func lineIndices(in heights: Range<CGFloat>) -> Range<Int> {
+        let first = lines.partitioningIndex { $0.bounds.maxY > heights.lowerBound }
+        let end = lines.partitioningIndex { $0.bounds.minY >= heights.upperBound }
+        return first..<max(first, end)
+    }
+
+    /// Returns the UTF-16 offset of the first character of a line, or ``textLength`` past the
+    /// last line.
+    private func start(ofLine line: Int) -> Int {
+        line < lineParagraphs.count ? lineParagraphs[line].lineStart : textLength
     }
 
     /// Returns the index of the line at a height, or of the nearest line when no line holds it.

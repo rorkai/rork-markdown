@@ -314,7 +314,7 @@ func customBlocksTakeNewSpacing() async throws {
 }
 
 /// Draws code blocks with an empty UIKit view.
-private struct EmptyViewRenderer: MarkdownCodeBlockViewRepresentable {
+private struct EmptyViewRenderer: MarkdownCodeBlockUIViewRepresentable {
     func makeUIView(language: String?) -> UIView {
         UIView()
     }
@@ -951,7 +951,7 @@ private final class LineCountView: UIView {
 }
 
 /// Draws `log` blocks in ``LineCountView``s.
-private struct LogViewRenderer: MarkdownCodeBlockViewRepresentable {
+private struct LogViewRenderer: MarkdownCodeBlockUIViewRepresentable {
     func drawsBlocks(in language: String?) -> Bool {
         language == "log"
     }

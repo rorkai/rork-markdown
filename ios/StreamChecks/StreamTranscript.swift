@@ -29,7 +29,7 @@ enum StreamTranscript {
             host.consumer.append(String(decoding: piece, as: UTF8.self))
             let reply = host.call { parser, buffer in
                 piece.withUnsafeBufferPointer { bytes in
-                    rmd_append(parser, bytes.baseAddress, bytes.count, &buffer)
+                    rmd_parser_append(parser, bytes.baseAddress, bytes.count, &buffer)
                 }
             }
             host.transcript += "append \(number) "
@@ -50,7 +50,7 @@ enum StreamTranscript {
             }
         }
         host.transcript += "finish "
-        guard host.deliverOrNoChange(host.call { rmd_finish($0, &$1) }) else {
+        guard host.deliverOrNoChange(host.call { rmd_parser_finish($0, &$1) }) else {
             return host.transcript
         }
         host.transcript += PatchTranscript.model(of: host.consumer)
@@ -58,14 +58,14 @@ enum StreamTranscript {
         host.transcript += "reset 2 "
         let reset = host.call { parser, buffer in
             text.withUnsafeBufferPointer { bytes in
-                rmd_reset(parser, 2, bytes.baseAddress, bytes.count, &buffer)
+                rmd_parser_reset(parser, 2, bytes.baseAddress, bytes.count, &buffer)
             }
         }
         guard host.deliverOrNoChange(reset) else {
             return host.transcript
         }
         host.transcript += "finish "
-        guard host.deliverOrNoChange(host.call { rmd_finish($0, &$1) }) else {
+        guard host.deliverOrNoChange(host.call { rmd_parser_finish($0, &$1) }) else {
             return host.transcript
         }
         host.digest()
@@ -106,16 +106,16 @@ private final class Host {
     var transcript = ""
 
     init() {
-        if rmd_create(0, &parser) != RMD_OK {
+        if rmd_parser_create(0, &parser) != RMD_OK {
             parser = nil
         }
     }
 
     deinit {
-        _ = rmd_free(&parser)
+        _ = rmd_parser_free(&parser)
     }
 
-    /// Calls an export that can return a buffer, and copies and releases the buffer.
+    /// Calls an export that can return a buffer, and copies and frees the buffer.
     func call(_ export: (OpaquePointer?, inout OpaquePointer?) -> RmdStatus) -> Reply {
         var buffer: OpaquePointer?
         let status = export(parser, &buffer)
@@ -123,7 +123,7 @@ private final class Host {
         case RMD_OK:
             var bytes: UnsafePointer<UInt8>?
             var length = 0
-            defer { _ = rmd_buffer_release(&buffer) }
+            defer { _ = rmd_buffer_free(&buffer) }
             guard rmd_buffer_bytes(buffer, &bytes, &length) == RMD_OK, let bytes else {
                 return .failure("rmd_buffer_bytes could not read the buffer")
             }
@@ -146,7 +146,7 @@ private final class Host {
             return
         }
         transcript += "snapshot "
-        switch call({ rmd_snapshot($0, &$1) }) {
+        switch call({ rmd_parser_snapshot($0, &$1) }) {
         case .patch(let snapshot):
             describe(consumer.receive(snapshot))
         case .served:
@@ -199,13 +199,13 @@ private final class Host {
 
     private func lastError() -> String {
         var length = 0
-        guard rmd_last_error(parser, nil, 0, &length) == RMD_OK else {
-            return "and rmd_last_error failed"
+        guard rmd_parser_last_error(parser, nil, 0, &length) == RMD_OK else {
+            return "and rmd_parser_last_error failed"
         }
         var message = [UInt8](repeating: 0, count: length)
         let capacity = message.count
-        guard rmd_last_error(parser, &message, capacity, &length) == RMD_OK else {
-            return "and rmd_last_error failed"
+        guard rmd_parser_last_error(parser, &message, capacity, &length) == RMD_OK else {
+            return "and rmd_parser_last_error failed"
         }
         return String(decoding: message, as: UTF8.self)
     }

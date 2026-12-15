@@ -85,11 +85,11 @@ package struct PlacedCodeBlock {
 /// into the next job together, and a unit keeps its earlier layout until its new one is ready.
 ///
 /// Until a reply is first laid out, its blocks have heights estimated from the length of their
-/// text. A view that is about to show the reply calls ``layOutFirstScreen(in:)``, which lays out
+/// text. A view that is about to show the reply calls ``ensureLayout(in:)``, which lays out
 /// the units in the visible area on the main actor, so the first frame already shows text. While
 /// ``synchronousBudget`` lasts, it lays out more units from the top. One job lays out the rest and
 /// swaps in their exact heights at once. A view that takes its height from the reply calls
-/// ``layOutFromTop()`` before it reports its size, so that a short reply needs no estimate. A
+/// ``layoutFromTop()`` before it reports its size, so that a short reply needs no estimate. A
 /// scroll can show blocks with estimated heights before the job reaches them, and the view then
 /// lays out their visible units the same way. If changes start a new generation, the reply drops
 /// every layout and starts over this way, so it never shows the lines of the text that a reset
@@ -224,7 +224,7 @@ package final class ReplyLayout {
     private var hasLaidOut = false
     private var hasLaidOutFirstScreen = false
 
-    /// Whether ``layOutFromTop()`` ran out of time before it laid out the whole reply.
+    /// Whether ``layoutFromTop()`` ran out of time before it laid out the whole reply.
     private var leftBlocksForFirstScreen = false
 
     /// The counts of the text whose blocks the reply waits for, or `nil` when it waits for none.
@@ -261,7 +261,7 @@ package final class ReplyLayout {
     /// The layout generation whose blocks a parse off the main actor gave, until a frame after
     /// the job for their first screen ends, or `nil` after that.
     ///
-    /// Until then, ``layOutFirstScreen(in:)`` lays out the visible area in another such job
+    /// Until then, ``ensureLayout(in:)`` lays out the visible area in another such job
     /// instead of on the main actor, because no frame has shown the reply yet and a scroll view
     /// can move to blocks with estimated heights in the frame that installs the job's results.
     private var firstScreenFollowsGeneration: UInt64?
@@ -578,6 +578,42 @@ package final class ReplyLayout {
         self.nextFrame = nextFrame
     }
 
+    isolated deinit {
+        let dropped = entries
+        entries = []
+        Self.release(consume dropped)
+    }
+
+    /// Hands blocks that the reply dropped to ``BackgroundRelease``.
+    ///
+    /// The views of the app's renderers are released first, on the main actor, because only the
+    /// laid-out text may be freed on another thread.
+    private static func release(_ dropped: consuming [Entry]) {
+        for index in dropped.indices {
+            dropped[index].custom = nil
+        }
+        BackgroundRelease.shared.release(consume dropped) { entry in
+            entry.units.reduce(entry.plan.retainedBytes) { $0 + $1.layout.retainedBytes }
+        }
+    }
+
+    /// Hands laid-out units that the reply dropped to ``BackgroundRelease``.
+    private static func release(_ dropped: consuming [Unit]) {
+        BackgroundRelease.shared.release(consume dropped) { $0.layout.retainedBytes }
+    }
+
+    /// Hands layouts that the reply dropped to ``BackgroundRelease``.
+    private static func release(_ dropped: consuming [BlockLayout]) {
+        BackgroundRelease.shared.release(consume dropped) { $0.retainedBytes }
+    }
+
+    /// Hands the results of a layout job that the reply does not show to ``BackgroundRelease``.
+    private static func release(_ results: consuming [LaidOutBlock]) {
+        BackgroundRelease.shared.release(consume results) { result in
+            result.units.reduce(0) { $0 + $1.layout.retainedBytes }
+        }
+    }
+
     /// Applies the changes of one patch, or the text that an append adds to a plain text tail.
     ///
     /// The reply copies the records and source of the units that changed, and keeps no
@@ -786,8 +822,10 @@ package final class ReplyLayout {
             report(anchorLocation)
         }
         if !hasBeenDrawn {
+            var dropped: [Unit] = []
             for index in entries.indices where !entries[index].isCustom {
                 let plan = entries[index].plan
+                dropped.append(contentsOf: entries[index].units)
                 entries[index].units = []
                 entries[index].measureContentWidth()
                 entries[index].firstUnitIndex = 0
@@ -795,25 +833,26 @@ package final class ReplyLayout {
                 entries[index].isPartial = false
                 entries[index].estimate = estimateHeight(of: plan, units: 0..<plan.count)
             }
+            Self.release(consume dropped)
             hasLaidOut = false
             hasLaidOutFirstScreen = false
             leftBlocksForFirstScreen = false
             restack(from: 0)
         }
-        layOutEverythingAgain()
+        invalidateLayout()
     }
 
     /// Returns the reply's height at a width that a view's parent proposes.
     ///
     /// Until a view draws the reply, the reply takes the proposed width and lays out what it can
-    /// with ``layOutFromTop()``, so that the first frame has exact heights. After that, a proposal
+    /// with ``layoutFromTop()``, so that the first frame has exact heights. After that, a proposal
     /// of another width returns the height at the current width and keeps the layout, because a
     /// parent can measure a view at several widths before it chooses one. The view then sets the
     /// width it is drawn at with ``setWidth(_:)``.
     package func height(forProposedWidth proposedWidth: CGFloat) -> CGFloat {
         if !hasBeenDrawn || proposedWidth == width {
             setWidth(proposedWidth)
-            layOutFromTop()
+            layoutFromTop()
         }
         return height
     }
@@ -844,7 +883,7 @@ package final class ReplyLayout {
             restack(from: 0)
             report(anchorLocation)
         }
-        layOutEverythingAgain()
+        invalidateLayout()
     }
 
     /// Finds the laid-out units that overlap an area of the reply.
@@ -1289,7 +1328,9 @@ package final class ReplyLayout {
                 replacementPending[key] = 0
             }
         }
+        let dropped = entries
         entries = replacement
+        Self.release(consume dropped)
         blockCount = blocks.count
         plainTextStarts = []
         plainTextEnd = 0
@@ -1305,7 +1346,9 @@ package final class ReplyLayout {
     /// width still leaves the layout alone.
     private func forgetBlocks() {
         resets += 1
+        let dropped = entries
         entries = []
+        Self.release(consume dropped)
         positions = [:]
         pending = [:]
         changedLiveBlocks = []
@@ -1422,7 +1465,9 @@ package final class ReplyLayout {
             positions[entry.key] = nil
             pending[entry.key] = nil
         }
+        let dropped = Array(entries[blockCount...])
         entries.removeSubrange(blockCount...)
+        Self.release(consume dropped)
         plainTextStarts = []
         plainTextEnd = 0
         return blockCount
@@ -1518,7 +1563,7 @@ package final class ReplyLayout {
         return entry.top + entry.height + padding(of: entry).bottom
     }
 
-    private func layOutEverythingAgain() {
+    private func invalidateLayout() {
         layoutGeneration += 1
         for index in entries.indices where !entries[index].isCustom {
             entries[index].revision += 1
@@ -1530,7 +1575,7 @@ package final class ReplyLayout {
     /// Whether the reply has blocks that a view should lay out before it first draws them.
     ///
     /// This is `true` until a view first lays out the reply, while nothing of it is laid out or
-    /// ``layOutFromTop()`` left blocks with estimated heights.
+    /// ``layoutFromTop()`` left blocks with estimated heights.
     package var needsFirstLayout: Bool {
         !hasLaidOutFirstScreen && !entries.isEmpty && (!hasLaidOut || leftBlocksForFirstScreen)
     }
@@ -1546,7 +1591,7 @@ package final class ReplyLayout {
     /// the visible area needs no layout and stays blank where those blocks are.
     ///
     /// - Parameter visible: The visible heights, in points from the top of the reply.
-    /// - Returns: `true` if the view should call ``layOutFirstScreen(in:)`` before it draws.
+    /// - Returns: `true` if the view should call ``ensureLayout(in:)`` before it draws.
     package func needsLayout(in visible: Range<CGFloat>) -> Bool {
         if waitsForFirstScreen {
             return false
@@ -1590,12 +1635,12 @@ package final class ReplyLayout {
     /// A view whose height is the reply's height calls this before it reports its size, so a
     /// reply that fits in the budget has its exact height in the first frame. If the budget ends
     /// first, the rest of the reply keeps its estimated height, and the view's first draw still
-    /// lays out the visible area with ``layOutFirstScreen(in:)``. A block that the budget ends
+    /// lays out the visible area with ``ensureLayout(in:)``. A block that the budget ends
     /// inside keeps its estimated height as well, so that the first draw can lay out the part of
     /// it that is visible. After the first layout, this does nothing, and neither does it for
     /// blocks that came from a parse off the main actor, whose estimated heights add up to the
     /// height that the reply kept while it waited for them.
-    package func layOutFromTop() {
+    package func layoutFromTop() {
         guard needsFirstLayout, !arrivedWithEstimates else {
             return
         }
@@ -1607,7 +1652,7 @@ package final class ReplyLayout {
             if pending[entries[index].key] != nil, entries[index].laidOutRevision == nil,
                 !entries[index].isCustom
             {
-                let result = Self.layOut(
+                let result = Self.layout(
                     work(at: index, fromUnit: 0),
                     width: width,
                     style: style,
@@ -1617,7 +1662,7 @@ package final class ReplyLayout {
                     break
                 }
                 pending[entries[index].key] = nil
-                install(result, at: index)
+                Self.release(install(consume result, at: index))
             }
             index += 1
         }
@@ -1645,7 +1690,7 @@ package final class ReplyLayout {
     /// take.
     ///
     /// - Parameter visible: The visible heights, in points from the top of the reply.
-    package func layOutFirstScreen(in visible: Range<CGFloat>) {
+    package func ensureLayout(in visible: Range<CGFloat>) {
         if firstScreenFollowsGeneration == layoutGeneration, startFirstScreenJob(in: visible) {
             return
         }
@@ -1665,7 +1710,7 @@ package final class ReplyLayout {
             guard entries[index].top < visible.upperBound else {
                 break
             }
-            if layOutVisibleUnits(at: index, in: visible) {
+            if layoutVisibleUnits(at: index, in: visible) {
                 firstChange = firstChange ?? index
             }
             index += 1
@@ -1673,7 +1718,7 @@ package final class ReplyLayout {
         index = 0
         while index < entries.count, clock.now < deadline {
             if pending[entries[index].key] != nil {
-                layOutNow(at: index) { _ in clock.now < deadline }
+                layoutNow(at: index) { _ in clock.now < deadline }
             }
             index += 1
         }
@@ -1748,7 +1793,9 @@ package final class ReplyLayout {
         let style = style
         schedule { [weak self] in
             Task {
-                let results = await Self.layOut(work, width: width, style: style)
+                let results = await BackgroundRelease.shared.pausing {
+                    await Self.layout(work, width: width, style: style)
+                }
                 if self?.layoutGeneration == generation {
                     self?.readyFirstScreenGeneration = generation
                 }
@@ -1799,44 +1846,51 @@ package final class ReplyLayout {
     /// above on the main actor. The next job lays out the whole block.
     ///
     /// - Returns: Whether the block got new units.
-    private func layOutVisibleUnits(at index: Int, in visible: Range<CGFloat>) -> Bool {
-        let entry = entries[index]
-        guard !entry.isCustom, entry.laidOutRevision == nil || showsEstimate(entry, in: visible)
+    private func layoutVisibleUnits(at index: Int, in visible: Range<CGFloat>) -> Bool {
+        guard !entries[index].isCustom,
+            entries[index].laidOutRevision == nil || showsEstimate(entries[index], in: visible)
         else {
             return false
         }
-        let plan = entry.plan
-        let tops = unitTops(of: entry)
+        let key = entries[index].key
+        let plan = entries[index].plan
+        let blockTop = entries[index].top
+        let tops = unitTops(of: entries[index])
         var startUnit = 0
-        while startUnit + 1 < plan.count, entry.top + tops[startUnit + 1] <= visible.lowerBound {
+        while startUnit + 1 < plan.count, blockTop + tops[startUnit + 1] <= visible.lowerBound {
             startUnit += 1
         }
-        let laidOutUnits = entry.firstUnitIndex..<(entry.firstUnitIndex + entry.units.count)
+        let firstUnit = entries[index].firstUnitIndex
+        let laidOutUnits = firstUnit..<(firstUnit + entries[index].units.count)
         let extendsUnits =
-            entry.laidOutRevision == entry.revision && laidOutUnits.contains(startUnit)
+            entries[index].laidOutRevision == entries[index].revision
+            && laidOutUnits.contains(startUnit)
         if extendsUnits {
             startUnit = laidOutUnits.upperBound
         }
         guard startUnit < plan.count else {
             return false
         }
-        pending[entry.key] = nil
-        let top = entry.top + tops[startUnit]
-        let result = Self.layOut(
+        pending[key] = nil
+        let top = blockTop + tops[startUnit]
+        let result = Self.layout(
             work(at: index, fromUnit: startUnit),
             width: width,
             style: style,
             maximumUnitLength: Self.largestSynchronousUnit
         ) { top + $0 < visible.upperBound }
         guard !result.units.isEmpty else {
-            pending[entry.key] = 0
+            pending[key] = 0
             return false
         }
-        guard startUnit > 0 || entry.laidOutRevision != nil else {
-            install(result, at: index)
+        guard startUnit > 0 || entries[index].laidOutRevision != nil else {
+            Self.release(install(consume result, at: index))
             return true
         }
-        var units = extendsUnits ? entry.units : []
+        var units: [Unit] = []
+        if extendsUnits {
+            swap(&units, &entries[index].units)
+        }
         for unit in result.units {
             let offset =
                 units.last.map { $0.offset + $0.layout.advance + unit.layout.leadingSpacing }
@@ -1852,7 +1906,9 @@ package final class ReplyLayout {
             nextSerial += 1
         }
         let end = result.firstUnit + result.units.count
+        let replaced = entries[index].units
         entries[index].units = units
+        Self.release(consume replaced)
         entries[index].measureContentWidth()
         if !extendsUnits {
             entries[index].firstUnitIndex = result.firstUnit
@@ -1860,7 +1916,7 @@ package final class ReplyLayout {
         entries[index].laidOutRevision = result.revision
         entries[index].isPartial = true
         entries[index].estimate = estimateHeight(of: plan, units: end..<plan.count)
-        pending[entry.key] = 0
+        pending[key] = 0
         hasLaidOut = true
         return true
     }
@@ -1905,11 +1961,11 @@ package final class ReplyLayout {
 
     /// Lays out a block that has no units yet, one unit after another while `shouldContinue`
     /// returns `true` for the bottom of the units so far.
-    private func layOutNow(at index: Int, while shouldContinue: (_ bottom: CGFloat) -> Bool) {
+    private func layoutNow(at index: Int, while shouldContinue: (_ bottom: CGFloat) -> Bool) {
         guard entries[index].laidOutRevision == nil, !entries[index].isCustom else {
             return
         }
-        let result = Self.layOut(
+        let result = Self.layout(
             work(at: index, fromUnit: 0),
             width: width,
             style: style,
@@ -1920,7 +1976,7 @@ package final class ReplyLayout {
             return
         }
         pending[entries[index].key] = nil
-        install(result, at: index)
+        Self.release(install(consume result, at: index))
     }
 
     private func estimateHeight(of plan: LayoutUnits, units: Range<Int>) -> CGFloat {
@@ -1975,56 +2031,73 @@ package final class ReplyLayout {
         let width = width
         let style = style
         Task { [weak self] in
-            let results = await Self.layOut(work, width: width, style: style)
-            self?.finish(results, generation: generation)
+            let results = await BackgroundRelease.shared.pausing {
+                await Self.layout(work, width: width, style: style)
+            }
+            guard let self else {
+                Self.release(consume results)
+                return
+            }
+            finish(consume results, generation: generation)
         }
     }
 
-    private func finish(_ results: [LaidOutBlock], generation: UInt64) {
+    private func finish(_ results: consuming [LaidOutBlock], generation: UInt64) {
         isLayingOut = false
-        install(results, generation: generation)
+        install(consume results, generation: generation)
         startJob()
         resumeIdleWaiters()
     }
 
     /// Puts the results of a job in place, unless the blocks changed generation since it started.
-    private func install(_ results: [LaidOutBlock], generation: UInt64) {
+    private func install(_ results: consuming [LaidOutBlock], generation: UInt64) {
         guard generation == layoutGeneration else {
+            Self.release(consume results)
             return
         }
         let anchorLocation = locateAnchor()
         var firstMoved = entries.count
+        var dropped: [BlockLayout] = []
         for result in results {
             guard let index = positions[result.key], entries[index].version == result.version
             else {
+                dropped += result.units.map(\.layout)
                 continue
             }
-            install(result, at: index)
+            dropped += install(result, at: index)
             firstMoved = min(firstMoved, index)
         }
         restack(from: firstMoved)
         report(anchorLocation)
+        Self.release(consume dropped)
     }
 
     /// Puts a block's new units in place after the units it keeps.
     ///
     /// A result that the block already shows, or an older one, changes nothing. If the units that
     /// the result builds on are gone, the block lays out again whole.
-    private func install(_ result: LaidOutBlock, at index: Int) {
+    ///
+    /// - Returns: The layouts that the block no longer shows, and the layouts of the result that
+    ///   it does not show. The caller releases them with `release(_:)`.
+    private func install(_ result: consuming LaidOutBlock, at index: Int) -> [BlockLayout] {
         guard !entries[index].isCustom else {
-            return
+            return result.units.map(\.layout)
         }
         if let shown = entries[index].laidOutRevision,
             result.revision < shown || (result.revision == shown && !entries[index].isPartial)
         {
-            return
+            return result.units.map(\.layout)
         }
         guard let kept = keptUnitCount(for: result, at: index) else {
             pending[result.key] = 0
-            return
+            return result.units.map(\.layout)
         }
+        let firstShown = kept - result.firstUnit
+        let dropped =
+            entries[index].units[kept...].map(\.layout)
+            + result.units.prefix(firstShown).map(\.layout)
         entries[index].units.removeSubrange(kept...)
-        for unit in result.units.dropFirst(kept - result.firstUnit) {
+        for unit in result.units.dropFirst(firstShown) {
             entries[index].units.append(
                 Unit(serial: nextSerial, layout: unit.layout, lineRuns: unit.lineRuns)
             )
@@ -2054,6 +2127,7 @@ package final class ReplyLayout {
             pending[result.key] = min(pending[result.key] ?? next, next)
         }
         hasLaidOut = true
+        return dropped
     }
 
     /// Returns how many of a block's units stay in front of a result's units, or `nil` when the
@@ -2082,30 +2156,30 @@ package final class ReplyLayout {
     }
 
     @concurrent
-    private nonisolated static func layOut(
+    private nonisolated static func layout(
         _ work: [Work],
         width: CGFloat,
         style: LayoutStyle
     ) async -> sending [LaidOutBlock] {
-        work.map { layOut($0, width: width, style: style) }
+        work.map { layout($0, width: width, style: style) }
     }
 
     /// Lays out each block from its first unit until its units reach a height in points.
     @concurrent
-    private nonisolated static func layOut(
+    private nonisolated static func layout(
         _ work: [(work: Work, height: CGFloat)],
         width: CGFloat,
         style: LayoutStyle
     ) async -> sending [LaidOutBlock] {
         work.map { item in
-            layOut(item.work, width: width, style: style) { $0 < item.height }
+            layout(item.work, width: width, style: style) { $0 < item.height }
         }
     }
 
     /// Lays out the units of a block from the first changed one, while `shouldContinue` returns
     /// `true` for the bottom of the units so far and the next unit holds at most
     /// `maximumUnitLength` UTF-16 code units of source.
-    private nonisolated static func layOut(
+    private nonisolated static func layout(
         _ work: Work,
         width: CGFloat,
         style: LayoutStyle,
@@ -2256,9 +2330,11 @@ package final class ReplyLayout {
         }
     }
 
-    /// Lays a block out again from one of its units, after something other than its records
+    /// Invalidates a block's layout from one of its units, after something other than its records
     /// changed, such as its colors.
-    private func layOutAgain(at index: Int, fromUnit unit: Int) {
+    ///
+    /// The next job lays the block out again from that unit or from an earlier one.
+    private func invalidateLayout(at index: Int, fromUnit unit: Int) {
         let entry = entries[index]
         guard !entry.isCustom else {
             return
@@ -2492,7 +2568,7 @@ extension ReplyLayout {
         }
         let plan = entries[index].plan
         entries[index].estimate = estimateHeight(of: plan, units: 0..<plan.count)
-        layOutAgain(at: index, fromUnit: 0)
+        invalidateLayout(at: index, fromUnit: 0)
         return true
     }
 
@@ -2512,14 +2588,16 @@ extension ReplyLayout {
         entries[index].custom?.height = nil
         let plan = entries[index].plan
         entries[index].estimate = estimateHeight(of: plan, units: 0..<plan.count)
-        layOutAgain(at: index, fromUnit: 0)
+        invalidateLayout(at: index, fromUnit: 0)
         return true
     }
 
     /// Lets go of a block's laid-out units once a renderer's view shows the block in their place.
     private func dropUnits(at index: Int) {
         pending[entries[index].key] = nil
+        let dropped = entries[index].units
         entries[index].units = []
+        Self.release(consume dropped)
         entries[index].measureContentWidth()
         entries[index].firstUnitIndex = 0
         entries[index].laidOutRevision = nil
@@ -2558,7 +2636,7 @@ extension ReplyLayout {
         if entries[index].isCustom {
             markLinesStale(at: index, from: line)
         } else {
-            layOutAgain(at: index, fromUnit: line / LayoutUnits.linesPerUnit)
+            invalidateLayout(at: index, fromUnit: line / LayoutUnits.linesPerUnit)
         }
     }
 

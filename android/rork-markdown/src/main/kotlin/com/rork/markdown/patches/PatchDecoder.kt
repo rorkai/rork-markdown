@@ -144,7 +144,7 @@ internal object PatchDecoder {
         if (patch.size < PatchFormat.HEADER_LENGTH) {
             reject(PatchFailure.TRUNCATED)
         }
-        if (PatchFormat.magic.indices.any { patch[it] != PatchFormat.magic[it] }) {
+        if (PatchFormat.MAGIC.indices.any { patch[it] != PatchFormat.MAGIC[it] }) {
             reject(PatchFailure.MAGIC)
         }
         if (patch.u16(4) != PatchFormat.MAJOR_VERSION) {

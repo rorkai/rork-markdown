@@ -17,12 +17,12 @@ Clone the repository, read `mise.toml`, and run `make setup` once. It installs t
 | `make check-commits` | Checks the message of each commit on the branch that is not on `main`. |
 | `make test-check-swift` | Runs the tests of the Swift checks in `ios/CheckSwift`. |
 | `make build` | Builds the package for the iOS simulator. |
-| `make test` | Runs the tests on the newest iPhone simulator, or on the one `DESTINATION` names. |
+| `make test` | Runs the tests on the newest iPhone simulator, or on the one `DESTINATION` names, and writes a result bundle to the path `TEST_RESULTS` names. |
 | `make docs` | Builds the DocC documentation and fails on any warning. |
 | `make xcframework` | Builds the core into `.build/xcframework/CRorkMarkdown.xcframework`, which the package links, and fails if one of its libraries exports more than the C API. Run it before opening the package in Xcode. The targets that build the package run it first. |
 | `make demo` | Builds the demo app in Release and opens it on the newest iPhone simulator, or on `SIMULATOR`, with the conversation that `DEMO_SCENARIO` names. |
 | `make header` | Regenerates the C header of the FFI crate with cbindgen. |
-| `make fixtures` | Writes the patch fixtures in `fixtures/patches` again from their cases in the reference consumer. |
+| `make fixtures` | Writes the patch fixtures in `fixtures/patches` and the display list fixtures in `fixtures/display-lists` again from their cases. |
 | `make documents` | Writes the shared benchmark documents in `fixtures/documents` again from their generator. |
 | `make tables` | Downloads the pinned Unicode and HTML data into `.build` once, checks the SHA-256 of each file as it arrives, and writes the core's character tables again from it. |
 | `make check-rust` | Runs `check-spec` and `check-tables`, checks Rust formatting, and runs Clippy and the Rust tests, the tests of the `xtask` checks included. It fails if the C header does not match the FFI crate, the patch fixtures do not match their cases, or the benchmark documents do not match their generator. |

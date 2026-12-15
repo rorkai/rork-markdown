@@ -36,14 +36,14 @@ final class CoreParser {
         guard rmd_abi_version() == RMD_ABI_VERSION else {
             throw Failure(status: RMD_UNSUPPORTED, message: "")
         }
-        let status = rmd_create(0, &parser)
+        let status = rmd_parser_create(0, &parser)
         guard status == RMD_OK, parser != nil else {
             throw Failure(status: status, message: "")
         }
     }
 
     deinit {
-        _ = rmd_free(&parser)
+        _ = rmd_parser_free(&parser)
     }
 
     /// Appends text to the end of the reply.
@@ -51,7 +51,7 @@ final class CoreParser {
     /// - Throws: ``Failure`` after ``finish()``, or if the core fails.
     func append(_ text: Substring) throws(Failure) -> Reply {
         try withBytes(of: text) { parser, bytes, buffer in
-            rmd_append(parser, bytes.baseAddress, bytes.count, &buffer)
+            rmd_parser_append(parser, bytes.baseAddress, bytes.count, &buffer)
         }
     }
 
@@ -62,7 +62,7 @@ final class CoreParser {
     /// - Throws: ``Failure`` if the core fails.
     func finish() throws(Failure) -> Reply {
         try call { parser, buffer in
-            rmd_finish(parser, &buffer)
+            rmd_parser_finish(parser, &buffer)
         }
     }
 
@@ -73,7 +73,7 @@ final class CoreParser {
     /// - Throws: ``Failure`` if `generation` is not newer than the parser's, or if the core fails.
     func reset(generation: UInt64, text: Substring) throws(Failure) -> Reply {
         try withBytes(of: text) { parser, bytes, buffer in
-            rmd_reset(parser, generation, bytes.baseAddress, bytes.count, &buffer)
+            rmd_parser_reset(parser, generation, bytes.baseAddress, bytes.count, &buffer)
         }
     }
 
@@ -85,7 +85,7 @@ final class CoreParser {
     /// - Throws: ``Failure`` if the core fails.
     func snapshot() throws(Failure) -> Reply {
         try call { parser, buffer in
-            rmd_snapshot(parser, &buffer)
+            rmd_parser_snapshot(parser, &buffer)
         }
     }
 
@@ -110,14 +110,14 @@ final class CoreParser {
         var buffer: OpaquePointer?
         let status = export(parser, &buffer)
         defer {
-            _ = rmd_buffer_release(&buffer)
+            _ = rmd_buffer_free(&buffer)
         }
         switch status {
         case RMD_OK:
             var bytes: UnsafePointer<UInt8>?
             var count = 0
             guard rmd_buffer_bytes(buffer, &bytes, &count) == RMD_OK, let bytes else {
-                throw Failure(status: RMD_INVALID, message: lastError())
+                throw Failure(status: RMD_INVALID_ARGUMENT, message: lastError())
             }
             return .patch(Array(UnsafeBufferPointer(start: bytes, count: count)))
         case RMD_NO_CHANGE:
@@ -131,11 +131,11 @@ final class CoreParser {
 
     private func lastError() -> String {
         var count = 0
-        guard rmd_last_error(parser, nil, 0, &count) == RMD_OK, count > 0 else {
+        guard rmd_parser_last_error(parser, nil, 0, &count) == RMD_OK, count > 0 else {
             return ""
         }
         var message = [UInt8](repeating: 0, count: count)
-        guard rmd_last_error(parser, &message, count, &count) == RMD_OK else {
+        guard rmd_parser_last_error(parser, &message, count, &count) == RMD_OK else {
             return ""
         }
         return String(decoding: message.prefix(count), as: UTF8.self)

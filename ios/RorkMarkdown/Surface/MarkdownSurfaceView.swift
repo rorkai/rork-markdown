@@ -134,6 +134,21 @@ package final class MarkdownSurfaceView: UIView {
             && reply.hasSameText(before: selection.end, as: texts.end)
     }
 
+    /// The part of the view that the selection rectangles UIKit got last cover, or `.null` before
+    /// UIKit gets any.
+    ///
+    /// UIKit gets the rectangles near the visible part only, so a long selection costs as much as
+    /// that part each time the text grows. A scroll that shows more than this part has UIKit get
+    /// the rectangles again.
+    var selectionArea = CGRect.null
+
+    /// Returns the part of the view whose selection rectangles UIKit shows, which is the visible
+    /// part with half its height above and below it.
+    func selectionAreaNearScreen() -> CGRect {
+        let visible = visibleRect()
+        return visible.insetBy(dx: 0, dy: -visible.height / 2)
+    }
+
     /// The view whose text the reader has selected, if any.
     ///
     /// Only the first responder holds a selection, so there is at most one.
@@ -478,12 +493,15 @@ package final class MarkdownSurfaceView: UIView {
         let shownHeights = max(0, shown.minY)..<max(0, shown.maxY)
         if reply.needsLayout(in: shownHeights) {
             reply.anchor = shown.minY
-            reply.layOutFirstScreen(in: shownHeights)
+            reply.ensureLayout(in: shownHeights)
         }
         let visible = visibleRect()
         reply.anchor = visible.minY
         reply.visibleHeight = visible.height
         reply.scrollEndArea = scrollEndArea(of: reply)
+        if selection != nil, !selectionArea.contains(visible) {
+            updateSelectionDisplay()
+        }
         guard !reply.waitsForFirstScreen else {
             removeAllLayers()
             return
@@ -643,7 +661,7 @@ package final class MarkdownSurfaceView: UIView {
                 height = block.heightAhead ?? blockHost.height(at: reply.width)
                 heights[block.id] = height
             }
-            blockHost.layOut(
+            blockHost.layoutIfNeeded(
                 at: CGSize(width: block.frame.width, height: Self.round(height, scale: scale))
             )
         }
@@ -1103,9 +1121,7 @@ package final class MarkdownSurfaceView: UIView {
         codeOffsets[id] = offset
         updateTiles()
         if selection != nil {
-            for case let display as UITextSelectionDisplayInteraction in interactions {
-                display.setNeedsSelectionUpdate()
-            }
+            updateSelectionDisplay()
         }
     }
 
@@ -1465,8 +1481,9 @@ private final class LinkElement: UIAccessibilityElement {
 
 /// A layer that draws one run of lines of a laid-out unit.
 ///
-/// The layer records its drawing on the main thread and Core Animation draws it on another
-/// thread, because ``drawsAsynchronously`` is on.
+/// The layer draws on the main thread. On an iPhone 17 Pro with iOS 27.0.1 (2026-12-15), drawing
+/// asynchronously made the main thread wait for Core Animation's drawing thread at the end of each
+/// commit that showed new tiles, and it used more memory.
 final class TileLayer: CALayer {
     private var layout: BlockLayout?
     private var lines: Range<Int> = 0..<0
@@ -1480,7 +1497,6 @@ final class TileLayer: CALayer {
 
     override init() {
         super.init()
-        drawsAsynchronously = true
         isOpaque = false
         needsDisplayOnBoundsChange = false
     }
@@ -1706,7 +1722,7 @@ extension MarkdownSurfaceView: SpareTimeWork {
         let scale = max(1, traitCollection.displayScale)
         let size = CGSize(width: block.frame.width, height: Self.round(height, scale: scale))
         if !block.isShown, host.laidOutSize != size {
-            host.layOut(at: size)
+            host.layoutIfNeeded(at: size)
             return
         }
         reply.setHeights([block.id: height])

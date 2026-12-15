@@ -19,7 +19,7 @@ final class CustomBlockHost {
     /// received any.
     var receivedRevision: UInt64?
 
-    /// The size that ``layOut(at:)`` last laid the view out at, or `nil` if it has not.
+    /// The size that ``layoutIfNeeded(at:)`` last laid the view out at, or `nil` if it has not.
     private(set) var laidOutSize: CGSize?
 
     private let controller: UIHostingController<AnyView>?
@@ -108,7 +108,7 @@ final class CustomBlockHost {
     /// A SwiftUI view builds its content the first time that it lays out. Doing that while the
     /// view is hidden keeps it out of the turn that moves the blocks below. Doing it in the layout
     /// pass that shows the view lets the pass time it.
-    func layOut(at size: CGSize) {
+    func layoutIfNeeded(at size: CGSize) {
         guard laidOutSize != size else {
             return
         }
