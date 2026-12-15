@@ -112,6 +112,16 @@ final class HeldJobs {
         }
     }
 
+    /// The number of job starts that wait to run.
+    var heldCount: Int {
+        starts.count
+    }
+
+    /// Starts the job that waits at a position, counted from the first.
+    func start(at index: Int) {
+        starts.remove(at: index)()
+    }
+
     /// Returns once a job start waits to run.
     func held() async {
         guard starts.isEmpty else {

@@ -1751,7 +1751,9 @@ package final class ReplyLayout {
         schedule { [weak self] in
             Task {
                 let results = await Self.layOut(work, width: width, style: style)
-                self?.readyFirstScreenGeneration = generation
+                if self?.layoutGeneration == generation {
+                    self?.readyFirstScreenGeneration = generation
+                }
                 self?.nextFrame { [weak self] in
                     self?.finishFirstScreen(results, generation: generation)
                 }
