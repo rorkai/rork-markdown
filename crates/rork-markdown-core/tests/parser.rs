@@ -646,7 +646,7 @@ fn formulas_leave_prices_escapes_and_code_alone() {
     parser.finish();
     assert_eq!(
         parser.document().blocks[0].records[0].kind,
-        rork_markdown_core::Kind::Math
+        rork_markdown_core::RecordKind::Math
     );
 }
 
@@ -745,7 +745,7 @@ fn a_display_formula_closes_the_containers_and_code_above_it() {
         assert_eq!(blocks.len(), 2, "{text:?}");
         assert_eq!(
             blocks[1].records[0].kind,
-            rork_markdown_core::Kind::Math,
+            rork_markdown_core::RecordKind::Math,
             "{text:?}"
         );
     }

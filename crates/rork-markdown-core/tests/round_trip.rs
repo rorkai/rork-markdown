@@ -18,7 +18,7 @@
 //! one block. Now and then the writer also serves a snapshot or starts a new generation, and the
 //! consumer must rebuild the same model from it.
 
-use rork_markdown_core::{Block, Document, Kind, Position, Record, Strings, Writer};
+use rork_markdown_core::{Block, Document, Record, RecordKind, RecordPosition, Strings, Writer};
 use rork_markdown_oracle::{Consumer, Operation, Outcome};
 
 const RUNS: u64 = 300;
@@ -51,36 +51,36 @@ impl Random {
     }
 }
 
-const CONTAINERS: [Kind; 20] = [
-    Kind::Paragraph,
-    Kind::Heading,
-    Kind::Quote,
-    Kind::List,
-    Kind::Item,
-    Kind::Code,
-    Kind::Math,
-    Kind::Table,
-    Kind::Row,
-    Kind::Cell,
-    Kind::ThematicBreak,
-    Kind::Html,
-    Kind::Emphasis,
-    Kind::Strong,
-    Kind::Strikethrough,
-    Kind::CodeSpan,
-    Kind::Link,
-    Kind::Image,
-    Kind::InlineMath,
-    Kind::InlineHtml,
+const CONTAINERS: [RecordKind; 20] = [
+    RecordKind::Paragraph,
+    RecordKind::Heading,
+    RecordKind::Quote,
+    RecordKind::List,
+    RecordKind::Item,
+    RecordKind::Code,
+    RecordKind::Math,
+    RecordKind::Table,
+    RecordKind::Row,
+    RecordKind::Cell,
+    RecordKind::ThematicBreak,
+    RecordKind::Html,
+    RecordKind::Emphasis,
+    RecordKind::Strong,
+    RecordKind::Strikethrough,
+    RecordKind::CodeSpan,
+    RecordKind::Link,
+    RecordKind::Image,
+    RecordKind::InlineMath,
+    RecordKind::InlineHtml,
 ];
 
-const SEGMENTS: [Kind; 2] = [Kind::Text, Kind::Replaced];
+const SEGMENTS: [RecordKind; 2] = [RecordKind::Text, RecordKind::Replaced];
 
 /// A record of the generated tree, placed by the gaps around it instead of by offsets, so that
 /// any change to the tree keeps every range valid.
 #[derive(Clone, Debug)]
 struct Node {
-    kind: Kind,
+    kind: RecordKind,
     flags: u16,
     values: [u32; 4],
     lead: u32,
@@ -104,7 +104,7 @@ struct Generator {
 }
 
 impl Generator {
-    fn values(&mut self, kind: Kind) -> [u32; 4] {
+    fn values(&mut self, kind: RecordKind) -> [u32; 4] {
         let mut string = |random: &mut Random| {
             let text = ["", "a", "https://example.com", "Acme", "&", "\n", "  "][random.below(7)];
             self.strings.intern(text)
@@ -247,7 +247,7 @@ impl Generator {
         let node = node_at(&mut self.blocks[at].root, &path);
         match edit {
             0 => {
-                let pool: &[Kind] = if node.kind.is_segment() {
+                let pool: &[RecordKind] = if node.kind.is_segment() {
                     &SEGMENTS
                 } else {
                     &CONTAINERS
@@ -312,7 +312,7 @@ impl Generator {
     fn scatter(&mut self, node: &mut Node) {
         for index in 0..node.children.len() {
             let child = &node.children[index];
-            let unwraps = child.kind == Kind::Link
+            let unwraps = child.kind == RecordKind::Link
                 && child.open == 0
                 && child.tail == 0
                 && child.children.len() == 1
@@ -320,9 +320,9 @@ impl Generator {
                 && child.children[0].lead == 0;
             if child.kind.is_segment() && self.random.chance(40) {
                 let segment = node.children[index].clone();
-                let values = self.values(Kind::Link);
+                let values = self.values(RecordKind::Link);
                 node.children[index] = Node {
-                    kind: Kind::Link,
+                    kind: RecordKind::Link,
                     flags: 0,
                     values,
                     lead: segment.lead,
@@ -425,17 +425,17 @@ fn flatten(node: &Node, start: u32, depth: u16, records: &mut Vec<Record>) -> u3
 ///
 /// Every record before the position must keep its start and depth, and a record that changes in
 /// any other way must have a subtree that reaches the position.
-fn latest_hint(old: &[Block], new: &[Block]) -> Position {
+fn latest_hint(old: &[Block], new: &[Block]) -> RecordPosition {
     let block = old
         .iter()
         .zip(new)
         .take_while(|(old, new)| old == new)
         .count();
     let (Some(old), Some(new)) = (old.get(block), new.get(block)) else {
-        return Position { block, record: 0 };
+        return RecordPosition { block, record: 0 };
     };
     if old.id != new.id {
-        return Position { block, record: 0 };
+        return RecordPosition { block, record: 0 };
     }
     let mut record = old
         .records
@@ -450,7 +450,7 @@ fn latest_hint(old: &[Block], new: &[Block]) -> Position {
         }
         index += 1;
     }
-    Position { block, record }
+    RecordPosition { block, record }
 }
 
 type Key = (u16, u16, u16, u32, u32, u32, [u32; 4], Vec<String>);
@@ -677,7 +677,7 @@ impl Run {
             changed_from.record = self.generator.random.below(changed_from.record + 1);
         }
         if self.generator.random.chance(10) {
-            changed_from = Position {
+            changed_from = RecordPosition {
                 block: self.generator.random.below(changed_from.block + 1),
                 record: 0,
             };
@@ -735,9 +735,9 @@ fn records_63_levels_deep_change_through_64_ancestors() {
         (0..64_u16)
             .map(|depth| Record {
                 kind: if depth == 0 {
-                    Kind::Quote
+                    RecordKind::Quote
                 } else {
-                    Kind::Emphasis
+                    RecordKind::Emphasis
                 },
                 flags: 0,
                 depth,
@@ -763,11 +763,11 @@ fn records_63_levels_deep_change_through_64_ancestors() {
     let mut consumer = Consumer::new();
     consumer.append(&"x".repeat(100));
     for (end, changed_from) in [
-        (70, Position::START),
-        (80, Position::START),
+        (70, RecordPosition::START),
+        (80, RecordPosition::START),
         (
             90,
-            Position {
+            RecordPosition {
                 block: 0,
                 record: 63,
             },
@@ -794,26 +794,32 @@ fn a_run_that_the_cap_merges_widens_its_parent_before_a_later_run() {
         values: [0; 4],
     };
     let list = |grown: bool| -> Document {
-        let mut records = vec![record(Kind::List, 0, 1, 0, if grown { 90 } else { 75 })];
+        let mut records = vec![record(
+            RecordKind::List,
+            0,
+            1,
+            0,
+            if grown { 90 } else { 75 },
+        )];
         for item in 0..8 {
             let start = item * 10;
             let size = if item < 6 { 2 } else { 1 };
             records.push(record(
-                Kind::Item,
+                RecordKind::Item,
                 1,
                 size,
                 start,
                 start + 5 + u32::from(grown),
             ));
             if item < 6 {
-                records.push(record(Kind::Paragraph, 2, 1, start + 2, start + 4));
+                records.push(record(RecordKind::Paragraph, 2, 1, start + 2, start + 4));
             }
         }
         if grown {
             records.extend([
-                record(Kind::Item, 1, 3, 80, 90),
-                record(Kind::Paragraph, 2, 2, 82, 90),
-                record(Kind::Text, 3, 1, 82, 90),
+                record(RecordKind::Item, 1, 3, 80, 90),
+                record(RecordKind::Paragraph, 2, 2, 82, 90),
+                record(RecordKind::Text, 3, 1, 82, 90),
             ]);
         }
         records[0].size = u32::try_from(records.len()).unwrap_or_default();
@@ -828,7 +834,7 @@ fn a_run_that_the_cap_merges_widens_its_parent_before_a_later_run() {
     for grown in [false, true] {
         let document = list(grown);
         let patch = writer
-            .write(&document, Position::START)
+            .write(&document, RecordPosition::START)
             .expect("the list changed");
         check_rules(&patch, "a growing list");
         assert_eq!(consumer.receive(&patch).outcome, Outcome::Applied);
@@ -853,7 +859,7 @@ fn a_hinted_record_that_pairs_with_a_new_sibling_compares_all_its_children() {
                 id: 1,
                 records: [
                     vec![record(
-                        Kind::Quote,
+                        RecordKind::Quote,
                         0,
                         u32::try_from(records.len() + 1).unwrap_or_default(),
                         0,
@@ -866,29 +872,29 @@ fn a_hinted_record_that_pairs_with_a_new_sibling_compares_all_its_children() {
             ..Document::default()
         };
         let before = quote(vec![
-            record(Kind::Paragraph, 1, 3, 0, 1),
-            record(Kind::Text, 2, 1, 0, 0),
-            record(Kind::Text, 2, 1, 0, 1),
+            record(RecordKind::Paragraph, 1, 3, 0, 1),
+            record(RecordKind::Text, 2, 1, 0, 0),
+            record(RecordKind::Text, 2, 1, 0, 1),
         ]);
         let mut after = vec![
-            record(Kind::Paragraph, 1, 3, 0, 0),
-            record(Kind::Text, 2, 1, 0, 0),
-            record(Kind::Text, 2, 1, 0, 0),
-            record(Kind::Paragraph, 1, 1, 0, 1),
+            record(RecordKind::Paragraph, 1, 3, 0, 0),
+            record(RecordKind::Text, 2, 1, 0, 0),
+            record(RecordKind::Text, 2, 1, 0, 0),
+            record(RecordKind::Paragraph, 1, 1, 0, 1),
         ];
         if new_text {
             after[3].size = 2;
-            after.push(record(Kind::Text, 2, 1, 0, 1));
+            after.push(record(RecordKind::Text, 2, 1, 0, 1));
         }
         let after = quote(after);
         let mut writer = Writer::new();
         let mut consumer = Consumer::new();
         consumer.append("x");
         for (document, changed_from) in [
-            (&before, Position::START),
+            (&before, RecordPosition::START),
             (
                 &after,
-                Position {
+                RecordPosition {
                     block: 0,
                     record: 4,
                 },

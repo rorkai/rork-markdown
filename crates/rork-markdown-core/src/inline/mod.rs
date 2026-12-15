@@ -34,7 +34,7 @@ use std::collections::{HashMap, VecDeque};
 
 use crate::characters;
 use crate::definition::LABEL_LIMIT;
-use crate::document::Kind;
+use crate::document::RecordKind;
 use crate::escape::{self, Reference, Step};
 use crate::model::{DEPTH_LIMIT, Model, Run, Wrap, at, record, text};
 use crate::reference::{References, normalize};
@@ -1047,7 +1047,7 @@ impl Inlines {
                     self.joined = end;
                     self.joined_run = 0;
                 }
-                let mut replaced = record(Kind::Replaced, at(source, start), at(source, end));
+                let mut replaced = record(RecordKind::Replaced, at(source, start), at(source, end));
                 replaced.values[0] = model.intern(&shown);
                 model.push(replaced);
                 self.run = Run::new(end);
@@ -1207,7 +1207,7 @@ impl Inlines {
                 destination.push_str(shown);
             }
         }
-        let mut link = record(Kind::Link, at(source, start), at(source, end));
+        let mut link = record(RecordKind::Link, at(source, start), at(source, end));
         link.flags = 1;
         link.values[0] = model.intern(&destination);
         self.destination = destination;
@@ -1239,9 +1239,9 @@ impl Inlines {
         {
             let mut link = record(
                 if bracket.image {
-                    Kind::Image
+                    RecordKind::Image
                 } else {
-                    Kind::Link
+                    RecordKind::Link
                 },
                 at(source, bracket.start),
                 at(source, end.offset),
@@ -1290,7 +1290,7 @@ impl Inlines {
         let spaces = line.end >= line.content_end + 2 && bytes[line.end - 2..line.end] == *b"  ";
         if std::mem::take(&mut self.hard) || spaces {
             let mut replaced = record(
-                Kind::Replaced,
+                RecordKind::Replaced,
                 at(source, line.end),
                 at(source, line.ending_end),
             );
@@ -1555,7 +1555,7 @@ impl Inlines {
             });
         let depth = model.depth();
         model.open(record(
-            Kind::CodeSpan,
+            RecordKind::CodeSpan,
             at(source, start),
             at(source, end.offset),
         ));
@@ -1563,7 +1563,11 @@ impl Inlines {
             let mut run = Run::new(piece.start);
             show_text(model, source, &mut run, piece.end, self.pipes);
             if let Some((end, ending_end)) = piece.ending {
-                let mut space = record(Kind::Replaced, at(source, end), at(source, ending_end));
+                let mut space = record(
+                    RecordKind::Replaced,
+                    at(source, end),
+                    at(source, ending_end),
+                );
                 space.values[0] = model.intern(" ");
                 model.push(space);
             }
@@ -1576,7 +1580,7 @@ impl Inlines {
     fn html(&self, model: &mut Model, source: &Source, end: At) {
         let depth = model.depth();
         model.open(record(
-            Kind::InlineHtml,
+            RecordKind::InlineHtml,
             at(source, self.cursor),
             at(source, end.offset),
         ));
@@ -1670,7 +1674,11 @@ fn autolink(
     } else {
         &text[content.clone()]
     };
-    let mut link = record(Kind::Link, at(source, range.start), at(source, range.end));
+    let mut link = record(
+        RecordKind::Link,
+        at(source, range.start),
+        at(source, range.end),
+    );
     link.flags = 1;
     link.values[0] = if found == Found::Email {
         model.intern(&format!("mailto:{address}"))
@@ -1698,7 +1706,8 @@ fn show_decoded(model: &mut Model, source: &Source, run: &mut Run, to: usize, pi
         match escape::reference(text, ampersand, &mut shown) {
             Some(end) if end <= to => {
                 show_text(model, source, run, ampersand, pipes);
-                let mut replaced = record(Kind::Replaced, at(source, ampersand), at(source, end));
+                let mut replaced =
+                    record(RecordKind::Replaced, at(source, ampersand), at(source, end));
                 replaced.values[0] = model.intern(&shown);
                 model.push(replaced);
                 *run = Run::new(end);

@@ -29,7 +29,7 @@ mod source;
 mod writer;
 
 pub use blocks::Blocks;
-pub use document::{Block, Document, Kind, Record, Strings};
+pub use document::{Block, Document, Record, RecordKind, Strings};
 pub use parser::Parser;
 pub use source::Source;
-pub use writer::{Position, Writer};
+pub use writer::{RecordPosition, Writer};

@@ -11,7 +11,7 @@ use crate::memory;
 /// every value it does not use is 0. The writer turns the ids into offsets when it writes a patch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u16)]
-pub enum Kind {
+pub enum RecordKind {
     /// A paragraph.
     Paragraph = 1,
     /// A heading. Flag bit 0 marks a setext heading, and value 0 is the level from 1 to 6.
@@ -60,7 +60,7 @@ pub enum Kind {
     InlineHtml = 41,
 }
 
-impl Kind {
+impl RecordKind {
     /// Returns whether records of this kind are segments, which hold text and have no children.
     #[must_use]
     pub fn is_segment(self) -> bool {
@@ -86,7 +86,7 @@ impl Kind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Record {
     /// The kind of the record.
-    pub kind: Kind,
+    pub kind: RecordKind,
     /// Flags whose meaning depends on the kind.
     pub flags: u16,
     /// The depth below the block's root, at most 63.

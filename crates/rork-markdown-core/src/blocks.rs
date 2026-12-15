@@ -22,7 +22,7 @@
 use std::ops::Range;
 
 use crate::definition::Definitions;
-use crate::document::{Document, Kind};
+use crate::document::{Document, RecordKind};
 use crate::html::{self, Start as HtmlStart};
 use crate::inline::{Inlines, Span};
 use crate::leaf::{self, Begin, CODE_INDENT, Context, Pending, Verdict};
@@ -31,7 +31,7 @@ use crate::memory;
 use crate::model::{Cursor, DEPTH_LIMIT, Model, Run, at, count, next_stop, record, text};
 use crate::reference::{self, Definition, References};
 use crate::source::Source;
-use crate::writer::Position;
+use crate::writer::RecordPosition;
 
 /// The most digits that the number of an ordered list item may have.
 const DIGIT_LIMIT: usize = 9;
@@ -543,9 +543,9 @@ impl Blocks {
     /// paragraph into a heading. The first paragraph stays in the cache.
     ///
     /// ```
-    /// use rork_markdown_core::{Blocks, Kind, Source};
+    /// use rork_markdown_core::{Blocks, RecordKind, Source};
     ///
-    /// fn update(blocks: &mut Blocks, cache: &mut Vec<Kind>) {
+    /// fn update(blocks: &mut Blocks, cache: &mut Vec<RecordKind>) {
     ///     if let Some(from) = blocks.take_changed() {
     ///         cache.truncate(from.block);
     ///         for block in &blocks.document().blocks[from.block..] {
@@ -560,15 +560,15 @@ impl Blocks {
     /// source.push(b"First.\n\nSecond\n");
     /// blocks.advance(&source);
     /// update(&mut blocks, &mut cache);
-    /// assert_eq!(cache, [Kind::Paragraph, Kind::Paragraph]);
+    /// assert_eq!(cache, [RecordKind::Paragraph, RecordKind::Paragraph]);
     ///
     /// source.push(b"---");
     /// source.finish();
     /// blocks.finish(&source);
     /// update(&mut blocks, &mut cache);
-    /// assert_eq!(cache, [Kind::Paragraph, Kind::Heading]);
+    /// assert_eq!(cache, [RecordKind::Paragraph, RecordKind::Heading]);
     /// ```
-    pub fn take_changed(&mut self) -> Option<Position> {
+    pub fn take_changed(&mut self) -> Option<RecordPosition> {
         self.model.take_changed()
     }
 
@@ -1169,7 +1169,7 @@ impl Blocks {
             }
             Verdict::Heading(level) => {
                 self.close_leaf(source);
-                let mut root = record(Kind::Heading, at(source, first), at(source, first));
+                let mut root = record(RecordKind::Heading, at(source, first), at(source, first));
                 root.values[0] = count(level);
                 self.model.open(root);
                 self.open = Open::Heading(None);
@@ -1182,7 +1182,7 @@ impl Blocks {
             Verdict::HtmlStart(kind) => {
                 self.close_leaf(source);
                 let start = at(source, content.offset);
-                self.model.open(record(Kind::Html, start, start));
+                self.model.open(record(RecordKind::Html, start, start));
                 self.open = Open::Html(kind);
                 Role::Lines(Run::new(self.model.strip(source, content, content.column)))
             }
@@ -1266,7 +1266,7 @@ impl Blocks {
             match self.line.started[index] {
                 Started::Quote(offset) => {
                     self.model.open(record(
-                        Kind::Quote,
+                        RecordKind::Quote,
                         at(source, offset),
                         at(source, offset + 1),
                     ));
@@ -1276,7 +1276,7 @@ impl Blocks {
                     let start = at(source, marker.offset);
                     let end = at(source, marker.end);
                     if !(index == 0 && reuse) {
-                        let mut list = record(Kind::List, start, end);
+                        let mut list = record(RecordKind::List, start, end);
                         if let Marker::Ordered(delimiter) = marker.marker {
                             list.flags = 1;
                             list.values = [marker.number, u32::from(delimiter), 0, 0];
@@ -1284,7 +1284,7 @@ impl Blocks {
                         self.model.open(list);
                         self.stack.push(Container::new(Frame::List(marker.marker)));
                     }
-                    self.model.open(record(Kind::Item, start, end));
+                    self.model.open(record(RecordKind::Item, start, end));
                     self.stack.push(Container::new(Frame::Item {
                         indent,
                         content: false,
@@ -1373,7 +1373,7 @@ impl Blocks {
             _ => {
                 self.close_leaf(source);
                 let start = at(source, cursor.offset);
-                self.model.open(record(Kind::Code, start, start));
+                self.model.open(record(RecordKind::Code, start, start));
                 self.open = Open::Indented { blanks: Vec::new() };
                 cursor.column + CODE_INDENT
             }
@@ -1584,7 +1584,7 @@ impl Blocks {
         }
         self.add_child();
         let start = at(source, header.first);
-        let mut root = record(Kind::Table, start, start);
+        let mut root = record(RecordKind::Table, start, start);
         root.values[0] = count(columns);
         self.model.open(root);
         let alignments = alignments(bytes, self.line.first, end);
@@ -1870,7 +1870,7 @@ impl Blocks {
         }
         self.close_leaf(source);
         self.model.open(record(
-            Kind::ThematicBreak,
+            RecordKind::ThematicBreak,
             at(source, first),
             at(source, end),
         ));
@@ -1886,7 +1886,7 @@ impl Blocks {
         self.close_leaf(source);
         let first = self.line.first;
         let info = source.text()[first + length..end].trim_matches([' ', '\t']);
-        let mut root = record(Kind::Code, at(source, first), at(source, end));
+        let mut root = record(RecordKind::Code, at(source, first), at(source, end));
         root.flags = 1;
         root.values[0] = self.model.intern(&unescape(info));
         self.model.open(root);
@@ -1922,7 +1922,7 @@ impl Blocks {
         if shown {
             let depth = self.stack.len();
             self.model.change(depth, |root| {
-                root.kind = Kind::Heading;
+                root.kind = RecordKind::Heading;
                 root.flags = 1;
                 root.values[0] = level;
             });
@@ -2274,7 +2274,7 @@ impl Paragraph {
     ) {
         references.track();
         model.open(record(
-            Kind::Paragraph,
+            RecordKind::Paragraph,
             at(source, start),
             at(source, self.last.end),
         ));
@@ -2499,7 +2499,11 @@ impl Row {
         content: Option<usize>,
     ) {
         if self.cells == 0 {
-            let mut row = record(Kind::Row, at(source, self.first), at(source, self.first));
+            let mut row = record(
+                RecordKind::Row,
+                at(source, self.first),
+                at(source, self.first),
+            );
             row.flags = u16::from(self.header);
             model.open(row);
         }
@@ -2510,7 +2514,7 @@ impl Row {
             return;
         };
         let start = at(source, self.next);
-        let mut cell = record(Kind::Cell, start, start);
+        let mut cell = record(RecordKind::Cell, start, start);
         cell.values[0] = alignment;
         model.open(cell);
         if let Some(content) = content {
@@ -2572,7 +2576,7 @@ impl Row {
             *padded += missing;
             let end = at(source, self.end);
             for &alignment in alignments.iter().skip(self.cells) {
-                let mut cell = record(Kind::Cell, end, end);
+                let mut cell = record(RecordKind::Cell, end, end);
                 cell.values[0] = alignment;
                 model.push(cell);
             }

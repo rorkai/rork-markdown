@@ -17,7 +17,7 @@
 use comrak::nodes::{AstNode, ListDelimType, ListType, NodeValue, TableAlignment};
 use comrak::{Arena, Options, parse_document};
 use rork_markdown_core::Record;
-use rork_markdown_core::{Document, Kind, Parser};
+use rork_markdown_core::{Document, Parser, RecordKind};
 use rork_markdown_oracle::Consumer;
 
 use crate::stream::{consumer_model, deliver, fresh, model, one_shot};
@@ -205,45 +205,45 @@ fn blocks(document: &Document, text: &str) -> Vec<String> {
             let mut shown = String::new();
             for segment in subtree {
                 match segment.kind {
-                    Kind::Replaced => shown.push_str(document.strings.get(segment.values[0])),
+                    RecordKind::Replaced => shown.push_str(document.strings.get(segment.values[0])),
                     _ => shown.push_str(offsets.slice(segment.start, segment.end)),
                 }
             }
             let mut start = record.start;
-            if matches!(record.kind, Kind::Code | Kind::Html) && record.flags & 1 == 0 {
+            if matches!(record.kind, RecordKind::Code | RecordKind::Html) && record.flags & 1 == 0 {
                 start += offsets.blank_units(record.start, record.end);
             }
             let range = format!("{start}..{}", record.end);
             let description = match record.kind {
-                Kind::Paragraph => format!("paragraph {range}"),
-                Kind::Heading => format!(
+                RecordKind::Paragraph => format!("paragraph {range}"),
+                RecordKind::Heading => format!(
                     "heading level={} setext={} {range}",
                     record.values[0],
                     record.flags & 1 == 1
                 ),
-                Kind::ThematicBreak => format!("thematic-break {range}"),
-                Kind::Code => format!(
+                RecordKind::ThematicBreak => format!("thematic-break {range}"),
+                RecordKind::Code => format!(
                     "code fenced={} info={:?} {range} {:?}",
                     record.flags & 1 == 1,
                     document.strings.get(record.values[0]),
                     literal(&shown)
                 ),
-                Kind::Html => format!("html {range} {:?}", literal(&shown)),
-                Kind::Quote => format!("quote {range}"),
-                Kind::List if record.flags & 1 == 1 => format!(
+                RecordKind::Html => format!("html {range} {:?}", literal(&shown)),
+                RecordKind::Quote => format!("quote {range}"),
+                RecordKind::List if record.flags & 1 == 1 => format!(
                     "list ordered start={} delimiter={:?} loose={} {range}",
                     record.values[0],
                     char::from_u32(record.values[1]).unwrap_or('?'),
                     record.flags & 2 == 2
                 ),
-                Kind::List => format!("list bullet loose={} {range}", record.flags & 2 == 2),
-                Kind::Item if record.flags & 1 == 1 => {
+                RecordKind::List => format!("list bullet loose={} {range}", record.flags & 2 == 2),
+                RecordKind::Item if record.flags & 1 == 1 => {
                     format!("item task checked={} {range}", record.flags & 2 == 2)
                 }
-                Kind::Item => format!("item {range}"),
-                Kind::Table => format!("table columns={} {range}", record.values[0]),
-                Kind::Row => format!("row header={} {range}", record.flags & 1 == 1),
-                Kind::Cell => format!("cell align={} {range}", record.values[0]),
+                RecordKind::Item => format!("item {range}"),
+                RecordKind::Table => format!("table columns={} {range}", record.values[0]),
+                RecordKind::Row => format!("row header={} {range}", record.flags & 1 == 1),
+                RecordKind::Cell => format!("cell align={} {range}", record.values[0]),
                 kind => format!("{kind:?} {range}"),
             };
             described.push(format!(
@@ -256,19 +256,19 @@ fn blocks(document: &Document, text: &str) -> Vec<String> {
 }
 
 /// Returns whether records of a kind sit inside a paragraph or a heading.
-fn is_inline(kind: Kind) -> bool {
+fn is_inline(kind: RecordKind) -> bool {
     matches!(
         kind,
-        Kind::Text
-            | Kind::Replaced
-            | Kind::Emphasis
-            | Kind::Strong
-            | Kind::Strikethrough
-            | Kind::CodeSpan
-            | Kind::Link
-            | Kind::Image
-            | Kind::InlineMath
-            | Kind::InlineHtml
+        RecordKind::Text
+            | RecordKind::Replaced
+            | RecordKind::Emphasis
+            | RecordKind::Strong
+            | RecordKind::Strikethrough
+            | RecordKind::CodeSpan
+            | RecordKind::Link
+            | RecordKind::Image
+            | RecordKind::InlineMath
+            | RecordKind::InlineHtml
     )
 }
 
@@ -282,7 +282,10 @@ fn inlines(document: &Document, text: &str) -> Vec<String> {
     let mut described = Vec::new();
     for block in &document.blocks {
         for (index, record) in block.records.iter().enumerate() {
-            if matches!(record.kind, Kind::Paragraph | Kind::Heading | Kind::Cell) {
+            if matches!(
+                record.kind,
+                RecordKind::Paragraph | RecordKind::Heading | RecordKind::Cell
+            ) {
                 let end = index + record.size as usize;
                 described.push(describe(document, &offsets, &block.records[index + 1..end]));
             }
@@ -297,7 +300,7 @@ fn describe(document: &Document, offsets: &Utf16<'_>, records: &[Record]) -> Str
         records
             .iter()
             .map(|segment| match segment.kind {
-                Kind::Replaced => document.strings.get(segment.values[0]),
+                RecordKind::Replaced => document.strings.get(segment.values[0]),
                 _ => offsets.slice(segment.start, segment.end),
             })
             .collect()
@@ -310,22 +313,22 @@ fn describe(document: &Document, offsets: &Utf16<'_>, records: &[Record]) -> Str
         let inside = &records[child + 1..(child + size).min(records.len())];
         let strings = |index: usize| document.strings.get(node.values[index]);
         match node.kind {
-            Kind::Text => tokens.text_with_breaks(offsets.slice(node.start, node.end)),
-            Kind::Replaced
+            RecordKind::Text => tokens.text_with_breaks(offsets.slice(node.start, node.end)),
+            RecordKind::Replaced
                 if strings(0) == "\n"
                     && matches!(offsets.slice(node.start, node.end), "\n" | "\r\n" | "\r") =>
             {
                 tokens.push("hard".to_owned());
             }
-            Kind::Replaced => tokens.text(strings(0)),
-            Kind::CodeSpan => tokens.push(format!("code {:?}", shown(inside))),
-            Kind::InlineHtml => tokens.push(format!("html {:?}", shown(inside))),
-            Kind::Link if node.flags & 1 == 1 => {
+            RecordKind::Replaced => tokens.text(strings(0)),
+            RecordKind::CodeSpan => tokens.push(format!("code {:?}", shown(inside))),
+            RecordKind::InlineHtml => tokens.push(format!("html {:?}", shown(inside))),
+            RecordKind::Link if node.flags & 1 == 1 => {
                 tokens.push(format!("autolink {:?} {:?}", strings(0), shown(inside)));
             }
-            Kind::Link | Kind::Image => tokens.push(format!(
+            RecordKind::Link | RecordKind::Image => tokens.push(format!(
                 "{} {:?} {:?} ({})",
-                if node.kind == Kind::Link {
+                if node.kind == RecordKind::Link {
                     "link"
                 } else {
                     "image"
@@ -334,11 +337,13 @@ fn describe(document: &Document, offsets: &Utf16<'_>, records: &[Record]) -> Str
                 strings(1),
                 describe(document, offsets, inside)
             )),
-            Kind::Emphasis => tokens.push(format!("em({})", describe(document, offsets, inside))),
-            Kind::Strong => {
+            RecordKind::Emphasis => {
+                tokens.push(format!("em({})", describe(document, offsets, inside)));
+            }
+            RecordKind::Strong => {
                 tokens.push(format!("strong({})", describe(document, offsets, inside)));
             }
-            Kind::Strikethrough => {
+            RecordKind::Strikethrough => {
                 tokens.push(format!("strike({})", describe(document, offsets, inside)));
             }
             kind => tokens.push(format!("{kind:?}")),
