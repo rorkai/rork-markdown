@@ -43,28 +43,6 @@ private struct LineRenderer: MarkdownStreamingCodeBlockRenderer {
     }
 }
 
-/// Holds the work that a reply schedules for the next frame until a test runs it.
-@MainActor
-private final class Frames {
-    private var waiting: [@MainActor () -> Void] = []
-
-    var scheduled: Int {
-        waiting.count
-    }
-
-    func schedule(_ work: @escaping @MainActor () -> Void) {
-        waiting.append(work)
-    }
-
-    func run() {
-        let work = waiting
-        waiting = []
-        for step in work {
-            step()
-        }
-    }
-}
-
 @MainActor
 private func wholeReply(of document: ReplyDocument) -> CGRect {
     CGRect(x: 0, y: 0, width: document.layout.width, height: document.layout.height)
