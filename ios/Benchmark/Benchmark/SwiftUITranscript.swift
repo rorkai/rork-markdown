@@ -25,6 +25,18 @@ final class TextMessage: Identifiable {
         text = String(decoding: document.source[..<length], as: UTF16.self)
     }
 
+    /// Creates a finished message that shows Markdown source.
+    ///
+    /// - Parameters:
+    ///   - id: The message's position in the conversation.
+    ///   - text: The Markdown source of the message.
+    init(id: Int, text: String) {
+        self.id = id
+        source = Array(text.utf16)
+        length = source.count
+        self.text = text
+    }
+
     /// Whether the message shows all of its source.
     var isComplete: Bool {
         length == source.count

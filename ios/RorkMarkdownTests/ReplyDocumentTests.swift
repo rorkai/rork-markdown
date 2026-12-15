@@ -79,3 +79,168 @@ func inlinesAcrossLinesShowOnlyTheirText(source: String, shown: String) async {
     document.update(text: source, isComplete: true)
     #expect(await shownText(of: document) == [shown])
 }
+
+@MainActor
+private func paragraphs(_ count: Int) -> String {
+    (0..<count).map { "Paragraph \($0) holds a sentence long enough to wrap once." }
+        .joined(separator: "\n\n")
+}
+
+@MainActor
+@Test("A long text parses off the main actor, and the reply keeps its height when blocks arrive")
+func longTextKeepsItsHeightWhenBlocksArrive() async {
+    let jobs = HeldJobs()
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        schedule: jobs.schedule,
+        largeTextLength: 64
+    )
+    let text = paragraphs(20)
+    document.update(text: text, isComplete: true)
+    let waiting = document.layout.height
+    #expect(document.text.isEmpty)
+    #expect(document.layout.allUnits().isEmpty)
+    #expect(waiting > 0)
+    await jobs.held()
+    #expect(document.text == text)
+    document.layout.layOutFromTop()
+    #expect(document.layout.allUnits().isEmpty)
+    #expect(abs(document.layout.height - waiting) < 0.5)
+    jobs.isHolding = false
+    jobs.startNext()
+    let shown = await shownText(of: document)
+    #expect(shown == (0..<20).map { "Paragraph \($0) holds a sentence long enough to wrap once." })
+}
+
+@MainActor
+@Test(
+    "A long text keeps its height when its blocks arrive, whatever ends its lines",
+    arguments: ["\n", "\r", "\r\n"]
+)
+func longTextKeepsItsHeightWithAnyLineEnding(lineEnding: String) async {
+    let jobs = HeldJobs()
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        schedule: jobs.schedule,
+        largeTextLength: 64
+    )
+    document.update(text: String(repeating: "# Step\(lineEnding)", count: 400), isComplete: true)
+    let waiting = document.layout.height
+    await jobs.held()
+    #expect(abs(document.layout.height - waiting) < 0.5)
+}
+
+@MainActor
+@Test("A long code block from a parse lays out its visible end where its estimate places it")
+func longCodeBlockLaysOutItsVisibleEnd() async throws {
+    let jobs = HeldJobs()
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        schedule: jobs.schedule,
+        largeTextLength: 64
+    )
+    let code = (0..<2_000).map { "let value\($0) = \($0)" }.joined(separator: "\n")
+    document.update(text: "```\n\(code)\n```", isComplete: true)
+    document.layout.visibleHeight = 400
+    document.layout.anchor = document.layout.height - 400
+    await jobs.held()
+    let end = document.layout.height
+    let visible = (end - 400)..<end
+    document.layout.layOutFirstScreen(in: visible)
+    let first = try #require(document.layout.allUnits().first)
+    #expect(first.top <= visible.lowerBound)
+    #expect(first.top > visible.lowerBound - 400)
+}
+
+@MainActor
+@Test("A reply is laid out only once the text that arrived during its parse is")
+func laidOutWaitsForTextAfterParse() async {
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        largeTextLength: 64
+    )
+    let blank = String(repeating: " ", count: 64)
+    document.update(text: blank, isComplete: false)
+    document.update(text: blank + "\n\nMore", isComplete: true)
+    #expect(await shownText(of: document) == ["More"])
+}
+
+@MainActor
+@Test("Text that a change handler gives while a parse lands replaces the parsed text")
+func textFromChangeHandlerWinsOverParse() async {
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        largeTextLength: 64
+    )
+    document.update(text: paragraphs(4), isComplete: true)
+    var replaced = false
+    document.layout.onChange = { _ in
+        guard !replaced else {
+            return
+        }
+        replaced = true
+        document.update(text: "Another reply", isComplete: true)
+    }
+    #expect(await shownText(of: document) == ["Another reply"])
+}
+
+@MainActor
+@Test("Text that arrives while a long text parses shows once the parse ends")
+func textDuringParseShowsAfterIt() async {
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        largeTextLength: 64
+    )
+    let text = paragraphs(3)
+    document.update(text: text, isComplete: false)
+    document.update(text: text + "\n\nMore", isComplete: true)
+    let shown = await shownText(of: document)
+    #expect(shown.last == "More")
+    #expect(shown.count == 4)
+
+    document.update(text: paragraphs(4), isComplete: true)
+    document.update(text: "Another reply", isComplete: true)
+    #expect(await shownText(of: document) == ["Another reply"])
+}
+
+@MainActor
+@Test(
+    "A long text lays out its visible blocks in a job ahead of the rest, and draws nothing until then"
+)
+func longTextLaysOutVisibleBlocksFirst() async {
+    let jobs = HeldJobs()
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        schedule: jobs.schedule,
+        largeTextLength: 64
+    )
+    document.layout.visibleHeight = 100
+    document.update(text: paragraphs(40), isComplete: true)
+    await jobs.held()
+    #expect(document.layout.waitsForFirstScreen)
+    #expect(!document.layout.needsLayout(in: 0..<100))
+    #expect(document.layout.allUnits().isEmpty)
+    await withCheckedContinuation { continuation in
+        document.layout.onChange = { _ in
+            document.layout.onChange = nil
+            continuation.resume()
+        }
+        jobs.startNext()
+    }
+    let units = document.layout.allUnits()
+    #expect(!document.layout.waitsForFirstScreen)
+    #expect(units.first?.top == 0)
+    #expect((units.last.map { $0.top + $0.layout.height } ?? 0) >= 100)
+    #expect(units.count < 40)
+    #expect(!document.layout.needsLayout(in: 0..<100))
+    jobs.isHolding = false
+    jobs.startNext()
+    #expect(await shownText(of: document).count == 40)
+}

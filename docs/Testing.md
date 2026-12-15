@@ -83,7 +83,7 @@ A timing from a simulator compares two versions of the code. It says nothing abo
 
 The benchmark app in `ios/Benchmark` streams and scrolls replies in a collection view, the way a chat shows them. It builds the library's sources into the app, so it can drive the package's internal layout API directly. `make benchmark` builds it in Release, runs it on the newest iPhone simulator or on `SIMULATOR`, and prints one `BENCHMARK` line of JSON for each scenario. `BENCHMARK_ARGUMENTS="-scenario stream-code,scroll-long -seconds 20"` picks the scenarios and how long each one runs. `-highlight 1` colors the code of `stream-code` and `stream-long-code` with a highlighter that matches a regular expression over each block. The result then gives the number of calls, their total time and the longest call, and the median and longest time that a code line waits after it ends until a call that includes it returns. `-code-lines 2000` sets the length of the code block of `stream-code`. `-renderer` draws the code blocks at the top level of every reply with a cheap view of the app's own. With `closed`, a card that names the language and counts the lines replaces each block once it closes. With `streaming`, a SwiftUI view lists the lines as they arrive, with an `Equatable` view for each line. With `uikit`, a UIKit view adds a text layer for each line as the text arrives.
 
-The documents are synthetic. Each scenario lays out its finished messages in the background before it starts, the way an app lays out a conversation as it loads. `scroll-transcript-cold` and `stream-long-swiftui` are the exceptions, and lay out each message only once their view shows it. Streaming reveals 40 UTF-16 code units every 80 ms, about 500 characters per second, and follows the end of the reply. These are the scenarios.
+The documents are synthetic. Each scenario lays out its finished messages in the background before it starts, the way an app lays out a conversation as it loads. `scroll-transcript-cold` and the SwiftUI scenarios are the exceptions, and lay out each message only once their view shows it. Streaming reveals 40 UTF-16 code units every 80 ms, about 500 characters per second, and follows the end of the reply. These are the scenarios.
 
 | Scenario | What it does |
 | --- | --- |
@@ -97,6 +97,8 @@ The documents are synthetic. Each scenario lays out its finished messages in the
 | `scroll-transcript` | Scrolls down and back up through 200 finished messages at 2,400 points per second, after laying them out in the background |
 | `scroll-transcript-cold` | Scrolls through the same messages, each laid out only once the collection view prefetches or shows it |
 | `scroll-long` | Scrolls down and back up through the finished 318 KB reply |
+| `open-long-swiftui` | Opens the finished 318 KB reply below a short question in a SwiftUI scroll view that shows its end |
+| `open-tables-swiftui` | Opens a finished reply of 349 KB of release notes with tables and links the same way |
 
 Each result gives the hitch time in milliseconds per second of the run, the longest gap between two frames, and the longest time the main thread stayed busy before its run loop slept again. A frame counts as a hitch when it arrives more than one and a half frame durations after the one before it. Measuring starts one second into each run.
 
@@ -104,7 +106,9 @@ The busy time comes twice, as wall time and as the CPU time of the main thread, 
 
 A streaming scenario also gives the median and the longest CPU time that the main thread spends on one streamed update, from changing the reply's blocks to applying the change to its layout. In `stream-long-swiftui` these times cover only the change of the text, because SwiftUI applies it to the view in a later layout pass, so compare its busy times instead.
 
-Every scenario except `scroll-transcript-cold` also gives the time from creating its messages until all of them are laid out, which is the wait before the run starts.
+The `open` scenarios add their reply half a second into the measurement and end three seconds after it, so their longest busy time is the longest the main thread stalls while the reply opens.
+
+Every scenario except `scroll-transcript-cold` and the SwiftUI scenarios also gives the time from creating its messages until all of them are laid out, which is the wait before the run starts.
 
 `make benchmark-core` measures the core parser alone, in a Release build on the machine that runs it. It streams each document in `fixtures/documents` in appends of 24 to 42 bytes, finishes it and writes a snapshot, then parses the document again in one append. It prints one `BENCHMARK` line of JSON for each document, with the median over five runs of these numbers.
 

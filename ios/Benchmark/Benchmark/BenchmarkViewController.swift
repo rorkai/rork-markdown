@@ -27,6 +27,16 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     private var textMessages: [TextMessage] = []
     private var transcript: UIHostingController<SwiftUITranscript>?
 
+    /// The finished reply that the run opens once it has measured for half a second, or `nil`
+    /// when the run opens no reply or has opened it.
+    private var replyToOpen: TextMessage?
+
+    /// When the run opened its reply, or `nil` before it did.
+    private var openTime: CFTimeInterval?
+
+    /// The time between opening a reply and the end of the run.
+    private static let secondsAfterOpening: CFTimeInterval = 3
+
     /// The highlighter of the run's streamed reply, or `nil` when the run colors no code.
     private var highlighter: BenchmarkHighlighter?
 
@@ -125,7 +135,10 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         let scenario = scenarios[current]
         style = LayoutStyle.standard(for: traitCollection)
         layoutMilliseconds = nil
-        if scenario.kind == .streamLongSwiftUI {
+        if scenario.kind.showsSwiftUI {
+            messages = []
+            highlighter = nil
+            collectionView.reloadData()
             startSwiftUI(scenario)
             return
         }
@@ -159,20 +172,37 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         startMeasuring(streams: followsEnd)
     }
 
-    /// Shows the conversation of `stream-long` in a SwiftUI scroll view and streams its reply.
+    /// Shows a conversation in a SwiftUI scroll view, then streams its reply or opens one.
+    ///
+    /// A run that opens a reply starts with a short question, so the scroll view shows its end
+    /// when the reply opens and keeps showing the end of the reply, as a chat does.
     private func startSwiftUI(_ scenario: Scenario) {
         let streamed = Int(scenario.seconds / Scenario.updateInterval) * Scenario.unitsPerUpdate
-        let reply = BenchmarkDocuments.longReply()
-        textMessages =
-            BenchmarkDocuments.transcript(messages: 20).enumerated().map {
-                TextMessage(id: $0.offset, document: $0.element)
-            } + [
-                TextMessage(
-                    id: 20,
-                    document: reply,
-                    streamingFrom: max(0, reply.source.count - streamed)
-                )
+        openTime = nil
+        switch scenario.kind {
+        case .openLongSwiftUI:
+            textMessages = [
+                TextMessage(id: 0, document: BenchmarkDocuments.transcript(messages: 1)[0])
             ]
+            replyToOpen = TextMessage(id: 1, document: BenchmarkDocuments.longReply())
+        case .openTablesSwiftUI:
+            textMessages = [
+                TextMessage(id: 0, document: BenchmarkDocuments.transcript(messages: 1)[0])
+            ]
+            replyToOpen = TextMessage(id: 1, text: BenchmarkDocuments.releaseNotes())
+        default:
+            let reply = BenchmarkDocuments.longReply()
+            textMessages =
+                BenchmarkDocuments.transcript(messages: 20).enumerated().map {
+                    TextMessage(id: $0.offset, document: $0.element)
+                } + [
+                    TextMessage(
+                        id: 20,
+                        document: reply,
+                        streamingFrom: max(0, reply.source.count - streamed)
+                    )
+                ]
+        }
         let transcript = UIHostingController(rootView: SwiftUITranscript(messages: textMessages))
         addChild(transcript)
         transcript.view.frame = view.bounds
@@ -182,7 +212,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         self.transcript = transcript
         collectionView.isHidden = true
         followsEnd = true
-        startMeasuring(streams: true)
+        startMeasuring(streams: !scenario.kind.opensReply)
     }
 
     private func startMeasuring(streams: Bool) {
@@ -226,7 +256,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             let reply = BenchmarkDocuments.longReply()
             return earlier()
                 + [Message(reply, streamingFrom: max(0, reply.source.count - streamed))]
-        case .streamLongSwiftUI:
+        case .streamLongSwiftUI, .openLongSwiftUI, .openTablesSwiftUI:
             return []
         case .streamCode:
             return earlier() + [
@@ -263,6 +293,17 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     private func frame(_ link: CADisplayLink) {
         let scenario = scenarios[current]
         let elapsed = link.timestamp - startTime
+        if scenario.kind.opensReply {
+            if let reply = replyToOpen, elapsed > 1.5 {
+                replyToOpen = nil
+                openTime = link.timestamp
+                textMessages.append(reply)
+                transcript?.rootView = SwiftUITranscript(messages: textMessages)
+            } else if let openTime, link.timestamp - openTime > Self.secondsAfterOpening {
+                finish()
+            }
+            return
+        }
         if let message = textMessages.last {
             if message.isComplete || elapsed > scenario.seconds + 1 {
                 finish()
