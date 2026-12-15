@@ -427,6 +427,11 @@ impl Inlines {
             })
     }
 
+    /// Returns whether a formula before the cursor waits for its closing delimiter.
+    pub fn in_formula(&self) -> bool {
+        matches!(self.pending, Pending::Formula { .. })
+    }
+
     /// Reads the current line up to `to` and lets the model show it.
     pub fn feed(
         &mut self,

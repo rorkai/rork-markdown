@@ -711,3 +711,21 @@ fn a_waiting_display_formula_stays_hidden_while_its_paragraph_is_hidden() {
         math_block_ids(&["|\n$$$$@"])
     );
 }
+
+#[test]
+fn a_formula_that_a_paragraph_opened_closes_before_a_display_formula_can_open() {
+    let text = "Let $$x\n$$\n\nText\n\n$$\ny\n$$";
+    let mut parser = Parser::with_math();
+    let mut consumer = Consumer::new();
+    let mut length = 0;
+    for byte in text.as_bytes() {
+        let patch = parser.push(std::slice::from_ref(byte));
+        let blocks = deliver(&mut consumer, &parser, &mut length, patch.as_deref());
+        assert!(!blocks.starts_with("rejected"), "{blocks}");
+    }
+    let patch = parser.finish();
+    let blocks = deliver(&mut consumer, &parser, &mut length, patch.as_deref());
+    assert_eq!(blocks.matches("inline-math ").count(), 1, "{blocks}");
+    assert_eq!(blocks.matches("  math ").count(), 1, "{blocks}");
+    assert!(blocks.contains("\"Text\""), "{blocks}");
+}

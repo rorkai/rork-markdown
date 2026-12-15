@@ -586,7 +586,13 @@ impl Blocks {
             if self.model.math
                 && self.line.start == self.line.read
                 && self.stack.is_empty()
-                && matches!(self.open, Open::None | Open::Paragraph(_))
+                && match &self.open {
+                    Open::None => true,
+                    Open::Paragraph(paragraph) => {
+                        !paragraph.inlines.as_ref().is_some_and(Inlines::in_formula)
+                    }
+                    _ => false,
+                }
             {
                 match self.display_line(source, finished) {
                     Scan::Waiting => return,
