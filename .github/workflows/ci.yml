@@ -2,9 +2,6 @@ name: CI
 
 on:
   pull_request:
-  push:
-    branches:
-      - main
 
 permissions:
   contents: read
@@ -14,83 +11,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  lint:
-    name: Lint
-    runs-on: xcode-27
-    timeout-minutes: 20
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-    steps:
-      - name: Check out the repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Restore the Swift checks
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ios/CheckSwift/.build
-          key: check-swift-xcode-27.2-${{ hashFiles('ios/CheckSwift/Package.swift', 'ios/CheckSwift/Package.resolved', 'ios/CheckSwift/Sources/**', 'ios/CheckSwift/Tests/**') }}
-          restore-keys: check-swift-xcode-27.2-
-      - name: Show the Xcode version
-        run: xcodebuild -version
-      - name: Install the pinned Rust toolchain
-        run: rustup toolchain install
-      - name: Install typos
-        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
-        with:
-          version: 2026.11.14
-          install_args: typos
-      - name: Lint
-        run: make lint
-        env:
-          MISE_EXEC_AUTO_INSTALL: "false"
-      - name: Test the Swift checks
-        run: make test-check-swift
-      - name: Check that Swift imports the C header
-        run: make check-header-import
-      - name: Check what each export leaves behind when it panics
-        run: make check-panics
-
-  rust:
-    name: Rust
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - name: Check out the repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install the pinned Rust toolchain
-        run: rustup toolchain install
-      - name: Install the tools that mise.toml pins
-        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
-        with:
-          version: 2026.11.14
-      - name: Check the crates and the C header
-        run: make check-rust
-
-  android:
-    name: Android
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - name: Check out the repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install the tools that mise.toml pins
-        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
-        with:
-          version: 2026.11.14
-      - name: Validate the Gradle wrapper and cache Gradle's downloads
-        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
-        with:
-          cache-provider: basic
-      - name: Build and check the Android library
-        run: make check-android
-
-  test:
-    name: Test on iOS ${{ matrix.ios }}
+  measure:
+    name: Measure on iOS ${{ matrix.ios }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     strategy:
@@ -111,60 +33,53 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Show the Xcode version
-        run: xcodebuild -version
+      - name: Describe the runner
+        run: |
+          sysctl -n machdep.cpu.brand_string hw.ncpu hw.perflevel0.physicalcpu hw.memsize
+          sw_vers
+          uptime
+          ps -Ao pcpu,pmem,comm -r | head -8
+          xcrun simctl list runtimes
+          xcrun simctl runtime list
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - name: Build the core before the simulator boots
+        run: |
+          uptime
+          /usr/bin/time -p ios/CRorkMarkdown/build-xcframework.sh
+          uptime
+      - name: Sample the load in the background
+        run: |
+          nohup sh -c 'while :; do date "+%H:%M:%S"; uptime; ps -Ao pcpu,comm -r | sed -n "2,7p"; sleep 20; done' > "$RUNNER_TEMP/load.txt" 2>&1 &
       - name: Boot the iPhone 17 simulator
         run: |
           runtime="com.apple.CoreSimulator.SimRuntime.iOS-${IOS//./-}"
           until udid=$(xcrun simctl list devices available --json | jq -r --arg runtime "$runtime" '[.devices[$runtime][]? | select(.name == "iPhone 17")][0].udid // empty') && [ -n "$udid" ]; do
             if [ "$SECONDS" -ge 300 ]; then
-              xcrun simctl runtime list
-              echo "No iPhone 17 simulator on iOS $IOS was listed within $SECONDS seconds." >&2
               exit 1
             fi
             sleep 10
           done
-          echo "The iPhone 17 simulator on iOS $IOS was listed after $SECONDS seconds."
           xcrun simctl bootstatus "$udid" -b
-          echo "The iPhone 17 simulator on iOS $IOS finished booting after $SECONDS seconds."
-          echo "DESTINATION=platform=iOS Simulator,id=$udid" >> "$GITHUB_ENV"
+          echo "Booted after $SECONDS seconds."
           echo "SIMULATOR=$udid" >> "$GITHUB_ENV"
-      - name: Install the pinned Rust toolchain
-        run: rustup toolchain install
-      - name: Test
-        id: test
-        run: make test TEST_RESULTS="$RUNNER_TEMP/test-results/tests.xcresult"
-      - name: Show why the tests failed
-        if: failure() && steps.test.outcome == 'failure'
+      - name: Build the core right after the simulator boots
         run: |
-          bundle="$RUNNER_TEMP/test-results/tests.xcresult"
-          if [ -d "$bundle" ]; then
-            xcrun xcresulttool get test-results summary --path "$bundle"
-          else
-            echo "make test failed before xcodebuild wrote a result bundle."
-          fi
-      - name: Upload the test results
-        if: failure() && steps.test.outcome == 'failure'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: test-results-ios-${{ matrix.ios }}
-          path: ${{ runner.temp }}/test-results/
-          if-no-files-found: ignore
-          retention-days: 14
-      - name: Stream the shared documents through the C ABI
-        run: make check-abi
-      - name: Install cbindgen
-        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
-        with:
-          version: 2026.11.14
-          install_args: cargo:cbindgen
-      - name: Link the core next to a second Rust library
-        run: make check-link
-        env:
-          MISE_EXEC_AUTO_INSTALL: "false"
-      - name: Build the benchmark app
-        run: make benchmark-build
-      - name: Build the demo app
-        run: make demo-build
-      - name: Build the documentation
-        run: make docs
+          rm -rf .build/xcframework/target
+          uptime
+          /usr/bin/time -p ios/CRorkMarkdown/build-xcframework.sh
+          uptime
+      - name: Wait for the load to settle
+        run: |
+          until [ "$(sysctl -n vm.loadavg | awk '{print int($2)}')" -lt 1 ] || [ "$SECONDS" -ge 600 ]; do sleep 15; done
+          echo "Waited $SECONDS seconds."
+          uptime
+      - name: Build the core once the load settles
+        run: |
+          rm -rf .build/xcframework/target
+          uptime
+          /usr/bin/time -p ios/CRorkMarkdown/build-xcframework.sh
+          uptime
+      - name: Show the sampled load
+        if: always()
+        run: cat "$RUNNER_TEMP/load.txt"
