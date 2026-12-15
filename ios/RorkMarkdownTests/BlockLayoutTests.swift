@@ -385,8 +385,8 @@ func rightToLeftParagraphsMirrorIndents() throws {
 /// its paragraphs starts.
 ///
 /// The parts of a paragraph are its tabs and the runs of text between them. The last part holds
-/// the paragraph's text, and gives where each of its first two lines starts. The others give where
-/// they start on the first line.
+/// the paragraph's text, and also gives where its first character on the second line starts. The
+/// others give where they start on the first line.
 private func leadingEdges(of layout: BlockLayout, isRightToLeft: Bool) -> [CGFloat] {
     let units = Array(layout.text.utf16)
     var paragraphs: [[Range<Int>]] = [[]]
@@ -412,11 +412,61 @@ private func leadingEdges(of layout: BlockLayout, isRightToLeft: Bool) -> [CGFlo
             guard let first = rects.first else {
                 continue
             }
-            let starts =
-                index == parts.count - 1
-                ? Array(rects.prefix(2)) : [rects.dropFirst().reduce(first) { $0.union($1) }]
+            var starts = [rects.dropFirst().reduce(first) { $0.union($1) }]
+            if index == parts.count - 1 {
+                starts = [first]
+                let characters = part.lazy.compactMap {
+                    layout.selectionRects(in: $0..<$0 + 1).first?.rect
+                }
+                if let wrapped = characters.first(where: { $0.minY > first.minY }) {
+                    starts.append(wrapped)
+                }
+            }
             edges += starts.map { isRightToLeft ? layout.width - $0.maxX : $0.minX }
         }
     }
     return edges
+}
+
+@Test(
+    "Each line of a quote whose paragraphs run in both directions has the quote's rule on the side where the line starts"
+)
+func mixedDirectionQuoteRuleFollowsEachParagraph() throws {
+    let latin = "Pack a light coat for the walk along the shore in the evening."
+    let arabic = "احمل معطفًا خفيفًا للمشي على الشاطئ في المساء قبل أن يبرد الهواء."
+    let document = TestDocument([
+        .quote([.paragraph([.text(latin)]), .paragraph([.text(arabic)])]),
+        .quote([.paragraph([.text(arabic)]), .paragraph([.text(latin)])]),
+    ])
+    var ruleStyle = TextSize.standard.style
+    ruleStyle.quoteTextColor = .clear
+    var textStyle = TextSize.standard.style
+    textStyle.quoteRuleColor = .clear
+    for (blockIndex, block) in document.blocks.enumerated() {
+        let rules = BlockLayout(
+            block: block,
+            source: SourceSpan(document.source),
+            style: ruleStyle,
+            width: LayoutSample.width
+        )
+        let text = BlockLayout(
+            block: block,
+            source: SourceSpan(document.source),
+            style: textStyle,
+            width: LayoutSample.width
+        )
+        var directions: Set<Bool> = []
+        for (index, line) in text.lines.enumerated() {
+            let rule = try #require(InkCanvas(rules, line: index).inkBounds)
+            let ink = try #require(InkCanvas(text, line: index).inkBounds)
+            let middle = CGPoint(x: text.width / 2, y: line.bounds.midY)
+            let isRightToLeft = text.isRightToLeft(at: text.offset(closestTo: middle))
+            directions.insert(isRightToLeft)
+            #expect(
+                isRightToLeft ? rule.minX >= ink.maxX : rule.maxX <= ink.minX,
+                "Line \(index) of quote \(blockIndex) has its rule from \(rule.minX) to \(rule.maxX) and text from \(ink.minX) to \(ink.maxX)."
+            )
+        }
+        #expect(directions.count == 2, "Quote \(blockIndex) does not hold both directions.")
+    }
 }

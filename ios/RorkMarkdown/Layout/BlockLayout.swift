@@ -925,6 +925,10 @@ package final class BlockLayout {
     }
 
     /// Places quote rules and task boxes, finding the lines of each one with a binary search.
+    ///
+    /// Each paragraph keeps its indents on the side where its lines start, so a quote whose
+    /// paragraphs run in both directions draws its rule in parts, one beside each run of lines
+    /// that share a direction.
     private func placeDecorations(_ text: BlockText) {
         quoteRules = []
         quoteRulesByLine = []
@@ -935,23 +939,28 @@ package final class BlockLayout {
             else {
                 continue
             }
-            let x =
-                lineParagraphs[first].isRightToLeft
-                ? width - quote.inset - style.quoteRuleWidth : quote.inset
-            let top = lines[first].bounds.minY
-            let rule = CGRect(
-                x: x,
-                y: top,
-                width: style.quoteRuleWidth,
-                height: lines[last].bounds.maxY - top
-            )
             if quoteRulesByLine.isEmpty {
                 quoteRulesByLine = Array(repeating: [], count: lines.count)
             }
-            for index in first...last {
-                quoteRulesByLine[index].append(quoteRules.count)
+            var start = first
+            for end in first...last {
+                let isRightToLeft = lineParagraphs[start].isRightToLeft
+                guard end == last || lineParagraphs[end + 1].isRightToLeft != isRightToLeft else {
+                    continue
+                }
+                let top = lines[start].bounds.minY
+                let rule = CGRect(
+                    x: isRightToLeft ? width - quote.inset - style.quoteRuleWidth : quote.inset,
+                    y: top,
+                    width: style.quoteRuleWidth,
+                    height: lines[end].bounds.maxY - top
+                )
+                for index in start...end {
+                    quoteRulesByLine[index].append(quoteRules.count)
+                }
+                quoteRules.append(rule)
+                start = end + 1
             }
-            quoteRules.append(rule)
         }
         taskBoxes = text.taskBoxes.compactMap { task in
             guard let index = line(containing: task.location),

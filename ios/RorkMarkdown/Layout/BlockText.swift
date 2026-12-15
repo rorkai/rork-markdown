@@ -136,8 +136,9 @@ package struct BlockText {
     /// first strong character makes it run right to left, so the markers and text of nested items
     /// would all start at the right edge. An explicit right-to-left direction moves the head
     /// indent to the right, and the block's padding stays on the side it was on. TextKit measures
-    /// the tab stops of such a paragraph from where its first line starts, plus its tail indent,
-    /// so each stop moves by both.
+    /// the tab stops of such a paragraph from where each line starts, plus its tail indent. The
+    /// markers sit on the first line, so each stop moves by where that line starts and by the
+    /// tail indent.
     ///
     /// - Parameter paragraph: A style that this text gave a paragraph, with natural direction.
     /// - Returns: A copy of the style that runs right to left.
