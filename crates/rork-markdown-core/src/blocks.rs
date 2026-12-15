@@ -531,6 +531,36 @@ impl Blocks {
     /// rules of [`crate::Writer::write`], so the ancestors of an edited record can change too.
     /// Returns `None` if the model has no changes to report. When [`Document::plain_text_from`]
     /// is set, the plain text can still grow as the source grows.
+    ///
+    /// A renderer can keep the blocks before the change. Here the underline turns the second
+    /// paragraph into a heading. The first paragraph stays in the cache.
+    ///
+    /// ```
+    /// use rork_markdown_core::{Blocks, Kind, Source};
+    ///
+    /// fn update(blocks: &mut Blocks, cache: &mut Vec<Kind>) {
+    ///     if let Some(from) = blocks.take_changed() {
+    ///         cache.truncate(from.block);
+    ///         for block in &blocks.document().blocks[from.block..] {
+    ///             cache.push(block.records[0].kind);
+    ///         }
+    ///     }
+    /// }
+    ///
+    /// let mut source = Source::new();
+    /// let mut blocks = Blocks::new();
+    /// let mut cache = Vec::new();
+    /// source.push(b"First.\n\nSecond\n");
+    /// blocks.advance(&source);
+    /// update(&mut blocks, &mut cache);
+    /// assert_eq!(cache, [Kind::Paragraph, Kind::Paragraph]);
+    ///
+    /// source.push(b"---");
+    /// source.finish();
+    /// blocks.finish(&source);
+    /// update(&mut blocks, &mut cache);
+    /// assert_eq!(cache, [Kind::Paragraph, Kind::Heading]);
+    /// ```
     pub fn take_changed(&mut self) -> Option<Position> {
         self.model.take_changed()
     }
