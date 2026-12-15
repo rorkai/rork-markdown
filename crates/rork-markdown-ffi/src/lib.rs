@@ -2,29 +2,38 @@
 //!
 //! A host app creates a parser, appends the UTF-8 text of a streamed reply as it arrives and
 //! applies the patches that the parser returns. Every patch and every export comes back in a
-//! buffer that owns its bytes until the host releases it.
+//! buffer that owns its bytes until the host frees it.
+//!
+//! Every symbol starts with the prefix rmd. A function that acts on a parser or a buffer is named
+//! `rmd_parser_<verb>` or `rmd_buffer_<verb>`. `rmd_parser_create` creates a parser, and
+//! `rmd_parser_free` and `rmd_buffer_free` free the two kinds of object that a host owns.
+//!
+//! An export borrows its pointer inputs only while it runs and keeps no pointer to them. The two
+//! free functions are the exception, because they take ownership of the object that their
+//! argument points to. An output that a call fills when it returns `RMD_OK` belongs to the host,
+//! and the call's documentation names the function that frees it.
 //!
 //! Every export except `rmd_abi_version` returns a status code. Before an export does anything
 //! else, it sets each output pointer and length to null or zero, so an output the call did not
-//! produce is always empty. `rmd_buffer_release` and `rmd_free` take the address of the caller's
-//! pointer instead, and they set that pointer to null. The byte array that a caller passes to
-//! `rmd_last_error` is written only when the whole message fits.
+//! produce is always empty. `rmd_buffer_free` and `rmd_parser_free` take the address of the
+//! caller's pointer instead, and they set that pointer to null. The byte array that a caller
+//! passes to `rmd_parser_last_error` is written only when the whole message fits.
 //!
 //! A parser allows one buffer out at a time, so a call that would return a second one returns
-//! `RMD_BUSY` until the host releases the first. Each export catches a panic inside itself and
+//! `RMD_BUSY` until the host frees the first. Each export catches a panic inside itself and
 //! returns `RMD_PANIC` with empty outputs, so a panic never unwinds into the caller. A panic in a
 //! call that takes a parser poisons that parser. A parser is not thread-safe. The host calls it
 //! from one thread at a time.
 //!
-//! `rmd_export` checks its arguments and returns `RMD_UNSUPPORTED`, because the core cannot export
-//! yet.
+//! `rmd_parser_export` checks its arguments and returns `RMD_UNSUPPORTED`, because the core cannot
+//! export yet.
 //!
 //! With the `panic-injection` feature, an export panics while the `RMD_INJECT_PANIC` environment
-//! variable holds its name, such as `rmd_append`. The panic comes where the export's own work
-//! begins, after it has cleared its outputs and checked its arguments. `rmd_create` panics after
-//! it allocates the parser, and `rmd_buffer_release` and `rmd_free` panic after they have taken
-//! the caller's pointer and before they drop what it pointed to. A build without the feature
-//! holds no injection code.
+//! variable holds its name, such as `rmd_parser_append`. The panic comes where the export's own
+//! work begins, after it has cleared its outputs and checked its arguments. `rmd_parser_create`
+//! panics after it allocates the parser, and `rmd_buffer_free` and `rmd_parser_free` panic after
+//! they have taken the caller's pointer and before they drop what it pointed to. A build without
+//! the feature holds no injection code.
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -58,14 +67,14 @@ pub const RMD_BUSY: RmdStatus = 2_u32;
 /// An argument is invalid, such as a null pointer where a call needs a value. Each export lists
 /// its other invalid cases. The parser is unchanged, and the call's output pointers and lengths
 /// are empty.
-pub const RMD_INVALID: RmdStatus = 3_u32;
+pub const RMD_INVALID_ARGUMENT: RmdStatus = 3_u32;
 
 /// The parser already served a snapshot at its current revision.
 pub const RMD_SNAPSHOT_SERVED: RmdStatus = 4_u32;
 
 /// An earlier panic poisoned the parser.
 ///
-/// Every later call on the parser returns this, except `rmd_last_error` and `rmd_free`.
+/// Every later call on the parser returns this, except `rmd_parser_last_error` and `rmd_parser_free`.
 pub const RMD_POISONED: RmdStatus = 5_u32;
 
 /// The call caught a panic, and its outputs are empty.
@@ -81,15 +90,19 @@ pub const RMD_UNSUPPORTED: RmdStatus = 7_u32;
 /// `rmd_abi_version` returns 0 only when it fails.
 pub const RMD_ABI_VERSION: u32 = 1_u32;
 
+/// A format that `rmd_parser_export` writes.
+pub type RmdExportFormat = u32;
+
 /// The export format for the plain text that a reader sees.
-pub const RMD_EXPORT_PLAIN_TEXT: u32 = 0_u32;
+pub const RMD_EXPORT_PLAIN_TEXT: RmdExportFormat = 0_u32;
 
 /// The export format for HTML that escapes all text and attributes and leaves out raw HTML.
-pub const RMD_EXPORT_HTML: u32 = 1_u32;
+pub const RMD_EXPORT_HTML: RmdExportFormat = 1_u32;
 
 /// A streaming parser for one reply.
 ///
-/// Create one with `rmd_create` and destroy it with `rmd_free`. The host never reads its fields.
+/// Create one with `rmd_parser_create` and destroy it with `rmd_parser_free`. The host never reads
+/// its fields.
 pub struct RmdParser {
     state: State,
     poisoned: Cell<bool>,
@@ -98,8 +111,8 @@ pub struct RmdParser {
 
 /// Bytes that a parser returns, such as a patch or an export.
 ///
-/// The buffer owns its bytes. Read them with `rmd_buffer_bytes` and release the buffer with
-/// `rmd_buffer_release`. The buffer stays valid after its parser is freed.
+/// The buffer owns its bytes. Read them with `rmd_buffer_bytes` and free the buffer with
+/// `rmd_buffer_free`. The buffer stays valid after its parser is freed.
 pub struct RmdBuffer {
     bytes: Box<[u8]>,
     _lease: Lease,
@@ -132,7 +145,7 @@ enum Function {
     Snapshot,
     Export,
     BufferBytes,
-    BufferRelease,
+    BufferFree,
     LastError,
     Free,
 }
@@ -152,21 +165,22 @@ pub extern "C" fn rmd_abi_version() -> u32 {
 
 /// Creates a parser at generation 1.
 ///
-/// No option flags are defined yet, so `flags` must be 0. A flag that this build does not know
-/// returns `RMD_UNSUPPORTED`. A null `out_parser` returns `RMD_INVALID`. A panic leaves
-/// `out_parser` null, and there is nothing to free.
+/// On `RMD_OK`, `*out_parser` holds a parser that the caller owns and destroys with
+/// `rmd_parser_free`. No option flags are defined yet, so `flags` must be 0. A flag that this
+/// build does not know returns `RMD_UNSUPPORTED`. A null `out_parser` returns
+/// `RMD_INVALID_ARGUMENT`. A panic leaves `*out_parser` null, and there is nothing to free.
 ///
 /// # Safety
 ///
 /// `out_parser` is null or points to aligned storage for a pointer, which may be uninitialized.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rmd_create(
+pub unsafe extern "C" fn rmd_parser_create(
     flags: u32,
     out_parser: Option<&mut MaybeUninit<*mut RmdParser>>,
 ) -> RmdStatus {
     guarded(RMD_PANIC, || {
         let Some(out_parser) = clear(out_parser, ptr::null_mut()) else {
-            return RMD_INVALID;
+            return RMD_INVALID_ARGUMENT;
         };
         if flags != 0 {
             return RMD_UNSUPPORTED;
@@ -180,9 +194,11 @@ pub unsafe extern "C" fn rmd_create(
 
 /// Appends UTF-8 bytes to the reply and returns a patch for what changed.
 ///
-/// An append that changes nothing visible, including an empty one, returns `RMD_NO_CHANGE` and no
-/// buffer. `bytes` may be null when `len` is 0. An append after `rmd_finish` returns
-/// `RMD_INVALID`.
+/// On `RMD_OK`, `*out_buffer` holds a buffer that the caller owns and frees with
+/// `rmd_buffer_free`. An append that changes nothing visible, including an empty one,
+/// returns `RMD_NO_CHANGE` and no buffer. `bytes` may be null when `len` is 0. An append after
+/// `rmd_parser_finish` returns `RMD_INVALID_ARGUMENT`. The call borrows `parser` and reads `bytes` only while it runs, and it keeps no pointer to
+/// either.
 ///
 /// The bytes may end inside a UTF-8 sequence or between a CR and an LF. The parser keeps those
 /// trailing bytes, at most three, until the next append or the finish, so the host passes each
@@ -191,11 +207,11 @@ pub unsafe extern "C" fn rmd_create(
 ///
 /// # Safety
 ///
-/// `parser` is null or a parser from `rmd_create` that no other thread is using. `bytes` points
+/// `parser` is null or a parser from `rmd_parser_create` that no other thread is using. `bytes` points
 /// to `len` readable bytes unless `len` is 0. `out_buffer` is null or points to aligned storage
 /// for a pointer, which may be uninitialized.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rmd_append(
+pub unsafe extern "C" fn rmd_parser_append(
     parser: Option<&mut RmdParser>,
     bytes: *const u8,
     len: usize,
@@ -204,12 +220,12 @@ pub unsafe extern "C" fn rmd_append(
     guarded(RMD_PANIC, || {
         let out_buffer = clear(out_buffer, ptr::null_mut());
         let (Some(parser), Some(out_buffer)) = (parser, out_buffer) else {
-            return RMD_INVALID;
+            return RMD_INVALID_ARGUMENT;
         };
         // SAFETY: The caller guarantees that `bytes` points to `len` readable bytes unless `len`
         // is 0, and `input` checks the null pointer.
         let Some(bytes) = (unsafe { input(bytes, len) }) else {
-            return RMD_INVALID;
+            return RMD_INVALID_ARGUMENT;
         };
         parser.run(Function::Append, out_buffer, |state| state.append(bytes))
     })
@@ -222,19 +238,22 @@ pub unsafe extern "C" fn rmd_append(
 /// the rest of the reply follows a fresh parse. A finish that changes nothing visible returns
 /// `RMD_NO_CHANGE`, and so does a second finish.
 ///
+/// On `RMD_OK`, `*out_buffer` holds a buffer that the caller owns and frees with
+/// `rmd_buffer_free`. The call borrows `parser` only while it runs.
+///
 /// # Safety
 ///
-/// `parser` is null or a parser from `rmd_create` that no other thread is using. `out_buffer` is
+/// `parser` is null or a parser from `rmd_parser_create` that no other thread is using. `out_buffer` is
 /// null or points to aligned storage for a pointer, which may be uninitialized.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rmd_finish(
+pub unsafe extern "C" fn rmd_parser_finish(
     parser: Option<&mut RmdParser>,
     out_buffer: Option<&mut MaybeUninit<*mut RmdBuffer>>,
 ) -> RmdStatus {
     guarded(RMD_PANIC, || {
         let out_buffer = clear(out_buffer, ptr::null_mut());
         let (Some(parser), Some(out_buffer)) = (parser, out_buffer) else {
-            return RMD_INVALID;
+            return RMD_INVALID_ARGUMENT;
         };
         parser.run(Function::Finish, out_buffer, State::finish)
     })
@@ -244,15 +263,20 @@ pub unsafe extern "C" fn rmd_finish(
 ///
 /// The result is a full replacement for `generation` at revision 1. The parser frees the old
 /// generation before it reads the new text, and the new reply stays open for more appends, even
-/// after `rmd_finish`. A generation that is not newer than the parser's returns `RMD_INVALID`.
+/// after `rmd_parser_finish`. A generation that is not newer than the parser's returns
+/// `RMD_INVALID_ARGUMENT`.
+///
+/// On `RMD_OK`, `*out_buffer` holds a buffer that the caller owns and frees with
+/// `rmd_buffer_free`. The call borrows `parser` and reads `bytes` only while it runs, and it keeps no pointer to
+/// either.
 ///
 /// # Safety
 ///
-/// `parser` is null or a parser from `rmd_create` that no other thread is using. `bytes` points
+/// `parser` is null or a parser from `rmd_parser_create` that no other thread is using. `bytes` points
 /// to `len` readable bytes unless `len` is 0. `out_buffer` is null or points to aligned storage
 /// for a pointer, which may be uninitialized.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rmd_reset(
+pub unsafe extern "C" fn rmd_parser_reset(
     parser: Option<&mut RmdParser>,
     generation: u64,
     bytes: *const u8,
@@ -262,12 +286,12 @@ pub unsafe extern "C" fn rmd_reset(
     guarded(RMD_PANIC, || {
         let out_buffer = clear(out_buffer, ptr::null_mut());
         let (Some(parser), Some(out_buffer)) = (parser, out_buffer) else {
-            return RMD_INVALID;
+            return RMD_INVALID_ARGUMENT;
         };
         // SAFETY: The caller guarantees that `bytes` points to `len` readable bytes unless `len`
         // is 0, and `input` checks the null pointer.
         let Some(bytes) = (unsafe { input(bytes, len) }) else {
-            return RMD_INVALID;
+            return RMD_INVALID_ARGUMENT;
         };
         parser.run(Function::Reset, out_buffer, |state| {
             state.reset(generation, bytes)
@@ -281,19 +305,22 @@ pub unsafe extern "C" fn rmd_reset(
 /// parser serves at most one snapshot per revision, so a second request without new input returns
 /// `RMD_SNAPSHOT_SERVED`.
 ///
+/// On `RMD_OK`, `*out_buffer` holds a buffer that the caller owns and frees with
+/// `rmd_buffer_free`. The call borrows `parser` only while it runs.
+///
 /// # Safety
 ///
-/// `parser` is null or a parser from `rmd_create` that no other thread is using. `out_buffer` is
+/// `parser` is null or a parser from `rmd_parser_create` that no other thread is using. `out_buffer` is
 /// null or points to aligned storage for a pointer, which may be uninitialized.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rmd_snapshot(
+pub unsafe extern "C" fn rmd_parser_snapshot(
     parser: Option<&mut RmdParser>,
     out_buffer: Option<&mut MaybeUninit<*mut RmdBuffer>>,
 ) -> RmdStatus {
     guarded(RMD_PANIC, || {
         let out_buffer = clear(out_buffer, ptr::null_mut());
         let (Some(parser), Some(out_buffer)) = (parser, out_buffer) else {
-            return RMD_INVALID;
+            return RMD_INVALID_ARGUMENT;
         };
         parser.run(Function::Snapshot, out_buffer, State::snapshot)
     })
@@ -303,32 +330,35 @@ pub unsafe extern "C" fn rmd_snapshot(
 ///
 /// `start` and `end` are UTF-16 offsets into the reply's source text. The range is half-open, so
 /// it covers `start` up to but not including `end`, and an empty range exports nothing. If `start`
-/// is greater than `end` or `end` is past the end of the source, the call returns `RMD_INVALID`.
+/// is greater than `end` or `end` is past the end of the source, the call returns `RMD_INVALID_ARGUMENT`.
 /// An endpoint inside a grapheme cluster moves outward to the edge of that cluster, so an export
 /// never splits one.
 ///
 /// A host maps a selection to these offsets through the source map of each block it touches.
 /// `format` is `RMD_EXPORT_PLAIN_TEXT` or `RMD_EXPORT_HTML`, and any other value returns
-/// `RMD_INVALID`. The buffer holds UTF-8.
+/// `RMD_INVALID_ARGUMENT`. The buffer holds UTF-8.
+///
+/// On `RMD_OK`, `*out_buffer` holds a buffer that the caller owns and frees with
+/// `rmd_buffer_free`. The call borrows `parser` only while it runs.
 ///
 /// The core cannot export yet, so a call with valid arguments returns `RMD_UNSUPPORTED`.
 ///
 /// # Safety
 ///
-/// `parser` is null or a parser from `rmd_create` that no other thread is using. `out_buffer` is
+/// `parser` is null or a parser from `rmd_parser_create` that no other thread is using. `out_buffer` is
 /// null or points to aligned storage for a pointer, which may be uninitialized.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rmd_export(
+pub unsafe extern "C" fn rmd_parser_export(
     parser: Option<&mut RmdParser>,
     start: u32,
     end: u32,
-    format: u32,
+    format: RmdExportFormat,
     out_buffer: Option<&mut MaybeUninit<*mut RmdBuffer>>,
 ) -> RmdStatus {
     guarded(RMD_PANIC, || {
         let out_buffer = clear(out_buffer, ptr::null_mut());
         let (Some(parser), Some(out_buffer)) = (parser, out_buffer) else {
-            return RMD_INVALID;
+            return RMD_INVALID_ARGUMENT;
         };
         parser.run(Function::Export, out_buffer, |state| {
             state.export(start, end, format)
@@ -338,12 +368,13 @@ pub unsafe extern "C" fn rmd_export(
 
 /// Returns a pointer to a buffer's bytes and their count.
 ///
-/// The bytes stay valid and unchanged until the buffer is released. A panic leaves both outputs
-/// empty and the buffer out.
+/// `*out_bytes` points into the buffer, which still owns the bytes, so the caller never frees that
+/// pointer. The bytes stay valid and unchanged until the buffer is freed. The call borrows
+/// `buffer` only while it runs. A panic leaves both outputs empty and the buffer out.
 ///
 /// # Safety
 ///
-/// `buffer` is null or a buffer from this library that has not been released. `out_bytes` and
+/// `buffer` is null or a buffer from this library that has not been freed. `out_bytes` and
 /// `out_len` are null or point to aligned storage for their types, which may be uninitialized.
 /// The two outputs do not overlap, and nothing else reads or writes them during the call.
 #[unsafe(no_mangle)]
@@ -356,7 +387,7 @@ pub unsafe extern "C" fn rmd_buffer_bytes(
         let out_bytes = clear(out_bytes, ptr::null());
         let out_len = clear(out_len, 0);
         let (Some(buffer), Some(out_bytes), Some(out_len)) = (buffer, out_bytes, out_len) else {
-            return RMD_INVALID;
+            return RMD_INVALID_ARGUMENT;
         };
         panic_if_selected(Function::BufferBytes);
         *out_bytes = buffer.bytes.as_ptr();
@@ -365,31 +396,35 @@ pub unsafe extern "C" fn rmd_buffer_bytes(
     })
 }
 
-/// Releases a buffer and sets the caller's pointer to null.
+/// Frees a buffer and sets the caller's pointer to null.
 ///
-/// If `buffer` itself is null, the call returns `RMD_INVALID`. If it points to a null pointer, the
-/// call does nothing and returns `RMD_OK`, so releasing again through the same cleared pointer is
+/// The call takes ownership of the buffer that `*buffer` holds, and the pointer is invalid once the
+/// call begins, whatever status it returns. The parser that returned the buffer can lend a new one
+/// after this call.
+///
+/// If `buffer` itself is null, the call returns `RMD_INVALID_ARGUMENT`. If it points to a null pointer, the
+/// call does nothing and returns `RMD_OK`, so freeing again through the same cleared pointer is
 /// safe. If freeing the buffer panics, the call returns `RMD_PANIC` and the rest of the buffer
 /// leaks.
 ///
 /// # Safety
 ///
 /// `buffer` is null or points to a pointer that is null or holds a buffer from this library. No
-/// other thread is using that buffer, nothing else releases it, and no pointer from
-/// `rmd_buffer_bytes` is read once the release begins.
+/// other thread is using that buffer, nothing else frees it, and no pointer from
+/// `rmd_buffer_bytes` is read once the call begins.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rmd_buffer_release(buffer: Option<&mut *mut RmdBuffer>) -> RmdStatus {
+pub unsafe extern "C" fn rmd_buffer_free(buffer: Option<&mut *mut RmdBuffer>) -> RmdStatus {
     guarded(RMD_PANIC, || {
         let Some(slot) = buffer else {
-            return RMD_INVALID;
+            return RMD_INVALID_ARGUMENT;
         };
         let raw = mem::replace(slot, ptr::null_mut());
         if !raw.is_null() {
             // SAFETY: The caller guarantees that `raw` came from `Box::into_raw` in this library,
-            // that nothing else releases it and that nothing still reads its bytes. The caller's
+            // that nothing else frees it and that nothing still reads its bytes. The caller's
             // pointer is already null.
             let buffer = unsafe { Box::from_raw(raw) };
-            panic_if_selected(Function::BufferRelease);
+            panic_if_selected(Function::BufferFree);
             drop(buffer);
         }
         RMD_OK
@@ -398,6 +433,7 @@ pub unsafe extern "C" fn rmd_buffer_release(buffer: Option<&mut *mut RmdBuffer>)
 
 /// Writes the message of the parser's last failure into a byte array that the caller owns.
 ///
+/// The call borrows `parser` and `out_message` only while it runs.
 /// The message is UTF-8 and has no terminating zero. The call writes it only if all of it fits in
 /// `capacity` bytes, so the array never holds a partial message. Either way, `out_len` receives
 /// the message's length in bytes. A caller can therefore call once with a `capacity` of 0 and then
@@ -407,12 +443,12 @@ pub unsafe extern "C" fn rmd_buffer_release(buffer: Option<&mut *mut RmdBuffer>)
 ///
 /// # Safety
 ///
-/// `parser` is null or a parser from `rmd_create` that no other thread is using. `out_message`
+/// `parser` is null or a parser from `rmd_parser_create` that no other thread is using. `out_message`
 /// points to `capacity` writable bytes unless `capacity` is 0. `out_len` is null or points to
 /// aligned storage for a `size_t`, which may be uninitialized. The two outputs do not overlap,
 /// and nothing else reads or writes them during the call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rmd_last_error(
+pub unsafe extern "C" fn rmd_parser_last_error(
     parser: Option<&RmdParser>,
     out_message: *mut u8,
     capacity: usize,
@@ -421,10 +457,10 @@ pub unsafe extern "C" fn rmd_last_error(
     guarded(RMD_PANIC, || {
         let out_len = clear(out_len, 0);
         let (Some(parser), Some(out_len)) = (parser, out_len) else {
-            return RMD_INVALID;
+            return RMD_INVALID_ARGUMENT;
         };
         if out_message.is_null() && capacity > 0 {
-            return RMD_INVALID;
+            return RMD_INVALID_ARGUMENT;
         }
         let read = panic::catch_unwind(AssertUnwindSafe(|| {
             panic_if_selected(Function::LastError);
@@ -452,21 +488,23 @@ pub unsafe extern "C" fn rmd_last_error(
 
 /// Destroys a parser and sets the caller's pointer to null.
 ///
-/// If `parser` itself is null, the call returns `RMD_INVALID`. If it points to a null pointer, the
+/// The call takes ownership of the parser that `*parser` holds, and the pointer is invalid once the
+/// call begins, whatever status it returns.
+/// If `parser` itself is null, the call returns `RMD_INVALID_ARGUMENT`. If it points to a null pointer, the
 /// call does nothing and returns `RMD_OK`, so freeing again through the same cleared pointer is
 /// safe. Otherwise the call consumes the parser in every outcome, including a poisoned parser and
 /// a panic while the parser is dropped, in which case the rest of it leaks.
-/// Buffers that the parser returned stay valid until they are released.
+/// Buffers that the parser returned stay valid until they are freed.
 ///
 /// # Safety
 ///
-/// `parser` is null or points to a pointer that is null or holds a parser from `rmd_create` that
+/// `parser` is null or points to a pointer that is null or holds a parser from `rmd_parser_create` that
 /// no other thread is using and nothing else frees.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rmd_free(parser: Option<&mut *mut RmdParser>) -> RmdStatus {
+pub unsafe extern "C" fn rmd_parser_free(parser: Option<&mut *mut RmdParser>) -> RmdStatus {
     guarded(RMD_PANIC, || {
         let Some(slot) = parser else {
-            return RMD_INVALID;
+            return RMD_INVALID_ARGUMENT;
         };
         let raw = mem::replace(slot, ptr::null_mut());
         if !raw.is_null() {
@@ -537,8 +575,8 @@ impl State {
         }
         if self.parser.is_finished() {
             return Outcome::Failure(
-                RMD_INVALID,
-                "rmd_append was called after rmd_finish. Start a new reply with rmd_reset."
+                RMD_INVALID_ARGUMENT,
+                "rmd_parser_append was called after rmd_parser_finish. Start a new reply with rmd_parser_reset."
                     .to_owned(),
             );
         }
@@ -561,9 +599,9 @@ impl State {
         let current = self.parser.generation();
         if generation <= current {
             return Outcome::Failure(
-                RMD_INVALID,
+                RMD_INVALID_ARGUMENT,
                 format!(
-                    "rmd_reset got generation {generation}, and the parser is at generation \
+                    "rmd_parser_reset got generation {generation}, and the parser is at generation \
                      {current}. Pass a newer generation."
                 ),
             );
@@ -581,38 +619,39 @@ impl State {
             None => Outcome::Failure(
                 RMD_SNAPSHOT_SERVED,
                 format!(
-                    "rmd_snapshot already served revision {}. Show the reply as plain text.",
+                    "rmd_parser_snapshot already served revision {}. Show the reply as plain text.",
                     self.parser.revision()
                 ),
             ),
         }
     }
 
-    fn export(&self, start: u32, end: u32, format: u32) -> Outcome {
+    fn export(&self, start: u32, end: u32, format: RmdExportFormat) -> Outcome {
         if let Some(busy) = self.busy(Function::Export) {
             return busy;
         }
         if format != RMD_EXPORT_PLAIN_TEXT && format != RMD_EXPORT_HTML {
             return Outcome::Failure(
-                RMD_INVALID,
+                RMD_INVALID_ARGUMENT,
                 format!(
-                    "rmd_export got format {format}. Pass RMD_EXPORT_PLAIN_TEXT or RMD_EXPORT_HTML."
+                    "rmd_parser_export got format {format}. Pass RMD_EXPORT_PLAIN_TEXT or \
+                     RMD_EXPORT_HTML."
                 ),
             );
         }
         let length = self.parser.len_utf16();
         if start > end || usize::try_from(end).map_or(true, |end| end > length) {
             return Outcome::Failure(
-                RMD_INVALID,
+                RMD_INVALID_ARGUMENT,
                 format!(
-                    "rmd_export got the UTF-16 range {start} to {end}, and the reply holds \
+                    "rmd_parser_export got the UTF-16 range {start} to {end}, and the reply holds \
                      {length} UTF-16 units. Pass a range inside the reply."
                 ),
             );
         }
         Outcome::Failure(
             RMD_UNSUPPORTED,
-            "rmd_export is not available yet, because the core cannot export.".to_owned(),
+            "rmd_parser_export is not available yet, because the core cannot export.".to_owned(),
         )
     }
 
@@ -622,8 +661,8 @@ impl State {
             Outcome::Failure(
                 RMD_BUSY,
                 format!(
-                    "{} was called while a buffer from this parser is still out. Release the \
-                     buffer with rmd_buffer_release first.",
+                    "{} was called while a buffer from this parser is still out. Free the \
+                     buffer with rmd_buffer_free first.",
                     function.name()
                 ),
             )
@@ -635,7 +674,7 @@ impl State {
         patch.map_or(Outcome::Status(RMD_NO_CHANGE), |patch| self.lend(patch))
     }
 
-    /// Returns a buffer that holds `bytes` and keeps the parser busy until it is released.
+    /// Returns a buffer that holds `bytes` and keeps the parser busy until it is freed.
     fn lend(&self, bytes: Vec<u8>) -> Outcome {
         self.buffer_out.store(true, Ordering::Release);
         Outcome::Buffer(Box::new(RmdBuffer {
@@ -655,16 +694,16 @@ impl Function {
     const fn name(self) -> &'static str {
         match self {
             Self::AbiVersion => "rmd_abi_version",
-            Self::Create => "rmd_create",
-            Self::Append => "rmd_append",
-            Self::Finish => "rmd_finish",
-            Self::Reset => "rmd_reset",
-            Self::Snapshot => "rmd_snapshot",
-            Self::Export => "rmd_export",
+            Self::Create => "rmd_parser_create",
+            Self::Append => "rmd_parser_append",
+            Self::Finish => "rmd_parser_finish",
+            Self::Reset => "rmd_parser_reset",
+            Self::Snapshot => "rmd_parser_snapshot",
+            Self::Export => "rmd_parser_export",
             Self::BufferBytes => "rmd_buffer_bytes",
-            Self::BufferRelease => "rmd_buffer_release",
-            Self::LastError => "rmd_last_error",
-            Self::Free => "rmd_free",
+            Self::BufferFree => "rmd_buffer_free",
+            Self::LastError => "rmd_parser_last_error",
+            Self::Free => "rmd_parser_free",
         }
     }
 }
@@ -712,7 +751,7 @@ fn guarded<T>(on_panic: T, body: impl FnOnce() -> T) -> T {
     }
 }
 
-/// Returns the message that `rmd_last_error` gives for a panic in `function`.
+/// Returns the message that `rmd_parser_last_error` gives for a panic in `function`.
 fn panic_message(function: Function, payload: &(dyn Any + Send)) -> String {
     let detail = payload
         .downcast_ref::<&str>()

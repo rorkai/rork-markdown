@@ -16,7 +16,7 @@ fn exclusive() -> MutexGuard<'static, ()> {
     EXCLUSIVE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// A parser from `rmd_create`, which is freed when the host is dropped.
+/// A parser from `rmd_parser_create`, which is freed when the host is dropped.
 struct Host {
     parser: *mut RmdParser,
 }
@@ -25,42 +25,42 @@ impl Host {
     fn new() -> Self {
         let mut parser = MaybeUninit::new(ptr::dangling_mut());
         // SAFETY: `parser` is aligned storage for a pointer.
-        assert_eq!(unsafe { rmd_create(0, Some(&mut parser)) }, RMD_OK);
+        assert_eq!(unsafe { rmd_parser_create(0, Some(&mut parser)) }, RMD_OK);
         Self {
-            // SAFETY: `rmd_create` writes its output before anything else.
+            // SAFETY: `rmd_parser_create` writes its output before anything else.
             parser: unsafe { parser.assume_init() },
         }
     }
 
     fn parser(&mut self) -> Option<&mut RmdParser> {
-        // SAFETY: The pointer is null or came from `rmd_create`, and only `drop` frees it.
+        // SAFETY: The pointer is null or came from `rmd_parser_create`, and only `drop` frees it.
         unsafe { self.parser.as_mut() }
     }
 
     fn append(&mut self, bytes: &[u8]) -> (RmdStatus, *mut RmdBuffer) {
         let parser = self.parser();
         // SAFETY: `bytes` holds `bytes.len()` readable bytes.
-        output(|buffer| unsafe { rmd_append(parser, bytes.as_ptr(), bytes.len(), buffer) })
+        output(|buffer| unsafe { rmd_parser_append(parser, bytes.as_ptr(), bytes.len(), buffer) })
     }
 
     fn finish(&mut self) -> (RmdStatus, *mut RmdBuffer) {
         let parser = self.parser();
         // SAFETY: The parser is valid, and `output` passes aligned storage.
-        output(|buffer| unsafe { rmd_finish(parser, buffer) })
+        output(|buffer| unsafe { rmd_parser_finish(parser, buffer) })
     }
 
     fn reset(&mut self, generation: u64, bytes: &[u8]) -> (RmdStatus, *mut RmdBuffer) {
         let parser = self.parser();
         // SAFETY: `bytes` holds `bytes.len()` readable bytes.
         output(|buffer| unsafe {
-            rmd_reset(parser, generation, bytes.as_ptr(), bytes.len(), buffer)
+            rmd_parser_reset(parser, generation, bytes.as_ptr(), bytes.len(), buffer)
         })
     }
 
     fn snapshot(&mut self) -> (RmdStatus, *mut RmdBuffer) {
         let parser = self.parser();
         // SAFETY: The parser is valid, and `output` passes aligned storage.
-        output(|buffer| unsafe { rmd_snapshot(parser, buffer) })
+        output(|buffer| unsafe { rmd_parser_snapshot(parser, buffer) })
     }
 
     /// Returns the message of the parser's last failure, read with an exact capacity.
@@ -75,17 +75,17 @@ impl Host {
         let parser = self.parser().map(|parser| &*parser);
         let mut len = MaybeUninit::new(usize::MAX);
         // SAFETY: `array` holds `capacity` writable bytes unless `capacity` is 0.
-        let status = unsafe { rmd_last_error(parser, array, capacity, Some(&mut len)) };
+        let status = unsafe { rmd_parser_last_error(parser, array, capacity, Some(&mut len)) };
         assert_eq!(status, RMD_OK);
-        // SAFETY: `rmd_last_error` writes `out_len` before anything else.
+        // SAFETY: `rmd_parser_last_error` writes `out_len` before anything else.
         unsafe { len.assume_init() }
     }
 }
 
 impl Drop for Host {
     fn drop(&mut self) {
-        // SAFETY: The pointer is null or came from `rmd_create`, and nothing else frees it.
-        let status = unsafe { rmd_free(Some(&mut self.parser)) };
+        // SAFETY: The pointer is null or came from `rmd_parser_create`, and nothing else frees it.
+        let status = unsafe { rmd_parser_free(Some(&mut self.parser)) };
         if !thread::panicking() {
             assert_eq!(status, RMD_OK);
             assert!(self.parser.is_null());
@@ -113,22 +113,22 @@ fn status_of(patch: Option<&Vec<u8>>) -> RmdStatus {
     }
 }
 
-/// Returns a copy of a buffer's bytes and releases it, or `None` for a null buffer.
+/// Returns a copy of a buffer's bytes and frees it, or `None` for a null buffer.
 fn take(mut buffer: *mut RmdBuffer) -> Option<Vec<u8>> {
     if buffer.is_null() {
         return None;
     }
     let mut bytes = MaybeUninit::new(ptr::dangling());
     let mut len = MaybeUninit::new(usize::MAX);
-    // SAFETY: The buffer came from an export and has not been released.
+    // SAFETY: The buffer came from an export and has not been freed.
     let status = unsafe { rmd_buffer_bytes(buffer.as_ref(), Some(&mut bytes), Some(&mut len)) };
     assert_eq!(status, RMD_OK);
     // SAFETY: `rmd_buffer_bytes` set both outputs to the buffer's bytes, which stay valid until
-    // the release below.
+    // `rmd_buffer_free` below.
     let shown = unsafe { std::slice::from_raw_parts(bytes.assume_init(), len.assume_init()) };
     let copy = shown.to_vec();
     // SAFETY: The buffer came from an export, and nothing reads its bytes any more.
-    assert_eq!(unsafe { rmd_buffer_release(Some(&mut buffer)) }, RMD_OK);
+    assert_eq!(unsafe { rmd_buffer_free(Some(&mut buffer)) }, RMD_OK);
     assert!(buffer.is_null());
     Some(copy)
 }
@@ -157,15 +157,15 @@ fn the_exports_return_the_patches_of_the_core_parser() {
     assert_eq!((status, buffer), (RMD_SNAPSHOT_SERVED, ptr::null_mut()));
     assert!(
         host.last_error()
-            .starts_with("rmd_snapshot already served revision")
+            .starts_with("rmd_parser_snapshot already served revision")
     );
     let (status, buffer) = host.finish();
     let patch = core.finish();
     assert_eq!((status, take(buffer)), (status_of(patch.as_ref()), patch));
     let (status, buffer) = host.append(b"late");
-    assert_eq!((status, buffer), (RMD_INVALID, ptr::null_mut()));
+    assert_eq!((status, buffer), (RMD_INVALID_ARGUMENT, ptr::null_mut()));
     let (status, buffer) = host.reset(1, b"text");
-    assert_eq!((status, buffer), (RMD_INVALID, ptr::null_mut()));
+    assert_eq!((status, buffer), (RMD_INVALID_ARGUMENT, ptr::null_mut()));
     let (status, buffer) = host.reset(2, b"> text\n");
     assert_eq!(
         (status, take(buffer)),
@@ -185,7 +185,7 @@ fn a_buffer_keeps_its_parser_busy_and_outlives_it() {
     assert_eq!(host.snapshot(), (RMD_BUSY, ptr::null_mut()));
     assert!(
         host.last_error()
-            .starts_with("rmd_snapshot was called while a buffer")
+            .starts_with("rmd_parser_snapshot was called while a buffer")
     );
     assert_eq!(take(first), Parser::new().push(b"one\n\n"));
     let (status, second) = host.append(b"two\n\n");
@@ -197,16 +197,16 @@ fn a_buffer_keeps_its_parser_busy_and_outlives_it() {
 }
 
 #[test]
-fn release_and_free_clear_the_pointer_and_accept_a_cleared_one() {
+fn both_free_functions_clear_the_pointer_and_accept_a_cleared_one() {
     let _exclusive = exclusive();
     let mut buffer: *mut RmdBuffer = ptr::null_mut();
     let mut parser: *mut RmdParser = ptr::null_mut();
     // SAFETY: Each slot is null or holds a null pointer.
     unsafe {
-        assert_eq!(rmd_buffer_release(None), RMD_INVALID);
-        assert_eq!(rmd_free(None), RMD_INVALID);
-        assert_eq!(rmd_buffer_release(Some(&mut buffer)), RMD_OK);
-        assert_eq!(rmd_free(Some(&mut parser)), RMD_OK);
+        assert_eq!(rmd_buffer_free(None), RMD_INVALID_ARGUMENT);
+        assert_eq!(rmd_parser_free(None), RMD_INVALID_ARGUMENT);
+        assert_eq!(rmd_buffer_free(Some(&mut buffer)), RMD_OK);
+        assert_eq!(rmd_parser_free(Some(&mut parser)), RMD_OK);
     }
     let mut host = Host::new();
     let (_, mut buffer) = host.append(b"text\n\n");
@@ -214,12 +214,12 @@ fn release_and_free_clear_the_pointer_and_accept_a_cleared_one() {
     // SAFETY: Both pointers came from exports, and each call clears the pointer before the second
     // call on it.
     unsafe {
-        assert_eq!(rmd_buffer_release(Some(&mut buffer)), RMD_OK);
+        assert_eq!(rmd_buffer_free(Some(&mut buffer)), RMD_OK);
         assert!(buffer.is_null());
-        assert_eq!(rmd_buffer_release(Some(&mut buffer)), RMD_OK);
-        assert_eq!(rmd_free(Some(&mut parser)), RMD_OK);
+        assert_eq!(rmd_buffer_free(Some(&mut buffer)), RMD_OK);
+        assert_eq!(rmd_parser_free(Some(&mut parser)), RMD_OK);
         assert!(parser.is_null());
-        assert_eq!(rmd_free(Some(&mut parser)), RMD_OK);
+        assert_eq!(rmd_parser_free(Some(&mut parser)), RMD_OK);
     }
 }
 
@@ -228,7 +228,7 @@ fn last_error_writes_the_message_only_when_all_of_it_fits() {
     let _exclusive = exclusive();
     let mut host = Host::new();
     assert_eq!(host.error_len(ptr::null_mut(), 0), 0);
-    assert_eq!(host.reset(1, b""), (RMD_INVALID, ptr::null_mut()));
+    assert_eq!(host.reset(1, b""), (RMD_INVALID_ARGUMENT, ptr::null_mut()));
     let expected = host.last_error();
     let mut array = vec![b'-'; expected.len() + 1];
     for capacity in [0, expected.len() - 1, expected.len(), expected.len() + 1] {
@@ -241,9 +241,10 @@ fn last_error_writes_the_message_only_when_all_of_it_fits() {
     let mut len = MaybeUninit::new(usize::MAX);
     let parser = host.parser().map(|parser| &*parser);
     // SAFETY: The call checks the null array before it writes anything but `out_len`.
-    let status = unsafe { rmd_last_error(parser, ptr::null_mut(), 1, Some(&mut len)) };
-    // SAFETY: `rmd_last_error` writes `out_len` before anything else.
-    assert_eq!((status, unsafe { len.assume_init() }), (RMD_INVALID, 0));
+    let status = unsafe { rmd_parser_last_error(parser, ptr::null_mut(), 1, Some(&mut len)) };
+    // SAFETY: `rmd_parser_last_error` writes `out_len` before anything else.
+    let len = unsafe { len.assume_init() };
+    assert_eq!((status, len), (RMD_INVALID_ARGUMENT, 0));
 }
 
 #[test]
@@ -252,47 +253,50 @@ fn a_null_argument_returns_invalid_and_empties_the_outputs() {
     let mut host = Host::new();
     // SAFETY: Each call gets null where it may check for null, and valid pointers elsewhere.
     unsafe {
-        assert_eq!(rmd_create(0, None), RMD_INVALID);
+        assert_eq!(rmd_parser_create(0, None), RMD_INVALID_ARGUMENT);
         assert_eq!(
-            output(|buffer| rmd_append(None, ptr::null(), 0, buffer)),
-            (RMD_INVALID, ptr::null_mut())
-        );
-        assert_eq!(rmd_append(host.parser(), ptr::null(), 0, None), RMD_INVALID);
-        assert_eq!(
-            output(|buffer| rmd_append(host.parser(), ptr::null(), 1, buffer)),
-            (RMD_INVALID, ptr::null_mut())
+            output(|buffer| rmd_parser_append(None, ptr::null(), 0, buffer)),
+            (RMD_INVALID_ARGUMENT, ptr::null_mut())
         );
         assert_eq!(
-            output(|buffer| rmd_reset(host.parser(), 2, ptr::null(), 1, buffer)),
-            (RMD_INVALID, ptr::null_mut())
+            rmd_parser_append(host.parser(), ptr::null(), 0, None),
+            RMD_INVALID_ARGUMENT
         );
         assert_eq!(
-            output(|buffer| rmd_append(host.parser(), ptr::null(), 0, buffer)),
+            output(|buffer| rmd_parser_append(host.parser(), ptr::null(), 1, buffer)),
+            (RMD_INVALID_ARGUMENT, ptr::null_mut())
+        );
+        assert_eq!(
+            output(|buffer| rmd_parser_reset(host.parser(), 2, ptr::null(), 1, buffer)),
+            (RMD_INVALID_ARGUMENT, ptr::null_mut())
+        );
+        assert_eq!(
+            output(|buffer| rmd_parser_append(host.parser(), ptr::null(), 0, buffer)),
             (RMD_NO_CHANGE, ptr::null_mut())
         );
         assert_eq!(
-            output(|buffer| rmd_finish(None, buffer)),
-            (RMD_INVALID, ptr::null_mut())
+            output(|buffer| rmd_parser_finish(None, buffer)),
+            (RMD_INVALID_ARGUMENT, ptr::null_mut())
         );
         assert_eq!(
-            output(|buffer| rmd_snapshot(None, buffer)),
-            (RMD_INVALID, ptr::null_mut())
+            output(|buffer| rmd_parser_snapshot(None, buffer)),
+            (RMD_INVALID_ARGUMENT, ptr::null_mut())
         );
         assert_eq!(
-            output(|buffer| rmd_export(None, 0, 0, RMD_EXPORT_PLAIN_TEXT, buffer)),
-            (RMD_INVALID, ptr::null_mut())
+            output(|buffer| rmd_parser_export(None, 0, 0, RMD_EXPORT_PLAIN_TEXT, buffer)),
+            (RMD_INVALID_ARGUMENT, ptr::null_mut())
         );
         let mut bytes = MaybeUninit::new(ptr::dangling());
         let mut len = MaybeUninit::new(usize::MAX);
         assert_eq!(
             rmd_buffer_bytes(None, Some(&mut bytes), Some(&mut len)),
-            RMD_INVALID
+            RMD_INVALID_ARGUMENT
         );
         assert_eq!((bytes.assume_init(), len.assume_init()), (ptr::null(), 0));
         let mut len = MaybeUninit::new(usize::MAX);
         assert_eq!(
-            rmd_last_error(None, ptr::null_mut(), 0, Some(&mut len)),
-            RMD_INVALID
+            rmd_parser_last_error(None, ptr::null_mut(), 0, Some(&mut len)),
+            RMD_INVALID_ARGUMENT
         );
         assert_eq!(len.assume_init(), 0);
     }
@@ -359,7 +363,7 @@ fn an_injected_panic_poisons_the_parser_and_frees_what_it_interrupts() {
             _ => {
                 let parser = host.parser();
                 // SAFETY: The parser is valid, and `output` passes aligned storage.
-                output(|buffer| unsafe { rmd_export(parser, 0, 0, RMD_EXPORT_HTML, buffer) })
+                output(|buffer| unsafe { rmd_parser_export(parser, 0, 0, RMD_EXPORT_HTML, buffer) })
             }
         });
         assert_eq!(outcome, (RMD_PANIC, ptr::null_mut()));
@@ -374,9 +378,9 @@ fn an_injected_panic_poisons_the_parser_and_frees_what_it_interrupts() {
     let mut parser = MaybeUninit::new(ptr::dangling_mut());
     // SAFETY: `parser` is aligned storage for a pointer.
     let status = inject(Function::Create, || unsafe {
-        rmd_create(0, Some(&mut parser))
+        rmd_parser_create(0, Some(&mut parser))
     });
-    // SAFETY: `rmd_create` writes its output before anything else.
+    // SAFETY: `rmd_parser_create` writes its output before anything else.
     let created = unsafe { parser.assume_init() };
     assert_eq!((status, created), (RMD_PANIC, ptr::null_mut()));
     assert_eq!(inject(Function::AbiVersion, || rmd_abi_version()), 0);
@@ -385,33 +389,35 @@ fn an_injected_panic_poisons_the_parser_and_frees_what_it_interrupts() {
     let (_, buffer) = host.append(b"text\n\n");
     let mut bytes = MaybeUninit::new(ptr::dangling());
     let mut len = MaybeUninit::new(usize::MAX);
-    // SAFETY: The buffer came from `rmd_append` and has not been released.
+    // SAFETY: The buffer came from `rmd_parser_append` and has not been freed.
     let status = inject(Function::BufferBytes, || unsafe {
         rmd_buffer_bytes(buffer.as_ref(), Some(&mut bytes), Some(&mut len))
     });
     // SAFETY: `rmd_buffer_bytes` writes its outputs before anything else.
     let outputs = unsafe { (bytes.assume_init(), len.assume_init()) };
     assert_eq!((status, outputs), (RMD_PANIC, (ptr::null(), 0)));
-    let mut released = buffer;
-    // SAFETY: The buffer came from `rmd_append`, and nothing reads its bytes any more.
-    let status = inject(Function::BufferRelease, || unsafe {
-        rmd_buffer_release(Some(&mut released))
+    let mut freed = buffer;
+    // SAFETY: The buffer came from `rmd_parser_append`, and nothing reads its bytes any more.
+    let status = inject(Function::BufferFree, || unsafe {
+        rmd_buffer_free(Some(&mut freed))
     });
-    assert_eq!((status, released), (RMD_PANIC, ptr::null_mut()));
+    assert_eq!((status, freed), (RMD_PANIC, ptr::null_mut()));
     assert_eq!(host.append(b""), (RMD_NO_CHANGE, ptr::null_mut()));
 
     let mut len = MaybeUninit::new(usize::MAX);
     let parser = host.parser().map(|parser| &*parser);
     // SAFETY: A capacity of 0 lets the array be null.
     let status = inject(Function::LastError, || unsafe {
-        rmd_last_error(parser, ptr::null_mut(), 0, Some(&mut len))
+        rmd_parser_last_error(parser, ptr::null_mut(), 0, Some(&mut len))
     });
-    // SAFETY: `rmd_last_error` writes `out_len` before anything else.
+    // SAFETY: `rmd_parser_last_error` writes `out_len` before anything else.
     assert_eq!((status, unsafe { len.assume_init() }), (RMD_PANIC, 0));
     assert_eq!(host.append(b"more"), (RMD_POISONED, ptr::null_mut()));
 
     let mut parser = mem::replace(&mut host.parser, ptr::null_mut());
-    // SAFETY: The parser came from `rmd_create`, and nothing else frees it.
-    let status = inject(Function::Free, || unsafe { rmd_free(Some(&mut parser)) });
+    // SAFETY: The parser came from `rmd_parser_create`, and nothing else frees it.
+    let status = inject(Function::Free, || unsafe {
+        rmd_parser_free(Some(&mut parser))
+    });
     assert_eq!((status, parser), (RMD_PANIC, ptr::null_mut()));
 }
