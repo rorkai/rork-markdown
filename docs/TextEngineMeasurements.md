@@ -1,6 +1,6 @@
 # Text engine measurements
 
-This document holds the measurements for the design in [TextEngine.md](TextEngine.md). It sets the budgets before anything is measured, lists each risk with the measurement that shows it and its bar, and records the numbers measured so far. Every number from a phone comes from an iPhone 17 Pro at 120 Hz. A comparison with today's renderer means `main` at the time of the measurement, and each result names the commit of `main` it was measured on.
+This document holds the measurements for the design in [TextEngine.md](TextEngine.md). It sets the budgets before anything is measured, lists each risk with the measurement that shows it and its bar, and records the numbers measured so far. The design links to the numbers here instead of repeating them. Every number from a phone comes from an iPhone 17 Pro at 120 Hz. A comparison with today's renderer means `main` at the time of the measurement, and each result names the commit of `main` it was measured on.
 
 ## Budgets
 
@@ -9,50 +9,83 @@ These budgets are set before the prototype runs, so that the numbers judge the d
 | Budget | Bar |
 | --- | --- |
 | Binary size that the layout crate and its dependencies add to a stripped arm64 app | At most 2 MB, on top of the core's 800 KB |
-| Memory that laid-out replies keep | At most 16 bytes for each UTF-16 code unit, a third of TextKit's 49, for both benchmark replies |
-| Process footprint while the 318 KB reply scrolls | At most `main` at the time of the measurement, on the same run, plus the drawables of one viewport, about 34 MB, and no growth with the number of open documents. The result names the commit of `main`. |
-| Analysis of one append to a paragraph of 20,000 UTF-16 units | At most 2 ms on the phone, off the main thread |
-| Main-thread time of the renderer in a frame with ten visible documents | At most 1 ms at the median and 2 ms at the 99th percentile |
-| Frames while scrolling fast, with and without a held selection | No more frames over 8.3 ms than TextKit on the same run, and none over 16.7 ms |
+| Memory that a laid-out reply keeps | At most a third of TextKit's estimate for the same reply, for the 318 KB reply, the tables reply and a CJK reply. The memory of open paragraphs is reported on its own. |
+| Process footprint while the 318 KB reply scrolls | At most `main` on the same run plus 20 MB. From #77 on, `main` draws its tiles synchronously. |
+| Process footprint with several long replies open | At most `main` on the same run. The drawables and the atlas do not grow with the number of open documents. |
+| Analysis of one append to a paragraph of 20,000 UTF-16 units of Latin text, at the user-initiated quality of service | At most 2 ms on the phone, off the main thread |
+| One append to an open paragraph, with copying the input, building the rendered text, analysis and publishing together | At most 20 ms on the phone, a quarter of the 80 ms between appends, at each [streaming size](#streaming-sizes). A miss starts the changes that [Streaming](TextEngine.md#streaming) describes. |
+| Main-thread time of the renderer in a frame with ten visible documents | At most 0.5 ms at the median for encoding. At most 2 ms at the 99th percentile for the whole `display()`, which includes the wait for a drawable, atlas copies and rasterizing after eviction. |
+| Frames during a 15-second fast scroll through the 318 KB reply and through the 200-message conversation, with and without a held selection | No more frames presented later than one refresh interval after the previous one than TextKit on the same run |
 | Text against a UIKit view beside it | 0 frames apart |
-| Time to the first text of a reply | No later than today's renderer |
-| Font setup before the first layout after launch | At most 2 ms |
+| Time to the first text of a reply, end to end | No later than today's renderer |
+| Font setup, as the first layout after launch minus the same layout repeated | At most 2 ms |
+| Gray atlas | At most 4 MB, in pages of 512 by 512 pixels, and above it only while frames in flight pin pages |
+| Color atlas | Set before step 3 from the largest working set of one frame with emoji at the largest text size |
 | Layout of a reply on one core | No slower than TextKit |
+
+### Streaming sizes
+
+The streaming budgets apply at three sizes of an open paragraph.
+
+1. 20,000 UTF-16 units.
+2. The 65 KB paragraph in `fixtures/documents/paragraph.md`.
+3. A paragraph as long as the 318 KB reply.
 
 ## Risks
 
 | Risk | Measurement | Bar |
 | --- | --- | --- |
-| Glyph advances differ from Core Text | Advance and position of each glyph from each shaper, for every sample at every Dynamic Type size | Within 0.01 pt, or the font is listed for the Core Text shaper |
-| Glyphs or fallback fonts differ from TextKit | The [pixel matrix](#pixel-matrix), and the font of every cluster in the corpus | Within the matrix's tolerances, and no fallback font that differs |
+| Glyph advances differ from Core Text | Advance and position of each glyph from each shaper, for every sample at every Dynamic Type size | Each advance within 0.01 pt, and the drift at a line's end within a quarter of a device pixel, or the font is listed for the Core Text shaper |
+| Glyphs or fallback fonts differ from TextKit | The [pixel matrix](#pixel-matrix), and the font of every cluster in the corpus, which holds Hangul followed by Han and by 、, and different fallback scripts and emoji next to each other in each order | Within the matrix's tolerances, and no fallback font that differs |
 | A theme or fallback font yields no tables | `CTFontCopyTable` for every theme font and every fallback font the corpus reaches, on the phone | Every font yields its tables |
-| Lines break in other places | Range of every line in the corpus, at every width from 200 to 500 pt in steps of 1 pt and at every Dynamic Type size | Identical, or each difference listed with its reason |
+| Lines break in other places | Range of every line in the corpus, at every width from 200 to 500 pt in steps of 1 pt and at every Dynamic Type size | Identical, or an [accepted difference](#accepted-line-differences) |
 | Carets differ | Every caret position of the right-to-left and mixed samples against TextKit's | Equivalent positions, as TextEngine.md defines them |
 | Incremental layout differs from a fresh one | The streaming property test, after every append | Identical display lists |
-| Streaming costs grow with the paragraph | Bytes copied, characters analyzed, total CPU, and time per append at the median and the 99th percentile, while a paragraph of 20,000 UTF-16 units and a line of code of 20,000 units stream in appends of 40 units | Bytes copied and shaping grow with the append, and analysis stays within its budget |
-| Layout is slower than TextKit | The 318 KB reply and the tables reply, on one core and on all cores | The layout budget, and all cores at least twice as fast as one |
-| Workers wait on each other | Layout on one core and on all cores for the CJK and mixed samples | All cores at least twice as fast as one |
-| Frames drop while scrolling | Frame meter during fast scrolling with and without a held selection, on the phone | The scrolling budget |
-| Text and views move apart | Screen capture against a UIKit sibling during a fling, a deceleration, an animated row insert and a keyboard change, with presented times | The budget for text against a UIKit view |
+| Streaming costs grow with the paragraph | Time per append at the median and the 99th percentile for copying the input, building the rendered text, analysis and publishing, each on its own, with bytes copied and total CPU. Paragraphs of each [streaming size](#streaming-sizes) and a line of code of 20,000 units stream in appends of 40 units, in Latin, Thai and mixed-direction text. | The analysis and append budgets, with shaping and publishing growing with the append |
+| A full layout never commits while text streams | A full layout of the 318 KB reply after a width change while its last paragraph streams | It commits, in at most twice the time of the same layout without the stream |
+| Layout is slower than TextKit | The 318 KB reply and the tables reply on one core | The layout budget |
+| Workers wait on each other | Throughput, and the time workers spend waiting, each on its own, for 1,000 independent paragraphs of CJK and mixed text on one core and on all cores | All cores at least twice the throughput of one |
+| Frames drop while scrolling | Presented frames, counted against the display's refresh interval, during the scrolls of the scrolling budget on the phone | The scrolling budget |
+| Text and views move apart | A capture against a UIKit sibling during each motion that [Staying in step with UIKit](TextEngine.md#staying-in-step-with-uikit) lists, by screen capture and by a high-speed camera, with presented times | The budget for text against a UIKit view |
 | Presenting with the transaction costs the main thread | Time that `display()` waits for the command buffer to be scheduled | Within the renderer's main-thread budget |
 | A host's frame costs too much | Main-thread time of the renderer with ten visible documents in the benchmark app | The renderer's main-thread budget |
-| The atlas thrashes | Evictions each second and render time during a scroll through the 200-message conversation at the largest text size, with CJK and emoji | No eviction within a single frame's working set |
-| Glyphs come out wrong after eviction | The atlas tests in TextEngine.md, with captured pixels | No wrong glyph |
-| Drawables reallocate | Changes of drawable size while a reply scrolls | None while scrolling inside a reply |
-| The first text is late | Time from opening each benchmark reply to its first text, and a CJK reply at the largest text size | The time to first text budget |
-| Glyphs rasterize on the main thread | Glyphs rasterized and time spent on the main thread during the first open of each benchmark reply | None outside eviction |
-| Shaders delay the first frame | Time to compile the shaders and build the pipelines on a cold launch | Off the main thread, with the Core Graphics path drawing until it ends |
-| Layout holds more memory than planned | Bytes kept by both laid-out benchmark replies, with open paragraphs at their peak | The memory budget |
-| The process grows | Footprint while the 318 KB reply scrolls, with drawables, the atlas, font tables, shaping state and the fallback cache counted | The footprint budget |
+| Layers come and go while scrolling | Layers created during a scroll through the conversation, and the main-thread time that each creation takes | None created once the pool is warm |
+| The atlas thrashes | Evictions each second and render time during a scroll through the conversation at the largest text size, with CJK and emoji | No eviction within a single frame's working set |
+| The atlas outgrows its bound | Peak atlas residency during a cold scroll through the conversation, with every frame in flight counted | The atlas budgets |
+| Glyphs come out wrong after eviction | The atlas tests in TextEngine.md, including a document revisited unchanged after its pages were reused, with captured pixels | No wrong glyph |
+| Drawables reallocate or add up | Changes of drawable size while a reply scrolls, and the peak drawable area of all visible layers, in the `Markdown` view and in a host | No change while scrolling inside a reply, and a peak near three times the viewport |
+| The first text is late | Time from opening each benchmark reply to its first text, a CJK reply at the largest text size, a cold open, and a fast scroll into a discarded document that holds one very long paragraph of mixed-direction text | The time to first text budget |
+| Glyphs rasterize on the main thread | Glyphs rasterized and time spent on the main thread during the first open of each benchmark reply | None outside eviction and the first screen, whose glyphs rasterize across cores |
+| Shaders delay the first frame | Time to compile the shaders and build the pipelines on a cold launch | Off the main thread, with the Core Graphics path drawing until the renderer reports that it is ready |
+| Layout holds more memory than planned | Bytes kept by the laid-out 318 KB reply, the tables reply and a CJK reply, with the memory of open paragraphs at their peak on its own | The memory budget |
+| The process grows | Footprint while the 318 KB reply scrolls and with several long replies open, with each part of the [footprint](#footprint) on its own | The footprint budgets |
 | The binary grows too much | Size added to a stripped arm64 app | The binary size budget |
-| Font setup slows the first layout | Time from the first call to the first display list after launch | The font setup budget |
+| Font setup slows the first layout | The first layout after launch minus the same layout repeated | The font setup budget |
 | Selection or VoiceOver regresses | Selection tests on both engines, and VoiceOver on the phone while text streams, off the screen and with each accessibility setting | Same results as TextKit |
+
+### Footprint
+
+The footprint measurements report these parts on their own.
+
+- The drawables.
+- The atlas.
+- The Metal device and its pipelines.
+- Font tables, the shaping state of each font and the fallback cache.
+- The rest of the process.
+
+The prototype also breaks down the 67 MB that Metal took over synchronous tiles in the [drawing prototype](#drawing-prototype) the same way.
 
 ## Pixel matrix
 
 The matrix covers the 16 samples of the text-correctness corpus in `ios/RorkMarkdownTests/Fixtures/TextCorrectness.json`, which include mixed direction, stacked marks and every script that [Engineering.md](Engineering.md#text-correctness) names. It adds bold and italic, code, and an underlined sample with descenders. Each sample runs at the default and the largest text size, in light and dark.
 
-A cell passes when its line ranges are identical to TextKit's, no glyph is missing, no ink is clipped, and the ink bounds of each line are within one device pixel of TextKit's. Its pixels may differ from TextKit's by no more than the drawing baseline of the same sample.
+Both images are drawn at the device's scale in the same color space and compared in 8-bit channels. A pixel differs when any channel differs by more than 2 levels. The share of differing pixels counts the pixels inside the ink bounds of the sample's lines, not the whole image. A localized error fails a cell whatever the share. It is a connected region of more than 4 pixels that each differ by more than 64 levels, which a missing or misplaced glyph leaves and anti-aliasing does not.
+
+A cell passes when its line ranges are identical to TextKit's or differ only by accepted differences, no glyph is missing, no ink is clipped, and the ink bounds of each line are within one device pixel of TextKit's. Its share of differing pixels may be no more than the [drawing baseline](#drawing-baseline) of the same sample. The bold, italic and code rows of the baseline are not yet explained, so they serve as no tolerance until they are explained or brought to zero. Until then those cells use the baseline of the regular sample of the same script.
+
+### Accepted line differences
+
+A line range that differs from TextKit's is accepted only when its cause is known and following TextKit would mean guessing at behavior that Apple does not document. A maintainer accepts it in review of the pull request that adds it, with its cause, to the list of accepted differences that the golden tests read. An accepted difference passes both gates, the line test and the pixel matrix, so it does not hold back the migration. Every other difference fails both.
 
 ## Drawing baseline
 
@@ -67,43 +100,66 @@ The drawing prototype drew the same Core Text runs with Core Graphics and with M
 | Bold and italic | 1.41%, not yet explained |
 | Code | 0.82% to 2.5%, not yet explained |
 
+The emoji differ because the prototype placed color glyphs in quarter-pixel bins, while Core Graphics rounds a color glyph's image to the nearest pixel. A rasterizer that places glyphs the way the [checks](#checks) record matched Core Text exactly for emoji, so this row is expected to fall to zero, which the drawing step confirms against TextKit.
+
+## Checks
+
+These facts were checked before the prototype, and the design relies on them.
+
+| Check | Result |
+| --- | --- |
+| HarfRust's advances against Core Text's for the system font, on iOS simulators (2026-12-15) | Exact from 11 to 17 pt and at 28 and 40 pt, within 0.12 font units a glyph from 19 to 23 pt, and exactly one font unit wider for every glyph at 33, 34, 47 and 53 pt. Without Core Text's axis values, the advances did not match. |
+| HarfRust's advances against Core Text's for other fonts, on iOS simulators (2026-12-15) | Within 0.001 pt for the system font's bold, SF Mono, PingFang, Kailasa, Arabic, Hebrew, Thai and Korean, and different for emoji and Devanagari |
+| The system font's default instance against the 17 pt instance that Core Text uses (2026-12-15) | 12% narrower |
+| Latin line breaks of TextKit against a first layout in Rust, on an iOS simulator (2026-12-15) | TextKit broke earlier at the same width, with either of two shaping setups, for a cause not yet known |
+| "1111111111" in the 17 pt system font (2026-12-15) | 74.5 pt without the monospaced-digit feature, 102.8 pt with it |
+| Hangul word priority in TextKit 2 (2026-12-15) | Changed where a Korean sample broke at 233 of 281 widths, and where an English sample broke at none |
+| ICU4X's dictionaries for Thai, Lao, Khmer and Burmese in icu_segmenter_data 2.4.0 (2026-12-15) | 1,036,109 bytes |
+| Fallback after Hangul, with TextKit's font fixing and with a `CTLine`, on iOS simulators and macOS 27 (2026-12-15) | Font fixing put 漢字 and 、 in PingFang alone or after a space, and in Apple SD Gothic Neo directly after Hangul. A `CTLine` put the last two characters of 漢字한국어漢字 in PingFang, where font fixing chose Apple SD Gothic Neo. |
+| What `CTFontCreateForStringWithLanguage` returns for a range, on iOS simulators and macOS 27 (2026-12-15) | One font and no covered range. For the whole of 中文😀ไทย it returned PingFang, which covers two of the seven code units. |
+| Glyph placement by Core Graphics drawing in place, against bitmaps placed on the grid, on the iOS 27.2 simulator (2026-12-15) | Outline glyphs sat on whole pixels in y. In x they took one position at a font size from 100/3 pixels up, two positions, 0 and ½, from 50/3 pixels, and three below that. A color glyph's image rounded to the nearest pixel in 960 of 960 placements at every size from 10 to 36 pixels. |
+
 ## Drawing prototype
 
-A prototype drew the glyph runs of today's TextKit layouts with Metal and compared it with today's Core Graphics tiles, drawn asynchronously or synchronously, on the same build (2026-12-15). The prototype still held TextKit's layouts, so its memory includes them. These numbers shaped the decisions in [Drawing on iOS](TextEngine.md#drawing-on-ios), and they do not measure the core's layout.
+A prototype drew the glyph runs of today's TextKit layouts with Metal and compared it with today's Core Graphics tiles, drawn asynchronously or synchronously, on the same build (2026-12-15). The prototype still held TextKit's layouts, so its memory includes them. These numbers shaped the decisions in [Drawing on iOS](TextEngine.md#drawing-on-ios), and they do not measure the core's layout. Each row names the number of drawables and the atlas it used. The prototype did not record the atlas of most runs, and the next phone run records it for each.
 
-| Measurement | Result |
-| --- | --- |
-| Waiting for the next drawable with 2 drawables | 14.9 ms of the main thread at the median, 662 frames in 10 s of the long reply against 1,259 for tiles, and one stall of 999 ms in the conversation |
-| Frames of the long reply with 3 drawables | None over 8.3 ms, with 0.5 ms of the main thread for each render |
-| Drawables for the visible area at 3x | About 34 MB |
-| Footprint while the 318 KB reply scrolls, on `main` at a042c03 | 159 MB for Metal, 128 MB for asynchronous tiles, 92 MB for synchronous tiles |
-| Opening the 318 KB reply, first and second time | 10.3 and 4.2 ms for Metal, 11.9 and 9.5 ms for asynchronous tiles |
-| Opening the tables reply, first and second time | 3.2 and 1.5 ms for Metal, 7.1 and 4.4 ms for asynchronous tiles |
-| Glyphs rasterized on the main thread in the first open of the long reply | 138 glyphs in 6.0 ms, which made it the one open where synchronous tiles won, 9.2 ms against 10.3 |
-| Atlas that resets when full, during a 15-second scroll through the conversation | 217 resets, and a median render of 2.6 ms instead of 0.15 |
-| Waiting for the next drawable at the 95th percentile | 1.6 ms in the conversation, 0.38 ms in the long reply |
-| Frames over 8.3 ms in the conversation | 10 for Metal, 3 for tiles |
-| When frames reached the screen | 2 refreshes after the display link's target, with and without presenting with the transaction |
-| Display list drawn with Core Graphics against TextKit | 965 pixels that differ by anti-aliasing at glyph edges |
-| `render(in:)` of a `CAMetalLayer` | A blank image |
-| Layers during the scroll through the conversation | 72 created, 1 alive at the end |
+| Measurement | Drawables | Atlas | Result |
+| --- | --- | --- | --- |
+| Waiting for the next drawable | 2 | Not recorded | 14.9 ms of the main thread at the median, 662 frames in 10 s of the long reply against 1,259 for tiles, and one stall of 999 ms in the conversation |
+| Frames of the long reply | 3 | Not recorded | None over 8.3 ms, with 0.5 ms of the main thread for each render |
+| Drawables for the visible area at 3x | 3 | None | About 34 MB |
+| Footprint while the 318 KB reply scrolls, on `main` at a042c03 | 3 | Not recorded | 159 MB for Metal, 128 MB for asynchronous tiles, 92 MB for synchronous tiles |
+| Opening the 318 KB reply, first and second time | 3 | Not recorded | 10.3 and 4.2 ms for Metal, 11.9 and 9.5 ms for asynchronous tiles |
+| Opening the tables reply, first and second time | 3 | Not recorded | 3.2 and 1.5 ms for Metal, 7.1 and 4.4 ms for asynchronous tiles |
+| Glyphs rasterized on the main thread in the first open of the long reply | 3 | Not recorded | 138 glyphs in 6.0 ms, which made it the one open where synchronous tiles won, 9.2 ms against 10.3 |
+| A 15-second scroll through the conversation | 3 | Capped, reset when full | 217 resets, and a median render of 2.6 ms instead of 0.15 |
+| Waiting for the next drawable at the 95th percentile | 3 | Not recorded | 1.6 ms in the conversation, 0.38 ms in the long reply |
+| Frames over 8.3 ms in the conversation | 3 | Not recorded | 10 for Metal, 3 for tiles |
+| When frames reached the screen | 3 | Not recorded | 2 refreshes after the display link's target, with and without presenting with the transaction |
+| How far text lagged the scroll while each change presented on its own | 3 | Not recorded | Up to 50 pt, and none once draws were combined in `display()` |
+| Layers during the scroll through the conversation | 3 | Not recorded | 72 created, 1 alive at the end |
+| Display list drawn with Core Graphics against TextKit | None | None | 965 pixels that differ by anti-aliasing at glyph edges |
+| `render(in:)` of a `CAMetalLayer` | None | None | A blank image |
 
 ## Prototype
 
-The prototype lays out the benchmark replies in the core and draws them with Metal on the phone, against TextKit on the same build of `main`. The cells fill in as the runs finish.
+The prototype lays out the benchmark replies in the core and draws them with Metal on the phone, against TextKit on the same build of `main`. The cells fill in as the runs finish, and each result that draws names its number of drawables and its atlas.
 
 | Measurement | TextKit 2 | HarfRust | Core Text |
 | --- | --- | --- | --- |
 | 318 KB reply, layout on one core | pending | pending | pending |
-| 318 KB reply, layout on all cores | pending | pending | pending |
 | Tables reply, layout on one core | pending | pending | pending |
-| Tables reply, layout on all cores | pending | pending | pending |
-| Memory kept by the laid-out 318 KB reply | pending | pending | pending |
-| Time to free it | pending | pending | pending |
-| Samples and sizes whose advances match Core Text | reference | pending | pending |
+| 1,000 independent paragraphs, throughput on one core and on all cores | pending | pending | pending |
+| 1,000 independent paragraphs, time workers wait | none | pending | pending |
+| Memory kept by the laid-out 318 KB reply, the tables reply and a CJK reply | pending | pending | pending |
+| Memory of an open paragraph at its peak | none | pending | pending |
+| Time to free the 318 KB reply | pending | pending | pending |
+| Samples and sizes whose advances meet the bar | reference | pending | pending |
 | Matrix cells within their tolerances | reference | pending | pending |
 | Samples whose fallback font differs from TextKit | reference | pending | pending |
-| Long paragraph streamed, bytes copied, characters analyzed and total CPU | pending | pending | pending |
+| Streaming at each size, time for each of the four parts of an append | pending | pending | pending |
 | Long line of code streamed, bytes copied, characters analyzed and total CPU | pending | pending | pending |
+| Full layout while the reply streams | pending | pending | pending |
 | Binary size added to a stripped app | reference | pending | pending |
-| Font setup before the first layout | none | pending | pending |
+| Font setup | none | pending | pending |
+| Footprint over synchronous tiles, by part | reference | pending | pending |
