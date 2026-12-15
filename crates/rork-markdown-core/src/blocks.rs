@@ -43,7 +43,15 @@ const TABLE_LEVELS: usize = 5;
 /// more bytes up to the row, which then bound the cells instead.
 const PADDING_FLOOR: usize = 10_000;
 
-/// The blocks of a reply, with the model that shows them.
+/// A streaming Markdown parser for callers that read the [`Document`] directly.
+///
+/// Keep one [`Source`] and one `Blocks` for the life of a reply. After each [`Source::push`],
+/// call [`advance`](Self::advance) to read the new text. After [`Source::finish`], call
+/// [`finish`](Self::finish) once to settle the reply. A caller that needs only the finished
+/// document can skip every call to `advance`.
+///
+/// Use [`crate::Parser`] when the renderer needs a patch for each update. Reading the document
+/// directly saves the work of keeping a second copy and writing patches.
 #[derive(Clone, Debug)]
 pub struct Blocks {
     model: Model,
@@ -454,6 +462,7 @@ struct Closing {
 
 impl Blocks {
     /// Starts with an empty reply.
+    #[must_use]
     pub fn new() -> Self {
         Self {
             model: Model::new(),
@@ -467,12 +476,13 @@ impl Blocks {
     }
 
     /// Returns the document that shows the reply so far.
+    #[must_use]
     pub fn document(&self) -> &Document {
         self.model.document()
     }
 
     /// Returns the bytes that the model and the state of the open blocks reserve on the heap.
-    pub fn memory(&self) -> usize {
+    pub(crate) fn memory(&self) -> usize {
         let open = match &self.open {
             Open::Paragraph(paragraph) => {
                 memory::reserved(&paragraph.hidden)
@@ -491,12 +501,21 @@ impl Blocks {
             + open
     }
 
-    /// Returns the first record that changed since the last call, if any changed.
+    /// Returns and clears the position from which to check for changes since the last call.
+    ///
+    /// Every block before this position is unchanged. Within its block the position follows the
+    /// rules of [`crate::Writer::write`], so the ancestors of an edited record can change too.
+    /// Returns `None` if the model has no changes to report. When [`Document::plain_text_from`]
+    /// is set, the plain text can still grow as the source grows.
     pub fn take_changed(&mut self) -> Option<Position> {
         self.model.take_changed()
     }
 
     /// Reads the text that the source gained since the last call.
+    ///
+    /// # Panics
+    ///
+    /// May panic if the source lost text or changed any text already read.
     pub fn advance(&mut self, source: &Source) {
         let bytes = source.text().as_bytes();
         while !self.plain {
@@ -525,6 +544,10 @@ impl Blocks {
     /// When a link looked up a label that only a later definition holds, the reply is read again
     /// from its start with every definition known, and the model notes that every block may have
     /// changed.
+    ///
+    /// # Panics
+    ///
+    /// May panic if the source lost text or changed any text already read.
     pub fn finish(&mut self, source: &Source) {
         self.close_all(source);
         if self.references.defines_missed() {

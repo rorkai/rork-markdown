@@ -27,6 +27,7 @@ mod reference;
 mod source;
 mod writer;
 
+pub use blocks::Blocks;
 pub use document::{Block, Document, Kind, Record, Strings};
 pub use parser::Parser;
 pub use source::Source;
