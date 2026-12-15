@@ -19,6 +19,9 @@ final class CustomBlockHost {
     /// received any.
     var receivedRevision: UInt64?
 
+    /// The size that ``layOut(at:)`` last laid the view out at, or `nil` if it has not.
+    private(set) var laidOutSize: CGSize?
+
     private let controller: UIHostingController<AnyView>?
     private let root: AnyView?
     private let renderer: CodeBlockRenderer?
@@ -81,19 +84,39 @@ final class CustomBlockHost {
         return AnyView(sized.environment(\.self, environment))
     }
 
-    /// Returns the height in points that the view asks for at a width.
+    /// Returns the height in points that the view asks for at a width, or 0 if the view asks for
+    /// a height that is not finite or is negative.
     ///
     /// If the surface placed a SwiftUI view before, the view first applies the changes that it
     /// has not drawn yet, such as new lines of a live block. The height then includes them.
     func height(at width: CGFloat) -> CGFloat {
         let size = CGSize(width: width, height: .greatestFiniteMagnitude)
-        guard let controller else {
-            return view.sizeThatFits(size).height
+        let height: CGFloat
+        if let controller {
+            if !view.bounds.isEmpty {
+                view.layoutIfNeeded()
+            }
+            height = controller.sizeThatFits(in: size).height
+        } else {
+            height = view.sizeThatFits(size).height
         }
-        if !view.bounds.isEmpty {
+        return height.isFinite ? max(0, height) : 0
+    }
+
+    /// Lays out the view at the size it shows at, unless it was laid out at that size already.
+    ///
+    /// A SwiftUI view builds its content the first time that it lays out. Doing that while the
+    /// view is hidden keeps it out of the turn that moves the blocks below. Doing it in the layout
+    /// pass that shows the view lets the pass time it.
+    func layOut(at size: CGSize) {
+        guard laidOutSize != size else {
+            return
+        }
+        UIView.performWithoutAnimation {
+            view.bounds.size = size
             view.layoutIfNeeded()
         }
-        return controller.sizeThatFits(in: size).height
+        laidOutSize = size
     }
 
     /// Gives a UIKit view the code of its block that arrived since its last call.

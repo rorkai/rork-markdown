@@ -9,9 +9,18 @@ package import UIKit
 /// screens tall. Its intrinsic height is the reply's height.
 ///
 /// A tile on screen draws in the frame that first shows it. The tiles in the half screen around
-/// it wait in a ``TileDrawingQueue``, nearest first, for main run loop turns with time to spare.
+/// it wait in a ``SpareTimeQueue``, nearest first, for main run loop turns with time to spare.
 /// A waiting tile that comes on screen draws at once. A cell that scrolls in then draws only its
-/// visible tiles in the frame that adds it.
+/// visible tiles in the frame that adds it. The views that renderers of the app draw for closed
+/// code blocks in that half screen wait in the same queue to be made and measured. A live view,
+/// which shows a block's code as it streams, is made, fed and measured in the layout pass. If a
+/// view that the reply shows needs a new height, for example after a change of width, the layout
+/// pass measures it too.
+///
+/// The views of closed blocks on screen whose height the reply already knows come first,
+/// because those blocks show no built-in text. A layout pass makes them while the main run loop
+/// turn has run for less than about 5 ms. If any are left, each shows the card box of a built-in
+/// code block, at the height that the reply gives the view, until a later turn makes its view.
 ///
 /// Block backgrounds are layers below the tiles, one for each block near the visible area. Colors
 /// resolve when a tile draws, so a change of appearance or contrast draws the tiles again and
@@ -202,11 +211,31 @@ package final class MarkdownSurfaceView: UIView {
     /// If it is `nil`, the views read only what their hosting controllers get from traits.
     private var rendererEnvironment: EnvironmentValues?
 
-    /// How long measuring the views of renderers may take in one layout pass once one of them is
+    /// The queue that draws the tiles near the visible area and makes and measures the views of
+    /// renderers there, in the main thread's spare time.
+    package var spareTimeQueue = SpareTimeQueue.main
+
+    /// Whether the view of a closed block near the visible area waits to be made or measured.
+    ///
+    /// Until it is measured, the reply shows the built-in block, or the view keeps its height.
+    private var hasWaitingBlocks = false
+
+    /// How long in seconds measuring live views may take in one layout pass once one of them is
     /// measured.
     ///
-    /// The views that wait show the built-in block, or keep their height, until a later pass.
-    private static let measurementBudget = Duration.milliseconds(4)
+    /// The views that wait keep their height until a later pass.
+    private static let measurementBudget = 0.004
+
+    /// How long a main run loop turn may have run for a layout pass to make another view of a
+    /// closed block on screen that shows no built-in text.
+    ///
+    /// The time keeps the turn within a frame at 120 Hz. A view that does not fit shows a
+    /// placeholder until a later turn.
+    private static let viewsOnScreenLimit = 0.005
+
+    /// The boxes that stand in for views of blocks on screen that show no built-in text, until the
+    /// views are made, by the ids of their blocks.
+    private var placeholders: [UInt64: BackgroundLayer] = [:]
 
     /// The clock that times how long a copy button shows its check mark.
     package var copyConfirmationClock: any Clock<Duration> = ContinuousClock()
@@ -527,7 +556,8 @@ package final class MarkdownSurfaceView: UIView {
             }
         }
         for (tile, _) in tilesOffScreen.sorted(by: { $0.distance < $1.distance }) {
-            TileDrawingQueue.main.add(tile)
+            tile.waitsToDraw = true
+            spareTimeQueue.add(tile)
         }
         for (key, tile) in tiles where !needed.contains(key) {
             tiles[key] = nil
@@ -546,9 +576,17 @@ package final class MarkdownSurfaceView: UIView {
     /// Shows, feeds and measures the views of the code blocks near the visible area that
     /// renderers of the app draw.
     ///
-    /// The views nearest the visible area go first. After the first measurement, the pass
-    /// measures more views while ``measurementBudget`` lasts and asks for another pass for the
-    /// rest.
+    /// The pass first makes every live view and gives it the code that arrived. It measures the
+    /// live views and the shown views of closed blocks that need a height, nearest first. After
+    /// the first one, it measures more while ``measurementBudget`` lasts, and asks for another
+    /// pass for the rest. Making other views comes after, so it never uses up that budget.
+    ///
+    /// The pass then makes and measures the views of other closed blocks on screen in the order
+    /// that ``order(of:visible:)`` gives, as ``mayPrepare(_:)`` allows. The views of the other
+    /// closed blocks wait for the ``spareTimeQueue``, which does one step of this work at a time.
+    /// A closed block on screen that shows no built-in text and still has no view gets a
+    /// placeholder. The pass records the heights that it measures together, so the blocks below
+    /// them move once.
     ///
     /// - Returns: Whether the pass measured a view, which can move the blocks below it.
     private func updateCustomBlocks(
@@ -558,53 +596,72 @@ package final class MarkdownSurfaceView: UIView {
         scale: CGFloat
     ) -> Bool {
         let blocks = reply.customBlocks(in: area)
-        guard !blocks.isEmpty || !customHosts.isEmpty else {
+        guard !blocks.isEmpty || !customHosts.isEmpty || !placeholders.isEmpty else {
             return false
         }
-        func distance(_ frame: CGRect) -> CGFloat {
-            max(0, visible.minY - frame.maxY, frame.minY - visible.maxY)
-        }
-        let clock = ContinuousClock()
-        let deadline = clock.now + Self.measurementBudget
-        var measured = false
+        let measuringStart = spareTimeQueue.timeInTurn
+        var heights: [UInt64: CGFloat] = [:]
         var waits = false
+        var measuresLater = false
         var needed: Set<UInt64> = []
-        for block in blocks.sorted(by: { distance($0.frame) < distance($1.frame) }) {
+        let ordered = blocks.sorted {
+            Self.order(of: $0, visible: visible) < Self.order(of: $1, visible: visible)
+        }
+        for block in ordered {
             needed.insert(block.id)
-            var blockHost = host(for: block)
-            if case .uiKit = block.content, blockHost.receivedRevision != block.revision {
-                if !blockHost.appendCode(ofBlock: block.id, in: reply) {
-                    removeHost(of: block.id)
-                    blockHost = host(for: block)
-                    _ = blockHost.appendCode(ofBlock: block.id, in: reply)
-                }
-                blockHost.receivedRevision = block.revision
+            if let host = customHosts[block.id], host.serial != block.serial {
+                removeHost(of: block.id)
             }
+        }
+        let shownInPass = ordered.filter { $0.isLive || showsView(of: $0) }
+        let waitingForViews = ordered.filter { !$0.isLive && !showsView(of: $0) }
+        for block in shownInPass {
+            let blockHost = preparedHost(for: block, in: reply)
             guard block.needsHeight else {
                 continue
             }
-            guard !measured || clock.now < deadline else {
+            guard
+                heights.isEmpty
+                    || spareTimeQueue.timeInTurn - measuringStart < Self.measurementBudget
+            else {
+                measuresLater = true
+                continue
+            }
+            heights[block.id] = block.heightAhead ?? blockHost.height(at: reply.width)
+        }
+        for block in waitingForViews {
+            guard needsWork(block) else {
+                continue
+            }
+            guard Self.isOnScreen(block.frame, in: visible), mayPrepare(block) else {
                 waits = true
                 continue
             }
-            reply.setHeight(blockHost.height(at: reply.width), ofCustomBlock: block.id)
-            measured = true
+            let blockHost = host(for: block)
+            var height = block.frame.height
+            if block.needsHeight {
+                height = block.heightAhead ?? blockHost.height(at: reply.width)
+                heights[block.id] = height
+            }
+            blockHost.layOut(
+                at: CGSize(width: block.frame.width, height: Self.round(height, scale: scale))
+            )
         }
         for id in customHosts.keys where !needed.contains(id) {
             removeHost(of: id)
         }
-        if waits {
+        if measuresLater {
             setNeedsLayout()
         }
+        if waits {
+            hasWaitingBlocks = true
+            spareTimeQueue.add(self)
+        }
+        reply.setHeights(heights)
+        let measured = !heights.isEmpty
+        var shownPlaceholders: Set<UInt64> = []
         UIView.performWithoutAnimation {
             for block in measured ? reply.customBlocks(in: area) : blocks {
-                guard let host = customHosts[block.id] else {
-                    continue
-                }
-                host.view.isHidden = !block.isShown
-                guard block.isShown else {
-                    continue
-                }
                 let top = Self.round(block.frame.minY, scale: scale)
                 let frame = CGRect(
                     x: block.frame.minX,
@@ -612,12 +669,141 @@ package final class MarkdownSurfaceView: UIView {
                     width: block.frame.width,
                     height: Self.round(block.frame.maxY, scale: scale) - top
                 )
+                guard let host = customHosts[block.id] else {
+                    if block.isShown, Self.isOnScreen(block.frame, in: visible),
+                        let card = reply.style.codeBlockBackground
+                    {
+                        shownPlaceholders.insert(block.id)
+                        showPlaceholder(card, of: block.id, in: frame)
+                    }
+                    continue
+                }
+                host.view.isHidden = !block.isShown
+                guard block.isShown else {
+                    continue
+                }
                 if host.view.frame != frame {
                     host.view.frame = frame
                 }
             }
         }
+        for (id, box) in placeholders where !shownPlaceholders.contains(id) {
+            placeholders[id] = nil
+            box.removeFromSuperlayer()
+        }
         return measured
+    }
+
+    /// Shows the card box of a built-in code block in place of a view that is not made yet.
+    private func showPlaceholder(_ card: BlockBackground, of id: UInt64, in frame: CGRect) {
+        let box: BackgroundLayer
+        if let existing = placeholders[id] {
+            box = existing
+        } else {
+            box = BackgroundLayer()
+            backgroundContainer.addSublayer(box)
+            placeholders[id] = box
+        }
+        if box.background != card {
+            box.configure(card, traits: traitCollection)
+        }
+        if box.frame != frame {
+            box.frame = frame
+        }
+    }
+
+    /// Returns whether a layout pass can make and measure the view of a closed block on screen.
+    ///
+    /// The first block on screen in each main run loop turn gets its view, across all the surfaces
+    /// that share the queue, so the blocks on screen get their views even while every turn runs
+    /// long. After that, a block that shows no built-in text gets its view while the turn has run
+    /// for less than ``viewsOnScreenLimit``. A block that still shows the built-in block gets its
+    /// view only while the turn has time to spare.
+    private func mayPrepare(_ block: PlacedCustomBlock) -> Bool {
+        let limit = block.isShown ? Self.viewsOnScreenLimit : SpareTimeQueue.turnLimit
+        guard spareTimeQueue.timeInTurn < limit || !spareTimeQueue.hasStepOnScreenInTurn else {
+            return false
+        }
+        spareTimeQueue.recordStepOnScreen()
+        return true
+    }
+
+    /// Returns whether the reply shows a block's view and the surface has the view.
+    private func showsView(of block: PlacedCustomBlock) -> Bool {
+        block.isShown && customHosts[block.id]?.serial == block.serial
+    }
+
+    /// Returns the first closed block in the order of ``order(of:visible:)`` whose view waits to be
+    /// made or measured before it shows, and whether the block is on screen.
+    private func nearestWaitingBlock() -> (block: PlacedCustomBlock, isOnScreen: Bool)? {
+        guard let reply, window != nil else {
+            return nil
+        }
+        let visible = visibleRect()
+        let area = nearArea(of: visible, in: reply)
+        guard !area.isNull, !area.isEmpty else {
+            return nil
+        }
+        let first = reply.customBlocks(in: area).filter {
+            !$0.isLive && !showsView(of: $0) && needsWork($0)
+        }.min {
+            Self.order(of: $0, visible: visible) < Self.order(of: $1, visible: visible)
+        }
+        return first.map { ($0, Self.isOnScreen($0.frame, in: visible)) }
+    }
+
+    /// Returns the order in which blocks near the visible area get their views, lowest first.
+    ///
+    /// Blocks on screen that show no built-in text come first, because only a placeholder stands
+    /// in for them. The other blocks follow, nearest first.
+    private static func order(of block: PlacedCustomBlock, visible: CGRect) -> (Int, CGFloat) {
+        let isFirst = block.isShown && isOnScreen(block.frame, in: visible)
+        return (isFirst ? 0 : 1, distance(of: block.frame, from: visible))
+    }
+
+    /// Returns whether the reader sees any part of a frame, which a frame that only touches the
+    /// visible area does not.
+    private static func isOnScreen(_ frame: CGRect, in visible: CGRect) -> Bool {
+        frame.maxY > visible.minY && frame.minY < visible.maxY
+    }
+
+    /// Returns how far in points a frame lies above or below the visible area, or 0 if it
+    /// overlaps it.
+    private static func distance(of frame: CGRect, from visible: CGRect) -> CGFloat {
+        max(0, visible.minY - frame.maxY, frame.minY - visible.maxY)
+    }
+
+    /// Returns whether a block's view needs to be made, receive code or be measured.
+    private func needsWork(_ block: PlacedCustomBlock) -> Bool {
+        guard let host = customHosts[block.id], host.serial == block.serial else {
+            return true
+        }
+        return needsCode(host, block) || block.needsHeight
+    }
+
+    /// Returns whether a block's UIKit view has not received the block's latest code.
+    private func needsCode(_ host: CustomBlockHost, _ block: PlacedCustomBlock) -> Bool {
+        guard case .uiKit = block.content else {
+            return false
+        }
+        return host.receivedRevision != block.revision
+    }
+
+    /// Returns the host of a block's view after giving a UIKit view the block's latest code.
+    private func preparedHost(for block: PlacedCustomBlock, in reply: ReplyLayout)
+        -> CustomBlockHost
+    {
+        var blockHost = host(for: block)
+        guard needsCode(blockHost, block) else {
+            return blockHost
+        }
+        if !blockHost.appendCode(ofBlock: block.id, in: reply) {
+            removeHost(of: block.id)
+            blockHost = host(for: block)
+            _ = blockHost.appendCode(ofBlock: block.id, in: reply)
+        }
+        blockHost.receivedRevision = block.revision
+        return blockHost
     }
 
     /// Gives the SwiftUI views of renderers the environment of the view that shows the reply.
@@ -1075,6 +1261,9 @@ package final class MarkdownSurfaceView: UIView {
         for box in backgrounds.values {
             box.update(traits: traitCollection)
         }
+        for box in placeholders.values {
+            box.update(traits: traitCollection)
+        }
         for card in codeViews.values {
             card.updateColors(traits: traitCollection)
         }
@@ -1089,6 +1278,10 @@ package final class MarkdownSurfaceView: UIView {
             box.removeFromSuperlayer()
         }
         backgrounds.removeAll()
+        for box in placeholders.values {
+            box.removeFromSuperlayer()
+        }
+        placeholders.removeAll()
         for card in codeViews.values {
             remove(card)
         }
@@ -1280,7 +1473,7 @@ final class TileLayer: CALayer {
     private var origin: CGPoint = .zero
     private var traits = UITraitCollection()
 
-    /// Whether the tile waits in a ``TileDrawingQueue`` to draw.
+    /// Whether the tile waits in a ``SpareTimeQueue`` to draw.
     ///
     /// A waiting tile has no contents yet.
     var waitsToDraw = false
@@ -1334,7 +1527,7 @@ final class TileLayer: CALayer {
         }
     }
 
-    /// Draws the tile in the next commit, also if it waits in a ``TileDrawingQueue``.
+    /// Draws the tile in the next commit, also if it waits in a ``SpareTimeQueue``.
     func drawInNextCommit() {
         waitsToDraw = false
         setNeedsDisplay()
@@ -1361,6 +1554,19 @@ final class TileLayer: CALayer {
         }
         context.translateBy(x: -origin.x, y: -origin.y)
         layout.draw(lines: lines, in: context, for: traits)
+    }
+}
+
+extension TileLayer: SpareTimeWork {
+    var isWaiting: Bool {
+        waitsToDraw
+    }
+
+    /// Draws the tile.
+    func doNextPiece() {
+        waitsToDraw = false
+        setNeedsDisplay()
+        displayIfNeeded()
     }
 }
 
@@ -1454,5 +1660,55 @@ private final class SharedScroll {
         let scroll = SharedScroll(target: offset)
         scrolls.setObject(scroll, forKey: scrollView)
         return scroll
+    }
+}
+
+extension MarkdownSurfaceView: SpareTimeWork {
+    var isWaiting: Bool {
+        hasWaitingBlocks && window != nil && reply != nil
+    }
+
+    /// Whether the nearest waiting block is on screen and no view on screen has taken a step in
+    /// this turn.
+    var isUrgent: Bool {
+        guard isWaiting, !spareTimeQueue.hasStepOnScreenInTurn else {
+            return false
+        }
+        return nearestWaitingBlock()?.isOnScreen == true
+    }
+
+    /// Takes the next step for the view of the first waiting closed block in the order of
+    /// ``order(of:visible:)``.
+    ///
+    /// A view takes one step in each turn. The queue makes the view, then measures it. If the
+    /// reply does not show the view yet, the queue next lays it out hidden at that height. The
+    /// last step gives the reply the height. A turn then pays for at most one of these costs of a
+    /// new view, unless a layout pass in it also brings a view on screen up to date.
+    func doNextPiece() {
+        guard let reply, let (block, isOnScreen) = nearestWaitingBlock() else {
+            hasWaitingBlocks = false
+            return
+        }
+        if isOnScreen, !showsView(of: block) {
+            spareTimeQueue.recordStepOnScreen()
+        }
+        guard let host = customHosts[block.id], host.serial == block.serial else {
+            _ = self.host(for: block)
+            if block.isShown {
+                setNeedsLayout()
+            }
+            return
+        }
+        guard let height = block.heightAhead else {
+            reply.setHeightAhead(host.height(at: reply.width), ofCustomBlock: block.id)
+            return
+        }
+        let scale = max(1, traitCollection.displayScale)
+        let size = CGSize(width: block.frame.width, height: Self.round(height, scale: scale))
+        if !block.isShown, host.laidOutSize != size {
+            host.layOut(at: size)
+            return
+        }
+        reply.setHeights([block.id: height])
     }
 }

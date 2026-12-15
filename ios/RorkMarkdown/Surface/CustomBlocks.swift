@@ -27,8 +27,19 @@ package struct PlacedCustomBlock {
     /// Whether the reply shows the view in place of the built-in block.
     package let isShown: Bool
 
+    /// Whether the view shows the block's code as it streams.
+    ///
+    /// A UIKit view and the view of a streaming renderer do. Such a view shows from its first
+    /// frame and changes with each update. A surface feeds and measures it in every layout pass
+    /// that needs it.
+    package let isLive: Bool
+
     /// Counts the updates of a streaming block's code, which change at most once in each frame.
     package let revision: UInt64
+
+    /// A height that the view asked for at the reply's width before the reply took it, or `nil`
+    /// if the view was not measured ahead at this width.
+    package let heightAhead: CGFloat?
 }
 
 /// What draws a code block in place of the built-in block.
@@ -53,6 +64,13 @@ struct CustomBlock {
     /// The height that the reply gives the view, which is the latest measurement, or `nil`
     /// before the first.
     var height: CGFloat?
+
+    /// Heights that the view asked for before the reply took them, by the widths they were
+    /// measured at.
+    ///
+    /// The reply drops them together with ``heights``, and keeps them while no surface holds the
+    /// view, so the view is measured once for each width.
+    var heightsAhead: [CGFloat: CGFloat] = [:]
 
     enum Content {
         /// A closed block whose code is being joined off the main actor.

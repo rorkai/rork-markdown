@@ -593,3 +593,450 @@ func rendererViewReadsValuesThatChangeWithText() async throws {
 
     #expect(probe.phases.last == "done")
 }
+
+/// A time in seconds that a test sets.
+@MainActor
+private final class TestTime {
+    var now = 0.0
+}
+
+/// Returns the frames of the boxes that stand in for views on screen that wait to be made.
+@MainActor
+private func placeholderFrames(in surface: MarkdownSurfaceView) -> [CGRect] {
+    surface.layer.sublayers?.first?.sublayers?.map(\.frame) ?? []
+}
+
+@MainActor
+@Test("A layout pass past its frame budget makes one card view and puts boxes in place of the rest")
+func layoutPassLeavesViewsForSpareTime() async throws {
+    let time = TestTime()
+    let queue = SpareTimeQueue(now: { time.now })
+    let document = await cachedCardReply(count: 12)
+    let window = try makeWindow()
+    let surface = MarkdownSurfaceView(
+        frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 4_000)
+    )
+    surface.spareTimeQueue = queue
+    surface.reply = document.layout
+
+    time.now = 1
+    window.addSubview(surface)
+    window.isHidden = false
+    surface.layoutIfNeeded()
+
+    #expect(shownCardViews(in: surface).count == 1)
+    let covered =
+        shownCardViews(in: surface).map(\.frame.minY) + placeholderFrames(in: surface).map(\.minY)
+    let placed = document.layout.customBlocks(in: window.bounds)
+    #expect(placed.count == 12)
+    #expect(placed.allSatisfy { block in covered.contains { abs($0 - block.frame.minY) < 1 } })
+
+    for _ in 0..<200 where queue.hasWaitingWork {
+        queue.startTurn()
+        queue.doWaitingWork()
+    }
+    surface.layoutIfNeeded()
+
+    #expect(shownCardViews(in: surface).count == 12)
+    #expect(placeholderFrames(in: surface).isEmpty)
+}
+
+/// Returns a reply of closed code blocks that a ``CountingRenderer`` draws, each with a height of
+/// 40 points that the reply already knows, as it does for a message that comes back on screen.
+@MainActor
+private func cachedCardReply(count: Int) async -> ReplyDocument {
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    document.layout.codeBlockRenderers = [
+        CodeBlockRenderer(CountingRenderer(probe: RendererProbe()))
+    ]
+    let blocks = (1...count).map { "```swift\nlet value\($0) = \($0)\n```" }
+    document.update(text: blocks.joined(separator: "\n\n"), isComplete: true)
+    await document.layout.laidOut()
+    for block in document.layout.customBlocks(in: wholeReply(of: document)) {
+        document.layout.setHeight(40, ofCustomBlock: block.id)
+    }
+    return document
+}
+
+/// Returns the hosting views that a view shows, at any depth below it, which are the views of
+/// closed code blocks.
+@MainActor
+private func shownCardViews(in view: UIView) -> [UIView] {
+    view.subviews.flatMap { subview -> [UIView] in
+        guard !subview.isHidden else {
+            return []
+        }
+        if String(describing: type(of: subview)).hasPrefix("_UIHostingView") {
+            return [subview]
+        }
+        return shownCardViews(in: subview)
+    }
+}
+
+/// Returns a surface as tall as its reply can be, which shows a reply in a window.
+@MainActor
+private func tallSurface(
+    showing reply: ReplyLayout,
+    in window: UIWindow,
+    queue: SpareTimeQueue
+) -> MarkdownSurfaceView {
+    let surface = MarkdownSurfaceView(
+        frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 4_000)
+    )
+    surface.spareTimeQueue = queue
+    surface.reply = reply
+    window.addSubview(surface)
+    surface.layoutIfNeeded()
+    return surface
+}
+
+@MainActor
+@Test("A renderer's old views go away while the new renderer's views wait for spare time")
+func replacedViewsGoWhileNewViewsWait() async throws {
+    let time = TestTime()
+    let queue = SpareTimeQueue(now: { time.now })
+    let document = await cachedCardReply(count: 3)
+    let window = try makeWindow()
+    window.isHidden = false
+    let surface = tallSurface(showing: document.layout, in: window, queue: queue)
+    let oldViews = shownCardViews(in: surface)
+    try #require(oldViews.count == 3)
+
+    document.layout.codeBlockRenderers = [
+        CodeBlockRenderer(CountingRenderer(probe: RendererProbe()))
+    ]
+    await document.layout.laidOut()
+    time.now = 1
+    surface.layoutIfNeeded()
+
+    let shown = shownCardViews(in: surface)
+    #expect(!shown.contains { view in oldViews.contains { $0 === view } })
+}
+
+@MainActor
+@Test("Views that spare time makes for a measured reply show once the surface lays out")
+func viewsMadeInSpareTimeShow() async throws {
+    let time = TestTime()
+    let queue = SpareTimeQueue(now: { time.now })
+    let document = await cachedCardReply(count: 3)
+    let window = try makeWindow()
+    window.isHidden = false
+    let first = tallSurface(showing: document.layout, in: window, queue: queue)
+    try #require(shownCardViews(in: first).count == 3)
+    first.reply = nil
+    first.removeFromSuperview()
+
+    time.now = 1
+    let second = tallSurface(showing: document.layout, in: window, queue: queue)
+    for _ in 0..<20 where queue.hasWaitingWork {
+        queue.startTurn()
+        queue.doWaitingWork()
+    }
+    second.layoutIfNeeded()
+
+    let shown = shownCardViews(in: second)
+    #expect(shown.count == 3)
+    #expect(shown.allSatisfy { $0.bounds.height == 40 })
+}
+
+/// A reply of 80 paragraphs and one code block that a renderer draws, in a scroll view.
+///
+/// At ``offsetAboveBlock``, the visible area ends a quarter of a screen above the block, so the
+/// block lies in the area that the queue prepares ahead of the screen. A reply that streams keeps
+/// its code block open and applies an update when the test runs ``frames``.
+@MainActor
+private final class ReplyAboveBlock {
+    let document: ReplyDocument
+    let frames = Frames()
+    let queue: SpareTimeQueue
+    let scrollView: UIScrollView
+    let surface: MarkdownSurfaceView
+    let offsetAboveBlock: CGFloat
+    private let isStreaming: Bool
+    private let window: UIWindow
+
+    init(renderer: CodeBlockRenderer, isStreaming: Bool = false) async throws {
+        let time = TestTime()
+        queue = SpareTimeQueue(now: { time.now })
+        self.isStreaming = isStreaming
+        if isStreaming {
+            let frames = frames
+            document = ReplyDocument(
+                width: LayoutSample.width,
+                style: TextSize.standard.style,
+                nextFrame: { frames.schedule($0) }
+            )
+        } else {
+            document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+        }
+        document.layout.codeBlockRenderers = [renderer]
+        document.update(
+            text: Self.text(code: "let value = 1", isStreaming: isStreaming),
+            isComplete: !isStreaming
+        )
+        await document.layout.laidOut()
+        frames.run()
+        window = try makeWindow()
+        window.isHidden = false
+        scrollView = UIScrollView(frame: window.bounds)
+        window.addSubview(scrollView)
+        surface = MarkdownSurfaceView(
+            frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: document.layout.height)
+        )
+        surface.spareTimeQueue = queue
+        surface.reply = document.layout
+        scrollView.addSubview(surface)
+        scrollView.contentSize = surface.frame.size
+        let block = try #require(document.layout.customBlocks(in: wholeReply(of: document)).first)
+        let height = window.bounds.height
+        offsetAboveBlock = block.frame.minY - height * 1.25
+        try #require(offsetAboveBlock > height * 0.75)
+    }
+
+    /// The code block as the reply places it.
+    var block: PlacedCustomBlock? {
+        document.layout.customBlocks(in: wholeReply(of: document)).first
+    }
+
+    /// Gives the code block new code and applies it as the next frame does.
+    func update(code: String) async {
+        await send(code: code)
+        frames.run()
+    }
+
+    /// Gives the code block new code, which a streaming reply applies when the test runs
+    /// ``frames``.
+    func send(code: String) async {
+        document.update(
+            text: Self.text(code: code, isStreaming: isStreaming),
+            isComplete: !isStreaming
+        )
+        await document.layout.laidOut()
+    }
+
+    /// Runs turns of the queue, each followed by a layout pass, until `done` returns `true`.
+    func takeTurns(until done: () -> Bool) {
+        for _ in 0..<50 where !done() {
+            queue.startTurn()
+            queue.doWaitingWork()
+            surface.layoutIfNeeded()
+        }
+    }
+
+    private static func text(code: String, isStreaming: Bool) -> String {
+        let paragraphs = (1...80).map { "Paragraph \($0) of the reply." }
+        let block = isStreaming ? "```swift\n\(code)" : "```swift\n\(code)\n```"
+        return (paragraphs + [block]).joined(separator: "\n\n")
+    }
+}
+
+/// A height in points that the views of ``ObservedHeightRenderer`` take, which a test can change
+/// after the views were measured.
+@MainActor
+@Observable
+private final class ObservedHeight {
+    var points: CGFloat = 40
+}
+
+/// Draws closed code blocks in views as tall as an ``ObservedHeight``.
+private struct ObservedHeightRenderer: MarkdownCodeBlockRenderer {
+    let height: ObservedHeight
+
+    func makeBody(code: MarkdownCode) -> some View {
+        ObservedHeightView(height: height)
+    }
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.height === rhs.height
+    }
+}
+
+/// A view as tall as an ``ObservedHeight``.
+private struct ObservedHeightView: View {
+    let height: ObservedHeight
+
+    var body: some View {
+        Color.clear.frame(height: height.points)
+    }
+}
+
+@MainActor
+@Test(
+    "A closed view measured ahead of the screen is not measured again after the reader scrolls back"
+)
+func viewMeasuredAheadKeepsItsHeight() async throws {
+    let height = ObservedHeight()
+    let reply = try await ReplyAboveBlock(
+        renderer: CodeBlockRenderer(ObservedHeightRenderer(height: height))
+    )
+    reply.scrollView.contentOffset.y = reply.offsetAboveBlock
+    reply.surface.layoutIfNeeded()
+    reply.takeTurns { reply.block?.heightAhead != nil }
+    try #require(reply.block?.needsHeight == true)
+    height.points = 80
+
+    reply.scrollView.contentOffset.y = 0
+    reply.scrollView.contentOffset.y = reply.offsetAboveBlock
+    reply.takeTurns { !reply.queue.hasWaitingWork }
+
+    #expect(reply.block?.needsHeight == false)
+    #expect(reply.block?.frame.height == 40)
+}
+
+@MainActor
+@Test("A streaming view near the screen takes the height of its new lines in the same frame")
+func streamingViewNearScreenMeasuresNewLines() async throws {
+    let probe = RendererProbe()
+    let reply = try await ReplyAboveBlock(
+        renderer: CodeBlockRenderer(LineRenderer(probe: probe)),
+        isStreaming: true
+    )
+    reply.scrollView.contentOffset.y = reply.offsetAboveBlock
+    reply.surface.layoutIfNeeded()
+    reply.takeTurns { !reply.queue.hasWaitingWork }
+    let first = try #require(reply.block)
+    try #require(!first.needsHeight)
+
+    await reply.update(code: "let value = 1\nlet other = 2\nlet third = 3\n")
+    reply.surface.layoutIfNeeded()
+    let grown = try #require(reply.block)
+
+    #expect(!grown.needsHeight)
+    #expect(grown.frame.height > first.frame.height)
+}
+
+@MainActor
+@Test("A shown view just off screen takes its new height in the pass that narrows the reply")
+func shownViewOffScreenMeasuresAtNewWidth() async throws {
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    document.layout.codeBlockRenderers = [
+        CodeBlockRenderer(CountingRenderer(probe: RendererProbe()))
+    ]
+    let words = Array(repeating: "word", count: 60).joined(separator: " ")
+    let paragraphs = (1...80).map { "Paragraph \($0) of the reply." }
+    document.update(
+        text: (["```text\n\(words)\n```"] + paragraphs).joined(separator: "\n\n"),
+        isComplete: true
+    )
+    await document.layout.laidOut()
+    let window = try makeWindow()
+    window.isHidden = false
+    let scrollView = UIScrollView(frame: window.bounds)
+    window.addSubview(scrollView)
+    let surface = MarkdownSurfaceView(
+        frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: document.layout.height)
+    )
+    surface.spareTimeQueue = SpareTimeQueue(now: { 0 })
+    surface.reply = document.layout
+    scrollView.addSubview(surface)
+    scrollView.contentSize = surface.frame.size
+    surface.layoutIfNeeded()
+    let wide = try #require(document.layout.customBlocks(in: wholeReply(of: document)).first)
+    try #require(wide.isShown)
+    scrollView.contentOffset.y = wide.frame.maxY + window.bounds.height / 4
+    surface.layoutIfNeeded()
+
+    surface.frame.size.width = LayoutSample.width / 2
+    surface.layoutIfNeeded()
+    let narrow = try #require(document.layout.customBlocks(in: wholeReply(of: document)).first)
+
+    #expect(!narrow.needsHeight)
+    #expect(narrow.frame.height > wide.frame.height)
+}
+
+/// A view 10 points tall plus 40 points for each line of code that it received, which keeps the
+/// default `sizeThatFits(_:)`.
+private final class LineCountView: UIView {
+    var received = ""
+}
+
+/// Draws `log` blocks in ``LineCountView``s.
+private struct LogViewRenderer: MarkdownCodeBlockViewRepresentable {
+    func drawsBlocks(in language: String?) -> Bool {
+        language == "log"
+    }
+
+    func makeUIView(language: String?) -> LineCountView {
+        LineCountView(frame: CGRect(x: 0, y: 0, width: 100, height: 10))
+    }
+
+    func append(_ code: String, to view: LineCountView) {
+        view.received += code
+        let lines = view.received.split(separator: "\n", omittingEmptySubsequences: false).count
+        view.frame.size.height = 10 + 40 * CGFloat(lines)
+    }
+}
+
+/// Draws closed code blocks in views whose first layout moves a test's time on by 6 ms, longer
+/// than a layout pass may spend measuring live views.
+private struct SlowLayoutRenderer: MarkdownCodeBlockRenderer {
+    let time: TestTime
+
+    func makeBody(code: MarkdownCode) -> some View {
+        SlowLayoutView(time: time)
+    }
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.time === rhs.time
+    }
+}
+
+/// A view 40 points tall whose body moves a test's time on by 6 ms.
+private struct SlowLayoutView: View {
+    let time: TestTime
+
+    var body: some View {
+        time.now += 0.006
+        return Color.clear.frame(height: 40)
+    }
+}
+
+@MainActor
+@Test("A closed view that lays out slowly leaves the live views after it their measurement")
+func slowClosedViewLeavesLiveViewsTheirBudget() async throws {
+    let time = TestTime()
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    document.layout.codeBlockRenderers = [
+        CodeBlockRenderer(LogViewRenderer()), CodeBlockRenderer(SlowLayoutRenderer(time: time)),
+    ]
+    let blocks = "```log\na\nb\n```\n\n```chart\npie\n```\n\n```log\nc\nd\n```"
+    let paragraphs = (1...20).map { "Paragraph \($0) of the reply." }
+    document.update(text: ([blocks] + paragraphs).joined(separator: "\n\n"), isComplete: true)
+    await document.layout.laidOut()
+    let chart = try #require(
+        document.layout.customBlocks(in: wholeReply(of: document)).first { !$0.isLive }
+    )
+    document.layout.setHeight(40, ofCustomBlock: chart.id)
+    let window = try makeWindow()
+    window.isHidden = false
+    let surface = MarkdownSurfaceView(
+        frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 800)
+    )
+    surface.spareTimeQueue = SpareTimeQueue(now: { time.now })
+    surface.reply = document.layout
+    window.addSubview(surface)
+    surface.layoutIfNeeded()
+    surface.layoutIfNeeded()
+
+    let live = document.layout.customBlocks(in: wholeReply(of: document)).filter(\.isLive)
+    #expect(live.map(\.frame.height) == [90, 90])
+}
+
+@MainActor
+@Test("Surfaces that share a queue make one view on screen in a turn past its frame budget")
+func surfacesShareTheViewOfALongTurn() async throws {
+    let time = TestTime()
+    let queue = SpareTimeQueue(now: { time.now })
+    let first = await cachedCardReply(count: 3)
+    let second = await cachedCardReply(count: 3)
+    let window = try makeWindow()
+    window.isHidden = false
+
+    time.now = 1
+    let surfaces = [
+        tallSurface(showing: first.layout, in: window, queue: queue),
+        tallSurface(showing: second.layout, in: window, queue: queue),
+    ]
+
+    #expect(surfaces.map { shownCardViews(in: $0).count }.reduce(0, +) == 1)
+}
