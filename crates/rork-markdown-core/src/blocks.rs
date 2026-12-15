@@ -1887,28 +1887,27 @@ impl Blocks {
     /// counted as a block.
     fn close_leaf(&mut self, source: &Source) -> bool {
         let mut shown = true;
-        match std::mem::replace(&mut self.open, Open::None) {
-            Open::Paragraph(mut paragraph) => {
+        let mut revealed = false;
+        match &mut self.open {
+            Open::Paragraph(paragraph) => {
                 let counted = paragraph.counts();
                 if !paragraph.shown() {
                     paragraph.definitions.finish();
                     paragraph.reveal(&mut self.model, source, &mut self.references, Arrived::All);
                 }
-                if !counted && paragraph.counts() {
-                    self.add_child();
-                }
+                revealed = !counted && paragraph.counts();
                 if let Some(inlines) = &mut paragraph.inlines {
                     inlines.finish(&mut self.model, source, &mut self.references);
                 }
                 shown = paragraph.counts();
             }
-            Open::Heading(Some(mut inlines)) => {
+            Open::Heading(Some(inlines)) => {
                 inlines.finish(&mut self.model, source, &mut self.references);
             }
             Open::Table(Table {
                 alignments,
-                row: Some(mut row),
-                mut scanner,
+                row: Some(row),
+                scanner,
             }) => {
                 let depth = self.stack.len();
                 row.end(
@@ -1916,14 +1915,18 @@ impl Blocks {
                     source,
                     &mut self.references,
                     &mut Cells {
-                        alignments: &alignments,
-                        scanner: &mut scanner,
+                        alignments,
+                        scanner,
                     },
                     depth,
                     &mut self.padded,
                 );
             }
             _ => {}
+        }
+        self.open = Open::None;
+        if revealed {
+            self.add_child();
         }
         self.model.close(self.stack.len());
         shown
@@ -2224,11 +2227,11 @@ impl Paragraph {
             at(source, start),
             at(source, self.last.end),
         ));
-        let mut inlines = if self.split {
+        let inlines = self.inlines.insert(if self.split {
             Inlines::table(start)
         } else {
             Inlines::new(start)
-        };
+        });
         let starts = self
             .hidden
             .iter()
@@ -2242,7 +2245,6 @@ impl Paragraph {
         inlines.feed(model, source, references, self.last.content_end);
         self.starts
             .extend(self.hidden.drain(..).map(|line| line.first));
-        self.inlines = Some(inlines);
     }
 
     /// Drops the paragraph's record, which the model shows, and hides its lines again.

@@ -126,10 +126,9 @@ impl Model {
                     self.next_id - 1
                 }
             };
-            self.document.blocks.push(Block {
-                id,
-                records: vec![record],
-            });
+            let mut records = Vec::with_capacity(2);
+            records.push(record);
+            self.document.blocks.push(Block { id, records });
             self.path.push(0);
             self.touch(0);
             return 0;

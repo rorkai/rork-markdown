@@ -442,7 +442,9 @@ impl Inlines {
     /// Ends the current line where the bytes read so far end.
     pub fn end_line(&mut self, model: &mut Model, source: &Source, references: &mut References) {
         self.ended = true;
-        self.scan(model, source, references);
+        if !matches!(self.pending, Pending::None) {
+            self.scan(model, source, references);
+        }
     }
 
     /// Reads the line ending of `line`, and starts the next line at `next`.
@@ -477,8 +479,10 @@ impl Inlines {
     /// The content keeps the buffers that it grew, for [`restart`](Self::restart) to reuse.
     pub fn finish(&mut self, model: &mut Model, source: &Source, references: &mut References) {
         self.ended = true;
-        self.terminators = Some(self.terminators(source));
-        self.scan(model, source, references);
+        if !matches!(self.pending, Pending::None) {
+            self.terminators = Some(self.terminators(source));
+            self.scan(model, source, references);
+        }
         let mut matches = std::mem::take(&mut self.matches);
         self.delimiters.drop_brackets(nesting(model), &mut matches);
         self.apply(model, source, &mut matches, None);
@@ -496,9 +500,11 @@ impl Inlines {
     /// Reads from the cursor until a construct waits or the bytes received so far end.
     fn scan(&mut self, model: &mut Model, source: &Source, references: &mut References) {
         loop {
-            let outcome = match std::mem::replace(&mut self.pending, Pending::None) {
-                Pending::None => self.start(source, model.math),
-                pending => self.resume(source, references, pending, model.math),
+            let outcome = if matches!(self.pending, Pending::None) {
+                self.start(source, model.math)
+            } else {
+                let pending = std::mem::replace(&mut self.pending, Pending::None);
+                self.resume(source, references, pending, model.math)
             };
             match outcome {
                 Outcome::Idle | Outcome::Blocked => break,
@@ -556,10 +562,10 @@ impl Inlines {
                 }
                 let classes = if math { &WITH_MATH } else { &CLASSES };
                 let mut end = self.cursor + 1;
-                while end < limit {
-                    let class = classes[usize::from(bytes[end])];
-                    if class == STARTS
-                        || (class == BARE && links && self.bare(bytes, end, first, limit))
+                for &byte in &bytes[end..limit] {
+                    let class = classes[usize::from(byte)];
+                    if class != 0
+                        && (class == STARTS || (links && self.bare(bytes, end, first, limit)))
                     {
                         break;
                     }
