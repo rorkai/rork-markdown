@@ -10,8 +10,9 @@
 //!
 //! An export borrows its pointer inputs only while it runs and keeps no pointer to them. The two
 //! free functions are the exception, because they take ownership of the object that their
-//! argument points to. An output that a call fills when it returns `RMD_OK` belongs to the host,
-//! and the call's documentation names the function that frees it.
+//! argument points to. A parser or a buffer that a call returns with `RMD_OK` belongs to the
+//! host, and the call's documentation names the function that frees it. The bytes that
+//! `rmd_buffer_bytes` returns stay the buffer's, and they are valid until the host frees it.
 //!
 //! Every export except `rmd_abi_version` returns a status code. Before an export does anything
 //! else, it sets each output pointer and length to null or zero, so an output the call did not
