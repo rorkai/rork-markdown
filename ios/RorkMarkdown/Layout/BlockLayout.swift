@@ -93,6 +93,13 @@ package final class BlockLayout {
     /// The length of ``text`` in UTF-16 code units.
     package let textLength: Int
 
+    /// About how many bytes of memory the layout keeps.
+    ///
+    /// A layout keeps its TextKit objects whatever the length of its text. On an iOS 27.2
+    /// simulator (2026-12-15), a layout of one character took 6.2 KB, and each further UTF-16 code
+    /// unit of text took about 49 bytes. The estimate also counts the link destinations.
+    package private(set) var retainedBytes = 0
+
     /// The rectangle that drawing the block may paint, in the block's coordinates.
     ///
     /// It spans the block's height and can reach a few points past its sides, where glyphs at the
@@ -190,6 +197,7 @@ package final class BlockLayout {
         leadingSpacing = text.leadingSpacing + firstParagraphLineSpacing
         placeDecorations(text)
         links = findLinks(in: string)
+        retainedBytes = links.reduce(6_200 + 49 * textLength) { $0 + $1.destination.utf8.count }
     }
 
     /// Splits the lines into runs that each span at most a given height, so that a tall block can

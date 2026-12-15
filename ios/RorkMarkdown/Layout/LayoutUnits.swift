@@ -115,6 +115,12 @@ package struct LayoutUnits: Sendable {
         return copy
     }
 
+    /// About how many bytes of memory the units keep in their copies of the source and the
+    /// records.
+    package var retainedBytes: Int {
+        units.reduce(0) { $0 + $1.retainedBytes }
+    }
+
     /// Returns the length of the text in a run of units, in UTF-16 code units, and the number of
     /// paragraphs and lines of code in it.
     package func textCounts(ofUnits range: Range<Int>) -> (characters: Int, paragraphs: Int) {
@@ -260,6 +266,10 @@ package struct LayoutUnit: Sendable {
     /// The length of the source that the unit covers, in UTF-16 code units.
     let sourceLength: Int
 
+    /// About how many bytes of memory the unit keeps in its copies of the source and the records,
+    /// with the strings of the records, such as link destinations.
+    let retainedBytes: Int
+
     /// The length of the unit's text in UTF-16 code units.
     let characters: Int
 
@@ -269,11 +279,13 @@ package struct LayoutUnit: Sendable {
     init(wholeBlock block: PatchBlock, source: [UInt16]) {
         let root = block.records.first
         let range = Int(root?.start ?? 0)..<Int(root?.end ?? 0)
-        self.block = PatchBlock(id: block.id, records: Self.copy(block.records[...]))
+        let records = Self.copy(block.records[...])
+        self.block = PatchBlock(id: block.id, records: records)
         self.source = SourceSpan(copying: range, of: source)
         children = nil
         firstRecord = 0
         sourceLength = range.count
+        retainedBytes = 2 * range.count + Self.byteCount(of: records)
         (characters, paragraphs) = Self.textCounts(of: block.records[...], rootKind: root?.kind)
     }
 
@@ -291,14 +303,13 @@ package struct LayoutUnit: Sendable {
         unitRoot.size = UInt32(1 + records.count)
         unitRoot.start = UInt32(range.lowerBound)
         unitRoot.end = UInt32(range.upperBound)
-        self.block = PatchBlock(
-            id: block.id,
-            records: Self.copy(block.records[records], after: unitRoot)
-        )
+        let unitRecords = Self.copy(block.records[records], after: unitRoot)
+        self.block = PatchBlock(id: block.id, records: unitRecords)
         self.source = SourceSpan(copying: range, of: source)
         self.children = children
         firstRecord = records.lowerBound
         sourceLength = range.count
+        retainedBytes = 2 * range.count + Self.byteCount(of: unitRecords)
         (characters, paragraphs) = Self.textCounts(of: block.records[records], rootKind: root.kind)
     }
 
@@ -314,6 +325,12 @@ package struct LayoutUnit: Sendable {
         }
         copy.append(contentsOf: records)
         return copy
+    }
+
+    private static func byteCount(of records: [PatchRecord]) -> Int {
+        records.reduce(records.count * MemoryLayout<PatchRecord>.stride) { bytes, record in
+            record.strings.reduce(bytes) { $0 + $1.utf8.count }
+        }
     }
 
     private static func textCounts(
