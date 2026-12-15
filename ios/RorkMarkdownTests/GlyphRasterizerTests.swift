@@ -68,7 +68,9 @@ func bitmapMatchesDrawingInPlace(scale: CGFloat) throws {
                     )
                 )
                 let canvas = Canvas(scale: scale)
-                let origin = bitmap.metrics.originPixel(forGlyphAt: point, scale: scale)
+                let origin = try #require(
+                    bitmap.metrics.originPixel(forGlyphAt: point, scale: scale)
+                )
                 #expect(
                     canvas.copying(bitmap, to: origin)
                         == canvas.drawing(glyph, font: font, at: point),
@@ -106,7 +108,9 @@ func colorImagesRoundLikeCoreText(scale: CGFloat) throws {
                 )
                 let point = CGPoint(x: pixel.x / scale, y: pixel.y / scale)
                 let canvas = Canvas(scale: scale)
-                let origin = bitmap.metrics.originPixel(forGlyphAt: point, scale: scale)
+                let origin = try #require(
+                    bitmap.metrics.originPixel(forGlyphAt: point, scale: scale)
+                )
                 #expect(
                     canvas.copying(bitmap, to: origin)
                         == canvas.drawing(glyph, font: font, at: point),
@@ -154,7 +158,9 @@ private func expectInkKept(of text: String, in font: CTFont, scale: CGFloat) thr
                     scale: scale
                 )
             )
-            let origin = bitmap.metrics.originPixel(forGlyphAt: point, scale: scale)
+            let origin = try #require(
+                bitmap.metrics.originPixel(forGlyphAt: point, scale: scale)
+            )
             let canvas = Canvas(scale: scale, points: 200)
             let drawn = try #require(
                 canvas.inkBounds(of: canvas.drawing(glyph, font: font, at: point))
@@ -210,6 +216,19 @@ func hugeGlyphsReturnNil() {
     for glyph in glyphs(of: "A", in: font) {
         #expect(GlyphRasterizer.bitmap(of: glyph, in: font, subpixelPosition: 0, scale: 2) == nil)
     }
+}
+
+@Test("An origin too far from zero for any surface has no pixel instead of trapping")
+func farOriginsHaveNoPixel() throws {
+    let font = CTFontCreateWithName("Helvetica" as CFString, 17, nil)
+    let glyph = try #require(glyphs(of: "a", in: font).first)
+    let bitmap = try #require(
+        GlyphRasterizer.bitmap(of: glyph, in: font, subpixelPosition: 0, scale: 2)
+    )
+    let metrics = bitmap.metrics
+    #expect(metrics.originPixel(forGlyphAt: CGPoint(x: 6.67e19, y: 10), scale: 2) == nil)
+    #expect(metrics.originPixel(forGlyphAt: CGPoint(x: 10, y: -.infinity), scale: 2) == nil)
+    #expect(metrics.originPixel(forGlyphAt: CGPoint(x: 10, y: 10), scale: 2) != nil)
 }
 
 @Test("Glyphs that workers prefetch reach the main thread without being rasterized there")

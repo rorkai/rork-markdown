@@ -64,27 +64,37 @@ package struct GlyphMetrics: Equatable, Sendable {
     /// instead (iOS 27.2 simulator, 2026-12-15). TextKit draws its text through Core Graphics,
     /// so a bitmap copied to this pixel matches TextKit's drawing.
     ///
-    /// Two cases can still land a pixel away. Core Graphics' own rounding error decides which
-    /// pixel gets an image corner that lies exactly halfway between two rows, and an outline
-    /// glyph's origin that lies exactly 0.001 device pixels from a pixel's edge. An outline in a
-    /// color font, such as a lone regional indicator or the `*` of a keycap in Apple Color Emoji,
-    /// moves to a grid of its own that this method does not reproduce.
+    /// Two cases can still land a pixel away. Core Graphics' own rounding decides which pixel gets
+    /// an image corner that lies exactly halfway between two pixels, and an outline glyph's origin
+    /// that lies exactly 0.001 device pixels from a pixel's edge. An image corner at -0.5 device
+    /// pixels moved one pixel further left than this method returns (iOS 27.2 simulator,
+    /// 2026-12-15). An outline in a color font, such as a lone regional indicator or the `*` of a
+    /// keycap in Apple Color Emoji, moves to a grid of its own that this method does not reproduce.
     ///
     /// - Parameters:
     ///   - point: The glyph's origin in points, with y growing downward.
     ///   - scale: The number of device pixels in a point.
     /// - Returns: The pixel's column and its row counted from the top. The bitmap's top left
-    ///   corner goes to `x + left` and `y - top`.
-    package func originPixel(forGlyphAt point: CGPoint, scale: CGFloat) -> (x: Int, y: Int) {
+    ///   corner goes to `x + left` and `y - top`. It is `nil` if either coordinate is 2²⁴ device
+    ///   pixels or more from zero, which no surface reaches.
+    package func originPixel(forGlyphAt point: CGPoint, scale: CGFloat) -> (x: Int, y: Int)? {
         let x = point.x * scale
         let y = point.y * scale
-        guard isColor else {
+        let column: CGFloat
+        let row: CGFloat
+        if isColor {
+            column = (x + imageOffsetX + 0.5).rounded(.down)
+            row = (y + imageOffsetY - 0.5).rounded(.up)
+        } else {
             let tolerance = GlyphRasterizer.positionTolerance
-            return (Int((x + tolerance).rounded(.down)), Int((y - tolerance).rounded(.up)))
+            column = (x + tolerance).rounded(.down)
+            row = (y - tolerance).rounded(.up)
         }
-        return (
-            Int((x + imageOffsetX + 0.5).rounded(.down)), Int((y + imageOffsetY - 0.5).rounded(.up))
-        )
+        let limit = GlyphRasterizer.coordinateLimit
+        guard abs(column) < limit, abs(row) < limit else {
+            return nil
+        }
+        return (Int(column), Int(row))
     }
 }
 
@@ -116,6 +126,10 @@ package enum GlyphRasterizer {
     /// An origin that layout arithmetic leaves a hair short of a pixel, such as 59.9999, therefore
     /// draws as if it were on the pixel (iOS 27.2 simulator, 2026-12-15).
     static let positionTolerance: CGFloat = 0.001
+
+    /// The distance from zero, in device pixels, at which a glyph's bounds or origin no longer
+    /// fit any surface, so the rasterizer returns `nil` instead of converting them to `Int`.
+    static let coordinateLimit = CGFloat(1 << 24)
 
     /// Returns whether Core Text draws a glyph as a color image rather than as an outline in the
     /// text color.
@@ -234,7 +248,7 @@ package enum GlyphRasterizer {
             width: bounds.width * scale,
             height: bounds.height * scale
         )
-        let limit = CGFloat(1 << 24)
+        let limit = coordinateLimit
         guard
             deviceBounds.width <= CGFloat(maximumSide), deviceBounds.height <= CGFloat(maximumSide),
             abs(deviceBounds.minX) < limit, abs(deviceBounds.minY) < limit
