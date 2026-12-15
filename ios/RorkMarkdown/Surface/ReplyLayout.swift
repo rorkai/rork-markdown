@@ -694,51 +694,6 @@ package final class ReplyLayout {
         report(anchorLocation)
     }
 
-    /// The counts of a text that estimate its height before its blocks are known.
-    private struct TextCounts {
-        /// The number of characters, counted as Unicode scalars.
-        var characters = 0
-
-        /// The number of lines that hold text, ended by a line feed, a carriage return or both.
-        var lines = 0
-
-        /// The number of runs of lines between blank lines.
-        var paragraphs = 0
-
-        init(of text: String) {
-            var text = text
-            text.withUTF8 { bytes in
-                var isBlank = true
-                var wasBlank = true
-                var followsReturn = false
-                for byte in bytes {
-                    if byte & 0xC0 != 0x80 {
-                        characters += 1
-                    }
-                    if byte == 0x0D || (byte == 0x0A && !followsReturn) {
-                        if !isBlank {
-                            lines += 1
-                            if wasBlank {
-                                paragraphs += 1
-                            }
-                        }
-                        wasBlank = isBlank
-                        isBlank = true
-                    } else if byte != 0x20, byte != 0x0A {
-                        isBlank = false
-                    }
-                    followsReturn = byte == 0x0D
-                }
-                if !isBlank {
-                    lines += 1
-                    if wasBlank {
-                        paragraphs += 1
-                    }
-                }
-            }
-        }
-    }
-
     /// Returns the height of a text estimated the way the height of its blocks is estimated, as
     /// if each run of lines between blank lines were one block.
     private func estimateHeight(of counts: TextCounts) -> CGFloat {
@@ -2735,6 +2690,121 @@ extension ReplyLayout {
             report(anchorLocation)
         } else {
             onChange?(0)
+        }
+    }
+}
+
+/// The counts of a text that estimate its height before its blocks are known.
+package struct TextCounts: Equatable {
+    /// The number of characters, counted as Unicode scalars.
+    package var characters = 0
+
+    /// The number of lines that hold text, ended by a line feed, a carriage return or both.
+    ///
+    /// A line of spaces holds no text.
+    package var lines = 0
+
+    /// The number of runs of lines between blank lines.
+    package var paragraphs = 0
+
+    /// Counts a text.
+    ///
+    /// It reads the text eight bytes at a time. For a word of eight bytes without a line break,
+    /// bit operations on the whole word give its characters and whether it holds more than
+    /// spaces. Only a word with a line break goes through its bytes one by one, so the count is
+    /// fastest when lines are long.
+    ///
+    /// - Parameter text: The text to count.
+    package init(of text: String) {
+        var text = text
+        var lineCounter = LineCounter()
+        var continuations = 0
+        let byteCount = text.withUTF8 { bytes in
+            let raw = UnsafeRawBufferPointer(bytes)
+            var index = 0
+            while index + 8 <= raw.count {
+                let word = UInt64(
+                    littleEndian: raw.loadUnaligned(fromByteOffset: index, as: UInt64.self)
+                )
+                continuations += (word & ~(word << 1) & Self.highBits).nonzeroBitCount
+                if Self.word(word, holds: 0x0A) || Self.word(word, holds: 0x0D) {
+                    for shift in stride(from: 0, to: 64, by: 8) {
+                        lineCounter.read(UInt8(truncatingIfNeeded: word >> shift))
+                    }
+                } else {
+                    lineCounter.readWithoutBreak(holdsText: word != Self.spaces)
+                }
+                index += 8
+            }
+            while index < raw.count {
+                let byte = raw[index]
+                if byte & 0xC0 == 0x80 {
+                    continuations += 1
+                }
+                lineCounter.read(byte)
+                index += 1
+            }
+            return raw.count
+        }
+        lineCounter.end()
+        characters = byteCount - continuations
+        lines = lineCounter.lines
+        paragraphs = lineCounter.paragraphs
+    }
+
+    private static let lowBits: UInt64 = 0x0101_0101_0101_0101
+    private static let highBits: UInt64 = 0x8080_8080_8080_8080
+    private static let spaces: UInt64 = 0x2020_2020_2020_2020
+
+    /// Returns whether one of the eight bytes of a word equals a byte.
+    ///
+    /// A byte equal to `byte` is zero in `differences`. Subtracting one from each byte sets the
+    /// high bit of a zero byte, and the mask keeps only the high bits that were clear before.
+    /// Without a zero byte nothing borrows, so no other byte sets its high bit.
+    private static func word(_ word: UInt64, holds byte: UInt8) -> Bool {
+        let differences = word ^ (lowBits &* UInt64(byte))
+        return (differences &- lowBits) & ~differences & highBits != 0
+    }
+
+    /// Counts lines and paragraphs as their bytes arrive.
+    private struct LineCounter {
+        var lines = 0
+        var paragraphs = 0
+        private var isBlank = true
+        private var wasBlank = true
+        private var followsReturn = false
+
+        mutating func read(_ byte: UInt8) {
+            if byte == 0x0D || (byte == 0x0A && !followsReturn) {
+                endLine()
+            } else if byte != 0x20, byte != 0x0A {
+                isBlank = false
+            }
+            followsReturn = byte == 0x0D
+        }
+
+        /// Reads bytes that hold no line feed or carriage return.
+        mutating func readWithoutBreak(holdsText: Bool) {
+            if holdsText {
+                isBlank = false
+            }
+            followsReturn = false
+        }
+
+        /// Ends the last line, which a text can end without a line break.
+        mutating func end() {
+            if !isBlank {
+                lines += 1
+                if wasBlank {
+                    paragraphs += 1
+                }
+            }
+        }
+
+        private mutating func endLine() {
+            end()
+            wasBlank = isBlank
+            isBlank = true
         }
     }
 }
