@@ -124,8 +124,24 @@ struct MarkdownTheme: Equatable {
     ///
     /// Colors become dynamic UIKit colors, so a change of appearance or contrast draws the
     /// reply again without a new layout.
+    ///
+    /// Each new view asks for a style in its first frame, and building one resolves every font
+    /// of the theme. The views of a conversation usually share a theme, so a theme equal to the
+    /// last one that built a style gets that style.
     @MainActor
     func layoutStyle() -> LayoutStyle {
+        if let last = Self.lastLayoutStyle, last.theme == self {
+            return last.style
+        }
+        let style = buildLayoutStyle()
+        Self.lastLayoutStyle = (self, style)
+        return style
+    }
+
+    @MainActor private static var lastLayoutStyle: (theme: MarkdownTheme, style: LayoutStyle)?
+
+    @MainActor
+    private func buildLayoutStyle() -> LayoutStyle {
         let traits = UITraitCollection { traits in
             traits.preferredContentSizeCategory = UIContentSizeCategory(dynamicTypeSize)
             if let legibilityWeight {
