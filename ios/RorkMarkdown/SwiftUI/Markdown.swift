@@ -36,6 +36,15 @@ import UIKit
 /// within a few milliseconds has its exact height in its first frame. A longer one lays out
 /// what is on screen first and estimates the rest, then swaps in the exact heights at once.
 ///
+/// A text of 16 KB or more that does not continue the text before it, such as a finished reply
+/// that a conversation opens, is parsed away from the main thread. Until the parse ends, the
+/// view is as tall as an estimate from the number of characters and lines in the text. The
+/// blocks keep that height when they arrive, unless the spacing between them alone is taller,
+/// until their exact heights replace it. If the view was on screen during the parse, the blocks
+/// that start around its visible area then lay out away from the main thread as well, and the
+/// view draws the reply once they have. A block that starts further up lays out its visible part
+/// on the main thread.
+///
 /// If a scroll view encloses the view and shows the end of its content, it keeps showing the end
 /// as the reply grows, until the reader scrolls. Otherwise the view scrolls it by the distance
 /// that a change moves the text at the top of the visible area, so the text the reader sees stays

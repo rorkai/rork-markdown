@@ -38,6 +38,36 @@ enum BenchmarkDocuments {
         return TestDocument(blocks)
     }
 
+    /// The Markdown source of release notes of about `length` UTF-8 bytes.
+    ///
+    /// Each section has a heading and a paragraph with struck text and bare links. A table of 12
+    /// rows with code and strong text in its cells follows, then a task list of 8 items.
+    static func releaseNotes(length: Int = 349_000) -> String {
+        var text = ""
+        var section = 0
+        while text.utf8.count < length {
+            text += "## Release \(section)\n\n"
+            text += "See www.example.com/releases/\(section) and "
+            text += "https://example.com/notes?id=\(section)&tab=changes for details, or write to "
+            text += "team\(section)@example.com. ~~The old page~~ moved to www.example.org.\n\n"
+            text += "| Package | Version | Status | Owner | Notes |\n"
+            text += "| :--- | :---: | ---: | --- | --- |\n"
+            for row in 0..<12 {
+                text += "| `pkg-\(row)` | 1.\(section).\(row) | **ok** | dev \(row) | "
+                text += "https://example.com/p/\(row) |\n"
+            }
+            text += "\n"
+            for item in 0..<8 {
+                let mark = item.isMultiple(of: 3) ? "x" : " "
+                text +=
+                    "- [\(mark)] Task \(item) of release \(section), www.example.org/t/\(item)\n"
+            }
+            text += "\n"
+            section += 1
+        }
+        return text
+    }
+
     /// A reply that holds one code block of `lines` lines.
     static func codeReply(lines: Int = 400) -> TestDocument {
         TestDocument([
