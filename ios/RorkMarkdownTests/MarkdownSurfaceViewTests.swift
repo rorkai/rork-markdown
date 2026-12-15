@@ -19,7 +19,7 @@ func unitScrolledPastItsEndDrawsNoColumns() {
 }
 
 @MainActor
-@Test("A long reply builds the cards of its code blocks while its first screen waits for a job")
+@Test("A long reply builds a card for a code block at each frame while its first screen waits")
 func longReplyBuildsCodeCardsBeforeFirstScreen() async throws {
     let jobs = HeldJobs()
     let frames = Frames()
@@ -44,6 +44,9 @@ func longReplyBuildsCodeCardsBeforeFirstScreen() async throws {
     surface.layoutIfNeeded()
     #expect(document.layout.waitsForFirstScreen)
     frames.run()
-    let hiddenCards = surface.subviews.flatMap(\.subviews).filter(\.isHidden)
-    #expect(hiddenCards.count == 4)
+    #expect(surface.subviews.flatMap(\.subviews).filter(\.isHidden).count == 1)
+    for _ in 0..<4 {
+        frames.run()
+    }
+    #expect(surface.subviews.flatMap(\.subviews).filter(\.isHidden).count == 4)
 }

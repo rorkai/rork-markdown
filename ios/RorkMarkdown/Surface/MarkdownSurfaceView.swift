@@ -801,15 +801,16 @@ package final class MarkdownSurfaceView: UIView {
         reusableCodeViews.append(card)
     }
 
-    /// Builds hidden cards at the next frame for the code blocks within a screen of the visible
-    /// area and of the scroll view's end, while a job lays out the first screen of a reply.
+    /// Builds hidden cards, one at each frame from the next, for the code blocks within a screen
+    /// of the visible area and of the scroll view's end, while a job lays out the first screen of
+    /// a reply.
     ///
     /// Building a card and loading the copy symbol for the first time take a few milliseconds,
     /// which the frame that shows the first screen has no room for. The job leaves the main actor
-    /// free for a frame or more, and the cards wait among the reusable ones until that frame. The
-    /// areas reach a screen beyond what the view shows, because the blocks still have estimated
-    /// places. If the job ends before the next frame, that frame installs its results and builds
-    /// the cards it needs itself, so the view builds none ahead.
+    /// free for a frame or more, and the cards wait among the reusable ones until that frame. One
+    /// card at each frame keeps each of those frames short. The areas reach a screen beyond what
+    /// the view shows, because the blocks still have estimated places. Once the job ends, the
+    /// frame that installs its results builds the cards that are still missing itself.
     private func prepareCodeViews(for reply: ReplyLayout) {
         if let header = reply.style.codeHeader {
             CodeBlockView.loadSymbols(pointSize: header.symbolSize)
@@ -818,21 +819,29 @@ package final class MarkdownSurfaceView: UIView {
             return
         }
         preparesCodeViews = true
+        buildCodeViewAtNextFrame(for: reply)
+    }
+
+    private func buildCodeViewAtNextFrame(for reply: ReplyLayout) {
         reply.nextFrame { [weak self, weak reply] in
             guard let self else {
                 return
             }
-            preparesCodeViews = false
             guard let reply, reply === self.reply, window != nil, reply.waitsForFirstScreen,
-                !reply.firstScreenIsReady
+                !reply.firstScreenIsReady, buildReusableCodeView(for: reply)
             else {
+                preparesCodeViews = false
                 return
             }
-            buildReusableCodeViews(for: reply)
+            buildCodeViewAtNextFrame(for: reply)
         }
     }
 
-    private func buildReusableCodeViews(for reply: ReplyLayout) {
+    /// Builds one hidden card for the code blocks that ``prepareCodeViews(for:)`` describes,
+    /// unless the reusable cards cover them.
+    ///
+    /// - Returns: Whether those code blocks need another card.
+    private func buildReusableCodeView(for reply: ReplyLayout) -> Bool {
         var shown = [visibleRect()]
         if let end = reply.scrollEndArea {
             shown.append(
@@ -851,22 +860,25 @@ package final class MarkdownSurfaceView: UIView {
             ids.insert($0.id).inserted
         }
         let wanted = min(blocks.count, Self.reusableCodeViewLimit)
-        UIView.performWithoutAnimation {
-            for block in blocks where reusableCodeViews.count < wanted {
-                let card = CodeBlockView()
-                codeContainer.addSubview(card)
-                card.configure(
-                    block,
-                    frame: block.frame,
-                    style: reply.style,
-                    contentOffset: 0,
-                    traits: traitCollection
-                )
-                card.layoutIfNeeded()
-                card.prepareForReuse()
-                reusableCodeViews.append(card)
-            }
+        guard reusableCodeViews.count < wanted else {
+            return false
         }
+        let block = blocks[reusableCodeViews.count]
+        UIView.performWithoutAnimation {
+            let card = CodeBlockView()
+            codeContainer.addSubview(card)
+            card.configure(
+                block,
+                frame: block.frame,
+                style: reply.style,
+                contentOffset: 0,
+                traits: traitCollection
+            )
+            card.layoutIfNeeded()
+            card.prepareForReuse()
+            reusableCodeViews.append(card)
+        }
+        return reusableCodeViews.count < wanted
     }
 
     private func makeCodeView(for id: UInt64) -> CodeBlockView {
