@@ -5,13 +5,11 @@
 //! blocks whose records form trees. A [`Writer`] compares each new document with the one it last
 //! described and writes a patch in the format that `docs/PatchFormat.md` specifies. A [`Parser`]
 //! ties the three together, building the document from the source as the reply streams in.
-//! The [`characters`] module answers what `CommonMark` asks of Unicode and the HTML Standard about
-//! single characters.
 
 #![forbid(unsafe_code)]
 
 mod blocks;
-pub mod characters;
+mod characters;
 mod definition;
 mod document;
 mod escape;
