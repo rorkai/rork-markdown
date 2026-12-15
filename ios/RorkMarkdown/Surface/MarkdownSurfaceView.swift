@@ -416,6 +416,11 @@ package final class MarkdownSurfaceView: UIView {
         }
         let visible = visibleRect()
         reply.anchor = visible.minY
+        reply.visibleHeight = visible.height
+        guard !reply.waitsForFirstScreen else {
+            removeAllLayers()
+            return
+        }
         var area = nearArea(of: visible, in: reply)
         guard !area.isNull, !area.isEmpty else {
             removeAllLayers()

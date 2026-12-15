@@ -6,6 +6,11 @@ package import UIKit
 /// costs time that grows with the update, not with the reply. Any other change starts a new
 /// generation that parses the whole text again. If the core cannot parse, the reply shows its
 /// text as plain paragraphs.
+///
+/// A whole text of at least ``largeTextLength`` bytes parses off the main actor, because the
+/// first update of a 350 KB reply took 21 to 35 ms on an iPhone 17 Pro (2026-12-14), several
+/// frames. Until it is ready, the layout shows no blocks and keeps a height estimated from the
+/// text, and newer text waits for the parse to end.
 @MainActor
 package final class ReplyDocument {
     /// The layout that shows the reply.
@@ -24,6 +29,14 @@ package final class ReplyDocument {
     /// not send a snapshot.
     private var showsOnlyPlainText = false
 
+    /// The length in UTF-8 bytes from which a text that the parser reads whole parses off the
+    /// main actor.
+    package let largeTextLength: Int
+
+    /// The newest text and completion that arrived while a parse ran off the main actor, or `nil`
+    /// when no parse runs there.
+    private var textAfterParse: (text: String, isComplete: Bool)?
+
     /// Creates an empty reply.
     ///
     /// - Parameters:
@@ -32,6 +45,10 @@ package final class ReplyDocument {
     ///   - schedule: Runs the start of each layout job later, as ``ReplyLayout`` describes.
     ///   - pause: Waits after each highlighter call, as ``ReplyLayout`` describes.
     ///   - nextFrame: Runs work at the start of the next frame, as ``ReplyLayout`` describes.
+    ///   - largeTextLength: The length in UTF-8 bytes from which a text that the parser reads
+    ///     whole parses off the main actor. Such an update took up to 0.1 ms per KB on an iPhone
+    ///     17 Pro (2026-12-14), so a shorter text than the default 16 KB leaves most of a frame
+    ///     for its first layout.
     package init(
         width: CGFloat,
         style: LayoutStyle,
@@ -39,8 +56,10 @@ package final class ReplyDocument {
         pause: @escaping ReplyLayout.HighlightPause = { duration in
             try? await Task.sleep(for: duration)
         },
-        nextFrame: @escaping ReplyLayout.FrameScheduler = { NextFrame.main.schedule($0) }
+        nextFrame: @escaping ReplyLayout.FrameScheduler = { NextFrame.main.schedule($0) },
+        largeTextLength: Int = 16_384
     ) {
+        self.largeTextLength = largeTextLength
         layout = ReplyLayout(
             width: width,
             style: style,
@@ -64,8 +83,17 @@ package final class ReplyDocument {
     ///   - isComplete: Whether the text is final. A complete reply shows what a parse of the
     ///     whole text gives, including the end that the parser held back.
     package func update(text: String, isComplete: Bool) {
+        if textAfterParse != nil {
+            textAfterParse = (text, isComplete)
+            return
+        }
         let startsWithText = Self.utf8(of: text, startsWith: self.text)
         if startsWithText, text.utf8.count == self.text.utf8.count, isComplete == self.isComplete {
+            return
+        }
+        let readsWhole = !startsWithText || self.isComplete || self.text.isEmpty
+        if readsWhole, parser != nil, text.utf8.count >= largeTextLength {
+            parseOffMainActor(text, isComplete: isComplete)
             return
         }
         var changes = PatchChanges()
@@ -93,6 +121,89 @@ package final class ReplyDocument {
         showModel(changes)
     }
 
+    /// Parses a whole text with a new parser off the main actor, and shows it once it is ready.
+    ///
+    /// The layout keeps a height estimated from the text meanwhile. Text that arrives before the
+    /// parse ends shows after it, as an append or as another whole text.
+    private func parseOffMainActor(_ text: String, isComplete: Bool) {
+        textAfterParse = (text, isComplete)
+        layout.waitForBlocks(of: text)
+        let generation = consumer.generation + 1
+        Task { [weak self] in
+            let parsed = await Self.parse(text, generation: generation, isComplete: isComplete)
+            self?.show(parsed)
+        }
+    }
+
+    /// The parser and the blocks of a text that a parse off the main actor read whole.
+    private struct ParsedText {
+        let text: String
+        let isComplete: Bool
+
+        /// The parser, or `nil` when the core could not parse the text.
+        let parser: CoreParser?
+        let consumer: PatchConsumer
+        let changes: PatchChanges
+
+        /// The layout units of each of the consumer's blocks.
+        let plans: [LayoutUnits]
+    }
+
+    @concurrent
+    private nonisolated static func parse(
+        _ text: String,
+        generation: UInt64,
+        isComplete: Bool
+    ) async -> sending ParsedText {
+        var consumer = PatchConsumer()
+        consumer.reset(generation: generation, source: text)
+        var parser = try? CoreParser()
+        var changes = PatchChanges()
+        if parser != nil {
+            changes = deliver(to: &consumer, from: &parser) { parser throws(CoreParser.Failure) in
+                try parser.reset(generation: generation, text: text[...])
+            }
+            changes.isFullReplacement = true
+            changes.startsNewGeneration = true
+            if isComplete {
+                changes.merge(
+                    deliver(to: &consumer, from: &parser) { parser throws(CoreParser.Failure) in
+                        try parser.finish()
+                    }
+                )
+            }
+        }
+        let source = consumer.source
+        let plans =
+            parser == nil || consumer.showsPlainText
+            ? [] : consumer.blocks.map { LayoutUnits(of: $0, source: source) }
+        return ParsedText(
+            text: text,
+            isComplete: isComplete,
+            parser: parser,
+            consumer: consumer,
+            changes: changes,
+            plans: plans
+        )
+    }
+
+    /// Shows a text that a parse off the main actor read, then the text that arrived meanwhile.
+    ///
+    /// Text keeps waiting until the parsed blocks show, so that the newest text wins even when
+    /// it arrives from a change handler that showing them calls.
+    private func show(_ parsed: ParsedText) {
+        parser = parsed.parser
+        consumer = parsed.consumer
+        text = parsed.text
+        isComplete = parsed.isComplete
+        showModel(parsed.changes, plans: parsed.plans)
+        let latest = textAfterParse
+        textAfterParse = nil
+        if let latest {
+            update(text: latest.text, isComplete: latest.isComplete)
+        }
+    }
+
     /// Returns whether the UTF-8 bytes of a text start with the bytes of a prefix.
     ///
     /// Native strings compare their contiguous bytes at once, so the check takes a fraction of
@@ -116,15 +227,31 @@ package final class ReplyDocument {
     private func deliver(
         _ call: (CoreParser) throws(CoreParser.Failure) -> CoreParser.Reply
     ) -> PatchChanges {
-        guard let parser else {
+        Self.deliver(to: &consumer, from: &parser, call)
+    }
+
+    /// Calls a parser and hands each patch it returns to a consumer, with the snapshot the
+    /// consumer asks for after a gap or a rejected patch.
+    ///
+    /// A parser that fails is dropped, so the reply shows its text as plain paragraphs from then
+    /// on.
+    ///
+    /// - Returns: The changes of every patch the consumer applied.
+    private nonisolated static func deliver(
+        to consumer: inout PatchConsumer,
+        from parser: inout CoreParser?,
+        _ call: (CoreParser) throws(CoreParser.Failure) -> CoreParser.Reply
+    ) -> PatchChanges {
+        guard let reader = parser else {
             return PatchChanges()
         }
         var changes = PatchChanges()
         var reply: CoreParser.Reply
         do {
-            reply = try call(parser)
+            reply = try call(reader)
         } catch {
-            stopParsing()
+            parser = nil
+            consumer.receiveNoSnapshot()
             return changes
         }
         while true {
@@ -141,22 +268,23 @@ package final class ReplyDocument {
                     return changes
                 }
                 do {
-                    reply = try parser.snapshot()
+                    reply = try reader.snapshot()
                 } catch {
-                    stopParsing()
+                    parser = nil
+                    consumer.receiveNoSnapshot()
                     return changes
                 }
             }
         }
     }
 
-    /// Drops a parser that failed, so the reply shows its text as plain paragraphs from now on.
-    private func stopParsing() {
-        parser = nil
-        consumer.receiveNoSnapshot()
-    }
-
-    private func showModel(_ changes: PatchChanges) {
+    /// Shows the consumer's model, or the source as plain text after the core failed.
+    ///
+    /// - Parameters:
+    ///   - changes: The changes that the patches made.
+    ///   - plans: The layout units of each of the consumer's blocks, made off the main actor, or
+    ///     `nil` to make them here.
+    private func showModel(_ changes: PatchChanges, plans: [LayoutUnits]? = nil) {
         var changes = changes
         guard parser != nil, !consumer.showsPlainText else {
             changes.isFullReplacement = changes.isFullReplacement || !showsOnlyPlainText
@@ -181,7 +309,8 @@ package final class ReplyDocument {
             blocks: consumer.blocks,
             source: consumer.source,
             plainTextFrom: consumer.plainTextFrom,
-            isComplete: isComplete
+            isComplete: isComplete,
+            plans: plans
         )
     }
 }

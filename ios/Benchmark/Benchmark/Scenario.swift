@@ -40,11 +40,32 @@ struct Scenario {
 
         /// Scrolls down and back up through a finished 318 KB reply.
         case scrollLong = "scroll-long"
+
+        /// Opens the finished reply of `stream-long` below a short question in a SwiftUI scroll
+        /// view that keeps showing its end, and measures the three seconds after it opens.
+        case openLongSwiftUI = "open-long-swiftui"
+
+        /// Opens a finished reply of about 349 KB of release notes, with a table in each
+        /// section and links that the core finds in plain text, the way `open-long-swiftui`
+        /// opens its reply.
+        case openTablesSwiftUI = "open-tables-swiftui"
+
+        /// Whether the run shows its messages in a SwiftUI scroll view, through the core parser.
+        var showsSwiftUI: Bool {
+            self == .streamLongSwiftUI || opensReply
+        }
+
+        /// Whether the run opens one finished reply instead of streaming or scrolling.
+        var opensReply: Bool {
+            self == .openLongSwiftUI || self == .openTablesSwiftUI
+        }
     }
 
     var kind: Kind
 
     /// The longest time in seconds that the run streams or scrolls.
+    ///
+    /// A run that opens a reply ignores it.
     var seconds: Double
 
     /// Whether the streamed reply colors its code with a ``BenchmarkHighlighter``.
@@ -105,7 +126,7 @@ struct Scenario {
                 seconds: seconds,
                 highlightsCode: highlightsCode,
                 codeLines: codeLines,
-                renderer: $0 == .streamLongSwiftUI ? nil : renderer
+                renderer: $0.showsSwiftUI ? nil : renderer
             )
         }
     }
