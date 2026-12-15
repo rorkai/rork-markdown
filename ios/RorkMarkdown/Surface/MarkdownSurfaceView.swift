@@ -77,8 +77,8 @@ package final class MarkdownSurfaceView: UIView {
     /// Whether the reader can select the text and copy it.
     ///
     /// The view then becomes the first responder when the reader starts a selection, and it ends
-    /// the selection when it stops being the first responder. The gestures that select text work
-    /// from the frame after the view joins a window.
+    /// the selection when it stops being the first responder. In a view that joins a window, the
+    /// gestures that select text work from the next frame.
     package var allowsTextSelection = false {
         didSet {
             guard allowsTextSelection != oldValue else {
@@ -1016,7 +1016,9 @@ package final class MarkdownSurfaceView: UIView {
 
     private func updateTextInteraction() {
         if allowsTextSelection {
-            addTextInteractionAtNextFrame()
+            if window != nil, !waitsToAddTextInteraction {
+                addTextInteraction()
+            }
         } else {
             if let textInteraction {
                 removeInteraction(textInteraction)
@@ -1029,11 +1031,12 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
-    /// Adds the text interaction at the next frame, once the view is in a window.
+    /// Adds the text interaction at the next frame, after the view joins a window.
     ///
     /// Creating the interaction and its gesture recognizers took about a millisecond on an
-    /// iPhone 17 Pro, and the frame that adds a new view has the most work. The reader cannot
-    /// select text before the view is on screen, so the interaction waits for the frame after.
+    /// iPhone 17 Pro with iOS 27.0.1 (2026-12-15), and the frame that adds a new view has the
+    /// most work. The reader cannot select text before the view is on screen. A view that is
+    /// already on screen adds the interaction at once when selection turns on.
     private func addTextInteractionAtNextFrame() {
         guard allowsTextSelection, textInteraction == nil, !waitsToAddTextInteraction,
             window != nil
@@ -1047,15 +1050,21 @@ package final class MarkdownSurfaceView: UIView {
                 return
             }
             waitsToAddTextInteraction = false
-            guard allowsTextSelection, textInteraction == nil, window != nil else {
-                return
+            if allowsTextSelection, window != nil {
+                addTextInteraction()
             }
-            let interaction = UITextInteraction(for: .nonEditable)
-            interaction.textInput = self
-            interaction.delegate = self
-            addInteraction(interaction)
-            textInteraction = interaction
         }
+    }
+
+    private func addTextInteraction() {
+        guard textInteraction == nil else {
+            return
+        }
+        let interaction = UITextInteraction(for: .nonEditable)
+        interaction.textInput = self
+        interaction.delegate = self
+        addInteraction(interaction)
+        textInteraction = interaction
     }
 
     private func redrawTiles() {

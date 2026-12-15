@@ -39,6 +39,27 @@ func textInteractionFollowsAtNextFrame() throws {
 }
 
 @MainActor
+@Test("A view on screen adds the interaction that selects text as soon as selection turns on")
+func textInteractionReturnsAtOnce() throws {
+    let frames = Frames()
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        nextFrame: { frames.schedule($0) }
+    )
+    let window = try makeWindow()
+    let surface = MarkdownSurfaceView(frame: window.bounds)
+    surface.reply = document.layout
+    surface.allowsTextSelection = true
+    window.addSubview(surface)
+    frames.run()
+    surface.allowsTextSelection = false
+    #expect(!surface.interactions.contains { $0 is UITextInteraction })
+    surface.allowsTextSelection = true
+    #expect(surface.interactions.contains { $0 is UITextInteraction })
+}
+
+@MainActor
 @Test("A long reply builds a card for a code block at each frame while its first screen waits")
 func longReplyBuildsCodeCardsBeforeFirstScreen() async throws {
     let jobs = HeldJobs()
