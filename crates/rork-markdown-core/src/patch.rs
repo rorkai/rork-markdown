@@ -73,6 +73,7 @@ impl<'a> Encoder<'a> {
 
     pub fn insert(&mut self, block: u64, after: u64, records: &[Record]) {
         let first = self.records(records);
+        self.operations.reserve(32);
         self.u16(OP_INSERT);
         self.u16(0);
         self.u32(count(records.len()));
@@ -95,6 +96,7 @@ impl<'a> Encoder<'a> {
         } else {
             self.records(records)
         };
+        self.operations.reserve(32 + 12 * ancestors.len());
         self.u16(OP_REPLACE);
         self.u16(u16::try_from(ancestors.len()).unwrap_or(u16::MAX));
         self.u32(count(start));
@@ -112,6 +114,7 @@ impl<'a> Encoder<'a> {
 
     pub fn update(&mut self, block: u64, index: usize, record: &Record) {
         let values = self.values(record);
+        self.operations.reserve(40);
         self.u16(OP_UPDATE);
         self.u16(record.kind as u16);
         self.u32(count(index));
@@ -125,6 +128,7 @@ impl<'a> Encoder<'a> {
     }
 
     pub fn remove(&mut self, block: u64) {
+        self.operations.reserve(16);
         self.u16(OP_REMOVE);
         self.u16(0);
         self.u32(0);
@@ -132,6 +136,7 @@ impl<'a> Encoder<'a> {
     }
 
     pub fn plain_text(&mut self, offset: u32) {
+        self.operations.reserve(8);
         self.u16(OP_PLAIN_TEXT);
         self.u16(0);
         self.u32(offset);
@@ -146,17 +151,17 @@ impl<'a> Encoder<'a> {
     /// Returns the patch, with each section that is not empty in the order operations, records,
     /// string pool and diagnostics.
     pub fn finish(self, header: Header) -> Vec<u8> {
-        let sections: Vec<(u32, &[u8])> = [
+        let sections = [
             (SECTION_OPERATIONS, self.operations.as_slice()),
             (SECTION_RECORDS, self.records.as_slice()),
             (SECTION_STRINGS, self.pool.as_slice()),
             (SECTION_DIAGNOSTICS, self.diagnostics.as_slice()),
         ]
         .into_iter()
-        .filter(|(_, bytes)| !bytes.is_empty())
-        .collect();
-        let table_length = sections.len() * SECTION_ENTRY_LENGTH;
-        let body_length: usize = sections.iter().map(|(_, bytes)| bytes.len()).sum();
+        .filter(|(_, bytes)| !bytes.is_empty());
+        let section_count = sections.clone().count();
+        let table_length = section_count * SECTION_ENTRY_LENGTH;
+        let body_length: usize = sections.clone().map(|(_, bytes)| bytes.len()).sum();
         let length = HEADER_LENGTH + table_length + body_length;
         let mut patch = Vec::with_capacity(length);
         patch.extend_from_slice(&MAGIC);
@@ -165,18 +170,18 @@ impl<'a> Encoder<'a> {
         patch.extend_from_slice(&count(HEADER_LENGTH).to_le_bytes());
         patch.extend_from_slice(&count(length).to_le_bytes());
         patch.extend_from_slice(&header.flags.to_le_bytes());
-        patch.extend_from_slice(&count(sections.len()).to_le_bytes());
+        patch.extend_from_slice(&count(section_count).to_le_bytes());
         patch.extend_from_slice(&header.generation.to_le_bytes());
         patch.extend_from_slice(&header.base_revision.to_le_bytes());
         patch.extend_from_slice(&header.new_revision.to_le_bytes());
         let mut offset = HEADER_LENGTH + table_length;
-        for (kind, bytes) in &sections {
-            for field in [*kind, 0, count(offset), count(bytes.len())] {
+        for (kind, bytes) in sections.clone() {
+            for field in [kind, 0, count(offset), count(bytes.len())] {
                 patch.extend_from_slice(&field.to_le_bytes());
             }
             offset += bytes.len();
         }
-        for (_, bytes) in &sections {
+        for (_, bytes) in sections {
             patch.extend_from_slice(bytes);
         }
         patch
