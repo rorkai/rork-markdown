@@ -140,7 +140,9 @@ package enum GlyphRasterizer {
     /// |ad − bc| / hypot(b, d) for a matrix that is not singular. A font of at least 100/3 device
     /// pixels has one position, a font of at least 50/3 has two, and a smaller font has three.
     /// This matched Core Graphics for the matrices the tests cover, which scale and shear (iOS
-    /// 27.2 simulator, 2026-12-15).
+    /// 27.2 simulator, 2026-12-15). Mac Catalyst uses another grid. There, Core Graphics drew the
+    /// 5-point system font at 2x with four positions, and bitmaps placed with this method were a
+    /// pixel off (macOS 27.0.1, 2026-12-15).
     ///
     /// - Parameters:
     ///   - font: The font that draws the glyphs.
