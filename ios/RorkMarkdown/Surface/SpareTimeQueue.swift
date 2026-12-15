@@ -59,6 +59,13 @@ package final class SpareTimeQueue {
     /// Counts the turns that started.
     private(set) var turn: UInt64 = 0
 
+    /// The turn in which a view on screen last took a step toward being shown, or `nil` before
+    /// the first.
+    ///
+    /// The surfaces that share the queue share it, so together they take at most one such step
+    /// in a turn that has no time left.
+    private var stepOnScreenTurn: UInt64?
+
     /// Observers of the start and end of each main run loop turn.
     ///
     /// They observe only the main run loop, so their handlers run on the main actor.
@@ -101,6 +108,16 @@ package final class SpareTimeQueue {
         timeInTurn < Self.turnLimit
     }
 
+    /// Whether a view on screen has taken a step toward being shown in the current turn.
+    var hasStepOnScreenInTurn: Bool {
+        stepOnScreenTurn == turn
+    }
+
+    /// Records that a view on screen took a step toward being shown in the current turn.
+    func recordStepOnScreen() {
+        stepOnScreenTurn = turn
+    }
+
     /// Adds work, unless it waits in the queue already.
     ///
     /// Work that arrives just before the main run loop sleeps can miss the current turn. That
@@ -130,8 +147,8 @@ package final class SpareTimeQueue {
         var isWorking = false
         let urgent = works.map(\.isUrgent)
         for urgentPass in [true, false] {
-            for (work, isUrgent) in zip(works, urgent) where isUrgent == urgentPass {
-                guard work.isWaiting, isUrgent || now() - turnStart < Self.turnLimit else {
+            for (work, wasUrgent) in zip(works, urgent) where wasUrgent == urgentPass {
+                guard work.isWaiting, now() - turnStart < Self.turnLimit || work.isUrgent else {
                     continue
                 }
                 if !isWorking {

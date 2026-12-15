@@ -17,7 +17,8 @@ package import UIKit
 /// The views of blocks on screen that show no built-in text, such as a UIKit view or a card
 /// whose height the reply already knows, come first. A layout pass makes them while the main run
 /// loop turn has run for less than about 5 ms. If any are left, each shows the card box of a
-/// built-in code block at its final size until a later turn makes its view.
+/// built-in code block, at the height that the reply gives the view, until a later turn makes
+/// its view.
 ///
 /// Block backgrounds are layers below the tiles, one for each block near the visible area. Colors
 /// resolve when a tile draws, so a change of appearance or contrast draws the tiles again and
@@ -209,10 +210,6 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// Until it is measured, the reply shows the built-in block, or the view keeps its height.
     private var hasWaitingBlocks = false
-
-    /// The ``SpareTimeQueue/turn`` in which a block on screen last took a step toward a view that
-    /// the reply shows.
-    private var preparedTurn: UInt64?
 
     /// How long a main run loop turn may have run for a layout pass to make another view of a
     /// block on screen that shows no built-in text.
@@ -560,7 +557,7 @@ package final class MarkdownSurfaceView: UIView {
             guard needsWork(block) else {
                 continue
             }
-            guard Self.distance(of: block.frame, from: visible) == 0, mayPrepare(block) else {
+            guard Self.isOnScreen(block.frame, in: visible), mayPrepare(block) else {
                 waits = true
                 continue
             }
@@ -597,7 +594,7 @@ package final class MarkdownSurfaceView: UIView {
                     height: Self.round(block.frame.maxY, scale: scale) - top
                 )
                 guard let host = customHosts[block.id] else {
-                    if block.isShown, Self.distance(of: block.frame, from: visible) == 0,
+                    if block.isShown, Self.isOnScreen(block.frame, in: visible),
                         let card = reply.style.codeBlockBackground
                     {
                         shownPlaceholders.insert(block.id)
@@ -644,20 +641,20 @@ package final class MarkdownSurfaceView: UIView {
     /// A view that the reply shows always gets the code and the height that it needs. Otherwise it
     /// would show lines that its frame cuts off, or keep a height measured at another width.
     ///
-    /// The first block on screen in each main run loop turn gets its view, so the blocks on screen
-    /// get their views even while every turn runs long. After that, a block that shows no built-in
-    /// text gets its view while the turn has run for less than ``viewsOnScreenLimit``. A block
-    /// that still shows the built-in block gets its view only while the turn has time to spare.
+    /// The first block on screen in each main run loop turn gets its view, across all the surfaces
+    /// that share the queue, so the blocks on screen get their views even while every turn runs
+    /// long. After that, a block that shows no built-in text gets its view while the turn has run
+    /// for less than ``viewsOnScreenLimit``. A block that still shows the built-in block gets its
+    /// view only while the turn has time to spare.
     private func mayPrepare(_ block: PlacedCustomBlock) -> Bool {
         if showsView(of: block) {
             return true
         }
-        let turn = spareTimeQueue.turn
         let limit = block.isShown ? Self.viewsOnScreenLimit : SpareTimeQueue.turnLimit
-        guard spareTimeQueue.timeInTurn < limit || preparedTurn != turn else {
+        guard spareTimeQueue.timeInTurn < limit || !spareTimeQueue.hasStepOnScreenInTurn else {
             return false
         }
-        preparedTurn = turn
+        spareTimeQueue.recordStepOnScreen()
         return true
     }
 
@@ -680,7 +677,7 @@ package final class MarkdownSurfaceView: UIView {
         let first = reply.customBlocks(in: area).filter(needsWork).min {
             Self.order(of: $0, visible: visible) < Self.order(of: $1, visible: visible)
         }
-        return first.map { ($0, Self.distance(of: $0.frame, from: visible) == 0) }
+        return first.map { ($0, Self.isOnScreen($0.frame, in: visible)) }
     }
 
     /// Returns the order in which blocks near the visible area get their views, lowest first.
@@ -688,8 +685,14 @@ package final class MarkdownSurfaceView: UIView {
     /// Blocks on screen that show no built-in text come first, because only a placeholder stands
     /// in for them. The other blocks follow, nearest first.
     private static func order(of block: PlacedCustomBlock, visible: CGRect) -> (Int, CGFloat) {
-        let distance = distance(of: block.frame, from: visible)
-        return (distance == 0 && block.isShown ? 0 : 1, distance)
+        let isFirst = block.isShown && isOnScreen(block.frame, in: visible)
+        return (isFirst ? 0 : 1, distance(of: block.frame, from: visible))
+    }
+
+    /// Returns whether the reader sees any part of a frame, which a frame that only touches the
+    /// visible area does not.
+    private static func isOnScreen(_ frame: CGRect, in visible: CGRect) -> Bool {
+        frame.maxY > visible.minY && frame.minY < visible.maxY
     }
 
     /// Returns how far in points a frame lies above or below the visible area, or 0 if it
@@ -1478,7 +1481,7 @@ extension MarkdownSurfaceView: SpareTimeWork {
     /// Whether the nearest waiting block is on screen and no view on screen has taken a step in
     /// this turn.
     var isUrgent: Bool {
-        guard isWaiting, preparedTurn != spareTimeQueue.turn else {
+        guard isWaiting, !spareTimeQueue.hasStepOnScreenInTurn else {
             return false
         }
         return nearestWaitingBlock()?.isOnScreen == true
@@ -1496,7 +1499,7 @@ extension MarkdownSurfaceView: SpareTimeWork {
             return
         }
         if isOnScreen, !showsView(of: block) {
-            preparedTurn = spareTimeQueue.turn
+            spareTimeQueue.recordStepOnScreen()
         }
         guard let host = customHosts[block.id], host.serial == block.serial,
             !needsCode(host, block)

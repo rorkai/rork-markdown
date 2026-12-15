@@ -56,8 +56,9 @@ makes and measures the views within half a screen of the visible area when the m
 time to spare. A view therefore usually replaces the built-in block before it comes on screen.
 If several views come on screen at once, for example after a jump, the Markdown view makes as
 many as fit in about 5 ms of the frame. Until one of the next frames makes the view of each of
-the rest, the view's place shows the card box of the built-in code block at the view's final
-size, if the theme gives code blocks a background.
+the rest, the view's place shows the card box of the built-in code block, if the theme gives code
+blocks a background. The box has the height that the view was measured at. A view that streams
+and was not measured yet gets a box as tall as the built-in block would be.
 
 Pick a ``MarkdownStreamingCodeBlockRenderer`` when the reader should watch a short block take
 shape, such as a terminal session of a few dozen lines. Your view reads a

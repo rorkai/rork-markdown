@@ -84,19 +84,23 @@ final class CustomBlockHost {
         return AnyView(sized.environment(\.self, environment))
     }
 
-    /// Returns the height in points that the view asks for at a width.
+    /// Returns the height in points that the view asks for at a width, or 0 if the view asks for
+    /// a height that is not finite or is negative.
     ///
     /// If the surface placed a SwiftUI view before, the view first applies the changes that it
     /// has not drawn yet, such as new lines of a live block. The height then includes them.
     func height(at width: CGFloat) -> CGFloat {
         let size = CGSize(width: width, height: .greatestFiniteMagnitude)
-        guard let controller else {
-            return view.sizeThatFits(size).height
+        let height: CGFloat
+        if let controller {
+            if !view.bounds.isEmpty {
+                view.layoutIfNeeded()
+            }
+            height = controller.sizeThatFits(in: size).height
+        } else {
+            height = view.sizeThatFits(size).height
         }
-        if !view.bounds.isEmpty {
-            view.layoutIfNeeded()
-        }
-        return controller.sizeThatFits(in: size).height
+        return height.isFinite ? max(0, height) : 0
     }
 
     /// Lays out the view at the size it shows at, unless it was laid out at that size already.
@@ -108,8 +112,10 @@ final class CustomBlockHost {
         guard laidOutSize != size else {
             return
         }
-        view.bounds.size = size
-        view.layoutIfNeeded()
+        UIView.performWithoutAnimation {
+            view.bounds.size = size
+            view.layoutIfNeeded()
+        }
         laidOutSize = size
     }
 

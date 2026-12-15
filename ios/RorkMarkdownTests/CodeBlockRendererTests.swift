@@ -851,3 +851,53 @@ func viewMeasuredAheadKeepsItsHeight() async throws {
     #expect(probe.uiKitMeasurements == 1)
     #expect(document.layout.customBlocks(in: wholeReply(of: document)).first?.needsHeight == false)
 }
+
+/// A view that asks for a height that is not a number.
+private final class UnmeasurableView: UIView {
+    override func sizeThatFits(_ size: CGSize) -> CGSize {
+        CGSize(width: size.width, height: .nan)
+    }
+}
+
+/// Draws code blocks in views that ask for a height that is not a number.
+private struct UnmeasurableViewRenderer: MarkdownCodeBlockViewRepresentable {
+    func makeUIView(language: String?) -> UnmeasurableView {
+        UnmeasurableView()
+    }
+
+    func append(_ code: String, to view: UnmeasurableView) {}
+}
+
+@MainActor
+@Test("A view that asks for a height that is not a number takes a height of 0")
+func unmeasurableViewTakesZeroHeight() async throws {
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    document.layout.codeBlockRenderers = [CodeBlockRenderer(UnmeasurableViewRenderer())]
+    document.update(text: "Before\n\n```swift\nlet value = 1\n```\n\nAfter", isComplete: true)
+    await document.layout.laidOut()
+    let window = try makeWindow()
+    window.isHidden = false
+    _ = tallSurface(showing: document.layout, in: window, queue: SpareTimeQueue(now: { 0 }))
+
+    let block = document.layout.customBlocks(in: wholeReply(of: document)).first
+    #expect(block?.needsHeight == false)
+    #expect(block?.frame.height == 0)
+}
+
+@MainActor
+@Test("Surfaces that share a queue make one view on screen in a turn past its frame budget")
+func surfacesShareTheViewOfALongTurn() async throws {
+    let time = TestTime()
+    let queue = SpareTimeQueue(now: { time.now })
+    let probe = RendererProbe()
+    let first = await threeViewReply(probe: probe)
+    let second = await threeViewReply(probe: probe)
+    let window = try makeWindow()
+    window.isHidden = false
+
+    time.now = 1
+    _ = tallSurface(showing: first.layout, in: window, queue: queue)
+    _ = tallSurface(showing: second.layout, in: window, queue: queue)
+
+    #expect(probe.uiKitViews == 1)
+}
