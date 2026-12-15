@@ -12,12 +12,13 @@ package final class BackgroundRelease: Sendable {
     /// The instance that replies hand the layouts they drop to.
     static let shared = makeShared()
 
-    /// The most laid-out units that the shared instance holds while work pauses it.
+    /// The most UTF-16 code units of text that the shared instance holds while work pauses it.
     ///
-    /// Eight replies of 350 KB hold about 19,400 units, which took 230 MB on an iOS 27.2
-    /// simulator (2026-12-15). The app used that memory while it showed those replies. The limit
-    /// keeps a stream whose layout jobs never stop from holding more.
-    static let sharedLimit = 20_000
+    /// Eight replies of 350 KB hold about 2.3 million code units, whose layouts took 230 MB on an
+    /// iOS 27.2 simulator (2026-12-15). The app used that memory while it showed those replies.
+    /// The limit leaves room for them and for the layouts of the next reply, and it keeps a
+    /// stream whose layout jobs never stop from holding more.
+    static let sharedLimit = 3_000_000
 
     private let schedule: @Sendable (@escaping @Sendable () -> Void) -> Void
     private let state: Mutex<State>
@@ -95,7 +96,8 @@ package final class BackgroundRelease: Sendable {
     ///
     /// - Parameters:
     ///   - elements: The elements to free.
-    ///   - cost: Returns how much of the limit an element takes, such as its number of layouts.
+    ///   - cost: Returns how much of the limit an element takes, such as the length of the text
+    ///     that it holds.
     package func release<Element>(_ elements: consuming [Element], cost: (Element) -> Int) {
         guard !elements.isEmpty else {
             return
@@ -142,6 +144,9 @@ package final class BackgroundRelease: Sendable {
     /// Frees everything that the instance holds, whatever the work that runs.
     package func memoryRunsLow() {
         let startsDrain = state.withLock { state in
+            guard !state.parcels.isEmpty else {
+                return false
+            }
             state.freesEverything = true
             return state.startsDrain()
         }

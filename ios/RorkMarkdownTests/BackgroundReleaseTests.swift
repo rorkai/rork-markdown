@@ -37,7 +37,11 @@ func releaseFreesDownToItsLimit() async {
 func lowMemoryFreesEverything() async {
     let queue = ManualQueue()
     let release = BackgroundRelease(limit: 100) { queue.add($0) }
+    release.memoryRunsLow()
     await release.pausing {
+        let early = handOver(1, to: release)
+        queue.runAll()
+        #expect(early.allSatisfy { $0.object != nil })
         let objects = handOver(3, to: release)
         release.memoryRunsLow()
         queue.runAll()

@@ -592,12 +592,17 @@ package final class ReplyLayout {
         for index in dropped.indices {
             dropped[index].custom = nil
         }
-        BackgroundRelease.shared.release(consume dropped) { $0.units.count }
+        BackgroundRelease.shared.release(consume dropped) { entry in
+            max(
+                entry.plan.textCounts(ofUnits: 0..<entry.plan.count).characters,
+                entry.units.reduce(0) { $0 + $1.layout.textLength }
+            )
+        }
     }
 
     /// Hands laid-out units that the reply dropped to ``BackgroundRelease``.
     private static func release(_ dropped: consuming [Unit]) {
-        BackgroundRelease.shared.release(consume dropped) { _ in 1 }
+        BackgroundRelease.shared.release(consume dropped) { $0.layout.textLength }
     }
 
     /// Applies the changes of one patch, or the text that an append adds to a plain text tail.
@@ -2018,7 +2023,9 @@ package final class ReplyLayout {
                 await Self.layOut(work, width: width, style: style)
             }
             self?.finish(results, generation: generation)
-            BackgroundRelease.shared.release(consume results) { $0.units.count }
+            BackgroundRelease.shared.release(consume results) { result in
+                result.units.reduce(0) { $0 + $1.layout.textLength }
+            }
         }
     }
 
