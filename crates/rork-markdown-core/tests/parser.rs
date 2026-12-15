@@ -682,20 +682,32 @@ fn formulas_in_containers_skip_the_markers_on_each_line() {
     assert!(blocks.contains("\"y^2\\n\""), "{blocks}");
 }
 
+fn math_block_ids(chunks: &[&str]) -> Vec<u64> {
+    let mut parser = Parser::with_math();
+    for chunk in chunks {
+        parser.push(chunk.as_bytes());
+    }
+    parser.finish();
+    parser
+        .document()
+        .blocks
+        .iter()
+        .map(|block| block.id)
+        .collect()
+}
+
 #[test]
 fn a_display_formula_takes_the_id_of_the_paragraph_it_replaces() {
-    let ids = |chunks: &[&str]| {
-        let mut parser = Parser::with_math();
-        for chunk in chunks {
-            parser.push(chunk.as_bytes());
-        }
-        parser.finish();
-        parser
-            .document()
-            .blocks
-            .iter()
-            .map(|block| block.id)
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(ids(&["$$x$", "$\nh"]), ids(&["$$x$$\nh"]));
+    assert_eq!(
+        math_block_ids(&["$$x$", "$\nh"]),
+        math_block_ids(&["$$x$$\nh"])
+    );
+}
+
+#[test]
+fn a_waiting_display_formula_stays_hidden_while_its_paragraph_is_hidden() {
+    assert_eq!(
+        math_block_ids(&["|\n$$", "$$@"]),
+        math_block_ids(&["|\n$$$$@"])
+    );
 }

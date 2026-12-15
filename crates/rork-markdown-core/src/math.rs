@@ -35,16 +35,22 @@ impl Display {
         })
     }
 
+    /// Looks for the end of the formula and shows its text as a paragraph while the end has not
+    /// arrived, unless `hidden` says that the paragraph before it does not show yet either.
     pub fn scan(
         &mut self,
         model: &mut Model,
         source: &Source,
         start: usize,
         finished: bool,
+        hidden: bool,
     ) -> Scan {
         let bytes = source.text().as_bytes();
         let result = self.find_end(bytes, finished);
         if matches!(result, Scan::Waiting) {
+            if hidden {
+                return result;
+            }
             if self.shown.end == start {
                 if model.depth() == 0 {
                     model.open(record(
@@ -54,7 +60,12 @@ impl Display {
                     ));
                 } else {
                     model.change(0, |paragraph| self.paragraph_end = Some(paragraph.end));
-                    self.shown = Run::new(start.saturating_sub(1));
+                    let ending = if bytes[..start].ends_with(b"\r\n") {
+                        2
+                    } else {
+                        1
+                    };
+                    self.shown = Run::new(start.saturating_sub(ending));
                 }
             }
             model.show(source, &mut self.shown, bytes.len());

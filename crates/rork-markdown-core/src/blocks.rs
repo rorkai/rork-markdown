@@ -480,10 +480,16 @@ impl Blocks {
 
     /// Starts an empty reply that recognizes TeX formulas.
     ///
-    /// Use `$...$` or `\(...\)` for inline math and `$$...$$` or `\[...\]` for a display
-    /// formula in its own block. A display block can span blank lines. Inside a paragraph
-    /// a pair of double dollars also delimits a formula. Code keeps the delimiters as text.
-    /// A single dollar cannot touch whitespace inside a formula or close before a digit.
+    /// `$...$` and `\(...\)` delimit an inline formula, and inside a paragraph so does
+    /// `$$...$$`. A single dollar cannot touch whitespace inside a formula or close before a
+    /// digit, so prices stay text. Code keeps the delimiters as text.
+    ///
+    /// A line that starts with `$$` or `\[` at the top level of the reply opens a display formula
+    /// in a block of its own, which can span blank lines and ends at the matching `$$` or `\]` at
+    /// the end of a line. When other text follows that delimiter on its line, the formula is
+    /// inline instead. Only the top level has display formulas. Inside a block quote or a list
+    /// item, the same delimiters make an inline formula in the paragraph, and the formula keeps
+    /// the line breaks between them.
     #[must_use]
     pub fn with_math() -> Self {
         let mut blocks = Self::new();
@@ -622,10 +628,11 @@ impl Blocks {
             };
             self.display = Some(display);
         }
+        let hidden = matches!(&self.open, Open::Paragraph(paragraph) if !paragraph.shown());
         let Some(display) = &mut self.display else {
             return Scan::Text;
         };
-        let result = display.scan(&mut self.model, source, start, finished);
+        let result = display.scan(&mut self.model, source, start, finished, hidden);
         if !matches!(result, Scan::Waiting) {
             self.display = None;
         }
