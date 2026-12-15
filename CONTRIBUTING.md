@@ -17,7 +17,7 @@ Clone the repository, read `mise.toml`, and run `make setup` once. It installs t
 | `make check-commits` | Checks the message of each commit on the branch that is not on `main`. |
 | `make test-check-swift` | Runs the tests of the Swift checks in `ios/CheckSwift`. |
 | `make build` | Builds the package for the iOS simulator. |
-| `make test` | Runs the tests on the newest iPhone simulator, or on the one `DESTINATION` names. |
+| `make test` | Runs the tests on the newest iPhone simulator, or on the one `DESTINATION` names, and writes a result bundle to the path `TEST_RESULTS` names. |
 | `make docs` | Builds the DocC documentation and fails on any warning. |
 | `make xcframework` | Builds the core into `.build/xcframework/CRorkMarkdown.xcframework`, which the package links, and fails if one of its libraries exports more than the C API. Run it before opening the package in Xcode. The targets that build the package run it first. |
 | `make demo` | Builds the demo app in Release and opens it on the newest iPhone simulator, or on `SIMULATOR`, with the conversation that `DEMO_SCENARIO` names. |
