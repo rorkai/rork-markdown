@@ -83,6 +83,7 @@ impl Parser {
     /// those bytes until the next chunk. Each maximal invalid subpart of malformed UTF-8 reads as
     /// U+FFFD, and the next patch flags that it replaced input. After [`finish`](Self::finish), the
     /// parser ignores further chunks and returns `None`.
+    #[must_use]
     pub fn push(&mut self, bytes: &[u8]) -> Option<Vec<u8>> {
         if self.finished {
             return None;
@@ -96,6 +97,7 @@ impl Parser {
     /// changed.
     ///
     /// A second call returns `None`.
+    #[must_use]
     pub fn finish(&mut self) -> Option<Vec<u8>> {
         if self.finished {
             return None;
@@ -179,6 +181,7 @@ impl Parser {
     ///
     /// The platform asks for one when it misses or rejects a patch. The patch carries the input
     /// replacements noted since the last patch.
+    #[must_use]
     pub fn snapshot(&mut self) -> Option<Vec<u8>> {
         self.writer.snapshot(&self.blocks.document().strings)
     }

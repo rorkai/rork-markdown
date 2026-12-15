@@ -9,14 +9,14 @@ use rork_markdown_oracle::{Consumer, Outcome};
 /// Returns a parser that read `bytes` in one push and then finished.
 pub fn one_shot(bytes: &[u8]) -> Parser {
     let mut parser = fresh(bytes);
-    parser.finish();
+    let _ = parser.finish();
     parser
 }
 
 /// Returns a parser that read `bytes` in one push, without a finish.
 pub fn fresh(bytes: &[u8]) -> Parser {
     let mut parser = Parser::new();
-    parser.push(bytes);
+    let _ = parser.push(bytes);
     parser
 }
 

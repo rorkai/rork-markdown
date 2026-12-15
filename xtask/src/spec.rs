@@ -173,13 +173,13 @@ fn stream(text: &str) -> Result<(), String> {
     let whole = model(fresh(bytes).document());
     for split in 1..bytes.len() {
         let mut parser = fresh(&bytes[..split]);
-        parser.push(&bytes[split..]);
+        let _ = parser.push(&bytes[split..]);
         if model(parser.document()) != whole {
             return Err(format!(
                 "ends in another model when split after {split} bytes than one push gives"
             ));
         }
-        parser.finish();
+        let _ = parser.finish();
         if model(parser.document()) != finished {
             return Err(format!(
                 "finishes in another model when split after {split} bytes than a one-shot parse"

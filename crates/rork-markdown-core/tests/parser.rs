@@ -539,8 +539,8 @@ fn every_byte_shows_what_one_push_of_the_text_so_far_shows() {
 #[test]
 fn a_reset_shows_what_a_new_parser_shows_and_takes_more_text_after_a_finish() {
     let mut parser = Parser::new();
-    parser.push(b"- old\n> reply\n");
-    parser.finish();
+    let _ = parser.push(b"- old\n> reply\n");
+    let _ = parser.finish();
     let text = "# New\n\n- a\n- b";
     let mut consumer = Consumer::new();
     consumer.reset(2, text);
@@ -563,11 +563,11 @@ fn a_paragraph_read_again_charges_its_reference_links_once() {
         );
     }
     let mut parser = Parser::new();
-    parser.push(definition.replace("[r]", "[a|b]").as_bytes());
+    let _ = parser.push(definition.replace("[r]", "[a|b]").as_bytes());
     let sent: Vec<usize> = (0..3)
         .map(|_| {
             let line = parser.push(b"x [a|b] y\n").map_or(0, |patch| patch.len());
-            parser.push(b"--|--\n\n");
+            let _ = parser.push(b"--|--\n\n");
             line
         })
         .collect();
@@ -576,9 +576,9 @@ fn a_paragraph_read_again_charges_its_reference_links_once() {
         "{sent:?}"
     );
     let mut parser = Parser::new();
-    parser.push(format!("[a|b]: /{0}\n[c|d]: /{0}\n\n", "a".repeat(40_000)).as_bytes());
-    parser.push(b"x [a|b] [c\\|d]\n");
-    parser.push(b"--|--\n\n");
+    let _ = parser.push(format!("[a|b]: /{0}\n[c|d]: /{0}\n\n", "a".repeat(40_000)).as_bytes());
+    let _ = parser.push(b"x [a|b] [c\\|d]\n");
+    let _ = parser.push(b"--|--\n\n");
     let last = parser.push(b"[a|b]\n\n").map_or(0, |patch| patch.len());
     assert!(last < 1_000, "{last} bytes");
 }
@@ -643,7 +643,7 @@ fn formulas_leave_prices_escapes_and_code_alone() {
     assert!(!blocks.starts_with("rejected"), "{blocks}");
     assert!(!blocks.contains("math "), "{blocks}");
     parser.reset(2, b"$$x$$").unwrap();
-    parser.finish();
+    let _ = parser.finish();
     assert_eq!(
         parser.document().blocks[0].records[0].kind,
         rork_markdown_core::RecordKind::Math
@@ -685,9 +685,9 @@ fn formulas_in_containers_skip_the_markers_on_each_line() {
 fn math_block_ids(chunks: &[&str]) -> Vec<u64> {
     let mut parser = Parser::with_math();
     for chunk in chunks {
-        parser.push(chunk.as_bytes());
+        let _ = parser.push(chunk.as_bytes());
     }
-    parser.finish();
+    let _ = parser.finish();
     parser
         .document()
         .blocks
@@ -739,8 +739,8 @@ fn a_formula_that_a_paragraph_opened_closes_before_a_display_formula_can_open() 
 fn a_display_formula_closes_the_containers_and_code_above_it() {
     for text in ["- a\n\n$$x$$", "> a\n>\n$$x$$", "    code\n$$x$$"] {
         let mut parser = Parser::with_math();
-        parser.push(text.as_bytes());
-        parser.finish();
+        let _ = parser.push(text.as_bytes());
+        let _ = parser.finish();
         let blocks = &parser.document().blocks;
         assert_eq!(blocks.len(), 2, "{text:?}");
         assert_eq!(

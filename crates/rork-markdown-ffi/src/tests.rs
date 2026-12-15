@@ -192,7 +192,7 @@ fn a_buffer_keeps_its_parser_busy_and_outlives_it() {
     assert_eq!(status, RMD_OK);
     drop(host);
     let mut core = Parser::new();
-    core.push(b"one\n\n");
+    let _ = core.push(b"one\n\n");
     assert_eq!(take(second), core.push(b"two\n\n"));
 }
 

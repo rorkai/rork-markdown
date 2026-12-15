@@ -108,6 +108,7 @@ impl Writer {
     /// Debug builds check the conditions for `changed_from`, in time that grows with the records
     /// before it, and panic when the document breaks them. A document that breaks the rules that
     /// [`Document`] lists may make any build panic or write a patch that the platform rejects.
+    #[must_use]
     pub fn write(&mut self, document: &Document, changed_from: RecordPosition) -> Option<Vec<u8>> {
         debug_assert!(
             self.unchanged_before(document, changed_from),
@@ -154,6 +155,7 @@ impl Writer {
     ///
     /// The patch carries the input replacements noted since the last patch, and its flags say
     /// whether the generation replaced input at all.
+    #[must_use]
     pub fn replace(&mut self, document: &Document) -> Vec<u8> {
         self.blocks.clone_from(&document.blocks);
         self.parents = self
@@ -172,6 +174,7 @@ impl Writer {
     /// The platform asks for one when it misses or rejects a patch. `strings` is the table that
     /// the last written document referenced. Like [`replace`](Self::replace), the patch carries
     /// the input replacements noted since the last patch.
+    #[must_use]
     pub fn snapshot(&mut self, strings: &Strings) -> Option<Vec<u8>> {
         if self.served == Some(self.revision) {
             return None;

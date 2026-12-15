@@ -253,9 +253,9 @@ impl Run {
     /// or in one push and a finish once the reply has ended.
     fn compare(&self) -> Result<(), String> {
         let mut reference = parser(self.math);
-        reference.push(&self.reply);
+        let _ = reference.push(&self.reply);
         let name = if self.parser.is_finished() {
-            reference.finish();
+            let _ = reference.finish();
             "a one-shot parse"
         } else {
             "one push"
