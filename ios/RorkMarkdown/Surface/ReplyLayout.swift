@@ -248,6 +248,16 @@ package final class ReplyLayout {
         firstScreenGeneration == layoutGeneration
     }
 
+    /// Whether the job for the first screen has ended and its results wait for the next frame,
+    /// which installs them.
+    package var firstScreenIsReady: Bool {
+        waitsForFirstScreen && readyFirstScreenGeneration == layoutGeneration
+    }
+
+    /// The layout generation of the first screen whose job ended and whose results wait for the
+    /// next frame, or `nil` when none wait.
+    private var readyFirstScreenGeneration: UInt64?
+
     /// The layout generation whose blocks a parse off the main actor gave, until a frame after
     /// the job for their first screen ends, or `nil` after that.
     ///
@@ -521,8 +531,12 @@ package final class ReplyLayout {
     /// Waits after each highlighter call before the block may call the highlighter again.
     private let pause: HighlightPause
 
-    /// Runs the update of the views that show blocks while they stream at the next frame.
-    private let nextFrame: FrameScheduler
+    /// Runs work at the start of the next frame, such as the update of the views that show
+    /// blocks while they stream.
+    ///
+    /// A view that shows the reply schedules its own work for the next frame here too, so that a
+    /// test that chooses when a frame starts also chooses when that work runs.
+    package let nextFrame: FrameScheduler
 
     /// A function that runs the start of a layout job on the main actor later, such as in a new
     /// task.
@@ -902,7 +916,7 @@ package final class ReplyLayout {
     ///
     /// A background fills the block's text and its padding across the whole width. A block that
     /// waits for its first layout fills its estimated height. Code blocks at the root draw their
-    /// own card, so ``codeBlocks(in:)`` finds them instead.
+    /// own card, so ``codeBlocks(in:limit:)`` finds them instead.
     ///
     /// - Parameter rect: The area to look in, in points from the top of the reply.
     /// - Returns: The backgrounds from top to bottom.
@@ -942,12 +956,14 @@ package final class ReplyLayout {
     /// A block that waits for its first layout fills its estimated height. A block whose view a
     /// renderer of the app shows in place of the built-in block is not one of them.
     ///
-    /// - Parameter rect: The area to look in, in points from the top of the reply.
-    /// - Returns: The code blocks from top to bottom.
-    package func codeBlocks(in rect: CGRect) -> [PlacedCodeBlock] {
+    /// - Parameters:
+    ///   - rect: The area to look in, in points from the top of the reply.
+    ///   - limit: The largest number of code blocks to return.
+    /// - Returns: The code blocks from top to bottom, the topmost `limit` of them.
+    package func codeBlocks(in rect: CGRect, limit: Int = .max) -> [PlacedCodeBlock] {
         var placed: [PlacedCodeBlock] = []
         var index = entries.partitioningIndex { bottom(of: $0) > rect.minY }
-        while index < entries.count {
+        while index < entries.count, placed.count < limit {
             let entry = entries[index]
             let padding = padding(of: entry)
             let top = entry.top - padding.top
@@ -1737,6 +1753,9 @@ package final class ReplyLayout {
         schedule { [weak self] in
             Task {
                 let results = await Self.layOut(work, width: width, style: style)
+                if self?.layoutGeneration == generation {
+                    self?.readyFirstScreenGeneration = generation
+                }
                 self?.nextFrame { [weak self] in
                     self?.finishFirstScreen(results, generation: generation)
                 }
@@ -1748,6 +1767,9 @@ package final class ReplyLayout {
     private func finishFirstScreen(_ results: [LaidOutBlock], generation: UInt64) {
         if firstScreenGeneration == generation {
             firstScreenGeneration = nil
+        }
+        if readyFirstScreenGeneration == generation {
+            readyFirstScreenGeneration = nil
         }
         install(results, generation: generation)
         nextFrame { [weak self] in

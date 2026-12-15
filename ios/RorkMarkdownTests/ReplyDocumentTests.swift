@@ -211,6 +211,35 @@ func scrollBeforeFirstFrameLaysOutInJob() async {
 }
 
 @MainActor
+@Test("The first screen of a newer text stays ready when the job of an older one ends later")
+func newerFirstScreenStaysReady() async {
+    let jobs = HeldJobs()
+    let frames = Frames()
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        schedule: jobs.schedule,
+        nextFrame: { frames.schedule($0) },
+        largeTextLength: 64
+    )
+    document.layout.visibleHeight = 100
+    document.update(text: paragraphs(40), isComplete: true)
+    await jobs.held()
+    document.update(text: paragraphs(41), isComplete: true)
+    while !document.layout.waitsForFirstScreen {
+        await Task.yield()
+    }
+    jobs.start(at: jobs.heldCount - 1)
+    await frames.held()
+    #expect(document.layout.firstScreenIsReady)
+    jobs.start(at: 0)
+    while frames.scheduled < 2 {
+        await Task.yield()
+    }
+    #expect(document.layout.firstScreenIsReady)
+}
+
+@MainActor
 @Test("A reply is laid out only once the text that arrived during its parse is")
 func laidOutWaitsForTextAfterParse() async {
     let document = ReplyDocument(
