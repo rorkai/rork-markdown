@@ -1,6 +1,6 @@
 # Text engine measurements
 
-This document holds the measurements for the design in [TextEngine.md](TextEngine.md). It sets the budgets before anything is measured, lists each risk with the measurement that shows it and its bar, and records the numbers measured so far. Every number from a phone comes from an iPhone 17 Pro at 120 Hz, against `main` on the same build.
+This document holds the measurements for the design in [TextEngine.md](TextEngine.md). It sets the budgets before anything is measured, lists each risk with the measurement that shows it and its bar, and records the numbers measured so far. Every number from a phone comes from an iPhone 17 Pro at 120 Hz. A comparison with today's renderer means `main` at the time of the measurement, and each result names the commit of `main` it was measured on.
 
 ## Budgets
 
@@ -10,7 +10,7 @@ These budgets are set before the prototype runs, so that the numbers judge the d
 | --- | --- |
 | Binary size that the layout crate and its dependencies add to a stripped arm64 app | At most 2 MB, on top of the core's 800 KB |
 | Memory that laid-out replies keep | At most 16 bytes for each UTF-16 code unit, a third of TextKit's 49, for both benchmark replies |
-| Process footprint while the 318 KB reply scrolls | At most today's renderer on the same run plus the drawables of one viewport, about 34 MB, and no growth with the number of open documents |
+| Process footprint while the 318 KB reply scrolls | At most `main` at the time of the measurement, on the same run, plus the drawables of one viewport, about 34 MB, and no growth with the number of open documents. The result names the commit of `main`. |
 | Analysis of one append to a paragraph of 20,000 UTF-16 units | At most 2 ms on the phone, off the main thread |
 | Main-thread time of the renderer in a frame with ten visible documents | At most 1 ms at the median and 2 ms at the 99th percentile |
 | Frames while scrolling fast, with and without a held selection | No more frames over 8.3 ms than TextKit on the same run, and none over 16.7 ms |
