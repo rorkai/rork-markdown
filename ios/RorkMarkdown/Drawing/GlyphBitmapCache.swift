@@ -1,0 +1,220 @@
+import CoreText
+import Synchronization
+package import UIKit
+
+/// The font instances that glyph keys identify by number, so that a key stays small.
+package final class FontInstances: Sendable {
+    private struct State {
+        var identifiers: [UIFont: UInt32] = [:]
+        var fonts: [UIFont] = []
+    }
+
+    private let state = Mutex(State())
+
+    /// Creates an empty table.
+    package init() {}
+
+    /// Returns a font's identifier, and gives the font the next free one the first time.
+    package func identifier(for font: UIFont) -> UInt32 {
+        state.withLock { state in
+            if let identifier = state.identifiers[font] {
+                return identifier
+            }
+            let identifier = UInt32(state.fonts.count)
+            state.identifiers[font] = identifier
+            state.fonts.append(font)
+            return identifier
+        }
+    }
+
+    /// Returns the font with an identifier, or `nil` if this table never gave the identifier out.
+    package func font(for identifier: UInt32) -> UIFont? {
+        state.withLock { state in
+            Int(identifier) < state.fonts.count ? state.fonts[Int(identifier)] : nil
+        }
+    }
+}
+
+/// Glyph bitmaps that layout workers rasterize ahead of time, so the main thread only copies them.
+///
+/// A worker calls ``prefetch(_:)`` with the glyphs it laid out. The main thread calls ``take(_:)``
+/// when a frame needs a glyph that the atlas lacks, and ``noteEvicted(_:)`` when the atlas
+/// drops glyphs. A prefetched bitmap stays in the cache until the main thread takes it. If the
+/// prefetched bitmaps hold more bytes than the limit, the cache discards the oldest. A bitmap
+/// larger than the whole limit is not kept, so it never pushes out the others. The main thread
+/// then rasterizes such a glyph itself if a frame needs it.
+package final class GlyphBitmapCache: Sendable {
+    /// A prefetched bitmap and its neighbors in the order the bitmaps arrived.
+    private struct Entry {
+        var bitmap: GlyphBitmap
+        var older: GlyphKey?
+        var newer: GlyphKey?
+    }
+
+    private struct State {
+        var prefetched: [GlyphKey: Entry] = [:]
+        var oldest: GlyphKey?
+        var newest: GlyphKey?
+        var totalCost = 0
+        var rasterizing: Set<GlyphKey> = []
+        var inAtlas: Set<GlyphKey> = []
+        var rasterizedOnMainThreadCount = 0
+
+        mutating func insert(_ bitmap: GlyphBitmap, for key: GlyphKey) {
+            prefetched[key] = Entry(bitmap: bitmap, older: newest, newer: nil)
+            if let newest {
+                prefetched[newest]?.newer = key
+            } else {
+                oldest = key
+            }
+            newest = key
+            totalCost += bitmap.pixels.count
+        }
+
+        mutating func remove(_ key: GlyphKey) -> GlyphBitmap? {
+            guard let entry = prefetched.removeValue(forKey: key) else {
+                return nil
+            }
+            if let older = entry.older {
+                prefetched[older]?.newer = entry.newer
+            } else {
+                oldest = entry.newer
+            }
+            if let newer = entry.newer {
+                prefetched[newer]?.older = entry.older
+            } else {
+                newest = entry.older
+            }
+            totalCost -= entry.bitmap.pixels.count
+            return entry.bitmap
+        }
+    }
+
+    private let state = Mutex(State())
+    private let fontInstances: FontInstances
+    private let totalCostLimit: Int
+
+    /// Creates an empty cache.
+    ///
+    /// - Parameters:
+    ///   - fontInstances: The fonts that the keys identify.
+    ///   - totalCostLimit: The most bytes of prefetched bitmaps the cache holds.
+    package init(fontInstances: FontInstances, totalCostLimit: Int) {
+        self.fontInstances = fontInstances
+        self.totalCostLimit = totalCostLimit
+    }
+
+    /// The number of bitmaps that ``take(_:)`` rasterized because no worker had prefetched them.
+    package var rasterizedOnMainThreadCount: Int {
+        state.withLock { $0.rasterizedOnMainThreadCount }
+    }
+
+    /// The number of prefetched bitmaps that the main thread has not taken yet.
+    package var prefetchedCount: Int {
+        state.withLock { $0.prefetched.count }
+    }
+
+    /// The most older bitmaps that ``prefetch(_:)`` discards each time it holds the lock.
+    private static let discardsPerLock = 64
+
+    /// Rasterizes the glyphs that are neither prefetched nor in the atlas.
+    ///
+    /// Call it off the main thread. Two concurrent calls never rasterize the same glyph. Each
+    /// bitmap becomes available to ``take(_:)`` as soon as it is rasterized. Each time the call
+    /// holds the cache's lock, it handles one key and discards at most 64 older bitmaps, so
+    /// ``take(_:)`` never waits for a long list of keys or bitmaps.
+    package func prefetch(_ keys: some Sequence<GlyphKey>) {
+        for key in keys {
+            let isClaimed = state.withLock { state in
+                guard
+                    state.prefetched[key] == nil, !state.inAtlas.contains(key),
+                    !state.rasterizing.contains(key)
+                else {
+                    return false
+                }
+                state.rasterizing.insert(key)
+                return true
+            }
+            guard isClaimed else {
+                continue
+            }
+            let bitmap = rasterize(key)
+            var isHandled = false
+            while !isHandled {
+                isHandled = state.withLock { state in
+                    guard
+                        let bitmap, bitmap.pixels.count <= totalCostLimit,
+                        !state.inAtlas.contains(key), state.prefetched[key] == nil
+                    else {
+                        state.rasterizing.remove(key)
+                        return true
+                    }
+                    var discarded = 0
+                    while state.totalCost + bitmap.pixels.count > totalCostLimit,
+                        discarded < Self.discardsPerLock, let oldest = state.oldest
+                    {
+                        _ = state.remove(oldest)
+                        discarded += 1
+                    }
+                    guard state.totalCost + bitmap.pixels.count <= totalCostLimit else {
+                        return false
+                    }
+                    state.rasterizing.remove(key)
+                    state.insert(bitmap, for: key)
+                    return true
+                }
+            }
+        }
+    }
+
+    /// Removes and returns a glyph's bitmap for the atlas, and rasterizes it now if no worker did.
+    ///
+    /// From this call on, the cache treats the glyph as in the atlas and does not prefetch it
+    /// again until ``noteEvicted(_:)`` names it.
+    ///
+    /// - Returns: The bitmap, or `nil` if the key's font is unknown or
+    ///   ``GlyphRasterizer/bitmap(of:in:subpixelPosition:scale:)`` returns `nil` for the glyph.
+    ///   That covers a bitmap that is too large and a graphics context that Core Graphics cannot
+    ///   create. After `nil`, the cache does not treat the glyph as in the atlas, so a later call
+    ///   tries again.
+    package func take(_ key: GlyphKey) -> GlyphBitmap? {
+        let prefetched = state.withLock { state -> GlyphBitmap? in
+            state.inAtlas.insert(key)
+            return state.remove(key)
+        }
+        if let prefetched {
+            return prefetched
+        }
+        let bitmap = rasterize(key)
+        state.withLock { state in
+            if bitmap == nil {
+                state.inAtlas.remove(key)
+            } else {
+                state.rasterizedOnMainThreadCount += 1
+            }
+        }
+        return bitmap
+    }
+
+    /// Records that the atlas dropped glyphs, so that workers can prefetch them again.
+    package func noteEvicted(_ keys: some Sequence<GlyphKey>) {
+        let keys = Array(keys)
+        state.withLock { state in
+            for key in keys {
+                state.inAtlas.remove(key)
+            }
+        }
+    }
+
+    private func rasterize(_ key: GlyphKey) -> GlyphBitmap? {
+        guard let font = fontInstances.font(for: key.fontInstance) else {
+            return nil
+        }
+        return GlyphRasterizer.bitmap(
+            of: key.glyph,
+            in: font as CTFont,
+            subpixelPosition: key.subpixelPosition,
+            scale: CGFloat(key.scale)
+        )
+    }
+}

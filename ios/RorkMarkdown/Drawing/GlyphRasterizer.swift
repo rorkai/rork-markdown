@@ -1,0 +1,411 @@
+import CoreGraphics
+package import CoreText
+
+/// Identifies the bitmap of a glyph at one subpixel position and scale.
+package struct GlyphKey: Hashable, Sendable {
+    /// The identifier of the glyph's font in ``FontInstances``.
+    package var fontInstance: UInt32
+
+    /// The glyph's index in its font.
+    package var glyph: CGGlyph
+
+    /// The index of the horizontal subpixel position.
+    ///
+    /// ``GlyphRasterizer/subpixelPosition(forOriginAt:numberOfPositions:)`` returns it for an outline glyph. A color
+    /// glyph always has position 0.
+    package var subpixelPosition: UInt8
+
+    /// The number of device pixels in a point.
+    package var scale: UInt8
+
+    /// Creates the key of a glyph bitmap.
+    package init(fontInstance: UInt32, glyph: CGGlyph, subpixelPosition: UInt8 = 0, scale: UInt8) {
+        self.fontInstance = fontInstance
+        self.glyph = glyph
+        self.subpixelPosition = subpixelPosition
+        self.scale = scale
+    }
+}
+
+/// The size of a glyph's bitmap and where it goes relative to the glyph's origin.
+package struct GlyphMetrics: Equatable, Sendable {
+    /// The width in device pixels.
+    ///
+    /// A glyph without ink, such as a space, has a width of zero.
+    package var width: Int
+
+    /// The height in device pixels.
+    package var height: Int
+
+    /// The distance from the origin's pixel to the bitmap's left edge, in device pixels.
+    package var left: Int
+
+    /// The distance from the origin's pixel up to the bitmap's top edge, in device pixels.
+    package var top: Int
+
+    /// Whether the bitmap holds premultiplied BGRA color rather than one byte of coverage a pixel.
+    package var isColor: Bool
+
+    /// How far a color glyph's image lies to the right of its nearest pixel, in device pixels.
+    ///
+    /// The value is at least -0.5 and less than 0.5, and it is zero for an outline glyph.
+    package var imageOffsetX: CGFloat
+
+    /// How far a color glyph's image lies below its nearest pixel, in device pixels.
+    ///
+    /// The value is more than -0.5 and at most 0.5, and it is zero for an outline glyph.
+    package var imageOffsetY: CGFloat
+
+    /// Returns the pixel that holds the glyph's origin when Core Graphics draws it at a point.
+    ///
+    /// Core Graphics moves an outline glyph's origin 0.001 device pixels right and up, then down
+    /// to a whole pixel and left to one of a few subpixel positions. The bitmap already holds
+    /// the glyph at its subpixel position. A color glyph's image moves to the nearest pixel
+    /// instead (iOS 27.2 simulator, 2026-12-15). TextKit draws its text through Core Graphics,
+    /// so a bitmap copied to this pixel matches TextKit's drawing.
+    ///
+    /// Two cases can still land a pixel away. Core Graphics' own rounding error decides which
+    /// pixel gets an image corner that lies exactly halfway between two rows, and an outline
+    /// glyph's origin that lies exactly 0.001 device pixels from a pixel's edge. An outline in a
+    /// color font, such as a lone regional indicator or the `*` of a keycap in Apple Color Emoji,
+    /// moves to a grid of its own that this method does not reproduce.
+    ///
+    /// - Parameters:
+    ///   - point: The glyph's origin in points, with y growing downward.
+    ///   - scale: The number of device pixels in a point.
+    /// - Returns: The pixel's column and its row counted from the top. The bitmap's top left
+    ///   corner goes to `x + left` and `y - top`.
+    package func originPixel(forGlyphAt point: CGPoint, scale: CGFloat) -> (x: Int, y: Int) {
+        let x = point.x * scale
+        let y = point.y * scale
+        guard isColor else {
+            let tolerance = GlyphRasterizer.positionTolerance
+            return (Int((x + tolerance).rounded(.down)), Int((y - tolerance).rounded(.up)))
+        }
+        return (
+            Int((x + imageOffsetX + 0.5).rounded(.down)), Int((y + imageOffsetY - 0.5).rounded(.up))
+        )
+    }
+}
+
+/// A glyph's pixels as Core Text draws them, ready to copy into an atlas.
+package struct GlyphBitmap: Sendable {
+    /// The bitmap's size and position.
+    package var metrics: GlyphMetrics
+
+    /// The rows of pixels from the top, each ``bytesPerRow`` long.
+    package var pixels: [UInt8]
+
+    /// The number of bytes in one row of ``pixels``.
+    package var bytesPerRow: Int {
+        metrics.isColor ? metrics.width * 4 : metrics.width
+    }
+}
+
+/// Rasterizes glyphs with Core Text on any thread.
+package enum GlyphRasterizer {
+    /// The largest width or height of a bitmap, in device pixels.
+    package static let maximumSide = 1024
+
+    /// The transparent pixels around a glyph's ink, so that sampling at a bitmap's edge reads none.
+    static let padding = 2
+
+    /// The distance in device pixels that Core Graphics moves an outline glyph's origin right and
+    /// up before it rounds the origin.
+    ///
+    /// An origin that layout arithmetic leaves a hair short of a pixel, such as 59.9999, therefore
+    /// draws as if it were on the pixel (iOS 27.2 simulator, 2026-12-15).
+    static let positionTolerance: CGFloat = 0.001
+
+    /// Returns whether Core Text draws a glyph as a color image rather than as an outline in the
+    /// text color.
+    ///
+    /// A glyph counts as a color image if its font has color glyphs and no outline for it, which
+    /// is how Apple Color Emoji stores its images. A color font can hold outlines too. Apple Color
+    /// Emoji draws a lone regional indicator, such as the first half of a flag that is still
+    /// streaming in, as an outline. This method does not read color layers in a `COLR` table, so
+    /// a glyph with such layers rasterizes as its outline. Of the fonts that iOS 26.5 ships for
+    /// text, only Apple Color Emoji has color glyphs (simulator, 2026-12-15).
+    package static func isColorGlyph(_ glyph: CGGlyph, in font: CTFont) -> Bool {
+        CTFontGetSymbolicTraits(font).contains(.traitColorGlyphs)
+            && CTFontCreatePathForGlyph(font, glyph, nil) == nil
+    }
+
+    /// Returns the number of horizontal subpixel positions that Core Graphics draws a font's
+    /// outline glyphs at.
+    ///
+    /// Core Graphics uses fewer positions for larger text. It measures the font's size in device
+    /// pixels and multiplies it by how much the font's matrix stretches x. That stretch is 1
+    /// divided by the length in glyph space of one unit along x in device space, which is
+    /// |ad − bc| / hypot(b, d) for a matrix that is not singular. A font of at least 100/3 device
+    /// pixels has one position, a font of at least 50/3 has two, and a smaller font has three.
+    /// This matched Core Graphics for the matrices the tests cover, which scale and shear (iOS
+    /// 27.2 simulator, 2026-12-15).
+    ///
+    /// - Parameters:
+    ///   - font: The font that draws the glyphs.
+    ///   - scale: The number of device pixels in a point.
+    /// - Returns: 1, 2 or 3.
+    package static func numberOfSubpixelPositions(for font: CTFont, scale: CGFloat) -> Int {
+        let matrix = CTFontGetMatrix(font)
+        let length = hypot(matrix.b, matrix.d)
+        let stretch = length > 0 ? abs(matrix.a * matrix.d - matrix.b * matrix.c) / length : 0
+        let pixels = CTFontGetSize(font) * stretch * scale
+        if pixels >= 100 / 3 {
+            return 1
+        }
+        return pixels >= 50 / 3 ? 2 : 3
+    }
+
+    /// Returns the subpixel position that Core Graphics draws an outline glyph at.
+    ///
+    /// - Parameters:
+    ///   - x: The glyph's horizontal origin in device pixels.
+    ///   - numberOfPositions: The number of positions for the glyph's font. Get it from
+    ///     ``numberOfSubpixelPositions(for:scale:)``.
+    /// - Returns: The index of the position, from 0 up to `numberOfPositions - 1`. The positions
+    ///   divide a pixel into equal parts, and the glyph moves left to the start of its part.
+    package static func subpixelPosition(forOriginAt x: CGFloat, numberOfPositions: Int) -> UInt8 {
+        let x = x + positionTolerance
+        let part = Int(((x - x.rounded(.down)) * CGFloat(numberOfPositions)).rounded(.down))
+        return UInt8(min(numberOfPositions - 1, part))
+    }
+
+    /// Rasterizes a glyph with its origin at one of its subpixel positions.
+    ///
+    /// An outline glyph is drawn in the middle of its part of the pixel, with the default text
+    /// settings. Core Graphics then moves it to the start of that part, as it does when it draws
+    /// the glyph in place. A color glyph is drawn with its image's corner already on the nearest
+    /// pixel, because Core Graphics can round a corner that lies exactly halfway between two
+    /// pixels one way inside the bitmap and the other way in place.
+    ///
+    /// The bitmap holds every pixel that Core Text paints for the glyph, with ``padding`` around
+    /// them. To find those pixels, an outline glyph is drawn into the bounds that its font reports
+    /// joined with the bounds of its outline, because some fonts report bounds that leave part of
+    /// the outline out, such as Arial for ŉ. A font with color glyphs can draw its outline glyphs
+    /// away from both. At 17 points, Apple Color Emoji drew the `*` of a keycap smaller and about
+    /// 6 points lower than its outline (iOS 27.2 simulator, 2026-12-15). For such a font, the
+    /// glyph is drawn into those bounds with half the font size added on each side. A color
+    /// glyph is drawn into the bounds of its image.
+    ///
+    /// - Parameters:
+    ///   - glyph: The glyph's index in `font`.
+    ///   - font: The font that draws the glyph.
+    ///   - subpixelPosition: The index of the horizontal subpixel position. Get it from
+    ///     ``subpixelPosition(forOriginAt:numberOfPositions:)``. A color glyph ignores it.
+    ///   - scale: The number of device pixels in a point.
+    /// - Returns: The bitmap. It is empty for a glyph that paints no pixel. It is `nil` if the
+    ///   bitmap or the area that the glyph is drawn into would be wider or taller than
+    ///   ``maximumSide``, or if Core Graphics cannot create its context.
+    package static func bitmap(
+        of glyph: CGGlyph,
+        in font: CTFont,
+        subpixelPosition: UInt8,
+        scale: CGFloat
+    ) -> GlyphBitmap? {
+        var glyph = glyph
+        var bounds = CGRect.zero
+        let isColor = isColorGlyph(glyph, in: font)
+        CTFontGetBoundingRectsForGlyphs(
+            isColor ? imageFont(for: font) : font,
+            .horizontal,
+            &glyph,
+            &bounds,
+            1
+        )
+        if !isColor, let outline = CTFontCreatePathForGlyph(font, glyph, nil), !outline.isEmpty {
+            let outlineBounds = outline.boundingBoxOfPath
+            bounds = bounds.isEmpty ? outlineBounds : bounds.union(outlineBounds)
+        }
+        guard !bounds.isEmpty, bounds.width.isFinite, bounds.height.isFinite else {
+            return emptyBitmap(isColor: isColor)
+        }
+        if !isColor, CTFontGetSymbolicTraits(font).contains(.traitColorGlyphs) {
+            let margin = CTFontGetSize(font) / 2
+            bounds = bounds.insetBy(dx: -margin, dy: -margin)
+        }
+        let deviceBounds = CGRect(
+            x: bounds.minX * scale,
+            y: bounds.minY * scale,
+            width: bounds.width * scale,
+            height: bounds.height * scale
+        )
+        let limit = CGFloat(1 << 24)
+        guard
+            deviceBounds.width <= CGFloat(maximumSide), deviceBounds.height <= CGFloat(maximumSide),
+            abs(deviceBounds.minX) < limit, abs(deviceBounds.minY) < limit
+        else {
+            return nil
+        }
+        let count = numberOfSubpixelPositions(for: font, scale: scale)
+        let offset = isColor ? 0 : (CGFloat(subpixelPosition) + 0.5) / CGFloat(count)
+        let left = Int((deviceBounds.minX + offset).rounded(.down)) - padding
+        let right = Int((deviceBounds.maxX + offset).rounded(.up)) + padding
+        let bottom = Int(deviceBounds.minY.rounded(.down)) - padding
+        let top = Int(deviceBounds.maxY.rounded(.up)) + padding
+        let width = right - left
+        let height = top - bottom
+        guard width <= maximumSide, height <= maximumSide else {
+            return nil
+        }
+        let imageOffsetX = isColor ? distanceToNearestPixel(deviceBounds.minX) : 0
+        let imageOffsetY = isColor ? distanceToNearestPixel(deviceBounds.minY) : 0
+        let metrics = GlyphMetrics(
+            width: width,
+            height: height,
+            left: left,
+            top: top,
+            isColor: isColor,
+            imageOffsetX: imageOffsetX,
+            imageOffsetY: -imageOffsetY
+        )
+        var pixels = [UInt8](repeating: 0, count: (isColor ? width * 4 : width) * height)
+        let isDrawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard
+                let context = context(
+                    for: buffer.baseAddress,
+                    width: width,
+                    height: height,
+                    isColor: isColor
+                )
+            else {
+                return false
+            }
+            context.translateBy(x: CGFloat(-left) + offset, y: CGFloat(-bottom))
+            context.scaleBy(x: scale, y: scale)
+            var origin = CGPoint(x: -imageOffsetX / scale, y: -imageOffsetY / scale)
+            CTFontDrawGlyphs(font, &glyph, &origin, 1, context)
+            return true
+        }
+        guard isDrawn else {
+            return nil
+        }
+        guard let ink = inkBounds(of: pixels, width: width, height: height, isColor: isColor) else {
+            return emptyBitmap(isColor: isColor)
+        }
+        guard
+            ink.columns.count + 2 * padding <= maximumSide,
+            ink.rows.count + 2 * padding <= maximumSide
+        else {
+            return nil
+        }
+        return cropped(GlyphBitmap(metrics: metrics, pixels: pixels), to: ink)
+    }
+
+    private static func emptyBitmap(isColor: Bool) -> GlyphBitmap {
+        let metrics = GlyphMetrics(
+            width: 0,
+            height: 0,
+            left: 0,
+            top: 0,
+            isColor: isColor,
+            imageOffsetX: 0,
+            imageOffsetY: 0
+        )
+        return GlyphBitmap(metrics: metrics, pixels: [])
+    }
+
+    /// Returns the columns and the rows from the top that hold a pixel with any coverage, or
+    /// `nil` if no pixel has any.
+    private static func inkBounds(
+        of pixels: [UInt8],
+        width: Int,
+        height: Int,
+        isColor: Bool
+    ) -> (columns: ClosedRange<Int>, rows: ClosedRange<Int>)? {
+        let bytesPerPixel = isColor ? 4 : 1
+        let alpha = isColor ? 3 : 0
+        var columns: ClosedRange<Int>?
+        var rows: ClosedRange<Int>?
+        for row in 0..<height {
+            let start = row * width * bytesPerPixel + alpha
+            var first: Int?
+            var last = 0
+            for column in 0..<width where pixels[start + column * bytesPerPixel] != 0 {
+                first = first ?? column
+                last = column
+            }
+            guard let first else {
+                continue
+            }
+            let lowest = min(columns?.lowerBound ?? first, first)
+            columns = lowest...max(columns?.upperBound ?? last, last)
+            rows = (rows?.lowerBound ?? row)...row
+        }
+        guard let columns, let rows else {
+            return nil
+        }
+        return (columns, rows)
+    }
+
+    /// Returns the part of a bitmap that holds its ink, with ``padding`` around it.
+    private static func cropped(
+        _ bitmap: GlyphBitmap,
+        to ink: (columns: ClosedRange<Int>, rows: ClosedRange<Int>)
+    ) -> GlyphBitmap {
+        var metrics = bitmap.metrics
+        let bytesPerPixel = metrics.isColor ? 4 : 1
+        metrics.width = ink.columns.count + 2 * padding
+        metrics.height = ink.rows.count + 2 * padding
+        metrics.left += ink.columns.lowerBound - padding
+        metrics.top -= ink.rows.lowerBound - padding
+        let rowLength = ink.columns.count * bytesPerPixel
+        var pixels = [UInt8](repeating: 0, count: metrics.width * metrics.height * bytesPerPixel)
+        for (index, row) in ink.rows.enumerated() {
+            let source = row * bitmap.bytesPerRow + ink.columns.lowerBound * bytesPerPixel
+            let target = ((index + padding) * metrics.width + padding) * bytesPerPixel
+            pixels[target..<target + rowLength] = bitmap.pixels[source..<source + rowLength]
+        }
+        return GlyphBitmap(metrics: metrics, pixels: pixels)
+    }
+
+    /// Returns a font that reports the bounds of the color images that a font draws.
+    ///
+    /// Core Text draws a color image at the font's size and ignores the font's matrix, but it
+    /// reports the image's bounds with the matrix applied. A font with a matrix of 0.75 reported
+    /// bounds that cut off 22% of the image's ink (iOS 27.2 simulator, 2026-12-15). A fallback
+    /// font for emoji takes the matrix of the font it falls back from.
+    private static func imageFont(for font: CTFont) -> CTFont {
+        guard !CTFontGetMatrix(font).isIdentity else {
+            return font
+        }
+        var identity = CGAffineTransform.identity
+        return CTFontCreateCopyWithAttributes(font, 0, &identity, nil)
+    }
+
+    private static func distanceToNearestPixel(_ value: CGFloat) -> CGFloat {
+        value - (value + 0.5).rounded(.down)
+    }
+
+    private static func context(
+        for data: UnsafeMutableRawPointer?,
+        width: Int,
+        height: Int,
+        isColor: Bool
+    ) -> CGContext? {
+        if isColor {
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB) else {
+                return nil
+            }
+            return CGContext(
+                data: data,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
+                    | CGBitmapInfo.byteOrder32Little.rawValue
+            )
+        }
+        return CGContext(
+            data: data,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width,
+            space: CGColorSpaceCreateDeviceGray(),
+            bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue
+        )
+    }
+}

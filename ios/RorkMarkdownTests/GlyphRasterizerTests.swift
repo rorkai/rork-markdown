@@ -1,0 +1,430 @@
+import CoreGraphics
+import CoreText
+import RorkMarkdown
+import Testing
+import UIKit
+
+@Test(
+    "A glyph's bitmap copied to its origin pixel matches Core Text drawing the glyph in place",
+    arguments: [CGFloat(2), CGFloat(3)]
+)
+func bitmapMatchesDrawingInPlace(scale: CGFloat) throws {
+    var threeQuarters = CGAffineTransform(scaleX: 0.75, y: 0.75)
+    var slanted = CGAffineTransform(a: 1, b: 0, c: 0.25, d: 1, tx: 0, ty: 0)
+    var tilted = CGAffineTransform(a: 1, b: 0.25, c: 0, d: 1, tx: 0, ty: 0)
+    let samples: [(CTFont, String)] = [
+        (UIFont.systemFont(ofSize: 17) as CTFont, "agW"),
+        (UIFont.italicSystemFont(ofSize: 15.5) as CTFont, "fy"),
+        (UIFont.preferredFont(forTextStyle: .caption2) as CTFont, "ag"),
+        (UIFont.systemFont(ofSize: 5) as CTFont, "ag"),
+        (CTFontCreateWithName("Helvetica" as CFString, 11, &threeQuarters), "a"),
+        (CTFontCreateWithName("Helvetica" as CFString, 11, &slanted), "a"),
+        (CTFontCreateWithName("Helvetica" as CFString, 17, &tilted), "a"),
+        (CTFontCreateWithName("ArialMT" as CFString, 36, nil), "ŉ"),
+        (CTFontCreateWithName("Zapfino" as CFString, 20, nil), "ţ"),
+        (CTFontCreateWithName("PingFangSC-Regular" as CFString, 17, nil), "文字"),
+        (CTFontCreateWithName("AppleColorEmoji" as CFString, 20.5, nil), "😀🚀"),
+        (CTFontCreateWithName("AppleColorEmoji" as CFString, 10, nil), "😀"),
+        (CTFontCreateWithName("AppleColorEmoji" as CFString, 25, nil), "😀"),
+        (CTFontCreateWithName("AppleColorEmoji" as CFString, 17, &threeQuarters), "😀"),
+        (CTFontCreateWithName("AppleColorEmoji" as CFString, 17, &slanted), "😀"),
+        (CTFontCreateWithName("Helvetica" as CFString, 96, nil), "."),
+    ]
+    let left = 30 * scale
+    let baseline = 60 * scale
+    let fractions: [CGFloat] = (0..<16).map { (CGFloat($0) + 0.5) / 16 }
+    let edgesX: [CGFloat] = [1 / 3, 2 / 3, 0.4995, 0.9995]
+    let edgesY: [CGFloat] = [0.0005, 0.5, 0.9995]
+    var origins: [CGPoint] = []
+    for fraction in fractions {
+        origins.append(CGPoint(x: left + fraction, y: baseline + 1.3))
+        origins.append(CGPoint(x: left + 1.6, y: baseline + fraction))
+    }
+    for edge in edgesX {
+        origins.append(CGPoint(x: left + edge, y: baseline + 1.3))
+    }
+    for edge in edgesY {
+        origins.append(CGPoint(x: left + 1.6, y: baseline + edge))
+    }
+    for (font, text) in samples {
+        let count = GlyphRasterizer.numberOfSubpixelPositions(for: font, scale: scale)
+        for glyph in glyphs(of: text, in: font) {
+            let isColor = GlyphRasterizer.isColorGlyph(glyph, in: font)
+            for pixel in origins {
+                let point = CGPoint(x: pixel.x / scale, y: pixel.y / scale)
+                let position =
+                    isColor
+                    ? 0
+                    : GlyphRasterizer.subpixelPosition(
+                        forOriginAt: pixel.x,
+                        numberOfPositions: count
+                    )
+                let bitmap = try #require(
+                    GlyphRasterizer.bitmap(
+                        of: glyph,
+                        in: font,
+                        subpixelPosition: position,
+                        scale: scale
+                    )
+                )
+                let canvas = Canvas(scale: scale)
+                let origin = bitmap.metrics.originPixel(forGlyphAt: point, scale: scale)
+                #expect(
+                    canvas.copying(bitmap, to: origin)
+                        == canvas.drawing(glyph, font: font, at: point),
+                    "glyph \(glyph) of \(CTFontCopyPostScriptName(font)) at \(CTFontGetSize(font)) points, origin \(pixel) in pixels"
+                )
+            }
+        }
+    }
+}
+
+@Test(
+    "A color glyph's image that lies within a hair of halfway between two pixels lands where Core Text puts it",
+    arguments: [CGFloat(2), CGFloat(3)]
+)
+func colorImagesRoundLikeCoreText(scale: CGFloat) throws {
+    let fractions = [0, 0.25, 0.4985, 0.499, 0.4995, 0.5005, 0.501, 0.5015]
+    for size in [CGFloat(10), 17, 25, 33] {
+        let font = CTFontCreateWithName("AppleColorEmoji" as CFString, size, nil)
+        let glyph = try #require(glyphs(of: "😀", in: font).first)
+        var bounds = CGRect.zero
+        var glyphs = [glyph]
+        CTFontGetBoundingRectsForGlyphs(font, .horizontal, &glyphs, &bounds, 1)
+        let bitmap = try #require(
+            GlyphRasterizer.bitmap(of: glyph, in: font, subpixelPosition: 0, scale: scale)
+        )
+        for fractionX in fractions {
+            for fractionY in fractions {
+                let corner = CGPoint(
+                    x: 10 + fractionX,
+                    y: CGFloat(Canvas(scale: scale).side) - 10 + fractionY
+                )
+                let pixel = CGPoint(
+                    x: corner.x - bounds.minX * scale,
+                    y: corner.y + bounds.minY * scale
+                )
+                let point = CGPoint(x: pixel.x / scale, y: pixel.y / scale)
+                let canvas = Canvas(scale: scale)
+                let origin = bitmap.metrics.originPixel(forGlyphAt: point, scale: scale)
+                #expect(
+                    canvas.copying(bitmap, to: origin)
+                        == canvas.drawing(glyph, font: font, at: point),
+                    "\(size) points, image corner at \(corner) in pixels"
+                )
+            }
+        }
+    }
+}
+
+@Test(
+    "The bitmap of an outline in a color font covers all the ink that Core Text paints for it",
+    arguments: [CGFloat(2), CGFloat(3)]
+)
+func colorFontOutlinesKeepTheirInk(scale: CGFloat) throws {
+    let font = CTFontCreateForString(
+        UIFont.systemFont(ofSize: 17) as CTFont,
+        "*\u{FE0F}" as CFString,
+        CFRange(location: 0, length: 2)
+    )
+    let count = GlyphRasterizer.numberOfSubpixelPositions(for: font, scale: scale)
+    for glyph in glyphs(of: "*#1", in: font) {
+        #expect(!GlyphRasterizer.isColorGlyph(glyph, in: font))
+        for fraction in [CGFloat(0), 0.25, 0.5, 0.75] {
+            let pixel = CGPoint(x: 30 * scale + fraction, y: 60 * scale + fraction)
+            let point = CGPoint(x: pixel.x / scale, y: pixel.y / scale)
+            let position = GlyphRasterizer.subpixelPosition(
+                forOriginAt: pixel.x,
+                numberOfPositions: count
+            )
+            let bitmap = try #require(
+                GlyphRasterizer.bitmap(
+                    of: glyph,
+                    in: font,
+                    subpixelPosition: position,
+                    scale: scale
+                )
+            )
+            let origin = bitmap.metrics.originPixel(forGlyphAt: point, scale: scale)
+            let canvas = Canvas(scale: scale)
+            let drawn = try #require(
+                canvas.inkBounds(of: canvas.drawing(glyph, font: font, at: point))
+            )
+            let copied = try #require(canvas.inkBounds(of: canvas.copying(bitmap, to: origin)))
+            #expect(
+                copied.insetBy(dx: -1, dy: -1).contains(drawn),
+                "glyph \(glyph) at \(pixel) in pixels, Core Text ink \(drawn), bitmap ink \(copied)"
+            )
+        }
+    }
+}
+
+@Test("A regional indicator without its pair is an outline in the text color, not a color image")
+func loneRegionalIndicatorsAreOutlines() throws {
+    let font = CTFontCreateWithName("AppleColorEmoji" as CFString, 17, nil)
+    let indicator = try #require(glyphs(of: "🇦", in: font).first)
+    let face = try #require(glyphs(of: "😀", in: font).first)
+    #expect(!GlyphRasterizer.isColorGlyph(indicator, in: font))
+    #expect(GlyphRasterizer.isColorGlyph(face, in: font))
+    let bitmap = try #require(
+        GlyphRasterizer.bitmap(of: indicator, in: font, subpixelPosition: 0, scale: 2)
+    )
+    #expect(!bitmap.metrics.isColor && bitmap.bytesPerRow == bitmap.metrics.width)
+}
+
+@Test("A glyph that paints no pixel has an empty bitmap even when its font reports bounds")
+func inklessGlyphsHaveEmptyBitmaps() throws {
+    let font = CTFontCreateWithName("HoeflerText-Regular" as CFString, 17, nil)
+    var glyph = try #require(glyphs(of: "\u{0338}", in: font).first)
+    var bounds = CGRect.zero
+    CTFontGetBoundingRectsForGlyphs(font, .horizontal, &glyph, &bounds, 1)
+    #expect(!bounds.isEmpty)
+    let bitmap = try #require(
+        GlyphRasterizer.bitmap(of: glyph, in: font, subpixelPosition: 0, scale: 2)
+    )
+    #expect(bitmap.metrics.width == 0 && bitmap.pixels.isEmpty)
+}
+
+@Test("A bitmap is never wider or taller than the maximum side once its padding returns")
+func bitmapsStayWithinTheMaximumSide() {
+    let font = CTFontCreateWithName("Georgia-Italic" as CFString, 334, nil)
+    let side = GlyphRasterizer.maximumSide
+    for glyph in glyphs(of: "M", in: font) {
+        let bitmap = GlyphRasterizer.bitmap(of: glyph, in: font, subpixelPosition: 0, scale: 3)
+        #expect(bitmap.map { $0.metrics.width <= side && $0.metrics.height <= side } ?? true)
+    }
+}
+
+@Test("A glyph too large for any bitmap returns nil instead of trapping")
+func hugeGlyphsReturnNil() {
+    let font = CTFontCreateWithName("Helvetica" as CFString, 1e20, nil)
+    for glyph in glyphs(of: "A", in: font) {
+        #expect(GlyphRasterizer.bitmap(of: glyph, in: font, subpixelPosition: 0, scale: 2) == nil)
+    }
+}
+
+@Test("Glyphs that workers prefetch reach the main thread without being rasterized there")
+func prefetchedGlyphsSkipTheMainThread() async throws {
+    let fontInstances = FontInstances()
+    let font = UIFont.systemFont(ofSize: 17)
+    let identifier = fontInstances.identifier(for: font)
+    let keys = glyphs(of: "The quick brown fox jumps over the lazy dog", in: font as CTFont).map {
+        GlyphKey(fontInstance: identifier, glyph: $0, scale: 3)
+    }
+    let cache = GlyphBitmapCache(fontInstances: fontInstances, totalCostLimit: 1 << 20)
+    await withTaskGroup(of: Void.self) { group in
+        for worker in 0..<4 {
+            group.addTask {
+                cache.prefetch(worker.isMultiple(of: 2) ? keys : keys.reversed())
+            }
+        }
+    }
+    for key in Set(keys) {
+        let taken = try #require(cache.take(key))
+        let rasterized = try #require(
+            GlyphRasterizer.bitmap(
+                of: key.glyph,
+                in: font as CTFont,
+                subpixelPosition: 0,
+                scale: 3
+            )
+        )
+        #expect(taken.pixels == rasterized.pixels && taken.metrics == rasterized.metrics)
+    }
+    #expect(cache.rasterizedOnMainThreadCount == 0)
+    #expect(cache.prefetchedCount == 0)
+}
+
+@Test("Prefetched bitmaps over the cost limit are discarded oldest first")
+func oldestBitmapsAreDiscardedFirst() throws {
+    let fontInstances = FontInstances()
+    let font = UIFont.systemFont(ofSize: 40)
+    let identifier = fontInstances.identifier(for: font)
+    let keys = glyphs(of: "MWQ", in: font as CTFont).map {
+        GlyphKey(fontInstance: identifier, glyph: $0, scale: 3)
+    }
+    let costs = try keys.map {
+        try #require(
+            GlyphRasterizer.bitmap(
+                of: $0.glyph,
+                in: font as CTFont,
+                subpixelPosition: 0,
+                scale: 3
+            )
+        ).pixels.count
+    }
+    let cache = GlyphBitmapCache(fontInstances: fontInstances, totalCostLimit: costs[1] + costs[2])
+    for key in keys {
+        cache.prefetch([key])
+    }
+    #expect(cache.prefetchedCount == 2)
+    _ = cache.take(keys[1])
+    _ = cache.take(keys[2])
+    #expect(cache.rasterizedOnMainThreadCount == 0)
+    _ = cache.take(keys[0])
+    #expect(cache.rasterizedOnMainThreadCount == 1)
+}
+
+@Test("A bitmap larger than the whole cost limit leaves the prefetched bitmaps in place")
+func oversizedBitmapsAreNotKept() throws {
+    let fontInstances = FontInstances()
+    let font = UIFont.systemFont(ofSize: 17)
+    let emoji = CTFontCreateWithName("AppleColorEmoji" as CFString, 17, nil)
+    let identifier = fontInstances.identifier(for: font)
+    let letters = glyphs(of: "abc", in: font as CTFont).map {
+        GlyphKey(fontInstance: identifier, glyph: $0, scale: 2)
+    }
+    let face = try #require(glyphs(of: "😀", in: emoji).first)
+    let large = GlyphKey(
+        fontInstance: fontInstances.identifier(for: emoji as UIFont),
+        glyph: face,
+        scale: 2
+    )
+    let cache = GlyphBitmapCache(fontInstances: fontInstances, totalCostLimit: 4096)
+    cache.prefetch(letters)
+    #expect(cache.prefetchedCount == 3)
+    cache.prefetch([large])
+    #expect(cache.prefetchedCount == 3)
+}
+
+@Test("A bitmap that fills the whole cost limit displaces more than 64 older bitmaps")
+func fullSizeBitmapsDisplaceManyOlderOnes() throws {
+    let fontInstances = FontInstances()
+    let font = UIFont.systemFont(ofSize: 17)
+    let emoji = CTFontCreateWithName("AppleColorEmoji" as CFString, 80, nil)
+    let identifier = fontInstances.identifier(for: font)
+    let text = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    let letters = glyphs(of: text, in: font as CTFont)
+    let small = letters.flatMap { glyph in
+        [UInt8(2), 3].map { GlyphKey(fontInstance: identifier, glyph: glyph, scale: $0) }
+    }
+    let face = try #require(glyphs(of: "😀", in: emoji).first)
+    let cost = try #require(
+        GlyphRasterizer.bitmap(of: face, in: emoji, subpixelPosition: 0, scale: 3)
+    ).pixels.count
+    let large = GlyphKey(
+        fontInstance: fontInstances.identifier(for: emoji as UIFont),
+        glyph: face,
+        scale: 3
+    )
+    let cache = GlyphBitmapCache(fontInstances: fontInstances, totalCostLimit: cost)
+    cache.prefetch(small)
+    try #require(small.count > 64 && cache.prefetchedCount == small.count)
+    cache.prefetch([large])
+    #expect(cache.prefetchedCount == 1)
+    _ = cache.take(large)
+    #expect(cache.rasterizedOnMainThreadCount == 0)
+}
+
+@Test("Workers prefetch a glyph again only after the atlas evicts it")
+func evictedGlyphsArePrefetchedAgain() throws {
+    let fontInstances = FontInstances()
+    let font = UIFont.systemFont(ofSize: 17)
+    let glyph = try #require(glyphs(of: "a", in: font as CTFont).first)
+    let key = GlyphKey(fontInstance: fontInstances.identifier(for: font), glyph: glyph, scale: 2)
+    let cache = GlyphBitmapCache(fontInstances: fontInstances, totalCostLimit: 1 << 20)
+    _ = cache.take(key)
+    cache.prefetch([key])
+    #expect(cache.prefetchedCount == 0)
+    cache.noteEvicted([key])
+    cache.prefetch([key])
+    #expect(cache.prefetchedCount == 1)
+}
+
+@Test("A glyph that the main thread fails to rasterize is not treated as in the atlas")
+func failedTakesLeaveTheAtlas() throws {
+    let fontInstances = FontInstances()
+    let font = UIFont.systemFont(ofSize: 17)
+    let glyph = try #require(glyphs(of: "a", in: font as CTFont).first)
+    let key = GlyphKey(fontInstance: 0, glyph: glyph, scale: 2)
+    let cache = GlyphBitmapCache(fontInstances: fontInstances, totalCostLimit: 1 << 20)
+    #expect(cache.take(key) == nil)
+    #expect(cache.rasterizedOnMainThreadCount == 0)
+    #expect(fontInstances.identifier(for: font) == key.fontInstance)
+    cache.prefetch([key])
+    #expect(cache.prefetchedCount == 1)
+}
+
+private func glyphs(of text: String, in font: CTFont) -> [CGGlyph] {
+    let characters = Array(text.utf16)
+    var glyphs = [CGGlyph](repeating: 0, count: characters.count)
+    CTFontGetGlyphsForCharacters(font, characters, &glyphs, characters.count)
+    return glyphs.filter { $0 != 0 }
+}
+
+/// A square of premultiplied RGBA pixels in sRGB, 80 points on a side.
+///
+/// It holds every sample glyph whole, so a comparison sees all of the glyph's ink.
+private struct Canvas {
+    let side: Int
+    let scale: CGFloat
+
+    init(scale: CGFloat) {
+        side = Int(80 * scale)
+        self.scale = scale
+    }
+
+    /// Draws a glyph with Core Text at a point measured from the top left, in points.
+    func drawing(_ glyph: CGGlyph, font: CTFont, at point: CGPoint) -> [UInt8] {
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        pixels.withUnsafeMutableBytes { buffer in
+            guard
+                let space = CGColorSpace(name: CGColorSpace.sRGB),
+                let context = CGContext(
+                    data: buffer.baseAddress,
+                    width: side,
+                    height: side,
+                    bitsPerComponent: 8,
+                    bytesPerRow: side * 4,
+                    space: space,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                )
+            else {
+                return
+            }
+            context.scaleBy(x: scale, y: scale)
+            var glyph = glyph
+            var position = CGPoint(x: point.x, y: CGFloat(side) / scale - point.y)
+            CTFontDrawGlyphs(font, &glyph, &position, 1, context)
+        }
+        return pixels
+    }
+
+    /// Returns the smallest rectangle of whole pixels that holds every pixel with any alpha, or
+    /// `nil` if no pixel has any.
+    func inkBounds(of pixels: [UInt8]) -> CGRect? {
+        var ink = CGRect.null
+        for y in 0..<side {
+            for x in 0..<side where pixels[(y * side + x) * 4 + 3] != 0 {
+                ink = ink.union(CGRect(x: x, y: y, width: 1, height: 1))
+            }
+        }
+        return ink.isNull ? nil : ink
+    }
+
+    /// Copies a glyph's bitmap onto an empty canvas, with the glyph's origin at a pixel.
+    func copying(_ bitmap: GlyphBitmap, to origin: (x: Int, y: Int)) -> [UInt8] {
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        let metrics = bitmap.metrics
+        for row in 0..<metrics.height {
+            for column in 0..<metrics.width {
+                let x = origin.x + metrics.left + column
+                let y = origin.y - metrics.top + row
+                guard (0..<side).contains(x), (0..<side).contains(y) else {
+                    continue
+                }
+                let target = (y * side + x) * 4
+                if metrics.isColor {
+                    let source = row * bitmap.bytesPerRow + column * 4
+                    pixels[target] = bitmap.pixels[source + 2]
+                    pixels[target + 1] = bitmap.pixels[source + 1]
+                    pixels[target + 2] = bitmap.pixels[source]
+                    pixels[target + 3] = bitmap.pixels[source + 3]
+                } else {
+                    pixels[target + 3] = bitmap.pixels[row * bitmap.bytesPerRow + column]
+                }
+            }
+        }
+        return pixels
+    }
+}
