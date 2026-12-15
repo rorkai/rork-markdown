@@ -114,7 +114,7 @@ fn text_that_resolves_into_an_empty_link_changes_through_an_update() {
     assert!(
         matches!(
             operations.as_slice(),
-            [Operation::Update { index: 1, kind, .. }] if *kind == RecordKind::Link as u16
+            [Operation::Update { index: 1, kind, .. }] if *kind == u16::from(RecordKind::Link)
         ),
         "{operations:?}"
     );

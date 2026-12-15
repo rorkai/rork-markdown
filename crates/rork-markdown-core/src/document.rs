@@ -1,4 +1,6 @@
 use std::collections::HashMap;
+use std::error::Error;
+use std::fmt;
 use std::hash::{BuildHasher, RandomState};
 
 use crate::memory;
@@ -77,6 +79,63 @@ impl RecordKind {
         }
     }
 }
+
+impl From<RecordKind> for u16 {
+    fn from(kind: RecordKind) -> Self {
+        kind as Self
+    }
+}
+
+impl TryFrom<u16> for RecordKind {
+    type Error = InvalidRecordKind;
+
+    /// Returns the kind that patch format 1.0 gives the number `value`.
+    fn try_from(value: u16) -> Result<Self, Self::Error> {
+        Ok(match value {
+            1 => Self::Paragraph,
+            2 => Self::Heading,
+            3 => Self::Quote,
+            4 => Self::List,
+            5 => Self::Item,
+            6 => Self::Code,
+            7 => Self::Math,
+            8 => Self::Table,
+            9 => Self::Row,
+            10 => Self::Cell,
+            11 => Self::ThematicBreak,
+            12 => Self::Html,
+            32 => Self::Text,
+            33 => Self::Replaced,
+            34 => Self::Emphasis,
+            35 => Self::Strong,
+            36 => Self::Strikethrough,
+            37 => Self::CodeSpan,
+            38 => Self::Link,
+            39 => Self::Image,
+            40 => Self::InlineMath,
+            41 => Self::InlineHtml,
+            _ => return Err(InvalidRecordKind { value }),
+        })
+    }
+}
+
+/// The error for a number that patch format 1.0 gives no [`RecordKind`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct InvalidRecordKind {
+    value: u16,
+}
+
+impl fmt::Display for InvalidRecordKind {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "patch format 1.0 has no record kind {}",
+            self.value
+        )
+    }
+}
+
+impl Error for InvalidRecordKind {}
 
 /// One node of a block's tree, laid out as patch format 1.0 lays out a record.
 ///
@@ -241,4 +300,21 @@ pub struct Document {
     pub plain_text_from: Option<u32>,
     /// The strings that the records reference.
     pub strings: Strings,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RecordKind;
+
+    #[test]
+    fn each_record_kind_converts_from_its_own_number_only() {
+        let mut kinds = 0;
+        for value in 0..=u16::MAX {
+            if let Ok(kind) = RecordKind::try_from(value) {
+                assert_eq!(u16::from(kind), value);
+                kinds += 1;
+            }
+        }
+        assert_eq!(kinds, 22);
+    }
 }

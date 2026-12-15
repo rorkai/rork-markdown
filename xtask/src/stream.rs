@@ -66,7 +66,7 @@ pub fn model(document: &Document) -> String {
             let _ = write!(
                 text,
                 " ({} {} {} {} {}..{} {values:?} {strings:?})",
-                record.kind as u16,
+                u16::from(record.kind),
                 record.flags,
                 record.depth,
                 record.size,

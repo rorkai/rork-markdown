@@ -116,7 +116,7 @@ impl<'a> Encoder<'a> {
         let values = self.values(record);
         self.operations.reserve(40);
         self.u16(OP_UPDATE);
-        self.u16(record.kind as u16);
+        self.u16(u16::from(record.kind));
         self.u32(count(index));
         self.u64(block);
         self.u16(record.flags);
@@ -194,7 +194,7 @@ impl<'a> Encoder<'a> {
         for record in records {
             let values = self.values(record);
             let mut bytes = [0; RECORD_LENGTH];
-            let halves = [record.kind as u16, record.flags, record.depth, 0];
+            let halves = [u16::from(record.kind), record.flags, record.depth, 0];
             let words = [record.size, record.start, record.end]
                 .into_iter()
                 .chain(values);

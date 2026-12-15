@@ -471,7 +471,7 @@ fn document_keys(document: &Document) -> Vec<(u64, Vec<Key>)> {
                         .collect();
                     let values = if count == 0 { record.values } else { [0; 4] };
                     (
-                        record.kind as u16,
+                        u16::from(record.kind),
                         record.flags,
                         record.depth,
                         record.size,
