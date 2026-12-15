@@ -76,7 +76,7 @@ A prototype drew the glyph runs of today's TextKit layouts with Metal and compar
 | Waiting for the next drawable with 2 drawables | 14.9 ms of the main thread at the median, 662 frames in 10 s of the long reply against 1,259 for tiles, and one stall of 999 ms in the conversation |
 | Frames of the long reply with 3 drawables | None over 8.3 ms, with 0.5 ms of the main thread for each render |
 | Drawables for the visible area at 3x | About 34 MB |
-| Footprint while the 318 KB reply scrolls | 159 MB for Metal, 128 MB for asynchronous tiles, 92 MB for synchronous tiles |
+| Footprint while the 318 KB reply scrolls, on `main` at a042c03 | 159 MB for Metal, 128 MB for asynchronous tiles, 92 MB for synchronous tiles |
 | Opening the 318 KB reply, first and second time | 10.3 and 4.2 ms for Metal, 11.9 and 9.5 ms for asynchronous tiles |
 | Opening the tables reply, first and second time | 3.2 and 1.5 ms for Metal, 7.1 and 4.4 ms for asynchronous tiles |
 | Glyphs rasterized on the main thread in the first open of the long reply | 138 glyphs in 6.0 ms, which made it the one open where synchronous tiles won, 9.2 ms against 10.3 |
