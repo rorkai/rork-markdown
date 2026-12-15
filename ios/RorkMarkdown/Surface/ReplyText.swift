@@ -480,20 +480,101 @@ extension ReplyLayout {
     ) -> [ReplySelectionRect] {
         var rects: [ReplySelectionRect] = []
         forEachUnit(from: start, to: end) { unit, range, _ in
-            for part in unit.layout.selectionRects(in: range) {
-                rects.append(
-                    ReplySelectionRect(
-                        rect: visibleRect(
-                            part.rect.offsetBy(dx: 0, dy: unit.top),
-                            of: unit,
-                            scrolledBy: offsets
-                        ),
-                        isRightToLeft: part.isRightToLeft
-                    )
-                )
-            }
+            append(unit.layout.selectionRects(in: range), of: unit, scrolledBy: offsets, to: &rects)
         }
         return rects
+    }
+
+    /// Returns the rectangles that a selection from one position to another covers on the lines
+    /// that overlap an area of the reply, with the selection's ends.
+    ///
+    /// The work grows with the lines in the area, not with the selection, so a view can show a
+    /// long selection near its visible part at the cost of that part. Each rectangle in the area
+    /// is one that ``selectionRects(from:to:scrolledBy:)`` returns, so a rectangle in a code block
+    /// at the root stays inside the block's card.
+    ///
+    /// UIKit puts the handles of a selection at its first and last rectangles. When the area
+    /// leaves out an end of the selection, a rectangle of no width at the caret of that end stands
+    /// first or last in its place, so that the handle stays at the end and no highlight shows
+    /// there.
+    ///
+    /// - Parameters:
+    ///   - start: The start of the selection.
+    ///   - end: The end of the selection.
+    ///   - area: The part of the reply in points from its top-left corner.
+    ///   - offsets: The horizontal content offset in points of each code block at the root, by
+    ///     the block's id.
+    /// - Returns: The rectangles in the order of the text, or an empty array when `end` does not
+    ///   come after `start` or the reply no longer holds them.
+    package func selectionRects(
+        from start: ReplyTextPosition,
+        to end: ReplyTextPosition,
+        in area: CGRect,
+        scrolledBy offsets: [UInt64: CGFloat] = [:]
+    ) -> [ReplySelectionRect] {
+        guard compare(start, end) == .orderedAscending, let first = resolve(start),
+            let last = resolve(end)
+        else {
+            return []
+        }
+        var rects: [ReplySelectionRect] = []
+        var holdsStart = false
+        var holdsEnd = false
+        for unit in units(in: area) {
+            if compare(unit.id, first.unit.id) == .orderedAscending {
+                continue
+            }
+            if compare(unit.id, last.unit.id) == .orderedDescending {
+                break
+            }
+            let lower = unit.id == first.unit.id ? first.offset : 0
+            let upper = unit.id == last.unit.id ? max(lower, last.offset) : unit.layout.textLength
+            let band = (area.minY - unit.top)..<(area.maxY - unit.top)
+            let shown = (lower..<upper).clamped(to: unit.layout.textRange(onLinesIn: band))
+            let parts = unit.layout.selectionRects(in: lower..<upper, onLinesIn: band)
+            if !shown.isEmpty, !parts.isEmpty {
+                holdsStart = holdsStart || (unit.id == first.unit.id && shown.lowerBound == lower)
+                holdsEnd = unit.id == last.unit.id && shown.upperBound == upper
+            }
+            append(parts, of: unit, scrolledBy: offsets, to: &rects)
+        }
+        if !holdsStart, let caret = caretRect(at: start, scrolledBy: offsets) {
+            rects.insert(endRect(at: caret, isRightToLeft: isRightToLeft(at: start)), at: 0)
+        }
+        if !holdsEnd, let caret = caretRect(at: end, scrolledBy: offsets) {
+            rects.append(endRect(at: caret, isRightToLeft: isRightToLeft(at: end)))
+        }
+        return rects
+    }
+
+    /// Returns a selection rectangle of no width at a caret, which marks an end of a selection
+    /// without a highlight.
+    private func endRect(at caret: CGRect, isRightToLeft: Bool) -> ReplySelectionRect {
+        ReplySelectionRect(
+            rect: CGRect(x: caret.minX, y: caret.minY, width: 0, height: caret.height),
+            isRightToLeft: isRightToLeft
+        )
+    }
+
+    /// Appends selection rectangles in a unit's coordinates to rectangles in the reply's.
+    private func append(
+        _ parts: [(rect: CGRect, isRightToLeft: Bool)],
+        of unit: PlacedUnit,
+        scrolledBy offsets: [UInt64: CGFloat],
+        to rects: inout [ReplySelectionRect]
+    ) {
+        for part in parts {
+            rects.append(
+                ReplySelectionRect(
+                    rect: visibleRect(
+                        part.rect.offsetBy(dx: 0, dy: unit.top),
+                        of: unit,
+                        scrolledBy: offsets
+                    ),
+                    isRightToLeft: part.isRightToLeft
+                )
+            )
+        }
     }
 
     /// Returns the horizontal content offset in points of a unit's code block, or 0 for a unit of

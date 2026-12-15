@@ -187,6 +187,122 @@ func selectionEndsWhenTextBeforeItChanges() async throws {
 }
 
 @MainActor
+@Test("A long selection gives UIKit only its rectangles near the visible part of the view")
+func longSelectionGivesRectanglesNearScreen() async throws {
+    let english = Array(repeating: "word", count: 1_500).joined(separator: " ")
+    let arabic = Array(repeating: "كلمة", count: 1_000).joined(separator: " ")
+    let list = (1...40).map { "- Item \($0) of the list" }.joined(separator: "\n")
+    let rows = (1...40).map { "| Row \($0) | \($0 * 7) |" }
+    let table = (["| Name | Value |", "|---|---|"] + rows).joined(separator: "\n")
+    let code = (1...60).map { "let value\($0) = \($0)" }.joined(separator: "\n")
+    let blocks = [english, arabic, list, table, "```swift\n\(code)\n```", english]
+    let reply = await laidOutReply(blocks.joined(separator: "\n\n")).layout
+    let window = try makeWindow()
+    let scrollView = UIScrollView(frame: window.bounds)
+    window.addSubview(scrollView)
+    let surface = MarkdownSurfaceView(
+        frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: reply.height)
+    )
+    surface.reply = reply
+    scrollView.addSubview(surface)
+    scrollView.contentSize = surface.frame.size
+    let start = try #require(reply.textStart)
+    let end = try #require(reply.textEnd)
+    let all = reply.selectionRects(from: start, to: end).map(\.rect)
+    let startCaret = try #require(reply.caretRect(at: start))
+    let endCaret = try #require(reply.caretRect(at: end))
+    let startMark = CGRect(
+        x: startCaret.minX,
+        y: startCaret.minY,
+        width: 0,
+        height: startCaret.height
+    )
+    let endMark = CGRect(x: endCaret.minX, y: endCaret.minY, width: 0, height: endCaret.height)
+    let whole = try #require(
+        surface.textRange(from: surface.beginningOfDocument, to: surface.endOfDocument)
+    )
+    let screen = scrollView.bounds.height
+    let bottom = reply.height - screen
+    for top in Array(stride(from: 0, to: bottom, by: screen / 6)) + [bottom] {
+        scrollView.contentOffset.y = top
+        let visible = scrollView.bounds
+        let rects = surface.selectionRects(for: whole)
+        try #require(rects.count > 2)
+        var shown = rects.map(\.rect)
+        if shown.first != all.first {
+            let head = shown.removeFirst()
+            #expect(head == startMark, "At \(top)")
+        }
+        if shown.last != all.last {
+            let tail = shown.removeLast()
+            #expect(tail == endMark, "At \(top)")
+        }
+        let lead = try #require(shown.first)
+        let first = try #require(all.firstIndex(of: lead))
+        let run = Array(all[first..<min(all.count, first + shown.count)])
+        #expect(shown == run, "At \(top)")
+        let missing = all.filter { rect in rect.intersects(visible) && !shown.contains(rect) }
+        #expect(missing.isEmpty, "At \(top)")
+        let near = visible.insetBy(dx: 0, dy: -screen)
+        #expect(shown.allSatisfy { $0.intersects(near) }, "At \(top)")
+        #expect(
+            rects.map(\.containsStart) == [true] + Array(repeating: false, count: rects.count - 1)
+        )
+        #expect(
+            rects.map(\.containsEnd) == Array(repeating: false, count: rects.count - 1) + [true]
+        )
+    }
+}
+
+@MainActor
+@Test("A selection that ends next to the area but outside it keeps a mark at both of its ends")
+func selectionNextToAreaKeepsBothEnds() async throws {
+    let reply = await laidOutReply(Array(repeating: "word", count: 400).joined(separator: " "))
+        .layout
+    let textStart = try #require(reply.textStart)
+    let textEnd = try #require(reply.textEnd)
+    let lines = reply.selectionRects(from: textStart, to: textEnd).map(\.rect)
+    try #require(lines.count > 10)
+    let fifth = try #require(reply.closestPosition(to: CGPoint(x: lines[4].minX, y: lines[4].midY)))
+    func mark(_ position: ReplyTextPosition) throws -> CGRect {
+        let caret = try #require(reply.caretRect(at: position))
+        return CGRect(x: caret.minX, y: caret.minY, width: 0, height: caret.height)
+    }
+    func area(_ top: Int, _ bottom: Int) -> CGRect {
+        CGRect(x: 0, y: lines[top].midY, width: LayoutSample.width, height: 0)
+            .union(CGRect(x: 0, y: lines[bottom].midY, width: LayoutSample.width, height: 0))
+    }
+    let below = reply.selectionRects(from: fifth, to: textEnd, in: area(0, 3))
+    #expect(below.map(\.rect) == [try mark(fifth), try mark(textEnd)])
+    let above = reply.selectionRects(from: textStart, to: fifth, in: area(4, 8))
+    #expect(above.map(\.rect) == [try mark(textStart), try mark(fifth)])
+}
+
+@MainActor
+@Test("Each script in the corpus gets the same selection rectangles in an area as in the whole")
+func areaSelectionMatchesWholeOverCorpus() async throws {
+    for (name, text) in try LayoutSamples.corpus() {
+        for width in [CGFloat(120), 150, 180] {
+            let document = ReplyDocument(width: width, style: TextSize.largest.style)
+            document.update(text: text, isComplete: true)
+            await document.layout.laidOut()
+            let reply = document.layout
+            let start = try #require(reply.textStart)
+            let end = try #require(reply.textEnd)
+            let all = reply.selectionRects(from: start, to: end).map(\.rect)
+            for top in stride(from: -400, to: reply.height, by: 37) {
+                let area = CGRect(x: 0, y: top, width: width, height: 1_600)
+                let shown = reply.selectionRects(from: start, to: end, in: area).map(\.rect)
+                let missing = all.filter {
+                    area.insetBy(dx: 0, dy: 2).intersects($0) && !shown.contains($0)
+                }
+                #expect(missing.isEmpty, "\(name) at \(width) points wide from \(top)")
+            }
+        }
+    }
+}
+
+@MainActor
 @Test(
     "A code block scrolled sideways keeps its selection inside its card and maps points to the code under them"
 )
