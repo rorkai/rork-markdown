@@ -623,7 +623,7 @@ pub fn next_stop(column: usize) -> usize {
 
 /// Returns the UTF-16 offset of a byte offset.
 pub fn at(source: &Source, byte: usize) -> u32 {
-    count(source.utf16(byte))
+    count(source.utf16_offset(byte))
 }
 
 /// Converts a count to the width that records use, saturating at the largest one.

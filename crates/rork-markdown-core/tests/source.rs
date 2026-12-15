@@ -54,19 +54,22 @@ fn offsets_count_utf16_units_wherever_the_chunks_split_the_text() {
             assert!(text.starts_with(decoded));
             assert_eq!(source.len_utf16(), decoded.encode_utf16().count());
             for (byte, _) in decoded.char_indices().rev().take(3) {
-                assert_eq!(source.utf16(byte), decoded[..byte].encode_utf16().count());
+                assert_eq!(
+                    source.utf16_offset(byte),
+                    decoded[..byte].encode_utf16().count()
+                );
             }
         }
         assert_eq!(source.finish(), []);
         assert_eq!(source.text(), text);
         for byte in (0..=text.len()).filter(|&byte| text.is_char_boundary(byte)) {
             assert_eq!(
-                source.utf16(byte),
+                source.utf16_offset(byte),
                 text[..byte].encode_utf16().count(),
                 "byte {byte} with chunk sizes {sizes:?}"
             );
         }
-        assert_eq!(source.utf16(text.len() + 10), source.len_utf16());
+        assert_eq!(source.utf16_offset(text.len() + 10), source.len_utf16());
     }
 }
 
@@ -82,7 +85,7 @@ fn offsets_inside_a_scalar_count_all_its_utf16_units_after_an_ascii_prefix() {
     for (byte, scalar) in source.text().char_indices() {
         units += scalar.len_utf16();
         for end in byte + 1..=byte + scalar.len_utf8() {
-            assert_eq!(source.utf16(end), units);
+            assert_eq!(source.utf16_offset(end), units);
         }
     }
 }
@@ -100,7 +103,7 @@ fn a_crlf_split_across_chunks_stays_one_line_ending() {
     assert_eq!(source.text(), "one\r\ntwo\r");
     source.finish();
     assert_eq!(source.text(), "one\r\ntwo\r\r");
-    assert_eq!(source.utf16(source.text().len()), 10);
+    assert_eq!(source.utf16_offset(source.text().len()), 10);
 }
 
 #[test]

@@ -177,7 +177,7 @@ impl Parser {
     /// own overhead and the space a hash table keeps for its control bytes. The call visits every
     /// block, so its cost grows with the number of blocks in the reply.
     #[must_use]
-    pub fn memory(&self) -> usize {
+    pub fn heap_size(&self) -> usize {
         self.source.memory() + self.blocks.memory() + self.writer.memory()
     }
 

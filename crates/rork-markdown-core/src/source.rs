@@ -116,7 +116,7 @@ impl Source {
     /// an offset inside a character counts that whole character. An offset past the end of the
     /// text counts the whole text.
     #[must_use]
-    pub fn utf16(&self, byte: usize) -> usize {
+    pub fn utf16_offset(&self, byte: usize) -> usize {
         if byte >= self.text.len() {
             return self.units;
         }
