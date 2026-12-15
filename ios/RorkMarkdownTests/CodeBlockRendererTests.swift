@@ -944,36 +944,77 @@ func shownViewOffScreenMeasuresAtNewWidth() async throws {
     #expect(narrow.frame.height > wide.frame.height)
 }
 
-/// A view that asks for a height that is not a number.
-private final class UnmeasurableView: UIView {
-    override func sizeThatFits(_ size: CGSize) -> CGSize {
-        CGSize(width: size.width, height: .nan)
+/// A view 10 points tall plus 40 points for each line of code that it received, which keeps the
+/// default `sizeThatFits(_:)`.
+private final class LineCountView: UIView {
+    var received = ""
+}
+
+/// Draws `log` blocks in ``LineCountView``s.
+private struct LogViewRenderer: MarkdownCodeBlockViewRepresentable {
+    func drawsBlocks(in language: String?) -> Bool {
+        language == "log"
+    }
+
+    func makeUIView(language: String?) -> LineCountView {
+        LineCountView(frame: CGRect(x: 0, y: 0, width: 100, height: 10))
+    }
+
+    func append(_ code: String, to view: LineCountView) {
+        view.received += code
+        let lines = view.received.split(separator: "\n", omittingEmptySubsequences: false).count
+        view.frame.size.height = 10 + 40 * CGFloat(lines)
     }
 }
 
-/// Draws code blocks in views that ask for a height that is not a number.
-private struct UnmeasurableViewRenderer: MarkdownCodeBlockViewRepresentable {
-    func makeUIView(language: String?) -> UnmeasurableView {
-        UnmeasurableView()
+/// Draws closed code blocks in views that take 6 ms to lay out the first time, longer than a
+/// layout pass may spend measuring live views.
+private struct SlowLayoutRenderer: MarkdownCodeBlockRenderer {
+    func makeBody(code: MarkdownCode) -> some View {
+        SlowLayoutView()
     }
 
-    func append(_ code: String, to view: UnmeasurableView) {}
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        true
+    }
+}
+
+/// A view 40 points tall whose body takes 6 ms.
+private struct SlowLayoutView: View {
+    var body: some View {
+        Thread.sleep(forTimeInterval: 0.006)
+        return Color.clear.frame(height: 40)
+    }
 }
 
 @MainActor
-@Test("A view that asks for a height that is not a number takes a height of 0")
-func unmeasurableViewTakesZeroHeight() async throws {
+@Test("A closed view that lays out slowly leaves the live views after it their measurement")
+func slowClosedViewLeavesLiveViewsTheirBudget() async throws {
     let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
-    document.layout.codeBlockRenderers = [CodeBlockRenderer(UnmeasurableViewRenderer())]
-    document.update(text: "Before\n\n```swift\nlet value = 1\n```\n\nAfter", isComplete: true)
+    document.layout.codeBlockRenderers = [
+        CodeBlockRenderer(LogViewRenderer()), CodeBlockRenderer(SlowLayoutRenderer()),
+    ]
+    let blocks = "```log\na\nb\n```\n\n```chart\npie\n```\n\n```log\nc\nd\n```"
+    let paragraphs = (1...20).map { "Paragraph \($0) of the reply." }
+    document.update(text: ([blocks] + paragraphs).joined(separator: "\n\n"), isComplete: true)
     await document.layout.laidOut()
+    let chart = try #require(
+        document.layout.customBlocks(in: wholeReply(of: document)).first { !$0.isLive }
+    )
+    document.layout.setHeight(40, ofCustomBlock: chart.id)
     let window = try makeWindow()
     window.isHidden = false
-    _ = tallSurface(showing: document.layout, in: window, queue: SpareTimeQueue(now: { 0 }))
+    let surface = MarkdownSurfaceView(
+        frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 800)
+    )
+    surface.spareTimeQueue = SpareTimeQueue(now: { 0 })
+    surface.reply = document.layout
+    window.addSubview(surface)
+    surface.layoutIfNeeded()
+    surface.layoutIfNeeded()
 
-    let block = document.layout.customBlocks(in: wholeReply(of: document)).first
-    #expect(block?.needsHeight == false)
-    #expect(block?.frame.height == 0)
+    let live = document.layout.customBlocks(in: wholeReply(of: document)).filter(\.isLive)
+    #expect(live.map(\.frame.height) == [90, 90])
 }
 
 @MainActor

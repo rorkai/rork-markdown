@@ -570,15 +570,15 @@ package final class MarkdownSurfaceView: UIView {
     /// Shows, feeds and measures the views of the code blocks near the visible area that
     /// renderers of the app draw.
     ///
-    /// The pass makes every live view and gives it the code that arrived. It measures the live
-    /// views and the shown views of closed blocks that need a height, nearest first. After the
-    /// first one, it measures more while ``measurementBudget`` lasts, and asks for another pass
-    /// for the rest.
+    /// The pass first makes every live view and gives it the code that arrived. It measures the
+    /// live views and the shown views of closed blocks that need a height, nearest first. After
+    /// the first one, it measures more while ``measurementBudget`` lasts, and asks for another
+    /// pass for the rest. Making other views comes after, so it never uses up that budget.
     ///
-    /// The pass makes and measures the views of other closed blocks on screen in the order that
-    /// ``order(of:visible:)`` gives, as ``mayPrepare(_:)`` allows. The views of the other closed
-    /// blocks wait for the ``spareTimeQueue``, which does one step of this work at a time. A
-    /// closed block on screen that shows no built-in text and still has no view gets a
+    /// The pass then makes and measures the views of other closed blocks on screen in the order
+    /// that ``order(of:visible:)`` gives, as ``mayPrepare(_:)`` allows. The views of the other
+    /// closed blocks wait for the ``spareTimeQueue``, which does one step of this work at a time.
+    /// A closed block on screen that shows no built-in text and still has no view gets a
     /// placeholder. The pass records the heights that it measures together, so the blocks below
     /// them move once.
     ///
@@ -607,18 +607,21 @@ package final class MarkdownSurfaceView: UIView {
             if let host = customHosts[block.id], host.serial != block.serial {
                 removeHost(of: block.id)
             }
-            if block.isLive || showsView(of: block) {
-                let blockHost = preparedHost(for: block, in: reply)
-                guard block.needsHeight else {
-                    continue
-                }
-                guard heights.isEmpty || clock.now < deadline else {
-                    measuresLater = true
-                    continue
-                }
-                heights[block.id] = block.heightAhead ?? blockHost.height(at: reply.width)
+        }
+        let shownInPass = ordered.filter { $0.isLive || showsView(of: $0) }
+        let waitingForViews = ordered.filter { !$0.isLive && !showsView(of: $0) }
+        for block in shownInPass {
+            let blockHost = preparedHost(for: block, in: reply)
+            guard block.needsHeight else {
                 continue
             }
+            guard heights.isEmpty || clock.now < deadline else {
+                measuresLater = true
+                continue
+            }
+            heights[block.id] = block.heightAhead ?? blockHost.height(at: reply.width)
+        }
+        for block in waitingForViews {
             guard needsWork(block) else {
                 continue
             }
