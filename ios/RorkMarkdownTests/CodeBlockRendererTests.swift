@@ -951,6 +951,59 @@ func viewNearScreenStaysVisibleWhileItWaits() async throws {
     #expect(shownViews(FixedHeightView.self, in: reply.surface).count == 1)
 }
 
+/// Draws code blocks in views that grow by 40 points with each piece of code and keep the default
+/// `sizeThatFits(_:)`, which returns the size that a view has.
+private struct GrowingViewRenderer: MarkdownCodeBlockViewRepresentable {
+    func makeUIView(language: String?) -> UIView {
+        UIView(frame: CGRect(x: 0, y: 0, width: 100, height: 10))
+    }
+
+    func append(_ code: String, to view: UIView) {
+        view.frame.size.height += 40
+    }
+}
+
+@MainActor
+@Test("A view near the screen that grows with new code takes the height that it grew to")
+func viewNearScreenTakesHeightItGrewTo() async throws {
+    let reply = try await ReplyAboveBlock(
+        renderer: CodeBlockRenderer(GrowingViewRenderer()),
+        isStreaming: true
+    )
+    reply.scrollView.contentOffset.y = reply.offsetAboveBlock
+    reply.surface.layoutIfNeeded()
+    reply.takeTurns { !reply.queue.hasWaitingWork }
+    let first = try #require(reply.block?.frame.height)
+
+    await reply.update(code: "let value = 1\nlet other = 2")
+    reply.surface.layoutIfNeeded()
+    reply.takeTurns { !reply.queue.hasWaitingWork }
+
+    #expect(reply.block?.frame.height == first + 40)
+}
+
+@MainActor
+@Test("VoiceOver reads the code of a block until the block's new view shows")
+func voiceOverReadsCodeUntilViewShows() async throws {
+    let probe = RendererProbe()
+    let reply = try await ReplyAboveBlock(
+        renderer: CodeBlockRenderer(CountingViewRenderer(probe: probe))
+    )
+    reply.scrollView.contentOffset.y = reply.offsetAboveBlock
+    reply.surface.layoutIfNeeded()
+    reply.takeTurns { probe.uiKitViews > 0 }
+    try #require(shownViews(FixedHeightView.self, in: reply.surface).isEmpty)
+
+    let elements = reply.surface.accessibilityElements ?? []
+
+    #expect(!elements.contains { $0 is FixedHeightView })
+    #expect(
+        elements.contains {
+            ($0 as? UIAccessibilityElement)?.accessibilityLabel?.contains("let value = 1") == true
+        }
+    )
+}
+
 /// A view that asks for a height that is not a number.
 private final class UnmeasurableView: UIView {
     override func sizeThatFits(_ size: CGSize) -> CGSize {
