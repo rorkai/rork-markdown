@@ -371,7 +371,7 @@ func builtInBlockColorsAfterUIKitRenderer() async {
 /// The test app has no scene, and UIKit deprecates the initializers of `UIWindow` that take
 /// none. The call goes through the initializer of `UIView` instead.
 @MainActor
-private func makeWindow() throws -> UIWindow {
+func makeWindow() throws -> UIWindow {
     let frame = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 800)
     return try #require((UIWindow.self as UIView.Type).init(frame: frame) as? UIWindow)
 }
