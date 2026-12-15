@@ -1,0 +1,157 @@
+import CoreText
+import Metal
+import RorkMarkdown
+import Testing
+import UIKit
+
+@MainActor
+@Test("A page stays in the atlas until every frame that sampled it completes")
+func pagesStayWhileFramesSampleThem() throws {
+    let atlas = try TestAtlas(pageBudget: 1)
+    let first = atlas.atlas.beginFrame()
+    let early = try atlas.entries(for: "abcdefghijklmnopqrstuvwxyz", in: first)
+    #expect(atlas.atlas.grayAllocatedSize > atlas.pageBytes)
+    try atlas.expectPixels(of: early, in: first)
+    let second = atlas.atlas.beginFrame()
+    #expect(atlas.atlas.evictionCount == 0)
+    try atlas.expectPixels(of: early, in: first)
+    first.noteCompleted()
+    second.noteCompleted()
+    let third = atlas.atlas.beginFrame()
+    #expect(atlas.atlas.evictionCount > 0)
+    #expect(atlas.atlas.grayAllocatedSize <= atlas.pageBytes)
+    let again = try atlas.entries(for: "abcdefghijklmnopqrstuvwxyz", in: third)
+    try atlas.expectPixels(of: again, in: third)
+}
+
+@MainActor
+@Test("A frame that completes early does not release a page that an older frame still samples")
+func outOfOrderCompletionKeepsOlderFramesPages() throws {
+    let atlas = try TestAtlas(pageBudget: 1)
+    let older = atlas.atlas.beginFrame()
+    let sampled = try atlas.entries(for: "abcdefghijklmnopqrstuvwxyz", in: older)
+    let newer = atlas.atlas.beginFrame()
+    newer.noteCompleted()
+    _ = atlas.atlas.beginFrame()
+    #expect(atlas.atlas.evictionCount == 0)
+    try atlas.expectPixels(of: sampled, in: older)
+}
+
+@MainActor
+@Test("A page that a newer frame sampled stays when an older frame samples it afterwards")
+func olderFramesKeepNewerFramesPages() throws {
+    let atlas = try TestAtlas(pageBudget: 0)
+    let older = atlas.atlas.beginFrame()
+    let newer = atlas.atlas.beginFrame()
+    let sampled = try atlas.entries(for: "a", in: newer)
+    _ = try atlas.entries(for: "a", in: older)
+    older.noteCompleted()
+    _ = atlas.atlas.beginFrame()
+    #expect(atlas.atlas.evictionCount == 0)
+    try atlas.expectPixels(of: sampled, in: newer)
+}
+
+@MainActor
+@Test("Eviction keeps the pages that frames sampled most recently")
+func evictionKeepsRecentPages() throws {
+    let atlas = try TestAtlas(pageBudget: 1)
+    let first = atlas.atlas.beginFrame()
+    let early = try atlas.entries(for: "abcdefghijklmnopqrstuvwxyz", in: first)
+    let pages = Set(early.compactMap(\.1.page))
+    let second = atlas.atlas.beginFrame()
+    let recent = try atlas.entries(for: "a", in: second)
+    first.noteCompleted()
+    second.noteCompleted()
+    _ = atlas.atlas.beginFrame()
+    #expect(pages.count > 1)
+    #expect(atlas.atlas.evictionCount == pages.count - 1)
+    let page = try #require(recent.first?.1.page)
+    #expect(atlas.atlas.texture(forPage: page, in: second) != nil)
+    try atlas.expectPixels(of: recent, in: second)
+}
+
+@MainActor
+@Test("A frame that draws reused vertices keeps the pages they sample recent")
+func reusedVerticesKeepTheirPagesRecent() throws {
+    let atlas = try TestAtlas(pageBudget: 1)
+    let first = atlas.atlas.beginFrame()
+    let early = try atlas.entries(for: "abcdefghijklmnopqrstuvwxyz", in: first)
+    let pages = Set(early.compactMap(\.1.page))
+    let second = atlas.atlas.beginFrame()
+    let last = try #require(atlas.entries(for: "z", in: second).first?.1.page)
+    let third = atlas.atlas.beginFrame()
+    for page in pages where page != last {
+        #expect(atlas.atlas.texture(forPage: page, in: third) != nil)
+    }
+    first.noteCompleted()
+    second.noteCompleted()
+    third.noteCompleted()
+    let fourth = atlas.atlas.beginFrame()
+    #expect(pages.count > 1)
+    #expect(atlas.atlas.evictionCount == pages.count - 1)
+    #expect(atlas.atlas.texture(forPage: last, in: fourth) == nil)
+}
+
+@MainActor
+private struct TestAtlas {
+    let atlas: GlyphAtlas
+    let fontInstances = FontInstances()
+    let font = UIFont.systemFont(ofSize: 17)
+    let scale = 2
+    let pageSide = 96
+
+    var pageBytes: Int {
+        pageSide * pageSide
+    }
+
+    init(pageBudget: Int) throws {
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        let cache = GlyphBitmapCache(fontInstances: fontInstances, totalCostLimit: 1 << 20)
+        atlas = GlyphAtlas(
+            device: device,
+            cache: cache,
+            grayBudget: pageBudget * pageSide * pageSide,
+            colorBudget: 0,
+            pageSide: pageSide
+        )
+    }
+
+    func entries(for text: String, in frame: GlyphAtlasFrame) throws -> [(
+        GlyphKey, GlyphAtlas.Entry
+    )] {
+        let identifier = fontInstances.identifier(for: font)
+        let characters = Array(text.utf16)
+        var glyphs = [CGGlyph](repeating: 0, count: characters.count)
+        CTFontGetGlyphsForCharacters(font as CTFont, characters, &glyphs, characters.count)
+        return try glyphs.map { glyph in
+            let key = GlyphKey(fontInstance: identifier, glyph: glyph, scale: UInt8(scale))
+            return (key, try #require(atlas.entry(for: key, in: frame)))
+        }
+    }
+
+    func expectPixels(
+        of entries: [(GlyphKey, GlyphAtlas.Entry)],
+        in frame: GlyphAtlasFrame
+    ) throws {
+        for (key, entry) in entries {
+            let bitmap = try #require(
+                GlyphRasterizer.bitmap(
+                    of: key.glyph,
+                    in: font as CTFont,
+                    subpixelPosition: 0,
+                    scale: CGFloat(scale)
+                )
+            )
+            let page = try #require(entry.page)
+            let texture = try #require(atlas.texture(forPage: page, in: frame))
+            var pixels = [UInt8](repeating: 0, count: bitmap.pixels.count)
+            texture.getBytes(
+                &pixels,
+                bytesPerRow: bitmap.bytesPerRow,
+                from: MTLRegionMake2D(entry.x, entry.y, entry.metrics.width, entry.metrics.height),
+                mipmapLevel: 0
+            )
+            #expect(pixels == bitmap.pixels, "glyph \(key.glyph)")
+        }
+    }
+}
