@@ -142,7 +142,7 @@ impl Error for InvalidRecordKind {}
 /// Offsets count UTF-16 code units from the start of the reply, and a range runs from `start` up
 /// to but not including `end`. `size` counts the record and all of its descendants, so it is at
 /// least 1, and `depth` is 0 for a block's root.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Record {
     /// The kind of the record.
     pub kind: RecordKind,
@@ -165,7 +165,7 @@ pub struct Record {
 ///
 /// `records` holds the block's tree in preorder, so the root comes first. A block always has a
 /// root.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Block {
     /// The id of the block, which is never 0 and stays the same while the block lives.
     pub id: u64,

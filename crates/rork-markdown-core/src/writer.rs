@@ -11,7 +11,7 @@ use crate::plan;
 /// A record in a document, given by the index of its block and its index in that block.
 ///
 /// A writer takes one to learn where a document's changes begin, as [`Writer::write`] describes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct RecordPosition {
     /// The index of the block in the document.
     pub block: usize,
