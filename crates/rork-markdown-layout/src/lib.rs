@@ -3,6 +3,22 @@
 //! The layout turns each paragraph of a reply into a display list that a platform renderer draws.
 //! The [`display_list`] module holds the format of a display list, which `docs/DisplayList.md`
 //! specifies, with a reader that checks a line group and a writer that builds one.
+//!
+//! # Examples
+//!
+//! The layout writes a line group, and a renderer reads it in place.
+//!
+//! ```
+//! use rork_markdown_layout::display_list::{Line, LineGroup, LineGroupContents};
+//!
+//! let mut contents = LineGroupContents::new();
+//! contents.lines.push(Line { height: 20.0, baseline: 16.0, ..Line::default() });
+//! let bytes = contents.to_bytes()?;
+//! let group = LineGroup::new(&bytes)?;
+//! assert_eq!(group.line_count(), 1);
+//! assert_eq!(group.line(0).map(|line| line.height), Some(20.0));
+//! # Ok::<(), rork_markdown_layout::display_list::Error>(())
+//! ```
 
 #![forbid(unsafe_code)]
 

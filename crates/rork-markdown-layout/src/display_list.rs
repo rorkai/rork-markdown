@@ -203,6 +203,43 @@ pub struct Rectangle {
 ///
 /// [`LineGroup::to_contents`] reads one, and [`LineGroupContents::to_bytes`] writes one. The
 /// indices in lines and runs refer to the arrays of the same value, as the format's arrays do.
+///
+/// # Examples
+///
+/// A layout fills in the lines, the runs and the glyphs, and the writer computes the header.
+///
+/// ```
+/// use rork_markdown_layout::display_list::{Glyph, Line, LineGroup, LineGroupContents, Run};
+///
+/// let contents = LineGroupContents {
+///     lines: vec![Line {
+///         height: 20.0,
+///         baseline: 16.0,
+///         ink_top: 2.0,
+///         ink_bottom: 19.0,
+///         right: 15.0,
+///         text_length: 2,
+///         run_count: 1,
+///         ..Line::default()
+///     }],
+///     runs: vec![Run {
+///         text_length: 2,
+///         advance: 15.0,
+///         glyph_count: 2,
+///         ..Run::default()
+///     }],
+///     glyphs: vec![
+///         Glyph { id: 43, cluster: 0, x: 0.0 },
+///         Glyph { id: 44, cluster: 1, x: 7.5 },
+///     ],
+///     ..LineGroupContents::new()
+/// };
+/// let bytes = contents.to_bytes()?;
+/// let group = LineGroup::new(&bytes)?;
+/// assert_eq!((group.top(), group.bottom()), (0.0, 20.0));
+/// assert_eq!(group.to_contents(), contents);
+/// # Ok::<(), rork_markdown_layout::display_list::Error>(())
+/// ```
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LineGroupContents {
     /// Whether the first line continues the last line of the previous line group.
@@ -219,4 +256,13 @@ pub struct LineGroupContents {
     pub vertical_offsets: Vec<f32>,
     /// The rectangles, in the order a renderer draws each kind.
     pub rectangles: Vec<Rectangle>,
+}
+
+impl LineGroupContents {
+    /// Returns contents with no lines and no rectangles, which write a line group that draws
+    /// nothing.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
 }

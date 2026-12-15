@@ -15,41 +15,6 @@ impl LineGroupContents {
     /// [`Run::has_color_glyphs`](super::Run::has_color_glyphs) describes. The writer cannot check
     /// that, because it needs the font.
     ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rork_markdown_layout::display_list::{Glyph, Line, LineGroup, LineGroupContents, Run};
-    ///
-    /// let contents = LineGroupContents {
-    ///     lines: vec![Line {
-    ///         height: 20.0,
-    ///         baseline: 16.0,
-    ///         ink_top: 2.0,
-    ///         ink_bottom: 19.0,
-    ///         right: 15.0,
-    ///         text_length: 2,
-    ///         run_count: 1,
-    ///         ..Line::default()
-    ///     }],
-    ///     runs: vec![Run {
-    ///         text_length: 2,
-    ///         advance: 15.0,
-    ///         glyph_count: 2,
-    ///         ..Run::default()
-    ///     }],
-    ///     glyphs: vec![
-    ///         Glyph { id: 43, cluster: 0, x: 0.0 },
-    ///         Glyph { id: 44, cluster: 1, x: 7.5 },
-    ///     ],
-    ///     ..LineGroupContents::default()
-    /// };
-    /// let bytes = contents.to_bytes()?;
-    /// let group = LineGroup::new(&bytes)?;
-    /// assert_eq!((group.top(), group.bottom()), (0.0, 20.0));
-    /// assert_eq!(group.to_contents(), contents);
-    /// # Ok::<(), rork_markdown_layout::display_list::Error>(())
-    /// ```
-    ///
     /// # Errors
     ///
     /// Returns the first check of the format that the written bytes fail, so the bytes that it
