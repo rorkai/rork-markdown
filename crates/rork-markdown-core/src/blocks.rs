@@ -26,6 +26,7 @@ use crate::document::{Document, Kind};
 use crate::html::{self, Start as HtmlStart};
 use crate::inline::{Inlines, Span};
 use crate::leaf::{self, Begin, CODE_INDENT, Context, Pending, Verdict};
+use crate::math::{Display, Scan};
 use crate::memory;
 use crate::model::{Cursor, DEPTH_LIMIT, Model, Run, at, count, next_stop, record, text};
 use crate::reference::{self, Definition, References};
@@ -55,6 +56,7 @@ const PADDING_FLOOR: usize = 10_000;
 #[derive(Clone, Debug)]
 pub struct Blocks {
     model: Model,
+    display: Option<Display>,
     line: Line,
     /// The open quotes, lists and list items, from the outermost.
     stack: Vec<Container>,
@@ -466,6 +468,7 @@ impl Blocks {
     pub fn new() -> Self {
         Self {
             model: Model::new(),
+            display: None,
             line: Line::new(0, Stage::Open),
             stack: Vec::new(),
             open: Open::None,
@@ -473,6 +476,27 @@ impl Blocks {
             references: References::default(),
             padded: 0,
         }
+    }
+
+    /// Starts an empty reply that recognizes TeX formulas.
+    ///
+    /// Use `$...$` or `\(...\)` for inline math and `$$...$$` or `\[...\]` for a display
+    /// formula in its own block. A display block can span blank lines. Inside a paragraph
+    /// a pair of double dollars also delimits a formula. Code keeps the delimiters as text.
+    /// A single dollar cannot touch whitespace inside a formula or close before a digit.
+    #[must_use]
+    pub fn with_math() -> Self {
+        let mut blocks = Self::new();
+        blocks.model.math = true;
+        blocks
+    }
+
+    pub(crate) fn restart(&mut self) {
+        *self = if self.model.math {
+            Self::with_math()
+        } else {
+            Self::new()
+        };
     }
 
     /// Returns the document that shows the reply so far.
@@ -517,8 +541,28 @@ impl Blocks {
     ///
     /// May panic if the source lost text or changed any text already read.
     pub fn advance(&mut self, source: &Source) {
+        self.read_lines(source, false);
+    }
+
+    fn read_lines(&mut self, source: &Source, finished: bool) {
         let bytes = source.text().as_bytes();
         while !self.plain {
+            if self.model.math
+                && self.line.start == self.line.read
+                && self.stack.is_empty()
+                && matches!(self.open, Open::None | Open::Paragraph(_))
+            {
+                match self.display_line(source, finished) {
+                    Scan::Waiting => return,
+                    Scan::Closed { next, end } => {
+                        self.close_leaf(source);
+                        Display::show(&mut self.model, source, self.line.start, end);
+                        self.begin_line(next);
+                        continue;
+                    }
+                    Scan::Text => {}
+                }
+            }
             let from = self.line.read;
             let Some(offset) = bytes[from..]
                 .iter()
@@ -539,6 +583,28 @@ impl Blocks {
         }
     }
 
+    fn display_line(&mut self, source: &Source, finished: bool) -> Scan {
+        let start = self.line.start;
+        if self.display.is_none() {
+            let bytes = &source.text().as_bytes()[start..];
+            if !finished && matches!(bytes, [b'$' | b'\\']) {
+                return Scan::Waiting;
+            }
+            let Some(display) = Display::new(bytes, start) else {
+                return Scan::Text;
+            };
+            self.display = Some(display);
+        }
+        let Some(display) = &mut self.display else {
+            return Scan::Text;
+        };
+        let result = display.scan(&mut self.model, source, start, finished);
+        if !matches!(result, Scan::Waiting) {
+            self.display = None;
+        }
+        result
+    }
+
     /// Ends the reply, so that its last line ends and every open block closes.
     ///
     /// When a link looked up a label that only a later definition holds, the reply is read again
@@ -554,7 +620,7 @@ impl Blocks {
             let mut references = std::mem::take(&mut self.references);
             references.restart();
             let strings = self.model.take_strings();
-            *self = Self::new();
+            self.restart();
             self.references = references;
             self.model.reuse_strings(strings);
             self.close_all(source);
@@ -563,7 +629,7 @@ impl Blocks {
 
     /// Reads the rest of the reply and closes every open block.
     fn close_all(&mut self, source: &Source) {
-        self.advance(source);
+        self.read_lines(source, true);
         let end = source.text().len();
         if !self.plain && self.line.start < end {
             self.end_line(source, end..end);

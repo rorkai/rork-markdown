@@ -56,9 +56,19 @@ impl Parser {
     /// Creates a parser for an empty reply at generation 1.
     #[must_use]
     pub fn new() -> Self {
+        Self::with_blocks(Blocks::new())
+    }
+
+    /// Starts an empty reply with the TeX delimiters of [`Blocks::with_math`] enabled.
+    #[must_use]
+    pub fn with_math() -> Self {
+        Self::with_blocks(Blocks::with_math())
+    }
+
+    fn with_blocks(blocks: Blocks) -> Self {
         Self {
             source: Source::new(),
-            blocks: Blocks::new(),
+            blocks,
             writer: Writer::new(),
             finished: false,
         }
@@ -104,7 +114,7 @@ impl Parser {
     pub fn reset(&mut self, generation: u64, bytes: &[u8]) -> Vec<u8> {
         self.source = Source::new();
         self.writer.reset(generation);
-        self.blocks = Blocks::new();
+        self.blocks.restart();
         self.finished = false;
         let replaced = self.source.push(bytes);
         self.blocks.advance(&self.source);

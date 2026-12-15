@@ -17,6 +17,7 @@ pub const DEPTH_LIMIT: usize = 63;
 /// open record's size and end grow with the records below it.
 #[derive(Clone, Debug)]
 pub struct Model {
+    pub math: bool,
     document: Document,
     next_id: u64,
     changed: Option<Position>,
@@ -63,6 +64,7 @@ pub struct Wrap {
 impl Model {
     pub fn new() -> Self {
         Self {
+            math: false,
             document: Document::default(),
             next_id: 1,
             changed: None,

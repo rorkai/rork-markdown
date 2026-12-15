@@ -26,6 +26,7 @@
 
 mod bare;
 mod delimiters;
+mod formula;
 mod tag;
 mod tail;
 
@@ -46,6 +47,11 @@ use tail::Tail;
 /// The class of each byte for a run of text, which ends before a byte that starts an inline
 /// construct and may end before a byte where a URL or an email address starts.
 const CLASSES: [u8; 256] = classes();
+const WITH_MATH: [u8; 256] = {
+    let mut classes = CLASSES;
+    classes[b'$' as usize] = STARTS;
+    classes
+};
 
 /// The class of a byte that starts an inline construct.
 const STARTS: u8 = 1;
@@ -184,6 +190,10 @@ enum Pending {
         at: At,
         count: usize,
     },
+    Formula {
+        delimiter: formula::Delimiter,
+        pos: At,
+    },
     /// An autolink or a piece of raw HTML whose `<` is at the cursor.
     Tag {
         tag: Tag,
@@ -241,6 +251,10 @@ enum Act {
         shown: String,
     },
     Code {
+        length: usize,
+        end: At,
+    },
+    Formula {
         length: usize,
         end: At,
     },
@@ -483,8 +497,8 @@ impl Inlines {
     fn scan(&mut self, model: &mut Model, source: &Source, references: &mut References) {
         loop {
             let outcome = match std::mem::replace(&mut self.pending, Pending::None) {
-                Pending::None => self.start(source),
-                pending => self.resume(source, references, pending),
+                Pending::None => self.start(source, model.math),
+                pending => self.resume(source, references, pending, model.math),
             };
             match outcome {
                 Outcome::Idle | Outcome::Blocked => break,
@@ -503,7 +517,7 @@ impl Inlines {
     }
 
     /// Reads the byte at the cursor when no construct waits there.
-    fn start(&mut self, source: &Source) -> Outcome {
+    fn start(&mut self, source: &Source, math: bool) -> Outcome {
         let bytes = source.text().as_bytes();
         let limit = self.limit();
         if self.cursor >= limit {
@@ -514,6 +528,7 @@ impl Inlines {
             };
         }
         match bytes[self.cursor] {
+            b'$' | b'\\' if math => self.begin_formula(source),
             b'\\' | b'!' | b'&' | b']' => {
                 self.pending = Pending::Again;
                 Outcome::Moved
@@ -539,9 +554,10 @@ impl Inlines {
                 if links && self.bare(bytes, self.cursor, first, limit) {
                     return self.start_bare(bytes, first);
                 }
+                let classes = if math { &WITH_MATH } else { &CLASSES };
                 let mut end = self.cursor + 1;
                 while end < limit {
-                    let class = CLASSES[usize::from(bytes[end])];
+                    let class = classes[usize::from(bytes[end])];
                     if class == STARTS
                         || (class == BARE && links && self.bare(bytes, end, first, limit))
                     {
@@ -668,11 +684,14 @@ impl Inlines {
         source: &Source,
         references: &mut References,
         pending: Pending,
+        math: bool,
     ) -> Outcome {
         let bytes = source.text().as_bytes();
         match pending {
             Pending::None => Outcome::Idle,
+            Pending::Formula { delimiter, pos } => self.formula(source, delimiter, pos),
             Pending::Again => match bytes[self.cursor] {
+                b'$' | b'\\' if math => self.begin_formula(source),
                 b'\\' => self.backslash(bytes),
                 b'!' => self.bang(bytes),
                 b'&' => self.entity(source),
@@ -1020,6 +1039,12 @@ impl Inlines {
                 self.run = Run::new(end);
                 self.delimiters.note(1);
                 self.advance(source, At::on_cursor_line(end));
+            }
+            Act::Formula { length, end } => {
+                self.show_formula(model, source, length, end);
+                self.run = Run::new(end.offset);
+                self.delimiters.note(2);
+                self.advance(source, end);
             }
             Act::Code { length, end } => {
                 if self.code_span(model, source, length, end) {

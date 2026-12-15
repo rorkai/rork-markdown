@@ -18,6 +18,7 @@ mod escape;
 mod html;
 mod inline;
 mod leaf;
+mod math;
 mod memory;
 mod model;
 mod parser;

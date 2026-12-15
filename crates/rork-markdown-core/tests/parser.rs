@@ -609,3 +609,75 @@ fn a_table_sends_only_the_line_it_takes_from_a_paragraph() {
     assert_eq!(blocks, parsed(&format!("{paragraph}a | b\n--|--\n"), false));
     assert!(sent < paragraph.len() / 2, "{sent} bytes");
 }
+
+#[test]
+fn formulas_keep_their_source_across_byte_boundaries() {
+    let text = "π $x_1 * x_2$ and \\(y\\)\n\n$$\na\n\nb\n$$\n\n\\[z\\]\n\n[ref]\n\n[ref]: /end";
+    let mut parser = Parser::with_math();
+    let mut consumer = Consumer::new();
+    let mut length = 0;
+    for byte in text.as_bytes() {
+        let patch = parser.push(std::slice::from_ref(byte));
+        let blocks = deliver(&mut consumer, &parser, &mut length, patch.as_deref());
+        assert!(!blocks.starts_with("rejected"), "{blocks}");
+    }
+    let patch = parser.finish();
+    let blocks = deliver(&mut consumer, &parser, &mut length, patch.as_deref());
+    assert_eq!(blocks.matches("inline-math ").count(), 2, "{blocks}");
+    assert_eq!(blocks.matches("  math ").count(), 2, "{blocks}");
+    assert!(blocks.contains("\"x_1 * x_2\""), "{blocks}");
+    assert!(blocks.contains("link "), "{blocks}");
+    assert!(!parsed(text, true).contains("math "));
+}
+
+#[test]
+fn formulas_leave_prices_escapes_and_code_alone() {
+    let mut parser = Parser::with_math();
+    let mut consumer = Consumer::new();
+    let mut length = 0;
+    let text = "Pay $5 or $10, $5-$10, \\$x$, $x $ and $a$2.\n\n`$x$`\n\n~~~\n$$y$$\n~~~";
+    let patch = parser.push(text.as_bytes());
+    deliver(&mut consumer, &parser, &mut length, patch.as_deref());
+    let patch = parser.finish();
+    let blocks = deliver(&mut consumer, &parser, &mut length, patch.as_deref());
+    assert!(!blocks.starts_with("rejected"), "{blocks}");
+    assert!(!blocks.contains("math "), "{blocks}");
+    parser.reset(2, b"$$x$$");
+    parser.finish();
+    assert_eq!(
+        parser.document().blocks[0].records[0].kind,
+        rork_markdown_core::Kind::Math
+    );
+}
+
+#[test]
+fn a_display_opener_waits_for_its_closing_line_before_it_splits_a_paragraph() {
+    let mut parser = Parser::with_math();
+    let mut consumer = Consumer::new();
+    let mut length = 0;
+    for chunk in ["First line\n$", "$unfinished"] {
+        let patch = parser.push(chunk.as_bytes());
+        let blocks = deliver(&mut consumer, &parser, &mut length, patch.as_deref());
+        assert!(!blocks.starts_with("rejected"), "{blocks}");
+    }
+    let patch = parser.finish();
+    let blocks = deliver(&mut consumer, &parser, &mut length, patch.as_deref());
+    assert_eq!(blocks, parsed("First line\n$$unfinished", true));
+}
+
+#[test]
+fn formulas_in_containers_skip_the_markers_on_each_line() {
+    let mut parser = Parser::with_math();
+    let mut consumer = Consumer::new();
+    let mut length = 0;
+    for chunk in ["> $$\n> x^2\n> $", "$\n\n- \\[\n  y^2\n  \\", "]"] {
+        let patch = parser.push(chunk.as_bytes());
+        let blocks = deliver(&mut consumer, &parser, &mut length, patch.as_deref());
+        assert!(!blocks.starts_with("rejected"), "{blocks}");
+    }
+    let patch = parser.finish();
+    let blocks = deliver(&mut consumer, &parser, &mut length, patch.as_deref());
+    assert_eq!(blocks.matches("inline-math ").count(), 2, "{blocks}");
+    assert!(blocks.contains("\"x^2\\n\""), "{blocks}");
+    assert!(blocks.contains("\"y^2\\n\""), "{blocks}");
+}
