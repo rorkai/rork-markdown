@@ -1481,8 +1481,9 @@ private final class LinkElement: UIAccessibilityElement {
 
 /// A layer that draws one run of lines of a laid-out unit.
 ///
-/// The layer records its drawing on the main thread and Core Animation draws it on another
-/// thread, because ``drawsAsynchronously`` is on.
+/// The layer draws on the main thread. On an iPhone 17 Pro with iOS 27.0.1 (2026-12-15), drawing
+/// asynchronously made the main thread wait for Core Animation's drawing thread at the end of each
+/// commit that showed new tiles, and it used more memory.
 final class TileLayer: CALayer {
     private var layout: BlockLayout?
     private var lines: Range<Int> = 0..<0
@@ -1496,7 +1497,6 @@ final class TileLayer: CALayer {
 
     override init() {
         super.init()
-        drawsAsynchronously = true
         isOpaque = false
         needsDisplayOnBoundsChange = false
     }
