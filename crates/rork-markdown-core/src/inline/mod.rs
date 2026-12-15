@@ -557,7 +557,10 @@ impl Inlines {
             _ => {
                 let links = self.delimiters.bracket().is_none();
                 let first = self.line_first();
-                if links && self.bare(bytes, self.cursor, first, limit) {
+                if links
+                    && CLASSES[usize::from(bytes[self.cursor])] == BARE
+                    && self.bare(bytes, self.cursor, first, limit)
+                {
                     return self.start_bare(bytes, first);
                 }
                 let classes = if math { &WITH_MATH } else { &CLASSES };

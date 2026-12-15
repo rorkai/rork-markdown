@@ -127,10 +127,10 @@ pub struct Block {
 #[derive(Clone, Debug)]
 pub struct Strings {
     texts: Vec<Box<str>>,
-    /// The id of the latest string with each hash. A key is the hash and not the string, so
+    /// After indexing, the latest id for each hash. A key is the hash and not the string, so
     /// that growing the map never hashes an earlier string again.
     latest: HashMap<u64, u32>,
-    /// For each id, the id of the string before it with the same hash, if any.
+    /// Once indexed, the previous id with the same hash for each string, if any.
     earlier: Vec<Option<u32>>,
     hasher: RandomState,
 }
@@ -167,6 +167,22 @@ impl Strings {
         if text.is_empty() {
             return 0;
         }
+        let id = u32::try_from(self.texts.len() + 1).unwrap_or(u32::MAX);
+        if self.latest.is_empty() {
+            for (known, entry) in (1..).zip(&self.texts) {
+                if entry.as_ref() == text {
+                    return known;
+                }
+            }
+            if self.texts.len() < 4 {
+                self.texts.push(Box::from(text));
+                return id;
+            }
+            for (known, entry) in (1..).zip(&self.texts) {
+                let hash = self.hasher.hash_one(entry);
+                self.earlier.push(self.latest.insert(hash, known));
+            }
+        }
         let hash = self.hasher.hash_one(text);
         let mut candidate = self.latest.get(&hash).copied();
         while let Some(id) = candidate {
@@ -178,7 +194,6 @@ impl Strings {
                 .copied()
                 .flatten();
         }
-        let id = u32::try_from(self.texts.len() + 1).unwrap_or(u32::MAX);
         self.earlier.push(self.latest.insert(hash, id));
         self.texts.push(Box::from(text));
         id

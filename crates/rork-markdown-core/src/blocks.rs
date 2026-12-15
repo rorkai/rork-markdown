@@ -564,10 +564,7 @@ impl Blocks {
                 }
             }
             let from = self.line.read;
-            let Some(offset) = bytes[from..]
-                .iter()
-                .position(|&byte| byte == b'\n' || byte == b'\r')
-            else {
+            let Some(offset) = line_ending(&bytes[from..]) else {
                 self.read(source, bytes.len());
                 return;
             };
@@ -2597,12 +2594,27 @@ fn define(source: &Source, references: &mut References, lines: &[Span]) {
     });
 }
 
+fn line_ending(bytes: &[u8]) -> Option<usize> {
+    let (words, tail) = bytes.as_chunks::<8>();
+    for (index, word) in words.iter().enumerate() {
+        let bits = u64::from_le_bytes(*word);
+        let matches = |byte| {
+            let diff = bits ^ u64::from_le_bytes([byte; 8]);
+            diff.wrapping_sub(0x0101_0101_0101_0101) & !diff & 0x8080_8080_8080_8080
+        };
+        let endings = matches(b'\n') | matches(b'\r');
+        if endings != 0 {
+            return Some(index * 8 + endings.trailing_zeros() as usize / 8);
+        }
+    }
+    tail.iter()
+        .position(|&byte| byte == b'\n' || byte == b'\r')
+        .map(|index| words.len() * 8 + index)
+}
+
 /// Returns the line of a paragraph that starts at `first` and ends with a line ending.
 fn line_span(bytes: &[u8], first: usize) -> Span {
-    let end = bytes[first..]
-        .iter()
-        .position(|&byte| byte == b'\n' || byte == b'\r')
-        .map_or(bytes.len(), |offset| first + offset);
+    let end = line_ending(&bytes[first..]).map_or(bytes.len(), |offset| first + offset);
     let ending_end = if bytes[end..].starts_with(b"\r\n") {
         end + 2
     } else {
