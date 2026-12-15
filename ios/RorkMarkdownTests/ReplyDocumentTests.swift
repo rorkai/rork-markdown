@@ -45,7 +45,7 @@ func replacedReplyShowsNoOldText() async {
     jobs.isHolding = true
     document.update(text: "Another reply\n\nWith a second paragraph", isComplete: true)
     #expect(document.layout.allUnits().isEmpty)
-    document.layout.layOutFirstScreen(in: 0..<800)
+    document.layout.ensureLayout(in: 0..<800)
     let shown = document.layout.allUnits().map {
         $0.layout.text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -104,7 +104,7 @@ func longTextKeepsItsHeightWhenBlocksArrive() async {
     #expect(waiting > 0)
     await jobs.held()
     #expect(document.text == text)
-    document.layout.layOutFromTop()
+    document.layout.layoutFromTop()
     #expect(document.layout.allUnits().isEmpty)
     #expect(abs(document.layout.height - waiting) < 0.5)
     jobs.isHolding = false
@@ -149,7 +149,7 @@ func longCodeBlockLaysOutItsVisibleEnd() async throws {
     await jobs.held()
     let end = document.layout.height
     let visible = (end - 400)..<end
-    document.layout.layOutFirstScreen(in: visible)
+    document.layout.ensureLayout(in: visible)
     let first = try #require(document.layout.allUnits().first)
     #expect(first.top <= visible.lowerBound)
     #expect(first.top > visible.lowerBound - 400)
@@ -203,7 +203,7 @@ func scrollBeforeFirstFrameLaysOutInJob() async {
     let end = document.layout.height
     let scrolled = (end - 100)..<end
     #expect(document.layout.needsLayout(in: scrolled))
-    document.layout.layOutFirstScreen(in: scrolled)
+    document.layout.ensureLayout(in: scrolled)
     #expect(document.layout.waitsForFirstScreen)
     #expect(
         !document.layout.allUnits().contains { $0.top + $0.layout.height > scrolled.lowerBound }

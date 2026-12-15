@@ -21,7 +21,7 @@ enum PanicChecks {
     static func run() -> [PanicCheck] {
         [abiVersion(), create()]
             + parserCalls.map { poisoningCall(named: $0.name, $0.call) }
-            + [bufferBytes(), bufferRelease(), lastError(), free()]
+            + [bufferBytes(), bufferFree(), lastError(), free()]
     }
 
     private typealias ParserCall = (OpaquePointer?, inout OpaquePointer?) -> RmdStatus
@@ -32,13 +32,20 @@ enum PanicChecks {
 
     private static var parserCalls: [(name: String, call: ParserCall)] {
         [
-            ("rmd_append", { parser, buffer in rmd_append(parser, text, text.count, &buffer) }),
-            ("rmd_finish", { parser, buffer in rmd_finish(parser, &buffer) }),
-            ("rmd_reset", { parser, buffer in rmd_reset(parser, 2, text, text.count, &buffer) }),
-            ("rmd_snapshot", { parser, buffer in rmd_snapshot(parser, &buffer) }),
             (
-                "rmd_export",
-                { parser, buffer in rmd_export(parser, 0, 0, RMD_EXPORT_PLAIN_TEXT, &buffer) }
+                "rmd_parser_append",
+                { parser, buffer in rmd_parser_append(parser, text, text.count, &buffer) }
+            ),
+            ("rmd_parser_finish", { parser, buffer in rmd_parser_finish(parser, &buffer) }),
+            (
+                "rmd_parser_reset",
+                { parser, buffer in rmd_parser_reset(parser, 2, text, text.count, &buffer) }
+            ),
+            ("rmd_parser_snapshot", { parser, buffer in rmd_parser_snapshot(parser, &buffer) }),
+            (
+                "rmd_parser_export",
+                { parser, buffer in rmd_parser_export(parser, 0, 0, RMD_EXPORT_PLAIN_TEXT, &buffer)
+                }
             ),
         ]
     }
@@ -55,21 +62,24 @@ enum PanicChecks {
     }
 
     private static func create() -> PanicCheck {
-        var check = Expectations(export: "rmd_create")
+        var check = Expectations(export: "rmd_parser_create")
         var parser = unwritten
-        let status = panicking(in: check.export) { rmd_create(0, &parser) }
+        let status = panicking(in: check.export) { rmd_parser_create(0, &parser) }
         check.expect(status, RMD_PANIC)
         check.expect(parser == nil, "left a parser in its output")
-        check.expect(rmd_create(0, &parser) == RMD_OK, "failed once the panic was over")
-        check.expect(rmd_free(&parser) == RMD_OK, "made a parser that rmd_free refused")
+        check.expect(rmd_parser_create(0, &parser) == RMD_OK, "failed once the panic was over")
+        check.expect(
+            rmd_parser_free(&parser) == RMD_OK,
+            "made a parser that rmd_parser_free refused"
+        )
         return check.result
     }
 
     private static func poisoningCall(named name: String, _ call: ParserCall) -> PanicCheck {
         var check = Expectations(export: name)
         var parser: OpaquePointer?
-        guard rmd_create(0, &parser) == RMD_OK else {
-            return check.failing("rmd_create failed before the check")
+        guard rmd_parser_create(0, &parser) == RMD_OK else {
+            return check.failing("rmd_parser_create failed before the check")
         }
         var buffer = unwritten
         let status = panicking(in: name) { call(parser, &buffer) }
@@ -85,8 +95,11 @@ enum PanicChecks {
         }
         let message = lastError(of: parser)
         check.expect(message?.contains(name) == true, "left the last error \(message ?? "unread")")
-        check.expect(rmd_free(&parser) == RMD_OK, "left a parser that rmd_free refused")
-        check.expect(parser == nil, "left a parser that rmd_free did not clear")
+        check.expect(
+            rmd_parser_free(&parser) == RMD_OK,
+            "left a parser that rmd_parser_free refused"
+        )
+        check.expect(parser == nil, "left a parser that rmd_parser_free did not clear")
         return check.result
     }
 
@@ -94,10 +107,10 @@ enum PanicChecks {
         var check = Expectations(export: "rmd_buffer_bytes")
         var parser: OpaquePointer?
         var buffer: OpaquePointer?
-        guard rmd_create(0, &parser) == RMD_OK,
-            rmd_append(parser, text, text.count, &buffer) == RMD_OK
+        guard rmd_parser_create(0, &parser) == RMD_OK,
+            rmd_parser_append(parser, text, text.count, &buffer) == RMD_OK
         else {
-            return check.failing("rmd_create or rmd_append failed before the check")
+            return check.failing("rmd_parser_create or rmd_parser_append failed before the check")
         }
         var bytes = UnsafePointer<UInt8>(bitPattern: 0x10)
         var length = 99
@@ -106,43 +119,49 @@ enum PanicChecks {
         check.expect(bytes == nil && length == 0, "left \(length) bytes in its outputs")
         var second: OpaquePointer?
         check.expect(
-            rmd_append(parser, text, text.count, &second) == RMD_BUSY,
+            rmd_parser_append(parser, text, text.count, &second) == RMD_BUSY,
             "let the parser make a second buffer while the first was out"
         )
         check.expect(
             rmd_buffer_bytes(buffer, &bytes, &length) == RMD_OK && bytes != nil && length > 0,
             "left a buffer that rmd_buffer_bytes could not read once the panic was over"
         )
-        check.expect(rmd_buffer_release(&buffer) == RMD_OK, "left a buffer that would not release")
-        check.expect(rmd_free(&parser) == RMD_OK, "left a parser that rmd_free refused")
+        check.expect(rmd_buffer_free(&buffer) == RMD_OK, "left a buffer that would not free")
+        check.expect(
+            rmd_parser_free(&parser) == RMD_OK,
+            "left a parser that rmd_parser_free refused"
+        )
         return check.result
     }
 
-    private static func bufferRelease() -> PanicCheck {
-        var check = Expectations(export: "rmd_buffer_release")
+    private static func bufferFree() -> PanicCheck {
+        var check = Expectations(export: "rmd_buffer_free")
         var parser: OpaquePointer?
         var buffer: OpaquePointer?
-        guard rmd_create(0, &parser) == RMD_OK,
-            rmd_append(parser, text, text.count, &buffer) == RMD_OK
+        guard rmd_parser_create(0, &parser) == RMD_OK,
+            rmd_parser_append(parser, text, text.count, &buffer) == RMD_OK
         else {
-            return check.failing("rmd_create or rmd_append failed before the check")
+            return check.failing("rmd_parser_create or rmd_parser_append failed before the check")
         }
-        let status = panicking(in: check.export) { rmd_buffer_release(&buffer) }
+        let status = panicking(in: check.export) { rmd_buffer_free(&buffer) }
         check.expect(status, RMD_PANIC)
         check.expect(buffer == nil, "left the caller's buffer pointer set")
-        check.expect(rmd_buffer_release(&buffer) == RMD_OK, "failed on a cleared pointer")
-        check.expect(rmd_free(&parser) == RMD_OK, "left a parser that rmd_free refused")
+        check.expect(rmd_buffer_free(&buffer) == RMD_OK, "failed on a cleared pointer")
+        check.expect(
+            rmd_parser_free(&parser) == RMD_OK,
+            "left a parser that rmd_parser_free refused"
+        )
         return check.result
     }
 
     private static func lastError() -> PanicCheck {
-        var check = Expectations(export: "rmd_last_error")
+        var check = Expectations(export: "rmd_parser_last_error")
         var parser: OpaquePointer?
         var buffer: OpaquePointer?
-        guard rmd_create(0, &parser) == RMD_OK,
-            [RMD_OK, RMD_NO_CHANGE].contains(rmd_finish(parser, &buffer)),
-            rmd_buffer_release(&buffer) == RMD_OK,
-            rmd_append(parser, text, text.count, &buffer) == RMD_INVALID,
+        guard rmd_parser_create(0, &parser) == RMD_OK,
+            [RMD_OK, RMD_NO_CHANGE].contains(rmd_parser_finish(parser, &buffer)),
+            rmd_buffer_free(&buffer) == RMD_OK,
+            rmd_parser_append(parser, text, text.count, &buffer) == RMD_INVALID_ARGUMENT,
             let stored = lastError(of: parser), !stored.isEmpty
         else {
             return check.failing("could not store a failure message before the check")
@@ -151,43 +170,46 @@ enum PanicChecks {
         let capacity = message.count
         var length = 99
         let status = panicking(in: check.export) {
-            rmd_last_error(parser, &message, capacity, &length)
+            rmd_parser_last_error(parser, &message, capacity, &length)
         }
         check.expect(status, RMD_PANIC)
         check.expect(length == 0, "reported a length of \(length)")
         check.expect(message.allSatisfy { $0 == 0xAA }, "wrote into the caller's array")
         var later: OpaquePointer?
-        let laterStatus = rmd_append(parser, text, text.count, &later)
+        let laterStatus = rmd_parser_append(parser, text, text.count, &later)
         check.expect(
             laterStatus == RMD_POISONED,
-            "left the parser unpoisoned, so rmd_append returned \(describe(laterStatus))"
+            "left the parser unpoisoned, so rmd_parser_append returned \(describe(laterStatus))"
         )
         let kept = lastError(of: parser)
         check.expect(kept == stored, "replaced the stored message with \(kept ?? "nothing")")
-        check.expect(rmd_free(&parser) == RMD_OK, "left a parser that rmd_free refused")
+        check.expect(
+            rmd_parser_free(&parser) == RMD_OK,
+            "left a parser that rmd_parser_free refused"
+        )
         return check.result
     }
 
     private static func free() -> PanicCheck {
-        var check = Expectations(export: "rmd_free")
+        var check = Expectations(export: "rmd_parser_free")
         var parser: OpaquePointer?
         var buffer: OpaquePointer?
-        guard rmd_create(0, &parser) == RMD_OK,
-            rmd_append(parser, text, text.count, &buffer) == RMD_OK
+        guard rmd_parser_create(0, &parser) == RMD_OK,
+            rmd_parser_append(parser, text, text.count, &buffer) == RMD_OK
         else {
-            return check.failing("rmd_create or rmd_append failed before the check")
+            return check.failing("rmd_parser_create or rmd_parser_append failed before the check")
         }
-        let status = panicking(in: check.export) { rmd_free(&parser) }
+        let status = panicking(in: check.export) { rmd_parser_free(&parser) }
         check.expect(status, RMD_PANIC)
         check.expect(parser == nil, "left the caller's parser pointer set")
-        check.expect(rmd_free(&parser) == RMD_OK, "failed on a cleared pointer")
+        check.expect(rmd_parser_free(&parser) == RMD_OK, "failed on a cleared pointer")
         var bytes: UnsafePointer<UInt8>?
         var length = 0
         check.expect(
             rmd_buffer_bytes(buffer, &bytes, &length) == RMD_OK && length > 0,
             "left a buffer from the freed parser that could not be read"
         )
-        check.expect(rmd_buffer_release(&buffer) == RMD_OK, "left a buffer that would not release")
+        check.expect(rmd_buffer_free(&buffer) == RMD_OK, "left a buffer that would not free")
         return check.result
     }
 
@@ -199,12 +221,12 @@ enum PanicChecks {
 
     private static func lastError(of parser: OpaquePointer?) -> String? {
         var length = 0
-        guard rmd_last_error(parser, nil, 0, &length) == RMD_OK else {
+        guard rmd_parser_last_error(parser, nil, 0, &length) == RMD_OK else {
             return nil
         }
         var message = [UInt8](repeating: 0, count: length)
         let capacity = message.count
-        guard rmd_last_error(parser, &message, capacity, &length) == RMD_OK else {
+        guard rmd_parser_last_error(parser, &message, capacity, &length) == RMD_OK else {
             return nil
         }
         return String(decoding: message, as: UTF8.self)
@@ -244,7 +266,7 @@ func describe(_ status: RmdStatus) -> String {
     case RMD_OK: "RMD_OK"
     case RMD_NO_CHANGE: "RMD_NO_CHANGE"
     case RMD_BUSY: "RMD_BUSY"
-    case RMD_INVALID: "RMD_INVALID"
+    case RMD_INVALID_ARGUMENT: "RMD_INVALID_ARGUMENT"
     case RMD_SNAPSHOT_SERVED: "RMD_SNAPSHOT_SERVED"
     case RMD_POISONED: "RMD_POISONED"
     case RMD_PANIC: "RMD_PANIC"
