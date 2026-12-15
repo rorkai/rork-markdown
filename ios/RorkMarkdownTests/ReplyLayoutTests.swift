@@ -45,6 +45,42 @@ private func lines(of reply: ReplyLayout) -> [CGFloat] {
     reply.allUnits().flatMap { unit in unit.layout.lines.map { unit.top + $0.baseline } }
 }
 
+/// Holds the work that a reply schedules for the next frame until a test runs it.
+@MainActor
+final class Frames {
+    private var waiting: [@MainActor () -> Void] = []
+    private var workWaiters: [CheckedContinuation<Void, Never>] = []
+
+    var scheduled: Int {
+        waiting.count
+    }
+
+    func schedule(_ work: @escaping @MainActor () -> Void) {
+        waiting.append(work)
+        let waiters = workWaiters
+        workWaiters.removeAll()
+        for waiter in waiters {
+            waiter.resume()
+        }
+    }
+
+    func run() {
+        let work = waiting
+        waiting = []
+        for step in work {
+            step()
+        }
+    }
+
+    /// Returns once work waits for the next frame.
+    func held() async {
+        guard waiting.isEmpty else {
+            return
+        }
+        await withCheckedContinuation { workWaiters.append($0) }
+    }
+}
+
 /// Holds the start of each layout job until the test lets it run.
 @MainActor
 final class HeldJobs {

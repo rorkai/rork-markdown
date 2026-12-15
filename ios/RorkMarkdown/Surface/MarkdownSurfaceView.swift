@@ -425,6 +425,29 @@ package final class MarkdownSurfaceView: UIView {
         return scrollView.convert(scrollView.bounds, to: self)
     }
 
+    /// Returns the heights of the reply that the view shows when the enclosing scroll view shows
+    /// the end of its content, or `nil` when it then shows none of the reply.
+    private func scrollEndArea(of reply: ReplyLayout) -> Range<CGFloat>? {
+        guard let scrollView else {
+            return nil
+        }
+        let viewport = scrollView.bounds
+        let end = scrollView.contentSize.height + scrollView.adjustedContentInset.bottom
+        let shown = scrollView.convert(
+            CGRect(
+                x: viewport.minX,
+                y: end - viewport.height,
+                width: viewport.width,
+                height: viewport.height
+            ),
+            to: self
+        )
+        guard shown.minY < reply.height, shown.maxY > 0 else {
+            return nil
+        }
+        return max(0, shown.minY)..<shown.maxY
+    }
+
     private func updateTiles() {
         guard let reply, window != nil else {
             removeAllLayers()
@@ -439,6 +462,7 @@ package final class MarkdownSurfaceView: UIView {
         let visible = visibleRect()
         reply.anchor = visible.minY
         reply.visibleHeight = visible.height
+        reply.scrollEndArea = scrollEndArea(of: reply)
         guard !reply.waitsForFirstScreen else {
             removeAllLayers()
             return
