@@ -274,11 +274,15 @@ public struct MarkdownCodeLine: Identifiable, Equatable, Sendable {
 
     /// The line's text without its line break.
     ///
-    /// It has the font and the color of the code block style, and the colors that the code
-    /// highlighter gave its runs, as SwiftUI attributes.
+    /// A line that the Markdown view makes has the font and the color of the code block style,
+    /// and the colors that the code highlighter gave its runs, as SwiftUI attributes. A line made
+    /// with ``init(id:text:)`` keeps the attributes of its text as they are.
     public let text: AttributedString
 
     /// Creates a line of a code block, for example to test a view that shows lines.
+    ///
+    /// The line keeps the attributes of `text`, so a test that needs the font or the colors of
+    /// the code block style sets them itself.
     ///
     /// - Parameters:
     ///   - id: The index of the line in its block.
