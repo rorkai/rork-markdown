@@ -1811,6 +1811,7 @@ impl Blocks {
                 if let Some(inlines) = &mut paragraph.inlines {
                     inlines.finish(&mut self.model, source, &mut self.references);
                 }
+                self.references.settle();
                 shown = paragraph.counts();
             }
             Open::Heading(Some(mut inlines)) => {
@@ -2592,4 +2593,29 @@ fn unescape(text: &str) -> String {
         }
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Blocks;
+    use crate::source::Source;
+
+    #[test]
+    fn reference_links_after_a_paragraph_ends_keep_no_copies() {
+        for (head, line) in [
+            ("", "# [r] and [r]\n"),
+            ("| A | B |\n|---|---|\n", "| [r] | [r] |\n"),
+        ] {
+            let reserved = |lines: usize| {
+                let links = " [r]".repeat(lines);
+                let text = format!("[r]: /a\n\nSee{links}.\n\n{head}{}", line.repeat(lines));
+                let mut source = Source::new();
+                source.push(text.as_bytes());
+                let mut blocks = Blocks::new();
+                blocks.advance(&source);
+                blocks.references.memory()
+            };
+            assert_eq!(reserved(10), reserved(1_000), "{line:?}");
+        }
+    }
 }

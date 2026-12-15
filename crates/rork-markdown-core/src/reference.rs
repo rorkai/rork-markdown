@@ -30,7 +30,10 @@ pub struct References {
     hasher: RandomState,
     /// The bytes of destinations and titles that reference links copied so far.
     expanded: usize,
-    /// The copies that links made since the model last started to show a paragraph.
+    /// Whether the model shows a paragraph whose record may still go, so that the copies that its
+    /// links make are worth noting.
+    tracking: bool,
+    /// The copies that the links of that paragraph made.
     copies: Vec<Copy>,
     /// The copies that the links of a paragraph made before its record went, with how many links
     /// made each. While the model reads the paragraph's lines once more, the same links take them
@@ -47,8 +50,10 @@ struct Copy {
 }
 
 impl References {
-    /// Returns the bytes that the definitions, the missed labels and the copies that links made
-    /// since the model last started to show a paragraph reserve on the heap.
+    /// Returns the bytes that the references reserve on the heap.
+    ///
+    /// They hold the definitions, the labels that lookups missed and a note for each copy that a
+    /// link of the paragraph that shows made.
     pub fn memory(&self) -> usize {
         self.definitions.capacity() * size_of::<(String, Definition)>()
             + self
@@ -97,12 +102,17 @@ impl References {
             }
             self.expanded = expanded;
         }
-        self.copies.push(copy);
+        if self.tracking {
+            self.copies.push(copy);
+        }
         Some(definition)
     }
 
     /// Starts to note the copies that links make anew, as the model starts to show a paragraph.
+    ///
+    /// The caller calls [`References::settle`] once the paragraph's record can no longer go.
     pub fn track(&mut self) {
+        self.tracking = true;
         self.copies.clear();
     }
 
@@ -117,13 +127,18 @@ impl References {
         }
     }
 
-    /// Ends what [`References::take_back`] started.
+    /// Ends what [`References::track`] and [`References::take_back`] started, once the paragraph
+    /// that the model showed last can no longer lose its record.
     ///
     /// A copy that no link took over stays counted. Its link may have gone out in a patch already
     /// and may not show now, as when a table splits its label across two cells, so a reply cannot
-    /// send a long destination again with each such line. The copies go with their storage, so
-    /// that the next paragraph read again costs time in proportion to its own links.
+    /// send a long destination again with each such line. A table row or a heading never loses its
+    /// record the way a paragraph does, so no copy is noted until the next paragraph shows. The
+    /// noted copies go with their storage, so that memory holds only those of the paragraph that
+    /// shows, and the next paragraph read again costs time in proportion to its own links.
     pub fn settle(&mut self) {
+        self.tracking = false;
+        self.copies = Vec::new();
         self.paid = HashMap::new();
     }
 
@@ -152,6 +167,7 @@ impl References {
     pub fn restart(&mut self) {
         self.missed = HashSet::new();
         self.expanded = 0;
+        self.tracking = false;
         self.copies = Vec::new();
         self.paid = HashMap::new();
     }
