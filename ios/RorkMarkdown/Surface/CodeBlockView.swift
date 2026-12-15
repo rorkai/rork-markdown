@@ -262,13 +262,61 @@ final class CodeBlockView: UIView, UIScrollViewDelegate {
     }
 
     private func updateCopyButton() {
-        let configuration = UIImage.SymbolConfiguration(pointSize: symbolSize, weight: .medium)
-        let name = showsCopied ? "checkmark" : "square.on.square"
-        copyButton.setImage(
-            UIImage(systemName: name, withConfiguration: configuration),
-            for: .normal
-        )
+        let symbols = Self.symbols(pointSize: symbolSize)
+        copyButton.setImage(showsCopied ? symbols.copied : symbols.copy, for: .normal)
         copyButton.accessibilityLabel = showsCopied ? "Code copied" : "Copy code"
+    }
+
+    /// The copy button's symbols at each point size that a card used or that loaded ahead.
+    private static var loadedSymbols: [CGFloat: CopySymbols] = [:]
+
+    /// The point sizes whose symbols load off the main actor.
+    private static var loadingSymbols: Set<CGFloat> = []
+
+    /// Loads the copy button's symbols at a point size off the main actor, unless they are
+    /// loaded or loading already.
+    ///
+    /// The first symbol that a process looks up loads the catalog of symbols, which takes a few
+    /// milliseconds. A card that needs the symbols before they arrive looks them up itself.
+    ///
+    /// - Parameter pointSize: The point size of the symbols, as the style's code header gives it.
+    static func loadSymbols(pointSize: CGFloat) {
+        guard loadedSymbols[pointSize] == nil, loadingSymbols.insert(pointSize).inserted else {
+            return
+        }
+        Task {
+            let symbols = await makeSymbols(pointSize: pointSize)
+            loadingSymbols.remove(pointSize)
+            if loadedSymbols[pointSize] == nil {
+                loadedSymbols[pointSize] = symbols
+            }
+        }
+    }
+
+    private static func symbols(pointSize: CGFloat) -> CopySymbols {
+        if let symbols = loadedSymbols[pointSize] {
+            return symbols
+        }
+        let symbols = CopySymbols(pointSize: pointSize)
+        loadedSymbols[pointSize] = symbols
+        return symbols
+    }
+
+    @concurrent
+    private nonisolated static func makeSymbols(pointSize: CGFloat) async -> CopySymbols {
+        CopySymbols(pointSize: pointSize)
+    }
+}
+
+/// The symbols of the copy button at one point size.
+private struct CopySymbols: Sendable {
+    let copy: UIImage?
+    let copied: UIImage?
+
+    nonisolated init(pointSize: CGFloat) {
+        let configuration = UIImage.SymbolConfiguration(pointSize: pointSize, weight: .medium)
+        copy = UIImage(systemName: "square.on.square", withConfiguration: configuration)
+        copied = UIImage(systemName: "checkmark", withConfiguration: configuration)
     }
 }
 

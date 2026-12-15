@@ -17,3 +17,33 @@ func unitScrolledPastItsEndDrawsNoColumns() {
     #expect(MarkdownSurfaceView.codeColumns(of: unit, near: 15_000..<15_320).isEmpty)
     #expect(MarkdownSurfaceView.codeColumns(of: unit, near: 0..<320).map(\.index) == [0])
 }
+
+@MainActor
+@Test("A long reply builds the cards of its code blocks while its first screen waits for a job")
+func longReplyBuildsCodeCardsBeforeFirstScreen() async throws {
+    let jobs = HeldJobs()
+    let frames = Frames()
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        schedule: jobs.schedule,
+        nextFrame: { frames.schedule($0) },
+        largeTextLength: 64
+    )
+    let window = try makeWindow()
+    let surface = MarkdownSurfaceView(frame: window.bounds)
+    window.addSubview(surface)
+    window.isHidden = false
+    surface.reply = document.layout
+    surface.layoutIfNeeded()
+    document.update(
+        text: String(repeating: "```swift\nlet a = 1\n```\n\n", count: 40),
+        isComplete: true
+    )
+    await jobs.held()
+    surface.layoutIfNeeded()
+    #expect(document.layout.waitsForFirstScreen)
+    frames.run()
+    let hiddenCards = surface.subviews.flatMap(\.subviews).filter(\.isHidden)
+    #expect(hiddenCards.count == 4)
+}
