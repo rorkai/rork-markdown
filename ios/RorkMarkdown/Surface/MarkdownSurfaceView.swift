@@ -77,7 +77,8 @@ package final class MarkdownSurfaceView: UIView {
     /// Whether the reader can select the text and copy it.
     ///
     /// The view then becomes the first responder when the reader starts a selection, and it ends
-    /// the selection when it stops being the first responder.
+    /// the selection when it stops being the first responder. The gestures that select text work
+    /// from the frame after the view joins a window.
     package var allowsTextSelection = false {
         didSet {
             guard allowsTextSelection != oldValue else {
@@ -137,6 +138,7 @@ package final class MarkdownSurfaceView: UIView {
         UITextInputStringTokenizer(textInput: self)
 
     private var textInteraction: UITextInteraction?
+    private var waitsToAddTextInteraction = false
 
     private var pendingScroll = PendingScroll.none
 
@@ -262,10 +264,13 @@ package final class MarkdownSurfaceView: UIView {
     }
 
     /// Finds the enclosing scroll view and asks for a layout pass, which draws the visible tiles.
+    ///
+    /// The text interaction follows at the next frame if ``allowsTextSelection`` is on.
     package override func didMoveToWindow() {
         super.didMoveToWindow()
         observeScrollView()
         setNeedsLayout()
+        addTextInteractionAtNextFrame()
     }
 
     /// Lays the reply out at the view's width and draws the visible tiles.
@@ -1011,11 +1016,7 @@ package final class MarkdownSurfaceView: UIView {
 
     private func updateTextInteraction() {
         if allowsTextSelection {
-            let interaction = UITextInteraction(for: .nonEditable)
-            interaction.textInput = self
-            interaction.delegate = self
-            addInteraction(interaction)
-            textInteraction = interaction
+            addTextInteractionAtNextFrame()
         } else {
             if let textInteraction {
                 removeInteraction(textInteraction)
@@ -1025,6 +1026,35 @@ package final class MarkdownSurfaceView: UIView {
             if isFirstResponder {
                 _ = resignFirstResponder()
             }
+        }
+    }
+
+    /// Adds the text interaction at the next frame, once the view is in a window.
+    ///
+    /// Creating the interaction and its gesture recognizers took about a millisecond on an
+    /// iPhone 17 Pro, and the frame that adds a new view has the most work. The reader cannot
+    /// select text before the view is on screen, so the interaction waits for the frame after.
+    private func addTextInteractionAtNextFrame() {
+        guard allowsTextSelection, textInteraction == nil, !waitsToAddTextInteraction,
+            window != nil
+        else {
+            return
+        }
+        waitsToAddTextInteraction = true
+        let nextFrame = reply?.nextFrame ?? { NextFrame.main.schedule($0) }
+        nextFrame { [weak self] in
+            guard let self else {
+                return
+            }
+            waitsToAddTextInteraction = false
+            guard allowsTextSelection, textInteraction == nil, window != nil else {
+                return
+            }
+            let interaction = UITextInteraction(for: .nonEditable)
+            interaction.textInput = self
+            interaction.delegate = self
+            addInteraction(interaction)
+            textInteraction = interaction
         }
     }
 
