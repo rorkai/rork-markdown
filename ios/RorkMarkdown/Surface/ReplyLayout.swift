@@ -248,8 +248,8 @@ package final class ReplyLayout {
         firstScreenGeneration == layoutGeneration
     }
 
-    /// Whether the job for the visible blocks of a reply that a parse off the main actor gave has
-    /// ended, so that the next frame installs its results.
+    /// Whether the job for the first screen has ended and its results wait for the next frame,
+    /// which installs them.
     package var firstScreenIsReady: Bool {
         waitsForFirstScreen && readyFirstScreenGeneration == layoutGeneration
     }
@@ -916,7 +916,7 @@ package final class ReplyLayout {
     ///
     /// A background fills the block's text and its padding across the whole width. A block that
     /// waits for its first layout fills its estimated height. Code blocks at the root draw their
-    /// own card, so ``codeBlocks(in:)`` finds them instead.
+    /// own card, so ``codeBlocks(in:limit:)`` finds them instead.
     ///
     /// - Parameter rect: The area to look in, in points from the top of the reply.
     /// - Returns: The backgrounds from top to bottom.
@@ -956,12 +956,14 @@ package final class ReplyLayout {
     /// A block that waits for its first layout fills its estimated height. A block whose view a
     /// renderer of the app shows in place of the built-in block is not one of them.
     ///
-    /// - Parameter rect: The area to look in, in points from the top of the reply.
-    /// - Returns: The code blocks from top to bottom.
-    package func codeBlocks(in rect: CGRect) -> [PlacedCodeBlock] {
+    /// - Parameters:
+    ///   - rect: The area to look in, in points from the top of the reply.
+    ///   - limit: The largest number of code blocks to return.
+    /// - Returns: The code blocks from top to bottom, the topmost `limit` of them.
+    package func codeBlocks(in rect: CGRect, limit: Int = .max) -> [PlacedCodeBlock] {
         var placed: [PlacedCodeBlock] = []
         var index = entries.partitioningIndex { bottom(of: $0) > rect.minY }
-        while index < entries.count {
+        while index < entries.count, placed.count < limit {
             let entry = entries[index]
             let padding = padding(of: entry)
             let top = entry.top - padding.top

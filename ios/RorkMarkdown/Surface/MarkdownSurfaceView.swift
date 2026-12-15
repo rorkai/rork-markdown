@@ -806,11 +806,11 @@ package final class MarkdownSurfaceView: UIView {
     /// a reply.
     ///
     /// Building a card and loading the copy symbol for the first time take a few milliseconds,
-    /// which the frame that shows the first screen has no room for. The job leaves the main actor
-    /// free for a frame or more, and the cards wait among the reusable ones until that frame. One
-    /// card at each frame keeps each of those frames short. The areas reach a screen beyond what
-    /// the view shows, because the blocks still have estimated places. Once the job ends, the
-    /// frame that installs its results builds the cards that are still missing itself.
+    /// which the frame that shows the first screen has no room for. Each frame that starts while
+    /// the job still runs builds one card, which keeps it short, and the cards wait among the
+    /// reusable ones. The areas reach a screen beyond what the view shows, because the blocks
+    /// still have estimated places. A job that ends before a frame starts leaves the cards that
+    /// are still missing to the frame that installs its results.
     private func prepareCodeViews(for reply: ReplyLayout) {
         if let header = reply.style.codeHeader {
             CodeBlockView.loadSymbols(pointSize: header.symbolSize)
@@ -842,6 +842,10 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// - Returns: Whether those code blocks need another card.
     private func buildReusableCodeView(for reply: ReplyLayout) -> Bool {
+        let limit = Self.reusableCodeViewLimit
+        guard reusableCodeViews.count < limit else {
+            return false
+        }
         var shown = [visibleRect()]
         if let end = reply.scrollEndArea {
             shown.append(
@@ -856,10 +860,10 @@ package final class MarkdownSurfaceView: UIView {
         let reach = CGRect(x: bounds.minX, y: 0, width: bounds.width, height: reply.height)
         let areas = shown.map { $0.insetBy(dx: 0, dy: -$0.height).intersection(reach) }
         var ids: Set<UInt64> = []
-        let blocks = areas.flatMap { reply.codeBlocks(in: $0) }.filter {
+        let blocks = areas.flatMap { reply.codeBlocks(in: $0, limit: limit) }.filter {
             ids.insert($0.id).inserted
         }
-        let wanted = min(blocks.count, Self.reusableCodeViewLimit)
+        let wanted = min(blocks.count, limit)
         guard reusableCodeViews.count < wanted else {
             return false
         }
