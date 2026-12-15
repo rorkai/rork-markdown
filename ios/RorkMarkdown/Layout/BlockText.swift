@@ -654,18 +654,7 @@ package struct BlockText {
                 attributes[.backgroundColor] = background
             }
         }
-        var traits = font.fontDescriptor.symbolicTraits
-        if inline.isBold {
-            traits.insert(.traitBold)
-        }
-        if inline.isItalic {
-            traits.insert(.traitItalic)
-        }
-        if traits != font.fontDescriptor.symbolicTraits,
-            let descriptor = font.fontDescriptor.withSymbolicTraits(traits)
-        {
-            font = UIFont(descriptor: descriptor, size: font.pointSize)
-        }
+        font = style.faces.face(of: font, isBold: inline.isBold, isItalic: inline.isItalic)
         if inline.isStruck {
             attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
         }

@@ -247,6 +247,9 @@ package struct LayoutStyle: Sendable {
     /// The color of text inside a quote.
     package var quoteTextColor: UIColor
 
+    /// The faces that strong and emphasized text take in the style's fonts.
+    package let faces = FontFaces()
+
     /// Creates a layout style.
     package init(
         body: TextStyle,
@@ -343,9 +346,9 @@ package struct LayoutStyle: Sendable {
     /// Lengths grow with the text size. Indents stop at twice their default length, so that a
     /// nested list keeps room for its text at the largest sizes.
     ///
-    /// With Bold Text on, every font apart from the code span's is heavier, as ``weight(_:for:)``
-    /// describes. Strong text takes the bold face of its font, which a semibold font already is,
-    /// so a heavier code span would look the same as a strong one.
+    /// With Bold Text on, every font is heavier, as ``weight(_:for:)`` describes. Strong text
+    /// stays heavier than the text around it, as ``FontFaces/face(of:isBold:isItalic:)``
+    /// describes, except in the headings that are already black, the heaviest weight.
     package static func standard(for traits: UITraitCollection) -> LayoutStyle {
         func font(_ style: UIFont.TextStyle, weight: UIFont.Weight = .regular) -> UIFont {
             let base = UIFont.preferredFont(forTextStyle: style, compatibleWith: traits)
@@ -359,7 +362,10 @@ package struct LayoutStyle: Sendable {
         }
         func monospaced(_ style: UIFont.TextStyle) -> UIFont {
             let size = UIFont.preferredFont(forTextStyle: style, compatibleWith: traits).pointSize
-            return UIFont.monospacedSystemFont(ofSize: size, weight: .regular)
+            return UIFont.monospacedSystemFont(
+                ofSize: size,
+                weight: Self.weight(.regular, for: traits)
+            )
         }
         let label = UIColor.label
         let bodyMetrics = UIFontMetrics(forTextStyle: .body)
@@ -425,7 +431,7 @@ package struct LayoutStyle: Sendable {
 
 extension LayoutStyle {
     /// The weights of the system font from the lightest to the heaviest.
-    private static let weights: [UIFont.Weight] = [
+    static let weights: [UIFont.Weight] = [
         .ultraLight, .thin, .light, .regular, .medium, .semibold, .bold, .heavy, .black,
     ]
 
