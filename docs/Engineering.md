@@ -51,6 +51,8 @@ The Swift package has no dependencies today. The Android library depends only on
 
 The Rust core has no dependencies either. What CommonMark needs to know about single characters, such as which ones are punctuation and what each one folds to, comes from tables in `crates/rork-markdown-core/src/characters/tables.rs`. `make tables` writes that file from the Unicode Character Database 18.0.0 and from the HTML Standard's `entities.json`, which the Makefile pins by version and SHA-256. `make check-tables` fails when the committed file differs from what the generator writes. A new Unicode version changes `UNICODE_VERSION` and the two checksums in the Makefile, the tables and the version in `NOTICE` in one pull request.
 
+The layout crate in `crates/rork-markdown-layout`, which the library does not link yet, reads the tables of the fonts that the platform chooses with read-fonts. read-fonts and every crate it depends on use licenses that are compatible with Apache 2.0.
+
 ## Public API
 
 Every public API follows the canonical guidelines of its platform, so that it reads like the platform's own frameworks. The sections below name those guidelines and say what they mean for this library, without repeating them.
