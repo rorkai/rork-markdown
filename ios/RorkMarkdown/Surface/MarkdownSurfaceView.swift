@@ -134,6 +134,21 @@ package final class MarkdownSurfaceView: UIView {
             && reply.hasSameText(before: selection.end, as: texts.end)
     }
 
+    /// The part of the view that the selection rectangles UIKit got last cover, or `.null` before
+    /// UIKit gets any.
+    ///
+    /// UIKit gets the rectangles near the visible part only, so a long selection costs as much as
+    /// that part each time the text grows. A scroll that shows more than this part has UIKit get
+    /// the rectangles again.
+    var selectionArea = CGRect.null
+
+    /// Returns the part of the view whose selection rectangles UIKit shows, which is the visible
+    /// part with half its height above and below it.
+    func selectionAreaNearScreen() -> CGRect {
+        let visible = visibleRect()
+        return visible.insetBy(dx: 0, dy: -visible.height / 2)
+    }
+
     /// The view whose text the reader has selected, if any.
     ///
     /// Only the first responder holds a selection, so there is at most one.
@@ -484,6 +499,9 @@ package final class MarkdownSurfaceView: UIView {
         reply.anchor = visible.minY
         reply.visibleHeight = visible.height
         reply.scrollEndArea = scrollEndArea(of: reply)
+        if selection != nil, !selectionArea.contains(visible) {
+            updateSelectionDisplay()
+        }
         guard !reply.waitsForFirstScreen else {
             removeAllLayers()
             return
@@ -1103,9 +1121,7 @@ package final class MarkdownSurfaceView: UIView {
         codeOffsets[id] = offset
         updateTiles()
         if selection != nil {
-            for case let display as UITextSelectionDisplayInteraction in interactions {
-                display.setNeedsSelectionUpdate()
-            }
+            updateSelectionDisplay()
         }
     }
 

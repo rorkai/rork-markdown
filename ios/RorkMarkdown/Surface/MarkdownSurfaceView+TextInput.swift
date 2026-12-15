@@ -234,13 +234,18 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
     }
 
     /// Returns the rectangles that a selection of a range covers.
+    ///
+    /// The rectangles cover only the lines near the visible part of the view, which
+    /// ``selectionArea`` records, and the ends of the range.
     package func selectionRects(for range: UITextRange) -> [UITextSelectionRect] {
         guard let reply, let bounds = positions(of: range) else {
             return []
         }
+        selectionArea = selectionAreaNearScreen()
         let rects = reply.selectionRects(
             from: bounds.start,
             to: bounds.end,
+            in: selectionArea,
             scrolledBy: codeOffsets
         )
         return rects.enumerated().map { index, part in
@@ -341,6 +346,11 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
         } else {
             holdSelectedUnitTexts()
         }
+        updateSelectionDisplay()
+    }
+
+    /// Asks UIKit to draw the selection again, with the rectangles it gets next.
+    func updateSelectionDisplay() {
         for case let display as UITextSelectionDisplayInteraction in interactions {
             display.setNeedsSelectionUpdate()
         }

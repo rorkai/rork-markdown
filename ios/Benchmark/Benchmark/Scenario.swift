@@ -77,6 +77,10 @@ struct Scenario {
     /// How the run draws code blocks at the root of its replies, or `nil` for the built-in block.
     var renderer: RendererKind?
 
+    /// Whether the run selects all the text of its last message once the message shows, the way
+    /// a reader holds a selection while a reply streams.
+    var selectsLastMessage = false
+
     /// The UTF-16 code units that each streamed update adds, 40 units every 80 ms, about 500
     /// characters per second.
     static let unitsPerUpdate = 40
@@ -92,13 +96,15 @@ struct Scenario {
     /// Without `-scenario`, every kind runs once. `-scenario` takes a comma-separated list.
     /// `-highlight 1` colors the code of the streamed reply, `-code-lines 2000` sets the
     /// length of the code block of `stream-code`, and `-renderer streaming` draws code blocks
-    /// with a renderer of the kind that ``RendererKind`` names. The SwiftUI transcript always
-    /// draws the built-in block, so its runs have no renderer.
+    /// with a renderer of the kind that ``RendererKind`` names. `-select 1` selects all the text
+    /// of the last message once it shows. The SwiftUI transcript always draws the built-in block
+    /// and holds no selection, so its runs have neither.
     static func parse(_ arguments: [String]) -> [Scenario] {
         var seconds = 30.0
         var highlightsCode = false
         var codeLines = 400
         var renderer: RendererKind?
+        var selectsLastMessage = false
         var kinds = Kind.allCases
         var index = arguments.startIndex
         while index + 1 < arguments.endIndex {
@@ -111,6 +117,8 @@ struct Scenario {
                 codeLines = Int(arguments[index + 1]) ?? codeLines
             case "-renderer":
                 renderer = RendererKind(rawValue: arguments[index + 1])
+            case "-select":
+                selectsLastMessage = arguments[index + 1] == "1"
             case "-scenario":
                 kinds = arguments[index + 1].split(separator: ",").compactMap {
                     Kind(rawValue: String($0))
@@ -126,7 +134,8 @@ struct Scenario {
                 seconds: seconds,
                 highlightsCode: highlightsCode,
                 codeLines: codeLines,
-                renderer: $0.showsSwiftUI ? nil : renderer
+                renderer: $0.showsSwiftUI ? nil : renderer,
+                selectsLastMessage: !$0.showsSwiftUI && selectsLastMessage
             )
         }
     }

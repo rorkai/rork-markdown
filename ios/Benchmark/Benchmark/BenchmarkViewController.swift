@@ -40,6 +40,12 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// The highlighter of the run's streamed reply, or `nil` when the run colors no code.
     private var highlighter: BenchmarkHighlighter?
 
+    /// Whether the run still has to select the text of its last message.
+    private var selectsLastMessage = false
+
+    /// The surface that holds the run's selection, or `nil` before the run selects.
+    private weak var selectedSurface: MarkdownSurfaceView?
+
     private static let inset: CGFloat = 16
 
     init(scenarios: [Scenario]) {
@@ -168,6 +174,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         collectionView.layoutIfNeeded()
         followsEnd = scenario.kind.rawValue.hasPrefix("stream")
         scrollDirection = followsEnd ? 0 : 1
+        selectsLastMessage = scenario.selectsLastMessage
+        selectedSurface = nil
         collectionView.contentOffset.y = -collectionView.adjustedContentInset.top
         startMeasuring(streams: followsEnd)
     }
@@ -310,6 +318,9 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             }
             return
         }
+        if selectsLastMessage {
+            selectLastMessage()
+        }
         let top = -collectionView.adjustedContentInset.top
         let bottom = max(
             top,
@@ -337,6 +348,34 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         }
     }
 
+    /// Selects all the text of the last message if its cell shows.
+    private func selectLastMessage() {
+        let last = IndexPath(item: messages.count - 1, section: 0)
+        guard let cell = collectionView.cellForItem(at: last) as? MessageCell else {
+            return
+        }
+        let surface = cell.surface
+        surface.allowsTextSelection = true
+        guard surface.becomeFirstResponder() else {
+            return
+        }
+        surface.selectedTextRange = surface.textRange(
+            from: surface.beginningOfDocument,
+            to: surface.endOfDocument
+        )
+        selectedSurface = surface
+        selectsLastMessage = false
+    }
+
+    /// Returns the number of UTF-16 code units in the run's selection, or zero when the run
+    /// holds none.
+    private func heldSelectionLength() -> Int {
+        guard let surface = selectedSurface, let range = surface.selectedTextRange else {
+            return 0
+        }
+        return surface.offset(from: range.start, to: range.end)
+    }
+
     private func finish() {
         updateTimer?.invalidate()
         updateTimer = nil
@@ -353,6 +392,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             collectionView.isHidden = false
         }
         let scenario = scenarios[current]
+        let selectedLength = scenario.selectsLastMessage ? heldSelectionLength() : nil
         let streamed = messages.last
         let highlighter = highlighter
         Task { [weak self] in
@@ -370,6 +410,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                 system: UIDevice.current.systemVersion,
                 codeLines: scenario.kind == .streamCode ? scenario.codeLines : nil,
                 renderer: scenario.renderer?.rawValue,
+                selectedLength: selectedLength,
                 layoutMilliseconds: layoutMilliseconds,
                 result: result,
                 highlighter: highlighter?.calls,
@@ -400,6 +441,12 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
 
         /// The kind of renderer that drew the run's code blocks, or `nil` for the built-in block.
         var renderer: String?
+
+        /// The length of the last message's selection when the run ended.
+        ///
+        /// The length counts UTF-16 code units. It is `nil` when the run selects nothing, and zero
+        /// when the run never made its selection or lost it.
+        var selectedLength: Int?
 
         /// The time from creating the run's messages until all of them are laid out, or `nil`
         /// when the run lays out each message only once it scrolls into view.
