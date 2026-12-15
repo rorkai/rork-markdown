@@ -124,24 +124,8 @@ struct MarkdownTheme: Equatable {
     ///
     /// Colors become dynamic UIKit colors, so a change of appearance or contrast draws the
     /// reply again without a new layout.
-    ///
-    /// Each new view asks for a style in its first frame, and building one resolves every font
-    /// of the theme. The views of a conversation usually share a theme, so a theme equal to the
-    /// last one that built a style gets that style.
     @MainActor
     func layoutStyle() -> LayoutStyle {
-        if let last = Self.lastLayoutStyle, last.theme == self {
-            return last.style
-        }
-        let style = buildLayoutStyle()
-        Self.lastLayoutStyle = (self, style)
-        return style
-    }
-
-    @MainActor private static var lastLayoutStyle: (theme: MarkdownTheme, style: LayoutStyle)?
-
-    @MainActor
-    private func buildLayoutStyle() -> LayoutStyle {
         let traits = UITraitCollection { traits in
             traits.preferredContentSizeCategory = UIContentSizeCategory(dynamicTypeSize)
             if let legibilityWeight {
@@ -203,6 +187,41 @@ struct MarkdownTheme: Equatable {
             background: attributes.backgroundColor.map { UIColor($0) } ?? standard.background,
             isUnderlined: attributes.underlineStyle.map { _ in true } ?? standard.isUnderlined
         )
+    }
+}
+
+/// A theme and its layout style, which the views with equal themes share.
+///
+/// Each new view needs a style in its first frame, and building one resolves every font of the
+/// theme. The views of a conversation usually share a theme, so a view whose theme equals the
+/// theme of the last style built takes that style. Only the views hold the style, so it goes
+/// away with the last of them.
+@MainActor
+final class SharedLayoutStyle {
+    /// The theme that the style comes from.
+    let theme: MarkdownTheme
+
+    /// The layout style of ``theme``.
+    let style: LayoutStyle
+
+    private static weak var last: SharedLayoutStyle?
+
+    private init(theme: MarkdownTheme) {
+        self.theme = theme
+        style = theme.layoutStyle()
+    }
+
+    /// Returns the shared style of a theme.
+    ///
+    /// - Parameter theme: The theme of the view.
+    /// - Returns: The last style built if its theme equals `theme`, and otherwise a new style.
+    static func of(_ theme: MarkdownTheme) -> SharedLayoutStyle {
+        if let last, last.theme == theme {
+            return last
+        }
+        let shared = SharedLayoutStyle(theme: theme)
+        last = shared
+        return shared
     }
 }
 
