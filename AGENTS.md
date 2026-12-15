@@ -24,7 +24,7 @@ Run `make setup` once after cloning. It installs the tools that `mise.toml` pins
 Read the documents that cover your change before you edit.
 
 - [docs/Writing.md](docs/Writing.md) covers every comment, doc comment, document, commit message, pull request and review reply.
-- [docs/Engineering.md](docs/Engineering.md) covers Rust, Swift, concurrency, TextKit 2, dependencies, performance, accessibility and text correctness.
+- [docs/Engineering.md](docs/Engineering.md) covers Rust, Swift, concurrency, TextKit 2, dependencies, the public API of each platform, performance, accessibility and text correctness.
 - [docs/Testing.md](docs/Testing.md) covers how to prove a change and when a test earns its place.
 - [docs/CleanRoom.md](docs/CleanRoom.md) covers what you may study and copy, and what must never enter the repository.
 - [CONTRIBUTING.md](CONTRIBUTING.md) covers commits, pull requests and review.
@@ -60,6 +60,7 @@ The [pull-request](.agents/skills/pull-request/SKILL.md) skill takes a change fr
 
 - A doc comment, DocC in Swift and rustdoc in Rust, states what a caller can rely on and matches the code. That covers units, bounds, what an empty result means, the actor or thread a call needs, and what it throws, returns as an error or panics on.
 - A name describes a role in established terms, not the history of how it came to be.
+- A public name or signature follows its platform's guidelines, as the [Public API](docs/Engineering.md#public-api) rules describe. Flag a C ABI pointer whose ownership and lifetime its documentation does not state.
 - In Swift, flag each of these.
   - `@unchecked Sendable`, `nonisolated(unsafe)` or `assumeIsolated` without a stated invariant.
   - A fixed delay used to order work.
