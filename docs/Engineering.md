@@ -64,7 +64,7 @@ Every public API follows the canonical guidelines of its platform, so that it re
 
 The crates follow the [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/). A pull request that adds or changes a public item goes through their [checklist](https://rust-lang.github.io/api-guidelines/checklist.html).
 
-- A type that needs no arguments to build has `new` and implements `Default`. Other constructors start with `with_` or `from_`. A conversion between two types implements `From` or `TryFrom` instead of an `as` cast or a method of its own.
+- A type that needs no arguments to build has `new` and implements `Default`. Other constructors start with `with_` or `from_`. A conversion between two types that has one obvious result implements `From` or `TryFrom` instead of an `as` cast or a method of its own. A conversion with several possible results, such as a document to HTML or to plain text, is a method named for its result.
 - A getter has no `get_` prefix. A method named `get` takes a key and returns an `Option`, as `slice::get` does.
 - Every public type implements `Debug`. A type that holds data, such as the document model, also implements `Clone`, `PartialEq` and `Eq`, and `Hash`, `Ord` or `Default` when the type has an obvious meaning for it.
 - A function that can reject its arguments returns a `Result` whose error type implements `std::error::Error`. The check belongs in the core, so that the C ABI and the platforms do not each repeat it.
