@@ -592,10 +592,11 @@ package final class MarkdownSurfaceView: UIView {
                 continue
             }
             let wasShown = showsView(of: block)
-            let blockHost = preparedHost(for: block, in: reply)
+            let (blockHost, receivedCode) = preparedHost(for: block, in: reply)
             var height = block.frame.height
-            if block.needsHeight {
-                height = block.heightAhead ?? blockHost.height(at: reply.width)
+            if block.needsHeight || receivedCode {
+                let heightAhead = receivedCode ? nil : block.heightAhead
+                height = heightAhead ?? blockHost.height(at: reply.width)
                 heights[block.id] = height
             }
             if !wasShown {
@@ -754,12 +755,16 @@ package final class MarkdownSurfaceView: UIView {
     }
 
     /// Returns the host of a block's view after giving a UIKit view the block's latest code.
+    ///
+    /// - Returns: The host, and whether its view received code. A UIKit view is measured after
+    ///   each piece of code that it receives, even if the reply does not need a height yet,
+    ///   because the code can be ahead of the reply's latest frame.
     private func preparedHost(for block: PlacedCustomBlock, in reply: ReplyLayout)
-        -> CustomBlockHost
+        -> (host: CustomBlockHost, receivedCode: Bool)
     {
         var blockHost = host(for: block)
         guard needsCode(blockHost, block) else {
-            return blockHost
+            return (blockHost, false)
         }
         if !blockHost.appendCode(ofBlock: block.id, in: reply) {
             removeHost(of: block.id)
@@ -767,7 +772,7 @@ package final class MarkdownSurfaceView: UIView {
             _ = blockHost.appendCode(ofBlock: block.id, in: reply)
         }
         blockHost.receivedRevision = block.revision
-        return blockHost
+        return (blockHost, true)
     }
 
     /// Gives the SwiftUI views of renderers the environment of the view that shows the reply.
@@ -1530,10 +1535,9 @@ extension MarkdownSurfaceView: SpareTimeWork {
     /// The last step gives the reply the height. A turn then pays for at most one of these costs
     /// of a new view, unless a layout pass in it also brings a view on screen up to date.
     ///
-    /// A UIKit view receives its code and gives the reply the height that it needs in one step,
-    /// as in a layout pass. A layout pass between the code and the measurement could set the
-    /// view's frame, and a view that keeps the default `sizeThatFits(_:)` reports the size that it
-    /// has.
+    /// A UIKit view receives its code, is measured and gives the reply its height in one step, as
+    /// in a layout pass. A layout pass between the code and the measurement could set the view's
+    /// frame, and a view that keeps the default `sizeThatFits(_:)` reports the size that it has.
     func doNextPiece() {
         guard let reply, let (block, isOnScreen) = nearestWaitingBlock() else {
             hasWaitingBlocks = false
@@ -1545,10 +1549,9 @@ extension MarkdownSurfaceView: SpareTimeWork {
         guard let host = customHosts[block.id], host.serial == block.serial,
             !needsCode(host, block)
         else {
-            let host = preparedHost(for: block, in: reply)
-            if case .uiKit = block.content, block.needsHeight {
-                let height = block.heightAhead ?? host.height(at: reply.width)
-                reply.setHeights([block.id: height])
+            let (host, receivedCode) = preparedHost(for: block, in: reply)
+            if receivedCode {
+                reply.setHeights([block.id: host.height(at: reply.width)])
             }
             if block.isShown {
                 setNeedsLayout()

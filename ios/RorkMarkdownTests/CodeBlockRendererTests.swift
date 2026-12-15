@@ -9,7 +9,6 @@ import UIKit
 private final class RendererProbe {
     var closedViews = 0
     var uiKitViews = 0
-    var uiKitMeasurements = 0
     var streamingCode: MarkdownStreamingCode?
 }
 
@@ -602,7 +601,7 @@ private struct CountingViewRenderer: MarkdownCodeBlockViewRepresentable {
 
     func makeUIView(language: String?) -> FixedHeightView {
         probe.uiKitViews += 1
-        return FixedHeightView(probe: probe)
+        return FixedHeightView()
     }
 
     func append(_ code: String, to view: FixedHeightView) {}
@@ -612,23 +611,10 @@ private struct CountingViewRenderer: MarkdownCodeBlockViewRepresentable {
     }
 }
 
-/// A view that asks for a height of 40 points at any width and counts how often it is asked.
+/// A view that asks for a height of 40 points at any width.
 private final class FixedHeightView: UIView {
-    private let probe: RendererProbe
-
-    init(probe: RendererProbe) {
-        self.probe = probe
-        super.init(frame: .zero)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("FixedHeightView is created in code only.")
-    }
-
     override func sizeThatFits(_ size: CGSize) -> CGSize {
-        probe.uiKitMeasurements += 1
-        return CGSize(width: size.width, height: 40)
+        CGSize(width: size.width, height: 40)
     }
 }
 
@@ -842,12 +828,18 @@ private final class ReplyAboveBlock {
 
     /// Gives the code block new code and applies it as the next frame does.
     func update(code: String) async {
+        await send(code: code)
+        frames.run()
+    }
+
+    /// Gives the code block new code, which a streaming reply applies when the test runs
+    /// ``frames``.
+    func send(code: String) async {
         document.update(
             text: Self.text(code: code, isStreaming: isStreaming),
             isComplete: !isStreaming
         )
         await document.layout.laidOut()
-        frames.run()
     }
 
     /// Runs turns of the queue, each followed by a layout pass, until `done` returns `true`.
@@ -866,24 +858,57 @@ private final class ReplyAboveBlock {
     }
 }
 
+/// A height in points that the views of ``ObservedHeightRenderer`` take, which a test can change
+/// after the views were measured.
 @MainActor
-@Test("A view measured ahead of the screen is not measured again after the reader scrolls back")
+@Observable
+private final class ObservedHeight {
+    var points: CGFloat = 40
+}
+
+/// Draws closed code blocks in views as tall as an ``ObservedHeight``.
+private struct ObservedHeightRenderer: MarkdownCodeBlockRenderer {
+    let height: ObservedHeight
+
+    func makeBody(code: MarkdownCode) -> some View {
+        ObservedHeightView(height: height)
+    }
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.height === rhs.height
+    }
+}
+
+/// A view as tall as an ``ObservedHeight``.
+private struct ObservedHeightView: View {
+    let height: ObservedHeight
+
+    var body: some View {
+        Color.clear.frame(height: height.points)
+    }
+}
+
+@MainActor
+@Test(
+    "A closed view measured ahead of the screen is not measured again after the reader scrolls back"
+)
 func viewMeasuredAheadKeepsItsHeight() async throws {
-    let probe = RendererProbe()
+    let height = ObservedHeight()
     let reply = try await ReplyAboveBlock(
-        renderer: CodeBlockRenderer(CountingViewRenderer(probe: probe))
+        renderer: CodeBlockRenderer(ObservedHeightRenderer(height: height))
     )
     reply.scrollView.contentOffset.y = reply.offsetAboveBlock
     reply.surface.layoutIfNeeded()
+    reply.takeTurns { reply.block?.heightAhead != nil }
+    try #require(reply.block?.needsHeight == true)
+    height.points = 80
 
-    reply.takeTurns { probe.uiKitMeasurements > 0 }
-    #expect(probe.uiKitMeasurements == 1)
     reply.scrollView.contentOffset.y = 0
     reply.scrollView.contentOffset.y = reply.offsetAboveBlock
     reply.takeTurns { !reply.queue.hasWaitingWork }
 
-    #expect(probe.uiKitMeasurements == 1)
     #expect(reply.block?.needsHeight == false)
+    #expect(reply.block?.frame.height == 40)
 }
 
 /// Draws code blocks in views 120 points tall that keep the default `sizeThatFits(_:)`, which
@@ -929,6 +954,49 @@ func streamingViewNearScreenMeasuresNewLines() async throws {
 
     #expect(!grown.needsHeight)
     #expect(grown.frame.height > first.frame.height)
+}
+
+/// A view 10 points tall plus 40 points for each line of code that it received, which keeps the
+/// default `sizeThatFits(_:)`.
+private final class LineCountView: UIView {
+    var received = ""
+}
+
+/// Draws code blocks in ``LineCountView``s.
+private struct LineCountViewRenderer: MarkdownCodeBlockViewRepresentable {
+    func makeUIView(language: String?) -> LineCountView {
+        LineCountView(frame: CGRect(x: 0, y: 0, width: 100, height: 10))
+    }
+
+    func append(_ code: String, to view: LineCountView) {
+        view.received += code
+        let lines = view.received.split(separator: "\n", omittingEmptySubsequences: false).count
+        view.frame.size.height = 10 + 40 * CGFloat(lines)
+    }
+}
+
+@MainActor
+@Test("A view that comes back near the screen takes the height of code that arrived meanwhile")
+func viewComingBackMeasuresNewCode() async throws {
+    let reply = try await ReplyAboveBlock(
+        renderer: CodeBlockRenderer(LineCountViewRenderer()),
+        isStreaming: true
+    )
+    reply.scrollView.contentOffset.y = reply.offsetAboveBlock
+    reply.surface.layoutIfNeeded()
+    reply.takeTurns { !reply.queue.hasWaitingWork }
+    try #require(reply.block?.frame.height == 50)
+    reply.scrollView.contentOffset.y = 0
+    reply.surface.layoutIfNeeded()
+
+    await reply.send(code: "let value = 1\nlet other = 2\n")
+    reply.scrollView.contentOffset.y = reply.offsetAboveBlock
+    reply.takeTurns { !reply.queue.hasWaitingWork }
+    reply.frames.run()
+    reply.surface.layoutIfNeeded()
+    reply.takeTurns { !reply.queue.hasWaitingWork }
+
+    #expect(reply.block?.frame.height == 90)
 }
 
 /// A view that asks for a height that is not a number.
