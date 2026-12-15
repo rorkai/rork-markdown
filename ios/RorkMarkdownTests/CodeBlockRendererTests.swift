@@ -905,6 +905,45 @@ func streamingViewNearScreenMeasuresNewLines() async throws {
     #expect(grown.frame.height > first.frame.height)
 }
 
+@MainActor
+@Test("A shown view just off screen takes its new height in the pass that narrows the reply")
+func shownViewOffScreenMeasuresAtNewWidth() async throws {
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    document.layout.codeBlockRenderers = [
+        CodeBlockRenderer(CountingRenderer(probe: RendererProbe()))
+    ]
+    let words = Array(repeating: "word", count: 60).joined(separator: " ")
+    let paragraphs = (1...80).map { "Paragraph \($0) of the reply." }
+    document.update(
+        text: (["```text\n\(words)\n```"] + paragraphs).joined(separator: "\n\n"),
+        isComplete: true
+    )
+    await document.layout.laidOut()
+    let window = try makeWindow()
+    window.isHidden = false
+    let scrollView = UIScrollView(frame: window.bounds)
+    window.addSubview(scrollView)
+    let surface = MarkdownSurfaceView(
+        frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: document.layout.height)
+    )
+    surface.spareTimeQueue = SpareTimeQueue(now: { 0 })
+    surface.reply = document.layout
+    scrollView.addSubview(surface)
+    scrollView.contentSize = surface.frame.size
+    surface.layoutIfNeeded()
+    let wide = try #require(document.layout.customBlocks(in: wholeReply(of: document)).first)
+    try #require(wide.isShown)
+    scrollView.contentOffset.y = wide.frame.maxY + window.bounds.height / 4
+    surface.layoutIfNeeded()
+
+    surface.frame.size.width = LayoutSample.width / 2
+    surface.layoutIfNeeded()
+    let narrow = try #require(document.layout.customBlocks(in: wholeReply(of: document)).first)
+
+    #expect(!narrow.needsHeight)
+    #expect(narrow.frame.height > wide.frame.height)
+}
+
 /// A view that asks for a height that is not a number.
 private final class UnmeasurableView: UIView {
     override func sizeThatFits(_ size: CGSize) -> CGSize {

@@ -13,7 +13,9 @@ package import UIKit
 /// A waiting tile that comes on screen draws at once. A cell that scrolls in then draws only its
 /// visible tiles in the frame that adds it. The views that renderers of the app draw for closed
 /// code blocks in that half screen wait in the same queue to be made and measured. A live view,
-/// which shows a block's code as it streams, is made, fed and measured in the layout pass.
+/// which shows a block's code as it streams, is made, fed and measured in the layout pass. If a
+/// view that the reply shows needs a new height, for example after a change of width, the layout
+/// pass measures it too.
 ///
 /// The views of closed blocks on screen whose height the reply already knows come first,
 /// because those blocks show no built-in text. A layout pass makes them while the main run loop
@@ -560,10 +562,11 @@ package final class MarkdownSurfaceView: UIView {
     /// renderers of the app draw.
     ///
     /// The pass makes every live view and gives it the code that arrived. It measures the live
-    /// views that need a height, nearest first. After the first one, it measures more while
-    /// ``measurementBudget`` lasts, and asks for another pass for the rest.
+    /// views and the shown views of closed blocks that need a height, nearest first. After the
+    /// first one, it measures more while ``measurementBudget`` lasts, and asks for another pass
+    /// for the rest.
     ///
-    /// The pass makes and measures the views of closed blocks on screen in the order that
+    /// The pass makes and measures the views of other closed blocks on screen in the order that
     /// ``order(of:visible:)`` gives, as ``mayPrepare(_:)`` allows. The views of the other closed
     /// blocks wait for the ``spareTimeQueue``, which does one step of this work at a time. A
     /// closed block on screen that shows no built-in text and still has no view gets a
@@ -595,7 +598,7 @@ package final class MarkdownSurfaceView: UIView {
             if let host = customHosts[block.id], host.serial != block.serial {
                 removeHost(of: block.id)
             }
-            if block.isLive {
+            if block.isLive || showsView(of: block) {
                 let blockHost = preparedHost(for: block, in: reply)
                 guard block.needsHeight else {
                     continue
@@ -604,7 +607,7 @@ package final class MarkdownSurfaceView: UIView {
                     measuresLater = true
                     continue
                 }
-                heights[block.id] = blockHost.height(at: reply.width)
+                heights[block.id] = block.heightAhead ?? blockHost.height(at: reply.width)
                 continue
             }
             guard needsWork(block) else {
@@ -614,18 +617,15 @@ package final class MarkdownSurfaceView: UIView {
                 waits = true
                 continue
             }
-            let wasShown = showsView(of: block)
             let blockHost = host(for: block)
             var height = block.frame.height
             if block.needsHeight {
                 height = block.heightAhead ?? blockHost.height(at: reply.width)
                 heights[block.id] = height
             }
-            if !wasShown {
-                blockHost.layOut(
-                    at: CGSize(width: block.frame.width, height: Self.round(height, scale: scale))
-                )
-            }
+            blockHost.layOut(
+                at: CGSize(width: block.frame.width, height: Self.round(height, scale: scale))
+            )
         }
         for id in customHosts.keys where !needed.contains(id) {
             removeHost(of: id)
@@ -694,18 +694,12 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Returns whether a layout pass can make and measure the view of a closed block on screen.
     ///
-    /// A view that the reply shows always gets the height that it needs. Otherwise it would keep a
-    /// height measured at another width.
-    ///
     /// The first block on screen in each main run loop turn gets its view, across all the surfaces
     /// that share the queue, so the blocks on screen get their views even while every turn runs
     /// long. After that, a block that shows no built-in text gets its view while the turn has run
     /// for less than ``viewsOnScreenLimit``. A block that still shows the built-in block gets its
     /// view only while the turn has time to spare.
     private func mayPrepare(_ block: PlacedCustomBlock) -> Bool {
-        if showsView(of: block) {
-            return true
-        }
         let limit = block.isShown ? Self.viewsOnScreenLimit : SpareTimeQueue.turnLimit
         guard spareTimeQueue.timeInTurn < limit || !spareTimeQueue.hasStepOnScreenInTurn else {
             return false
@@ -720,7 +714,7 @@ package final class MarkdownSurfaceView: UIView {
     }
 
     /// Returns the first closed block in the order of ``order(of:visible:)`` whose view waits to be
-    /// made or measured, and whether the block is on screen.
+    /// made or measured before it shows, and whether the block is on screen.
     private func nearestWaitingBlock() -> (block: PlacedCustomBlock, isOnScreen: Bool)? {
         guard let reply, window != nil else {
             return nil
@@ -730,7 +724,9 @@ package final class MarkdownSurfaceView: UIView {
         guard !area.isNull, !area.isEmpty else {
             return nil
         }
-        let first = reply.customBlocks(in: area).filter { !$0.isLive && needsWork($0) }.min {
+        let first = reply.customBlocks(in: area).filter {
+            !$0.isLive && !showsView(of: $0) && needsWork($0)
+        }.min {
             Self.order(of: $0, visible: visible) < Self.order(of: $1, visible: visible)
         }
         return first.map { ($0, Self.isOnScreen($0.frame, in: visible)) }
