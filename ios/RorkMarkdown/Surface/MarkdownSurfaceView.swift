@@ -537,11 +537,6 @@ package final class MarkdownSurfaceView: UIView {
     /// shows no built-in text and still has no view gets a placeholder. The pass records the
     /// heights that it measures together, so the blocks below them move once.
     ///
-    /// A view off screen that waits for its height keeps the height that it has. If the view does
-    /// not override `sizeThatFits(_:)`, it reports the size that it has, so a frame of another
-    /// height would become its measured height. A new view also stays hidden until its first
-    /// measurement, because its own height can be anything.
-    ///
     /// - Returns: Whether the pass measured a view, which can move the blocks below it.
     private func updateCustomBlocks(
         in area: CGRect,
@@ -612,21 +607,12 @@ package final class MarkdownSurfaceView: UIView {
                     }
                     continue
                 }
-                let wasHidden = host.view.isHidden
-                host.view.isHidden = !block.isShown || wasHidden && block.needsHeight
-                if host.view.isHidden != wasHidden {
-                    cachedElements = nil
-                }
-                guard !host.view.isHidden else {
+                host.view.isHidden = !block.isShown
+                guard block.isShown else {
                     continue
                 }
-                let placed = CGRect(
-                    origin: frame.origin,
-                    size: block.needsHeight
-                        ? CGSize(width: frame.width, height: host.view.bounds.height) : frame.size
-                )
-                if host.view.frame != placed {
-                    host.view.frame = placed
+                if host.view.frame != frame {
+                    host.view.frame = frame
                 }
             }
         }
@@ -1210,11 +1196,10 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Returns what VoiceOver reads for a block that a renderer's view shows.
     ///
-    /// It is the view itself once the view shows near the visible area, and an element that
-    /// reads the block's code otherwise, so that VoiceOver can move to the block before the view
-    /// shows.
+    /// It is the view itself near the visible area, and an element that reads the block's code
+    /// elsewhere, so that VoiceOver can move to the block before the view exists.
     private func customElement(for block: PlacedCustomBlock, of reply: ReplyLayout) -> Any {
-        if let host = customHosts[block.id], !host.view.isHidden {
+        if let host = customHosts[block.id] {
             return host.view
         }
         let element = UIAccessibilityElement(accessibilityContainer: self)
@@ -1509,12 +1494,15 @@ extension MarkdownSurfaceView: SpareTimeWork {
 
     /// Takes the next step for the first waiting block in the order of ``order(of:visible:)``.
     ///
-    /// The steps make the block's view and give a UIKit view its code, measure the view, lay out
-    /// a hidden view at that height, and give the reply the height. The queue takes one step for
-    /// the view in each turn. A turn then pays for at most one of these costs of a new SwiftUI
-    /// view, unless a layout pass in it also brings a view on screen up to date. A new view that
-    /// the reply shows stays hidden until its first height, so the last step asks for a layout
-    /// pass that shows it.
+    /// A SwiftUI view takes one step in each turn. The queue makes the view, then measures it. If
+    /// the reply does not show the view yet, the queue next lays it out hidden at that height.
+    /// The last step gives the reply the height. A turn then pays for at most one of these costs
+    /// of a new view, unless a layout pass in it also brings a view on screen up to date.
+    ///
+    /// A UIKit view receives its code and gives the reply the height that it needs in one step,
+    /// as in a layout pass. A layout pass between the code and the measurement could set the
+    /// view's frame, and a view that keeps the default `sizeThatFits(_:)` reports the size that it
+    /// has.
     func doNextPiece() {
         guard let reply, let (block, isOnScreen) = nearestWaitingBlock() else {
             hasWaitingBlocks = false
@@ -1526,7 +1514,11 @@ extension MarkdownSurfaceView: SpareTimeWork {
         guard let host = customHosts[block.id], host.serial == block.serial,
             !needsCode(host, block)
         else {
-            _ = preparedHost(for: block, in: reply)
+            let host = preparedHost(for: block, in: reply)
+            if case .uiKit = block.content, block.needsHeight {
+                let height = block.heightAhead ?? host.height(at: reply.width)
+                reply.setHeights([block.id: height])
+            }
             if block.isShown {
                 setNeedsLayout()
             }
@@ -1543,8 +1535,5 @@ extension MarkdownSurfaceView: SpareTimeWork {
             return
         }
         reply.setHeights([block.id: height])
-        if block.isShown, host.view.isHidden {
-            setNeedsLayout()
-        }
     }
 }

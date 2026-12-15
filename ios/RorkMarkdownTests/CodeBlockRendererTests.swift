@@ -931,26 +931,6 @@ func viewMadeAheadKeepsItsOwnHeight() async throws {
     #expect(reply.block?.frame.height == 120)
 }
 
-@MainActor
-@Test("A view near the screen stays visible while it waits to be measured after new code")
-func viewNearScreenStaysVisibleWhileItWaits() async throws {
-    let probe = RendererProbe()
-    let reply = try await ReplyAboveBlock(
-        renderer: CodeBlockRenderer(CountingViewRenderer(probe: probe)),
-        isStreaming: true
-    )
-    reply.scrollView.contentOffset.y = reply.offsetAboveBlock
-    reply.surface.layoutIfNeeded()
-    reply.takeTurns { !reply.queue.hasWaitingWork }
-    try #require(shownViews(FixedHeightView.self, in: reply.surface).count == 1)
-
-    await reply.update(code: "let value = 1\nlet other = 2")
-    reply.surface.layoutIfNeeded()
-
-    #expect(reply.block?.needsHeight == true)
-    #expect(shownViews(FixedHeightView.self, in: reply.surface).count == 1)
-}
-
 /// Draws code blocks in views that grow by 40 points with each piece of code and keep the default
 /// `sizeThatFits(_:)`, which returns the size that a view has.
 private struct GrowingViewRenderer: MarkdownCodeBlockViewRepresentable {
@@ -980,28 +960,6 @@ func viewNearScreenTakesHeightItGrewTo() async throws {
     reply.takeTurns { !reply.queue.hasWaitingWork }
 
     #expect(reply.block?.frame.height == first + 40)
-}
-
-@MainActor
-@Test("VoiceOver reads the code of a block until the block's new view shows")
-func voiceOverReadsCodeUntilViewShows() async throws {
-    let probe = RendererProbe()
-    let reply = try await ReplyAboveBlock(
-        renderer: CodeBlockRenderer(CountingViewRenderer(probe: probe))
-    )
-    reply.scrollView.contentOffset.y = reply.offsetAboveBlock
-    reply.surface.layoutIfNeeded()
-    reply.takeTurns { probe.uiKitViews > 0 }
-    try #require(shownViews(FixedHeightView.self, in: reply.surface).isEmpty)
-
-    let elements = reply.surface.accessibilityElements ?? []
-
-    #expect(!elements.contains { $0 is FixedHeightView })
-    #expect(
-        elements.contains {
-            ($0 as? UIAccessibilityElement)?.accessibilityLabel?.contains("let value = 1") == true
-        }
-    )
 }
 
 /// A view that asks for a height that is not a number.
