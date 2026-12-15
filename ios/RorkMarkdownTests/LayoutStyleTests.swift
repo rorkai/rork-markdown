@@ -33,10 +33,12 @@ func standardFontsFollowBoldText() {
     ],
     [LegibilityWeight.regular, .bold]
 )
-func facesKeepWeightSlantWidthAndFeatures(font: Font, legibility: LegibilityWeight) {
-    var environment = EnvironmentValues()
-    environment.legibilityWeight = legibility
-    let base = font.resolve(in: environment.fontResolutionContext).ctFont as UIFont
+func facesKeepWeightSlantWidthAndFeatures(font: Font, legibility: LegibilityWeight) async {
+    let base = await MainActor.run {
+        var environment = EnvironmentValues()
+        environment.legibilityWeight = legibility
+        return font.resolve(in: environment.fontResolutionContext).ctFont as UIFont
+    }
     func weight(_ font: UIFont) -> Double {
         let traits = CTFontCopyTraits(font as CTFont) as? [CFString: Any]
         let variation = CTFontCopyVariation(font as CTFont) as? [NSNumber: NSNumber]
