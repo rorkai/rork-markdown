@@ -90,6 +90,11 @@ impl TryFrom<u16> for RecordKind {
     type Error = InvalidRecordKind;
 
     /// Returns the kind that patch format 1.0 gives the number `value`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidRecordKind`] for a number that patch format 1.0 gives no kind, such as 0
+    /// or 13, since the block kinds end at 12 and the inline kinds start at 32.
     fn try_from(value: u16) -> Result<Self, Self::Error> {
         Ok(match value {
             1 => Self::Paragraph,
