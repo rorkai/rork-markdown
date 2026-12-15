@@ -45,7 +45,7 @@ main thread time that each streamed update costs.
 | --- | --- | --- |
 | ``MarkdownCodeBlockRenderer`` | The built-in block shows the code until the block closes. | None until the block closes. |
 | ``MarkdownStreamingCodeBlockRenderer`` | Your SwiftUI view shows the lines as they arrive. | Grows with the number of lines. |
-| ``MarkdownCodeBlockViewRepresentable`` | Your UIKit view appends the text that arrives. | What your view's append and measurement take. |
+| ``MarkdownCodeBlockUIViewRepresentable`` | Your UIKit view appends the text that arrives. | What your view's append and measurement take. |
 
 Start with a ``MarkdownCodeBlockRenderer``. A chart or a diagram cannot draw half of its source,
 and a block that waits until it closes costs nothing while the reply streams. A block closes once
@@ -72,7 +72,7 @@ Pro, the longest busy period of the main thread took about 8 ms for a block of 5
 the 8.3 ms of one frame at 120 Hz. For 100 lines the longest took about 10 ms, and about 25 busy
 periods took longer than one frame (2026-12-14). Measure your own view on a device.
 
-Pick a ``MarkdownCodeBlockViewRepresentable`` for a long block that streams, such as a log of
+Pick a ``MarkdownCodeBlockUIViewRepresentable`` for a long block that streams, such as a log of
 hundreds of lines. Your view receives only the text that each update adds and extends its own
 storage, the way the built-in block does. The time of an update then depends on your view and
 not on the length of the block. Lay out only the new lines in `append(_:to:)`, and compute the

@@ -68,7 +68,7 @@ struct BenchmarkCodeLine: View, Equatable {
 }
 
 /// Draws each code block in a view that adds a layer for each line as the block's text arrives.
-struct BenchmarkTextRenderer: MarkdownCodeBlockViewRepresentable {
+struct BenchmarkTextRenderer: MarkdownCodeBlockUIViewRepresentable {
     func makeUIView(language: String?) -> BenchmarkCodeView {
         BenchmarkCodeView()
     }
