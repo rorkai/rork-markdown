@@ -803,37 +803,53 @@ func viewsMadeInSpareTimeShow() async throws {
     #expect(shown.allSatisfy { $0.bounds.height == 40 })
 }
 
+/// A reply of 80 paragraphs and one code block that a renderer draws, in a scroll view.
+///
+/// At ``offsetAboveBlock``, the visible area ends a quarter of a screen above the block, so the
+/// block lies in the area that the queue prepares ahead of the screen.
 @MainActor
-@Test("A view measured ahead of the screen is not measured again after the reader scrolls back")
-func viewMeasuredAheadKeepsItsHeight() async throws {
-    let time = TestTime()
-    let queue = SpareTimeQueue(now: { time.now })
-    let probe = RendererProbe()
-    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
-    document.layout.codeBlockRenderers = [CodeBlockRenderer(CountingViewRenderer(probe: probe))]
-    let paragraphs = (1...80).map { "Paragraph \($0) of the reply." }
-    document.update(
-        text: (paragraphs + ["```swift\nlet value = 1\n```"]).joined(separator: "\n\n"),
-        isComplete: true
-    )
-    await document.layout.laidOut()
-    let window = try makeWindow()
-    window.isHidden = false
-    let scrollView = UIScrollView(frame: window.bounds)
-    window.addSubview(scrollView)
-    let surface = MarkdownSurfaceView(
-        frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: document.layout.height)
-    )
-    surface.spareTimeQueue = queue
-    surface.reply = document.layout
-    scrollView.addSubview(surface)
-    scrollView.contentSize = surface.frame.size
-    let block = try #require(document.layout.customBlocks(in: wholeReply(of: document)).first)
-    let height = window.bounds.height
-    let ahead = block.frame.minY - height * 1.25
-    try #require(ahead > height * 0.75)
-    scrollView.contentOffset.y = ahead
-    surface.layoutIfNeeded()
+private final class ReplyAboveBlock {
+    let document: ReplyDocument
+    let queue: SpareTimeQueue
+    let scrollView: UIScrollView
+    let surface: MarkdownSurfaceView
+    let offsetAboveBlock: CGFloat
+    private let window: UIWindow
+
+    init(renderer: CodeBlockRenderer) async throws {
+        let time = TestTime()
+        queue = SpareTimeQueue(now: { time.now })
+        document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+        document.layout.codeBlockRenderers = [renderer]
+        let paragraphs = (1...80).map { "Paragraph \($0) of the reply." }
+        document.update(
+            text: (paragraphs + ["```swift\nlet value = 1\n```"]).joined(separator: "\n\n"),
+            isComplete: true
+        )
+        await document.layout.laidOut()
+        window = try makeWindow()
+        window.isHidden = false
+        scrollView = UIScrollView(frame: window.bounds)
+        window.addSubview(scrollView)
+        surface = MarkdownSurfaceView(
+            frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: document.layout.height)
+        )
+        surface.spareTimeQueue = queue
+        surface.reply = document.layout
+        scrollView.addSubview(surface)
+        scrollView.contentSize = surface.frame.size
+        let block = try #require(document.layout.customBlocks(in: wholeReply(of: document)).first)
+        let height = window.bounds.height
+        offsetAboveBlock = block.frame.minY - height * 1.25
+        try #require(offsetAboveBlock > height * 0.75)
+    }
+
+    /// The code block as the reply places it.
+    var block: PlacedCustomBlock? {
+        document.layout.customBlocks(in: wholeReply(of: document)).first
+    }
+
+    /// Runs turns of the queue, each followed by a layout pass, until `done` returns `true`.
     func takeTurns(until done: () -> Bool) {
         for _ in 0..<50 where !done() {
             queue.startTurn()
@@ -841,15 +857,49 @@ func viewMeasuredAheadKeepsItsHeight() async throws {
             surface.layoutIfNeeded()
         }
     }
+}
 
-    takeTurns { probe.uiKitMeasurements > 0 }
+@MainActor
+@Test("A view measured ahead of the screen is not measured again after the reader scrolls back")
+func viewMeasuredAheadKeepsItsHeight() async throws {
+    let probe = RendererProbe()
+    let reply = try await ReplyAboveBlock(
+        renderer: CodeBlockRenderer(CountingViewRenderer(probe: probe))
+    )
+    reply.scrollView.contentOffset.y = reply.offsetAboveBlock
+    reply.surface.layoutIfNeeded()
+
+    reply.takeTurns { probe.uiKitMeasurements > 0 }
     #expect(probe.uiKitMeasurements == 1)
-    scrollView.contentOffset.y = 0
-    scrollView.contentOffset.y = ahead
-    takeTurns { !queue.hasWaitingWork }
+    reply.scrollView.contentOffset.y = 0
+    reply.scrollView.contentOffset.y = reply.offsetAboveBlock
+    reply.takeTurns { !reply.queue.hasWaitingWork }
 
     #expect(probe.uiKitMeasurements == 1)
-    #expect(document.layout.customBlocks(in: wholeReply(of: document)).first?.needsHeight == false)
+    #expect(reply.block?.needsHeight == false)
+}
+
+/// Draws code blocks in views 120 points tall that keep the default `sizeThatFits(_:)`, which
+/// returns the size that a view has.
+private struct DefaultSizeViewRenderer: MarkdownCodeBlockViewRepresentable {
+    func makeUIView(language: String?) -> UIView {
+        UIView(frame: CGRect(x: 0, y: 0, width: 100, height: 120))
+    }
+
+    func append(_ code: String, to view: UIView) {}
+}
+
+@MainActor
+@Test("A view made ahead of the screen takes the height that it has before the surface sizes it")
+func viewMadeAheadKeepsItsOwnHeight() async throws {
+    let reply = try await ReplyAboveBlock(renderer: CodeBlockRenderer(DefaultSizeViewRenderer()))
+    reply.scrollView.contentOffset.y = reply.offsetAboveBlock
+    reply.surface.layoutIfNeeded()
+
+    reply.takeTurns { !reply.queue.hasWaitingWork }
+
+    #expect(reply.block?.needsHeight == false)
+    #expect(reply.block?.frame.height == 120)
 }
 
 /// A view that asks for a height that is not a number.

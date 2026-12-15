@@ -532,6 +532,10 @@ package final class MarkdownSurfaceView: UIView {
     /// shows no built-in text and still has no view gets a placeholder. The pass records the
     /// heights that it measures together, so the blocks below them move once.
     ///
+    /// A view off screen that waits for its height stays hidden and keeps its size. If the view
+    /// does not override `sizeThatFits(_:)`, it reports the size that it has, so a frame of an
+    /// estimated height would become its measured height.
+    ///
     /// - Returns: Whether the pass measured a view, which can move the blocks below it.
     private func updateCustomBlocks(
         in area: CGRect,
@@ -602,8 +606,8 @@ package final class MarkdownSurfaceView: UIView {
                     }
                     continue
                 }
-                host.view.isHidden = !block.isShown
-                guard block.isShown else {
+                host.view.isHidden = !block.isShown || block.needsHeight
+                guard !host.view.isHidden else {
                     continue
                 }
                 if host.view.frame != frame {
@@ -1492,7 +1496,9 @@ extension MarkdownSurfaceView: SpareTimeWork {
     /// The steps make the block's view and give a UIKit view its code, measure the view, lay out
     /// a hidden view at that height, and give the reply the height. The queue takes one step for
     /// the view in each turn. A turn then pays for at most one of these costs of a new SwiftUI
-    /// view, unless a layout pass in it also brings a view on screen up to date.
+    /// view, unless a layout pass in it also brings a view on screen up to date. A view that the
+    /// reply shows stays hidden until it has a height, so the last step asks for a layout pass
+    /// that shows it.
     func doNextPiece() {
         guard let reply, let (block, isOnScreen) = nearestWaitingBlock() else {
             hasWaitingBlocks = false
@@ -1521,5 +1527,8 @@ extension MarkdownSurfaceView: SpareTimeWork {
             return
         }
         reply.setHeights([block.id: height])
+        if block.isShown {
+            setNeedsLayout()
+        }
     }
 }

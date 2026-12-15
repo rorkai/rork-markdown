@@ -54,11 +54,13 @@ for the block and measures the result once for each width. Your view sits in a l
 so redrawing it never lays out the rest of the reply. While the reader scrolls, the Markdown view
 makes and measures the views within half a screen of the visible area when the main thread has
 time to spare. A view therefore usually replaces the built-in block before it comes on screen.
-If several views come on screen at once, for example after a jump, the Markdown view makes as
-many as fit in about 5 ms of the frame. Until one of the next frames makes the view of each of
-the rest, the view's place shows the card box of the built-in code block, if the theme gives code
-blocks a background. The box has the height that the view was measured at. A view that streams
-and was not measured yet gets a box as tall as the built-in block would be.
+If several views that were measured before come on screen at once, for example after a jump, the
+Markdown view makes as many as fit in about 5 ms of the frame. Until one of the next frames makes
+the view of each of the rest, the view's place shows the card box of the built-in code block at
+the height that the view was measured at, if the theme gives code blocks a background. A view
+that streams and was not measured yet gets a box of the height that the Markdown view estimates
+from the block's code. A closed block whose view was never measured shows the built-in block
+until its view is ready.
 
 Pick a ``MarkdownStreamingCodeBlockRenderer`` when the reader should watch a short block take
 shape, such as a terminal session of a few dozen lines. Your view reads a
