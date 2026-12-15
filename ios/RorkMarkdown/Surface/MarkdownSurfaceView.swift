@@ -555,9 +555,10 @@ package final class MarkdownSurfaceView: UIView {
     /// Shows, feeds and measures the views of the code blocks near the visible area that
     /// renderers of the app draw.
     ///
-    /// The pass makes, feeds and measures the views of the blocks on screen in the order that
-    /// ``order(of:visible:)`` gives, as ``mayPrepare(_:)`` allows. The other blocks wait for the
-    /// ``spareTimeQueue``, which does one step of this work at a time. A block on screen that
+    /// The pass feeds and measures the views that the reply shows, and makes the views of the
+    /// blocks on screen in the order that ``order(of:visible:)`` gives, as
+    /// ``mayPrepare(_:in:)`` allows. The other blocks wait for the ``spareTimeQueue``, which does
+    /// one step of this work at a time. A block on screen that
     /// shows no built-in text and still has no view gets a placeholder. The pass records the
     /// heights that it measures together, so the blocks below them move once.
     ///
@@ -586,7 +587,7 @@ package final class MarkdownSurfaceView: UIView {
             guard needsWork(block) else {
                 continue
             }
-            guard Self.isOnScreen(block.frame, in: visible), mayPrepare(block) else {
+            guard mayPrepare(block, in: visible) else {
                 waits = true
                 continue
             }
@@ -665,19 +666,25 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
-    /// Returns whether a layout pass can make, feed and measure the view of a block on screen.
+    /// Returns whether a layout pass can make, feed and measure the view of a block.
     ///
-    /// A view that the reply shows always gets the code and the height that it needs. Otherwise it
-    /// would show lines that its frame cuts off, or keep a height measured at another width.
+    /// A view that the reply shows always gets the code and the height that it needs, also off
+    /// screen. Otherwise it would show lines that its frame cuts off, or keep a height measured at
+    /// another width. A streaming SwiftUI view also draws its new lines as they arrive, so a frame
+    /// that is not measured again lets them cover the text below it. Other views are made only for
+    /// blocks on screen.
     ///
     /// The first block on screen in each main run loop turn gets its view, across all the surfaces
     /// that share the queue, so the blocks on screen get their views even while every turn runs
     /// long. After that, a block that shows no built-in text gets its view while the turn has run
     /// for less than ``viewsOnScreenLimit``. A block that still shows the built-in block gets its
     /// view only while the turn has time to spare.
-    private func mayPrepare(_ block: PlacedCustomBlock) -> Bool {
+    private func mayPrepare(_ block: PlacedCustomBlock, in visible: CGRect) -> Bool {
         if showsView(of: block) {
             return true
+        }
+        guard Self.isOnScreen(block.frame, in: visible) else {
+            return false
         }
         let limit = block.isShown ? Self.viewsOnScreenLimit : SpareTimeQueue.turnLimit
         guard spareTimeQueue.timeInTurn < limit || !spareTimeQueue.hasStepOnScreenInTurn else {

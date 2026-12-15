@@ -909,35 +909,26 @@ func viewMadeAheadKeepsItsOwnHeight() async throws {
     #expect(reply.block?.frame.height == 120)
 }
 
-/// Draws code blocks in views that grow by 40 points with each piece of code and keep the default
-/// `sizeThatFits(_:)`, which returns the size that a view has.
-private struct GrowingViewRenderer: MarkdownCodeBlockViewRepresentable {
-    func makeUIView(language: String?) -> UIView {
-        UIView(frame: CGRect(x: 0, y: 0, width: 100, height: 10))
-    }
-
-    func append(_ code: String, to view: UIView) {
-        view.frame.size.height += 40
-    }
-}
-
 @MainActor
-@Test("A view near the screen that grows with new code takes the height that it grew to")
-func viewNearScreenTakesHeightItGrewTo() async throws {
+@Test("A streaming view near the screen takes the height of its new lines in the same frame")
+func streamingViewNearScreenMeasuresNewLines() async throws {
+    let probe = RendererProbe()
     let reply = try await ReplyAboveBlock(
-        renderer: CodeBlockRenderer(GrowingViewRenderer()),
+        renderer: CodeBlockRenderer(LineRenderer(probe: probe)),
         isStreaming: true
     )
     reply.scrollView.contentOffset.y = reply.offsetAboveBlock
     reply.surface.layoutIfNeeded()
     reply.takeTurns { !reply.queue.hasWaitingWork }
-    let first = try #require(reply.block?.frame.height)
+    let first = try #require(reply.block)
+    try #require(!first.needsHeight)
 
-    await reply.update(code: "let value = 1\nlet other = 2")
+    await reply.update(code: "let value = 1\nlet other = 2\nlet third = 3\n")
     reply.surface.layoutIfNeeded()
-    reply.takeTurns { !reply.queue.hasWaitingWork }
+    let grown = try #require(reply.block)
 
-    #expect(reply.block?.frame.height == first + 40)
+    #expect(!grown.needsHeight)
+    #expect(grown.frame.height > first.frame.height)
 }
 
 /// A view that asks for a height that is not a number.
