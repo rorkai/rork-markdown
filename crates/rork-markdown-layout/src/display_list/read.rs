@@ -298,7 +298,7 @@ impl<'a> LineGroup<'a> {
         (index < self.rectangle_count).then(|| self.decode_rectangle(index))
     }
 
-    /// Returns the lines from top to bottom.
+    /// Returns the lines in the order they are stored, which a writer keeps from top to bottom.
     pub fn lines(&self) -> impl Iterator<Item = Line> + '_ {
         (0..self.line_count).map(|index| self.decode_line(index))
     }
@@ -340,7 +340,10 @@ impl<'a> LineGroup<'a> {
         (0..self.rectangle_count).map(|index| self.decode_rectangle(index))
     }
 
-    /// Returns everything the line group holds, as values.
+    /// Returns what the line group holds that this version of the format defines, as values.
+    ///
+    /// Header bytes, flag bits and reserved bytes that a newer minor version adds are left out, so
+    /// a caller that passes a line group on unchanged uses [`LineGroup::as_bytes`].
     #[must_use]
     pub fn to_contents(&self) -> LineGroupContents {
         LineGroupContents {

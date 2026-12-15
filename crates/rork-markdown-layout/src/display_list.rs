@@ -103,7 +103,12 @@ pub struct Run {
     pub bidi_level: u8,
     /// Whether the run has a vertical offset for each of its glyphs.
     pub has_vertical_offsets: bool,
-    /// Whether the glyphs are color glyphs, such as emoji, drawn in their own colors.
+    /// Whether the glyphs are color glyphs, which a renderer draws in their own colors.
+    ///
+    /// A glyph is a color glyph when the font has an image for it in its `sbix` table or color
+    /// layers for it in its `COLR` table. Color belongs to each glyph rather than to the font,
+    /// because a color font such as Apple Color Emoji also holds outline glyphs, so a run holds
+    /// only color glyphs or only outline glyphs.
     pub has_color_glyphs: bool,
     /// The start of the run's text range.
     pub text_start: u32,

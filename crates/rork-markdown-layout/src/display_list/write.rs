@@ -11,6 +11,10 @@ impl LineGroupContents {
     /// none. It writes [`RectangleKind::Other`](super::RectangleKind::Other) with a byte from 1
     /// to 4 as the kind that the byte names.
     ///
+    /// Each run holds only color glyphs or only outline glyphs, as
+    /// [`Run::has_color_glyphs`](super::Run::has_color_glyphs) describes. The writer cannot check
+    /// that, because it needs the font.
+    ///
     /// # Examples
     ///
     /// ```

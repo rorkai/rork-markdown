@@ -204,6 +204,26 @@ fn color_glyphs() -> LineGroupContents {
     }
 }
 
+fn color_and_outline_glyphs() -> LineGroupContents {
+    let glyph = |id: u16| Glyph {
+        id,
+        cluster: 0,
+        x: 0.0,
+    };
+    LineGroupContents {
+        lines: vec![line(0.0, 22.0, 17.0, (0.0, 44.0), (0, 6), (0, 2))],
+        runs: vec![
+            Run {
+                has_color_glyphs: true,
+                ..run(3, (0, 4), 0.0, 22.0, (0, 1))
+            },
+            run(3, (4, 6), 22.0, 22.0, (1, 2)),
+        ],
+        glyphs: vec![glyph(1405), glyph(1260)],
+        ..LineGroupContents::default()
+    }
+}
+
 fn decorations() -> LineGroupContents {
     let rectangle =
         |kind: RectangleKind, color: u16, x: f32, y: f32, width: f32, height: f32| Rectangle {
@@ -350,6 +370,7 @@ fn valid_cases() -> Vec<(&'static str, Vec<LineGroupContents>)> {
         ("right-to-left", vec![right_to_left()]),
         ("vertical-offsets", vec![marks()]),
         ("color-glyphs", vec![color_glyphs()]),
+        ("color-and-outline-glyphs", vec![color_and_outline_glyphs()]),
         ("decorations", vec![decorations()]),
         ("continued-line", continued_line()),
         ("empty-line", vec![empty_line()]),
