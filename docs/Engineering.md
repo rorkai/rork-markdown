@@ -85,7 +85,7 @@ The C ABI of the FFI crate in `crates/rork-markdown-ffi` follows no outside guid
 
 The Swift package follows the [Swift API Design Guidelines](https://www.swift.org/documentation/api-design-guidelines/), and it uses the names that SwiftUI, UIKit and TextKit already give the same thing.
 
-- A call site reads as a phrase. The first argument has no label when it completes the base name, as in `markdownCodeHighlighter(_:)`. A preposition labels an argument whose role the base name does not give, as in `highlights(for:)` and `append(_:to:)`.
+- A call site reads as a phrase. The first argument has no label when it completes the base name, as in `markdownCodeHighlighter(_:)`. A label names the role of an argument that the base name does not give, with a preposition when the argument completes a phrase, as in `highlights(for:)` and `append(_:to:)`, and with a noun otherwise, as in `border(_:width:)`.
 - A modifier that SwiftUI also has keeps SwiftUI's name and argument labels, such as `padding(_:_:)`, `border(_:width:)` and `foregroundStyle(_:)`. A modifier that only Markdown views read starts with `markdown`.
 - A style is a protocol with `makeBody(configuration:)` and a `Configuration` type, and a modifier applies it, as `ButtonStyle` and `buttonStyle(_:)` do. A protocol that puts a UIKit view into a Markdown view follows `UIViewRepresentable`, with `UIViewType` and `makeUIView`.
 - A Boolean property reads as an assertion, such as `isComplete`. A setting that shows or hides a part of a block takes a `Visibility` in a modifier whose name ends in `Visibility`, as `toolbarVisibility(_:for:)` does.
@@ -97,7 +97,7 @@ The Swift package follows the [Swift API Design Guidelines](https://www.swift.or
 The Android library follows the [Kotlin coding conventions](https://kotlinlang.org/docs/coding-conventions.html) and Kotlin's [guidelines for library authors](https://kotlinlang.org/docs/api-guidelines-introduction.html). A type that Android code works with, such as a view or a listener, also follows the [Android API guidelines](https://source.android.com/docs/setup/contribute/api-guidelines).
 
 - Explicit API mode is on, so every public declaration states its visibility and its type.
-- Public API holds no `data class`, because a new property changes its constructor and its `copy` function and breaks binary compatibility. A public class that callers compare by value implements `equals`, `hashCode` and `toString` itself.
+- Public API holds no `data class`, because a new property changes its constructor and its `copy` function and breaks binary compatibility. A public class that callers compare by value implements `equals`, `hashCode` and `toString` itself, unless it is a value class, whose equality the compiler provides.
 - A value that is cheap to read is a property, and an `is` prefix names a Boolean property. A function that does work is named for that work, such as `create` or `compute`, never `get`.
 - A constructor or a class function with default arguments is annotated `@JvmOverloads`, so Java callers can leave out the trailing arguments too. An interface or abstract function cannot take the annotation, so it has no default arguments.
 - A callback type has a singular name that ends in `Callback` or `Listener`, and its functions start with `on`.
