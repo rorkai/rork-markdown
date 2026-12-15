@@ -117,7 +117,7 @@ Three alternatives were rejected. One set of arrays for each paragraph would cop
 
 ### Geometry queries
 
-Selection, hit testing and accessibility ask the core instead of TextKit. An offset counts UTF-16 code units of the rendered text, the unit that `UITextInput` and Android's text APIs use. A position is an offset with an affinity.
+Selection, hit testing and accessibility ask the core instead of TextKit. An offset counts UTF-16 code units of the rendered text, the unit that `UITextInput` and Android's text APIs use. A position is an offset with an affinity. The core's writer already has a `Position`, which names a block and a record within it. It takes the name `RecordPosition`, so that `Position` in the layout crate names only a text position.
 
 ```rust
 fn closest_position(&self, point: Point) -> Position;
