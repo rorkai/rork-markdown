@@ -60,6 +60,9 @@ package struct BlockText {
     /// The index in the whole code block of the first line that this text builds.
     private let firstCodeLine: Int
 
+    /// The space around the text of the block's root, which the indents include.
+    private var padding = BlockPadding.zero
+
     /// Builds the text of a block from the reply's source.
     ///
     /// - Parameters:
@@ -96,6 +99,7 @@ package struct BlockText {
                 kind: root.kind,
                 headingLevel: root.kind == .heading ? Int(root.values.first ?? 1) : nil
             )
+            self.padding = padding
             var context = Context(text: style.body, tabInterval: style.listIndent)
             context.indent = padding.left
             context.trailingIndent = padding.right
@@ -122,6 +126,38 @@ package struct BlockText {
             appendBlock(at: 0, context: context)
         }
         alignRunsToClusters()
+    }
+
+    /// Returns the style of a paragraph of ``string`` that runs right to left, with its indents and
+    /// tab stops mirrored to the other side.
+    ///
+    /// The styles that this text builds measure indents from the left edge. TextKit keeps the
+    /// head indent of a paragraph with natural direction on the left even when the paragraph's
+    /// first strong character makes it run right to left, so the markers and text of nested items
+    /// would all start at the right edge. An explicit right-to-left direction moves the head
+    /// indent to the right, and the block's padding stays on the side it was on. TextKit measures
+    /// the tab stops of such a paragraph from where its first line starts, plus its tail indent,
+    /// so each stop moves by both.
+    ///
+    /// - Parameter paragraph: A style that this text gave a paragraph, with natural direction.
+    /// - Returns: A copy of the style that runs right to left.
+    func rightToLeftStyle(of paragraph: NSParagraphStyle) -> NSParagraphStyle {
+        guard let mirrored = paragraph.mutableCopy() as? NSMutableParagraphStyle else {
+            return paragraph
+        }
+        let shift = padding.right - padding.left
+        mirrored.baseWritingDirection = .rightToLeft
+        mirrored.firstLineHeadIndent = paragraph.firstLineHeadIndent + shift
+        mirrored.headIndent = paragraph.headIndent + shift
+        mirrored.tailIndent = paragraph.tailIndent + shift
+        mirrored.tabStops = paragraph.tabStops.map { stop in
+            NSTextTab(
+                textAlignment: stop.alignment,
+                location: stop.location - paragraph.firstLineHeadIndent - mirrored.tailIndent,
+                options: stop.options
+            )
+        }
+        return mirrored
     }
 
     /// Gives each grapheme cluster that two style runs share the attributes of its first character.

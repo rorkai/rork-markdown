@@ -312,3 +312,111 @@ func unitLayoutMatchesWholeLayout(sample: LayoutSample, rule: LineHeightRule) th
         )
     }
 }
+
+@Test(
+    "Indented paragraphs that run right to left put their markers, tabs and lines where the same paragraphs left to right do, mirrored"
+)
+func rightToLeftParagraphsMirrorIndents() throws {
+    func document(_ words: [String]) -> TestDocument {
+        let long = Array(repeating: words[7], count: 8).joined(separator: " ")
+        let ordered = { (word: String) in
+            TestBlock.list(TestList(isOrdered: true, items: [(nil, [.paragraph([.text(word)])])]))
+        }
+        return TestDocument([
+            .heading(2, [.text("\t" + words[0])]),
+            .list(
+                TestList(items: [
+                    (
+                        nil,
+                        [
+                            .paragraph([.text(words[1])]),
+                            .list(TestList(items: [(nil, [.paragraph([.text(long)])])])),
+                        ]
+                    ),
+                    (false, [.paragraph([.text(words[2])])]),
+                    (nil, [ordered(words[3])]),
+                ])
+            ),
+            .quote([
+                .paragraph([.text(words[4])]),
+                .list(TestList(items: [(nil, [ordered(words[5])]), (nil, [ordered(words[6])])])),
+            ]),
+        ])
+    }
+    let leftToRight = document([
+        "alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "fresh white cheese",
+    ])
+    let rightToLeft = document([
+        "خبز", "جبن", "تفاح", "ماء", "قبعة", "معطف", "مظلة", "جبن أبيض طازج",
+    ])
+    var style = TextSize.standard.style
+    style.headingPadding = style.headingPadding.map { _ in
+        BlockPadding(top: 0, left: 6, bottom: 0, right: 18)
+    }
+    let paddingShifts: [CGFloat] = [12, 0, 0]
+    for (index, shift) in paddingShifts.enumerated() {
+        let left = BlockLayout(
+            block: leftToRight.blocks[index],
+            source: SourceSpan(leftToRight.source),
+            style: style,
+            width: LayoutSample.width
+        )
+        let right = BlockLayout(
+            block: rightToLeft.blocks[index],
+            source: SourceSpan(rightToLeft.source),
+            style: style,
+            width: LayoutSample.width
+        )
+        let expected = leadingEdges(of: left, isRightToLeft: false).map { $0 + shift }
+        let mirrored = leadingEdges(of: right, isRightToLeft: true)
+        #expect(
+            mirrored.count == expected.count,
+            "Block \(index) has \(mirrored.count) edges right to left and \(expected.count) left to right."
+        )
+        let largest = zip(expected, mirrored).map { abs($0 - $1) }.max() ?? 0
+        #expect(
+            largest <= 0.5,
+            "Block \(index) puts an edge \(largest) points from its mirror, at \(mirrored) rather than \(expected)."
+        )
+    }
+}
+
+/// Returns the distance in points from the leading edge of a block to where each part of each of
+/// its paragraphs starts.
+///
+/// The parts of a paragraph are its tabs and the runs of text between them. The last part holds
+/// the paragraph's text, and gives where each of its first two lines starts. The others give where
+/// they start on the first line.
+private func leadingEdges(of layout: BlockLayout, isRightToLeft: Bool) -> [CGFloat] {
+    let units = Array(layout.text.utf16)
+    var paragraphs: [[Range<Int>]] = [[]]
+    var start = 0
+    for (offset, unit) in units.enumerated() where unit == 0x09 || unit == 0x0A {
+        if start < offset {
+            paragraphs[paragraphs.count - 1].append(start..<offset)
+        }
+        if unit == 0x09 {
+            paragraphs[paragraphs.count - 1].append(offset..<offset + 1)
+        } else {
+            paragraphs.append([])
+        }
+        start = offset + 1
+    }
+    if start < units.count {
+        paragraphs[paragraphs.count - 1].append(start..<units.count)
+    }
+    var edges: [CGFloat] = []
+    for parts in paragraphs {
+        for (index, part) in parts.enumerated() {
+            let rects = layout.selectionRects(in: part).map(\.rect)
+            guard let first = rects.first else {
+                continue
+            }
+            let starts =
+                index == parts.count - 1
+                ? Array(rects.prefix(2)) : [rects.dropFirst().reduce(first) { $0.union($1) }]
+            edges += starts.map { isRightToLeft ? layout.width - $0.maxX : $0.minX }
+        }
+    }
+    return edges
+}
