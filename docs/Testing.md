@@ -108,6 +108,8 @@ A streaming scenario also gives the median and the longest CPU time that the mai
 
 The `open` scenarios add their reply half a second into the measurement and end three seconds after it, so their longest busy time is the longest the main thread stalls while the reply opens.
 
+Most of the frame that adds the `Markdown` view is SwiftUI's work to insert the row, which takes at least as long for an empty `UIViewRepresentable`. On an iPhone 17 Pro with iOS 27.0.1, SwiftUI's work in that frame took 2.0 to 3.5 ms of the main thread's CPU time, and the library's own work took 1.2 to 1.4 ms (2026-12-15).
+
 Every scenario except `scroll-transcript-cold` and the SwiftUI scenarios also gives the time from creating its messages until all of them are laid out, which is the wait before the run starts.
 
 `make benchmark-core` measures the core parser alone, in a Release build on the machine that runs it. It streams each document in `fixtures/documents` in appends of 24 to 42 bytes, finishes it and writes a snapshot, then parses the document again in one append. It prints one `BENCHMARK` line of JSON for each document, with the median over five runs of these numbers.

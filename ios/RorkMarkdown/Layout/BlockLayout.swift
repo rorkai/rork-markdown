@@ -175,6 +175,9 @@ package final class BlockLayout {
         contentStorage.addTextLayoutManager(layoutManager)
         layoutManager.textContainer = container
         contentStorage.attributedString = string
+        if setRightToLeftParagraphs(in: string, text: text) {
+            contentStorage.attributedString = string
+        }
         layoutManager.ensureLayout(for: layoutManager.documentRange)
         for _ in 0..<2 where !inkChecked.isEmpty {
             guard raiseLinesToHoldInk(of: string, in: inkChecked) else {
@@ -538,6 +541,69 @@ package final class BlockLayout {
         context.restoreGState()
     }
 
+    /// Gives each indented paragraph that runs right to left an explicit direction, with its
+    /// indents and tab stops on the right.
+    ///
+    /// TextKit picks the direction of a paragraph with natural direction from its first strong
+    /// character, before any layout. Only a block with a character of a right-to-left script can
+    /// hold a paragraph that runs right to left, so other blocks skip the pass. A paragraph without
+    /// indents lays out the same with either direction and keeps its natural one.
+    ///
+    /// - Parameters:
+    ///   - string: The text that the content storage holds, which the pass changes.
+    ///   - text: The built text whose styles `string` holds.
+    /// - Returns: Whether any paragraph changed, so that the content storage needs `string` again.
+    private func setRightToLeftParagraphs(
+        in string: NSMutableAttributedString,
+        text: BlockText
+    ) -> Bool {
+        let characters = self.text as NSString
+        guard characters.rangeOfCharacter(from: Self.rightToLeftCharacters).location != NSNotFound
+        else {
+            return false
+        }
+        var hasChanged = false
+        var start = 0
+        contentStorage.enumerateTextElements(from: contentStorage.documentRange.location) {
+            element in
+            guard let paragraph = element as? NSTextParagraph,
+                let location = paragraph.elementRange?.location
+            else {
+                return true
+            }
+            let length = paragraph.attributedString.length
+            defer { start += length }
+            guard length > 0,
+                let style = string.attribute(.paragraphStyle, at: start, effectiveRange: nil)
+                    as? NSParagraphStyle,
+                style.baseWritingDirection == .natural,
+                style.firstLineHeadIndent != 0 || style.headIndent != 0 || style.tailIndent != 0,
+                layoutManager.baseWritingDirection(at: location) == .rightToLeft
+            else {
+                return true
+            }
+            string.addAttribute(
+                .paragraphStyle,
+                value: text.rightToLeftStyle(of: style),
+                range: NSRange(location: start, length: length)
+            )
+            hasChanged = true
+            return true
+        }
+        return hasChanged
+    }
+
+    /// The letters of right-to-left scripts, with the right-to-left mark.
+    ///
+    /// The set holds the blocks of these scripts in the Basic Multilingual Plane and beyond it.
+    /// It also holds their digits and marks, which only cost a needless check of a paragraph.
+    private static let rightToLeftCharacters = CharacterSet(charactersIn: "\u{0590}"..."\u{08FF}")
+        .union(CharacterSet(charactersIn: "\u{200F}"))
+        .union(CharacterSet(charactersIn: "\u{FB1D}"..."\u{FDFF}"))
+        .union(CharacterSet(charactersIn: "\u{FE70}"..."\u{FEFC}"))
+        .union(CharacterSet(charactersIn: "\u{10800}"..."\u{10FFF}"))
+        .union(CharacterSet(charactersIn: "\u{1E800}"..."\u{1EFFF}"))
+
     /// Reads the lines and the height from TextKit.
     ///
     /// TextKit leaves line spacing out of a line's bounds. It puts a paragraph's line spacing above
@@ -859,6 +925,10 @@ package final class BlockLayout {
     }
 
     /// Places quote rules and task boxes, finding the lines of each one with a binary search.
+    ///
+    /// Each paragraph keeps its indents on the side where its lines start, so a quote whose
+    /// paragraphs run in both directions draws its rule in parts, one beside each run of lines
+    /// that share a direction.
     private func placeDecorations(_ text: BlockText) {
         quoteRules = []
         quoteRulesByLine = []
@@ -869,23 +939,28 @@ package final class BlockLayout {
             else {
                 continue
             }
-            let x =
-                lineParagraphs[first].isRightToLeft
-                ? width - quote.inset - style.quoteRuleWidth : quote.inset
-            let top = lines[first].bounds.minY
-            let rule = CGRect(
-                x: x,
-                y: top,
-                width: style.quoteRuleWidth,
-                height: lines[last].bounds.maxY - top
-            )
             if quoteRulesByLine.isEmpty {
                 quoteRulesByLine = Array(repeating: [], count: lines.count)
             }
-            for index in first...last {
-                quoteRulesByLine[index].append(quoteRules.count)
+            var start = first
+            for end in first...last {
+                let isRightToLeft = lineParagraphs[start].isRightToLeft
+                guard end == last || lineParagraphs[end + 1].isRightToLeft != isRightToLeft else {
+                    continue
+                }
+                let top = lines[start].bounds.minY
+                let rule = CGRect(
+                    x: isRightToLeft ? width - quote.inset - style.quoteRuleWidth : quote.inset,
+                    y: top,
+                    width: style.quoteRuleWidth,
+                    height: lines[end].bounds.maxY - top
+                )
+                for index in start...end {
+                    quoteRulesByLine[index].append(quoteRules.count)
+                }
+                quoteRules.append(rule)
+                start = end + 1
             }
-            quoteRules.append(rule)
         }
         taskBoxes = text.taskBoxes.compactMap { task in
             guard let index = line(containing: task.location),
