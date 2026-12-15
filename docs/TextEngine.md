@@ -475,14 +475,9 @@ The risk is that a host's frame calls into many documents. [TextEngineMeasuremen
 
 ## Public API conventions
 
-Each public API follows the guidelines of its platform, so that it reads like the platform's own APIs.
+Each public API follows the guidelines of its platform, which the [Public API](Engineering.md#public-api) rules name, so that it reads like the platform's own APIs.
 
-- Rust follows the [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/).
-- Swift follows the [Swift API Design Guidelines](https://www.swift.org/documentation/api-design-guidelines/) and the names that UIKit, SwiftUI, TextKit and Metal give the same concepts.
-- Kotlin follows the [Kotlin coding conventions](https://kotlinlang.org/docs/coding-conventions.html) and Kotlin's [guidelines for library authors](https://kotlinlang.org/docs/api-guidelines-introduction.html). Types that Android code sees also follow the [Android API guidelines](https://android.googlesource.com/platform/developers/docs/+/refs/heads/master/api-guidelines/index.md).
-- The web build's API is TypeScript, and it follows the W3C's [Web Platform Design Principles](https://www.w3.org/TR/design-principles/) and the names of the [DOM](https://dom.spec.whatwg.org/).
-
-The sketches in this document follow them. In Swift, a document's text, theme and width are properties, as a view's frame is, and the calls take their names and labels from `UIView`, `UITextInput`, `UITextSelectionRect`, `SKRenderer` and `MTKView`. In Rust, the geometry queries take `&self` and fill a vector that the caller owns, so a frame reuses its buffers, and the shaper is an object-safe trait that any thread can call.
+The sketches in this document follow them. In Swift, a document's text, theme and width are properties, as a view's frame is, and the calls take their names and labels from `UIView`, `UITextInput`, `UITextSelectionRect`, `SKRenderer` and `MTKView`. Text positions and the edited range count UTF-16 code units, because they index the rendered text, which a caller never holds whole as a `String`, and the host's `UITextInput` works with them. In Rust, the geometry queries take `&self` and fill a vector that the caller owns, so a frame reuses its buffers, and the shaper is an object-safe trait that any thread can call.
 
 ## Dependencies, size and safety
 
