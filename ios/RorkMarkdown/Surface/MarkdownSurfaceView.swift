@@ -218,10 +218,11 @@ package final class MarkdownSurfaceView: UIView {
     /// Until it is measured, the reply shows the built-in block, or the view keeps its height.
     private var hasWaitingBlocks = false
 
-    /// How long measuring live views may take in one layout pass once one of them is measured.
+    /// How long in seconds measuring live views may take in one layout pass once one of them is
+    /// measured.
     ///
     /// The views that wait keep their height until a later pass.
-    private static let measurementBudget = Duration.milliseconds(4)
+    private static let measurementBudget = 0.004
 
     /// How long a main run loop turn may have run for a layout pass to make another view of a
     /// closed block on screen that shows no built-in text.
@@ -593,8 +594,7 @@ package final class MarkdownSurfaceView: UIView {
         guard !blocks.isEmpty || !customHosts.isEmpty || !placeholders.isEmpty else {
             return false
         }
-        let clock = ContinuousClock()
-        let deadline = clock.now + Self.measurementBudget
+        let measuringStart = spareTimeQueue.timeInTurn
         var heights: [UInt64: CGFloat] = [:]
         var waits = false
         var measuresLater = false
@@ -615,7 +615,10 @@ package final class MarkdownSurfaceView: UIView {
             guard block.needsHeight else {
                 continue
             }
-            guard heights.isEmpty || clock.now < deadline else {
+            guard
+                heights.isEmpty
+                    || spareTimeQueue.timeInTurn - measuringStart < Self.measurementBudget
+            else {
                 measuresLater = true
                 continue
             }

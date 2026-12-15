@@ -967,22 +967,26 @@ private struct LogViewRenderer: MarkdownCodeBlockViewRepresentable {
     }
 }
 
-/// Draws closed code blocks in views that take 6 ms to lay out the first time, longer than a
-/// layout pass may spend measuring live views.
+/// Draws closed code blocks in views whose first layout moves a test's time on by 6 ms, longer
+/// than a layout pass may spend measuring live views.
 private struct SlowLayoutRenderer: MarkdownCodeBlockRenderer {
+    let time: TestTime
+
     func makeBody(code: MarkdownCode) -> some View {
-        SlowLayoutView()
+        SlowLayoutView(time: time)
     }
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        true
+        lhs.time === rhs.time
     }
 }
 
-/// A view 40 points tall whose body takes 6 ms.
+/// A view 40 points tall whose body moves a test's time on by 6 ms.
 private struct SlowLayoutView: View {
+    let time: TestTime
+
     var body: some View {
-        Thread.sleep(forTimeInterval: 0.006)
+        time.now += 0.006
         return Color.clear.frame(height: 40)
     }
 }
@@ -990,9 +994,10 @@ private struct SlowLayoutView: View {
 @MainActor
 @Test("A closed view that lays out slowly leaves the live views after it their measurement")
 func slowClosedViewLeavesLiveViewsTheirBudget() async throws {
+    let time = TestTime()
     let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
     document.layout.codeBlockRenderers = [
-        CodeBlockRenderer(LogViewRenderer()), CodeBlockRenderer(SlowLayoutRenderer()),
+        CodeBlockRenderer(LogViewRenderer()), CodeBlockRenderer(SlowLayoutRenderer(time: time)),
     ]
     let blocks = "```log\na\nb\n```\n\n```chart\npie\n```\n\n```log\nc\nd\n```"
     let paragraphs = (1...20).map { "Paragraph \($0) of the reply." }
@@ -1007,7 +1012,7 @@ func slowClosedViewLeavesLiveViewsTheirBudget() async throws {
     let surface = MarkdownSurfaceView(
         frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 800)
     )
-    surface.spareTimeQueue = SpareTimeQueue(now: { 0 })
+    surface.spareTimeQueue = SpareTimeQueue(now: { time.now })
     surface.reply = document.layout
     window.addSubview(surface)
     surface.layoutIfNeeded()
