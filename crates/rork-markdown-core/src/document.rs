@@ -245,7 +245,7 @@ impl Strings {
         let hash = self.hasher.hash_one(text);
         let mut candidate = self.latest.get(&hash).copied();
         while let Some(id) = candidate {
-            if self.get(id) == text {
+            if self.get(id) == Some(text) {
                 return id;
             }
             candidate = Self::index(id)
@@ -258,12 +258,15 @@ impl Strings {
         id
     }
 
-    /// Returns the string with an id, or the empty string for an id that the table never gave.
+    /// Returns the string with an id, or `None` for an id that the table never gave.
     #[must_use]
-    pub fn get(&self, id: u32) -> &str {
+    pub fn get(&self, id: u32) -> Option<&str> {
+        if id == 0 {
+            return Some("");
+        }
         Self::index(id)
             .and_then(|index| self.texts.get(index))
-            .map_or("", |text| text)
+            .map(AsRef::as_ref)
     }
 
     fn index(id: u32) -> Option<usize> {

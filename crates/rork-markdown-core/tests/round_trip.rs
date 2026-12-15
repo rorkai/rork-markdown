@@ -467,7 +467,7 @@ fn document_keys(document: &Document) -> Vec<(u64, Vec<Key>)> {
                     let count = record.kind.string_count();
                     let strings = record.values[..count]
                         .iter()
-                        .map(|&id| document.strings.get(id).to_owned())
+                        .map(|&id| document.strings.get(id).unwrap_or_default().to_owned())
                         .collect();
                     let values = if count == 0 { record.values } else { [0; 4] };
                     (

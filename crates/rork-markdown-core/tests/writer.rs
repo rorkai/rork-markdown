@@ -361,7 +361,7 @@ fn string_ids_survive_the_start_of_indexing() {
         assert_eq!(strings.intern(""), 0);
         for (known, previous) in (1..=id).zip(entries) {
             assert_eq!(strings.intern(previous), known);
-            assert_eq!(strings.get(known), previous);
+            assert_eq!(strings.get(known), Some(previous));
         }
     }
 }

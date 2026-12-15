@@ -231,7 +231,7 @@ impl<'a> Encoder<'a> {
         if let Some(&reference) = self.pooled.get(&id) {
             return reference;
         }
-        let text = self.strings.get(id);
+        let text = self.strings.get(id).unwrap_or_default();
         let reference = [count(self.pool.len()), count(text.len())];
         self.pool.extend_from_slice(text.as_bytes());
         self.pooled.insert(id, reference);

@@ -205,7 +205,9 @@ fn blocks(document: &Document, text: &str) -> Vec<String> {
             let mut shown = String::new();
             for segment in subtree {
                 match segment.kind {
-                    RecordKind::Replaced => shown.push_str(document.strings.get(segment.values[0])),
+                    RecordKind::Replaced => {
+                        shown.push_str(document.strings.get(segment.values[0]).unwrap_or_default());
+                    }
                     _ => shown.push_str(offsets.slice(segment.start, segment.end)),
                 }
             }
@@ -225,7 +227,7 @@ fn blocks(document: &Document, text: &str) -> Vec<String> {
                 RecordKind::Code => format!(
                     "code fenced={} info={:?} {range} {:?}",
                     record.flags & 1 == 1,
-                    document.strings.get(record.values[0]),
+                    document.strings.get(record.values[0]).unwrap_or_default(),
                     literal(&shown)
                 ),
                 RecordKind::Html => format!("html {range} {:?}", literal(&shown)),
@@ -300,7 +302,7 @@ fn describe(document: &Document, offsets: &Utf16<'_>, records: &[Record]) -> Str
         records
             .iter()
             .map(|segment| match segment.kind {
-                RecordKind::Replaced => document.strings.get(segment.values[0]),
+                RecordKind::Replaced => document.strings.get(segment.values[0]).unwrap_or_default(),
                 _ => offsets.slice(segment.start, segment.end),
             })
             .collect()
@@ -311,7 +313,7 @@ fn describe(document: &Document, offsets: &Utf16<'_>, records: &[Record]) -> Str
         let node = records[child];
         let size = (node.size as usize).max(1);
         let inside = &records[child + 1..(child + size).min(records.len())];
-        let strings = |index: usize| document.strings.get(node.values[index]);
+        let strings = |index: usize| document.strings.get(node.values[index]).unwrap_or_default();
         match node.kind {
             RecordKind::Text => tokens.text_with_breaks(offsets.slice(node.start, node.end)),
             RecordKind::Replaced

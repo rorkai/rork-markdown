@@ -60,7 +60,7 @@ pub fn model(document: &Document) -> String {
             let count = record.kind.string_count();
             let strings: Vec<&str> = record.values[..count]
                 .iter()
-                .map(|&id| document.strings.get(id))
+                .map(|&id| document.strings.get(id).unwrap_or_default())
                 .collect();
             let values = if count == 0 { record.values } else { [0; 4] };
             let _ = write!(
