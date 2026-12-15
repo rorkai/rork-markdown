@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use rork_markdown_core::Parser;
 use rork_markdown_oracle::Consumer;
 
-use crate::stream::{apply, consumer_model, deliver, fresh, model, one_shot};
+use crate::stream::{apply, consumer_model, deliver, model};
 
 /// The most runs that shrinking one failing case may take.
 const SHRINK_RUNS: usize = 20_000;
@@ -19,6 +19,15 @@ const SHRINK_TIME: Duration = Duration::from_secs(120);
 thread_local! {
     /// The message and location of the last panic on this thread, which the panic hook keeps.
     static PANIC: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// The calls of one case and the parser they run on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Case {
+    /// Whether the parser recognizes TeX formulas, as [`Parser::with_math`] turns on.
+    pub math: bool,
+    /// The calls that the host makes, in order.
+    pub steps: Vec<Step>,
 }
 
 /// One call that a host makes on the parser.
@@ -108,10 +117,12 @@ pub fn catch_panics() {
     }));
 }
 
-/// Runs a case and returns the first thing that went wrong, including a panic.
-pub fn run(steps: &[Step]) -> Result<(), Failure> {
+/// Runs the steps of a case on a parser with or without TeX formulas and returns the first thing
+/// that went wrong, including a panic.
+pub fn run(steps: &[Step], math: bool) -> Result<(), Failure> {
     let mut run = Run {
-        parser: Parser::new(),
+        parser: parser(math),
+        math,
         consumer: Consumer::new(),
         shown: 0,
         reply: Vec::new(),
@@ -133,10 +144,20 @@ pub fn run(steps: &[Step]) -> Result<(), Failure> {
     }
 }
 
+/// Returns a parser for an empty reply that recognizes TeX formulas if `math` is set.
+fn parser(math: bool) -> Parser {
+    if math {
+        Parser::with_math()
+    } else {
+        Parser::new()
+    }
+}
+
 /// The parser and the consumer of a running case, with the reply that the parser read since its
 /// last reset.
 struct Run {
     parser: Parser,
+    math: bool,
     consumer: Consumer,
     shown: usize,
     reply: Vec<u8>,
@@ -228,10 +249,13 @@ impl Run {
     /// Compares the parser and the consumer with a parser that read the reply so far in one push,
     /// or in one push and a finish once the reply has ended.
     fn compare(&self) -> Result<(), String> {
-        let (reference, name) = if self.parser.is_finished() {
-            (one_shot(&self.reply), "a one-shot parse")
+        let mut reference = parser(self.math);
+        reference.push(&self.reply);
+        let name = if self.parser.is_finished() {
+            reference.finish();
+            "a one-shot parse"
         } else {
-            (fresh(&self.reply), "one push")
+            "one push"
         };
         if self.parser.text() != reference.text() {
             return Err(format!(

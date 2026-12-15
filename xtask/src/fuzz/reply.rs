@@ -1,6 +1,6 @@
 //! Builds the replies of a case and cuts them into the steps that a host takes.
 
-use super::case::Step;
+use super::case::{Case, Step};
 use super::random::Random;
 
 /// The texts that replies are cut from, besides the lines that the generator builds itself.
@@ -21,7 +21,7 @@ const CONTAINERS: [&str; 14] = [
 ];
 
 /// Text that may turn a line into a leaf block of its own, or close one.
-const LEADERS: [&str; 54] = [
+const LEADERS: [&str; 56] = [
     "# ",
     "## ",
     "###### ",
@@ -75,11 +75,13 @@ const LEADERS: [&str; 54] = [
     "|",
     "| `c\\|d` |",
     "$$",
+    "\\[",
+    "\\]",
     "\\",
 ];
 
 /// Words and inline syntax, with text that UTF-8 and UTF-16 encode in more than one unit.
-const WORDS: [&str; 56] = [
+const WORDS: [&str; 63] = [
     "word",
     "alpha beta",
     "`code`",
@@ -136,6 +138,13 @@ const WORDS: [&str; 56] = [
     "xmpp:a@b.example/c",
     "@",
     "http://",
+    "$x$",
+    "$x_1 * y$",
+    "$$x^2$$",
+    "\\(a\\)",
+    "$",
+    "\\(",
+    "$5",
 ];
 
 /// Line ends, weighted toward LF, with a hard break and a missing end among them.
@@ -162,8 +171,9 @@ const MALFORMED: [&[u8]; 8] = [
 /// Bytes that a mutation writes over another byte, most of them Markdown syntax.
 const SYNTAX: &[u8] = b" \t\r\n>-*+#`~<[]!|\\=_0123456789";
 
-/// Returns the steps of one case.
-pub fn case(random: &mut Random, corpus: &Corpus) -> Vec<Step> {
+/// Returns one case, which turns TeX formulas on half of the time.
+pub fn case(random: &mut Random, corpus: &Corpus) -> Case {
+    let math = random.one_in(2);
     let chunks = Chunks::pick(random);
     let mut steps = Vec::new();
     let replies = if random.one_in(6) { 2 } else { 1 };
@@ -189,7 +199,7 @@ pub fn case(random: &mut Random, corpus: &Corpus) -> Vec<Step> {
             steps.push(Step::Push(b"late".to_vec()));
         }
     }
-    steps
+    Case { math, steps }
 }
 
 /// How a case cuts its replies into chunks.
