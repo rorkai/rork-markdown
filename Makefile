@@ -137,6 +137,7 @@ header:
 
 fixtures:
 	$(CARGO) run --quiet --locked --package rork-markdown-oracle --bin fixtures
+	RORK_MARKDOWN_WRITE_FIXTURES=1 $(CARGO) test --quiet --locked --package rork-markdown-layout --test display_list_fixtures
 
 documents:
 	$(CARGO) run --quiet --locked --package rork-markdown-benchmark --bin documents

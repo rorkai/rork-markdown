@@ -1,0 +1,650 @@
+use std::fmt;
+
+use super::{
+    GLYPH_LENGTH, Glyph, HEADER_LENGTH, LINE_LENGTH, Line, LineGroupContents, MAGIC, MAJOR_VERSION,
+    MAX_BIDI_LEVEL, MAX_GLYPHS, MAX_LINES, RECTANGLE_LENGTH, RUN_LENGTH, Rectangle, RectangleKind,
+    Run, VERTICAL_OFFSET_LENGTH, WritingDirection,
+};
+
+const FLAG_CONTINUES_FROM_PREVIOUS: u32 = 1;
+const FLAG_CONTINUES_INTO_NEXT: u32 = 1 << 1;
+const RUN_FLAG_VERTICAL_OFFSETS: u8 = 1;
+const RUN_FLAG_COLOR_GLYPHS: u8 = 1 << 1;
+
+/// The check of `docs/DisplayList.md` that a line group fails.
+///
+/// A newer version of this crate can add a check, so a `match` on the variants needs a wildcard
+/// arm.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Error {
+    /// The bytes are fewer than a header.
+    Short,
+    /// The bytes do not start with [`MAGIC`].
+    Magic,
+    /// The major version is not [`MAJOR_VERSION`].
+    Version,
+    /// The header's length is too short, not a multiple of 4 or longer than the bytes.
+    HeaderLength,
+    /// The line group's length differs from the bytes or from what the header's counts give.
+    Length,
+    /// The line group holds more than [`MAX_LINES`] lines or [`MAX_GLYPHS`] glyphs.
+    Limit,
+    /// A float is not finite.
+    Float,
+    /// The lines do not cover the runs in order.
+    LineRuns,
+    /// A line's text range starts before the previous line's ends, or its direction is unknown.
+    LineText,
+    /// A run has no glyph, or the runs do not cover the glyphs in order.
+    RunGlyphs,
+    /// The runs that have vertical offsets do not cover the vertical offsets in order.
+    RunOffsets,
+    /// A run's text range is empty or lies outside its line's, or its bidi level is too high.
+    RunText,
+    /// A glyph's cluster starts at or after the end of its run's text range.
+    Cluster,
+    /// The header's top and bottom do not contain every line and rectangle, a line's height is
+    /// negative or its ink ends above where it starts, or a rectangle has a negative size.
+    Bounds,
+}
+
+impl Error {
+    /// Returns the name of the check, as the transcript of a fixture writes it.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Short => "short",
+            Self::Magic => "magic",
+            Self::Version => "version",
+            Self::HeaderLength => "header-length",
+            Self::Length => "length",
+            Self::Limit => "limit",
+            Self::Float => "float",
+            Self::LineRuns => "line-runs",
+            Self::LineText => "line-text",
+            Self::RunGlyphs => "run-glyphs",
+            Self::RunOffsets => "run-offsets",
+            Self::RunText => "run-text",
+            Self::Cluster => "cluster",
+            Self::Bounds => "bounds",
+        }
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "the line group fails the {} check", self.name())
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// A line group that passed every check of the format, read in place.
+///
+/// Each accessor decodes its entry from the bytes when it is called, so a reader allocates
+/// nothing. The checks in [`LineGroup::new`] take time linear in the number of entries.
+///
+/// # Examples
+///
+/// A renderer walks the lines, their runs and the runs' glyphs in the order they lie.
+///
+/// ```
+/// use rork_markdown_layout::display_list::LineGroup;
+///
+/// fn glyph_origins(group: &LineGroup<'_>) -> Vec<(u16, f32, f32)> {
+///     let mut origins = Vec::new();
+///     for line in group.lines() {
+///         for run in group.runs_of(&line) {
+///             let mut offsets = group.vertical_offsets_of(&run);
+///             for glyph in group.glyphs_of(&run) {
+///                 let y = line.baseline + offsets.next().unwrap_or(0.0);
+///                 origins.push((glyph.id, run.x + glyph.x, y));
+///             }
+///         }
+///     }
+///     origins
+/// }
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LineGroup<'a> {
+    bytes: &'a [u8],
+    minor_version: u16,
+    flags: u32,
+    top: f32,
+    bottom: f32,
+    line_count: usize,
+    run_count: usize,
+    glyph_count: usize,
+    vertical_offset_count: usize,
+    rectangle_count: usize,
+    lines_at: usize,
+    runs_at: usize,
+    glyphs_at: usize,
+    vertical_offsets_at: usize,
+    rectangles_at: usize,
+}
+
+impl<'a> LineGroup<'a> {
+    /// Checks a line group and returns a reader for it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first check that the bytes fail, in the order that `docs/DisplayList.md`
+    /// lists the checks.
+    pub fn new(bytes: &'a [u8]) -> Result<Self, Error> {
+        if bytes.len() < HEADER_LENGTH {
+            return Err(Error::Short);
+        }
+        if bytes.get(0..4) != Some(MAGIC.as_slice()) {
+            return Err(Error::Magic);
+        }
+        if u16_at(bytes, 4) != MAJOR_VERSION {
+            return Err(Error::Version);
+        }
+        let header_length = u32_at(bytes, 8) as usize;
+        if header_length < HEADER_LENGTH
+            || !header_length.is_multiple_of(4)
+            || header_length > bytes.len()
+        {
+            return Err(Error::HeaderLength);
+        }
+        let line_count = u32_at(bytes, 16) as usize;
+        let run_count = u32_at(bytes, 20) as usize;
+        let glyph_count = u32_at(bytes, 24) as usize;
+        let vertical_offset_count = u32_at(bytes, 28) as usize;
+        let rectangle_count = u32_at(bytes, 32) as usize;
+        let lines_at = header_length;
+        let runs_at = array_end(lines_at, line_count, LINE_LENGTH);
+        let glyphs_at = runs_at.and_then(|at| array_end(at, run_count, RUN_LENGTH));
+        let vertical_offsets_at = glyphs_at.and_then(|at| array_end(at, glyph_count, GLYPH_LENGTH));
+        let rectangles_at = vertical_offsets_at
+            .and_then(|at| array_end(at, vertical_offset_count, VERTICAL_OFFSET_LENGTH));
+        let end = rectangles_at.and_then(|at| array_end(at, rectangle_count, RECTANGLE_LENGTH));
+        let (Some(runs_at), Some(glyphs_at), Some(vertical_offsets_at), Some(rectangles_at)) =
+            (runs_at, glyphs_at, vertical_offsets_at, rectangles_at)
+        else {
+            return Err(Error::Length);
+        };
+        if u32_at(bytes, 12) as usize != bytes.len() || end != Some(bytes.len()) {
+            return Err(Error::Length);
+        }
+        if line_count > MAX_LINES || glyph_count > MAX_GLYPHS {
+            return Err(Error::Limit);
+        }
+        let group = Self {
+            bytes,
+            minor_version: u16_at(bytes, 6),
+            flags: u32_at(bytes, 36),
+            top: f32_at(bytes, 40),
+            bottom: f32_at(bytes, 44),
+            line_count,
+            run_count,
+            glyph_count,
+            vertical_offset_count,
+            rectangle_count,
+            lines_at,
+            runs_at,
+            glyphs_at,
+            vertical_offsets_at,
+            rectangles_at,
+        };
+        group.check_floats()?;
+        group.check_line_runs()?;
+        group.check_line_text()?;
+        group.check_run_glyphs()?;
+        group.check_run_offsets()?;
+        group.check_run_text()?;
+        group.check_clusters()?;
+        group.check_bounds()?;
+        Ok(group)
+    }
+
+    /// Returns the bytes of the line group.
+    #[must_use]
+    pub fn as_bytes(&self) -> &'a [u8] {
+        self.bytes
+    }
+
+    /// Returns the minor version that wrote the line group, which can be newer than this crate's.
+    #[must_use]
+    pub fn minor_version(&self) -> u16 {
+        self.minor_version
+    }
+
+    /// Returns whether the first line continues the last line of the previous line group.
+    #[must_use]
+    pub fn continues_from_previous(&self) -> bool {
+        self.flags & FLAG_CONTINUES_FROM_PREVIOUS != 0
+    }
+
+    /// Returns whether the last line continues into the next line group.
+    #[must_use]
+    pub fn continues_into_next(&self) -> bool {
+        self.flags & FLAG_CONTINUES_INTO_NEXT != 0
+    }
+
+    /// Returns the top of the line group, which lies at or above the top of every line's box and
+    /// ink and of every rectangle.
+    #[must_use]
+    pub fn top(&self) -> f32 {
+        self.top
+    }
+
+    /// Returns the bottom of the line group, which lies at or below the bottom of every line's box
+    /// and ink and of every rectangle.
+    #[must_use]
+    pub fn bottom(&self) -> f32 {
+        self.bottom
+    }
+
+    /// Returns the number of lines.
+    #[must_use]
+    pub fn line_count(&self) -> usize {
+        self.line_count
+    }
+
+    /// Returns the number of runs.
+    #[must_use]
+    pub fn run_count(&self) -> usize {
+        self.run_count
+    }
+
+    /// Returns the number of glyphs.
+    #[must_use]
+    pub fn glyph_count(&self) -> usize {
+        self.glyph_count
+    }
+
+    /// Returns the number of vertical offsets.
+    #[must_use]
+    pub fn vertical_offset_count(&self) -> usize {
+        self.vertical_offset_count
+    }
+
+    /// Returns the number of rectangles.
+    #[must_use]
+    pub fn rectangle_count(&self) -> usize {
+        self.rectangle_count
+    }
+
+    /// Returns the line at an index, or `None` past the last line.
+    #[must_use]
+    pub fn line(&self, index: usize) -> Option<Line> {
+        (index < self.line_count).then(|| self.decode_line(index))
+    }
+
+    /// Returns the run at an index, or `None` past the last run.
+    #[must_use]
+    pub fn run(&self, index: usize) -> Option<Run> {
+        (index < self.run_count).then(|| self.decode_run(index))
+    }
+
+    /// Returns the glyph at an index, or `None` past the last glyph.
+    #[must_use]
+    pub fn glyph(&self, index: usize) -> Option<Glyph> {
+        (index < self.glyph_count).then(|| self.decode_glyph(index))
+    }
+
+    /// Returns the vertical offset at an index, or `None` past the last one.
+    #[must_use]
+    pub fn vertical_offset(&self, index: usize) -> Option<f32> {
+        (index < self.vertical_offset_count).then(|| self.decode_vertical_offset(index))
+    }
+
+    /// Returns the rectangle at an index, or `None` past the last rectangle.
+    #[must_use]
+    pub fn rectangle(&self, index: usize) -> Option<Rectangle> {
+        (index < self.rectangle_count).then(|| self.decode_rectangle(index))
+    }
+
+    /// Returns the lines from top to bottom.
+    pub fn lines(&self) -> impl Iterator<Item = Line> + '_ {
+        (0..self.line_count).map(|index| self.decode_line(index))
+    }
+
+    /// Returns a line's runs in visual order.
+    ///
+    /// The line comes from this line group. For any other line, the iterator stops at the last
+    /// run of this line group.
+    pub fn runs_of(&self, line: &Line) -> impl Iterator<Item = Run> + '_ {
+        let indices = bounded(line.first_run, line.run_count, self.run_count);
+        indices.map(|index| self.decode_run(index))
+    }
+
+    /// Returns a run's glyphs in visual order.
+    ///
+    /// The run comes from this line group. For any other run, the iterator stops at the last
+    /// glyph of this line group.
+    pub fn glyphs_of(&self, run: &Run) -> impl Iterator<Item = Glyph> + '_ {
+        let indices = bounded(run.first_glyph, run.glyph_count, self.glyph_count);
+        indices.map(|index| self.decode_glyph(index))
+    }
+
+    /// Returns a run's vertical offsets, one for each glyph, or none when the run has none.
+    ///
+    /// The run comes from this line group. For any other run, the iterator stops at the last
+    /// vertical offset of this line group.
+    pub fn vertical_offsets_of(&self, run: &Run) -> impl Iterator<Item = f32> + '_ {
+        let count = if run.has_vertical_offsets {
+            run.glyph_count
+        } else {
+            0
+        };
+        let indices = bounded(run.first_vertical_offset, count, self.vertical_offset_count);
+        indices.map(|index| self.decode_vertical_offset(index))
+    }
+
+    /// Returns the rectangles in the order of their array.
+    pub fn rectangles(&self) -> impl Iterator<Item = Rectangle> + '_ {
+        (0..self.rectangle_count).map(|index| self.decode_rectangle(index))
+    }
+
+    /// Returns everything the line group holds, as values.
+    #[must_use]
+    pub fn to_contents(&self) -> LineGroupContents {
+        LineGroupContents {
+            continues_from_previous: self.continues_from_previous(),
+            continues_into_next: self.continues_into_next(),
+            lines: self.lines().collect(),
+            runs: (0..self.run_count)
+                .map(|index| self.decode_run(index))
+                .collect(),
+            glyphs: (0..self.glyph_count)
+                .map(|index| self.decode_glyph(index))
+                .collect(),
+            vertical_offsets: (0..self.vertical_offset_count)
+                .map(|index| self.decode_vertical_offset(index))
+                .collect(),
+            rectangles: self.rectangles().collect(),
+        }
+    }
+
+    fn decode_line(&self, index: usize) -> Line {
+        let at = self.lines_at + index * LINE_LENGTH;
+        let bytes = self.bytes;
+        Line {
+            top: f32_at(bytes, at),
+            height: f32_at(bytes, at + 4),
+            baseline: f32_at(bytes, at + 8),
+            ink_top: f32_at(bytes, at + 12),
+            ink_bottom: f32_at(bytes, at + 16),
+            left: f32_at(bytes, at + 20),
+            right: f32_at(bytes, at + 24),
+            text_start: u32_at(bytes, at + 28),
+            text_length: u32_at(bytes, at + 32),
+            first_run: u32_at(bytes, at + 36),
+            run_count: u32_at(bytes, at + 40),
+            direction: if u8_at(bytes, at + 44) == 1 {
+                WritingDirection::RightToLeft
+            } else {
+                WritingDirection::LeftToRight
+            },
+        }
+    }
+
+    fn decode_run(&self, index: usize) -> Run {
+        let at = self.runs_at + index * RUN_LENGTH;
+        let bytes = self.bytes;
+        let flags = u8_at(bytes, at + 5);
+        let has_vertical_offsets = flags & RUN_FLAG_VERTICAL_OFFSETS != 0;
+        Run {
+            font: u16_at(bytes, at),
+            style: u16_at(bytes, at + 2),
+            bidi_level: u8_at(bytes, at + 4),
+            has_vertical_offsets,
+            has_color_glyphs: flags & RUN_FLAG_COLOR_GLYPHS != 0,
+            text_length: u16_at(bytes, at + 6),
+            x: f32_at(bytes, at + 8),
+            advance: f32_at(bytes, at + 12),
+            text_start: u32_at(bytes, at + 16),
+            first_glyph: u32_at(bytes, at + 20),
+            glyph_count: u32_at(bytes, at + 24),
+            first_vertical_offset: if has_vertical_offsets {
+                u32_at(bytes, at + 28)
+            } else {
+                0
+            },
+        }
+    }
+
+    fn decode_glyph(&self, index: usize) -> Glyph {
+        let at = self.glyphs_at + index * GLYPH_LENGTH;
+        Glyph {
+            id: u16_at(self.bytes, at),
+            cluster: u16_at(self.bytes, at + 2),
+            x: f32_at(self.bytes, at + 4),
+        }
+    }
+
+    fn decode_vertical_offset(&self, index: usize) -> f32 {
+        f32_at(
+            self.bytes,
+            self.vertical_offsets_at + index * VERTICAL_OFFSET_LENGTH,
+        )
+    }
+
+    fn decode_rectangle(&self, index: usize) -> Rectangle {
+        let at = self.rectangles_at + index * RECTANGLE_LENGTH;
+        let bytes = self.bytes;
+        Rectangle {
+            kind: RectangleKind::from(u8_at(bytes, at)),
+            color: u16_at(bytes, at + 2),
+            x: f32_at(bytes, at + 4),
+            y: f32_at(bytes, at + 8),
+            width: f32_at(bytes, at + 12),
+            height: f32_at(bytes, at + 16),
+        }
+    }
+
+    fn check_floats(&self) -> Result<(), Error> {
+        let header = [self.top, self.bottom];
+        let lines = self.lines().flat_map(|line| {
+            [
+                line.top,
+                line.height,
+                line.baseline,
+                line.ink_top,
+                line.ink_bottom,
+                line.left,
+                line.right,
+            ]
+        });
+        let runs = (0..self.run_count).flat_map(|index| {
+            let run = self.decode_run(index);
+            [run.x, run.advance]
+        });
+        let glyphs = (0..self.glyph_count).map(|index| self.decode_glyph(index).x);
+        let offsets =
+            (0..self.vertical_offset_count).map(|index| self.decode_vertical_offset(index));
+        let rectangles = self
+            .rectangles()
+            .flat_map(|rectangle| [rectangle.x, rectangle.y, rectangle.width, rectangle.height]);
+        let mut floats = header
+            .into_iter()
+            .chain(lines)
+            .chain(runs)
+            .chain(glyphs)
+            .chain(offsets)
+            .chain(rectangles);
+        if floats.all(f32::is_finite) {
+            Ok(())
+        } else {
+            Err(Error::Float)
+        }
+    }
+
+    fn check_line_runs(&self) -> Result<(), Error> {
+        let mut next = 0;
+        for line in self.lines() {
+            let first = line.first_run as usize;
+            let end = first.checked_add(line.run_count as usize);
+            if first != next || end.is_none_or(|end| end > self.run_count) {
+                return Err(Error::LineRuns);
+            }
+            next = end.unwrap_or(next);
+        }
+        if next == self.run_count {
+            Ok(())
+        } else {
+            Err(Error::LineRuns)
+        }
+    }
+
+    fn check_line_text(&self) -> Result<(), Error> {
+        let mut previous_end = 0;
+        for index in 0..self.line_count {
+            let line = self.decode_line(index);
+            let direction = u8_at(self.bytes, self.lines_at + index * LINE_LENGTH + 44);
+            let start = u64::from(line.text_start);
+            if direction > 1 || start < previous_end {
+                return Err(Error::LineText);
+            }
+            previous_end = start + u64::from(line.text_length);
+        }
+        Ok(())
+    }
+
+    fn check_run_glyphs(&self) -> Result<(), Error> {
+        let mut next = 0;
+        for index in 0..self.run_count {
+            let run = self.decode_run(index);
+            let first = run.first_glyph as usize;
+            let end = first.checked_add(run.glyph_count as usize);
+            if run.glyph_count == 0 || first != next || end.is_none_or(|end| end > self.glyph_count)
+            {
+                return Err(Error::RunGlyphs);
+            }
+            next = end.unwrap_or(next);
+        }
+        if next == self.glyph_count {
+            Ok(())
+        } else {
+            Err(Error::RunGlyphs)
+        }
+    }
+
+    fn check_run_offsets(&self) -> Result<(), Error> {
+        let mut next = 0;
+        for index in 0..self.run_count {
+            let run = self.decode_run(index);
+            if !run.has_vertical_offsets {
+                continue;
+            }
+            let first = run.first_vertical_offset as usize;
+            let end = first.checked_add(run.glyph_count as usize);
+            if first != next || end.is_none_or(|end| end > self.vertical_offset_count) {
+                return Err(Error::RunOffsets);
+            }
+            next = end.unwrap_or(next);
+        }
+        if next == self.vertical_offset_count {
+            Ok(())
+        } else {
+            Err(Error::RunOffsets)
+        }
+    }
+
+    fn check_run_text(&self) -> Result<(), Error> {
+        for line in self.lines() {
+            let line_start = u64::from(line.text_start);
+            let line_end = line_start + u64::from(line.text_length);
+            for run in self.runs_of(&line) {
+                let start = u64::from(run.text_start);
+                let end = start + u64::from(run.text_length);
+                if run.text_length == 0
+                    || start < line_start
+                    || end > line_end
+                    || run.bidi_level > MAX_BIDI_LEVEL
+                {
+                    return Err(Error::RunText);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn check_clusters(&self) -> Result<(), Error> {
+        for index in 0..self.run_count {
+            let run = self.decode_run(index);
+            if self
+                .glyphs_of(&run)
+                .any(|glyph| glyph.cluster >= run.text_length)
+            {
+                return Err(Error::Cluster);
+            }
+        }
+        Ok(())
+    }
+
+    fn check_bounds(&self) -> Result<(), Error> {
+        let lines = self.lines().map(|line| {
+            (
+                line.top.min(line.ink_top),
+                (line.top + line.height).max(line.ink_bottom),
+                line.height >= 0.0 && line.ink_top <= line.ink_bottom,
+            )
+        });
+        let rectangles = self.rectangles().map(|rectangle| {
+            (
+                rectangle.y,
+                rectangle.y + rectangle.height,
+                rectangle.width >= 0.0 && rectangle.height >= 0.0,
+            )
+        });
+        if lines
+            .chain(rectangles)
+            .all(|(top, bottom, sized)| sized && top >= self.top && bottom <= self.bottom)
+        {
+            Ok(())
+        } else {
+            Err(Error::Bounds)
+        }
+    }
+}
+
+impl<'a> TryFrom<&'a [u8]> for LineGroup<'a> {
+    type Error = Error;
+
+    /// Checks a line group and returns a reader for it, as [`LineGroup::new`] does.
+    fn try_from(bytes: &'a [u8]) -> Result<Self, Error> {
+        Self::new(bytes)
+    }
+}
+
+fn bounded(first: u32, count: u32, total: usize) -> std::ops::Range<usize> {
+    let first = (first as usize).min(total);
+    let end = (first.saturating_add(count as usize)).min(total);
+    first..end
+}
+
+fn array_end(start: usize, count: usize, length: usize) -> Option<usize> {
+    count
+        .checked_mul(length)
+        .and_then(|size| start.checked_add(size))
+}
+
+fn u8_at(bytes: &[u8], at: usize) -> u8 {
+    bytes.get(at).copied().unwrap_or(0)
+}
+
+fn u16_at(bytes: &[u8], at: usize) -> u16 {
+    bytes
+        .get(at..at + 2)
+        .and_then(|field| field.try_into().ok())
+        .map_or(0, u16::from_le_bytes)
+}
+
+fn u32_at(bytes: &[u8], at: usize) -> u32 {
+    bytes
+        .get(at..at + 4)
+        .and_then(|field| field.try_into().ok())
+        .map_or(0, u32::from_le_bytes)
+}
+
+fn f32_at(bytes: &[u8], at: usize) -> f32 {
+    bytes
+        .get(at..at + 4)
+        .and_then(|field| field.try_into().ok())
+        .map_or(0.0, f32::from_le_bytes)
+}
