@@ -3,7 +3,7 @@ func describe(_ status: RmdStatus) -> String {
     case RMD_OK: "ok"
     case RMD_NO_CHANGE: "no change"
     case RMD_BUSY: "busy"
-    case RMD_INVALID: "invalid"
+    case RMD_INVALID_ARGUMENT: "invalid"
     case RMD_SNAPSHOT_SERVED: "snapshot served"
     case RMD_POISONED: "poisoned"
     case RMD_PANIC: "panic"
@@ -22,18 +22,19 @@ func callEveryExport(text: [UInt8], generation: UInt64, start: UInt32, end: UInt
     var length: Int = 0
     var message = [UInt8](repeating: 0, count: 64)
     let messageCapacity: Int = message.count
+    let formats: [RmdExportFormat] = [RMD_EXPORT_PLAIN_TEXT, RMD_EXPORT_HTML]
     return [
         version == RMD_ABI_VERSION ? RMD_OK : RMD_UNSUPPORTED,
-        rmd_create(flags, &parser),
-        rmd_append(parser, text, textCount, &buffer),
-        rmd_finish(parser, &buffer),
-        rmd_reset(parser, generation, text, textCount, &buffer),
-        rmd_snapshot(parser, &buffer),
-        rmd_export(parser, start, end, RMD_EXPORT_PLAIN_TEXT, &buffer),
-        rmd_export(parser, start, end, RMD_EXPORT_HTML, &buffer),
+        rmd_parser_create(flags, &parser),
+        rmd_parser_append(parser, text, textCount, &buffer),
+        rmd_parser_finish(parser, &buffer),
+        rmd_parser_reset(parser, generation, text, textCount, &buffer),
+        rmd_parser_snapshot(parser, &buffer),
+        rmd_parser_export(parser, start, end, formats[0], &buffer),
+        rmd_parser_export(parser, start, end, formats[1], &buffer),
         rmd_buffer_bytes(buffer, &bytes, &length),
-        rmd_last_error(parser, &message, messageCapacity, &length),
-        rmd_buffer_release(&buffer),
-        rmd_free(&parser),
+        rmd_parser_last_error(parser, &message, messageCapacity, &length),
+        rmd_buffer_free(&buffer),
+        rmd_parser_free(&parser),
     ]
 }
