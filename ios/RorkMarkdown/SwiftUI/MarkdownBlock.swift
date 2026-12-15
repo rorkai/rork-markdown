@@ -72,7 +72,7 @@ public struct MarkdownBlock: Hashable, Sendable {
     /// ```swift
     /// configuration.content
     ///     .padding(12)
-    ///     .background(Color(.secondarySystemBackground), cornerRadius: 12)
+    ///     .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 12))
     /// ```
     ///
     /// - Parameters:
@@ -106,18 +106,37 @@ public struct MarkdownBlock: Hashable, Sendable {
 
     /// Returns the block with a box of a color behind its text and its padding.
     ///
-    /// The box spans the width of the view. Its color follows the appearance and the contrast
+    /// The box spans the width of the view and has square corners. Its color follows the
+    /// appearance and the contrast setting of the view without a new layout. Only headings and code
+    /// blocks at the top level of the reply get a background, as with padding.
+    ///
+    /// - Parameter color: The color of the box.
+    /// - Returns: A copy of the block with the background.
+    public func background(_ color: Color) -> MarkdownBlock {
+        background(color, in: RoundedRectangle(cornerRadius: 0))
+    }
+
+    /// Returns the block with a box of a color in the shape of a rounded rectangle behind its text
+    /// and its padding.
+    ///
+    /// The box spans the width of the view and takes the corner radius of `shape`. Its corners are
+    /// continuous, whatever the style of `shape`. Its color follows the appearance and the contrast
     /// setting of the view without a new layout. Only headings and code blocks at the top level of
     /// the reply get a background, as with padding.
     ///
+    /// ```swift
+    /// configuration.content
+    ///     .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 12))
+    /// ```
+    ///
     /// - Parameters:
     ///   - color: The color of the box.
-    ///   - cornerRadius: The radius in points of the box's corners. The corners are continuous.
+    ///   - shape: The shape of the box, whose corner width in points rounds its corners.
     /// - Returns: A copy of the block with the background.
-    public func background(_ color: Color, cornerRadius: CGFloat = 0) -> MarkdownBlock {
+    public func background(_ color: Color, in shape: RoundedRectangle) -> MarkdownBlock {
         var block = self
         block.backgroundColor = color
-        block.cornerRadius = cornerRadius
+        block.cornerRadius = shape.cornerSize.width
         return block
     }
 
@@ -148,12 +167,12 @@ public struct MarkdownBlock: Hashable, Sendable {
     ///
     /// ```swift
     /// configuration.content
-    ///     .header(.hidden)
+    ///     .headerVisibility(.hidden)
     /// ```
     ///
     /// - Parameter visibility: Whether the row shows. `.automatic` and `.visible` show it.
     /// - Returns: A copy of the block with the visibility of the row.
-    public func header(_ visibility: Visibility) -> MarkdownBlock {
+    public func headerVisibility(_ visibility: Visibility) -> MarkdownBlock {
         var block = self
         block.headerVisibility = visibility
         return block

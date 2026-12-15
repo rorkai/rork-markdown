@@ -114,7 +114,7 @@ extension MarkdownCodeBlockRenderer {
 /// each line, as above, lets SwiftUI compare a line instead of running its body again. A flexible
 /// frame on each line makes the stack size its lines in a slower way, so give the frame to the
 /// stack instead. For a block of hundreds of lines, write a
-/// ``MarkdownCodeBlockViewRepresentable``, whose time per update does not grow with the block.
+/// ``MarkdownCodeBlockUIViewRepresentable``, whose time per update does not grow with the block.
 ///
 /// The view compares renderers, picks a renderer for each block and places its view the way it
 /// does for a ``MarkdownCodeBlockRenderer``.
@@ -167,7 +167,7 @@ extension MarkdownStreamingCodeBlockRenderer {
 /// streamed reply changes code before its end. The view then also starts over with a new view.
 ///
 /// ```swift
-/// struct LogRenderer: MarkdownCodeBlockViewRepresentable {
+/// struct LogRenderer: MarkdownCodeBlockUIViewRepresentable {
 ///     func makeUIView(language: String?) -> LogView {
 ///         LogView()
 ///     }
@@ -182,7 +182,7 @@ extension MarkdownStreamingCodeBlockRenderer {
 /// does for a ``MarkdownCodeBlockRenderer``.
 @MainActor
 @preconcurrency
-public protocol MarkdownCodeBlockViewRepresentable: Equatable {
+public protocol MarkdownCodeBlockUIViewRepresentable: Equatable {
     /// The type of view that draws a code block.
     associatedtype UIViewType: UIView
 
@@ -215,7 +215,7 @@ public protocol MarkdownCodeBlockViewRepresentable: Equatable {
     func append(_ code: String, to view: UIViewType)
 }
 
-extension MarkdownCodeBlockViewRepresentable {
+extension MarkdownCodeBlockUIViewRepresentable {
     /// Returns `true`, so the renderer draws every code block.
     public func drawsBlocks(in language: String?) -> Bool {
         true
@@ -278,7 +278,12 @@ public struct MarkdownCodeLine: Identifiable, Equatable, Sendable {
     /// highlighter gave its runs, as SwiftUI attributes.
     public let text: AttributedString
 
-    package init(id: Int, text: AttributedString) {
+    /// Creates a line of a code block, for example to test a view that shows lines.
+    ///
+    /// - Parameters:
+    ///   - id: The index of the line in its block.
+    ///   - text: The line's text without its line break.
+    public init(id: Int, text: AttributedString) {
         self.id = id
         self.text = text
     }
@@ -320,7 +325,7 @@ extension View {
     /// - Parameter renderer: The renderer.
     /// - Returns: A view whose Markdown views draw their code blocks with the renderer.
     public func markdownCodeBlockRenderer(
-        _ renderer: some MarkdownCodeBlockViewRepresentable
+        _ renderer: some MarkdownCodeBlockUIViewRepresentable
     ) -> some View {
         modifier(CodeBlockRendererModifier(renderer: CodeBlockRenderer(renderer)))
     }
@@ -384,7 +389,7 @@ package final class CodeBlockRenderer {
         appendCode = nil
     }
 
-    package init<Renderer: MarkdownCodeBlockViewRepresentable>(_ renderer: Renderer) {
+    package init<Renderer: MarkdownCodeBlockUIViewRepresentable>(_ renderer: Renderer) {
         kind = .uiKit
         self.renderer = renderer
         draws = { renderer.drawsBlocks(in: $0) }
