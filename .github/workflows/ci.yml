@@ -132,7 +132,25 @@ jobs:
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
       - name: Test
-        run: make test
+        id: test
+        run: make test TEST_RESULTS="$RUNNER_TEMP/test-results/tests.xcresult"
+      - name: Show why the tests failed
+        if: failure() && steps.test.outcome == 'failure'
+        run: |
+          bundle="$RUNNER_TEMP/test-results/tests.xcresult"
+          if [ -d "$bundle" ]; then
+            xcrun xcresulttool get test-results summary --path "$bundle"
+          else
+            echo "make test failed before xcodebuild wrote a result bundle."
+          fi
+      - name: Upload the test results
+        if: failure() && steps.test.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-ios-${{ matrix.ios }}
+          path: ${{ runner.temp }}/test-results/
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Stream the shared documents through the C ABI
         run: make check-abi
       - name: Install cbindgen
