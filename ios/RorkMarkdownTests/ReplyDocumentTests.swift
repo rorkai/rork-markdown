@@ -156,6 +156,61 @@ func longCodeBlockLaysOutItsVisibleEnd() async throws {
 }
 
 @MainActor
+@Test("A long text lays out the end of its scroll view in the job for its first screen")
+func longTextLaysOutScrollEndFirst() async {
+    let jobs = HeldJobs()
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        schedule: jobs.schedule,
+        largeTextLength: 64
+    )
+    document.layout.visibleHeight = 100
+    document.update(text: paragraphs(40), isComplete: true)
+    let waiting = document.layout.height
+    document.layout.scrollEndArea = (waiting - 100)..<waiting
+    await jobs.held()
+    await withCheckedContinuation { continuation in
+        document.layout.onChange = { _ in
+            document.layout.onChange = nil
+            continuation.resume()
+        }
+        jobs.startNext()
+    }
+    let end = document.layout.height
+    #expect(!document.layout.needsLayout(in: (end - 100)..<end))
+    #expect(document.layout.allUnits().count < 40)
+}
+
+@MainActor
+@Test("A scroll before the first frame of a long text lays out the new area in another job")
+func scrollBeforeFirstFrameLaysOutInJob() async {
+    let jobs = HeldJobs()
+    let frames = Frames()
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        schedule: jobs.schedule,
+        nextFrame: { frames.schedule($0) },
+        largeTextLength: 64
+    )
+    document.layout.visibleHeight = 100
+    document.update(text: paragraphs(40), isComplete: true)
+    await jobs.held()
+    jobs.startNext()
+    await frames.held()
+    frames.run()
+    let end = document.layout.height
+    let scrolled = (end - 100)..<end
+    #expect(document.layout.needsLayout(in: scrolled))
+    document.layout.layOutFirstScreen(in: scrolled)
+    #expect(document.layout.waitsForFirstScreen)
+    #expect(
+        !document.layout.allUnits().contains { $0.top + $0.layout.height > scrolled.lowerBound }
+    )
+}
+
+@MainActor
 @Test("A reply is laid out only once the text that arrived during its parse is")
 func laidOutWaitsForTextAfterParse() async {
     let document = ReplyDocument(

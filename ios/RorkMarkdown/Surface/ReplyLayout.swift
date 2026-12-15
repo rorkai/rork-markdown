@@ -139,6 +139,15 @@ package final class ReplyLayout {
     /// keeps 0.
     package var visibleHeight: CGFloat = 0
 
+    /// The heights in points from the top of the reply that a view shows when its scroll view
+    /// shows the end of its content, or `nil` when the view then shows none of the reply.
+    ///
+    /// A scroll view that keeps its end in view, such as one anchored at the bottom, can move
+    /// there in the frame that gives the reply its exact height. The job that lays out the
+    /// visible area when the blocks of a parse off the main actor arrive lays out this area too,
+    /// so that the move does not show blocks that still have estimated heights.
+    package var scrollEndArea: Range<CGFloat>?
+
     /// Called after the layout changes, with the distance in points that the content at
     /// ``anchor`` moved down.
     ///
@@ -238,6 +247,14 @@ package final class ReplyLayout {
     package var waitsForFirstScreen: Bool {
         firstScreenGeneration == layoutGeneration
     }
+
+    /// The layout generation whose blocks a parse off the main actor gave, until a frame after
+    /// the job for their first screen ends, or `nil` after that.
+    ///
+    /// Until then, ``layOutFirstScreen(in:)`` lays out the visible area in another such job
+    /// instead of on the main actor, because no frame has shown the reply yet and a scroll view
+    /// can move to blocks with estimated heights in the frame that installs the job's results.
+    private var firstScreenFollowsGeneration: UInt64?
 
     /// Whether a view has drawn the reply, after which a new width keeps the old layouts on
     /// screen until the new ones are ready.
@@ -633,8 +650,10 @@ package final class ReplyLayout {
                 }
             }
         }
-        if awaitedHeight != nil, arrivedWithEstimates {
+        if awaitedHeight != nil, arrivedWithEstimates,
             startFirstScreenJob(in: anchor..<(anchor + visibleHeight))
+        {
+            firstScreenFollowsGeneration = layoutGeneration
         }
         startJob()
         resumeIdleWaiters()
@@ -1607,8 +1626,17 @@ package final class ReplyLayout {
     /// block with an estimated height before then, the view calls this again for the new area.
     /// Each later call calls ``onChange`` only if it lays out new units.
     ///
+    /// While no frame has shown the first screen that a job laid out for the blocks of a parse
+    /// off the main actor, this lays out the visible blocks in another such job instead, and the
+    /// view draws nothing of the reply until it ends. It still lays out here when no job laid out
+    /// the first screen, and when the area meets only blocks deep inside, which a job does not
+    /// take.
+    ///
     /// - Parameter visible: The visible heights, in points from the top of the reply.
     package func layOutFirstScreen(in visible: Range<CGFloat>) {
+        if firstScreenFollowsGeneration == layoutGeneration, startFirstScreenJob(in: visible) {
+            return
+        }
         let isFirstScreen = !hasLaidOutFirstScreen
         hasLaidOutFirstScreen = true
         let anchorLocation = locateAnchor()
@@ -1645,42 +1673,62 @@ package final class ReplyLayout {
     }
 
     /// Starts a job that lays out the blocks from a screen above the visible area to a screen
-    /// below it, ahead of the job for the rest of the reply.
+    /// below it, ahead of the job for the rest of the reply, and does the same around
+    /// ``scrollEndArea``.
     ///
     /// The blocks of a parse off the main actor arrive with this job, because laying out a screen
     /// of text on the main actor and drawing it would take more than a frame together with their
     /// arrival. A view draws nothing of the reply until the job ends, and the job's results wait
     /// for the next frame, so that the frame the blocks arrive in draws nothing.
     ///
-    /// The area reaches a screen beyond the visible area on each side, because exact heights
+    /// Each area reaches a screen beyond what the view shows on each side, because exact heights
     /// move the text. A view that keeps showing the end of the reply shows more of the text
     /// above when they are smaller than the estimates.
     ///
-    /// A block goes into the job only if its first unit reaches into the area, because the job
+    /// A block goes into the job only if its first unit reaches into an area, because the job
     /// lays out each block from its first unit and stops at the end of the area. A block that
-    /// the area meets deeper inside keeps its estimated height, and the view lays out its visible
-    /// units on the main actor once the job ends.
-    private func startFirstScreenJob(in visible: Range<CGFloat>) {
-        guard !visible.isEmpty else {
-            return
-        }
-        let start = visible.lowerBound - (visible.upperBound - visible.lowerBound)
-        let end = visible.upperBound + (visible.upperBound - visible.lowerBound)
-        var work: [(work: Work, height: CGFloat)] = []
-        var index = entries.partitioningIndex { $0.top + $0.height > start }
-        while index < entries.count, entries[index].top < end {
-            let entry = entries[index]
-            let tops = entry.top < start ? unitTops(of: entry) : []
-            let startsInArea = tops.count < 3 || entry.top + tops[1] > start
-            if !entry.isCustom, entry.laidOutRevision == nil, pending[entry.key] == 0, startsInArea
-            {
-                work.append((self.work(at: index, fromUnit: 0), end - entry.top))
-                pending[entry.key] = nil
+    /// an area meets deeper inside keeps its estimated height, and the view lays out its visible
+    /// units on the main actor once the job ends. A block that the job for the rest of the reply
+    /// lays out already goes into this job too, because that job can take much longer.
+    ///
+    /// - Parameter visible: The visible heights, in points from the top of the reply.
+    /// - Returns: Whether a job started, which it does not when no block needs one.
+    private func startFirstScreenJob(in visible: Range<CGFloat>) -> Bool {
+        var areas: [Range<CGFloat>] = []
+        let shown = [visible, scrollEndArea].compactMap { $0 }.filter { !$0.isEmpty }
+        for area in shown.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+            let screen = area.upperBound - area.lowerBound
+            let lower = area.lowerBound - screen
+            let upper = area.upperBound + screen
+            if let last = areas.last, lower <= last.upperBound {
+                areas[areas.count - 1] = last.lowerBound..<max(last.upperBound, upper)
+            } else {
+                areas.append(lower..<upper)
             }
-            index += 1
+        }
+        var work: [(work: Work, height: CGFloat)] = []
+        var next = 0
+        for area in areas {
+            var index = max(
+                next,
+                entries.partitioningIndex { $0.top + $0.height > area.lowerBound }
+            )
+            while index < entries.count, entries[index].top < area.upperBound {
+                let entry = entries[index]
+                let tops = entry.top < area.lowerBound ? unitTops(of: entry) : []
+                let startsInArea = tops.count < 3 || entry.top + tops[1] > area.lowerBound
+                if !entry.isCustom, entry.laidOutRevision == nil,
+                    pending[entry.key, default: 0] == 0, startsInArea
+                {
+                    work.append((self.work(at: index, fromUnit: 0), area.upperBound - entry.top))
+                    pending[entry.key] = nil
+                }
+                index += 1
+            }
+            next = index
         }
         guard !work.isEmpty else {
-            return
+            return false
         }
         let generation = layoutGeneration
         firstScreenGeneration = generation
@@ -1694,6 +1742,7 @@ package final class ReplyLayout {
                 }
             }
         }
+        return true
     }
 
     private func finishFirstScreen(_ results: [LaidOutBlock], generation: UInt64) {
@@ -1701,6 +1750,14 @@ package final class ReplyLayout {
             firstScreenGeneration = nil
         }
         install(results, generation: generation)
+        nextFrame { [weak self] in
+            guard let self, firstScreenGeneration != generation,
+                firstScreenFollowsGeneration == generation
+            else {
+                return
+            }
+            firstScreenFollowsGeneration = nil
+        }
         startJob()
         resumeIdleWaiters()
     }
