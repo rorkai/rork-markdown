@@ -806,27 +806,40 @@ func viewsMadeInSpareTimeShow() async throws {
 /// A reply of 80 paragraphs and one code block that a renderer draws, in a scroll view.
 ///
 /// At ``offsetAboveBlock``, the visible area ends a quarter of a screen above the block, so the
-/// block lies in the area that the queue prepares ahead of the screen.
+/// block lies in the area that the queue prepares ahead of the screen. A reply that streams keeps
+/// its code block open and applies an update when the test runs ``frames``.
 @MainActor
 private final class ReplyAboveBlock {
     let document: ReplyDocument
+    let frames = Frames()
     let queue: SpareTimeQueue
     let scrollView: UIScrollView
     let surface: MarkdownSurfaceView
     let offsetAboveBlock: CGFloat
+    private let isStreaming: Bool
     private let window: UIWindow
 
-    init(renderer: CodeBlockRenderer) async throws {
+    init(renderer: CodeBlockRenderer, isStreaming: Bool = false) async throws {
         let time = TestTime()
         queue = SpareTimeQueue(now: { time.now })
-        document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+        self.isStreaming = isStreaming
+        if isStreaming {
+            let frames = frames
+            document = ReplyDocument(
+                width: LayoutSample.width,
+                style: TextSize.standard.style,
+                nextFrame: { frames.schedule($0) }
+            )
+        } else {
+            document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+        }
         document.layout.codeBlockRenderers = [renderer]
-        let paragraphs = (1...80).map { "Paragraph \($0) of the reply." }
         document.update(
-            text: (paragraphs + ["```swift\nlet value = 1\n```"]).joined(separator: "\n\n"),
-            isComplete: true
+            text: Self.text(code: "let value = 1", isStreaming: isStreaming),
+            isComplete: !isStreaming
         )
         await document.layout.laidOut()
+        frames.run()
         window = try makeWindow()
         window.isHidden = false
         scrollView = UIScrollView(frame: window.bounds)
@@ -849,6 +862,16 @@ private final class ReplyAboveBlock {
         document.layout.customBlocks(in: wholeReply(of: document)).first
     }
 
+    /// Gives the code block new code and applies it as the next frame does.
+    func update(code: String) async {
+        document.update(
+            text: Self.text(code: code, isStreaming: isStreaming),
+            isComplete: !isStreaming
+        )
+        await document.layout.laidOut()
+        frames.run()
+    }
+
     /// Runs turns of the queue, each followed by a layout pass, until `done` returns `true`.
     func takeTurns(until done: () -> Bool) {
         for _ in 0..<50 where !done() {
@@ -856,6 +879,12 @@ private final class ReplyAboveBlock {
             queue.doWaitingWork()
             surface.layoutIfNeeded()
         }
+    }
+
+    private static func text(code: String, isStreaming: Bool) -> String {
+        let paragraphs = (1...80).map { "Paragraph \($0) of the reply." }
+        let block = isStreaming ? "```swift\n\(code)" : "```swift\n\(code)\n```"
+        return (paragraphs + [block]).joined(separator: "\n\n")
     }
 }
 
@@ -900,6 +929,26 @@ func viewMadeAheadKeepsItsOwnHeight() async throws {
 
     #expect(reply.block?.needsHeight == false)
     #expect(reply.block?.frame.height == 120)
+}
+
+@MainActor
+@Test("A view near the screen stays visible while it waits to be measured after new code")
+func viewNearScreenStaysVisibleWhileItWaits() async throws {
+    let probe = RendererProbe()
+    let reply = try await ReplyAboveBlock(
+        renderer: CodeBlockRenderer(CountingViewRenderer(probe: probe)),
+        isStreaming: true
+    )
+    reply.scrollView.contentOffset.y = reply.offsetAboveBlock
+    reply.surface.layoutIfNeeded()
+    reply.takeTurns { !reply.queue.hasWaitingWork }
+    try #require(shownViews(FixedHeightView.self, in: reply.surface).count == 1)
+
+    await reply.update(code: "let value = 1\nlet other = 2")
+    reply.surface.layoutIfNeeded()
+
+    #expect(reply.block?.needsHeight == true)
+    #expect(shownViews(FixedHeightView.self, in: reply.surface).count == 1)
 }
 
 /// A view that asks for a height that is not a number.
