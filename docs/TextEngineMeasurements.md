@@ -42,7 +42,7 @@ These budgets are set before the prototype runs, so that the numbers judge the d
 | The first text is late | Time from opening each benchmark reply to its first text, and a CJK reply at the largest text size | The time to first text budget |
 | Glyphs rasterize on the main thread | Glyphs rasterized and time spent on the main thread during the first open of each benchmark reply | None outside eviction |
 | Shaders delay the first frame | Time to compile the shaders and build the pipelines on a cold launch | Off the main thread, with the Core Graphics path drawing until it ends |
-| Layout holds more memory than planned | Bytes kept by both laid-out benchmark replies, with live paragraphs at their peak | The memory budget |
+| Layout holds more memory than planned | Bytes kept by both laid-out benchmark replies, with open paragraphs at their peak | The memory budget |
 | The process grows | Footprint while the 318 KB reply scrolls, with drawables, the atlas, font tables, shaping state and the fallback cache counted | The footprint budget |
 | The binary grows too much | Size added to a stripped arm64 app | The binary size budget |
 | Font setup slows the first layout | Time from the first call to the first display list after launch | The font setup budget |

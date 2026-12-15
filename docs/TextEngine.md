@@ -36,7 +36,7 @@ Markdown text
   |
   v
 Core, every platform: parser, block model and streaming        exists today
-  |  paragraph inputs copied from the block model
+  |  each paragraph's input, copied from the block model
   v
 Core, iOS and Android: text layout                              new
   |  a display list for each paragraph, and geometry queries
@@ -46,11 +46,13 @@ Platform renderer: glyph atlas, GPU drawing, selection and accessibility
 
 On the web, the core compiled to WebAssembly provides only the first layer. The browser lays out the text in the DOM, so selection, find in page, screen readers and translation keep working the way the browser provides them. Layout lives in a crate of its own, so the WebAssembly build does not carry it.
 
+Four terms have a meaning of their own in this design, because no platform names them. A paragraph is any unit of text that lays out on its own, such as a heading, a list item's paragraph or a stretch of lines of a long code block. A paragraph's input is the copy of its records that layout reads. A paragraph is open while it is the last one of a document that has not finished, because appends can still change it, the way CommonMark calls a block open while it can still take lines. A line group is a part of a paragraph's display list that holds up to 32 of its lines, as [Display list](#display-list) describes.
+
 ### Layout input
 
-The core lays out from its own block model, not from patches, so the patch format does not change. The parser is not thread-safe, so a layout job never reads the live model. When a change commits, the thread that owns the parser copies the records of each changed paragraph into an immutable paragraph input, as the renderer's layout units copy their records today. Jobs read only these inputs.
+The core lays out from its own block model, not from patches, so the patch format does not change. The parser is not thread-safe, so a layout job never reads the parser's model. When a change commits, the thread that owns the parser copies the records of each changed paragraph into its input, an immutable value, as the renderer's layout units copy their records today. Jobs read only these inputs.
 
-A paragraph input carries the paragraph's identity, its records and the revision of its text. The identity is the block's id together with the paragraph's index within the block. It survives appends and an Update that changes the block's kind, so the core can tell that a heading is the paragraph it laid out a moment ago. An Update that restructures a block, such as a list that becomes loose, lays the block's paragraphs out fresh.
+A paragraph's input carries the paragraph's identity, its records and the revision of its text. The identity is the block's id together with the paragraph's index within the block. It survives appends and an Update that changes the block's kind, so the core can tell that a heading is the paragraph it laid out a moment ago. An Update that restructures a block, such as a list that becomes loose, lays the block's paragraphs out fresh.
 
 The platform gives the core three more things.
 
@@ -58,21 +60,21 @@ The theme is a table of text styles and paragraph styles that the platform resol
 
 The font provider gives the core font tables, fallback choices and the break opportunities of the scripts that need a dictionary, as [Fonts](#fonts) and [Line breaking and bidi](#line-breaking-and-bidi) describe.
 
-The width is the width in points that the text lays out in. The sizes of the boxes that hold the app's own views come with it.
+The width is the width in points that the text lays out in. The sizes of the attachments come with it.
 
 ### Display list
 
-The layout of each paragraph is a display list. A paragraph here means any unit that lays out on its own, such as a heading, a list item's paragraph or a group of lines of a code block.
+The layout of each paragraph is a display list.
 
-A display list is a sequence of line groups. A group holds at most 32 lines and 4,096 glyphs in flat, typed arrays, which Swift and Kotlin read where they lie, and a longer line continues into the next group. A group never changes once it is built, and it is reference counted. A new display list for the same paragraph shares every group before the first line that changed, so publishing a layout copies only the groups from that line on. An append to a long paragraph, or to a long line of code, therefore copies its last group or two, not the paragraph.
+A display list is a sequence of line groups. A line group holds at most 32 lines and 4,096 glyphs in flat, typed arrays, which Swift and Kotlin read where they lie, and a longer line continues into the next line group. A line group never changes once it is built, and it is reference counted. A new display list for the same paragraph shares every line group before the first line that changed, so publishing a layout copies only the line groups from that line on. An append to a long paragraph, or to a long line of code, therefore copies its last line group or two, not the paragraph.
 
 | Array | One entry for each | Fields | Bytes |
 | --- | --- | --- | --- |
-| Lines | line | Top, height, baseline, ink top and ink bottom, UTF-16 range, first run and run count, base direction | 40 |
+| Lines | line | Top, height, baseline, ink top and ink bottom, left and right edges, UTF-16 range, first run and run count, base direction | 48 |
 | Runs | glyph run | Font instance, text style, bidi level, flags, x, advance, first glyph, glyph count, UTF-16 range | 32 |
 | Glyphs | glyph | Glyph id in 16 bits, UTF-16 offset of its cluster from the run's start in 16 bits, x from the run's origin | 8 |
 | Vertical offsets | glyph of a run whose flags say it has them | y offset from the baseline | 4 |
-| Rectangles | decoration | Kind, color role, frame | 24 |
+| Rectangles | decoration | Kind, color role, frame | 20 |
 
 Positions are 32-bit floats in points. A line's position is relative to the paragraph's origin and a glyph's to its run's origin. A run holds at most 65,535 UTF-16 code units, so a cluster's offset fits in 16 bits. Most runs have no vertical offsets and store none. The runs of a line are in visual order, so drawing walks the arrays without reordering anything.
 
@@ -87,19 +89,19 @@ Three alternatives were rejected. One set of arrays for each paragraph would cop
 Selection, hit testing and accessibility ask the core instead of TextKit. An offset counts UTF-16 code units of the rendered text, the unit that `UITextInput` and Android's text APIs use. A position is an offset with an affinity.
 
 ```rust
-fn position_at(&self, point: Point) -> Position;
+fn closest_position(&self, point: Point) -> Position;
 fn caret_rect(&self, position: Position) -> Rect;
-fn selection_rects(&self, range: Range<Offset>, near: Rect, out: &mut Vec<SelectionRect>);
-fn line_rects(&self, range: Range<Offset>, near: Rect, out: &mut Vec<Rect>);
+fn selection_rects(&self, range: Range<Offset>, visible: Rect, out: &mut Vec<SelectionRect>);
+fn line_rects(&self, range: Range<Offset>, visible: Rect, out: &mut Vec<Rect>);
 ```
 
 Every grapheme cluster boundary is a caret stop, and no query returns an offset inside a cluster. One glyph can cover several clusters, as a ligature such as "fi" or the Arabic lam-alef does. Inside such a glyph, the caret stops come from the font's ligature caret table when it has one, and otherwise divide the glyph's advance evenly among its clusters. Grapheme boundaries are not stored. A query segments the text of the lines it touches, which the core keeps for each paragraph, so caret data adds nothing to the memory of a display list.
 
-At a boundary between directions, one offset has two caret positions. The affinity picks one of them. Upstream affinity puts the caret at the visual edge of the text before the offset, and downstream affinity at the edge of the text after it. `position_at` returns the position whose caret lies nearest the point. Several offsets can also share one caret position, such as the offsets around a zero-width space, and `position_at` then returns the smallest of them. Movement stays logical, as it is today. The next position is the next cluster boundary in the text, whatever its direction, and no query moves the caret visually.
+At a boundary between directions, one offset has two caret positions. The affinity picks one of them. Upstream affinity puts the caret at the visual edge of the text before the offset, and downstream affinity at the edge of the text after it. `closest_position` returns the position whose caret lies nearest the point. Several offsets can also share one caret position, such as the offsets around a zero-width space, and `closest_position` then returns the smallest of them. Movement stays logical, as it is today. The next position is the next cluster boundary in the text, whatever its direction, and no query moves the caret visually.
 
-A selection rectangle carries its writing direction and whether it holds the range's start or end, which `UITextSelectionRect` reports. The rectangle queries take the area near the screen and return only the rectangles in it, plus those that hold the range's start and end, so a selection of a whole long reply costs no more than the lines on screen and its handles still work.
+A selection rectangle carries its writing direction and whether it holds the range's start or end, which `UITextSelectionRect` reports. The rectangle queries take the visible rectangle and return only the rectangles near it, plus those that hold the range's start and end, so a selection of a whole long reply costs no more than the lines on screen and its handles still work.
 
-Each query costs a walk over the lines it touches, never a layout. The tests check equivalent positions, not a one-to-one mapping, because one offset can have two carets and several offsets can share one. For every cluster boundary and affinity, `position_at` at the center of the caret returns a position with the same caret rectangle. For the right-to-left and mixed samples, every caret is compared with the one that TextKit's `enumerateCaretOffsetsInLineFragment(at:using:)` reports.
+Each query costs a walk over the lines it touches, never a layout. The tests check equivalent positions, not a one-to-one mapping, because one offset can have two carets and several offsets can share one. For every cluster boundary and affinity, `closest_position` at the center of the caret returns a position with the same caret rectangle. For the right-to-left and mixed samples, every caret is compared with the one that TextKit's `enumerateCaretOffsetsInLineFragment(at:using:)` reports.
 
 ### The renderer on iOS
 
@@ -141,11 +143,11 @@ Shaping sits behind a trait, so a platform can bring its own shaper and still sh
 
 ```rust
 trait Shaper: Send + Sync {
-    fn shape(&self, paragraph: &ShapeInput, range: Range<usize>, out: &mut ShapedText);
+    fn shape(&self, paragraph: &Paragraph, range: Range<usize>, glyphs: &mut GlyphBuffer);
 }
 ```
 
-A `ShapeInput` holds a paragraph's text and its runs, each with one font instance, one script, one bidi level, one language and one set of features. `shape` shapes the text in `range` and uses the text around it as context, the way a line is shaped within its paragraph. `ShapedText` holds glyph ids, advances, offsets and each glyph's cluster, with two flags for each glyph. One flag marks that a line break before the glyph would shape the text on either side differently. The other marks that the glyphs before it cannot be kept when the text after it changes, which HarfRust calls unsafe to concatenate.
+A `Paragraph` holds a paragraph's text and its runs, each with one font instance, one script, one bidi level, one language and one set of features. `shape` shapes the text in `range` and uses the text around it as context, the way a line is shaped within its paragraph. `GlyphBuffer`, named after HarfRust's, holds glyph ids, advances, offsets and each glyph's cluster, with two flags for each glyph. One flag marks that a line break before the glyph would shape the text on either side differently. The other marks that the glyphs before it cannot be kept when the text after it changes, which HarfRust calls unsafe to concatenate.
 
 HarfRust's `Font` and `ShapePlan` are `Send` and `Sync`, and its `ShaperFont` is neither (harfrust 0.16.2, read 2026-12-15). The shared font state therefore keeps a `Font` and the shape plans of each instance, and each call builds the `ShaperFont` it needs on its own stack.
 
@@ -193,17 +195,17 @@ A line's decision depends on the text from its start to the first break opportun
 
 A paragraph that holds no right-to-left text skips bidi altogether, because every level is 0. The core checks only the appended text for characters of the classes R, AL and AN and for the formatting characters that start right-to-left text. Most streamed paragraphs take this path. A line of code does not wrap, so it needs no break opportunities. Without right-to-left text, its analysis reads only the appended text and the cluster before it.
 
-While a paragraph is the last one of a document that has not finished, it is live. A live paragraph keeps its analysis, its shaped runs and, for each line, the offset that its decision depends on. When a later paragraph starts or the document finishes, the paragraph keeps only its display list and its rendered text. A change to a paragraph that is no longer live lays it out fresh.
+An open paragraph keeps its analysis, its shaped runs and, for each line, the offset that its decision depends on. When a later paragraph starts or the document finishes, the paragraph closes and keeps only its display list and its rendered text. A change to a closed paragraph lays it out fresh.
 
 The work of an append therefore splits in two. Shaping, breaking and the bytes that publishing copies grow with the append and with the lines it changes. Analysis grows with the paragraph, because it reads the whole paragraph on every append, so a paragraph that streams in many appends costs quadratic analysis over the stream. That is an exception to the rule in [Engineering.md](Engineering.md#performance) that the work of an update grows with the update. [TextEngineMeasurements.md](TextEngineMeasurements.md#budgets) bounds it with a time per append for a long paragraph. If the prototype misses that bound, analysis resumes from a point before the change instead, which this design leaves out until the numbers ask for it. A change that genuinely reaches back, such as a level change many lines up, lays out from that line, and its cost grows with the lines it changes.
 
-A width change lays out every paragraph again. The platform asks for the paragraphs near the visible area first and for the rest afterwards, spread over the cores. Shaped runs are kept only while a paragraph is live, because they cost more memory than the display lists they produce. Android's text stack keeps a shared cache of 5,000 layout pieces, so that a new width costs little more than line breaking (read 2026-12-15). This design leaves such a cache out until the prototype shows that laying out again over all cores is too slow. Shaping stays a separate step from breaking, so the cache can come later without changing the display list.
+A width change lays out every paragraph again. The platform asks for the paragraphs near the visible area first and for the rest afterwards, spread over the cores. Shaped runs are kept only while a paragraph is open, because they cost more memory than the display lists they produce. Android's text stack keeps a shared cache of 5,000 layout pieces, so that a new width costs little more than line breaking (read 2026-12-15). This design leaves such a cache out until the prototype shows that laying out again over all cores is too slow. Shaping stays a separate step from breaking, so the cache can come later without changing the display list.
 
 A property test streams each document of the corpus in random chunks and compares the incremental layout with a fresh layout of the same text after every append, not only after the last one. Its corpus adds streams built to break locality, such as brackets and neutrals that change earlier levels, Thai text whose breaks move, and emphasis that closes. In Rust, the provider's breaks for the Southeast Asian scripts come from ICU4X with its dictionaries, which only the tests use.
 
 ## Threading
 
-The core owns no threads. A layout call is a pure function of the paragraph input, the theme, the width and the shared font state, and it runs on any thread. The platform schedules the calls. iOS can then give the paragraphs on screen a higher quality of service than the rest, and Android can use its own executors.
+The core owns no threads. A layout call is a pure function of the paragraph's input, the theme, the width and the shared font state, and it runs on any thread. The platform schedules the calls. iOS can then give the paragraphs on screen a higher quality of service than the rest, and Android can use its own executors.
 
 A document has one layout generation, which every change of any layout input raises, such as new text, a new theme or a new width. A job records the generation it started from, and its result commits only if the document still has that generation. Raising the generation also cancels the running jobs, which check between paragraphs. A result commits on the main actor as one value, so heights, display lists and geometry change together, and no frame or query sees the height of one layout with the lines of another. Today's renderer already checks a layout generation, and this extends it to every input. A test completes jobs in the reverse order of their start and checks that only the newest commits.
 
@@ -217,9 +219,9 @@ A thread pool inside the core, such as Rayon, was the alternative. It would hide
 
 ## Memory
 
-A finished paragraph keeps its display list and its rendered text as UTF-8. A live paragraph also keeps its analysis and shaped runs until it stops being live. Scratch buffers return to the pool after each layout.
+A closed paragraph keeps its display list and its rendered text as UTF-8. An open paragraph also keeps its analysis and shaped runs until it closes. Scratch buffers return to the pool after each layout.
 
-With the sizes in the [display list](#display-list)'s table, Latin text costs about 8 bytes for each UTF-16 code unit in glyphs, 1 to 3 bytes in lines and runs, and 1 byte in rendered text, about 11 bytes in all. The target is at most 16 bytes for each code unit, a third of TextKit's 49, counted over everything that laid-out replies keep, with live paragraphs at their peak.
+With the sizes in the [display list](#display-list)'s table, Latin text costs about 8 bytes for each UTF-16 code unit in glyphs, 1 to 3 bytes in lines and runs, and 1 byte in rendered text, about 11 bytes in all. The target is at most 16 bytes for each code unit, a third of TextKit's 49, counted over everything that laid-out replies keep, with open paragraphs at their peak.
 
 Drawing has costs of its own that do not grow with the text. A `CAMetalLayer` at 120 Hz needs 3 drawables, and drawables for the visible area of an iPhone 17 Pro at 3x hold about 34 MB. The atlas holds at most its bound, which [Drawing on iOS](#drawing-on-ios) sets. A surface drops its layer as soon as it leaves the screen, so drawables stay near three times the viewport however many documents are open. In the drawing prototype, 72 layers came and went during a scroll through a conversation of 200 messages, and 1 was alive at the end (2026-12-15). Font tables, the shaping state of each font and the fallback cache add to this, and the prototype measures each.
 
@@ -292,7 +294,7 @@ The selection tests run against both engines during the migration and compare ca
 
 ## Blocks that are not plain text
 
-A code block lays out without wrapping, in groups of lines, so a long block that streams lays out only its last group. A table row stays one paragraph with tab stops between its cells, as it is today, so the migration does not change how a table looks. Laying out each cell as a paragraph, with column widths from the narrowest and widest layout of each cell, is new behavior with a risk of its own, because each streamed row could move every column. It gets a step of its own. Images and math keep rendering as text, as they do today. The app's own views for code blocks appear in the display list as boxes whose size the platform supplies, and the platform places its views over them.
+A code block lays out without wrapping, as paragraphs that each hold a stretch of its lines, so a long block that streams lays out only its last stretch. A table row stays one paragraph with tab stops between its cells, as it is today, so the migration does not change how a table looks. Laying out each cell as a paragraph, with column widths from the narrowest and widest layout of each cell, is new behavior with a risk of its own, because each streamed row could move every column. It gets a step of its own. Images and math keep rendering as text, as they do today. Code cards and the app's own views for code blocks are attachments, as TextKit calls them, whose size the platform supplies. The core leaves room for them, and the platform places its views there.
 
 ## Embedding in a host
 
@@ -306,77 +308,76 @@ A document holds one Markdown text and its layout.
 
 ```swift
 public final class MarkdownDocument: Sendable {
-    public init(style: MarkdownStyle, width: CGFloat)
+    public init(theme: MarkdownTheme, width: CGFloat)
     public func append(_ text: String)
     public func replace(with text: String)
     public func finish()
-    public func setStyle(_ style: MarkdownStyle)
+    public func setTheme(_ theme: MarkdownTheme)
     public func setWidth(_ width: CGFloat)
-    public func layOut(visible: Range<CGFloat>?) async
-    @MainActor public func layOutNow(visible: Range<CGFloat>)
+    public func layout(visible: Range<CGFloat>?) async
+    @MainActor public func layoutIfNeeded(visible: Range<CGFloat>)
     @MainActor public var height: CGFloat { get }
     @MainActor public var isHeightEstimated: Bool { get }
     @MainActor public var attachments: [MarkdownAttachment] { get }
     @MainActor public var onLayoutChange: ((MarkdownLayoutChange) -> Void)?
-    @MainActor public func discardLayout()
+    @MainActor public func discardContentIfPossible()
 }
 
 public struct MarkdownLayoutChange: Sendable {
     public var oldHeight: CGFloat
     public var newHeight: CGFloat
     public var unchangedHeight: CGFloat
-    public var firstChangedOffset: Int
+    public var editedRange: NSRange
+    public var changeInLength: Int
 }
 ```
 
-`MarkdownStyle` is a new public value that carries what the `Markdown` view's modifiers set through the environment today, so a host written in UIKit can style its documents. `setStyle(_:)` changes it at any time, such as when Dynamic Type changes, and lays out again only if a font or a metric changed. `finish()` settles the input that the parser holds back, as the view's `isComplete` does, and the document takes no more appends after it. `replace(with:)` starts a new text, which stays open until `finish()`.
+`MarkdownTheme` is the value that the library builds today from what the `Markdown` view's modifiers set through the environment. It becomes public, so a host written in UIKit can style its documents. `setTheme(_:)` changes it at any time, such as when Dynamic Type changes, and lays out again only if a font or a metric changed. `finish()` settles the input that the parser holds back, as the view's `isComplete` does, and the document takes no more appends after it. `replace(with:)` starts a new text, which stays open until `finish()`.
 
-Layout runs off the main thread. `layOut(visible:)` lays out the paragraphs in the visible range first and the rest after them. `layOutNow(visible:)` lays out the visible range on the main actor, which costs one screen of text, so a document's first frame shows text. Before its first layout, a document's height is an estimate from the length of its text and the style's line height, as it is today, and `isHeightEstimated` says so.
+Layout runs off the main thread. `layout(visible:)` lays out the paragraphs in the visible range first and the rest after them. `layoutIfNeeded(visible:)` lays out on the main actor whatever the visible range still needs, which costs at most one screen of text, so a document's first frame shows text. Before its first layout, a document's height is an estimate from the length of its text and the theme's line height, as it is today, and `isHeightEstimated` says so.
 
-A result commits on the main actor, and `onLayoutChange` reports it in the same run-loop turn as the commit, before the next frame can draw the new lines. A host that applies the new height inside the callback therefore never shows a document at a height other than its content's. `unchangedHeight` is the height of the top part whose lines did not move, so a host can keep the reader's place inside a document many screens tall. `firstChangedOffset` is the first offset of the rendered text that changed. A position before it stays valid. A host moves a position after it to the same offset in the new text, clamped to its length and to a cluster boundary. A result computed for an older generation never commits over a newer one.
+A result commits on the main actor, and `onLayoutChange` reports it in the same run-loop turn as the commit, before the next frame can draw the new lines. A host that applies the new height inside the callback therefore never shows a document at a height other than its content's. `unchangedHeight` is the height of the top part whose lines did not move, so a host can keep the reader's place inside a document many screens tall. `editedRange` and `changeInLength` describe the change to the rendered text the way `NSTextStorage` does, in UTF-16 code units. A position before the edited range stays valid, a position after it moves by the change in length, and a position inside it moves to the nearest cluster boundary. A result computed for an older generation never commits over a newer one.
 
-`discardLayout()` drops the display lists of a document far from the visible area and keeps its height, so the host's positions stay stable. The host calls `layOut(visible:)` before the document scrolls back, as a collection view prefetches its cells. A frame that reaches the document before that job finishes lays out its visible part on the main actor, as `layOutNow(visible:)` does.
+`discardContentIfPossible()` drops the display lists of a document far from the visible area and keeps its height, so the host's positions stay stable, as `NSDiscardableContent` drops content that it can build again. The host calls `layout(visible:)` before the document scrolls back, as a collection view prefetches its cells. A frame that reaches the document before that job finishes calls `layoutIfNeeded(visible:)`.
 
 `attachments` gives the frame of each code card and each of the app's own views, in the document's coordinates, so the host can place them. The library makes the view for a code card, which scrolls sideways and draws its own text, as [Code blocks](#code-blocks) describes. An attachment also reports the card's sideways offset, which the geometry queries apply to the card's text.
 
 ### Drawing
 
-A renderer draws parts of many documents into the host's Metal layer.
+A renderer draws rectangles of many documents into the host's Metal layer. Its call follows SpriteKit's `SKRenderer`, which also renders into a command buffer and a render pass that the app owns.
 
 ```swift
 @MainActor
 public final class MarkdownRenderer {
-    public init(device: any MTLDevice, pixelFormat: MTLPixelFormat, sampleCount: Int)
-    public func beginFrame(
+    public init(device: any MTLDevice)
+    public func render(
+        _ items: [MarkdownRenderItem],
+        withViewport viewport: CGRect,
         commandBuffer: any MTLCommandBuffer,
-        targetSize: CGSize,
-        scale: CGFloat,
+        renderCommandEncoder: any MTLRenderCommandEncoder,
+        renderPassDescriptor: MTLRenderPassDescriptor,
         traits: UITraitCollection
-    ) -> MarkdownFrame
+    )
 }
 
-@MainActor
-public struct MarkdownFrame {
-    public mutating func draw(
-        _ document: MarkdownDocument,
-        part: CGRect,
-        at origin: CGPoint,
-        clip: CGRect
-    )
-    public func encode(into encoder: any MTLRenderCommandEncoder)
+public struct MarkdownRenderItem {
+    public var document: MarkdownDocument
+    public var rect: CGRect
+    public var origin: CGPoint
+    public var clipRect: CGRect
 }
 
 extension MarkdownDocument {
-    @MainActor public func draw(part: CGRect, in context: CGContext, traits: UITraitCollection)
+    @MainActor public func draw(_ rect: CGRect, in context: CGContext, traits: UITraitCollection)
 }
 ```
 
-The renderer builds its pipelines for the pixel format and sample count of the host's render pass. The host begins a frame with the command buffer that the frame will be encoded into, so the renderer can pin atlas pages and vertex buffers until that buffer completes. It adds the visible part of each visible document at its origin in the layer, which the frame snaps to the pixel grid. The clip rectangle, in the layer's coordinates, is separate from the part, so a host can clip a document to a bubble or under a sticky header. The frame batches the glyphs of every document into one draw for each atlas page, and it keeps each document's vertices until that document's layout changes, so a streamed reply rebuilds only its own. Colors resolve from the traits given to the frame. `draw(part:in:traits:)` draws with Core Graphics, for previews and snapshots.
+The renderer reads the pixel format and sample count from the render pass descriptor and builds its pipelines for them. It takes the command buffer that the encoder belongs to, so it can pin atlas pages and vertex buffers until that buffer completes. Each item draws the rectangle `rect` of a document, in the document's coordinates, at `origin` in the viewport, which the renderer snaps to the pixel grid. `clipRect`, in the viewport's coordinates, is separate from `rect`, so a host can clip a document to a bubble or under a sticky header. The renderer batches the glyphs of every item into one draw call for each atlas page, and it keeps each document's vertices until that document's layout changes, so a streamed reply rebuilds only its own. Colors resolve from the traits. `draw(_:in:traits:)` draws with Core Graphics, for previews and snapshots.
 
 The host owns the layer, the drawable, the command buffer and when it presents. It follows the rules that the surface follows in [Drawing on iOS](#drawing-on-ios). Together with them, the API gives a shared layer what it needs.
 
 - Each visible document draws at its position minus the scroll view's content offset, into a layer of a fixed size near the viewport, which costs about 34 MB at 3x on an iPhone 17 Pro whatever the number of documents.
-- One atlas serves every document and evicts the pages used least recently at frame boundaries.
+- One atlas serves every document and evicts the pages used least recently between renders.
 - Each document has its own clip and its own cache, so a streamed reply redraws only itself.
 - A document can draw with Core Graphics for context menu and drag previews.
 - The layer has 3 drawables and draws in `display()` once for each transaction.
@@ -384,25 +385,25 @@ The host owns the layer, the drawable, the command buffer and when it presents. 
 
 ### Geometry
 
-Geometry answers in the document's own coordinates.
+Geometry answers in the document's own coordinates, with the names that `UITextInput` uses.
 
 ```swift
 extension MarkdownDocument {
-    @MainActor public func position(closestTo point: CGPoint) -> MarkdownTextPosition
+    @MainActor public func closestPosition(to point: CGPoint) -> MarkdownTextPosition
     @MainActor public func caretRect(for position: MarkdownTextPosition) -> CGRect
     @MainActor public func selectionRects(
         for range: Range<MarkdownTextPosition>,
-        near visible: CGRect
+        in visibleRect: CGRect
     ) -> [MarkdownSelectionRect]
     @MainActor public func text(in range: Range<MarkdownTextPosition>) -> String
     @MainActor public func link(at point: CGPoint) -> String?
     @MainActor public func accessibilityElements(in container: Any, origin: CGPoint) -> [Any]
-    @MainActor public var startPosition: MarkdownTextPosition { get }
-    @MainActor public var endPosition: MarkdownTextPosition { get }
+    @MainActor public var beginningOfDocument: MarkdownTextPosition { get }
+    @MainActor public var endOfDocument: MarkdownTextPosition { get }
 }
 ```
 
-A `MarkdownTextPosition` is a UTF-16 offset in the document's rendered text with an affinity, and it never falls inside a grapheme cluster. `selectionRects(for:near:)` returns the rectangles near the visible area and those that hold the range's start and end, as [Geometry queries](#geometry-queries) describes, so a selection across a long transcript costs only what is on screen. `accessibilityElements(in:origin:)` returns the same element objects on every call for as long as what they read exists. A call with a new origin moves their frames in place, and a scroll inside the container needs no call, because the frames are in the container's coordinates.
+A `MarkdownTextPosition` is a UTF-16 offset in the document's rendered text with an affinity, and it never falls inside a grapheme cluster. `selectionRects(for:in:)` returns the rectangles near the visible rectangle and those that hold the range's start and end, as [Geometry queries](#geometry-queries) describes, so a selection across a long transcript costs only what is on screen. `accessibilityElements(in:origin:)` returns the same element objects on every call for as long as what they read exists. A call with a new origin moves their frames in place, and a scroll inside the container needs no call, because the frames are in the container's coordinates.
 
 A selection that spans documents belongs to the host. The host's `UITextInput` orders positions first by document and then by offset. It asks each document for the rectangles and the text of its part, from the selection's start to the document's end, from start to end, or from the start to the selection's end. Word and sentence boundaries come from the platform's tokenizer over the host's text, as they do for the surface today.
 
