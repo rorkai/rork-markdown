@@ -10,7 +10,7 @@ These budgets are set before the prototype runs, so that the numbers judge the d
 | --- | --- |
 | Binary size that the layout crate and its dependencies add to a stripped arm64 app | At most 2 MB, on top of the core's 800 KB |
 | Memory that a laid-out reply keeps | At most a third of TextKit's estimate for the same reply, for the 318 KB reply, the tables reply and a CJK reply. The memory of open paragraphs is reported on its own. |
-| Process footprint while the 318 KB reply scrolls | At most `main` on the same run plus 20 MB. From #77 on, `main` draws its tiles synchronously. |
+| Process footprint while the 318 KB reply scrolls | At most `main` on the same run plus 40 MB, of which the drawables that the design keeps take about 34 MB. From #77 on, `main` draws its tiles synchronously. On the drawing prototype's run on `main` at a042c03, synchronous tiles took 92 MB, which would put the bar at 132 MB. |
 | Process footprint with several long replies open | At most `main` on the same run. The drawables and the atlas do not grow with the number of open documents. |
 | Analysis of one append to a paragraph of 20,000 UTF-16 units of Latin text, at the user-initiated quality of service | At most 2 ms on the phone, off the main thread |
 | One append to an open paragraph, with copying the input, building the rendered text, analysis and publishing together | At most 20 ms on the phone, a quarter of the 80 ms between appends, at each [streaming size](#streaming-sizes). A miss starts the changes that [Streaming](TextEngine.md#streaming) describes. |
@@ -116,28 +116,31 @@ These facts were checked before the prototype, and the design relies on them.
 | Hangul word priority in TextKit 2 (2026-12-15) | Changed where a Korean sample broke at 233 of 281 widths, and where an English sample broke at none |
 | ICU4X's dictionaries for Thai, Lao, Khmer and Burmese in icu_segmenter_data 2.4.0 (2026-12-15) | 1,036,109 bytes |
 | Fallback after Hangul, with TextKit's font fixing and with a `CTLine`, on iOS simulators and macOS 27 (2026-12-15) | Font fixing put 漢字 and 、 in PingFang alone or after a space, and in Apple SD Gothic Neo directly after Hangul. A `CTLine` put the last two characters of 漢字한국어漢字 in PingFang, where font fixing chose Apple SD Gothic Neo. |
+| The glyphs of ❤︎ in the font that TextKit's font fixing picks, on macOS 27.0.1 (2026-12-15) | Zapf Dingbats, with glyph 115 for U+2764 and none for U+FE0E |
 | What `CTFontCreateForStringWithLanguage` returns for a range, on iOS simulators and macOS 27 (2026-12-15) | One font and no covered range. For the whole of 中文😀ไทย it returned PingFang, which covers two of the seven code units. |
 | Glyph placement by Core Graphics drawing in place, against bitmaps placed on the grid, on the iOS 27.2 simulator (2026-12-15) | Outline glyphs sat on whole pixels in y. In x they took one position at a font size from 100/3 pixels up, two positions, 0 and ½, from 50/3 pixels, and three below that. A color glyph's image rounded to the nearest pixel in 960 of 960 placements at every size from 10 to 36 pixels. |
 
 ## Drawing prototype
 
-A prototype drew the glyph runs of today's TextKit layouts with Metal and compared it with today's Core Graphics tiles, drawn asynchronously or synchronously, on the same build (2026-12-15). The prototype still held TextKit's layouts, so its memory includes them. These numbers shaped the decisions in [Drawing on iOS](TextEngine.md#drawing-on-ios), and they do not measure the core's layout. Each row names the number of drawables and the atlas it used. The prototype did not record the atlas of most runs, and the next phone run records it for each.
+A prototype drew the glyph runs of today's TextKit layouts with Metal and compared it with today's Core Graphics tiles, drawn asynchronously or synchronously, on the same build (2026-12-15). The prototype still held TextKit's layouts, so its memory includes them. These numbers shaped the decisions in [Drawing on iOS](TextEngine.md#drawing-on-ios), and they do not measure the core's layout. Each row names the number of drawables and the atlas it used.
+
+The prototype had two atlases. The fixed atlas preallocated 32 MB, 4096 by 4096 pixels of gray and 2048 by 2048 of color, and it never grew or evicted. The growing atlas started at 256 KB and doubled up to 4 MB of gray and 4 MB of color, and once over that cap it reset everything at the next frame start. Every run on the growing atlas with its default cap peaked at 640 KB without a reset.
 
 | Measurement | Drawables | Atlas | Result |
 | --- | --- | --- | --- |
-| Waiting for the next drawable | 2 | Not recorded | 14.9 ms of the main thread at the median, 662 frames in 10 s of the long reply against 1,259 for tiles, and one stall of 999 ms in the conversation |
-| Frames of the long reply | 3 | Not recorded | None over 8.3 ms, with 0.5 ms of the main thread for each render |
+| Waiting for the next drawable | 2 | Growing | 14.9 ms of the main thread at the median, 662 frames in 10 s of the long reply against 1,259 for tiles, and one stall of 999 ms in the conversation |
+| Frames of the long reply | 3 | Growing | None over 8.3 ms, with 0.5 ms of the main thread for each render |
 | Drawables for the visible area at 3x | 3 | None | About 34 MB |
-| Footprint while the 318 KB reply scrolls, on `main` at a042c03 | 3 | Not recorded | 159 MB for Metal, 128 MB for asynchronous tiles, 92 MB for synchronous tiles |
-| Opening the 318 KB reply, first and second time | 3 | Not recorded | 10.3 and 4.2 ms for Metal, 11.9 and 9.5 ms for asynchronous tiles |
-| Opening the tables reply, first and second time | 3 | Not recorded | 3.2 and 1.5 ms for Metal, 7.1 and 4.4 ms for asynchronous tiles |
-| Glyphs rasterized on the main thread in the first open of the long reply | 3 | Not recorded | 138 glyphs in 6.0 ms, which made it the one open where synchronous tiles won, 9.2 ms against 10.3 |
-| A 15-second scroll through the conversation | 3 | Capped, reset when full | 217 resets, and a median render of 2.6 ms instead of 0.15 |
-| Waiting for the next drawable at the 95th percentile | 3 | Not recorded | 1.6 ms in the conversation, 0.38 ms in the long reply |
-| Frames over 8.3 ms in the conversation | 3 | Not recorded | 10 for Metal, 3 for tiles |
-| When frames reached the screen | 3 | Not recorded | 2 refreshes after the display link's target, with and without presenting with the transaction |
-| How far text lagged the scroll while each change presented on its own | 3 | Not recorded | Up to 50 pt, and none once draws were combined in `display()` |
-| Layers during the scroll through the conversation | 3 | Not recorded | 72 created, 1 alive at the end |
+| Footprint while the 318 KB reply scrolls, on `main` at a042c03 | 3 | Growing | 159 MB for Metal, of which the atlas took 0.6 MB, 128 MB for asynchronous tiles, 92 MB for synchronous tiles |
+| Opening the 318 KB reply, first and second time | 2 | Growing | 10.3 and 4.2 ms for Metal, 11.9 and 9.5 ms for asynchronous tiles |
+| Opening the tables reply, first and second time | 2 | Growing | 3.2 and 1.5 ms for Metal, 7.1 and 4.4 ms for asynchronous tiles |
+| Glyphs rasterized on the main thread in the first open of the long reply | 2 | Growing | 138 glyphs in 6.0 ms, which made it the one open where synchronous tiles won, 9.2 ms against 10.3 |
+| A 15-second scroll through the conversation on the simulator | 3 | Growing, capped at 256 rows, 256 KB of gray and 512 KB of color | 217 resets and 29,201 glyphs rasterized, with a median render of 2.6 ms against 0.15 ms for the same scroll at the default cap. A cap of 128 rows gave 331 resets. |
+| Waiting for the next drawable at the 95th percentile | 3 | Growing | 1.6 ms in the conversation, 0.38 ms in the long reply |
+| Frames over 8.3 ms in the conversation | 3 | Growing | 10 for Metal, 3 for tiles |
+| When frames reached the screen | 3 | Fixed, and again on the growing atlas | 2 refreshes after the display link's target, with and without presenting with the transaction |
+| How far text lagged the scroll on the simulator while each change presented on its own | 3 | Fixed | Up to 50 pt, and none once draws were combined in `display()` |
+| Layers during the scroll through the conversation | 3 | Growing | 72 created, 1 alive at the end |
 | Display list drawn with Core Graphics against TextKit | None | None | 965 pixels that differ by anti-aliasing at glyph edges |
 | `render(in:)` of a `CAMetalLayer` | None | None | A blank image |
 
