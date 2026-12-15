@@ -115,10 +115,10 @@ package struct LayoutUnits: Sendable {
         return copy
     }
 
-    /// The number of UTF-16 code units that the units keep in their copies of the source and in
-    /// the strings of their records.
-    package var retainedLength: Int {
-        units.reduce(0) { $0 + $1.retainedLength }
+    /// About how many bytes of memory the units keep in their copies of the source and the
+    /// records.
+    package var retainedBytes: Int {
+        units.reduce(0) { $0 + $1.retainedBytes }
     }
 
     /// Returns the length of the text in a run of units, in UTF-16 code units, and the number of
@@ -266,9 +266,9 @@ package struct LayoutUnit: Sendable {
     /// The length of the source that the unit covers, in UTF-16 code units.
     let sourceLength: Int
 
-    /// The number of UTF-16 code units that the unit keeps in its source and in the strings of its
-    /// records, such as link destinations.
-    let retainedLength: Int
+    /// About how many bytes of memory the unit keeps in its copies of the source and the records,
+    /// with the strings of the records, such as link destinations.
+    let retainedBytes: Int
 
     /// The length of the unit's text in UTF-16 code units.
     let characters: Int
@@ -285,7 +285,7 @@ package struct LayoutUnit: Sendable {
         children = nil
         firstRecord = 0
         sourceLength = range.count
-        retainedLength = range.count + Self.stringLength(of: records)
+        retainedBytes = 2 * range.count + Self.byteCount(of: records)
         (characters, paragraphs) = Self.textCounts(of: block.records[...], rootKind: root?.kind)
     }
 
@@ -309,7 +309,7 @@ package struct LayoutUnit: Sendable {
         self.children = children
         firstRecord = records.lowerBound
         sourceLength = range.count
-        retainedLength = range.count + Self.stringLength(of: unitRecords)
+        retainedBytes = 2 * range.count + Self.byteCount(of: unitRecords)
         (characters, paragraphs) = Self.textCounts(of: block.records[records], rootKind: root.kind)
     }
 
@@ -327,9 +327,9 @@ package struct LayoutUnit: Sendable {
         return copy
     }
 
-    private static func stringLength(of records: [PatchRecord]) -> Int {
-        records.reduce(0) { length, record in
-            record.strings.reduce(length) { $0 + $1.utf16.count }
+    private static func byteCount(of records: [PatchRecord]) -> Int {
+        records.reduce(records.count * MemoryLayout<PatchRecord>.stride) { bytes, record in
+            record.strings.reduce(bytes) { $0 + $1.utf8.count }
         }
     }
 

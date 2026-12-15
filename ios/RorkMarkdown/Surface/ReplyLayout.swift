@@ -593,24 +593,24 @@ package final class ReplyLayout {
             dropped[index].custom = nil
         }
         BackgroundRelease.shared.release(consume dropped) { entry in
-            entry.units.reduce(entry.plan.retainedLength) { $0 + $1.layout.retainedLength }
+            entry.units.reduce(entry.plan.retainedBytes) { $0 + $1.layout.retainedBytes }
         }
     }
 
     /// Hands laid-out units that the reply dropped to ``BackgroundRelease``.
     private static func release(_ dropped: consuming [Unit]) {
-        BackgroundRelease.shared.release(consume dropped) { $0.layout.retainedLength }
+        BackgroundRelease.shared.release(consume dropped) { $0.layout.retainedBytes }
     }
 
     /// Hands layouts that the reply dropped to ``BackgroundRelease``.
     private static func release(_ dropped: consuming [BlockLayout]) {
-        BackgroundRelease.shared.release(consume dropped) { $0.retainedLength }
+        BackgroundRelease.shared.release(consume dropped) { $0.retainedBytes }
     }
 
     /// Hands the results of a layout job that the reply does not show to ``BackgroundRelease``.
     private static func release(_ results: consuming [LaidOutBlock]) {
         BackgroundRelease.shared.release(consume results) { result in
-            result.units.reduce(0) { $0 + $1.layout.retainedLength }
+            result.units.reduce(0) { $0 + $1.layout.retainedBytes }
         }
     }
 

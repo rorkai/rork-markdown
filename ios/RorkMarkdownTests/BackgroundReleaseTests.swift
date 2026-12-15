@@ -53,22 +53,31 @@ func lowMemoryFreesEverything() async {
     queue.runAll()
 }
 
-@Test("A block counts the link destinations that it keeps, before and after its layout")
-func blockCountsLinkDestinations() throws {
+@Test("A block counts the memory of its source, its link destinations and its TextKit objects")
+func blockCountsWhatItKeeps() throws {
     let destination = "https://example.com/" + String(repeating: "a", count: 10_000)
-    let document = TestDocument([
+    let links = TestDocument([
         .paragraph((0..<31).flatMap { _ in [.link(destination, [.text("a")]), .text(" ")] })
     ])
-    let block = try #require(document.blocks.first)
-    let destinations = 31 * destination.utf16.count
-    #expect(LayoutUnits(of: block, source: document.source).retainedLength >= destinations)
+    let block = try #require(links.blocks.first)
+    let destinations = 31 * destination.utf8.count
+    let units = LayoutUnits(of: block, source: links.source)
+    #expect(units.retainedBytes >= 2 * links.source.count + destinations)
     let layout = BlockLayout(
         block: block,
-        source: SourceSpan(document.source),
+        source: SourceSpan(links.source),
         style: TextSize.standard.style,
         width: LayoutSample.width
     )
-    #expect(layout.retainedLength >= destinations)
+    #expect(layout.retainedBytes >= destinations)
+    let short = TestDocument.paragraph("a")
+    let shortLayout = BlockLayout(
+        block: try #require(short.blocks.first),
+        source: SourceSpan(short.source),
+        style: TextSize.standard.style,
+        width: LayoutSample.width
+    )
+    #expect(shortLayout.retainedBytes >= 4_096)
 }
 
 private final class Tracked {}
