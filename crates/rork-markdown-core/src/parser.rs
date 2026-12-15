@@ -46,6 +46,24 @@ use crate::writer::Writer;
 /// may hold, and a table counts two more for its rows and cells. A table that would nest deeper
 /// stays a paragraph, and emphasis, strikethrough or a link that would nest deeper shows its
 /// delimiters as text.
+///
+/// # Example
+///
+/// Two dashes can still become a thematic break or a line of text, so they wait for the byte
+/// that decides.
+///
+/// ```
+/// use rork_markdown_core::{Parser, RecordKind};
+///
+/// let mut parser = Parser::new();
+/// let _ = parser.push(b"--");
+/// assert!(parser.document().blocks.is_empty());
+///
+/// let patch = parser.push(b"-\n");
+/// assert!(patch.is_some());
+/// let first = &parser.document().blocks[0].records[0];
+/// assert_eq!(first.kind, RecordKind::ThematicBreak);
+/// ```
 #[derive(Clone, Debug)]
 pub struct Parser {
     source: Source,

@@ -5,6 +5,28 @@
 //! blocks whose records form trees. A [`Writer`] compares each new document with the one it last
 //! described and writes a patch in the format that `docs/PatchFormat.md` specifies. A [`Parser`]
 //! ties the three together, building the document from the source as the reply streams in.
+//!
+//! # Example
+//!
+//! ```
+//! use rork_markdown_core::{Parser, RecordKind};
+//!
+//! let mut parser = Parser::new();
+//! let mut patches = Vec::new();
+//! for chunk in ["# Hel", "lo\n\nA *streamed*", " reply."] {
+//!     patches.extend(parser.push(chunk.as_bytes()));
+//! }
+//! patches.extend(parser.finish());
+//! assert!(!patches.is_empty());
+//!
+//! let kinds: Vec<RecordKind> = parser
+//!     .document()
+//!     .blocks
+//!     .iter()
+//!     .map(|block| block.records[0].kind)
+//!     .collect();
+//! assert_eq!(kinds, [RecordKind::Heading, RecordKind::Paragraph]);
+//! ```
 
 #![forbid(unsafe_code)]
 

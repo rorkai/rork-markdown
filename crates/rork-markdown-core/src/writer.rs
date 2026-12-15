@@ -33,6 +33,21 @@ impl RecordPosition {
 /// platform holds at the writer's revision. Each patch that [`write`](Self::write) returns
 /// describes what changed since then, as `docs/PatchFormat.md` specifies, and raises the revision
 /// by one. A writer starts at generation 1 and revision 0 with an empty model.
+///
+/// # Example
+///
+/// ```
+/// use rork_markdown_core::{Parser, RecordPosition, Writer};
+///
+/// let mut parser = Parser::new();
+/// let _ = parser.push(b"Hello\n\n");
+///
+/// let mut writer = Writer::new();
+/// let patch = writer.write(parser.document(), RecordPosition::START);
+/// assert!(patch.is_some());
+/// assert_eq!(writer.revision(), 1);
+/// assert!(writer.write(parser.document(), RecordPosition::START).is_none());
+/// ```
 #[derive(Clone, Debug)]
 pub struct Writer {
     generation: u64,
