@@ -190,6 +190,41 @@ struct MarkdownTheme: Equatable {
     }
 }
 
+/// A theme and its layout style, which the views with equal themes share.
+///
+/// Each new view needs a style in its first frame, and building one resolves every font of the
+/// theme. The views of a conversation usually share a theme, so a view whose theme equals the
+/// theme of the last style built takes that style. Only the views hold the style, so it goes
+/// away with the last of them.
+@MainActor
+final class SharedLayoutStyle {
+    /// The theme that the style comes from.
+    let theme: MarkdownTheme
+
+    /// The layout style of ``theme``.
+    let style: LayoutStyle
+
+    private static weak var last: SharedLayoutStyle?
+
+    private init(theme: MarkdownTheme) {
+        self.theme = theme
+        style = theme.layoutStyle()
+    }
+
+    /// Returns the shared style of a theme.
+    ///
+    /// - Parameter theme: The theme of the view.
+    /// - Returns: The last style built if its theme equals `theme`, and otherwise a new style.
+    static func of(_ theme: MarkdownTheme) -> SharedLayoutStyle {
+        if let last, last.theme == theme {
+            return last
+        }
+        let shared = SharedLayoutStyle(theme: theme)
+        last = shared
+        return shared
+    }
+}
+
 extension MarkdownBlock {
     init(font: Font) {
         self.font = font

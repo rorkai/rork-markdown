@@ -123,7 +123,7 @@ private struct MarkdownSurface: UIViewRepresentable {
 private final class MarkdownSurfaceCoordinator {
     private(set) var document: ReplyDocument?
     private var inputs: MarkdownStyleInputs?
-    private var theme: MarkdownTheme?
+    private var style: SharedLayoutStyle?
     private var openURL: OpenURLAction?
 
     /// Shows new text, after it lays the reply out again if the environment changed its style.
@@ -141,15 +141,18 @@ private final class MarkdownSurfaceCoordinator {
             self.inputs = inputs
             let theme = MarkdownTheme(inputs)
             if let current = self.document {
-                if theme != self.theme {
-                    current.layout.setStyle(theme.layoutStyle())
+                if theme != style?.theme {
+                    let style = SharedLayoutStyle.of(theme)
+                    current.layout.setStyle(style.style)
+                    self.style = style
                 }
                 document = current
             } else {
-                document = ReplyDocument(width: 0, style: theme.layoutStyle())
+                let style = SharedLayoutStyle.of(theme)
+                document = ReplyDocument(width: 0, style: style.style)
                 self.document = document
+                self.style = style
             }
-            self.theme = theme
         }
         document.layout.codeHighlighter = environment.markdownCodeHighlighter
         document.layout.codeBlockRenderers = environment.markdownCodeBlockRenderers
