@@ -196,7 +196,7 @@ internal object PatchTranscript {
         val sourceText = quote(source.subSequence(start, end))
         val range = "${record.start}..${record.end}"
         val name =
-            record.kind.name ?: return "unknown kind=${record.kind.rawValue} $range $sourceText"
+            record.kind.name ?: return "unknown kind=${record.kind.value} $range $sourceText"
         return buildString {
             append("$name $range")
             if (record.flags != 0) {

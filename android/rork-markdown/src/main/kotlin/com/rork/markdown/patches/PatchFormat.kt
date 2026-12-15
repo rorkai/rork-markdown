@@ -7,7 +7,7 @@ package com.rork.markdown.patches
  */
 internal object PatchFormat {
     /** The magic number at the start of every patch, which is the bytes `RMDP`. */
-    val magic: List<Byte> = "RMDP".map { it.code.toByte() }
+    val MAGIC: List<Byte> = "RMDP".map { it.code.toByte() }
 
     /** The only major version that this reader knows. */
     const val MAJOR_VERSION: Int = 1
@@ -69,7 +69,7 @@ internal enum class PatchOpcode(val code: Int) {
  * give the record a known kind.
  */
 @JvmInline
-internal value class RecordKind(val rawValue: Int) {
+internal value class RecordKind(val value: Int) {
     /**
      * The name that the specification and the fixture transcripts use for the kind, or `null` for a
      * kind that version 1.0 does not define.
