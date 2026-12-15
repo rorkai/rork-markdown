@@ -71,6 +71,23 @@ fn offsets_count_utf16_units_wherever_the_chunks_split_the_text() {
 }
 
 #[test]
+fn offsets_inside_a_scalar_count_all_its_utf16_units_after_an_ascii_prefix() {
+    let mut source = Source::new();
+    source.push(&[b'x'; 131]);
+    for chunk in MIXED.as_bytes().chunks(23) {
+        source.push(chunk);
+    }
+    source.finish();
+    let mut units = 0;
+    for (byte, scalar) in source.text().char_indices() {
+        units += scalar.len_utf16();
+        for end in byte + 1..=byte + scalar.len_utf8() {
+            assert_eq!(source.utf16(end), units);
+        }
+    }
+}
+
+#[test]
 fn a_crlf_split_across_chunks_stays_one_line_ending() {
     let mut source = Source::new();
     source.push(b"one\r");
