@@ -7,7 +7,8 @@ protocol SpareTimeWork: AnyObject {
     /// Whether a piece of the work is left to do.
     var isWaiting: Bool { get }
 
-    /// Whether the next piece goes ahead in a turn that has no time left.
+    /// Whether the next piece goes ahead of the pieces of other work, also in a turn that has no
+    /// time left.
     var isUrgent: Bool { get }
 
     /// Does the next piece of the work.
@@ -24,10 +25,10 @@ extension SpareTimeWork {
 ///
 /// A turn starts when the main run loop wakes up and ends when it goes back to sleep. Just
 /// before the run loop sleeps, after Core Animation has committed the turn's frame, the queue
-/// does one piece of each waiting work, in the order that the work was added. It checks the time
-/// before each piece and does no more pieces once the turn has run for ``turnLimit``, so a long
-/// turn does only the pieces of urgent work. If work is still waiting after that, the queue wakes
-/// the run loop again after about one frame.
+/// does one piece of each waiting work. Urgent work goes first, and the rest follows in the order
+/// that it was added. The queue checks the time before each piece and does no more pieces once
+/// the turn has run for ``turnLimit``, so a long turn does only the pieces of urgent work. If work
+/// is still waiting after that, the queue wakes the run loop again after about one frame.
 ///
 /// Surface views draw their tiles that are not on screen yet in these pieces, and they make and
 /// measure the views of renderers.
@@ -89,10 +90,15 @@ package final class SpareTimeQueue {
         !waiting.isEmpty
     }
 
+    /// How long the current turn has run, in seconds.
+    var timeInTurn: Double {
+        observeRunLoop()
+        return now() - turnStart
+    }
+
     /// Whether the current turn has run for less than ``turnLimit``.
     var turnHasTimeLeft: Bool {
-        observeRunLoop()
-        return now() - turnStart < Self.turnLimit
+        timeInTurn < Self.turnLimit
     }
 
     /// Adds work, unless it waits in the queue already.
@@ -116,19 +122,26 @@ package final class SpareTimeQueue {
         turn &+= 1
     }
 
-    /// Does one piece of each waiting work while the turn has time left, in one transaction.
+    /// Does one piece of each urgent work, then one piece of each other waiting work while the
+    /// turn has time left, in one transaction.
     package func doWaitingWork() {
         let works = waiting
         waiting = []
         var isWorking = false
-        for work in works {
-            if work.isWaiting, now() - turnStart < Self.turnLimit || work.isUrgent {
+        let urgent = works.map(\.isUrgent)
+        for urgentPass in [true, false] {
+            for (work, isUrgent) in zip(works, urgent) where isUrgent == urgentPass {
+                guard work.isWaiting, isUrgent || now() - turnStart < Self.turnLimit else {
+                    continue
+                }
                 if !isWorking {
                     CATransaction.begin()
                     isWorking = true
                 }
                 work.doNextPiece()
             }
+        }
+        for work in works {
             if work.isWaiting {
                 waiting.append(work)
             } else {
@@ -143,10 +156,14 @@ package final class SpareTimeQueue {
         }
     }
 
+    /// Installs the observers that start and end the queue's turns, unless they exist already.
+    ///
+    /// The turn that installs them started before the queue could see it, so it counts from now.
     private func observeRunLoop() {
         guard followsMainRunLoop, observers.isEmpty else {
             return
         }
+        turnStart = now()
         let start = CFRunLoopObserverCreateWithHandler(
             nil,
             CFRunLoopActivity.afterWaiting.rawValue,

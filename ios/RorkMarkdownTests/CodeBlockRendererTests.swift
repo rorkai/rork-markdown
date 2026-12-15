@@ -9,6 +9,7 @@ import UIKit
 private final class RendererProbe {
     var closedViews = 0
     var uiKitViews = 0
+    var uiKitMeasurements = 0
     var streamingCode: MarkdownStreamingCode?
 }
 
@@ -623,7 +624,7 @@ private struct CountingViewRenderer: MarkdownCodeBlockViewRepresentable {
 
     func makeUIView(language: String?) -> FixedHeightView {
         probe.uiKitViews += 1
-        return FixedHeightView()
+        return FixedHeightView(probe: probe)
     }
 
     func append(_ code: String, to view: FixedHeightView) {}
@@ -633,10 +634,23 @@ private struct CountingViewRenderer: MarkdownCodeBlockViewRepresentable {
     }
 }
 
-/// A view that asks for a height of 40 points at any width.
+/// A view that asks for a height of 40 points at any width and counts how often it is asked.
 private final class FixedHeightView: UIView {
+    private let probe: RendererProbe
+
+    init(probe: RendererProbe) {
+        self.probe = probe
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("FixedHeightView is created in code only.")
+    }
+
     override func sizeThatFits(_ size: CGSize) -> CGSize {
-        CGSize(width: size.width, height: 40)
+        probe.uiKitMeasurements += 1
+        return CGSize(width: size.width, height: 40)
     }
 }
 
@@ -646,8 +660,14 @@ private final class TestTime {
     var now = 0.0
 }
 
+/// Returns the frames of the boxes that stand in for views on screen that wait to be made.
 @MainActor
-@Test("A layout pass past its frame budget makes one view and leaves the rest for spare time")
+private func placeholderFrames(in surface: MarkdownSurfaceView) -> [CGRect] {
+    surface.layer.sublayers?.first?.sublayers?.map(\.frame) ?? []
+}
+
+@MainActor
+@Test("A layout pass past its frame budget makes one view and puts boxes in place of the rest")
 func layoutPassLeavesViewsForSpareTime() async throws {
     let time = TestTime()
     let queue = SpareTimeQueue(now: { time.now })
@@ -674,14 +694,22 @@ func layoutPassLeavesViewsForSpareTime() async throws {
 
     #expect(probe.uiKitViews == 1)
     #expect(measuredViews() == 1)
+    let covered =
+        shownViews(FixedHeightView.self, in: surface).map(\.frame.minY)
+        + placeholderFrames(in: surface).map(\.minY)
+    let placed = document.layout.customBlocks(in: surface.bounds)
+    #expect(placed.count == 25)
+    #expect(placed.allSatisfy { block in covered.contains { abs($0 - block.frame.minY) < 1 } })
 
     for _ in 0..<200 where queue.hasWaitingWork {
         queue.startTurn()
         queue.doWaitingWork()
     }
+    surface.layoutIfNeeded()
 
     #expect(probe.uiKitViews == 25)
     #expect(measuredViews() == 25)
+    #expect(placeholderFrames(in: surface).isEmpty)
 }
 
 /// Returns the views of a type that a view shows, at any depth below it.
@@ -773,4 +801,53 @@ func viewsMadeInSpareTimeShow() async throws {
     let shown = shownViews(FixedHeightView.self, in: second)
     #expect(shown.count == 3)
     #expect(shown.allSatisfy { $0.bounds.height == 40 })
+}
+
+@MainActor
+@Test("A view measured ahead of the screen is not measured again after the reader scrolls back")
+func viewMeasuredAheadKeepsItsHeight() async throws {
+    let time = TestTime()
+    let queue = SpareTimeQueue(now: { time.now })
+    let probe = RendererProbe()
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    document.layout.codeBlockRenderers = [CodeBlockRenderer(CountingViewRenderer(probe: probe))]
+    let paragraphs = (1...80).map { "Paragraph \($0) of the reply." }
+    document.update(
+        text: (paragraphs + ["```swift\nlet value = 1\n```"]).joined(separator: "\n\n"),
+        isComplete: true
+    )
+    await document.layout.laidOut()
+    let window = try makeWindow()
+    window.isHidden = false
+    let scrollView = UIScrollView(frame: window.bounds)
+    window.addSubview(scrollView)
+    let surface = MarkdownSurfaceView(
+        frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: document.layout.height)
+    )
+    surface.spareTimeQueue = queue
+    surface.reply = document.layout
+    scrollView.addSubview(surface)
+    scrollView.contentSize = surface.frame.size
+    let block = try #require(document.layout.customBlocks(in: wholeReply(of: document)).first)
+    let height = window.bounds.height
+    let ahead = block.frame.minY - height * 1.25
+    try #require(ahead > height * 0.75)
+    scrollView.contentOffset.y = ahead
+    surface.layoutIfNeeded()
+    func takeTurns(until done: () -> Bool) {
+        for _ in 0..<50 where !done() {
+            queue.startTurn()
+            queue.doWaitingWork()
+            surface.layoutIfNeeded()
+        }
+    }
+
+    takeTurns { probe.uiKitMeasurements > 0 }
+    #expect(probe.uiKitMeasurements == 1)
+    scrollView.contentOffset.y = 0
+    scrollView.contentOffset.y = ahead
+    takeTurns { !queue.hasWaitingWork }
+
+    #expect(probe.uiKitMeasurements == 1)
+    #expect(document.layout.customBlocks(in: wholeReply(of: document)).first?.needsHeight == false)
 }

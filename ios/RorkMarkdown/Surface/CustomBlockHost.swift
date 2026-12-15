@@ -19,12 +19,8 @@ final class CustomBlockHost {
     /// received any.
     var receivedRevision: UInt64?
 
-    /// A height measured before the reply takes it, with the width and the
-    /// ``PlacedCustomBlock/heightGeneration`` that it was measured for.
-    private var heightAhead: (height: CGFloat, width: CGFloat, generation: UInt64)?
-
-    /// The size that the view laid itself out at while it was hidden, or `nil` if it has not.
-    private(set) var hiddenLayoutSize: CGSize?
+    /// The size that ``layOut(at:)`` last laid the view out at, or `nil` if it has not.
+    private(set) var laidOutSize: CGSize?
 
     private let controller: UIHostingController<AnyView>?
     private let root: AnyView?
@@ -103,30 +99,18 @@ final class CustomBlockHost {
         return controller.sizeThatFits(in: size).height
     }
 
-    /// Measures the view ahead of the reply, which takes the height in a later turn of the main
-    /// run loop.
-    func measureAhead(at width: CGFloat, generation: UInt64) {
-        heightAhead = (height(at: width), width, generation)
-    }
-
-    /// Returns the height that ``measureAhead(at:generation:)`` measured, or `nil` if it measured
-    /// none at the width or the reply has dropped the block's heights since.
-    func heightAhead(at width: CGFloat, generation: UInt64) -> CGFloat? {
-        guard let heightAhead, heightAhead.width == width, heightAhead.generation == generation
-        else {
-            return nil
-        }
-        return heightAhead.height
-    }
-
-    /// Lays out and draws a hidden view at the size it will show at.
+    /// Lays out the view at the size it shows at, unless it was laid out at that size already.
     ///
-    /// A SwiftUI view draws its content the first time that it lays out. Doing that before the
-    /// reply shows the view keeps it out of the turn that moves the blocks below.
-    func layOutWhileHidden(at size: CGSize) {
+    /// A SwiftUI view builds its content the first time that it lays out. Doing that while the
+    /// view is hidden keeps it out of the turn that moves the blocks below. Doing it in the layout
+    /// pass that shows the view lets the pass time it.
+    func layOut(at size: CGSize) {
+        guard laidOutSize != size else {
+            return
+        }
         view.bounds.size = size
         view.layoutIfNeeded()
-        hiddenLayoutSize = size
+        laidOutSize = size
     }
 
     /// Gives a UIKit view the code of its block that arrived since its last call.

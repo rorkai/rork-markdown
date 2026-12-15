@@ -708,7 +708,7 @@ package final class ReplyLayout {
         var hasCustomBlocks = false
         for index in entries.indices where entries[index].custom != nil {
             entries[index].custom?.heights = [:]
-            entries[index].custom?.heightGeneration += 1
+            entries[index].custom?.heightsAhead = [:]
             forgetEmptyMeasurement(at: index)
             markLinesStale(at: index, from: 0)
             hasCustomBlocks = true
@@ -852,7 +852,7 @@ package final class ReplyLayout {
                         needsHeight: custom.heights[width] == nil,
                         isShown: entry.isCustom,
                         revision: entry.liveRevision,
-                        heightGeneration: custom.heightGeneration
+                        heightAhead: custom.heightsAhead[width]
                     )
                 )
             }
@@ -872,6 +872,22 @@ package final class ReplyLayout {
     ///   - id: The id of the block.
     package func setHeight(_ height: CGFloat, ofCustomBlock id: UInt64) {
         setHeights([id: height])
+    }
+
+    /// Records the height that a renderer's view asks for at the reply's width, without showing
+    /// the view or moving any block.
+    ///
+    /// A later ``setHeights(_:)`` call applies the height. Until then, ``customBlocks(in:)`` passes
+    /// it on as ``PlacedCustomBlock/heightAhead``, so the view is not measured again at this width.
+    ///
+    /// - Parameters:
+    ///   - height: The height in points.
+    ///   - id: The id of the block.
+    package func setHeightAhead(_ height: CGFloat, ofCustomBlock id: UInt64) {
+        guard let index = positions[Key(id: id)], entries[index].custom != nil else {
+            return
+        }
+        entries[index].custom?.heightsAhead[width] = height.isFinite ? max(0, height) : 0
     }
 
     /// Records the heights that renderers' views ask for at the reply's width, and shows each
@@ -2430,7 +2446,7 @@ extension ReplyLayout {
                 custom.content = .streaming(code, view, lines)
             }
             custom.heights = [:]
-            custom.heightGeneration += 1
+            custom.heightsAhead = [:]
             entries[index].custom = custom
             entries[index].liveRevision += 1
             if forgetEmptyMeasurement(at: index) {
