@@ -107,8 +107,8 @@ pub struct Run {
     /// Whether the glyphs are color glyphs, which a renderer draws in their own colors.
     ///
     /// A glyph is a color glyph when the font has an image for it in its `sbix` or `CBDT` table,
-    /// or color layers for it in its `COLR` table. A `COLR` layer that asks for the foreground
-    /// color takes the color of the run's text style. Color belongs to each glyph rather than to
+    /// color layers for it in its `COLR` table, or a document for it in its `SVG ` table. A `COLR`
+    /// layer that asks for the foreground color takes the color of the run's text style. Color belongs to each glyph rather than to
     /// the font, because a color font such as Apple Color Emoji also holds outline glyphs, so a
     /// run holds only color glyphs or only outline glyphs.
     pub has_color_glyphs: bool,
