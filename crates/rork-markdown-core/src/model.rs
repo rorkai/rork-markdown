@@ -118,9 +118,26 @@ impl Model {
     /// and no write happened since. The writer then sends only what differs between the two,
     /// such as the last line that a table takes from a paragraph, instead of the whole block.
     pub fn open(&mut self, record: Record) -> usize {
+        let reuse = matches!(self.dropped, Some((_, start, kind)) if start == record.start && kind == record.kind);
+        self.open_reusing(record, reuse)
+    }
+
+    /// Opens a record as [`Model::open`] does, except that a new block takes the id of the block
+    /// that [`Model::drop_open`] dropped last whenever their roots start at the same place,
+    /// whatever their kinds.
+    ///
+    /// A block that replaces a provisional block of another kind uses it, so that a reply read in
+    /// pieces gives the block the same id as the reply read at once, which never showed the
+    /// provisional block.
+    pub fn open_in_place(&mut self, record: Record) -> usize {
+        let reuse = matches!(self.dropped, Some((_, start, _)) if start == record.start);
+        self.open_reusing(record, reuse)
+    }
+
+    fn open_reusing(&mut self, record: Record, reuse: bool) -> usize {
         if self.path.is_empty() {
             let id = match self.dropped.take() {
-                Some((id, start, kind)) if start == record.start && kind == record.kind => id,
+                Some((id, ..)) if reuse => id,
                 _ => {
                     self.next_id += 1;
                     self.next_id - 1

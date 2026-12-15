@@ -75,7 +75,7 @@ impl Display {
     }
 
     pub fn show(model: &mut Model, source: &Source, start: usize, end: usize) {
-        model.open(record(Kind::Math, at(source, start), at(source, end + 2)));
+        model.open_in_place(record(Kind::Math, at(source, start), at(source, end + 2)));
         let mut from = start + 2;
         for line in source.text()[from..end].split_inclusive('\n') {
             model.show(source, &mut Run::new(from), from + line.len());

@@ -681,3 +681,21 @@ fn formulas_in_containers_skip_the_markers_on_each_line() {
     assert!(blocks.contains("\"x^2\\n\""), "{blocks}");
     assert!(blocks.contains("\"y^2\\n\""), "{blocks}");
 }
+
+#[test]
+fn a_display_formula_takes_the_id_of_the_paragraph_it_replaces() {
+    let ids = |chunks: &[&str]| {
+        let mut parser = Parser::with_math();
+        for chunk in chunks {
+            parser.push(chunk.as_bytes());
+        }
+        parser.finish();
+        parser
+            .document()
+            .blocks
+            .iter()
+            .map(|block| block.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&["$$x$", "$\nh"]), ids(&["$$x$$\nh"]));
+}
