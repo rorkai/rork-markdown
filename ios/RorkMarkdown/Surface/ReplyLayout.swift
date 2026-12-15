@@ -1009,6 +1009,7 @@ package final class ReplyLayout {
                         content: content,
                         needsHeight: custom.heights[width] == nil,
                         isShown: entry.isCustom,
+                        isLive: custom.isLive,
                         revision: entry.liveRevision,
                         heightAhead: custom.heightsAhead[width]
                     )

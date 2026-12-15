@@ -27,6 +27,13 @@ package struct PlacedCustomBlock {
     /// Whether the reply shows the view in place of the built-in block.
     package let isShown: Bool
 
+    /// Whether the view shows the block's code as it streams.
+    ///
+    /// A UIKit view and the view of a streaming renderer do. Such a view shows from its first
+    /// frame and changes with each update. A surface feeds and measures it in every layout pass
+    /// that needs it.
+    package let isLive: Bool
+
     /// Counts the updates of a streaming block's code, which change at most once in each frame.
     package let revision: UInt64
 
