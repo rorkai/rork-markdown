@@ -712,9 +712,9 @@ fn a_waiting_display_formula_stays_hidden_while_its_paragraph_is_hidden() {
     );
 }
 
-#[test]
-fn a_formula_that_a_paragraph_opened_closes_before_a_display_formula_can_open() {
-    let text = "Let $$x\n$$\n\nText\n\n$$\ny\n$$";
+/// Streams `text` one byte at a time through a parser that recognizes formulas, and returns the
+/// blocks that its finish shows.
+fn streamed_with_math(text: &str) -> String {
     let mut parser = Parser::with_math();
     let mut consumer = Consumer::new();
     let mut length = 0;
@@ -724,7 +724,12 @@ fn a_formula_that_a_paragraph_opened_closes_before_a_display_formula_can_open() 
         assert!(!blocks.starts_with("rejected"), "{blocks}");
     }
     let patch = parser.finish();
-    let blocks = deliver(&mut consumer, &parser, &mut length, patch.as_deref());
+    deliver(&mut consumer, &parser, &mut length, patch.as_deref())
+}
+
+#[test]
+fn a_formula_that_a_paragraph_opened_closes_before_a_display_formula_can_open() {
+    let blocks = streamed_with_math("Let $$x\n$$\n\nText\n\n$$\ny\n$$");
     assert_eq!(blocks.matches("inline-math ").count(), 1, "{blocks}");
     assert_eq!(blocks.matches("  math ").count(), 1, "{blocks}");
     assert!(blocks.contains("\"Text\""), "{blocks}");
@@ -744,4 +749,11 @@ fn a_display_formula_closes_the_containers_and_code_above_it() {
             "{text:?}"
         );
     }
+}
+
+#[test]
+fn a_double_dollar_formula_keeps_the_single_dollars_inside_it() {
+    let blocks = streamed_with_math("Use $$\\text{if $x>0$}$$.");
+    assert_eq!(blocks.matches("inline-math ").count(), 1, "{blocks}");
+    assert!(blocks.contains(r#""\\text{if $x>0$}""#), "{blocks}");
 }

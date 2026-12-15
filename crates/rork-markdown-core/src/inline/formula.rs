@@ -82,12 +82,14 @@ impl Inlines {
                 }
             } else if byte == b'$' && !delimiter.escaped() {
                 if delimiter == Delimiter::Double {
+                    let after = pos;
                     let Some(next) = self.next_byte(bytes, &mut pos) else {
                         pos = marker;
                         break;
                     };
                     if next != b'$' {
-                        return fail;
+                        pos = after;
+                        continue;
                     }
                 } else {
                     if pos.offset == self.limit() && !self.closed() {
