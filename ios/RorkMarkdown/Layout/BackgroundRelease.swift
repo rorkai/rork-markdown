@@ -40,7 +40,8 @@ package final class BackgroundRelease: Sendable {
         /// Whether a drain is scheduled or running.
         var isDraining = false
 
-        /// Whether the drain frees every parcel whatever the pauses, after memory ran low.
+        /// Whether the drain frees every parcel whatever the pauses, from a memory warning until
+        /// the instance holds nothing.
         var freesEverything = false
 
         /// The source that reports low memory to the shared instance.
@@ -167,6 +168,9 @@ package final class BackgroundRelease: Sendable {
                 state.heldCost -= dropped.cost
                 if dropped.isEmpty {
                     state.parcels.removeFirst()
+                    if state.parcels.isEmpty {
+                        state.freesEverything = false
+                    }
                 }
             }
         }
@@ -175,9 +179,6 @@ package final class BackgroundRelease: Sendable {
     /// Returns the parcel to free an element of, or `nil` when the drain ends.
     private func nextParcel() -> (any Droppable)? {
         state.withLock { state in
-            if state.parcels.isEmpty {
-                state.freesEverything = false
-            }
             guard let parcel = state.parcels.first, state.mayFree else {
                 state.isDraining = false
                 return nil
