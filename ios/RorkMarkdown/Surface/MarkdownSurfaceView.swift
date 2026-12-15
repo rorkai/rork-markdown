@@ -409,13 +409,21 @@ package final class MarkdownSurfaceView: UIView {
         guard let scrollView else {
             return nil
         }
+        let viewport = scrollView.bounds
         let end = scrollView.contentSize.height + scrollView.adjustedContentInset.bottom
-        let bottom = scrollView.convert(CGPoint(x: 0, y: end), to: self).y
-        let top = bottom - scrollView.bounds.height
-        guard top < reply.height, bottom > 0 else {
+        let shown = scrollView.convert(
+            CGRect(
+                x: viewport.minX,
+                y: end - viewport.height,
+                width: viewport.width,
+                height: viewport.height
+            ),
+            to: self
+        )
+        guard shown.minY < reply.height, shown.maxY > 0 else {
             return nil
         }
-        return max(0, top)..<bottom
+        return max(0, shown.minY)..<shown.maxY
     }
 
     private func updateTiles() {

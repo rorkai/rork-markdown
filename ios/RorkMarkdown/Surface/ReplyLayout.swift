@@ -1626,8 +1626,11 @@ package final class ReplyLayout {
     /// block with an estimated height before then, the view calls this again for the new area.
     /// Each later call calls ``onChange`` only if it lays out new units.
     ///
-    /// Until a frame has shown the blocks of a parse off the main actor, this lays out the
-    /// visible blocks in a job instead, and the view draws nothing of the reply until it ends.
+    /// While no frame has shown the first screen that a job laid out for the blocks of a parse
+    /// off the main actor, this lays out the visible blocks in another such job instead, and the
+    /// view draws nothing of the reply until it ends. It still lays out here when no job laid out
+    /// the first screen, and when the area meets only blocks deep inside, which a job does not
+    /// take.
     ///
     /// - Parameter visible: The visible heights, in points from the top of the reply.
     package func layOutFirstScreen(in visible: Range<CGFloat>) {
