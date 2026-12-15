@@ -96,12 +96,18 @@ package final class SpareTimeQueue {
     }
 
     /// Adds work, unless it waits in the queue already.
+    ///
+    /// Work that arrives just before the main run loop sleeps can miss the current turn. That
+    /// happens when the queue installs its observers in Core Animation's commit, and when the work
+    /// arrives after the queue's observer has run. The queue therefore wakes the run loop after
+    /// about one frame, so the work never waits for an unrelated event.
     func add(_ work: any SpareTimeWork) {
         guard queued.insert(ObjectIdentifier(work)).inserted else {
             return
         }
         waiting.append(work)
         observeRunLoop()
+        scheduleWakeUp()
     }
 
     /// Starts a turn.
