@@ -589,21 +589,15 @@ package final class ReplyLayout {
     /// The views of the app's renderers are released first, on the main actor, because only the
     /// laid-out text may be freed on another thread.
     private static func release(_ dropped: consuming [Entry]) {
-        guard !dropped.isEmpty else {
-            return
-        }
         for index in dropped.indices {
             dropped[index].custom = nil
         }
-        BackgroundRelease.release(consume dropped)
+        BackgroundRelease.shared.release(consume dropped) { $0.units.count }
     }
 
     /// Hands laid-out units that the reply dropped to ``BackgroundRelease``.
     private static func release(_ dropped: consuming [Unit]) {
-        guard !dropped.isEmpty else {
-            return
-        }
-        BackgroundRelease.release(consume dropped)
+        BackgroundRelease.shared.release(consume dropped) { _ in 1 }
     }
 
     /// Applies the changes of one patch, or the text that an append adds to a plain text tail.
@@ -1785,7 +1779,9 @@ package final class ReplyLayout {
         let style = style
         schedule { [weak self] in
             Task {
-                let results = await Self.layOut(work, width: width, style: style)
+                let results = await BackgroundRelease.shared.pausing {
+                    await Self.layOut(work, width: width, style: style)
+                }
                 if self?.layoutGeneration == generation {
                     self?.readyFirstScreenGeneration = generation
                 }
@@ -2018,9 +2014,11 @@ package final class ReplyLayout {
         let width = width
         let style = style
         Task { [weak self] in
-            let results = await Self.layOut(work, width: width, style: style)
+            let results = await BackgroundRelease.shared.pausing {
+                await Self.layOut(work, width: width, style: style)
+            }
             self?.finish(results, generation: generation)
-            BackgroundRelease.release(consume results)
+            BackgroundRelease.shared.release(consume results) { $0.units.count }
         }
     }
 

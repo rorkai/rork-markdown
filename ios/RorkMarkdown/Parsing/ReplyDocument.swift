@@ -130,7 +130,9 @@ package final class ReplyDocument {
         layout.waitForBlocks(of: text)
         let generation = consumer.generation + 1
         Task { [weak self] in
-            let parsed = await Self.parse(text, generation: generation, isComplete: isComplete)
+            let parsed = await BackgroundRelease.shared.pausing {
+                await Self.parse(text, generation: generation, isComplete: isComplete)
+            }
             self?.show(parsed)
         }
     }
