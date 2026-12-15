@@ -597,18 +597,13 @@ impl State {
         if let Some(busy) = self.busy(Function::Reset) {
             return busy;
         }
-        let current = self.parser.generation();
-        if generation <= current {
-            return Outcome::Failure(
+        match self.parser.reset(generation, bytes) {
+            Ok(patch) => self.lend(patch),
+            Err(error) => Outcome::Failure(
                 RMD_INVALID_ARGUMENT,
-                format!(
-                    "rmd_parser_reset got generation {generation}, and the parser is at generation \
-                     {current}. Pass a newer generation."
-                ),
-            );
+                format!("rmd_parser_reset failed because {error}. Pass a newer generation."),
+            ),
         }
-        let patch = self.parser.reset(generation, bytes);
-        self.lend(patch)
     }
 
     fn snapshot(&mut self) -> Outcome {

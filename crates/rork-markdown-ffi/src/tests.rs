@@ -169,7 +169,7 @@ fn the_exports_return_the_patches_of_the_core_parser() {
     let (status, buffer) = host.reset(2, b"> text\n");
     assert_eq!(
         (status, take(buffer)),
-        (RMD_OK, Some(core.reset(2, b"> text\n")))
+        (RMD_OK, core.reset(2, b"> text\n").ok())
     );
     let (status, buffer) = host.append(b"\nmore\n\n");
     assert_eq!((status, take(buffer)), (RMD_OK, core.push(b"\nmore\n\n")));

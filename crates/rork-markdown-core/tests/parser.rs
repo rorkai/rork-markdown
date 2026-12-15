@@ -545,7 +545,7 @@ fn a_reset_shows_what_a_new_parser_shows_and_takes_more_text_after_a_finish() {
     let mut consumer = Consumer::new();
     consumer.reset(2, text);
     let mut length = text.len();
-    let reset = parser.reset(2, text.as_bytes());
+    let reset = parser.reset(2, text.as_bytes()).unwrap();
     let blocks = deliver(&mut consumer, &parser, &mut length, Some(&reset));
     assert_eq!(blocks, parsed(text, false));
     let patch = parser.push(b"\n- c\n");
@@ -642,7 +642,7 @@ fn formulas_leave_prices_escapes_and_code_alone() {
     let blocks = deliver(&mut consumer, &parser, &mut length, patch.as_deref());
     assert!(!blocks.starts_with("rejected"), "{blocks}");
     assert!(!blocks.contains("math "), "{blocks}");
-    parser.reset(2, b"$$x$$");
+    parser.reset(2, b"$$x$$").unwrap();
     parser.finish();
     assert_eq!(
         parser.document().blocks[0].records[0].kind,

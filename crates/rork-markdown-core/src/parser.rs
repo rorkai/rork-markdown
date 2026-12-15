@@ -1,3 +1,5 @@
+use std::error::Error;
+use std::fmt;
 use std::ops::Range;
 
 use crate::blocks::Blocks;
@@ -109,9 +111,20 @@ impl Parser {
     ///
     /// The parser drops the old reply's text, its model and the writer's copy of the model before
     /// it reads `bytes`. The new reply stays open, so later chunks continue it. Malformed UTF-8
-    /// reads as U+FFFD, and the full replacement flags that it replaced input. The caller checks
-    /// that `generation` is newer than [`generation`](Self::generation).
-    pub fn reset(&mut self, generation: u64, bytes: &[u8]) -> Vec<u8> {
+    /// reads as U+FFFD, and the full replacement flags that it replaced input.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ResetError`] and leaves the parser unchanged when `generation` is not newer than
+    /// [`generation`](Self::generation).
+    pub fn reset(&mut self, generation: u64, bytes: &[u8]) -> Result<Vec<u8>, ResetError> {
+        let current = self.generation();
+        if generation <= current {
+            return Err(ResetError {
+                requested: generation,
+                current,
+            });
+        }
         self.source = Source::new();
         self.writer.reset(generation);
         self.blocks.restart();
@@ -120,7 +133,7 @@ impl Parser {
         self.blocks.advance(&self.source);
         self.note(replaced);
         self.blocks.take_changed();
-        self.writer.replace(self.blocks.document())
+        Ok(self.writer.replace(self.blocks.document()))
     }
 
     /// Returns the generation that the parser's patches carry, which starts at 1.
@@ -202,3 +215,22 @@ impl Default for Parser {
         Self::new()
     }
 }
+
+/// The error that [`Parser::reset`] returns for a generation that is not newer than the parser's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ResetError {
+    requested: u64,
+    current: u64,
+}
+
+impl fmt::Display for ResetError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "generation {} is not newer than the parser's generation {}",
+            self.requested, self.current
+        )
+    }
+}
+
+impl Error for ResetError {}

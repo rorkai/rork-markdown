@@ -210,7 +210,10 @@ impl Run {
             }
             Step::Reset(bytes) => {
                 let generation = self.parser.generation() + 1;
-                let patch = self.parser.reset(generation, bytes);
+                let patch = self
+                    .parser
+                    .reset(generation, bytes)
+                    .map_err(|error| error.to_string())?;
                 self.reply.clone_from(bytes);
                 self.consumer.reset(generation, self.parser.text());
                 self.shown = self.parser.text().len();
