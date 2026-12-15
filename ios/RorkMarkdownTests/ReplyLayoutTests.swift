@@ -566,3 +566,40 @@ func fullReplacementDropsRunningLayouts() async {
     await reply.laidOut()
     #expect(reply.allUnits().map(\.layout.text) == ["Second version"])
 }
+
+@Test("The counts of a text match its lines wherever a line break falls among its bytes")
+func textCountsMatchLines() {
+    let pieces = ["a", " ", "\n", "\r", "\r\n", "\t", "é", "日本", "😀", "\n\n", "  \n"]
+    for indent in 0..<9 {
+        for first in pieces {
+            for second in pieces {
+                for third in pieces {
+                    let text = String(repeating: " ", count: indent) + first + second + third
+                    #expect(
+                        TextCounts(of: text) == countLines(of: text),
+                        "\(text.debugDescription)"
+                    )
+                }
+            }
+        }
+    }
+}
+
+/// Counts a text's characters, its lines that hold more than spaces and their runs, with the
+/// line breaks that `Character` finds.
+private func countLines(of text: String) -> TextCounts {
+    var counts = TextCounts(of: "")
+    counts.characters = text.unicodeScalars.count
+    var followsText = false
+    for line in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
+        let holdsText = line.contains { $0 != " " }
+        if holdsText {
+            counts.lines += 1
+            if !followsText {
+                counts.paragraphs += 1
+            }
+        }
+        followsText = holdsText
+    }
+    return counts
+}
