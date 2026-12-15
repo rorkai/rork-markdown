@@ -1,6 +1,6 @@
 //! Panics inside the export that the `RMD_INJECT_PANIC` environment variable names.
 //!
-//! A host test sets the variable to an export's name, such as `rmd_append`, right before a call
+//! A host test sets the variable to an export's name, such as `rmd_parser_append`, right before a call
 //! and removes it right after. The export reads the variable on every call, so it panics on each
 //! call while the variable names it. The module exists only with the `panic-injection` feature.
 

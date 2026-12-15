@@ -493,7 +493,7 @@ package final class MarkdownSurfaceView: UIView {
         let shownHeights = max(0, shown.minY)..<max(0, shown.maxY)
         if reply.needsLayout(in: shownHeights) {
             reply.anchor = shown.minY
-            reply.layOutFirstScreen(in: shownHeights)
+            reply.ensureLayout(in: shownHeights)
         }
         let visible = visibleRect()
         reply.anchor = visible.minY
@@ -661,7 +661,7 @@ package final class MarkdownSurfaceView: UIView {
                 height = block.heightAhead ?? blockHost.height(at: reply.width)
                 heights[block.id] = height
             }
-            blockHost.layOut(
+            blockHost.layoutIfNeeded(
                 at: CGSize(width: block.frame.width, height: Self.round(height, scale: scale))
             )
         }
@@ -1481,8 +1481,9 @@ private final class LinkElement: UIAccessibilityElement {
 
 /// A layer that draws one run of lines of a laid-out unit.
 ///
-/// The layer records its drawing on the main thread and Core Animation draws it on another
-/// thread, because ``drawsAsynchronously`` is on.
+/// The layer draws on the main thread. On an iPhone 17 Pro with iOS 27.0.1 (2026-12-15), drawing
+/// asynchronously made the main thread wait for Core Animation's drawing thread at the end of each
+/// commit that showed new tiles, and it used more memory.
 final class TileLayer: CALayer {
     private var layout: BlockLayout?
     private var lines: Range<Int> = 0..<0
@@ -1496,7 +1497,6 @@ final class TileLayer: CALayer {
 
     override init() {
         super.init()
-        drawsAsynchronously = true
         isOpaque = false
         needsDisplayOnBoundsChange = false
     }
@@ -1722,7 +1722,7 @@ extension MarkdownSurfaceView: SpareTimeWork {
         let scale = max(1, traitCollection.displayScale)
         let size = CGSize(width: block.frame.width, height: Self.round(height, scale: scale))
         if !block.isShown, host.laidOutSize != size {
-            host.layOut(at: size)
+            host.layoutIfNeeded(at: size)
             return
         }
         reply.setHeights([block.id: height])
