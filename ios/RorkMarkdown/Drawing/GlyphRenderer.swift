@@ -130,6 +130,12 @@ package final class GlyphRenderer {
         rectanglePipelineState = pipelineStates.rectangles
     }
 
+    /// Returns whether the renderer draws at a scale, which must be a whole number of pixels in a
+    /// point from 1 to 255, because glyph bitmaps are keyed by that number.
+    package static func draws(atScale scale: CGFloat) -> Bool {
+        UInt8(exactly: scale).map { $0 > 0 } ?? false
+    }
+
     /// Encodes the glyphs of `runs` and the rectangles into a render pass.
     ///
     /// A later glyph draws over an earlier one where their ink overlaps. A rectangle's edge that
@@ -145,8 +151,8 @@ package final class GlyphRenderer {
     ///     every glyph and rules above, each kind in the order of the array.
     ///   - viewportSize: The size of the color attachment in points. The renderer sets the
     ///     encoder's viewport to cover all of it.
-    ///   - scale: The number of pixels of the color attachment in a point. If it is not a whole
-    ///     number from 1 to 255, the renderer draws nothing.
+    ///   - scale: The number of pixels of the color attachment in a point. If
+    ///     ``draws(atScale:)`` returns false for it, the renderer draws nothing.
     ///   - commandBuffer: The command buffer that `renderCommandEncoder` belongs to. Commit it, or
     ///     the atlas pages that the frame samples and its vertex buffer stay in use for good.
     ///   - renderCommandEncoder: The encoder of a render pass whose color attachment has the
@@ -159,7 +165,7 @@ package final class GlyphRenderer {
         commandBuffer: any MTLCommandBuffer,
         renderCommandEncoder: any MTLRenderCommandEncoder
     ) {
-        guard let pixelsPerPoint = UInt8(exactly: scale), pixelsPerPoint > 0 else {
+        guard Self.draws(atScale: scale), let pixelsPerPoint = UInt8(exactly: scale) else {
             return
         }
         recycleBuffers()

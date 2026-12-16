@@ -23,7 +23,7 @@ func glyphRendererDrawsBlocksLikeTextKit() async throws {
     var checked = 0
     var backgrounds = 0
     var rules = 0
-    for sample in try LayoutSamples.all() + codeSpanSamples {
+    for sample in try LayoutSamples.all() + drawingSamples {
         for layout in sample.layouts(style: style) {
             guard layout.isDrawableFromRuns else {
                 continue
@@ -81,13 +81,19 @@ func glyphRendererDrawsBlocksLikeTextKit() async throws {
 }
 
 @MainActor
-@Test("Blocks with a task box, struck text or emoji are not drawable from runs")
+@Test("Blocks with a task box, struck text, emoji or a line break at a soft hyphen fall back")
 func blocksThatRunsCannotDrawFallBack() throws {
     let style = LayoutStyle.standard(for: .standard)
-    let samples = try LayoutSamples.all().filter {
-        ["task list", "inline styles", "emoji paragraph"].contains($0.name)
-    }
-    #expect(samples.count == 3)
+    let words = Array(repeating: "Dinner\u{00AD}time", count: 12).joined()
+    let hyphenated = LayoutSample(
+        name: "soft hyphens",
+        document: TestDocument([.paragraph([.text(words)])])
+    )
+    let samples =
+        try LayoutSamples.all().filter {
+            ["task list", "inline styles", "emoji paragraph"].contains($0.name)
+        } + [hyphenated]
+    #expect(samples.count == 4)
     for sample in samples {
         #expect(
             sample.layouts(style: style).allSatisfy { !$0.isDrawableFromRuns },
@@ -105,7 +111,7 @@ private func allowedShareOfDifferentInk(_ name: String) -> Double {
     return scripts.contains { name.hasPrefix($0) } ? 0.03 : 0
 }
 
-private let codeSpanSamples: [LayoutSample] = {
+private let drawingSamples: [LayoutSample] = {
     let words: [TestInline] = [
         .text("Run "), .code("make test"), .text(" before "), .code("git push"),
         .text(". " + LayoutSamples.latin),
@@ -172,6 +178,14 @@ private let codeSpanSamples: [LayoutSample] = {
                     ),
                 ])
             ])
+        ),
+        LayoutSample(
+            name: "mixed-direction code span with a mark",
+            document: TestDocument([.paragraph([.text("one "), .code("جِ"), .text(" hi!")])])
+        ),
+        LayoutSample(
+            name: "trailing line separator",
+            document: TestDocument([.paragraph([.text("A line that ends at a separator\u{2028}")])])
         ),
     ]
 }()

@@ -119,17 +119,20 @@ package final class BlockLayout {
     private var taskBoxes: [(frame: CGRect, isChecked: Bool, line: Int)] = []
     private var hasUnderlinedText = false
     private var hasColorGlyphs = false
+    private var breaksLinesAtSoftHyphens = false
+    private static let softHyphen: unichar = 0x00AD
 
     /// Whether ``glyphRuns(lines:)`` and ``rectangles(lines:)`` hold everything that
     /// ``draw(lines:in:for:)`` draws, so that a glyph atlas can draw the block as TextKit does.
     ///
     /// It is false for a block with a task box or with text that has a strikethrough or an
-    /// underline, because the runs do not reproduce how TextKit draws those. It is also false for
-    /// a block with color glyphs such as emoji, because TextKit draws their images resampled
-    /// onto other pixels than an atlas bitmap covers. In a paragraph with emoji, 37% of the ink
-    /// differed (iOS 27.2 simulator, 2026-12-16).
+    /// underline, because the runs do not reproduce how TextKit draws those. It is false when a
+    /// line ends at a soft hyphen, where TextKit draws a hyphen that the text does not hold. It
+    /// is also false for a block with color glyphs such as emoji, because TextKit draws their
+    /// images resampled onto other pixels than an atlas bitmap covers. In a paragraph with emoji,
+    /// 37% of the ink differed (iOS 27.2 simulator, 2026-12-16).
     package var isDrawableFromRuns: Bool {
-        taskBoxes.isEmpty && !hasUnderlinedText && !hasColorGlyphs
+        taskBoxes.isEmpty && !hasUnderlinedText && !hasColorGlyphs && !breaksLinesAtSoftHyphens
     }
 
     /// Where the paragraph that holds a line starts.
@@ -224,6 +227,16 @@ package final class BlockLayout {
                     hasUnderlinedText = true
                     stop.pointee = true
                 }
+            }
+        }
+        if self.text.utf16.contains(Self.softHyphen) {
+            breaksLinesAtSoftHyphens = lineFragments.contains { fragment, index in
+                let line = fragment.textLineFragments[index]
+                let characters = line.characterRange
+                return characters.length > 0
+                    && (line.attributedString.string as NSString).character(
+                        at: characters.upperBound - 1
+                    ) == Self.softHyphen
             }
         }
         links = findLinks(in: string)
@@ -611,8 +624,10 @@ package final class BlockLayout {
     /// beside them.
     ///
     /// A background spans its run's advance, and from the ascent of the tallest font on the line
-    /// above the baseline to the descent of the deepest one below it, as TextKit draws it. A
-    /// rule spans the lines of its quote, also outside `range`.
+    /// above the baseline to the descent of the deepest one below it, as TextKit draws it. The
+    /// advance starts at the pen position of the run's first glyph, which can differ from where
+    /// the glyph sits when it is a combining mark that the font offsets. A rule spans the lines
+    /// of its quote, also outside `range`.
     ///
     /// - Parameter range: The indices in ``lines``. Indices outside ``lines`` have no rectangles.
     /// - Returns: The backgrounds in the order of the lines, then the rules, in the block's
@@ -623,8 +638,12 @@ package final class BlockLayout {
             guard let color = attributes[.backgroundColor] as? UIColor else {
                 return
             }
+            let first = CFRange(location: 0, length: 1)
             var position = CGPoint.zero
-            CTRunGetPositions(run, CFRange(location: 0, length: 1), &position)
+            var offset = CGPoint.zero
+            CTRunGetPositions(run, first, &position)
+            CTRunGetBaseAdvancesAndOrigins(run, first, nil, &offset)
+            let start = position.x - offset.x
             let width = CTRunGetTypographicBounds(run, CFRange(), nil, nil, nil)
             var ascent: CGFloat = 0
             var descent: CGFloat = 0
@@ -633,7 +652,7 @@ package final class BlockLayout {
                 TextRectangle(
                     kind: .background,
                     frame: CGRect(
-                        x: origin.x + position.x,
+                        x: origin.x + start,
                         y: origin.y - ascent,
                         width: width,
                         height: ascent + descent
@@ -664,6 +683,10 @@ package final class BlockLayout {
         for position in range.clamped(to: lineFragments.indices) {
             let (fragment, index) = lineFragments[position]
             let line = fragment.textLineFragments[index]
+            let characters = line.characterRange
+            guard characters.length > 0 else {
+                continue
+            }
             let string = line.attributedString
             let typesetter: CTTypesetter
             if let known = typesetters[ObjectIdentifier(string)], known.0 === string {
@@ -679,7 +702,6 @@ package final class BlockLayout {
                 x: lineBox.minX + line.glyphOrigin.x,
                 y: lineBox.minY + line.glyphOrigin.y
             )
-            let characters = line.characterRange
             let isRightToLeft =
                 position < lineParagraphs.count && lineParagraphs[position].isRightToLeft
             let tailIndent =

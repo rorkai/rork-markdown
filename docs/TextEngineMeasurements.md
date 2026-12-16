@@ -108,7 +108,11 @@ The Metal renderer drew the glyph runs, backgrounds and quote rules that each bl
 
 | Sample | Ink pixels that differ by more than one level |
 | --- | --- |
-| Latin, CJK, Thai, Tibetan, Vietnamese, Hebrew, stacked marks, line breaking characters, code blocks, lists, quotes and code spans | None |
+| Latin, CJK and Thai | None |
+| Tibetan, Vietnamese and Hebrew | None |
+| Stacked marks and line breaking characters | None |
+| Code blocks, lists and quotes | None |
+| Code spans | None |
 | Burmese | One pixel by two levels, in a quote |
 | Mixed direction | 0.07% to 0.33% |
 | Persian | 0.37% to 2.02% |

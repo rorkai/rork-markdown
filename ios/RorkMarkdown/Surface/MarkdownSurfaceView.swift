@@ -603,14 +603,13 @@ package final class MarkdownSurfaceView: UIView {
                         width: span.upperBound - span.lowerBound,
                         height: bottom - top
                     )
+                    let origin = CGPoint(x: span.lowerBound, y: top - unitTop)
                     let distance = max(rowDistance, host.distance(to: span))
                     if let tile = tiles[key] {
                         if tile.superlayer !== host.layer {
                             insert(tile, into: host.layer)
                         }
-                        if tile.frame != frame {
-                            tile.frame = frame
-                        }
+                        tile.setFrame(frame, origin: origin)
                         if distance == 0, tile.waitsToDraw {
                             tile.drawInNextCommit()
                         }
@@ -620,7 +619,7 @@ package final class MarkdownSurfaceView: UIView {
                     tile.configure(
                         layout: unit.layout,
                         lines: run,
-                        origin: CGPoint(x: span.lowerBound, y: top - unitTop),
+                        origin: origin,
                         traits: traitCollection,
                         scale: scale
                     )
@@ -652,9 +651,15 @@ package final class MarkdownSurfaceView: UIView {
     /// The layer covers the reply within a quarter of the visible height above and below the
     /// visible area. It keeps what it drew while the visible area, grown by a sixteenth of its
     /// height, stays inside that area and its units have the same serials, lines and tops. A view
-    /// whose grown area holds none of the reply gives its layer back to the pool.
+    /// whose grown area holds none of the units that the layer draws gives its layer back to the
+    /// pool. If the grown area or the text in it is larger than a drawable can be, or the
+    /// renderer does not draw at the display scale, the view keeps its tiles instead.
     private func updateTextLayer(visible: CGRect, of reply: ReplyLayout, scale: CGFloat) -> Bool {
         guard drawsTextWithMetal else {
+            return false
+        }
+        guard GlyphRenderer.draws(atScale: scale) else {
+            releaseTextLayer()
             return false
         }
         guard SharedGlyphRenderer.renderer != nil else {
@@ -670,29 +675,37 @@ package final class MarkdownSurfaceView: UIView {
             releaseTextLayer()
             return true
         }
+        let top = (grown.minY * scale).rounded(.down) / scale
+        let bottom = (grown.maxY * scale).rounded(.up) / scale
+        let maximumSide = MetalTextLayer.maximumPixelSide / scale
+        guard bottom - top <= maximumSide else {
+            releaseTextLayer()
+            return false
+        }
         if textLayer != nil, let drawn = textLayerContent {
             let needed = visible.insetBy(dx: 0, dy: -margin / 4).intersection(replyArea)
-            if drawn.area.minY <= needed.minY, drawn.area.maxY >= needed.maxY,
+            if needed.isNull || (drawn.area.minY <= needed.minY && drawn.area.maxY >= needed.maxY),
                 drawn.units == drawnUnits(in: drawn.area, of: reply, scale: scale).map(\.drawn)
             {
                 return true
             }
         }
-        let top = (grown.minY * scale).rounded(.down) / scale
-        let bottom = (grown.maxY * scale).rounded(.up) / scale
         let height = MetalTextLayer.height(covering: bottom - top, scale: scale)
-        let area = CGRect(
-            x: bounds.minX,
-            y: top,
-            width: bounds.width,
-            height: min(bottom - top, height)
-        )
+        let area = CGRect(x: bounds.minX, y: top, width: bounds.width, height: bottom - top)
         let units = drawnUnits(in: area, of: reply, scale: scale)
+        guard !units.isEmpty else {
+            releaseTextLayer()
+            return true
+        }
         var drawing = CGRect(x: bounds.minX, y: 0, width: bounds.width, height: 0)
         for (unit, _) in units {
             drawing = drawing.union(unit.layout.drawingBounds)
         }
         drawing = Self.integral(drawing, scale: scale)
+        guard drawing.width <= maximumSide else {
+            releaseTextLayer()
+            return false
+        }
         let left = drawing.minX
         let right = drawing.maxX
         guard let layer = textLayer ?? MetalTextLayer.dequeueReusableLayer(height: height) else {
@@ -1748,6 +1761,27 @@ final class TileLayer: CALayer {
         self.origin = origin
         self.traits = traits
         contentsScale = scale
+    }
+
+    /// Moves the tile, and draws it again if the point of the unit at its top-left corner changed.
+    ///
+    /// That point moves when the display scale changes, because the tile's edges stay on device
+    /// pixels. A tile that waits to draw keeps waiting.
+    ///
+    /// - Parameters:
+    ///   - frame: The frame in the coordinates of the tile's superlayer.
+    ///   - origin: The point of the unit's coordinates at the tile's top-left corner.
+    func setFrame(_ frame: CGRect, origin: CGPoint) {
+        if self.frame != frame {
+            self.frame = frame
+        }
+        guard self.origin != origin else {
+            return
+        }
+        self.origin = origin
+        if !waitsToDraw {
+            setNeedsDisplay()
+        }
     }
 
     /// Draws the tile again with new traits.

@@ -71,6 +71,33 @@ func textLayerFollowsTheVisibleArea() async throws {
     #expect(MetalTextLayer.creationCount == created)
 }
 
+@MainActor
+@Test("A surface outside a scroll view that is taller than a drawable keeps its tiles")
+func surfaceTallerThanADrawableKeepsItsTiles() async throws {
+    try await loadSharedGlyphRenderer()
+    let window = try makeWindow()
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    let text = Array(repeating: LayoutSamples.latin, count: 160).joined(separator: "\n\n")
+    document.update(text: text, isComplete: true)
+    await document.layout.laidOut()
+    let height = document.layout.height
+    let surface = MarkdownSurfaceView(
+        frame: CGRect(x: 0, y: 0, width: window.bounds.width, height: height)
+    )
+    surface.drawsTextWithMetal = true
+    window.addSubview(surface)
+    window.isHidden = false
+    surface.reply = document.layout
+    surface.layoutIfNeeded()
+    let units = document.layout.units(in: CGRect(x: 0, y: 0, width: 1, height: height))
+    let tiles = (surface.layer.sublayers ?? []).dropFirst().count {
+        !($0 is MetalTextLayer) && !($0.delegate is UIView)
+    }
+    #expect(height * surface.traitCollection.displayScale > MetalTextLayer.maximumPixelSide)
+    #expect(surface.textLayer == nil)
+    #expect(tiles >= units.count)
+}
+
 /// A surface in a scroll view as tall as a window, with all of its text laid out, so that no
 /// layout job installs new layouts while a test runs.
 @MainActor

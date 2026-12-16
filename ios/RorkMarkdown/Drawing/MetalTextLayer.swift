@@ -255,6 +255,10 @@ package final class MetalTextLayer: CAMetalLayer {
     ///
     /// The command buffer is scheduled before the drawable presents, as presenting with the
     /// transaction requires.
+    ///
+    /// Core Animation calls this method while it commits the transaction that marked the layer
+    /// as needing display. Only main-actor methods mark it, and the layer lives in a view's layer
+    /// tree, which UIKit commits on the main thread, so the call runs on the main actor.
     package override func display() {
         let state = state
         MainActor.assumeIsolated {

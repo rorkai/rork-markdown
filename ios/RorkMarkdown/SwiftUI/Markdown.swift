@@ -74,8 +74,9 @@ public struct Markdown: View {
     ///
     /// With Metal, a view draws paragraphs, headings, lists and quotes from a glyph atlas once
     /// the shaders compile, a moment after the first view needs them. Code blocks, task lists
-    /// and text with emoji, a strikethrough or an underline still draw in tiles. Views that exist
-    /// keep the renderer they started with. The default is `false`.
+    /// and text with emoji, a strikethrough or an underline still draw in tiles, as does a view
+    /// at a display scale that is not a whole number. Views that exist keep the renderer they
+    /// started with. The default is `false`.
     ///
     /// The switch lets you compare the two renderers. Set it before the first Markdown view
     /// appears, for example in your app's initializer.

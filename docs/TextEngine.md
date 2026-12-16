@@ -322,7 +322,9 @@ The frame meter cannot show text and views apart. It measures gaps between displ
 
 ### Blocks that keep their tiles
 
-The surface's layer draws a block only when the runs and rectangles that the block's layout gives hold everything TextKit draws for it. Any other block keeps drawing in tiles with TextKit. A task box is not in the display list. TextKit draws a strikethrough and an underline at offsets from the baseline that the font's metrics do not give. TextKit also draws an emoji's image resampled onto other pixels than the bitmap that the atlas holds, as the [measurements](TextEngineMeasurements.md#drawing-from-the-layout) record. A block with a task box, struck or underlined text, or emoji therefore keeps its tiles, and so does the text of every code card.
+The surface's layer draws a block only when the runs and rectangles that the block's layout gives hold everything TextKit draws for it. Any other block keeps drawing in tiles with TextKit. A task box is not in the display list. TextKit draws a strikethrough and an underline at offsets from the baseline that the font's metrics do not give. TextKit also draws an emoji's image resampled onto other pixels than the bitmap that the atlas holds, as the [measurements](TextEngineMeasurements.md#drawing-from-the-layout) record. At a line break after a soft hyphen, TextKit draws a hyphen that the text does not hold. A block with a task box, struck or underlined text, emoji or such a break therefore keeps its tiles, and so does the text of every code card.
+
+A whole view keeps its tiles when the layer cannot draw it. That happens at a display scale that is not a whole number, because glyph bitmaps are keyed by whole scales. It also happens when the area around the visible text is taller or wider than the 16,384 pixels of a drawable, which only a view outside a scroll view reaches.
 
 ### Code blocks
 
