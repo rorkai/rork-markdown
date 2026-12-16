@@ -130,11 +130,33 @@ package final class MarkdownSurfaceView: UIView {
         var top: CGFloat
     }
 
-    /// The glyph runs and rectangles of some lines of a unit.
+    /// The glyph runs and rectangles of some lines of a unit, and the horizontal extent of
+    /// their ink at a scale.
     private struct UnitRuns {
         var lines: Range<Int>
         var runs: [GlyphRun]
         var rectangles: [TextRectangle]
+        var scale: CGFloat
+        var horizontalInkExtent: ClosedRange<CGFloat>?
+
+        @MainActor
+        init(
+            lines: Range<Int>,
+            runs: [GlyphRun],
+            rectangles: [TextRectangle],
+            renderer: GlyphRenderer,
+            scale: CGFloat
+        ) {
+            self.lines = lines
+            self.runs = runs
+            self.rectangles = rectangles
+            self.scale = scale
+            horizontalInkExtent = renderer.horizontalInkExtent(
+                of: runs,
+                rectangles: rectangles,
+                scale: scale
+            )
+        }
     }
 
     /// Whether the reader can select the text and copy it.
@@ -302,11 +324,14 @@ package final class MarkdownSurfaceView: UIView {
     /// placeholder until a later turn.
     private static let viewsOnScreenLimit = 0.005
 
-    /// How far in points the text layer reaches past each side of the view.
+    /// How far in points the text layer reaches past a side of the view that the ink it draws
+    /// crosses.
     ///
     /// TextKit's rendering surface of a line reached up to 60 points past the view in the layout
-    /// samples, in headings that run right to left (iOS 27.2 simulator, 2026-12-16). A unit that
-    /// draws farther keeps its tiles, so the layer keeps its width while the reader scrolls.
+    /// samples, in headings that run right to left (iOS 27.2 simulator, 2026-12-16). A unit whose
+    /// surface reaches farther keeps its tiles. The layer therefore has one of four widths, and
+    /// its drawables change size only when ink past a side comes into the area that it covers or
+    /// leaves it.
     private static let textLayerHorizontalMargin: CGFloat = 64
 
     /// The boxes that stand in for views of blocks on screen that show no built-in text, until the
@@ -655,13 +680,18 @@ package final class MarkdownSurfaceView: UIView {
     /// Updates ``textLayer`` for the visible area and returns whether it draws the units that
     /// ``isDrawnByTextLayer(_:)`` accepts.
     ///
-    /// The layer covers the reply within a quarter of the visible height above and below the
-    /// visible area, and the view's width with ``textLayerHorizontalMargin`` on each side. It
-    /// keeps what it drew while the visible area, grown by a sixteenth of its height, stays inside
-    /// that area and its units have the same serials, lines and tops. A view whose grown area
-    /// holds none of the units that the layer draws gives its layer back to the pool. If the layer
-    /// would be taller or wider than a drawable can be, or the renderer does not draw at the
-    /// display scale, the view keeps its tiles instead.
+    /// The layer is one and a half times as tall as the visible area. It covers the reply from a
+    /// quarter of the visible height above the visible area. Near the end of the reply it moves up
+    /// instead of shrinking, and a reply shorter than the layer gets a layer of the reply's height
+    /// rounded up to ``MetalTextLayer/heightStep``. The drawables therefore keep their size while
+    /// the reader scrolls. The layer spans the view's width, and it reaches
+    /// ``textLayerHorizontalMargin`` past a side if the ink that it draws crosses that side.
+    ///
+    /// The layer keeps what it drew while the visible area, grown by a sixteenth of its height,
+    /// stays inside the part of the reply that it covers and its units have the same serials,
+    /// lines and tops. A view whose grown area holds none of the units that the layer draws gives
+    /// its layer back to the pool. If the layer would be taller or wider than a drawable can be,
+    /// or the renderer does not draw at the display scale, the view keeps its tiles instead.
     private func updateTextLayer(visible: CGRect, of reply: ReplyLayout, scale: CGFloat) -> Bool {
         guard drawsTextWithMetal else {
             return false
@@ -670,7 +700,7 @@ package final class MarkdownSurfaceView: UIView {
             releaseTextLayer()
             return false
         }
-        guard SharedGlyphRenderer.renderer != nil else {
+        guard let renderer = SharedGlyphRenderer.renderer?.glyphRenderer else {
             SharedGlyphRenderer.load { [weak self] in
                 self?.setNeedsLayout()
             }
@@ -683,13 +713,13 @@ package final class MarkdownSurfaceView: UIView {
             releaseTextLayer()
             return true
         }
-        let top = (grown.minY * scale).rounded(.down) / scale
-        let bottom = (grown.maxY * scale).rounded(.up) / scale
+        let height = min(
+            ((visible.height + 2 * verticalMargin) * scale).rounded(.up) / scale,
+            MetalTextLayer.height(covering: reply.height)
+        )
         let horizontalMargin = Self.textLayerHorizontalMargin
-        let left = ((bounds.minX - horizontalMargin) * scale).rounded(.down) / scale
-        let right = ((bounds.maxX + horizontalMargin) * scale).rounded(.up) / scale
         let maximumSide = MetalTextLayer.maximumSide(scale: scale)
-        guard bottom - top <= maximumSide, right - left <= maximumSide else {
+        guard height <= maximumSide, bounds.width + 2 * horizontalMargin <= maximumSide else {
             releaseTextLayer()
             return false
         }
@@ -701,13 +731,49 @@ package final class MarkdownSurfaceView: UIView {
                 return true
             }
         }
-        let height = MetalTextLayer.height(covering: bottom - top, scale: scale)
-        let area = CGRect(x: bounds.minX, y: top, width: bounds.width, height: bottom - top)
+        let top = max(
+            0,
+            min(
+                (grown.minY * scale).rounded(.down) / scale,
+                ((reply.height - height) * scale).rounded(.up) / scale
+            )
+        )
+        let area = CGRect(
+            x: bounds.minX,
+            y: top,
+            width: bounds.width,
+            height: min(top + height, reply.height) - top
+        )
         let units = drawnUnits(in: area, of: reply, scale: scale)
         guard !units.isEmpty else {
             releaseTextLayer()
             return true
         }
+        var unitRuns: [UInt64: UnitRuns] = [:]
+        var inkMinX = bounds.minX
+        var inkMaxX = bounds.maxX
+        for (unit, drawn) in units {
+            let content =
+                textLayerRuns[drawn.serial].flatMap {
+                    $0.lines == drawn.lines && $0.scale == scale ? $0 : nil
+                }
+                ?? UnitRuns(
+                    lines: drawn.lines,
+                    runs: unit.layout.glyphRuns(lines: drawn.lines),
+                    rectangles: unit.layout.rectangles(lines: drawn.lines),
+                    renderer: renderer,
+                    scale: scale
+                )
+            unitRuns[drawn.serial] = content
+            if let ink = content.horizontalInkExtent {
+                inkMinX = min(inkMinX, ink.lowerBound)
+                inkMaxX = max(inkMaxX, ink.upperBound)
+            }
+        }
+        let leftMargin = inkMinX < bounds.minX ? horizontalMargin : 0
+        let rightMargin = inkMaxX > bounds.maxX ? horizontalMargin : 0
+        let left = ((bounds.minX - leftMargin) * scale).rounded(.down) / scale
+        let right = ((bounds.maxX + rightMargin) * scale).rounded(.up) / scale
         guard let layer = textLayer ?? MetalTextLayer.dequeueReusableLayer(height: height) else {
             return false
         }
@@ -717,17 +783,10 @@ package final class MarkdownSurfaceView: UIView {
         layer.setFrame(CGRect(x: left, y: top, width: right - left, height: height), scale: scale)
         var runs: [GlyphRun] = []
         var rectangles: [TextRectangle] = []
-        var unitRuns: [UInt64: UnitRuns] = [:]
-        for (unit, drawn) in units {
-            let cached = textLayerRuns[drawn.serial].flatMap { $0.lines == drawn.lines ? $0 : nil }
-            let content =
-                cached
-                ?? UnitRuns(
-                    lines: drawn.lines,
-                    runs: unit.layout.glyphRuns(lines: drawn.lines),
-                    rectangles: unit.layout.rectangles(lines: drawn.lines)
-                )
-            unitRuns[drawn.serial] = content
+        for (_, drawn) in units {
+            guard let content = unitRuns[drawn.serial] else {
+                continue
+            }
             let offset = CGPoint(x: -left, y: drawn.top - top)
             for var run in content.runs {
                 run.positions = run.positions.map {

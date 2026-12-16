@@ -378,6 +378,65 @@ package final class GlyphRenderer {
         }
     }
 
+    /// Returns the horizontal extent in points of the pixels that drawing runs and rectangles
+    /// paints, or `nil` if they paint none.
+    ///
+    /// The extent holds the ink of each glyph's bitmap, without its clear padding, and every pixel
+    /// that a rectangle covers, where
+    /// ``render(_:rectangles:viewportSize:scale:commandBuffer:renderCommandEncoder:)`` puts them
+    /// at the same scale. It leaves out the glyphs that the atlas cannot hold, which the render
+    /// does not draw. Glyphs that the atlas lacks are copied into it, so the next render finds
+    /// them there. Because the extent comes from the bitmaps, it also holds ink that Core Text
+    /// draws outside a glyph's bounds.
+    ///
+    /// - Parameters:
+    ///   - runs: The runs, in points from the top left of the drawn area.
+    ///   - rectangles: The rectangles, in the same coordinates.
+    ///   - scale: The number of pixels in a point. If ``draws(atScale:)`` returns false for it,
+    ///     the method returns `nil`.
+    /// - Returns: The extent, from the left edge of its leftmost pixel to the right edge of its
+    ///   rightmost one.
+    package func horizontalInkExtent(
+        of runs: [GlyphRun],
+        rectangles: [TextRectangle],
+        scale: CGFloat
+    ) -> ClosedRange<CGFloat>? {
+        guard Self.draws(atScale: scale), let pixelsPerPoint = UInt8(exactly: scale) else {
+            return nil
+        }
+        var minX = CGFloat.infinity
+        var maxX = -CGFloat.infinity
+        for rectangle in rectangles {
+            guard let edges = Self.pixelEdges(of: rectangle, scale: scale) else {
+                continue
+            }
+            let left = edges.minX.rounded(.down)
+            let right = edges.maxX.rounded(.up)
+            if left < right {
+                minX = min(minX, left)
+                maxX = max(maxX, right)
+            }
+        }
+        let frame = atlas.beginFrame()
+        defer { frame.noteCompleted() }
+        let padding = GlyphRasterizer.padding
+        for run in runs {
+            forEachGlyph(of: run, scale: pixelsPerPoint, in: frame) { entry, _, origin in
+                let metrics = entry.metrics
+                let left = origin.x + metrics.left + padding
+                let right = origin.x + metrics.left + metrics.width - padding
+                if left < right {
+                    minX = min(minX, CGFloat(left))
+                    maxX = max(maxX, CGFloat(right))
+                }
+            }
+        }
+        guard minX < maxX else {
+            return nil
+        }
+        return (minX / scale)...(maxX / scale)
+    }
+
     /// Appends one quad for each rectangle of a kind that covers every pixel the rectangle
     /// touches, with the rectangle's edges in pixels as its texture frame.
     private func appendQuads(
@@ -388,31 +447,25 @@ package final class GlyphRenderer {
     ) {
         var quads: [GlyphQuad] = []
         for rectangle in rectangles where rectangle.kind == kind {
-            let frame = rectangle.frame
-            guard frame.width > 0, frame.height > 0, frame.minX.isFinite, frame.maxX.isFinite,
-                frame.minY.isFinite, frame.maxY.isFinite
-            else {
+            guard let edges = Self.pixelEdges(of: rectangle, scale: scale) else {
                 continue
             }
-            var minX = frame.minX * scale
-            var maxX = frame.maxX * scale
-            if kind == .background {
-                minX.round(.down)
-                maxX.round(.down)
-            }
-            let minY = frame.minY * scale
-            let maxY = frame.maxY * scale
-            let left = minX.rounded(.down)
-            let top = minY.rounded(.down)
+            let left = edges.minX.rounded(.down)
+            let top = edges.minY.rounded(.down)
             quads.append(
                 GlyphQuad(
                     frame: SIMD4(
                         Float(left),
                         Float(top),
-                        Float(maxX.rounded(.up) - left),
-                        Float(maxY.rounded(.up) - top)
+                        Float(edges.maxX.rounded(.up) - left),
+                        Float(edges.maxY.rounded(.up) - top)
                     ),
-                    textureFrame: SIMD4(Float(minX), Float(minY), Float(maxX), Float(maxY)),
+                    textureFrame: SIMD4(
+                        Float(edges.minX),
+                        Float(edges.minY),
+                        Float(edges.maxX),
+                        Float(edges.maxY)
+                    ),
                     color: Self.components(of: rectangle.color),
                     isColor: 0
                 )
@@ -423,39 +476,38 @@ package final class GlyphRenderer {
         }
     }
 
+    /// Returns a rectangle's edges in pixels where its quad draws them, or `nil` if it draws
+    /// nothing.
+    ///
+    /// A background's left and right edges move left to whole pixels, as TextKit draws a
+    /// background.
+    private static func pixelEdges(
+        of rectangle: TextRectangle,
+        scale: CGFloat
+    ) -> (minX: CGFloat, minY: CGFloat, maxX: CGFloat, maxY: CGFloat)? {
+        let frame = rectangle.frame
+        guard frame.width > 0, frame.height > 0, frame.minX.isFinite, frame.maxX.isFinite,
+            frame.minY.isFinite, frame.maxY.isFinite
+        else {
+            return nil
+        }
+        var minX = frame.minX * scale
+        var maxX = frame.maxX * scale
+        if rectangle.kind == .background {
+            minX.round(.down)
+            maxX.round(.down)
+        }
+        return (minX, frame.minY * scale, maxX, frame.maxY * scale)
+    }
+
     private func appendQuads(
         of run: GlyphRun,
         scale pixelsPerPoint: UInt8,
         in frame: GlyphAtlasFrame,
         to batches: inout [QuadBatch]
     ) {
-        let scale = CGFloat(pixelsPerPoint)
-        let font = run.font as CTFont
-        let fontInstance = fontInstances.identifier(for: run.font)
-        let numberOfPositions = GlyphRasterizer.numberOfSubpixelPositions(for: font, scale: scale)
         let color = Self.components(of: run.color)
-        for (glyph, position) in zip(run.glyphs, run.positions) {
-            let isColor = GlyphRasterizer.isColorGlyph(glyph, in: font)
-            let subpixelPosition =
-                isColor
-                ? 0
-                : GlyphRasterizer.subpixelPosition(
-                    forOriginAt: position.x * scale,
-                    numberOfPositions: numberOfPositions
-                )
-            let key = GlyphKey(
-                fontInstance: fontInstance,
-                glyph: glyph,
-                subpixelPosition: subpixelPosition,
-                scale: pixelsPerPoint
-            )
-            guard
-                let entry = atlas.entry(for: key, in: frame),
-                let page = entry.page,
-                let origin = entry.metrics.originPixel(forGlyphAt: position, scale: scale)
-            else {
-                continue
-            }
+        forEachGlyph(of: run, scale: pixelsPerPoint, in: frame) { entry, page, origin in
             let metrics = entry.metrics
             let quad = GlyphQuad(
                 frame: SIMD4(
@@ -478,6 +530,44 @@ package final class GlyphRenderer {
             } else {
                 batches.append(QuadBatch(page: page, quads: [quad]))
             }
+        }
+    }
+
+    /// Calls `body` for each glyph of a run that the atlas holds with ink, with the glyph's entry,
+    /// the page that holds its bitmap and the pixel of its origin.
+    private func forEachGlyph(
+        of run: GlyphRun,
+        scale pixelsPerPoint: UInt8,
+        in frame: GlyphAtlasFrame,
+        _ body: (GlyphAtlas.Entry, Int, (x: Int, y: Int)) -> Void
+    ) {
+        let scale = CGFloat(pixelsPerPoint)
+        let font = run.font as CTFont
+        let fontInstance = fontInstances.identifier(for: run.font)
+        let numberOfPositions = GlyphRasterizer.numberOfSubpixelPositions(for: font, scale: scale)
+        for (glyph, position) in zip(run.glyphs, run.positions) {
+            let isColor = GlyphRasterizer.isColorGlyph(glyph, in: font)
+            let subpixelPosition =
+                isColor
+                ? 0
+                : GlyphRasterizer.subpixelPosition(
+                    forOriginAt: position.x * scale,
+                    numberOfPositions: numberOfPositions
+                )
+            let key = GlyphKey(
+                fontInstance: fontInstance,
+                glyph: glyph,
+                subpixelPosition: subpixelPosition,
+                scale: pixelsPerPoint
+            )
+            guard
+                let entry = atlas.entry(for: key, in: frame),
+                let page = entry.page,
+                let origin = entry.metrics.originPixel(forGlyphAt: position, scale: scale)
+            else {
+                continue
+            }
+            body(entry, page, origin)
         }
     }
 

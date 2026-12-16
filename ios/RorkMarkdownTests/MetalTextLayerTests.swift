@@ -36,7 +36,9 @@ func surfaceDrawsPlainUnitsWithMetal() async throws {
 }
 
 @MainActor
-@Test("A text layer draws again near the edge of its area and goes back to the pool off screen")
+@Test(
+    "A text layer keeps its height while it scrolls to the end, draws again near the edge of its area and goes back to the pool off screen"
+)
 func textLayerFollowsTheVisibleArea() async throws {
     try await loadSharedGlyphRenderer()
     let text = Array(repeating: LayoutSamples.latin, count: 40).joined(separator: "\n\n")
@@ -44,22 +46,27 @@ func textLayerFollowsTheVisibleArea() async throws {
     let layer = try #require(hosted.surface.textLayer)
     CATransaction.flush()
     let drawCount = layer.drawCount
+    let resizeCount = MetalTextLayer.drawableResizeCount
+    let height = hosted.document.layout.height
     #expect(layer.frame.minY == 0)
-    #expect(layer.frame.height == 1_024)
+    #expect(layer.frame.height == 1_200)
 
-    hosted.scrollView.contentOffset.y = 100
+    hosted.scrollView.contentOffset.y = 300
     CATransaction.flush()
     #expect(layer.drawCount == drawCount)
 
-    hosted.scrollView.contentOffset.y = 200
+    hosted.scrollView.contentOffset.y = 400
     CATransaction.flush()
     #expect(layer.drawCount == drawCount + 1)
-    #expect(layer.frame.height == 1_280)
+    #expect(layer.frame.minY == 200)
 
-    hosted.scrollView.contentOffset.y = 1_000
+    hosted.scrollView.contentOffset.y = height - 800
     CATransaction.flush()
     #expect(layer.drawCount == drawCount + 2)
-    #expect(layer.frame.minY == 800)
+    #expect(layer.frame.height == 1_200)
+    #expect(layer.frame.maxY >= height)
+    #expect(layer.frame.maxY < height + 1)
+    #expect(MetalTextLayer.drawableResizeCount == resizeCount)
 
     let created = MetalTextLayer.creationCount
     hosted.surface.removeFromSuperview()
@@ -72,7 +79,9 @@ func textLayerFollowsTheVisibleArea() async throws {
 }
 
 @MainActor
-@Test("A unit that draws far past the view keeps its tiles, and the text layer keeps its width")
+@Test(
+    "A unit that draws far past the view keeps its tiles, and the text layer spans the view's width"
+)
 func unitPastTheViewKeepsItsTiles() async throws {
     try await loadSharedGlyphRenderer()
     let text = "A short paragraph.\n\na" + String(repeating: " ", count: 1_000) + "b"
@@ -80,8 +89,22 @@ func unitPastTheViewKeepsItsTiles() async throws {
     let layer = try #require(hosted.surface.textLayer)
     let bounds = hosted.surface.bounds
     #expect(hosted.tileCount >= 1)
+    #expect(layer.frame.minX == bounds.minX)
+    #expect(layer.frame.width == bounds.width)
+}
+
+@MainActor
+@Test(
+    "A text layer reaches past the view's left side when a j at the start of a line hangs past it"
+)
+func textLayerReachesPastASideThatInkCrosses() async throws {
+    try await loadSharedGlyphRenderer()
+    let hosted = try await HostedSurface(text: "just a j.", drawsTextWithMetal: true)
+    let layer = try #require(hosted.surface.textLayer)
+    let bounds = hosted.surface.bounds
+    #expect(hosted.tileCount == 0)
     #expect(layer.frame.minX == bounds.minX - 64)
-    #expect(layer.frame.width == bounds.width + 128)
+    #expect(layer.frame.maxX == bounds.maxX)
 }
 
 @MainActor
