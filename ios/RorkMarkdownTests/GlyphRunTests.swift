@@ -81,19 +81,25 @@ func glyphRendererDrawsBlocksLikeTextKit() async throws {
 }
 
 @MainActor
-@Test("Blocks with a task box, struck text, emoji or a line break at a soft hyphen fall back")
+@Test("A task box, struck text, emoji or a hyphen that TextKit adds makes a block fall back")
 func blocksThatRunsCannotDrawFallBack() throws {
     let style = LayoutStyle.standard(for: .standard)
     let words = Array(repeating: "Dinner\u{00AD}time", count: 12).joined()
-    let hyphenated = LayoutSample(
+    let softHyphens = LayoutSample(
         name: "soft hyphens",
         document: TestDocument([.paragraph([.text(words)])])
+    )
+    let longWord = LayoutSample(
+        name: "word longer than a line",
+        document: TestDocument([
+            .paragraph([.text(String(repeating: "internationalization", count: 3) + " ends.")])
+        ])
     )
     let samples =
         try LayoutSamples.all().filter {
             ["task list", "inline styles", "emoji paragraph"].contains($0.name)
-        } + [hyphenated]
-    #expect(samples.count == 4)
+        } + [softHyphens, longWord]
+    #expect(samples.count == 5)
     for sample in samples {
         #expect(
             sample.layouts(style: style).allSatisfy { !$0.isDrawableFromRuns },

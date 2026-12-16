@@ -117,23 +117,22 @@ package final class BlockLayout {
     private var quoteRules: [CGRect] = []
     private var quoteRulesByLine: [[Int]] = []
     private var taskBoxes: [(frame: CGRect, isChecked: Bool, line: Int)] = []
-    private var hasUnderlinedText = false
-    private var hasColorGlyphs = false
-    private var breaksLinesAtSoftHyphens = false
-    private static let softHyphen: unichar = 0x00AD
 
     /// Whether ``glyphRuns(lines:)`` and ``rectangles(lines:)`` hold everything that
     /// ``draw(lines:in:for:)`` draws, so that a glyph atlas can draw the block as TextKit does.
     ///
     /// It is false for a block with a task box or with text that has a strikethrough or an
-    /// underline, because the runs do not reproduce how TextKit draws those. It is false when a
-    /// line ends at a soft hyphen, where TextKit draws a hyphen that the text does not hold. It
-    /// is also false for a block with color glyphs such as emoji, because TextKit draws their
-    /// images resampled onto other pixels than an atlas bitmap covers. In a paragraph with emoji,
-    /// 37% of the ink differed (iOS 27.2 simulator, 2026-12-16).
-    package var isDrawableFromRuns: Bool {
-        taskBoxes.isEmpty && !hasUnderlinedText && !hasColorGlyphs && !breaksLinesAtSoftHyphens
-    }
+    /// underline, because the runs do not reproduce how TextKit draws those. It is false when
+    /// TextKit ends a line with a glyph that the text does not hold, such as the hyphen at a
+    /// break after a soft hyphen. It is also false for a block with color glyphs such as emoji,
+    /// because TextKit draws their images resampled onto other pixels than an atlas bitmap
+    /// covers. In a paragraph with emoji, 37% of the ink differed (iOS 27.2 simulator,
+    /// 2026-12-16).
+    ///
+    /// The first read checks the text's attributes and lays out again with Core Text each line
+    /// that ends inside a word, so a layout that never draws from runs does none of that work.
+    package private(set) lazy var isDrawableFromRuns =
+        taskBoxes.isEmpty && !hasTextThatRunsMiss() && !hasGlyphsInsertedAtLineEnds()
 
     /// Where the paragraph that holds a line starts.
     private struct LineParagraph {
@@ -213,32 +212,6 @@ package final class BlockLayout {
         measure()
         leadingSpacing = text.leadingSpacing + firstParagraphLineSpacing
         placeDecorations(text)
-        string.enumerateAttribute(.font, in: fullRange) { font, _, stop in
-            if let font = font as? UIFont,
-                CTFontGetSymbolicTraits(font as CTFont).contains(.traitColorGlyphs)
-            {
-                hasColorGlyphs = true
-                stop.pointee = true
-            }
-        }
-        for key in [NSAttributedString.Key.strikethroughStyle, .underlineStyle] {
-            string.enumerateAttribute(key, in: fullRange) { value, _, stop in
-                if let style = value as? Int, style != 0 {
-                    hasUnderlinedText = true
-                    stop.pointee = true
-                }
-            }
-        }
-        if self.text.utf16.contains(Self.softHyphen) {
-            breaksLinesAtSoftHyphens = lineFragments.contains { fragment, index in
-                let line = fragment.textLineFragments[index]
-                let characters = line.characterRange
-                return characters.length > 0
-                    && (line.attributedString.string as NSString).character(
-                        at: characters.upperBound - 1
-                    ) == Self.softHyphen
-            }
-        }
         links = findLinks(in: string)
         retainedBytes = links.reduce(6_200 + 49 * textLength) { $0 + $1.destination.utf8.count }
     }
@@ -679,45 +652,117 @@ package final class BlockLayout {
         lines range: Range<Int>,
         _ body: (CTLine, CTRun, [NSAttributedString.Key: Any], CGPoint) -> Void
     ) {
-        var typesetters: [ObjectIdentifier: (NSAttributedString, CTTypesetter)] = [:]
+        var typesetters = CoreTextTypesetters()
         for position in range.clamped(to: lineFragments.indices) {
-            let (fragment, index) = lineFragments[position]
-            let line = fragment.textLineFragments[index]
-            let characters = line.characterRange
-            guard characters.length > 0 else {
+            guard let (coreTextLine, origin) = coreTextLine(at: position, using: &typesetters)
+            else {
                 continue
             }
-            let string = line.attributedString
-            let typesetter: CTTypesetter
-            if let known = typesetters[ObjectIdentifier(string)], known.0 === string {
-                typesetter = known.1
-            } else {
-                typesetter = CTTypesetterCreateWithAttributedString(string)
-                typesetters[ObjectIdentifier(string)] = (string, typesetter)
-            }
-            let frame = fragment.layoutFragmentFrame
-            let bounds = line.typographicBounds
-            let lineBox = bounds.offsetBy(dx: frame.minX, dy: frame.minY)
-            let origin = CGPoint(
-                x: lineBox.minX + line.glyphOrigin.x,
-                y: lineBox.minY + line.glyphOrigin.y
-            )
-            let isRightToLeft =
-                position < lineParagraphs.count && lineParagraphs[position].isRightToLeft
-            let tailIndent =
-                (string.attribute(.paragraphStyle, at: characters.location, effectiveRange: nil)
-                as? NSParagraphStyle)?.tailIndent ?? 0
-            let coreTextLine = CTTypesetterCreateLineWithOffset(
-                typesetter,
-                CFRange(location: characters.location, length: characters.length),
-                Double(isRightToLeft ? -tailIndent : origin.x)
-            )
             let runs = CTLineGetGlyphRuns(coreTextLine) as? [CTRun] ?? []
             for run in runs where CTRunGetGlyphCount(run) > 0 {
                 let attributes = CTRunGetAttributes(run) as? [NSAttributedString.Key: Any] ?? [:]
                 body(coreTextLine, run, attributes, origin)
             }
         }
+    }
+
+    /// The typesetter of each paragraph's attributed string, so that the lines of a paragraph
+    /// share one.
+    private typealias CoreTextTypesetters = [ObjectIdentifier: (NSAttributedString, CTTypesetter)]
+
+    /// Returns Core Text's layout of one of the block's lines at the line break that TextKit
+    /// chose, with the origin of the line on the baseline in the block's coordinates.
+    ///
+    /// - Parameters:
+    ///   - position: The index in ``lines``.
+    ///   - typesetters: The typesetters made so far, which this method adds to.
+    /// - Returns: The line and its origin, or `nil` for a line without characters.
+    private func coreTextLine(
+        at position: Int,
+        using typesetters: inout CoreTextTypesetters
+    ) -> (CTLine, CGPoint)? {
+        let (fragment, index) = lineFragments[position]
+        let line = fragment.textLineFragments[index]
+        let characters = line.characterRange
+        guard characters.length > 0 else {
+            return nil
+        }
+        let string = line.attributedString
+        let typesetter: CTTypesetter
+        if let known = typesetters[ObjectIdentifier(string)], known.0 === string {
+            typesetter = known.1
+        } else {
+            typesetter = CTTypesetterCreateWithAttributedString(string)
+            typesetters[ObjectIdentifier(string)] = (string, typesetter)
+        }
+        let frame = fragment.layoutFragmentFrame
+        let lineBox = line.typographicBounds.offsetBy(dx: frame.minX, dy: frame.minY)
+        let origin = CGPoint(
+            x: lineBox.minX + line.glyphOrigin.x,
+            y: lineBox.minY + line.glyphOrigin.y
+        )
+        let isRightToLeft =
+            position < lineParagraphs.count && lineParagraphs[position].isRightToLeft
+        let tailIndent =
+            (string.attribute(.paragraphStyle, at: characters.location, effectiveRange: nil)
+            as? NSParagraphStyle)?.tailIndent ?? 0
+        let coreTextLine = CTTypesetterCreateLineWithOffset(
+            typesetter,
+            CFRange(location: characters.location, length: characters.length),
+            Double(isRightToLeft ? -tailIndent : origin.x)
+        )
+        return (coreTextLine, origin)
+    }
+
+    /// Returns whether the text has color glyphs, a strikethrough or an underline.
+    private func hasTextThatRunsMiss() -> Bool {
+        guard let string = contentStorage.attributedString else {
+            return false
+        }
+        var found = false
+        string.enumerateAttributes(in: NSRange(location: 0, length: string.length)) {
+            attributes,
+            _,
+            stop in
+            let font = attributes[.font] as? UIFont
+            let hasColorGlyphs =
+                font.map { CTFontGetSymbolicTraits($0 as CTFont).contains(.traitColorGlyphs) }
+                ?? false
+            let isStruck = (attributes[.strikethroughStyle] as? Int ?? 0) != 0
+            let isUnderlined = (attributes[.underlineStyle] as? Int ?? 0) != 0
+            if hasColorGlyphs || isStruck || isUnderlined {
+                found = true
+                stop.pointee = true
+            }
+        }
+        return found
+    }
+
+    /// Returns whether TextKit ends a line with a glyph that Core Text's layout of the same
+    /// characters lacks, such as a hyphen.
+    ///
+    /// Only a line that ends without white space before the end of its paragraph can get such a
+    /// glyph. Core Text gives every other line the width that TextKit gives it.
+    private func hasGlyphsInsertedAtLineEnds() -> Bool {
+        var typesetters = CoreTextTypesetters()
+        for position in lineFragments.indices {
+            let (fragment, index) = lineFragments[position]
+            let line = fragment.textLineFragments[index]
+            let characters = line.characterRange
+            let text = line.attributedString.string as NSString
+            guard index < fragment.textLineFragments.count - 1, characters.length > 0,
+                let last = Unicode.Scalar(text.character(at: characters.upperBound - 1)),
+                !CharacterSet.whitespacesAndNewlines.contains(last),
+                let (coreTextLine, _) = coreTextLine(at: position, using: &typesetters)
+            else {
+                continue
+            }
+            let width = CTLineGetTypographicBounds(coreTextLine, nil, nil, nil)
+            if abs(width - line.typographicBounds.width) > 0.01 {
+                return true
+            }
+        }
+        return false
     }
 
     /// Returns a y coordinate moved to the nearest pixel boundary of a context, so that the

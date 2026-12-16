@@ -677,7 +677,7 @@ package final class MarkdownSurfaceView: UIView {
         }
         let top = (grown.minY * scale).rounded(.down) / scale
         let bottom = (grown.maxY * scale).rounded(.up) / scale
-        let maximumSide = MetalTextLayer.maximumPixelSide / scale
+        let maximumSide = MetalTextLayer.maximumSide(scale: scale)
         guard bottom - top <= maximumSide else {
             releaseTextLayer()
             return false

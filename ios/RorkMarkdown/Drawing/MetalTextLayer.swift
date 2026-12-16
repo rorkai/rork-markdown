@@ -195,10 +195,18 @@ package final class MetalTextLayer: CAMetalLayer {
     ///   - height: The height in points of the area.
     ///   - scale: The number of pixels in a point.
     /// - Returns: `height` rounded up to a multiple of ``heightStep``, and at most
-    ///   ``maximumPixelSide`` pixels.
+    ///   ``maximumSide(scale:)``.
     package static func height(covering height: CGFloat, scale: CGFloat) -> CGFloat {
         let stepped = (height / heightStep).rounded(.up) * heightStep
-        return min(stepped, (maximumPixelSide / scale).rounded(.down))
+        return min(stepped, maximumSide(scale: scale))
+    }
+
+    /// Returns the largest width or height that a layer can draw at a scale.
+    ///
+    /// - Parameter scale: The number of pixels in a point.
+    /// - Returns: A whole number of points that is at most ``maximumPixelSide`` pixels.
+    package static func maximumSide(scale: CGFloat) -> CGFloat {
+        (maximumPixelSide / scale).rounded(.down)
     }
 
     /// Sets the layer's frame and scale, and resizes its drawables if their size in pixels
