@@ -136,6 +136,99 @@ package final class GlyphRenderer {
         UInt8(exactly: scale).map { $0 > 0 } ?? false
     }
 
+    /// Draws the glyphs of `runs` and the rectangles into a Core Graphics context, in the order
+    /// that ``render(_:rectangles:viewportSize:scale:commandBuffer:renderCommandEncoder:)`` draws
+    /// them.
+    ///
+    /// Use this method where Metal cannot draw, such as in the context that `render(in:)` of a
+    /// layer tree draws into. Glyphs draw with `CTFontDrawGlyphs`, as TextKit draws them, so a
+    /// glyph of any size draws. The text matrix flips y, so the glyph positions go to Core Text
+    /// with y negated. The left and right edges of a background move left to whole
+    /// pixels of the context's device space. Dynamic colors resolve with the current trait
+    /// collection, so call this method inside `performAsCurrent(_:)` of the traits to draw with.
+    ///
+    /// - Parameters:
+    ///   - runs: The runs to draw, in points from the top left of the drawn area.
+    ///   - rectangles: The rectangles to draw, in the same coordinates. Backgrounds draw below
+    ///     every glyph and rules above, each kind in the order of the array.
+    ///   - context: A context whose user space starts at the top left of the drawn area, with y
+    ///     growing downward, as in a UIKit drawing context. Its graphics state and text matrix
+    ///     are the same after the call.
+    nonisolated package static func draw(
+        _ runs: [GlyphRun],
+        rectangles: [TextRectangle] = [],
+        in context: CGContext
+    ) {
+        let textMatrix = context.textMatrix
+        context.saveGState()
+        defer {
+            context.restoreGState()
+            context.textMatrix = textMatrix
+        }
+        fill(rectangles, kind: .background, in: context)
+        context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+        context.setTextDrawingMode(.fill)
+        for run in runs where !run.glyphs.isEmpty && run.glyphs.count == run.positions.count {
+            context.setFillColor(cgColor(of: run.color))
+            let textPositions = run.positions.map { CGPoint(x: $0.x, y: -$0.y) }
+            run.glyphs.withUnsafeBufferPointer { glyphs in
+                textPositions.withUnsafeBufferPointer { positions in
+                    guard let glyphs = glyphs.baseAddress, let positions = positions.baseAddress
+                    else {
+                        return
+                    }
+                    CTFontDrawGlyphs(
+                        run.font as CTFont,
+                        glyphs,
+                        positions,
+                        run.glyphs.count,
+                        context
+                    )
+                }
+            }
+        }
+        fill(rectangles, kind: .rule, in: context)
+    }
+
+    /// Fills the rectangles of one kind with Core Graphics.
+    ///
+    /// Backgrounds move to whole pixels only if the context neither rotates nor shears user
+    /// space. Otherwise a pixel column does not follow the rectangle's edge, and the bounding box
+    /// in device space would make the background larger.
+    nonisolated private static func fill(
+        _ rectangles: [TextRectangle],
+        kind: TextRectangle.Kind,
+        in context: CGContext
+    ) {
+        let transform = context.userSpaceToDeviceSpaceTransform
+        let snapsToPixels = kind == .background && transform.b == 0 && transform.c == 0
+        for rectangle in rectangles where rectangle.kind == kind && !rectangle.frame.isEmpty {
+            var frame = rectangle.frame
+            if snapsToPixels {
+                let pixels = context.convertToDeviceSpace(frame)
+                let left = pixels.minX.rounded(.down)
+                let right = pixels.maxX.rounded(.down)
+                frame = context.convertToUserSpace(
+                    CGRect(x: left, y: pixels.minY, width: right - left, height: pixels.height)
+                )
+            }
+            context.setFillColor(cgColor(of: rectangle.color))
+            context.fill(frame)
+        }
+    }
+
+    /// Returns a color in sRGB with the components that Metal draws, so both paths clamp wide
+    /// colors and draw pattern colors in black.
+    nonisolated private static func cgColor(of color: UIColor) -> CGColor {
+        let components = components(of: color)
+        return CGColor(
+            srgbRed: CGFloat(components.x),
+            green: CGFloat(components.y),
+            blue: CGFloat(components.z),
+            alpha: CGFloat(components.w)
+        )
+    }
+
     /// Encodes the glyphs of `runs` and the rectangles into a render pass.
     ///
     /// A later glyph draws over an earlier one where their ink overlaps. A rectangle's edge that
@@ -373,7 +466,7 @@ package final class GlyphRenderer {
         }
     }
 
-    private static func components(of color: UIColor) -> SIMD4<Float> {
+    nonisolated private static func components(of color: UIColor) -> SIMD4<Float> {
         var red: CGFloat = 0
         var green: CGFloat = 0
         var blue: CGFloat = 0

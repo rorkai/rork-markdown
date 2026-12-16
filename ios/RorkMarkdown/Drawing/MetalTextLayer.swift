@@ -1,5 +1,6 @@
 package import Metal
 package import QuartzCore
+import Synchronization
 package import UIKit
 
 /// The glyph renderer that every ``MetalTextLayer`` shares, and the queue its frames go to.
@@ -112,9 +113,14 @@ package final class MetalTextLayer: CAMetalLayer {
     @MainActor private static var reusableLayers: [MetalTextLayer] = []
     private static let reusableLayerLimit = 2
 
-    /// The content and the renderer, which only the main actor touches, or `nil` in a copy that
-    /// Core Animation makes to animate the layer.
+    /// The renderer, which only the main actor touches, or `nil` in a copy that Core Animation
+    /// makes to animate the layer.
     private let state: MainActorState?
+
+    /// The runs, rectangles and traits that the layer draws.
+    ///
+    /// The lock lets ``render(in:)`` read them on the thread that renders the layer tree.
+    private let content: Mutex<Content>
 
     /// Creates a layer that draws with a renderer and sends its frames to a command queue.
     ///
@@ -125,6 +131,7 @@ package final class MetalTextLayer: CAMetalLayer {
     package init(glyphRenderer: GlyphRenderer, commandQueue: any MTLCommandQueue) {
         let state = MainActorState(glyphRenderer: glyphRenderer, commandQueue: commandQueue)
         self.state = state
+        content = Mutex(Content())
         super.init()
         state.layer = self
         device = commandQueue.device
@@ -137,9 +144,13 @@ package final class MetalTextLayer: CAMetalLayer {
         Self.creationCount += 1
     }
 
-    /// Creates a copy that Core Animation shows while it animates the layer, which never draws.
+    /// Creates a copy that Core Animation shows while it animates the layer.
+    ///
+    /// The copy never draws with Metal. It keeps the content that the layer had, so
+    /// ``render(in:)`` of the copy draws the same text.
     package override init(layer: Any) {
         state = nil
+        content = Mutex((layer as? MetalTextLayer)?.content.withLock { $0 } ?? Content())
         super.init(layer: layer)
     }
 
@@ -182,8 +193,7 @@ package final class MetalTextLayer: CAMetalLayer {
     @MainActor
     package static func addReusableLayer(_ layer: MetalTextLayer) {
         layer.removeFromSuperlayer()
-        layer.state?.runs = []
-        layer.state?.rectangles = []
+        layer.content.withLock { $0 = Content() }
         if reusableLayers.count < reusableLayerLimit {
             reusableLayers.append(layer)
         }
@@ -253,10 +263,23 @@ package final class MetalTextLayer: CAMetalLayer {
         rectangles: [TextRectangle],
         traits: UITraitCollection
     ) {
-        state?.runs = runs
-        state?.rectangles = rectangles
-        state?.traits = traits
+        content.withLock { $0 = Content(runs: runs, rectangles: rectangles, traits: traits) }
         setNeedsDisplay()
+    }
+
+    /// Draws the content with Core Graphics into the context that a layer tree renders into.
+    ///
+    /// Core Animation cannot read a Metal layer's drawables when it renders a layer tree into a
+    /// context, so without this method a snapshot through `render(in:)` would hold none of the
+    /// text. The drawing clips to the layer's bounds, as the drawable does.
+    package override func render(in ctx: CGContext) {
+        let content = content.withLock { $0 }
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        ctx.clip(to: bounds)
+        content.traits.performAsCurrent {
+            GlyphRenderer.draw(content.runs, rectangles: content.rectangles, in: ctx)
+        }
     }
 
     /// Draws the content into the next drawable and presents it with the transaction.
@@ -279,15 +302,18 @@ package final class MetalTextLayer: CAMetalLayer {
         nil
     }
 
-    /// The content of a layer and the renderer that draws it.
+    private struct Content: Sendable {
+        var runs: [GlyphRun] = []
+        var rectangles: [TextRectangle] = []
+        var traits = UITraitCollection()
+    }
+
+    /// The renderer that draws a layer and the size of its drawables.
     @MainActor
     private final class MainActorState {
         weak var layer: MetalTextLayer?
         let glyphRenderer: GlyphRenderer
         let commandQueue: any MTLCommandQueue
-        var runs: [GlyphRun] = []
-        var rectangles: [TextRectangle] = []
-        var traits = UITraitCollection()
         var pixelSize = CGSize.zero
         var drawCount = 0
 
@@ -312,10 +338,11 @@ package final class MetalTextLayer: CAMetalLayer {
                 return
             }
             let scale = layer.contentsScale
-            traits.performAsCurrent {
+            let content = layer.content.withLock { $0 }
+            content.traits.performAsCurrent {
                 glyphRenderer.render(
-                    runs,
-                    rectangles: rectangles,
+                    content.runs,
+                    rectangles: content.rectangles,
                     viewportSize: CGSize(
                         width: pixelSize.width / scale,
                         height: pixelSize.height / scale
