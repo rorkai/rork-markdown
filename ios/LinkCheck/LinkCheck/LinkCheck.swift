@@ -16,7 +16,7 @@ enum LinkCheck {
 
     /// Runs every step and describes the ones that failed.
     ///
-    /// - Returns: One clause per failed step, such as "rmd_finish returned status 3", or an
+    /// - Returns: One clause per failed step, such as "rmd_parser_finish returned status 3", or an
     ///   empty array when every step worked.
     static func failures() -> [String] {
         var failures = roundTrip(42)
@@ -35,19 +35,19 @@ enum LinkCheck {
             return ["the core reports ABI version \(rmd_abi_version()), not \(RMD_ABI_VERSION)"]
         }
         var parser: OpaquePointer?
-        guard rmd_create(0, &parser) == RMD_OK, parser != nil else {
-            return ["rmd_create did not return a parser"]
+        guard rmd_parser_create(0, &parser) == RMD_OK, parser != nil else {
+            return ["rmd_parser_create did not return a parser"]
         }
-        defer { _ = rmd_free(&parser) }
+        defer { _ = rmd_parser_free(&parser) }
         var failures: [String] = []
         for piece in pieces {
             let bytes = Array(piece.utf8)
-            failures += patch("rmd_append") { buffer in
-                rmd_append(parser, bytes, bytes.count, &buffer)
+            failures += patch("rmd_parser_append") { buffer in
+                rmd_parser_append(parser, bytes, bytes.count, &buffer)
             }
         }
-        failures += patch("rmd_finish", allowsNoChange: true) { buffer in
-            rmd_finish(parser, &buffer)
+        failures += patch("rmd_parser_finish", allowsNoChange: true) { buffer in
+            rmd_parser_finish(parser, &buffer)
         }
         return failures
     }
@@ -65,7 +65,7 @@ enum LinkCheck {
         guard status == RMD_OK else {
             return ["\(export) returned status \(status)"]
         }
-        defer { _ = rmd_buffer_release(&buffer) }
+        defer { _ = rmd_buffer_free(&buffer) }
         var bytes: UnsafePointer<UInt8>?
         var length = 0
         guard rmd_buffer_bytes(buffer, &bytes, &length) == RMD_OK, bytes != nil, length > 0 else {

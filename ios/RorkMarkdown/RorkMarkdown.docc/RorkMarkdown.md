@@ -81,6 +81,6 @@ load images yet, so an image shows its alternative text.
 - <doc:DrawingCodeBlocksWithYourOwnViews>
 - ``MarkdownCodeBlockRenderer``
 - ``MarkdownStreamingCodeBlockRenderer``
-- ``MarkdownCodeBlockViewRepresentable``
+- ``MarkdownCodeBlockUIViewRepresentable``
 - ``MarkdownStreamingCode``
 - ``MarkdownCodeLine``

@@ -53,10 +53,63 @@ The Rust core has no dependencies either. What CommonMark needs to know about si
 
 ## Public API
 
-- Names follow the [Swift API Design Guidelines](https://www.swift.org/documentation/api-design-guidelines/). A call site reads as plain English, and argument labels make the role of each argument clear.
-- The public surface stays small. `package` access shares code between modules of this package without making it public.
+Every public API follows the canonical guidelines of its platform, so that it reads like the platform's own frameworks. The sections below name those guidelines and say what they mean for this library, without repeating them.
+
+- The public surface stays small. Swift's `package` access shares code between the modules of this package without making it public. Rust's `pub(crate)` keeps code inside its crate, and Kotlin's `internal` keeps it inside its Gradle module for Kotlin callers, although Java code can still reach it.
 - Every public declaration is documented, as [Writing.md](Writing.md#doc-comments) describes.
+- A concept takes the name its platform already gives it. When the platforms agree on a name, every language uses it, such as `finish` for the call that ends a reply.
 - Before 1.0, a breaking change is allowed and the pull request says so. From 1.0 on, a breaking change waits for a major version, and each release is compared with the previous one for breaking changes.
+
+### Rust
+
+The crates follow the [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/). A pull request that adds or changes a public item goes through their [checklist](https://rust-lang.github.io/api-guidelines/checklist.html).
+
+- A type that needs no arguments to build has `new` and implements `Default`. Other constructors start with `with_` or `from_`. A conversion between two types that has one obvious result implements `From` or `TryFrom` instead of an `as` cast or a method of its own. A conversion with several possible results, such as a document to HTML or to plain text, is a method named for its result.
+- A getter has no `get_` prefix. A method named `get` takes a key and returns an `Option`, as `slice::get` does.
+- Every public type implements `Debug`. A type that holds data, such as the document model, also implements `Clone`, `PartialEq` and `Eq`, and `Hash`, `Ord` or `Default` when the type has an obvious meaning for it.
+- A function that can reject its arguments returns a `Result` whose error type implements `std::error::Error`. The check belongs in the core, so that the C ABI and the platforms do not each repeat it.
+- A function whose result must not be dropped, such as one that returns a patch, is `#[must_use]`, unless its return type already is, as `Result` is.
+- The documentation of a crate that other Rust code depends on, and of each type that a caller starts from, has an example that runs as a doctest. A crate built only as a static library for the C ABI has no doctests.
+
+### C ABI
+
+The C ABI of the FFI crate in `crates/rork-markdown-ffi` follows no outside guideline, so these rules define it.
+
+- Every symbol starts with the prefix rmd, written `rmd_` for functions, `Rmd` for types and `RMD_` for constants and macros.
+- A function that acts on an object is named `rmd_<object>_<verb>`, such as `rmd_parser_append`. An object that the caller creates has `rmd_<object>_create`, and every object that the caller owns has `rmd_<object>_free`, including one that another call returns, such as a buffer.
+- The documentation of every pointer parameter says who owns what it points to and for how long. An input is borrowed for the duration of the call, and the library keeps no pointer to it. A free function is the exception, because it takes ownership of the object and clears the caller's pointer whatever status it returns, so the caller never uses that object again. An output that returns an object, such as a parser or a buffer, passes ownership to the caller when the call returns `RMD_OK`, and its documentation names the function that frees it. An output that points into an object, such as the bytes of a buffer, is borrowed from that object, and its documentation says until when it stays valid. Storage that the caller passes in for the call to fill stays the caller's.
+- Every function except `rmd_abi_version` returns an `RmdStatus` and writes its results through parameters whose names start with `out_`.
+- A value from a fixed set, such as a status or an export format, has a `typedef` of its own.
+
+### Swift
+
+The Swift package follows the [Swift API Design Guidelines](https://www.swift.org/documentation/api-design-guidelines/), and it uses the names that SwiftUI, UIKit and TextKit already give the same thing.
+
+- A call site reads as a phrase. The first argument has no label when it completes the base name, as in `markdownCodeHighlighter(_:)`. A label names the role of an argument that the base name does not give, with a preposition when the argument completes a phrase, as in `highlights(for:)` and `append(_:to:)`, and with a noun otherwise, as in `border(_:width:)`.
+- A modifier of `MarkdownBlock` that SwiftUI also has keeps SwiftUI's name and argument labels, such as `padding(_:_:)`, `border(_:width:)` and `foregroundStyle(_:)`. A `View` modifier that only Markdown views read starts with `markdown`, even when SwiftUI has a similar one, as `markdownTextSelection(_:)` does next to `textSelection(_:)`.
+- A style is a protocol with `makeBody(configuration:)` and a `Configuration` type, and a modifier applies it, as `ButtonStyle` and `buttonStyle(_:)` do. A protocol that puts a UIKit view into a Markdown view follows `UIViewRepresentable`, with `UIViewType` and `makeUIView`.
+- A Boolean property reads as an assertion, such as `isComplete`. A setting that shows or hides a part of a block takes a `Visibility` in a modifier whose name ends in `Visibility`, as `toolbarVisibility(_:for:)` does.
+- A range of text is a `Range<String.Index>`. `NSRange` and UTF-16 offsets appear only where a UIKit protocol requires them.
+- A value that a caller's own code receives as input, such as the code that a highlighter colors, has a public initializer, so the caller can create one in a test. A style's configuration has none, as in SwiftUI.
+
+### Kotlin and Android
+
+The Android library follows the [Kotlin coding conventions](https://kotlinlang.org/docs/coding-conventions.html) and Kotlin's [guidelines for library authors](https://kotlinlang.org/docs/api-guidelines-introduction.html). A type that Android code works with, such as a view or a listener, also follows the [Android API guidelines](https://source.android.com/docs/setup/contribute/api-guidelines).
+
+- Explicit API mode is on, so every public declaration states its visibility, and its type wherever the mode requires one.
+- Public API holds no `data class`, because a new constructor property changes its constructor and its `copy` function and breaks binary compatibility. A public class that callers compare by value implements `equals`, `hashCode` and `toString` itself, unless it is a value class, whose equality the compiler provides.
+- A value that is cheap to read is a property, and an `is` prefix names a Boolean property. A function that does work is named for that work, such as `create` or `compute`, never `get`.
+- A constructor or a function with default arguments that Java code can call is annotated `@JvmOverloads`, so Java callers can leave out the trailing arguments too. Where Kotlin rejects the annotation, as on an interface or abstract function, the function has no default arguments.
+- A callback type has a singular name that ends in `Callback` or `Listener`, and its functions start with `on`.
+
+### Web
+
+There is no web package yet. When one comes, it is written in TypeScript and follows the W3C [Web Platform Design Principles](https://www.w3.org/TR/design-principles/) and the naming of the DOM.
+
+- Names follow the DOM's [casing rules](https://www.w3.org/TR/design-principles/#casing-rules). Methods and properties are camel case, classes are Pascal case, and events are lowercase words run together, such as `contentchange`. An initialism stays in capitals unless it starts a method or property name, as in `innerHTML`.
+- A class that holds state has a constructor, and a page creates it with `new`.
+- Optional arguments go in an options dictionary. An asynchronous call returns a `Promise` and accepts an `AbortSignal` in that dictionary when it can be canceled.
+- Offsets count UTF-16 code units, as offsets into DOM strings do.
 
 ## Performance
 

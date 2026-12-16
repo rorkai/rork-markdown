@@ -88,7 +88,7 @@ struct MarkdownTheme: Equatable {
             .padding(.leading, insets.left)
             .padding(.bottom, insets.bottom)
             .padding(.trailing, insets.right)
-            .background(Color(uiColor: card.color), cornerRadius: card.cornerRadius)
+            .background(Color(uiColor: card.color), in: .rect(cornerRadius: card.cornerRadius))
             .border(Color(uiColor: card.borderColor), width: card.borderWidth)
     }
 

@@ -232,7 +232,7 @@ func firstScreenKeepsItsUnits(afterTheJobStarts: Bool) async throws {
         jobs.startNext()
     }
     try #require(reply.needsFirstLayout)
-    reply.layOutFirstScreen(in: 0..<300)
+    reply.ensureLayout(in: 0..<300)
     jobs.isHolding = false
     jobs.startNext()
     let firstScreen = reply.allUnits()
@@ -255,7 +255,7 @@ func firstScreenDeepInsideABlockStartsNearIt() async throws {
     ])
     let reply = unlaidOut(document)
     reply.synchronousBudget = .zero
-    reply.layOutFirstScreen(in: 6_000..<6_300)
+    reply.ensureLayout(in: 6_000..<6_300)
     let firstScreen = reply.allUnits()
     let first = try #require(firstScreen.first)
     let last = try #require(firstScreen.last)
@@ -280,9 +280,9 @@ func scrollBeforeTheJobShowsTheItemsItReaches(to visible: Range<CGFloat>) async 
     let jobs = HeldJobs()
     let reply = unlaidOut(document, jobs: jobs)
     reply.synchronousBudget = .zero
-    reply.layOutFirstScreen(in: 0..<300)
+    reply.ensureLayout(in: 0..<300)
     try #require(reply.needsLayout(in: visible))
-    reply.layOutFirstScreen(in: visible)
+    reply.ensureLayout(in: visible)
     #expect(!reply.needsLayout(in: visible))
     let area = CGRect(x: 0, y: visible.lowerBound, width: LayoutSample.width, height: 1)
     let first = try #require(reply.units(in: area).first)
@@ -306,14 +306,14 @@ func scrollBackAboveLaidOutItemsKeepsThePlace() async throws {
     let jobs = HeldJobs()
     let reply = unlaidOut(document, jobs: jobs)
     reply.synchronousBudget = .zero
-    reply.layOutFirstScreen(in: 0..<300)
+    reply.ensureLayout(in: 0..<300)
     reply.anchor = 6_000
-    reply.layOutFirstScreen(in: 6_000..<6_300)
+    reply.ensureLayout(in: 6_000..<6_300)
     var shifts: [CGFloat] = []
     reply.onChange = { shifts.append($0) }
     reply.anchor = 2_000
     try #require(reply.needsLayout(in: 2_000..<2_300))
-    reply.layOutFirstScreen(in: 2_000..<2_300)
+    reply.ensureLayout(in: 2_000..<2_300)
     #expect(shifts.allSatisfy { abs($0) < 1 }, "The content at the anchor moved by \(shifts).")
     let area = CGRect(x: 0, y: 2_000, width: LayoutSample.width, height: 300)
     #expect(!reply.units(in: area).isEmpty)
@@ -328,9 +328,9 @@ func scrollJustAboveLaidOutItemsKeepsTheirText() async throws {
     let jobs = HeldJobs()
     let reply = unlaidOut(document, jobs: jobs)
     reply.synchronousBudget = .zero
-    reply.layOutFirstScreen(in: 0..<300)
+    reply.ensureLayout(in: 0..<300)
     reply.anchor = 6_000
-    reply.layOutFirstScreen(in: 6_000..<6_300)
+    reply.ensureLayout(in: 6_000..<6_300)
     let firstTop = try #require(reply.allUnits().first).top
     let area = CGRect(x: 0, y: firstTop + 100, width: LayoutSample.width, height: 1)
     let before = try #require(reply.units(in: area).first)
@@ -339,7 +339,7 @@ func scrollJustAboveLaidOutItemsKeepsTheirText() async throws {
     let visible = (firstTop - 5)..<(firstTop + 295)
     reply.anchor = visible.lowerBound
     try #require(reply.needsLayout(in: visible))
-    reply.layOutFirstScreen(in: visible)
+    reply.ensureLayout(in: visible)
     let after = try #require(reply.allUnits().first { $0.layout.text == before.layout.text })
     #expect(
         abs(after.top - shift - before.top) < 1,
@@ -356,16 +356,16 @@ func shortScrollWithinLaidOutItemsKeepsThem() async throws {
     let jobs = HeldJobs()
     let reply = unlaidOut(document, jobs: jobs)
     reply.synchronousBudget = .zero
-    reply.layOutFirstScreen(in: 0..<300)
+    reply.ensureLayout(in: 0..<300)
     reply.anchor = 6_000
-    reply.layOutFirstScreen(in: 6_000..<6_300)
+    reply.ensureLayout(in: 6_000..<6_300)
     let firstTop = try #require(reply.allUnits().first).top
     let area = CGRect(x: 0, y: firstTop + 100, width: LayoutSample.width, height: 1)
     let before = try #require(reply.units(in: area).first)
     let visible = (firstTop + 10)..<(firstTop + 400)
     reply.anchor = visible.lowerBound
     try #require(reply.needsLayout(in: visible))
-    reply.layOutFirstScreen(in: visible)
+    reply.ensureLayout(in: visible)
     let after = try #require(reply.units(in: area).first)
     #expect(after.serial == before.serial, "\(after.layout.text) replaced \(before.layout.text).")
 }
@@ -382,14 +382,14 @@ func shortenedListLaysOutAfterDeepScroll() async throws {
     let jobs = HeldJobs()
     let reply = unlaidOut(long, jobs: jobs)
     reply.synchronousBudget = .zero
-    reply.layOutFirstScreen(in: 0..<300)
+    reply.ensureLayout(in: 0..<300)
     reply.anchor = 6_000
-    reply.layOutFirstScreen(in: 6_000..<6_300)
+    reply.ensureLayout(in: 6_000..<6_300)
     var replacement = PatchChanges()
     replacement.isFullReplacement = true
     reply.apply(replacement, blocks: short.blocks, source: short.source, plainTextFrom: nil)
     reply.anchor = 0
-    reply.layOutFirstScreen(in: 0..<300)
+    reply.ensureLayout(in: 0..<300)
     let area = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 300)
     let texts = reply.units(in: area).map(\.layout.text)
     #expect(texts.first?.contains("Entry 1") == true, "The reply shows \(texts).")
@@ -405,11 +405,11 @@ func scrollToLongParagraphReportsNoChange() async throws {
     let jobs = HeldJobs()
     let reply = unlaidOut(document, jobs: jobs)
     reply.synchronousBudget = .zero
-    reply.layOutFirstScreen(in: 0..<100)
+    reply.ensureLayout(in: 0..<100)
     var changes = 0
     reply.onChange = { _ in changes += 1 }
     try #require(reply.needsLayout(in: 200..<500))
-    reply.layOutFirstScreen(in: 200..<500)
+    reply.ensureLayout(in: 200..<500)
     #expect(changes == 0)
 }
 
@@ -437,7 +437,7 @@ func firstScreenUsesTheDrawnWidth() async throws {
     jobs.isHolding = true
     reply.setWidth(LayoutSample.width)
     try #require(reply.needsFirstLayout)
-    reply.layOutFirstScreen(in: 0..<300)
+    reply.ensureLayout(in: 0..<300)
     let firstScreen = lines(of: reply)
     let whole = await laidOutAtOnce(document)
     #expect(!firstScreen.isEmpty)
@@ -476,9 +476,9 @@ func firstScreenInsideUnfinishedBlock() async throws {
     let jobs = HeldJobs()
     let reply = unlaidOut(document, jobs: jobs)
     reply.synchronousBudget = .seconds(60)
-    reply.layOutFromTop()
+    reply.layoutFromTop()
     try #require(reply.needsFirstLayout)
-    reply.layOutFirstScreen(in: 6_000..<6_300)
+    reply.ensureLayout(in: 6_000..<6_300)
     let last = try #require(reply.allUnits().last)
     #expect(last.top + last.layout.height >= 6_300)
 }
@@ -508,7 +508,7 @@ func firstScreenLeavesLongParagraphToTheJob() async {
     let jobs = HeldJobs()
     let reply = unlaidOut(document, jobs: jobs)
     reply.synchronousBudget = .zero
-    reply.layOutFirstScreen(in: 0..<2_000)
+    reply.ensureLayout(in: 0..<2_000)
     #expect(reply.allUnits().map(\.layout.text) == ["Short opening."])
     jobs.isHolding = false
     jobs.startNext()

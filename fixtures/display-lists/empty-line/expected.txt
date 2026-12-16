@@ -1,0 +1,13 @@
+> 1.bin
+group version=1.0 lines=3 runs=2 glyphs=6 offsets=0 rectangles=0 top=0 bottom=60
+line top=0 height=20 baseline=15 ink=1..19 edges=0..37.5 text=0..6 direction=ltr
+  run font=0 style=0 level=0 text=0..5 x=0 advance=37.5
+    glyph 90 cluster=0 x=0
+    glyph 91 cluster=1 x=7.5
+    glyph 92 cluster=2 x=15
+    glyph 93 cluster=3 x=22.5
+    glyph 94 cluster=4 x=30
+line top=20 height=20 baseline=35 ink=20..20 edges=0..0 text=6..7 direction=ltr
+line top=40 height=20 baseline=55 ink=41..59 edges=0..7.5 text=7..8 direction=ltr
+  run font=0 style=0 level=0 text=7..8 x=0 advance=7.5
+    glyph 95 cluster=0 x=0

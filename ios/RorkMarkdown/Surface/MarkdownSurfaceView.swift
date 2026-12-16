@@ -493,7 +493,7 @@ package final class MarkdownSurfaceView: UIView {
         let shownHeights = max(0, shown.minY)..<max(0, shown.maxY)
         if reply.needsLayout(in: shownHeights) {
             reply.anchor = shown.minY
-            reply.layOutFirstScreen(in: shownHeights)
+            reply.ensureLayout(in: shownHeights)
         }
         let visible = visibleRect()
         reply.anchor = visible.minY
@@ -661,7 +661,7 @@ package final class MarkdownSurfaceView: UIView {
                 height = block.heightAhead ?? blockHost.height(at: reply.width)
                 heights[block.id] = height
             }
-            blockHost.layOut(
+            blockHost.layoutIfNeeded(
                 at: CGSize(width: block.frame.width, height: Self.round(height, scale: scale))
             )
         }
@@ -1722,7 +1722,7 @@ extension MarkdownSurfaceView: SpareTimeWork {
         let scale = max(1, traitCollection.displayScale)
         let size = CGSize(width: block.frame.width, height: Self.round(height, scale: scale))
         if !block.isShown, host.laidOutSize != size {
-            host.layOut(at: size)
+            host.layoutIfNeeded(at: size)
             return
         }
         reply.setHeights([block.id: height])
