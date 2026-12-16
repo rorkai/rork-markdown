@@ -57,7 +57,6 @@ package final class GlyphBitmapCache: Sendable {
         var newest: GlyphKey?
         var totalCost = 0
         var rasterizing: Set<GlyphKey> = []
-        var waiting: [GlyphKey: GlyphBitmap] = [:]
         var inAtlas: Set<GlyphKey> = []
         var rasterizedOnMainThreadCount = 0
 
@@ -100,7 +99,8 @@ package final class GlyphBitmapCache: Sendable {
     /// - Parameters:
     ///   - fontInstances: The fonts that the keys identify.
     ///   - totalCostLimit: The most bytes of prefetched bitmaps the cache holds. The empty
-    ///     bitmap of a glyph without ink counts as zero bytes.
+    ///     bitmap of a glyph without ink counts as zero bytes. While a call to ``prefetch(_:)``
+    ///     discards older bitmaps to make room, the cache also holds the bitmap it just added.
     package init(fontInstances: FontInstances, totalCostLimit: Int) {
         self.fontInstances = fontInstances
         self.totalCostLimit = totalCostLimit
@@ -123,15 +123,15 @@ package final class GlyphBitmapCache: Sendable {
     ///
     /// Call it off the main thread. Two concurrent calls never rasterize the same glyph at the
     /// same time, but they can one after the other if the cache cannot keep its bitmap. Each
-    /// bitmap becomes available to ``take(_:)`` as soon as it is rasterized, also while the call
-    /// discards older bitmaps to make room for it. Each time the call
-    /// holds the cache's lock, it handles one key and discards at most 64 older bitmaps, so
-    /// ``take(_:)`` never waits for a long list of keys or bitmaps. The call rasterizes each glyph
-    /// at most once, however often its key repeats, even if the cache discards its bitmap or
-    /// cannot keep it. A later call rasterizes it again.
+    /// bitmap becomes available to ``take(_:)`` as soon as it is rasterized. The cache adds it
+    /// first and then discards the oldest bitmaps until the total is back within the limit,
+    /// at most 64 each time the call holds the cache's lock, so ``take(_:)`` never waits for a
+    /// long list of bitmaps. The call rasterizes each glyph at most once, however often its key
+    /// repeats, even if the cache discards its bitmap or cannot keep it. A later call
+    /// rasterizes it again.
     package func prefetch(_ keys: some Sequence<GlyphKey>) {
         var attempted: Set<GlyphKey> = []
-        for key in keys where attempted.insert(key).inserted {
+        for key in keys where !attempted.contains(key) {
             let isClaimed = state.withLock { state in
                 guard
                     state.prefetched[key] == nil, !state.inAtlas.contains(key),
@@ -145,39 +145,30 @@ package final class GlyphBitmapCache: Sendable {
             guard isClaimed else {
                 continue
             }
+            attempted.insert(key)
             let bitmap = rasterize(key)
-            let isWaiting = state.withLock { state in
+            let isAdded = state.withLock { state in
+                state.rasterizing.remove(key)
                 guard
                     let bitmap, bitmap.pixels.count <= totalCostLimit,
                     !state.inAtlas.contains(key), state.prefetched[key] == nil
                 else {
-                    state.rasterizing.remove(key)
                     return false
                 }
-                state.waiting[key] = bitmap
+                state.insert(bitmap, for: key)
                 return true
             }
-            var isHandled = !isWaiting
-            while !isHandled {
-                isHandled = state.withLock { state in
-                    guard let bitmap = state.waiting[key] else {
-                        state.rasterizing.remove(key)
-                        return true
-                    }
+            var isWithinLimit = !isAdded
+            while !isWithinLimit {
+                isWithinLimit = state.withLock { state in
                     var discarded = 0
-                    while state.totalCost + bitmap.pixels.count > totalCostLimit,
-                        discarded < Self.discardsPerLock, let oldest = state.oldest
+                    while state.totalCost > totalCostLimit, discarded < Self.discardsPerLock,
+                        let oldest = state.oldest, oldest != key
                     {
                         _ = state.remove(oldest)
                         discarded += 1
                     }
-                    guard state.totalCost + bitmap.pixels.count <= totalCostLimit else {
-                        return false
-                    }
-                    state.waiting[key] = nil
-                    state.rasterizing.remove(key)
-                    state.insert(bitmap, for: key)
-                    return true
+                    return state.totalCost <= totalCostLimit || state.oldest == key
                 }
             }
         }
@@ -196,7 +187,7 @@ package final class GlyphBitmapCache: Sendable {
     package func take(_ key: GlyphKey) -> GlyphBitmap? {
         let prefetched = state.withLock { state -> GlyphBitmap? in
             state.inAtlas.insert(key)
-            return state.remove(key) ?? state.waiting.removeValue(forKey: key)
+            return state.remove(key)
         }
         if let prefetched {
             return prefetched

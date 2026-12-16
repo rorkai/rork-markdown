@@ -82,6 +82,76 @@ func bitmapMatchesDrawingInPlace(scale: CGFloat) throws {
 }
 
 @Test(
+    "Each glyph that Core Text shapes for the text-correctness corpus matches drawing it in place",
+    arguments: [CGFloat(2), CGFloat(3)]
+)
+func shapedCorpusGlyphsMatchDrawingInPlace(scale: CGFloat) throws {
+    let left = 30 * scale
+    let baseline = 60 * scale
+    var compared = Set<String>()
+    for (name, text) in try LayoutSamples.corpus() {
+        let attributes = [kCTFontAttributeName: UIFont.systemFont(ofSize: 17)] as CFDictionary
+        let string = try #require(CFAttributedStringCreate(nil, text as CFString, attributes))
+        let line = CTLineCreateWithAttributedString(string)
+        let runs = try #require(CTLineGetGlyphRuns(line) as? [CTRun])
+        #expect(!runs.isEmpty, "\(name) sample")
+        for run in runs {
+            let runAttributes = CTRunGetAttributes(run) as NSDictionary
+            let fontValue = try #require(runAttributes[kCTFontAttributeName])
+            let font = fontValue as! CTFont
+            let count = CTRunGetGlyphCount(run)
+            var runGlyphs = [CGGlyph](repeating: 0, count: count)
+            var positions = [CGPoint](repeating: .zero, count: count)
+            CTRunGetGlyphs(run, CFRange(location: 0, length: count), &runGlyphs)
+            CTRunGetPositions(run, CFRange(location: 0, length: count), &positions)
+            let numberOfPositions = GlyphRasterizer.numberOfSubpixelPositions(
+                for: font,
+                scale: scale
+            )
+            for (glyph, position) in zip(runGlyphs, positions) {
+                let x = position.x * scale
+                let pixel = CGPoint(
+                    x: left + x - x.rounded(.down),
+                    y: baseline - position.y * scale
+                )
+                let isColor = GlyphRasterizer.isColorGlyph(glyph, in: font)
+                let subpixelPosition =
+                    isColor
+                    ? 0
+                    : GlyphRasterizer.subpixelPosition(
+                        forOriginAt: pixel.x,
+                        numberOfPositions: numberOfPositions
+                    )
+                let fontName = CTFontCopyPostScriptName(font) as String
+                guard
+                    compared.insert("\(fontName) \(glyph) \(subpixelPosition) \(pixel.y)").inserted
+                else {
+                    continue
+                }
+                let bitmap = try #require(
+                    GlyphRasterizer.bitmap(
+                        of: glyph,
+                        in: font,
+                        subpixelPosition: subpixelPosition,
+                        scale: scale
+                    )
+                )
+                let point = CGPoint(x: pixel.x / scale, y: pixel.y / scale)
+                let canvas = Canvas(scale: scale)
+                let origin = try #require(
+                    bitmap.metrics.originPixel(forGlyphAt: point, scale: scale)
+                )
+                #expect(
+                    canvas.copying(bitmap, to: origin)
+                        == canvas.drawing(glyph, font: font, at: point),
+                    "glyph \(glyph) of \(fontName) in the \(name) sample, origin \(pixel) in pixels"
+                )
+            }
+        }
+    }
+}
+
+@Test(
     "A color glyph's image that lies within a hair of halfway between two pixels lands where Core Text puts it",
     arguments: [CGFloat(2), CGFloat(3)]
 )
