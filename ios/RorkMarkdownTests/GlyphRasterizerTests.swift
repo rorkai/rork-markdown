@@ -141,7 +141,10 @@ func colorFontOutlinesKeepTheirInk(scale: CGFloat) throws {
 
 @Test("A large outline in a color font keeps its ink when its margin or bounds would not fit")
 func largeColorFontOutlinesKeepTheirInk() throws {
-    for (size, baseline, points) in [(CGFloat(200), CGFloat(250), CGFloat(300)), (360, 400, 500)] {
+    let cases: [(size: CGFloat, baseline: CGFloat, points: CGFloat)] = [
+        (200, 250, 300), (360, 400, 500), (400, 440, 560),
+    ]
+    for (size, baseline, points) in cases {
         let font = CTFontCreateForString(
             UIFont.systemFont(ofSize: size) as CTFont,
             "🇦" as CFString,
@@ -319,14 +322,16 @@ func inklessGlyphsHaveEmptyBitmaps() throws {
     #expect(bitmap.metrics.width == 0 && bitmap.pixels.isEmpty)
 }
 
-@Test("A bitmap is never wider or taller than the maximum side once its padding returns")
-func bitmapsStayWithinTheMaximumSide() {
+@Test("A bitmap stays within the maximum side with its padding and holds any ink that fits it")
+func bitmapsStayWithinTheMaximumSide() throws {
     let font = CTFontCreateWithName("Georgia-Italic" as CFString, 334, nil)
     let side = GlyphRasterizer.maximumSide
     for glyph in glyphs(of: "M", in: font) {
         let bitmap = GlyphRasterizer.bitmap(of: glyph, in: font, subpixelPosition: 0, scale: 3)
         #expect(bitmap.map { $0.metrics.width <= side && $0.metrics.height <= side } ?? true)
     }
+    let fitting = CTFontCreateWithName("Georgia-Italic" as CFString, 333, nil)
+    try expectInkKept(of: "M", in: fitting, scale: 3, baseline: 300, points: 420)
 }
 
 @Test("A glyph too large for any bitmap returns nil instead of trapping")
