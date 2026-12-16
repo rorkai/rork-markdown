@@ -216,6 +216,13 @@ func inkOutsideTheBoundsIsKept(scale: CGFloat) throws {
     }
 }
 
+@Test("A glyph in a font stretched along one axis keeps its ink when the other axis has room")
+func stretchedGlyphsKeepTheirInk() throws {
+    var matrix = CGAffineTransform(scaleX: 1, y: 1.5)
+    let font = CTFontCreateWithName("PingFangSC-Regular" as CFString, 120, &matrix)
+    try expectInkKept(of: "文字", in: font, scale: 3, baseline: 250, points: 300)
+}
+
 @Test("A regional indicator without its pair is an outline in the text color, not a color image")
 func loneRegionalIndicatorsAreOutlines() throws {
     let font = CTFontCreateWithName("AppleColorEmoji" as CFString, 17, nil)
@@ -254,9 +261,12 @@ func bitmapsStayWithinTheMaximumSide() {
 
 @Test("A glyph too large for any bitmap returns nil instead of trapping")
 func hugeGlyphsReturnNil() {
-    let font = CTFontCreateWithName("Helvetica" as CFString, 1e20, nil)
-    for glyph in glyphs(of: "A", in: font) {
-        #expect(GlyphRasterizer.bitmap(of: glyph, in: font, subpixelPosition: 0, scale: 2) == nil)
+    for (name, size) in [("Helvetica", CGFloat(1e20)), ("Zapfino", .greatestFiniteMagnitude)] {
+        let font = CTFontCreateWithName(name as CFString, size, nil)
+        for glyph in glyphs(of: "AM", in: font) {
+            let bitmap = GlyphRasterizer.bitmap(of: glyph, in: font, subpixelPosition: 0, scale: 2)
+            #expect(bitmap == nil, "glyph \(glyph) of \(name) at \(size) points")
+        }
     }
 }
 

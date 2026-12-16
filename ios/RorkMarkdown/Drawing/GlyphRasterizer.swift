@@ -207,15 +207,15 @@ package enum GlyphRasterizer {
     /// away from both. At 17 points, Apple Color Emoji drew the `*` of a keycap smaller and about
     /// 6 points lower than its outline (iOS 27.2 simulator, 2026-12-15). For such a font, the
     /// glyph is drawn into those bounds with half the font size added on each side, scaled by
-    /// the font's matrix, or with the widest margin that keeps the bitmap within
-    /// ``maximumSide`` if that is less. A color glyph is drawn into the bounds of its image.
+    /// the font's matrix. On each axis, that margin stops at the widest that keeps the bitmap
+    /// within ``maximumSide``. A color glyph is drawn into the bounds of its image.
     ///
     /// Other fonts can draw outside both bounds too. On iOS 26.1, PingFang SC drew part of a glyph
     /// of `文字` outside them at 17 points (simulator, 2026-12-16). If an outline glyph's ink
     /// reaches the edge of the area it was drawn into, the glyph is drawn again with a wider
-    /// margin, up to three times. The margin stops growing where the cropped bitmap could exceed
-    /// ``maximumSide``. If the ink still reaches the edge of that widest area, the bitmap keeps
-    /// the ink inside it and loses the rest.
+    /// margin, up to three times. On each axis, the margin stops growing where the cropped
+    /// bitmap could exceed ``maximumSide``. If the ink still reaches the edge of that widest
+    /// area, the bitmap keeps the ink inside it and loses the rest.
     ///
     /// - Parameters:
     ///   - glyph: The glyph's index in `font`.
@@ -246,19 +246,30 @@ package enum GlyphRasterizer {
             let outlineBounds = outline.boundingBoxOfPath
             bounds = bounds.isEmpty ? outlineBounds : bounds.union(outlineBounds)
         }
-        guard !bounds.isEmpty, bounds.width.isFinite, bounds.height.isFinite else {
+        guard bounds.width.isFinite, bounds.height.isFinite else {
+            return nil
+        }
+        guard !bounds.isEmpty else {
             return emptyBitmap(isColor: isColor)
         }
         let matrix = CTFontGetMatrix(font)
         let stretch = max(hypot(matrix.a, matrix.b), hypot(matrix.c, matrix.d))
         let step = CTFontGetSize(font) * stretch / 2
         let side = CGFloat(maximumSide - 4 * padding - 2) / scale
-        let widestMargin = (side - max(bounds.width, bounds.height)) / 2
-        var margin: CGFloat = 0
+        let widest = CGSize(width: (side - bounds.width) / 2, height: (side - bounds.height) / 2)
+        var margin = CGSize.zero
         if !isColor, CTFontGetSymbolicTraits(font).contains(.traitColorGlyphs) {
-            margin = max(0, min(step, widestMargin))
+            margin = CGSize(
+                width: max(0, min(step, widest.width)),
+                height: max(0, min(step, widest.height))
+            )
         }
-        let area = { (margin: CGFloat) in bounds.insetBy(dx: -margin, dy: -margin) }
+        let area = { (margin: CGSize) in
+            bounds.insetBy(dx: -margin.width, dy: -margin.height)
+        }
+        let grown = { (margin: CGFloat, widest: CGFloat) in
+            max(margin, min(margin + max(margin, step), widest))
+        }
         guard
             var drawn = Self.drawing(
                 glyph,
@@ -274,9 +285,12 @@ package enum GlyphRasterizer {
         var retries = 0
         while !isColor, drawn.inkReachesEdge, retries < maximumRetries {
             retries += 1
-            let wider = min(margin + max(margin, step), widestMargin)
+            let wider = CGSize(
+                width: grown(margin.width, widest.width),
+                height: grown(margin.height, widest.height)
+            )
             guard
-                wider > margin,
+                wider != margin,
                 let next = Self.drawing(
                     glyph,
                     in: font,
