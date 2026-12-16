@@ -254,6 +254,73 @@ func surfaceTallerThanADrawableKeepsItsTiles() async throws {
 }
 
 @MainActor
+@Test(
+    "A surface outside a scroll view draws with Metal if a drawable can hold its height but not that height rounded up to 256 points"
+)
+func surfaceThatADrawableCanHoldDrawsWithMetal() async throws {
+    try await loadSharedGlyphRenderer()
+    let window = try makeWindow()
+    window.isHidden = false
+    let surface = MarkdownSurfaceView(
+        frame: CGRect(x: 0, y: 0, width: window.bounds.width, height: 0)
+    )
+    surface.drawsTextWithMetal = true
+    window.addSubview(surface)
+    let maximumSide = MetalTextLayer.maximumSide(scale: surface.traitCollection.displayScale)
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    var text = Array(repeating: LayoutSamples.latin, count: 50).joined(separator: "\n\n")
+    document.update(text: text, isComplete: true)
+    await document.layout.laidOut()
+    while MetalTextLayer.height(covering: document.layout.height) <= maximumSide {
+        text += "\n\nA line."
+        document.update(text: text, isComplete: true)
+        await document.layout.laidOut()
+    }
+    try #require(document.layout.height <= maximumSide)
+    surface.frame.size.height = document.layout.height
+    surface.reply = document.layout
+    surface.layoutIfNeeded()
+    #expect(try #require(surface.textLayer).frame.height == maximumSide)
+}
+
+@MainActor
+@Test("A view creates no text layer for text that lies only past the margins of the visible area")
+func textLayerWaitsForTextWithinTheMargins() async throws {
+    try await loadSharedGlyphRenderer()
+    let code = (1...20).map { "let line\($0) = \($0)" }.joined(separator: "\n")
+    let paragraphs = Array(repeating: LayoutSamples.latin, count: 10).joined(separator: "\n\n")
+    let window = try makeWindow()
+    let scrollView = UIScrollView(frame: window.bounds)
+    window.addSubview(scrollView)
+    window.isHidden = false
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    document.update(text: "```swift\n\(code)\n```\n\n\(paragraphs)", isComplete: true)
+    await document.layout.laidOut()
+    let reply = document.layout
+    let textTop = try #require(
+        reply.units(in: CGRect(x: 0, y: 0, width: 1, height: reply.height)).first {
+            $0.codeBlock == nil
+        }
+    ).top
+    try #require(textTop < 1_000)
+    try #require(MetalTextLayer.height(covering: textTop - 10) > textTop + 20)
+    let surface = MarkdownSurfaceView(
+        frame: CGRect(x: 0, y: 1_000, width: scrollView.bounds.width, height: reply.height)
+    )
+    surface.drawsTextWithMetal = true
+    surface.reply = reply
+    scrollView.addSubview(surface)
+    scrollView.contentSize = CGSize(width: scrollView.bounds.width, height: 1_000 + reply.height)
+    scrollView.contentOffset.y = textTop - 10
+    surface.layoutIfNeeded()
+    #expect(surface.textLayer == nil)
+
+    scrollView.contentOffset.y = textTop + 100
+    surface.layoutIfNeeded()
+    #expect(surface.textLayer != nil)
+}
+
+@MainActor
 @Test("A surface that draws text with Metal renders it into a context as its tiles do")
 func surfaceRendersMetalTextLikeTiles() async throws {
     try await loadSharedGlyphRenderer()
