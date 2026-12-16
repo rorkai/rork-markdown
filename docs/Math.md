@@ -17,20 +17,18 @@ It is written for a reader who knows TeX and how math fonts work but does not kn
 | [Math lists](#math-lists) | A new crate, `rork-markdown-math`, parses TeX into TeX's math lists and writes MathML and the accessibility tree. It has no dependencies and builds for WebAssembly. |
 | [Layout](#layout) | A `math` module of the layout crate typesets math lists with the OpenType MATH table. TeX's rules decide every difference between TeX and MathML Core. |
 | [Font](#the-math-font) | STIX Two Math 2.13 build 171, under the SIL Open Font License, at the size that matches its x-height to the text's. iOS uses the copy that the system ships, and Android and the web bundle it. |
-| [Text engine](#requests-to-the-text-engine) | Thirteen numbered requests to the engine and the display list, which the authors of #76 accept or reject one by one. |
+| [Text engine](#requests-to-the-text-engine) | Eleven numbered requests to the engine and the display list, which the authors of #76 accept or reject one by one. |
 | [Drawing](#drawing) | iOS and Android draw a formula from the display list like any other text. The web writes MathML Core with TeX's spacing. |
 | [Accessibility](#accessibility) | VoiceOver reads each formula as an `AXMathExpression`, TalkBack reads a spoken form, and the web exposes MathML. |
 | [Selection and copy](#selection-and-copy) | A formula selects as one unit and copies as its TeX source with its delimiters. |
-| [Before the new renderer](#before-the-new-renderer) | The TextKit renderer can draw each formula's display list with Core Graphics into text attachments, or math can wait for the Metal renderer. |
 
 ### Open decisions
 
 | Decision | What settles it | Blocks |
 | --- | --- | --- |
-| Whether math ships in the TextKit renderer in Step 4 or waits for the Metal renderer in Step 5 | The approver of this design, weighing the work that [Before the new renderer](#before-the-new-renderer) lists against the date of the Metal renderer | Step 4 |
-| Whether VoiceOver reads an `AXMathExpression` on an element of a custom view the way it reads MathML in Safari, and how it reads a binomial | A check with VoiceOver and a braille display on a phone, which [Accessibility](#accessibility) lists | The step that turns math on, Step 4 or Step 5 |
+| Whether VoiceOver reads an `AXMathExpression` on an element of a custom view the way it reads MathML in Safari, and how it reads a binomial | A check with VoiceOver and a braille display on a phone, which [Accessibility](#accessibility) lists | Step 4 |
 | Where the formula pieces and diagonal strokes live in the display list format | The answers to requests 5 and 6 in [Requests to the text engine](#requests-to-the-text-engine) | Step 3 |
-| Whether the rules for a single `$` hold in languages that write the amount before the sign, as in `100$` | A measurement of replies in such languages, such as Arabic, French and Portuguese, which the samples below barely hold | The step that turns math on, Step 4 or Step 5 |
+| Whether the rules for a single `$` hold in languages that write the amount before the sign, as in `100$` | A measurement of replies in such languages, such as Arabic, French and Portuguese, which the samples below barely hold | Step 4 |
 
 ## What readers see today
 
@@ -217,13 +215,13 @@ An open formula changes only as its own content grows. A binary operator at the 
 
 A single `$` may be a price, which looks like a formula until its line goes on. The core does not hold the text back. It sends the text from an opening `$` on in an `inline-math` record whose waiting flag is set, until a valid closing `$` arrives, a `$` arrives that cannot close it, its line ends, or 64 UTF-16 code units have arrived after it. The record's segments show its source, `$` included, as [Rendered text](#rendered-text) describes, so the model stays a function of the text that arrived. A waiting record always ends the text that has arrived, so at most one record waits at a time.
 
-The platform hides a waiting record by laying its paragraph out only up to the record's start, through the layout input that request 13 asks for. The hidden text then has no glyphs, no caret positions, no accessibility element and no part in a selection or a copy. The 64-unit bound governs while the reply streams. At 300 characters per second with an update every 80 ms, 64 units arrive within 240 ms of the record's first frame. The platform's cap of 400 ms from the record's first appearance leaves two update intervals for jitter on top of that, so it ends a wait only when the stream pauses or runs slower than about 160 characters per second. Tests drive the cap with an injected clock.
+The platform hides a waiting record by laying its paragraph out only up to the record's start, through the layout input that request 11 asks for. The hidden text then has no glyphs, no caret positions, no accessibility element and no part in a selection or a copy. The 64-unit bound governs while the reply streams. At 300 characters per second with an update every 80 ms, 64 units arrive within 240 ms of the record's first frame. The platform's cap of 400 ms from the record's first appearance leaves two update intervals for jitter on top of that, so it ends a wait only when the stream pauses or runs slower than about 160 characters per second. Tests drive the cap with an injected clock.
 
 Each way a wait ends changes the paragraph's layout, geometry and accessibility together, because each gives the paragraph a new input, and the engine commits a paragraph's results for one input as one value, as [TextEngine.md](TextEngine.md#threading) describes.
 
 - A patch ends the wait when a closing `$`, a `$` that cannot close it, the end of its line or the 64th code unit arrives. Its Replace changes the record, and the platform stops hiding it in the same input.
 - Finishing a reply ends every wait through the patch of `rmd_parser_finish`. An app ends a canceled reply the way it ends a finished one, by setting `isComplete`, so a cancellation reaches the same call.
-- The cap expires without a patch. The platform clears the input of request 13, which gives the paragraph a new input version as an append would, and the record lays out as the source that its segments show.
+- The cap expires without a patch. The platform clears the input of request 11, which gives the paragraph a new input version as an append would, and the record lays out as the source that its segments show.
 - A closing `$` that arrives after the cap expired typesets the formula, in place of the source that showed, in the patch that brings it.
 
 A closing `$` that is the last character to arrive closes the formula at once, so a formula at the end of a sentence typesets even when the reply pauses there, as before a tool call. If the characters after it turn out to be ones that a closing `$` may not have after it, the formula falls back to text in the patch that brings them. A period followed by a digit can take two appends, so after `$5–$` and then `.` the formula stays, and a following `99` turns it back into text. Claude's and Gemini's replies hold 12 such cases next to 58,313 formulas. Text that the 64-unit bound has shown stays shown, and a valid closing `$` that arrives later on the same line still typesets the formula in its place.
@@ -339,7 +337,7 @@ The delimiters of a display formula, its fence lines and the markers of its cont
 
 A formula's identity is the source offset of its opening delimiter, which is the start of its record's range. Appends only add text at the end of a reply, so the offset never moves, even when the records before it change, as when an emphasis span closes around the formula or a block above it turns into a list item. The identity holds for the parser's generation.
 
-A formula ends when no record holds its offset after a patch, as when an unmatched opener falls back to Markdown, a wait ends in text or a blank line ends a display formula. The platform then drops what it keeps for that identity, which is the formula's accessibility element, its attachments, its scroll offset and the time its wait began.
+A formula ends when no record holds its offset after a patch, as when an unmatched opener falls back to Markdown, a wait ends in text or a blank line ends a display formula. The platform then drops what it keeps for that identity, which is the formula's accessibility element, its scrolling views, its scroll offset and the time its wait began.
 
 Its box is cached apart from its identity, by its TeX content, its style, the math font, the font size and the paragraph's language, because a character that the math font lacks falls back by language. A formula with `\text` adds the paragraph's text font and its shaping features to its key, because `\text` shapes with them. An append to an open formula changes its content and so its box. A new Dynamic Type size, theme or math font changes the key of every box. Text around a formula moves the box but does not change it, so new surrounding metrics only break lines again. The tests check identity and geometry after every append of every split, including an unmatched opener that falls back to Markdown, a wait that ends in text, a wait whose cap expires before its closing `$` arrives, and an emphasis span that closes around a formula.
 
@@ -449,9 +447,7 @@ Math needs a new kind of input to the engine and new items in the display list. 
 8. Views that scroll sideways for a display formula or a piece wider than the text width, which the platform mounts, reuses and removes like a code card's view, clips to the text width, and converts between its own coordinates and the paragraph's.
 9. An append to an open formula treated as a change at the formula's start, so layout starts again from the first line whose decision depends on the formula, as an exception to the rule that the work of an update grows with its size.
 10. A cache of the boxes of closed formulas, keyed as [Formula identity](#formula-identity) describes, counted in the engine's memory budget.
-11. The Core Graphics drawing path that the engine builds in its own step 3, which math's Step 4 needs to draw formulas in the TextKit renderer.
-12. A rule for a formula's rendered text across the two iOS renderers. In the engine it is the text that [Rendered text](#rendered-text) defines. In the TextKit renderer the content of an inline formula becomes one U+FFFC for each attachment between the same isolate characters, and a display formula is one U+FFFC. Piece entries count the engine's rendered text, and the tests that compare selections in both renderers compare source ranges, which the two share.
-13. A layout input that leaves a waiting record out. It gives the offset of the record's start in the rendered text, and the paragraph lays out only up to it. Setting or clearing it gives the paragraph a new input version without an append, so layout, geometry and accessibility change in one commit when the platform's cap expires.
+11. A layout input that leaves a waiting record out. It gives the offset of the record's start in the rendered text, and the paragraph lays out only up to it. Setting or clearing it gives the paragraph a new input version without an append, so layout, geometry and accessibility change in one commit when the platform's cap expires.
 
 ## Drawing
 
@@ -469,7 +465,7 @@ A formula is one unit for selection. The caret stops at its outer edges, which a
 
 Copying gives each formula as its TeX source with the delimiters the reply used, such as `$x^2$` or `\(x^2\)`, so a paste into a Markdown editor or a chat keeps the math. Copy maps the rendered text back to the source through the segments. Each segment of an inline formula copies as the source it covers, so U+2066 and U+2069 copy as the delimiters they stand for, except that the `\|` segment of a table cell copies as the `|` it shows. A formula that is still open copies its whole source range, including what the core holds back, and so has no closing delimiter. A waiting record that shows copies the source that its segments show. A display formula copies its delimiters from its record and keeps its lines, without the markers of its containers, and a fenced formula copies as a fence with the info string `math`, made of more backticks than any run of backticks in its content. A selection of one formula alone copies with its delimiters too, as copy-tex does. Copying MathML as rich text is left out of this design.
 
-`text(in:)`, which Look Up, Translate and Share read, returns the rendered text, so its offsets agree with every other `UITextInput` position. For an inline formula that is its TeX content between the two isolate characters. A host that embeds documents copies through the query that request 7 adds. In the TextKit renderer an attachment is one U+FFFC in that text, so there they see no formula. The tokenizer that a double tap uses treats a formula as one word. A copy gives a formula's source with its delimiters, so a formula is the one thing whose copy differs from the text the reader sees, and Step 4 adds that exception to the rule in [Engineering.md](Engineering.md#accessibility).
+`text(in:)`, which Look Up, Translate and Share read, returns the rendered text, so its offsets agree with every other `UITextInput` position. For an inline formula that is its TeX content between the two isolate characters. A host that embeds documents copies through the query that request 7 adds. The tokenizer that a double tap uses treats a formula as one word. A copy gives a formula's source with its delimiters, so a formula is the one thing whose copy differs from the text the reader sees, and Step 4 adds that exception to the rule in [Engineering.md](Engineering.md#accessibility).
 
 On the web, the browser would copy the characters of the MathML, so Firefox pastes (x+y)/2 as "x+y2" ([bug 1277701](https://bugzilla.mozilla.org/show_bug.cgi?id=1277701), open on 2026-12-15). The web build handles the copy event and writes the same text as the native platforms.
 
@@ -510,21 +506,6 @@ On Android, TalkBack reads a content description that the platform assembles fro
 On the web, screen readers read the MathML. VoiceOver with Safari reads it, NVDA has built in MathCAT since 2026.1, and JAWS reads it through MathCAT in English and Spanish (2026-12-15).
 
 Formulas scale with their text at every Dynamic Type size. Their colors are color roles, so dark mode and Increase Contrast apply. Nothing in a formula animates, and Smart Invert treats it as text.
-
-## Before the new renderer
-
-Until Step 4, the platform views keep math off, so readers keep seeing what they see today.
-
-Step 4 brings typesetting, copy and VoiceOver to the TextKit renderer together. The renderer asks the core for each formula's box and display list through the C ABI and draws them with Core Graphics, through the path that request 11 asks the engine to build. It does so where it lays out the formula's block, which is on the main actor in the jobs that the renderer already slices to stay within a frame, and the budgets below hold there.
-
-- A formula reaches layout whole. The renderer's layout units, which today split a `math` block into runs of 32 source lines, keep each formula in one unit, however many lines it has. A formula past a limit lays out as text, so its lines split into runs of 32 as a code block's do.
-- The renderer leaves a waiting record out of its attributed string while the platform hides it, and installs the paragraph's new layout with its block, as it installs an append's results, when the cap expires.
-- An inline formula that fits within the text width is one `NSTextAttachment`, so TextKit moves it whole to the next line, as the core's line breaker does. A wider formula is one attachment for each of its pieces, so TextKit wraps it only between pieces. An attachment's bounds are its box with the baseline at the box's depth. The attachments sit inside a left-to-right isolate, so they keep their order in a right-to-left paragraph.
-- A display formula is a block as tall as its box's height and depth together.
-- A display formula wider than the text width, or a piece wider than the line, is drawn into a view that scrolls sideways. The surface mounts that view over the attachment's frame, as it mounts a code card's scroll view over a code block today, because TextKit's line fragments are drawn into images that cannot scroll.
-- TextKit treats an attachment as one character. The renderer widens a selection that touches one attachment to every attachment of its formula, moves the caret and places a hit across the formula's whole span, copies the formula as its source, and splits its VoiceOver elements around each formula.
-
-That is a large addition to a renderer that has no attachments today, and most of it goes away when TextKit leaves. The open decision at the top asks whether to build it or to let math wait for Step 5. The step is proved on a phone with an alignment longer than 32 lines, a short formula that moves whole to the next line, an inline piece that scrolls sideways, a visible selection across formulas, and a change of appearance and of Dynamic Type size while a reply streams.
 
 ## Budgets
 
@@ -578,17 +559,16 @@ The accessibility tests compare each formula's `AXMathExpression` with the expec
 
 ## Steps
 
-Math arrives in seven steps. Each is one or more pull requests, each can be verified on its own, and each leaves the library releasable. Steps 1 to 3 change nothing that an app's readers see.
+Math arrives in six steps. Each is one or more pull requests, each can be verified on its own, and each leaves the library releasable. Steps 1 to 3 change nothing that an app's readers see.
 
 1. Parser and patch format, after #82 merges. The core recognizes math as this design describes, with the delimiter set in Rust and the C ABI and as SPI in Swift, while the platform views keep math off.
 2. Math lists. The new crate turns TeX into math lists, MathML, the accessibility tree and the spoken form, within its limits.
-3. Layout. The layout crate typesets math lists, once the engine's layout step brings the font provider, the shaper, the display list and requests 1 to 6, 9, 10 and 13.
-4. iOS with TextKit, if the open decision chooses it. It needs the engine's Core Graphics drawing path. Formulas typeset, select, copy and read aloud in the TextKit renderer, math turns on by default, and the Swift options become public.
-5. iOS with Metal, together with the engine's interaction step, its step 4, because formulas need the selection, hit testing and accessibility that step brings. Formulas typeset, select, copy and read aloud in the Metal renderer, and math turns on by default there, with public Swift options, if Step 4 did not.
-6. The web, once the web build exists.
-7. Android, once its renderer exists.
+3. Layout. The layout crate typesets math lists, once the engine's layout step brings the font provider, the shaper, the display list and requests 1 to 6 and 9 to 11.
+4. iOS with Metal, together with the engine's interaction step, its step 4, because formulas need the selection, hit testing and accessibility that step brings. Formulas typeset, select, copy and read aloud in the Metal renderer, math turns on by default, and the Swift options become public.
+5. The web, once the web build exists.
+6. Android, once its renderer exists.
 
-Whichever of Steps 4 and 5 turns math on by default waits for the VoiceOver check and the measurement of `100$` in [Open decisions](#open-decisions).
+Step 4 waits for the VoiceOver check and the measurement of `100$` in [Open decisions](#open-decisions).
 
 ## Alternatives
 
