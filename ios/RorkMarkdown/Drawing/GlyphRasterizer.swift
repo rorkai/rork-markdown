@@ -212,7 +212,9 @@ package enum GlyphRasterizer {
     /// Other fonts can draw outside both bounds too. On iOS 26.1, PingFang SC drew part of a glyph
     /// of `文字` outside them at 17 points (simulator, 2026-12-16). If an outline glyph's ink
     /// reaches the edge of the area it was drawn into, the glyph is drawn again with a wider
-    /// margin, up to three times and while the area stays within ``maximumSide``.
+    /// margin, up to three times. The margin stops growing where the area would exceed
+    /// ``maximumSide``. If the ink still reaches the edge then, the method returns `nil` instead
+    /// of a bitmap that misses part of the glyph.
     ///
     /// - Parameters:
     ///   - glyph: The glyph's index in `font`.
@@ -222,7 +224,8 @@ package enum GlyphRasterizer {
     ///   - scale: The number of device pixels in a point.
     /// - Returns: The bitmap. It is empty for a glyph that paints no pixel. It is `nil` if the
     ///   bitmap or the area that the glyph is drawn into would be wider or taller than
-    ///   ``maximumSide``, or if Core Graphics cannot create its context.
+    ///   ``maximumSide``, if an outline glyph's ink still reaches the edge of the widest area,
+    ///   or if Core Graphics cannot create its context.
     package static func bitmap(
         of glyph: CGGlyph,
         in font: CTFont,
@@ -266,15 +269,18 @@ package enum GlyphRasterizer {
         else {
             return nil
         }
+        let side = CGFloat(maximumSide - 2 * padding - 2) / scale
+        let widestMargin = (side - max(bounds.width, bounds.height)) / 2
         var retries = 0
         while !isColor, drawn.inkReachesEdge, retries < maximumRetries {
-            margin += max(margin, step)
             retries += 1
+            let wider = min(margin + max(margin, step), widestMargin)
             guard
-                let wider = Self.drawing(
+                wider > margin,
+                let next = Self.drawing(
                     glyph,
                     in: font,
-                    area: area(margin),
+                    area: area(wider),
                     isColor: isColor,
                     subpixelPosition: subpixelPosition,
                     scale: scale
@@ -282,7 +288,11 @@ package enum GlyphRasterizer {
             else {
                 break
             }
-            drawn = wider
+            margin = wider
+            drawn = next
+        }
+        if !isColor, drawn.inkReachesEdge {
+            return nil
         }
         guard let ink = drawn.ink else {
             return emptyBitmap(isColor: isColor)

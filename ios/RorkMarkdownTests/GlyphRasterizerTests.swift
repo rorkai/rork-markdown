@@ -174,6 +174,39 @@ private func expectInkKept(of text: String, in font: CTFont, scale: CGFloat) thr
     }
 }
 
+@Test(
+    "A glyph that draws outside every bounds its font reports keeps all its ink or returns nil",
+    arguments: [CGFloat(2), CGFloat(3)]
+)
+func inkOutsideTheBoundsIsKept(scale: CGFloat) throws {
+    for size in [CGFloat(17), 120] {
+        let font = CTFontCreateWithName("PingFangSC-Regular" as CFString, size, nil)
+        for glyph in glyphs(of: "文字", in: font) {
+            let point = CGPoint(x: 30, y: 150)
+            let canvas = Canvas(scale: scale, points: 200)
+            let drawn = try #require(
+                canvas.inkBounds(of: canvas.drawing(glyph, font: font, at: point))
+            )
+            guard
+                let bitmap = GlyphRasterizer.bitmap(
+                    of: glyph,
+                    in: font,
+                    subpixelPosition: 0,
+                    scale: scale
+                )
+            else {
+                continue
+            }
+            let origin = try #require(bitmap.metrics.originPixel(forGlyphAt: point, scale: scale))
+            let copied = try #require(canvas.inkBounds(of: canvas.copying(bitmap, to: origin)))
+            #expect(
+                copied.insetBy(dx: -1, dy: -1).contains(drawn),
+                "glyph \(glyph) at \(size) points, Core Text ink \(drawn), bitmap ink \(copied)"
+            )
+        }
+    }
+}
+
 @Test("A regional indicator without its pair is an outline in the text color, not a color image")
 func loneRegionalIndicatorsAreOutlines() throws {
     let font = CTFontCreateWithName("AppleColorEmoji" as CFString, 17, nil)
