@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use read_fonts::TableProvider;
 use read_fonts::model::{self, Blob, Source};
-use read_fonts::tables::bitmap::BitmapContent;
+use read_fonts::tables::bitmap::{BitmapContent, BitmapData};
 use read_fonts::tables::cbdt::Cbdt;
 use read_fonts::tables::cblc::Cblc;
 use read_fonts::tables::cmap::{Cmap, CmapSubtable, MapVariant, PlatformId};
@@ -44,9 +44,19 @@ pub type TableData = Arc<dyn AsRef<[u8]> + Send + Sync>;
 #[derive(Clone)]
 pub struct Font {
     font: model::Font,
-    /// The index of the `cmap` subtable that maps characters directly, set only when read-fonts
-    /// would read a symbol subtable in a way that Core Text does not.
-    direct_subtable: Option<usize>,
+    subtable: Subtable,
+}
+
+/// The `cmap` subtable that maps characters, which is the one that Core Text reads.
+#[derive(Clone, Copy)]
+enum Subtable {
+    /// The subtable that read-fonts chooses, read the way read-fonts reads it.
+    Chosen,
+    /// The subtable at this index, read directly, where read-fonts would read a symbol
+    /// subtable in a way that Core Text does not.
+    Direct(usize),
+    /// A format 10 subtable, which Core Text does not read, so that no character has a glyph.
+    Unread,
 }
 
 impl Font {
@@ -55,8 +65,8 @@ impl Font {
     /// `table` takes a table's tag, such as `*b"cmap"`, and returns the table's bytes, or `None`
     /// when the font has no such table. The font calls it at most once for each tag, the first
     /// time it needs that table, on whichever thread needs it. It never asks for a `DMAP` table,
-    /// because Core Text maps characters without one. The font keeps the bytes for as long as the
-    /// font or one of its clones lives.
+    /// because Core Text maps characters without one (macOS 27.0.1, 2026-12-16). The font keeps
+    /// the bytes for as long as the font or one of its clones lives.
     ///
     /// # Errors
     ///
@@ -81,29 +91,52 @@ impl Font {
                 })
             })
             .ok_or(Error::MissingCharacterMap)?;
-        let direct_subtable = font
+        let subtable = font
             .tables()
             .cmap()
-            .ok()
-            .and_then(|cmap| direct_subtable(&cmap));
-        Ok(Self {
-            font,
-            direct_subtable,
+            .map_or(Subtable::Chosen, |cmap| subtable(&cmap));
+        Ok(Self { font, subtable })
+    }
+
+    /// Returns the glyph that Core Text draws for `character` in this font, or `None` when the
+    /// font has none and Core Text would take the character from another font.
+    ///
+    /// The glyph comes from one subtable of the font's character map, the one that Core Text
+    /// reads. When the character map has a Unicode subtable, only that subtable answers, even
+    /// when a Windows symbol subtable also lists the character. A font whose only map is a symbol
+    /// subtable in format 4 also gives a character from U+0000 to U+00FF the glyph that the
+    /// subtable lists from U+F000 to U+F0FF. When the subtable that answers is in format 10, no
+    /// character has a glyph, even one that another subtable lists. Glyph ids are 16 bits, as in
+    /// the display list and in Core Text, so a glyph above 65,535 counts as none.
+    ///
+    /// When the subtable gives a character no glyph, Core Text draws the glyph of a stand-in
+    /// character, and so does this method. It tries the stand-ins in order.
+    ///
+    /// | Character | Stand-ins |
+    /// |---|---|
+    /// | U+0009, U+000A, U+000D, U+00A0, U+2028, U+2029 | U+0020 |
+    /// | U+2010 | U+002D |
+    /// | U+2011 | U+2010, U+002D |
+    /// | U+A789 | U+003A |
+    /// | U+2060 | U+200B, U+FEFF |
+    /// | U+FEFF | U+200B |
+    ///
+    /// Every rule here follows Core Text on macOS 27.0.1, observed on 2026-12-15 and
+    /// 2026-12-16.
+    #[must_use]
+    pub fn glyph(&self, character: char) -> Option<u16> {
+        self.mapped_glyph(character).or_else(|| {
+            stand_ins(character)
+                .iter()
+                .find_map(|stand_in| self.mapped_glyph(*stand_in))
         })
     }
 
-    /// Returns the glyph that the font's character map gives `character`, or `None` when it
-    /// gives none.
-    ///
-    /// When the character map has a Unicode subtable, only that subtable answers, as in Core
-    /// Text, even when a Windows symbol subtable also lists the character. As in Core Text too, a
-    /// font whose only map is a symbol subtable in format 4 also gives a character from U+0000
-    /// to U+00FF the glyph that the subtable lists from U+F000 to U+F0FF. Glyph ids are 16 bits,
-    /// as in the display list and in Core Text, so a glyph above 65,535 counts as none.
-    #[must_use]
-    pub fn glyph(&self, character: char) -> Option<u16> {
-        let glyph = match self.direct_subtable {
-            Some(index) => {
+    /// Returns the glyph that the character map's subtable lists for `character`.
+    fn mapped_glyph(&self, character: char) -> Option<u16> {
+        let glyph = match self.subtable {
+            Subtable::Chosen => self.font.charmap().map_unicode(character),
+            Subtable::Direct(index) => {
                 let cmap = self.font.tables().cmap().ok()?;
                 let record = cmap.encoding_records().get(index)?;
                 record
@@ -111,7 +144,7 @@ impl Font {
                     .ok()?
                     .map_codepoint(character)
             }
-            None => self.font.charmap().map_unicode(character),
+            Subtable::Unread => None,
         };
         glyph_id(glyph.filter(|glyph| *glyph != GlyphId::NOTDEF)?)
     }
@@ -137,10 +170,12 @@ impl Font {
     /// A glyph is a color glyph when the font has an image for it in its `sbix` or `CBDT` table,
     /// color layers for it in its `COLR` table, or a document for it in its `SVG ` table, as
     /// [`Run::has_color_glyphs`](crate::display_list::Run::has_color_glyphs) defines. An entry
-    /// whose image, layers or document is empty or missing does not count. An `sbix` entry that
-    /// names another glyph's image, or a `CBDT` image built from other glyphs' images, counts
-    /// when one of those images is there. A color font such as Apple Color Emoji also holds
-    /// glyphs that are not color glyphs.
+    /// whose image, layers or document is empty or missing does not count. Artwork that uses other
+    /// glyphs' artwork counts when that artwork is there, such as an `sbix` entry that names
+    /// another glyph's image, a `CBDT` image built from other glyphs' images, or `COLR` layers
+    /// that paint another color glyph. Only the first 64 images and paints that such references
+    /// reach count, so references that form a cycle add no artwork. A color font such as Apple
+    /// Color Emoji also holds glyphs that are not color glyphs.
     #[must_use]
     pub fn is_color_glyph(&self, glyph: u16) -> bool {
         let glyph = GlyphId::from(glyph);
@@ -204,45 +239,75 @@ const UNICODE_SUBTABLES: [(PlatformId, u16); 8] = [
     (PlatformId::Unicode, 0),
 ];
 
-fn direct_subtable(cmap: &Cmap<'_>) -> Option<usize> {
-    let (index, record, subtable) = cmap.best_subtable()?;
-    if !record.is_symbol() {
-        return None;
+fn subtable(cmap: &Cmap<'_>) -> Subtable {
+    let Some((index, record, chosen)) = cmap.best_subtable() else {
+        return Subtable::Chosen;
+    };
+    let (read, subtable) = if !record.is_symbol() {
+        (chosen, Subtable::Chosen)
+    } else if let Some((unicode_index, unicode)) = unicode_subtable(cmap) {
+        (unicode, Subtable::Direct(unicode_index))
+    } else if matches!(chosen, CmapSubtable::Format4(_)) {
+        (chosen, Subtable::Chosen)
+    } else {
+        (chosen, Subtable::Direct(usize::from(index)))
+    };
+    if matches!(read, CmapSubtable::Format10(_)) {
+        Subtable::Unread
+    } else {
+        subtable
     }
-    unicode_subtable(cmap)
-        .or_else(|| (!matches!(subtable, CmapSubtable::Format4(_))).then_some(usize::from(index)))
 }
 
-fn unicode_subtable(cmap: &Cmap<'_>) -> Option<usize> {
+fn unicode_subtable<'a>(cmap: &Cmap<'a>) -> Option<(usize, CmapSubtable<'a>)> {
     let records = cmap.encoding_records();
     UNICODE_SUBTABLES.iter().find_map(|(platform, encoding)| {
-        records.iter().position(|record| {
-            record.platform_id() == *platform
-                && record.encoding_id() == *encoding
-                && record.subtable(cmap.offset_data()).is_ok_and(|subtable| {
-                    matches!(
-                        subtable,
-                        CmapSubtable::Format0(_)
-                            | CmapSubtable::Format4(_)
-                            | CmapSubtable::Format6(_)
-                            | CmapSubtable::Format10(_)
-                            | CmapSubtable::Format12(_)
-                            | CmapSubtable::Format13(_)
-                    )
-                })
+        records.iter().enumerate().find_map(|(index, record)| {
+            if record.platform_id() != *platform || record.encoding_id() != *encoding {
+                return None;
+            }
+            let subtable = record.subtable(cmap.offset_data()).ok()?;
+            matches!(
+                subtable,
+                CmapSubtable::Format0(_)
+                    | CmapSubtable::Format4(_)
+                    | CmapSubtable::Format6(_)
+                    | CmapSubtable::Format10(_)
+                    | CmapSubtable::Format12(_)
+                    | CmapSubtable::Format13(_)
+            )
+            .then_some((index, subtable))
         })
     })
 }
 
+/// Returns the characters whose glyphs Core Text draws for `character` when the font has no
+/// glyph for it, in the order that Core Text tries them.
+fn stand_ins(character: char) -> &'static [char] {
+    match character {
+        '\t' | '\n' | '\r' | '\u{A0}' | '\u{2028}' | '\u{2029}' => &[' '],
+        '\u{2010}' => &['-'],
+        '\u{2011}' => &['\u{2010}', '-'],
+        '\u{A789}' => &[':'],
+        '\u{2060}' => &['\u{200B}', '\u{FEFF}'],
+        '\u{FEFF}' => &['\u{200B}'],
+        _ => &[],
+    }
+}
+
+/// The most images or paints that the layout reads for one color glyph, which stops it on a font
+/// whose references to other glyphs' artwork form a cycle.
+const REFERENCE_LIMIT: u8 = 64;
+
 fn has_sbix_image(sbix: &Sbix<'_>, glyph: GlyphId) -> bool {
-    let dupe = Tag::new(b"dupe");
+    let names_glyph = |kind: Tag| kind == Tag::new(b"dupe") || kind == Tag::new(b"flip");
     sbix.strikes().iter().any(|strike| {
         strike.is_ok_and(|strike| match sbix_entry(&strike, glyph) {
-            Some((kind, data)) if kind == dupe => data
+            Some((kind, data)) if names_glyph(kind) => data
                 .get(..2)
                 .and_then(|id| <[u8; 2]>::try_from(id).ok())
                 .and_then(|id| sbix_entry(&strike, GlyphId::from(u16::from_be_bytes(id))))
-                .is_some_and(|(kind, _)| kind != dupe),
+                .is_some_and(|(kind, _)| !names_glyph(kind)),
             Some(_) => true,
             None => false,
         })
@@ -262,35 +327,32 @@ fn has_cbdt_image(cblc: &Cblc<'_>, cbdt: &Cbdt<'_>, glyph: GlyphId) -> bool {
                 .and_then(|location| cbdt.data(&location))
                 .ok()
         };
-        let has_pixels = |glyph: GlyphId| {
-            bitmap(glyph).is_some_and(
-                |bitmap| matches!(bitmap.content, BitmapContent::Data(_, data) if !data.is_empty()),
-            )
-        };
-        bitmap(glyph).is_some_and(|bitmap| match bitmap.content {
-            BitmapContent::Data(_, data) => !data.is_empty(),
-            BitmapContent::Composite(components) => components
-                .iter()
-                .any(|component| has_pixels(GlyphId::from(component.glyph_id()))),
-        })
+        let mut budget = REFERENCE_LIMIT;
+        has_pixels(&bitmap, glyph, &mut budget)
+    })
+}
+
+fn has_pixels<'a>(
+    bitmap: &impl Fn(GlyphId) -> Option<BitmapData<'a>>,
+    glyph: GlyphId,
+    budget: &mut u8,
+) -> bool {
+    let Some(rest) = budget.checked_sub(1) else {
+        return false;
+    };
+    *budget = rest;
+    bitmap(glyph).is_some_and(|image| match image.content {
+        BitmapContent::Data(_, data) => !data.is_empty(),
+        BitmapContent::Composite(components) => components
+            .iter()
+            .any(|component| has_pixels(bitmap, GlyphId::from(component.glyph_id()), budget)),
     })
 }
 
 fn has_colr_layers(colr: &Colr<'_>, glyph: GlyphId) -> bool {
-    let has_v1_paint = colr
-        .v1_base_glyph(glyph)
-        .is_some_and(|(paint, _)| match paint {
-            Paint::ColrLayers(layers) => {
-                let end = u64::from(layers.first_layer_index()) + u64::from(layers.num_layers());
-                layers.num_layers() > 0
-                    && colr
-                        .layer_list()
-                        .and_then(Result::ok)
-                        .is_some_and(|list| end <= u64::from(list.num_layers()))
-            }
-            _ => true,
-        });
-    has_v1_paint
+    let mut budget = REFERENCE_LIMIT;
+    colr.v1_base_glyph(glyph)
+        .is_some_and(|(paint, _)| has_paint(colr, &paint, &mut budget))
         || colr.v0_base_glyph(glyph).is_some_and(|layers| {
             !layers.is_empty()
                 && colr
@@ -298,4 +360,28 @@ fn has_colr_layers(colr: &Colr<'_>, glyph: GlyphId) -> bool {
                     .and_then(Result::ok)
                     .is_some_and(|records| layers.end <= records.len())
         })
+}
+
+/// Returns whether `paint` draws something, after following the layers and color glyphs that
+/// it paints.
+fn has_paint(colr: &Colr<'_>, paint: &Paint<'_>, budget: &mut u8) -> bool {
+    let Some(rest) = budget.checked_sub(1) else {
+        return false;
+    };
+    *budget = rest;
+    match paint {
+        Paint::ColrLayers(layers) => {
+            let first = usize::try_from(layers.first_layer_index()).unwrap_or(usize::MAX);
+            (0..usize::from(layers.num_layers())).any(|offset| {
+                first
+                    .checked_add(offset)
+                    .and_then(|index| colr.v1_layer(index))
+                    .is_some_and(|(layer, _)| has_paint(colr, &layer, budget))
+            })
+        }
+        Paint::ColrGlyph(reference) => colr
+            .v1_base_glyph(reference.glyph_id().into())
+            .is_some_and(|(base, _)| has_paint(colr, &base, budget)),
+        _ => true,
+    }
 }

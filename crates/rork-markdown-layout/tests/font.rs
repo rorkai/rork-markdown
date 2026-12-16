@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 
 use rork_markdown_layout::font::{Error, Font, TableData};
 
-const GLYPH_COUNT: u16 = 10;
+const GLYPH_COUNT: u16 = 12;
 
 type Tables = Vec<([u8; 4], Vec<u8>)>;
 
@@ -68,6 +68,18 @@ fn format_4(character: u16, glyph: u16) -> Vec<u8> {
         &1_u16.to_be_bytes(),
         &0_u16.to_be_bytes(),
         &0_u16.to_be_bytes(),
+    ])
+}
+
+fn format_10(character: u32, glyph: u16) -> Vec<u8> {
+    bytes(&[
+        &10_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &22_u32.to_be_bytes(),
+        &0_u32.to_be_bytes(),
+        &character.to_be_bytes(),
+        &1_u32.to_be_bytes(),
+        &glyph.to_be_bytes(),
     ])
 }
 
@@ -245,10 +257,47 @@ fn colr(layer_count: u16) -> Vec<u8> {
     table
 }
 
-/// Returns a version 1 `COLR` table whose paint for glyph 6 is `layer_count` layers from the
-/// start of a layer list that holds one layer, or that has no layer list.
-fn colr_v1(layer_count: u8, has_layer_list: bool) -> Vec<u8> {
-    let layer_list_offset = if has_layer_list { 50_u32 } else { 0 };
+/// Returns a `PaintColrLayers` paint of `count` layers from `first` in the layer list.
+fn layers(first: u32, count: u8) -> Vec<u8> {
+    bytes(&[&[1, count], &first.to_be_bytes()])
+}
+
+/// Returns a `PaintSolid` paint in the palette's first color.
+fn solid() -> Vec<u8> {
+    bytes(&[&[2], &0_u16.to_be_bytes(), &0x4000_u16.to_be_bytes()])
+}
+
+/// Returns a `PaintColrGlyph` paint, which paints the color glyph of `glyph`.
+fn colr_glyph(glyph: u16) -> Vec<u8> {
+    bytes(&[&[11], &glyph.to_be_bytes()])
+}
+
+/// Returns a version 1 `COLR` table that gives each of `glyphs`, in glyph order, its paint, and
+/// whose layer list holds `layers`, or that has no layer list when `layers` is empty.
+fn colr_v1(glyphs: &[(u16, Vec<u8>)], layers: &[Vec<u8>]) -> Vec<u8> {
+    let count = |items: usize| u32::try_from(items).unwrap_or(0);
+    let mut base_glyphs = count(glyphs.len()).to_be_bytes().to_vec();
+    let mut paints = Vec::new();
+    for (glyph, paint) in glyphs {
+        let offset = 4 + 6 * count(glyphs.len()) + length(&paints);
+        base_glyphs.extend(bytes(&[&glyph.to_be_bytes(), &offset.to_be_bytes()]));
+        paints.extend(paint);
+    }
+    base_glyphs.extend(paints);
+    let mut layer_list = count(layers.len()).to_be_bytes().to_vec();
+    let mut layer_paints = Vec::new();
+    for paint in layers {
+        let offset = 4 + 4 * count(layers.len()) + length(&layer_paints);
+        layer_list.extend(offset.to_be_bytes());
+        layer_paints.extend(paint);
+    }
+    layer_list.extend(layer_paints);
+    let layer_list_offset = if layers.is_empty() {
+        layer_list.clear();
+        0
+    } else {
+        34 + length(&base_glyphs)
+    };
     bytes(&[
         &1_u16.to_be_bytes(),
         &0_u16.to_be_bytes(),
@@ -260,16 +309,8 @@ fn colr_v1(layer_count: u8, has_layer_list: bool) -> Vec<u8> {
         &0_u32.to_be_bytes(),
         &0_u32.to_be_bytes(),
         &0_u32.to_be_bytes(),
-        &1_u32.to_be_bytes(),
-        &6_u16.to_be_bytes(),
-        &10_u32.to_be_bytes(),
-        &[1, layer_count],
-        &0_u32.to_be_bytes(),
-        &1_u32.to_be_bytes(),
-        &8_u32.to_be_bytes(),
-        &[2],
-        &0_u16.to_be_bytes(),
-        &0x4000_u16.to_be_bytes(),
+        &base_glyphs,
+        &layer_list,
     ])
 }
 
@@ -363,6 +404,55 @@ fn only_a_format_4_symbol_subtable_maps_ascii_to_private_use() {
 }
 
 #[test]
+fn a_format_10_subtable_gives_no_glyphs() {
+    let preferred = font_with_character_map(character_map(&[
+        ((0, 4), format_10(0x1F600, 5)),
+        ((3, 1), format_4(0x41, 1)),
+    ]))
+    .expect("the font has a character map");
+    assert_eq!(preferred.glyph('\u{1F600}'), None);
+    assert_eq!(preferred.glyph('A'), None);
+    let after_format_12 = font_with_character_map(character_map(&[
+        ((3, 10), format_12(&[(0x41, 1)])),
+        ((3, 10), format_10(0x1F600, 5)),
+    ]))
+    .expect("the font has a character map");
+    assert_eq!(after_format_12.glyph('A'), Some(1));
+    assert_eq!(after_format_12.glyph('\u{1F600}'), None);
+}
+
+#[test]
+fn a_missing_character_takes_the_glyph_of_its_stand_in() {
+    let font = font_with_character_map(character_map(&[(
+        (3, 10),
+        format_12(&[
+            (0x09, 6),
+            (0x20, 1),
+            (0x2D, 2),
+            (0x3A, 3),
+            (0x200B, 4),
+            (0xFEFF, 5),
+        ]),
+    )]))
+    .expect("the font has a character map");
+    let characters = [
+        '\t', '\n', '\r', '\u{A0}', '\u{2028}', '\u{2029}', '\u{2010}', '\u{2011}', '\u{A789}',
+        '\u{2060}', '\u{FEFF}', '\u{2012}',
+    ];
+    let glyphs: Vec<Option<u16>> = characters.iter().map(|c| font.glyph(*c)).collect();
+    let expected = [6, 1, 1, 1, 1, 1, 2, 2, 3, 4, 5].map(Some);
+    assert_eq!(glyphs[..11], expected);
+    assert_eq!(glyphs[11], None);
+    let hyphen = font_with_character_map(character_map(&[(
+        (3, 10),
+        format_12(&[(0x2D, 2), (0x2010, 7), (0xFEFF, 5)]),
+    )]))
+    .expect("the font has a character map");
+    assert_eq!(hyphen.glyph('\u{2011}'), Some(7));
+    assert_eq!(hyphen.glyph('\u{2060}'), Some(5));
+}
+
+#[test]
 fn a_delta_map_does_not_change_glyphs() {
     let dmap = character_map(&[((3, 10), format_12(&[(0x41, 8)]))]);
     let font = font_replacing(vec![(*b"DMAP", dmap)]).expect("the font has a character map");
@@ -390,30 +480,39 @@ fn each_color_format_marks_its_own_glyphs() {
 
 #[test]
 fn a_color_glyph_can_use_other_glyphs_artwork() {
-    let (cblc, cbdt) = bitmaps(&[(5, png_image()), (9, composite_image(&[5]))]);
+    let (cblc, cbdt) = bitmaps(&[
+        (5, png_image()),
+        (8, composite_image(&[5])),
+        (9, composite_image(&[8])),
+    ]);
     let font = font_replacing(vec![
         (
             *b"sbix",
             sbix(&[
                 (2, *b"png ", PNG_SIGNATURE.to_vec()),
                 (3, *b"dupe", 2_u16.to_be_bytes().to_vec()),
+                (10, *b"flip", 2_u16.to_be_bytes().to_vec()),
             ]),
         ),
         (*b"CBLC", cblc),
         (*b"CBDT", cbdt),
-        (*b"COLR", colr_v1(1, true)),
+        (
+            *b"COLR",
+            colr_v1(&[(4, layers(0, 1)), (6, colr_glyph(4))], &[solid()]),
+        ),
     ])
     .expect("the font has a character map");
     let color: Vec<u16> = (0..GLYPH_COUNT)
         .filter(|glyph| font.is_color_glyph(*glyph))
         .collect();
-    assert_eq!(color, [2, 3, 5, 6, 7, 9]);
+    assert_eq!(color, [2, 3, 4, 5, 6, 7, 8, 9, 10]);
 }
 
 #[test]
 fn color_tables_without_artwork_mark_no_glyph() {
     let (cblc, cbdt) = bitmaps(&[(5, png_image())]);
     let (composite_cblc, composite_cbdt) = bitmaps(&[(9, composite_image(&[4]))]);
+    let (cycle_cblc, cycle_cbdt) = bitmaps(&[(9, composite_image(&[9]))]);
     let cases: Vec<(Tables, u16)> = vec![
         (vec![(*b"sbix", sbix(&[(3, *b"png ", Vec::new())]))], 3),
         (
@@ -430,14 +529,35 @@ fn color_tables_without_artwork_mark_no_glyph() {
             )],
             3,
         ),
+        (
+            vec![(
+                *b"sbix",
+                sbix(&[(3, *b"flip", 9_u16.to_be_bytes().to_vec())]),
+            )],
+            3,
+        ),
         (vec![(*b"CBLC", cblc), (*b"CBDT", cbdt[..4].to_vec())], 5),
         (
             vec![(*b"CBLC", composite_cblc), (*b"CBDT", composite_cbdt)],
             9,
         ),
+        (vec![(*b"CBLC", cycle_cblc), (*b"CBDT", cycle_cbdt)], 9),
         (vec![(*b"COLR", colr(0))], 6),
-        (vec![(*b"COLR", colr_v1(0, true))], 6),
-        (vec![(*b"COLR", colr_v1(1, false))], 6),
+        (
+            vec![(*b"COLR", colr_v1(&[(6, layers(0, 0))], &[solid()]))],
+            6,
+        ),
+        (vec![(*b"COLR", colr_v1(&[(6, layers(0, 1))], &[]))], 6),
+        (
+            vec![(*b"COLR", colr_v1(&[(6, layers(0, 1))], &[vec![255]]))],
+            6,
+        ),
+        (vec![(*b"COLR", colr_v1(&[(6, colr_glyph(9))], &[]))], 6),
+        (vec![(*b"COLR", colr_v1(&[(6, colr_glyph(6))], &[]))], 6),
+        (
+            vec![(*b"COLR", colr_v1(&[(6, layers(0, 1))], &[layers(0, 1)]))],
+            6,
+        ),
         (vec![(*b"SVG ", svg(&[]))], 7),
     ];
     for (replaced, glyph) in cases {
