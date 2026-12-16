@@ -90,7 +90,8 @@ pub struct Blocks {
 enum Redo {
     /// The formula falls back, and its delimiter reads as text before this offset.
     FallBack(usize),
-    /// The formula closed after it interrupted a leaf block, which has to close before it.
+    /// The formula closed after it interrupted a paragraph or a table, which has to close before
+    /// it.
     Close,
 }
 
@@ -371,7 +372,8 @@ struct Suspended {
     line: usize,
     model: Checkpoint,
     stack: Vec<Container>,
-    /// The leaf block that the formula interrupted, which goes on if the formula falls back.
+    /// The paragraph or table that the formula interrupted, which goes on if the formula falls
+    /// back.
     open: Open,
     padded: usize,
 }
@@ -538,10 +540,13 @@ impl Blocks {
     /// Starts an empty reply that reads the TeX delimiters in `math` as math.
     ///
     /// `$` and `\(` open an inline formula. `$$`, `\[` and a fenced code block whose info string
-    /// is `math` open a display formula, which is a block of its own in any container. A display
-    /// formula that `$$` or `\[` opened and that a blank line, the end of its container or the
-    /// end of the reply ends before its closing delimiter falls back to what its lines would be
-    /// as text. `docs/Math.md` describes each rule, and `docs/PatchFormat.md` the records.
+    /// is `math` open a display formula, which is a block of its own in any container.
+    ///
+    /// A blank line, the end of the container or the end of the reply can come before the
+    /// closing delimiter of a display formula that `$$` or `\[` opened. The formula then falls
+    /// back. Its opening delimiter becomes text, or the escape of a bracket for `\[`, and its
+    /// lines are read again as Markdown, so an unclosed `$$*x*` shows x in emphasis.
+    /// `docs/Math.md` describes each rule, and `docs/PatchFormat.md` the records.
     #[must_use]
     pub fn with_math(math: MathDelimiters) -> Self {
         let mut model = Model::new();
@@ -1306,8 +1311,9 @@ impl Blocks {
     /// Opens a display formula whose opening delimiter starts the line.
     ///
     /// Unless the formula is known to close, the parser keeps what it needs to read the line
-    /// again as text, and the open leaf block waits instead of closing, because a formula that
-    /// falls back lets that block go on.
+    /// again as text. An open paragraph or table that the line would continue as text waits
+    /// instead of closing, because a formula that falls back lets that block go on, and any other
+    /// leaf block closes, because the line ends it either way.
     fn open_display(&mut self, source: &Source, opener: Opener) {
         let known = self
             .closes
@@ -1317,6 +1323,15 @@ impl Blocks {
         if self.depth_after(kept).1 + DISPLAY_LEVELS > DEPTH_LIMIT + 1 {
             self.plain_text(source);
             return;
+        }
+        let resumes = self.line.started.is_empty()
+            && match self.open {
+                Open::Paragraph(_) => true,
+                Open::Table(_) => self.line.matched == self.stack.len(),
+                _ => false,
+            };
+        if !known && !resumes {
+            self.close_leaf(source);
         }
         let suspended = (!known).then(|| {
             Box::new(Suspended {

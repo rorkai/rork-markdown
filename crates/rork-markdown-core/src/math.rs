@@ -11,7 +11,7 @@ use std::ops::BitOr;
 pub const WAIT_LIMIT: usize = 64;
 
 /// The UTF-16 code units of a formula's source, from its opening delimiter on, past which the
-/// formula lays out as text and the core holds nothing back.
+/// formula lays out as text and the core holds back nothing but a partial closing delimiter.
 pub const SOURCE_LIMIT: usize = 8_192;
 
 /// The longest name of a command whose argument names something, such as `fcolorbox`.

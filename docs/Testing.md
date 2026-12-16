@@ -161,7 +161,12 @@ The FFI crate's `panic-injection` feature makes an export panic while the `RMD_I
 - Examples from the CommonMark spec, and slices of the documents in `fixtures/documents`.
 - Quotes and lists nested deeper than the 63 levels that records allow.
 
-Each case also picks the TeX delimiters that its parser reads as math. Half the cases pick none, a quarter pick all five and the rest pick a random set, and the lines hold formulas, prices, shell parameters, runs of dollar signs, partial control words and openers that never close.
+Each case also picks the TeX delimiters that its parser reads as math. Half the cases pick none, a quarter pick all five and the rest pick a random set. The generated lines also hold these.
+
+- Formulas, and openers that never close.
+- Prices and shell parameters.
+- Runs of dollar signs.
+- Partial control words.
 
 A case cuts each reply into chunks of random sizes, so a chunk may end inside a UTF-8 sequence or between a CR and an LF. Now and then the host loses a patch and catches up with a snapshot, starts a second consumer from a snapshot, resets the reply to a newer generation or pushes after the finish. After each step the reference consumer has applied every patch, and its model, the parser's model and the parser's text equal those of a parser that read the reply so far in one push, or in one push and a finish once the reply has ended. A panic fails the case too.
 

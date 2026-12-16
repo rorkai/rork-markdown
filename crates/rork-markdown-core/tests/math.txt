@@ -799,6 +799,20 @@ block 2
     text 16..17 "y"
 ````````````````````````````````
 
+```````````````````````````````` example unfinished
+> ~~~math
+> x
+$$y
+.
+block 1
+  quote 0..14
+    math 2..14 values=5,0,0,0
+      text 12..14 "x\n"
+block 2
+  math 14..17 flags=1 values=2,0,0,0
+    text 16..17 "y"
+````````````````````````````````
+
 ```````````````````````````````` example
 ~~~math demo
 x
