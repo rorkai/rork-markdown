@@ -1,8 +1,8 @@
-//! Analyzes paragraphs and checks their break opportunities and level runs.
+//! Analyzes paragraphs and checks each result of the analysis.
 
 use std::time::{Duration, Instant};
 
-use rork_markdown_layout::analysis::{Analysis, Analyzer, Error, LevelRun};
+use rork_markdown_layout::analysis::{Analysis, Analyzer, Error, LevelRun, ScriptRun};
 use rork_markdown_layout::display_list::WritingDirection;
 use rork_markdown_layout::display_list::WritingDirection::{LeftToRight, RightToLeft};
 
@@ -112,6 +112,45 @@ fn opportunities_and_level_runs_keep_grapheme_clusters_whole() {
 }
 
 #[test]
+fn characters_without_a_script_of_their_own_take_the_script_of_their_neighbors() {
+    let scripts = |text: &str| {
+        analyzed(text, None).map(|analysis| {
+            analysis
+                .script_runs()
+                .iter()
+                .map(|run| (run.range.clone(), run.script))
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(
+        scripts("12 ab \u{5D0}\u{5D1} 34"),
+        Ok(vec![(0..6, *b"Latn"), (6..13, *b"Hebr")])
+    );
+    assert_eq!(scripts("a\u{93F}"), Ok(vec![(0..4, *b"Latn")]));
+    assert_eq!(scripts("\u{25CC}\u{93F}"), Ok(vec![(0..6, *b"Deva")]));
+    assert_eq!(
+        scripts("ab \u{25CC}\u{93F}"),
+        Ok(vec![(0..3, *b"Latn"), (3..9, *b"Deva")])
+    );
+    assert_eq!(
+        analyzed("12", None).map(|analysis| analysis.script_runs().to_vec()),
+        Ok(vec![ScriptRun {
+            range: 0..2,
+            script: *b"Zyyy"
+        }])
+    );
+}
+
+#[test]
+fn grapheme_boundaries_lie_between_clusters_and_at_both_ends_of_the_text() {
+    let analysis = analyzed("a\u{301}b", None).expect("the text is short");
+    let boundaries: Vec<u32> = (0..=5)
+        .filter(|&offset| analysis.is_grapheme_boundary(offset))
+        .collect();
+    assert_eq!(boundaries, [0, 3, 4]);
+}
+
+#[test]
 fn a_first_strong_isolate_takes_the_direction_of_its_own_first_strong_character() {
     let run = |range, level| LevelRun { range, level };
     let nested =
@@ -205,4 +244,25 @@ fn an_analyzer_prints_no_text_from_earlier_analyses() {
         .analyze("later", None, &mut analysis)
         .expect("the text is short");
     assert!(!format!("{analyzer:?}").contains("earlier"));
+}
+
+#[test]
+fn each_paragraph_resolves_the_scripts_of_its_own_characters() {
+    let scripts = |text: &str| {
+        analyzed(text, None).map(|analysis| {
+            analysis
+                .script_runs()
+                .iter()
+                .map(|run| (run.range.clone(), run.script))
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(
+        scripts("$1\n\u{5D0}"),
+        Ok(vec![(0..3, *b"Zyyy"), (3..5, *b"Hebr")])
+    );
+    assert_eq!(
+        scripts("ab\n12"),
+        Ok(vec![(0..3, *b"Latn"), (3..5, *b"Zyyy")])
+    );
 }
