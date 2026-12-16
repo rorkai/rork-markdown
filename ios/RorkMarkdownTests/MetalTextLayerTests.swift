@@ -37,7 +37,7 @@ func surfaceDrawsPlainUnitsWithMetal() async throws {
 
 @MainActor
 @Test(
-    "A text layer keeps its height while it scrolls to the end, draws again near the edge of its area and goes back to the pool off screen"
+    "A text layer keeps its height while it scrolls to the end of a reply, draws again near the edge of its area and goes back to the pool off screen"
 )
 func textLayerFollowsTheVisibleArea() async throws {
     try await loadSharedGlyphRenderer()
@@ -64,8 +64,7 @@ func textLayerFollowsTheVisibleArea() async throws {
     CATransaction.flush()
     #expect(layer.drawCount == drawCount + 2)
     #expect(layer.frame.height == 1_200)
-    #expect(layer.frame.maxY >= height)
-    #expect(layer.frame.maxY < height + 1)
+    #expect(abs(layer.frame.minY - (height - 1_000)) < 1)
     #expect(MetalTextLayer.drawableResizeCount == resizeCount)
 
     let created = MetalTextLayer.creationCount
@@ -76,6 +75,76 @@ func textLayerFollowsTheVisibleArea() async throws {
     hosted.surface.layoutIfNeeded()
     #expect(hosted.surface.textLayer != nil)
     #expect(MetalTextLayer.creationCount == created)
+}
+
+@MainActor
+@Test("Two long replies that share the screen each get a text layer of their part of it")
+func repliesSharingTheScreenTakeTheirPart() async throws {
+    try await loadSharedGlyphRenderer()
+    let window = try makeWindow()
+    let scrollView = UIScrollView(frame: window.bounds)
+    window.addSubview(scrollView)
+    window.isHidden = false
+    let text = Array(repeating: LayoutSamples.latin, count: 40).joined(separator: "\n\n")
+    var documents: [ReplyDocument] = []
+    var surfaces: [MarkdownSurfaceView] = []
+    var contentHeight: CGFloat = 0
+    for _ in 0..<2 {
+        let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+        document.update(text: text, isComplete: true)
+        await document.layout.laidOut()
+        let surface = MarkdownSurfaceView(
+            frame: CGRect(
+                x: 0,
+                y: contentHeight,
+                width: scrollView.bounds.width,
+                height: document.layout.height
+            )
+        )
+        surface.drawsTextWithMetal = true
+        surface.reply = document.layout
+        scrollView.addSubview(surface)
+        contentHeight += document.layout.height
+        documents.append(document)
+        surfaces.append(surface)
+    }
+    scrollView.contentSize = CGSize(width: scrollView.bounds.width, height: contentHeight)
+    scrollView.contentOffset.y = documents[0].layout.height - 400
+    for surface in surfaces {
+        surface.layoutIfNeeded()
+    }
+    CATransaction.flush()
+    let heights = try surfaces.map { try #require($0.textLayer).frame.height }
+    #expect(heights == [768, 768])
+}
+
+@MainActor
+@Test("A text layer outside a scroll view keeps its height while its view grows by a few lines")
+func textLayerOutsideAScrollViewKeepsItsHeight() async throws {
+    try await loadSharedGlyphRenderer()
+    let window = try makeWindow()
+    window.isHidden = false
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    let surface = MarkdownSurfaceView(
+        frame: CGRect(x: 0, y: 0, width: window.bounds.width, height: 0)
+    )
+    surface.drawsTextWithMetal = true
+    window.addSubview(surface)
+    surface.reply = document.layout
+    var text = ""
+    var viewHeights: [CGFloat] = []
+    var layerHeights: [CGFloat] = []
+    for line in 1...3 {
+        text += "Line \(line).\n\n"
+        document.update(text: text, isComplete: false)
+        await document.layout.laidOut()
+        surface.frame.size.height = document.layout.height
+        surface.layoutIfNeeded()
+        viewHeights.append(surface.bounds.height)
+        layerHeights.append(try #require(surface.textLayer).frame.height)
+    }
+    #expect(viewHeights[0] < viewHeights[1] && viewHeights[1] < viewHeights[2])
+    #expect(layerHeights == [256, 256, 256])
 }
 
 @MainActor

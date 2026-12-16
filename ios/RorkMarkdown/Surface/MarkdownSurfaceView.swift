@@ -680,17 +680,21 @@ package final class MarkdownSurfaceView: UIView {
     /// Updates ``textLayer`` for the visible area and returns whether it draws the units that
     /// ``isDrawnByTextLayer(_:)`` accepts.
     ///
-    /// The layer is one and a half times as tall as the visible area. It covers the reply from a
-    /// quarter of the visible height above the visible area. Near the end of the reply it moves up
-    /// instead of shrinking, and a reply shorter than the layer gets a layer of the reply's height
-    /// rounded up to ``MetalTextLayer/heightStep``. The drawables therefore keep their size while
-    /// the reader scrolls. The layer spans the view's width, and it reaches
+    /// The layer covers the part of the reply within a quarter of the visible height above and
+    /// below the visible area. Its height is that part's height rounded up to a multiple of
+    /// ``MetalTextLayer/heightStep``. If the rounded height comes within a step of the visible
+    /// area's height and both quarters, the layer takes that full height instead. Inside a reply
+    /// the layer therefore keeps the size of its drawables while the reader scrolls. Where the
+    /// area runs past an end of the reply, the layer covers only the reply's part, so two replies
+    /// that share the screen do not each take a full layer. A view outside a scroll view always
+    /// uses the rounded height, so a view that grows with its reply resizes its drawables once
+    /// for each step. The layer spans the view's width, and it reaches
     /// ``textLayerHorizontalMargin`` past a side if the ink that it draws crosses that side.
     ///
     /// The layer keeps what it drew while the visible area, grown by a sixteenth of its height,
     /// stays inside the part of the reply that it covers and its units have the same serials,
-    /// lines and tops. A view whose grown area holds none of the units that the layer draws gives
-    /// its layer back to the pool. If the layer would be taller or wider than a drawable can be,
+    /// lines and tops. A view whose layer would hold none of the units that it draws gives the
+    /// layer back to the pool. If the layer would be taller or wider than a drawable can be,
     /// or the renderer does not draw at the display scale, the view keeps its tiles instead.
     private func updateTextLayer(visible: CGRect, of reply: ReplyLayout, scale: CGFloat) -> Bool {
         guard drawsTextWithMetal else {
@@ -713,10 +717,13 @@ package final class MarkdownSurfaceView: UIView {
             releaseTextLayer()
             return true
         }
-        let height = min(
-            ((visible.height + 2 * verticalMargin) * scale).rounded(.up) / scale,
-            MetalTextLayer.height(covering: reply.height)
-        )
+        let top = (grown.minY * scale).rounded(.down) / scale
+        let bottom = (grown.maxY * scale).rounded(.up) / scale
+        let roundedHeight = MetalTextLayer.height(covering: bottom - top)
+        let fullHeight = ((visible.height + 2 * verticalMargin) * scale).rounded(.up) / scale
+        let height =
+            scrollView != nil && roundedHeight + MetalTextLayer.heightStep > fullHeight
+            ? fullHeight : roundedHeight
         let horizontalMargin = Self.textLayerHorizontalMargin
         let maximumSide = MetalTextLayer.maximumSide(scale: scale)
         guard height <= maximumSide, bounds.width + 2 * horizontalMargin <= maximumSide else {
@@ -731,13 +738,6 @@ package final class MarkdownSurfaceView: UIView {
                 return true
             }
         }
-        let top = max(
-            0,
-            min(
-                (grown.minY * scale).rounded(.down) / scale,
-                ((reply.height - height) * scale).rounded(.up) / scale
-            )
-        )
         let area = CGRect(
             x: bounds.minX,
             y: top,
