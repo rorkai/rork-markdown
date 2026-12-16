@@ -46,7 +46,7 @@ The streaming budgets apply at three sizes of an open paragraph.
 | Layout is slower than TextKit | The 318 KB reply and the tables reply on one core | The layout budget |
 | Workers wait on each other | Throughput, and the time workers spend waiting, each on its own, for 1,000 independent paragraphs of CJK and mixed text on one core and on all cores | All cores at least twice the throughput of one |
 | Frames drop while scrolling | Presented frames, counted against the display's refresh interval, during the scrolls of the scrolling budget on the phone | The scrolling budget |
-| Text and views move apart | A capture of the phone's screen over USB against a UIKit sibling, during each motion that [Staying in step with UIKit](TextEngine.md#staying-in-step-with-uikit) lists, with presented times | The budget for text against a UIKit view |
+| Text and views move apart | A capture of the phone's screen over USB against a UIKit sibling, during each motion that [Staying in step with UIKit](TextEngine.md#staying-in-step-with-uikit) lists, with presented times. A high-speed camera that films every refresh confirms a result of 0. | The budget for text against a UIKit view |
 | Presenting with the transaction costs the main thread | Time that `display()` waits for the command buffer to be scheduled | Within the renderer's main-thread budget |
 | A host's frame costs too much | Main-thread time of the renderer with ten visible documents in the benchmark app | The renderer's main-thread budget |
 | Layers come and go while scrolling | Layers created during a scroll through the conversation, and the main-thread time that each creation takes | None created once the pool is warm |
@@ -151,9 +151,9 @@ The prototype had two atlases. The fixed atlas preallocated 32 MB, 4096 by 4096 
 
 ## Staying in step with UIKit
 
-A prototype drew the replies of a chat with Metal in each mode, next to UIKit markers, and compared them in a capture of the phone's screen over USB (2026-12-15). Each reply drew a red Core Animation marker and a green Metal marker every 160 points. A frame counts as apart when a pair of markers is 2 pixels or more apart. The capture ran at about 60 frames a second, while the phone ran at 120 Hz. The margin in these runs was half the visible height above and below. A last run under touches, on 2026-12-16, used a quarter of the visible height.
+A prototype drew the replies of a chat with Metal in each mode, next to UIKit markers, and compared them in a capture of the phone's screen over USB (2026-12-15). Each reply drew a red Core Animation marker and a green Metal marker every 160 points. A frame counts as apart when a pair of markers is 2 pixels or more apart. The capture ran at about 60 frames a second, while the phone ran at 120 Hz. It therefore records about every second refresh. A lag that lasts, like the pinned layer's, shows in every captured frame, but a mismatch of a single refresh can fall between two captured frames, so the counts of single frames apart can be as low as half the real number. The margin in these runs was half the visible height above and below. A last run under touches, on 2026-12-16, used a quarter of the visible height.
 
-In the motions moved by code, a display link set the scroll view's content offset for a drag and a fling, rows were inserted with an animation, the view scrolled to the bottom with an animation, and the keyboard showed and hid. The motions under touches were drags and flings that XCTest sent through UIScrollView's own gesture handling, for about 45 seconds in each mode.
+The motions moved by code were the five that [Staying in step with UIKit](TextEngine.md#staying-in-step-with-uikit) lists, except that a display link set the scroll view's content offset for the drag and the fling instead of a finger. The motions under touches were drags and flings that XCTest sent through UIScrollView's own gesture handling, for about 45 seconds in each mode.
 
 | Mode | Motions moved by code, two rounds | Motions under touches |
 | --- | --- | --- |
@@ -164,11 +164,11 @@ In the motions moved by code, a display link set the scroll view's content offse
 | Pinned, drawing in the scroll view's callback | Not run | 310 of 1,639 moving frames apart, one refresh behind at the median |
 | Pinned, presenting 3 refreshes after the target, as a control | 99 of 240 drag frames apart, by up to 120 pixels | Not run |
 
-In every mode on the phone, the Metal frames reached the screen 2 refreshes after the display link's target, and the UIKit markers moved in the same frame. The control shows that the capture catches a lag of one refresh beyond that.
+In every mode except the control, the Metal frames reached the phone's screen 2 refreshes after the display link's target. In the motions moved by code, the UIKit markers moved in that same frame. The control shows that the capture catches a lag of one refresh beyond that.
 
 On the simulator at 60 Hz, the pinned layer and the layer with a margin were 0 frames apart in all five motions moved by code. Presenting without the transaction was apart in 177 of 441 drag frames there, so the simulator shows that lag and the phone does not.
 
-The margin makes the layers larger. At the end of a 15-second scroll through the 318 KB reply, the drawables took 34.1 MB pinned, 51.2 MB with a margin of a quarter of the visible height and 68.2 MB with half, on the simulator and on the phone alike. On the iPhone 17 Pro, three runs of that scroll in each mode gave these process footprints, with the peak read from the kernel's footprint ledger (2026-12-16). The columns above `main` compare the medians of the three runs.
+The margin makes the layers larger. At the end of a 15-second scroll through the 318 KB reply, the drawables took 34.1 MB pinned, 51.2 MB with a margin of a quarter of the visible height and 68.2 MB with half, on the simulator and on the phone alike. On the iPhone 17 Pro, three runs of that scroll in each mode gave these process footprints, with the peak read from the kernel's footprint ledger (2026-12-16). `main` here is the prototype's tile mode at a042c03, drawing its tiles synchronously as `main` does from #77 on. The columns above `main` compare the medians of the three runs. Three runs are fewer than the five alternating pairs that [Benchmarks](Testing.md#benchmarks) asks for, so these numbers are preliminary. The quarter margin ends 2 MB under the bar, and a run of five pairs confirms it before step 3 ships.
 
 | Mode | Footprint at the end | Above `main` | Peak | Above `main` |
 | --- | --- | --- | --- | --- |
@@ -177,7 +177,7 @@ The margin makes the layers larger. At the end of a 15-second scroll through the
 | Margin of a quarter of the visible height | 154.6 to 155.3 MB | 38.0 MB | 172.8 to 173.0 MB | 31.5 MB |
 | Margin of half the visible height | 190.4 to 190.6 MB | 73.6 MB | 214.2 MB | 72.8 MB |
 
-Only the quarter margin stays within the bar of `main` plus 40 MB.
+The pinned layer and the quarter margin stay within the bar of `main` plus 40 MB, and the half margin does not.
 
 ## Prototype
 
