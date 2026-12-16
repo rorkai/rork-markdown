@@ -98,7 +98,8 @@ package final class GlyphBitmapCache: Sendable {
     ///
     /// - Parameters:
     ///   - fontInstances: The fonts that the keys identify.
-    ///   - totalCostLimit: The most bytes of prefetched bitmaps the cache holds.
+    ///   - totalCostLimit: The most bytes of prefetched bitmaps the cache holds. The empty
+    ///     bitmap of a glyph without ink counts as zero bytes.
     package init(fontInstances: FontInstances, totalCostLimit: Int) {
         self.fontInstances = fontInstances
         self.totalCostLimit = totalCostLimit

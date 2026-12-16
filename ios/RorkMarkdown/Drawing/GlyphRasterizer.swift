@@ -207,7 +207,8 @@ package enum GlyphRasterizer {
     /// away from both. At 17 points, Apple Color Emoji drew the `*` of a keycap smaller and about
     /// 6 points lower than its outline (iOS 27.2 simulator, 2026-12-15). For such a font, the
     /// glyph is drawn into those bounds with half the font size added on each side, scaled by
-    /// the font's matrix. A color glyph is drawn into the bounds of its image.
+    /// the font's matrix, or with the widest margin that keeps the bitmap within
+    /// ``maximumSide`` if that is less. A color glyph is drawn into the bounds of its image.
     ///
     /// Other fonts can draw outside both bounds too. On iOS 26.1, PingFang SC drew part of a glyph
     /// of `文字` outside them at 17 points (simulator, 2026-12-16). If an outline glyph's ink
@@ -251,9 +252,11 @@ package enum GlyphRasterizer {
         let matrix = CTFontGetMatrix(font)
         let stretch = max(hypot(matrix.a, matrix.b), hypot(matrix.c, matrix.d))
         let step = CTFontGetSize(font) * stretch / 2
+        let side = CGFloat(maximumSide - 4 * padding - 2) / scale
+        let widestMargin = (side - max(bounds.width, bounds.height)) / 2
         var margin: CGFloat = 0
         if !isColor, CTFontGetSymbolicTraits(font).contains(.traitColorGlyphs) {
-            margin = step
+            margin = max(0, min(step, widestMargin))
         }
         let area = { (margin: CGFloat) in bounds.insetBy(dx: -margin, dy: -margin) }
         guard
@@ -268,8 +271,6 @@ package enum GlyphRasterizer {
         else {
             return nil
         }
-        let side = CGFloat(maximumSide - 4 * padding - 2) / scale
-        let widestMargin = (side - max(bounds.width, bounds.height)) / 2
         var retries = 0
         while !isColor, drawn.inkReachesEdge, retries < maximumRetries {
             retries += 1
