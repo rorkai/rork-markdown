@@ -91,8 +91,7 @@ enum GlyphShaders {
         let depthStencilState: any MTLDepthStencilState
     }
 
-    /// The error that ``makePipelines(device:colorPixelFormat:depthStencilPixelFormat:sampleCount:)``
-    /// throws if the device returns no depth and stencil state.
+    /// The error that `makePipelines` throws if the device returns no depth and stencil state.
     struct DepthStencilStateUnavailable: Error {}
 
     /// Compiles the shaders and builds the pipelines that draw glyph quads and rectangles.
@@ -100,8 +99,10 @@ enum GlyphShaders {
     /// - Parameters:
     ///   - device: The device that compiles the shaders and owns the pipelines.
     ///   - colorPixelFormat: The pixel format of the render pass's color attachment.
-    ///   - depthStencilPixelFormat: The pixel format of the render pass's depth and stencil
-    ///     attachments, or `invalid` if it has neither.
+    ///   - depthAttachmentPixelFormat: The pixel format of the render pass's depth attachment, or
+    ///     `invalid` if it has none.
+    ///   - stencilAttachmentPixelFormat: The pixel format of the render pass's stencil
+    ///     attachment, or `invalid` if it has none.
     ///   - sampleCount: The number of samples for each pixel of the render pass's attachments.
     /// - Returns: The two pipelines, which blend premultiplied color over the color attachment,
     ///   and a depth and stencil state that leaves the other attachments unchanged.
@@ -111,19 +112,16 @@ enum GlyphShaders {
     static func makePipelines(
         device: any MTLDevice,
         colorPixelFormat: MTLPixelFormat,
-        depthStencilPixelFormat: MTLPixelFormat,
+        depthAttachmentPixelFormat: MTLPixelFormat,
+        stencilAttachmentPixelFormat: MTLPixelFormat,
         sampleCount: Int
     ) async throws -> Pipelines {
         let library = try await device.makeLibrary(source: source, options: nil)
         let descriptor = MTLRenderPipelineDescriptor()
         descriptor.vertexFunction = library.makeFunction(name: "glyphVertex")
         descriptor.rasterSampleCount = sampleCount
-        if depthFormats.contains(depthStencilPixelFormat) {
-            descriptor.depthAttachmentPixelFormat = depthStencilPixelFormat
-        }
-        if stencilFormats.contains(depthStencilPixelFormat) {
-            descriptor.stencilAttachmentPixelFormat = depthStencilPixelFormat
-        }
+        descriptor.depthAttachmentPixelFormat = depthAttachmentPixelFormat
+        descriptor.stencilAttachmentPixelFormat = stencilAttachmentPixelFormat
         let attachment = descriptor.colorAttachments[0]
         attachment?.pixelFormat = colorPixelFormat
         attachment?.isBlendingEnabled = true
@@ -151,10 +149,4 @@ enum GlyphShaders {
             depthStencilState: depthStencilState
         )
     }
-
-    private static let depthFormats: Set<MTLPixelFormat> = [
-        .depth16Unorm, .depth32Float, .depth32Float_stencil8,
-    ]
-
-    private static let stencilFormats: Set<MTLPixelFormat> = [.stencil8, .depth32Float_stencil8]
 }

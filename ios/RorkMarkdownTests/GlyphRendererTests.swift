@@ -108,7 +108,8 @@ func glyphsDrawWhateverStateTheEncoderHad() async throws {
     let device = try #require(MTLCreateSystemDefaultDevice())
     let renderer = try await makeRenderer(
         on: device,
-        depthStencilPixelFormat: .depth32Float_stencil8
+        depthAttachmentPixelFormat: .depth32Float_stencil8,
+        stencilAttachmentPixelFormat: .depth32Float_stencil8
     )
     let font = UIFont.systemFont(ofSize: 17)
     let glyphs = glyphs(of: "Wag", in: font)
@@ -131,9 +132,6 @@ func glyphsDrawWhateverStateTheEncoderHad() async throws {
         encoder.setCullMode(.front)
         encoder.setTriangleFillMode(.lines)
         encoder.setDepthStencilState(rejectingState)
-        if GlyphRenderer.setsDepthTestBounds(on: encoder) {
-            encoder.setDepthTestBounds(0.5...1)
-        }
     }
     let expected = try canvas.expectedPixels(of: runs)
     let different = zip(drawn, expected).count { $0 != $1 }
@@ -252,14 +250,16 @@ private func largestDifference(_ drawn: [UInt8], _ expected: [UInt8]) -> Int {
 private func makeRenderer(
     on device: any MTLDevice,
     pageSide: Int = 512,
-    depthStencilPixelFormat: MTLPixelFormat = .invalid
+    depthAttachmentPixelFormat: MTLPixelFormat = .invalid,
+    stencilAttachmentPixelFormat: MTLPixelFormat = .invalid
 ) async throws -> GlyphRenderer {
     let fontInstances = FontInstances()
     let cache = GlyphBitmapCache(fontInstances: fontInstances, totalCostLimit: 1 << 20)
     return try await GlyphRenderer(
         device: device,
         colorPixelFormat: .bgra8Unorm,
-        depthStencilPixelFormat: depthStencilPixelFormat,
+        depthAttachmentPixelFormat: depthAttachmentPixelFormat,
+        stencilAttachmentPixelFormat: stencilAttachmentPixelFormat,
         sampleCount: 1,
         atlas: GlyphAtlas(device: device, cache: cache, pageSide: pageSide),
         fontInstances: fontInstances
