@@ -86,8 +86,9 @@ func bitmapMatchesDrawingInPlace(scale: CGFloat) throws {
     arguments: [CGFloat(2), CGFloat(3)]
 )
 func shapedCorpusGlyphsMatchDrawingInPlace(scale: CGFloat) throws {
+    let canvas = Canvas(scale: scale, points: 128)
     let left = 30 * scale
-    let baseline = 60 * scale
+    let baseline = 64 * scale
     var compared = Set<String>()
     for (name, text) in try LayoutSamples.corpus() {
         let attributes = [kCTFontAttributeName: UIFont.systemFont(ofSize: 17)] as CFDictionary
@@ -137,15 +138,32 @@ func shapedCorpusGlyphsMatchDrawingInPlace(scale: CGFloat) throws {
                     )
                 )
                 let point = CGPoint(x: pixel.x / scale, y: pixel.y / scale)
-                let canvas = Canvas(scale: scale)
                 let origin = try #require(
                     bitmap.metrics.originPixel(forGlyphAt: point, scale: scale)
                 )
-                #expect(
-                    canvas.copying(bitmap, to: origin)
-                        == canvas.drawing(glyph, font: font, at: point),
+                let reference = canvas.drawing(glyph, font: font, at: point)
+                let description =
                     "glyph \(glyph) of \(fontName) in the \(name) sample, origin \(pixel) in pixels"
+                let inside = CGRect(x: 0, y: 0, width: canvas.side, height: canvas.side)
+                    .insetBy(dx: 1, dy: 1)
+                let metrics = bitmap.metrics
+                let bitmapRect = CGRect(
+                    x: origin.x + metrics.left,
+                    y: origin.y - metrics.top,
+                    width: metrics.width,
+                    height: metrics.height
                 )
+                #expect(
+                    bitmapRect.isEmpty || inside.contains(bitmapRect),
+                    "\(description) has its bitmap past the edge of the canvas"
+                )
+                if let ink = canvas.inkBounds(of: reference) {
+                    #expect(
+                        inside.contains(ink),
+                        "\(description) has Core Text's ink at the edge of the canvas"
+                    )
+                }
+                #expect(canvas.copying(bitmap, to: origin) == reference, "\(description)")
             }
         }
     }
