@@ -106,7 +106,8 @@ enum GlyphShaders {
     /// - Returns: The two pipelines, which blend premultiplied color over the color attachment,
     ///   and a depth and stencil state that leaves the other attachments unchanged.
     /// - Throws: The error from Metal if the source does not compile or a pipeline cannot be
-    ///   built for the pixel formats and sample count.
+    ///   built for the pixel formats and sample count, or ``DepthStencilStateUnavailable`` if the
+    ///   device returns no depth and stencil state.
     static func makePipelines(
         device: any MTLDevice,
         colorPixelFormat: MTLPixelFormat,
@@ -151,11 +152,9 @@ enum GlyphShaders {
         )
     }
 
-    /// The pixel formats with a depth component.
     private static let depthFormats: Set<MTLPixelFormat> = [
         .depth16Unorm, .depth32Float, .depth32Float_stencil8,
     ]
 
-    /// The pixel formats with a stencil component.
     private static let stencilFormats: Set<MTLPixelFormat> = [.stencil8, .depth32Float_stencil8]
 }

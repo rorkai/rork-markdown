@@ -93,8 +93,11 @@ func laterGlyphsDrawOverEarlierOnes() async throws {
     _ = try canvas.draw([runs[1]], with: reused, on: device)
     #expect(try canvas.draw(runs, with: reused, on: device) == drawn)
     let expected = try canvas.expectedPixels(of: runs)
-    #expect(try canvas.expectedPixels(of: runs.reversed()) != expected)
+    let reversed = try canvas.expectedPixels(of: runs.reversed())
+    #expect(reversed != expected)
     #expect(largestDifference(drawn, expected) <= 1)
+    let drawnReversed = try canvas.draw(runs.reversed(), with: fresh, on: device)
+    #expect(largestDifference(drawnReversed, reversed) <= 1)
 }
 
 @MainActor
@@ -128,6 +131,9 @@ func glyphsDrawWhateverStateTheEncoderHad() async throws {
         encoder.setCullMode(.front)
         encoder.setTriangleFillMode(.lines)
         encoder.setDepthStencilState(rejectingState)
+        if GlyphRenderer.setsDepthTestBounds(on: encoder) {
+            encoder.setDepthTestBounds(0.5...1)
+        }
     }
     let expected = try canvas.expectedPixels(of: runs)
     let different = zip(drawn, expected).count { $0 != $1 }
@@ -145,15 +151,8 @@ func largeVertexBuffersAreReleasedWhenTheirFramesComplete() async throws {
     let canvas = RenderCanvas(width: 40, height: 40, scale: 2)
     let texture = try canvas.makeTexture(on: device)
     let queue = try #require(device.makeCommandQueue())
-    let font = UIFont.systemFont(ofSize: 17)
-    let glyph = try #require(glyphs(of: "A", in: font).first)
     let count = 10_000
-    let run = GlyphRun(
-        font: font,
-        glyphs: Array(repeating: glyph, count: count),
-        positions: (0..<count).map { CGPoint(x: CGFloat($0 % 30), y: 30) },
-        color: .white
-    )
+    let run = try largeRun(count: count)
     var commandBuffers: [any MTLCommandBuffer] = []
     for runs in [[run], []] {
         let commandBuffer = try #require(queue.makeCommandBuffer())
@@ -216,6 +215,33 @@ func commandBuffersKeepTheRendererAlive() async throws {
 private func commitAndWait(_ commandBuffer: any MTLCommandBuffer) {
     commandBuffer.commit()
     commandBuffer.waitUntilCompleted()
+}
+
+@MainActor
+@Test(
+    "Frames that the main actor renders one after another without yielding keep at most three vertex buffers"
+)
+func framesRenderedWithoutYieldingReuseVertexBuffers() async throws {
+    let device = try #require(MTLCreateSystemDefaultDevice())
+    let renderer = try await makeRenderer(on: device)
+    let canvas = RenderCanvas(width: 40, height: 40, scale: 2)
+    let run = try largeRun(count: 10_000)
+    for _ in 0..<20 {
+        _ = try canvas.draw([run], with: renderer, on: device)
+    }
+    #expect(renderer.vertexBufferAllocatedSize <= 3 << 20)
+}
+
+/// Returns a run that repeats one glyph `count` times within the first 30 points of a line.
+private func largeRun(count: Int) throws -> GlyphRun {
+    let font = UIFont.systemFont(ofSize: 17)
+    let glyph = try #require(glyphs(of: "A", in: font).first)
+    return GlyphRun(
+        font: font,
+        glyphs: Array(repeating: glyph, count: count),
+        positions: (0..<count).map { CGPoint(x: CGFloat($0 % 30), y: 30) },
+        color: .white
+    )
 }
 
 private func largestDifference(_ drawn: [UInt8], _ expected: [UInt8]) -> Int {

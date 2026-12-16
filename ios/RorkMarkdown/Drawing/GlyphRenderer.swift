@@ -1,5 +1,6 @@
 package import CoreText
 package import Metal
+import Synchronization
 package import UIKit
 
 /// Glyphs of one font in one color, placed in the coordinates of the area a renderer draws.
@@ -91,13 +92,14 @@ package final class GlyphRenderer {
     /// The bytes of the vertex buffers that the renderer keeps, for frames in flight and for later
     /// frames.
     package var vertexBufferAllocatedSize: Int {
-        (freeVertexBuffers + vertexBuffersInFlight.values).reduce(0) { $0 + $1.length }
+        vertexBuffersInFlight.values.reduce(freeVertexBuffer?.length ?? 0) { $0 + $1.length }
     }
 
     private let device: any MTLDevice
     private let pipelines: GlyphShaders.Pipelines
+    private let completedFrames = CompletedFrames()
     private var vertexBufferLength = 0
-    private var freeVertexBuffers: [any MTLBuffer] = []
+    private var freeVertexBuffer: (any MTLBuffer)?
     private var vertexBuffersInFlight: [Int: any MTLBuffer] = [:]
     private var frameCount = 0
 
@@ -118,7 +120,9 @@ package final class GlyphRenderer {
     ///   - atlas: The atlas that holds the glyphs. It must belong to `device`.
     ///   - fontInstances: The fonts that `atlas`'s bitmap cache knows.
     /// - Throws: The error from Metal if the shaders do not compile or the pipeline cannot be
-    ///   built for the pixel formats and sample count.
+    ///   built for the pixel formats and sample count, or
+    ///   ``GlyphShaders/DepthStencilStateUnavailable`` if the device returns no depth and stencil
+    ///   state.
     package init(
         device: any MTLDevice,
         colorPixelFormat: MTLPixelFormat,
@@ -157,7 +161,8 @@ package final class GlyphRenderer {
     ///
     /// - The viewport, which covers the whole color attachment.
     /// - A cull mode of `none` and a triangle fill mode of `fill`.
-    /// - A depth and stencil state that passes every fragment and writes neither value.
+    /// - A depth and stencil state that passes every fragment and writes neither value, with the
+    ///   depth bounds test turned off where the encoder can set its bounds.
     /// - Its pipeline, vertex buffers at indexes 0 and 1, and fragment texture at index 0.
     ///
     /// The renderer keeps the encoder's scissor rectangle, so the text clips to it.
@@ -185,6 +190,7 @@ package final class GlyphRenderer {
         guard Self.draws(atScale: scale), let pixelsPerPoint = UInt8(exactly: scale) else {
             return
         }
+        recycleVertexBuffers()
         let frame = atlas.beginFrame(commandBuffer: commandBuffer)
         var batches: [QuadBatch] = []
         appendQuads(of: rectangles, kind: .background, scale: scale, to: &batches)
@@ -195,7 +201,7 @@ package final class GlyphRenderer {
         let count = batches.reduce(0) { $0 + $1.quads.count }
         guard count > 0 else {
             vertexBufferLength = 0
-            freeVertexBuffers.removeAll()
+            freeVertexBuffer = nil
             return
         }
         guard let buffer = vertexBuffer(holding: count) else {
@@ -204,9 +210,11 @@ package final class GlyphRenderer {
         frameCount += 1
         let serial = frameCount
         vertexBuffersInFlight[serial] = buffer
+        let completedFrames = completedFrames
         commandBuffer.addCompletedHandler { [self] _ in
+            completedFrames.serials.withLock { $0.append(serial) }
             Task { @MainActor in
-                completeFrame(serial)
+                recycleVertexBuffers()
             }
         }
         var viewportPixels = SIMD2(
@@ -226,6 +234,9 @@ package final class GlyphRenderer {
         renderCommandEncoder.setCullMode(.none)
         renderCommandEncoder.setTriangleFillMode(.fill)
         renderCommandEncoder.setDepthStencilState(pipelines.depthStencilState)
+        if Self.setsDepthTestBounds(on: renderCommandEncoder) {
+            renderCommandEncoder.setDepthTestBounds(0...1)
+        }
         renderCommandEncoder.setVertexBytes(
             &viewportPixels,
             length: MemoryLayout<SIMD2<Float>>.size,
@@ -369,30 +380,47 @@ package final class GlyphRenderer {
 
     /// Returns a buffer for `count` quads with a capacity of the next power of two, at least 64.
     ///
-    /// Free buffers of any other capacity are released, and so are buffers of any other capacity
-    /// whose frames complete later.
+    /// The renderer reuses the free buffer if it has that capacity and releases it otherwise.
     private func vertexBuffer(holding count: Int) -> (any MTLBuffer)? {
         let length = max(count, 64).nextPowerOfTwo * MemoryLayout<GlyphQuad>.stride
         vertexBufferLength = length
-        freeVertexBuffers.removeAll { $0.length != length }
-        if let buffer = freeVertexBuffers.popLast() {
+        defer { freeVertexBuffer = nil }
+        if let buffer = freeVertexBuffer, buffer.length == length {
             return buffer
         }
         return device.makeBuffer(length: length, options: .storageModeShared)
     }
 
-    /// Keeps the vertex buffer of a completed frame for later frames if the latest frame needed
-    /// the same capacity, and releases it otherwise.
+    /// Takes back the vertex buffers of the frames that completed since the last call.
     ///
-    /// A large frame's buffer is therefore released once the GPU completes it, even if the next
-    /// frame is smaller or no frame follows.
-    private func completeFrame(_ serial: Int) {
-        guard let buffer = vertexBuffersInFlight.removeValue(forKey: serial) else {
-            return
+    /// The renderer keeps one of them as its free buffer if the latest frame needed the same
+    /// capacity, and releases the others. If a smaller or empty frame follows a large one, the
+    /// large frame's buffer is released once the GPU completes it. The last frame's buffer stays
+    /// for the next frame of its size. Each render calls this method before it draws, and each
+    /// completed handler calls it on the main actor. Buffers therefore return both while the
+    /// main actor renders frame after frame without yielding and after the last frame.
+    private func recycleVertexBuffers() {
+        let serials = completedFrames.serials.withLock { serials in
+            defer { serials.removeAll() }
+            return serials
         }
-        if buffer.length == vertexBufferLength {
-            freeVertexBuffers.append(buffer)
+        for serial in serials {
+            guard let buffer = vertexBuffersInFlight.removeValue(forKey: serial) else {
+                continue
+            }
+            if freeVertexBuffer == nil, buffer.length == vertexBufferLength {
+                freeVertexBuffer = buffer
+            }
         }
+    }
+
+    /// Returns whether an encoder can set the bounds of the depth bounds test.
+    ///
+    /// The encoders of the iOS 26.1 and 27.2 simulators do not respond to
+    /// `setDepthTestMinBound:maxBound:`, and calling it there throws an Objective-C exception
+    /// (2026-12-16). A host cannot turn the test on with such an encoder either.
+    package static func setsDepthTestBounds(on encoder: any MTLRenderCommandEncoder) -> Bool {
+        encoder.responds(to: NSSelectorFromString("setDepthTestMinBound:maxBound:"))
     }
 
     private static func components(of color: UIColor) -> SIMD4<Float> {
@@ -431,6 +459,11 @@ private struct GlyphQuad {
     var textureFrame: SIMD4<Float>
     var color: SIMD4<Float>
     var isColor: UInt32
+}
+
+/// The frames whose command buffers completed since the renderer last looked.
+private final class CompletedFrames: Sendable {
+    let serials = Mutex<[Int]>([])
 }
 
 extension Int {
