@@ -10,7 +10,7 @@ These budgets are set before the prototype runs, so that the numbers judge the d
 | --- | --- |
 | Binary size that the layout crate and its dependencies add to a stripped arm64 app | At most 2 MB, on top of the core's 800 KB |
 | Memory that a laid-out reply keeps | At most a third of TextKit's estimate for the same reply, for the 318 KB reply, the tables reply and a CJK reply. The memory of open paragraphs is reported on its own. |
-| Process footprint while the 318 KB reply scrolls | At most `main` on the same run plus 40 MB, of which the drawables that the design keeps take about 34 MB. From #77 on, `main` draws its tiles synchronously. On the drawing prototype's run on `main` at a042c03, synchronous tiles took 92 MB, which would put the bar at 132 MB. |
+| Process footprint while the 318 KB reply scrolls | At most `main` on the same run plus 40 MB. On the phone, the drawables for the visible area and a margin of a quarter of its height took 51.2 MB, and the footprint ended 38.0 MB above `main` (2026-12-16). From #77 on, `main` draws its tiles synchronously. On the drawing prototype's run on `main` at a042c03, synchronous tiles took 92 MB, which would put the bar at 132 MB. |
 | Process footprint with several long replies open | At most `main` on the same run. The drawables and the atlas do not grow with the number of open documents. |
 | Analysis of one append to a paragraph of 20,000 UTF-16 units of Latin text, at the user-initiated quality of service | At most 2 ms on the phone, off the main thread |
 | One append to an open paragraph, with copying the input, building the rendered text, analysis and publishing together | At most 20 ms on the phone, a quarter of the 80 ms between appends, at each [streaming size](#streaming-sizes). A miss starts the changes that [Streaming](TextEngine.md#streaming) describes. |
@@ -46,14 +46,14 @@ The streaming budgets apply at three sizes of an open paragraph.
 | Layout is slower than TextKit | The 318 KB reply and the tables reply on one core | The layout budget |
 | Workers wait on each other | Throughput, and the time workers spend waiting, each on its own, for 1,000 independent paragraphs of CJK and mixed text on one core and on all cores | All cores at least twice the throughput of one |
 | Frames drop while scrolling | Presented frames, counted against the display's refresh interval, during the scrolls of the scrolling budget on the phone | The scrolling budget |
-| Text and views move apart | A capture against a UIKit sibling during each motion that [Staying in step with UIKit](TextEngine.md#staying-in-step-with-uikit) lists, by screen capture and by a high-speed camera, with presented times | The budget for text against a UIKit view |
+| Text and views move apart | A capture of the phone's screen over USB against a UIKit sibling, during each motion that [Staying in step with UIKit](TextEngine.md#staying-in-step-with-uikit) lists, with presented times | The budget for text against a UIKit view |
 | Presenting with the transaction costs the main thread | Time that `display()` waits for the command buffer to be scheduled | Within the renderer's main-thread budget |
 | A host's frame costs too much | Main-thread time of the renderer with ten visible documents in the benchmark app | The renderer's main-thread budget |
 | Layers come and go while scrolling | Layers created during a scroll through the conversation, and the main-thread time that each creation takes | None created once the pool is warm |
 | The atlas thrashes | Evictions each second and render time during a scroll through the conversation at the largest text size, with CJK and emoji | No eviction within a single frame's working set |
 | The atlas outgrows its bound | Peak atlas residency during a cold scroll through the conversation, with every frame in flight counted | The atlas budgets |
 | Glyphs come out wrong after eviction | The atlas tests in TextEngine.md, including a document revisited unchanged after its pages were reused, with captured pixels | No wrong glyph |
-| Drawables reallocate or add up | Changes of drawable size while a reply scrolls, and the peak drawable area of all visible layers, in the `Markdown` view and in a host | No change while scrolling inside a reply, and a peak near three times the viewport |
+| Drawables reallocate or add up | Changes of drawable size while a reply scrolls, and the peak drawable area of all visible layers, in the `Markdown` view and in a host | No change while scrolling inside a reply, and a peak near three times the viewport and its margin |
 | The first text is late | Time from opening each benchmark reply to its first text, a CJK reply at the largest text size, a cold open, and a fast scroll into a discarded document that holds one very long paragraph of mixed-direction text | The time to first text budget |
 | Glyphs rasterize on the main thread | Glyphs rasterized and time spent on the main thread during the first open of each benchmark reply | None outside eviction and the first screen, whose glyphs rasterize across cores |
 | Shaders delay the first frame | Time to compile the shaders and build the pipelines on a cold launch | Off the main thread, with the Core Graphics path drawing until the renderer reports that it is ready |
@@ -148,6 +148,36 @@ The prototype had two atlases. The fixed atlas preallocated 32 MB, 4096 by 4096 
 | Layers during the scroll through the conversation | 3 | Growing | 72 created, 1 alive at the end |
 | Display list drawn with Core Graphics against TextKit | None | None | 965 pixels that differ by anti-aliasing at glyph edges |
 | `render(in:)` of a `CAMetalLayer` | None | None | A blank image |
+
+## Staying in step with UIKit
+
+A prototype drew the replies of a chat with Metal in each mode, next to UIKit markers, and compared them in a capture of the phone's screen over USB (2026-12-15). Each reply drew a red Core Animation marker and a green Metal marker every 160 points. A frame counts as apart when a pair of markers is 2 pixels or more apart. The capture ran at about 60 frames a second, while the phone ran at 120 Hz. The margin in these runs was half the visible height above and below. A last run under touches, on 2026-12-16, used a quarter of the visible height.
+
+In the motions moved by code, a display link set the scroll view's content offset for a drag and a fling, rows were inserted with an animation, the view scrolled to the bottom with an animation, and the keyboard showed and hid. The motions under touches were drags and flings that XCTest sent through UIScrollView's own gesture handling, for about 45 seconds in each mode.
+
+| Mode | Motions moved by code, two rounds | Motions under touches |
+| --- | --- | --- |
+| Pinned to the visible area, presenting with the transaction | 0 frames apart | 202 of 1,674 moving frames apart, one refresh behind at the median, and 16 frames with a new row still blank |
+| Layer with a margin of half the visible height, presenting with the transaction | 0 frames apart | 4 of 1,804 moving frames apart, each a single frame where the layer moved to its next band, and 2 frames with a new row still blank |
+| Layer with a margin of a quarter of the visible height, presenting with the transaction | Not run | 1 of 1,804 moving frames apart, by 31 pixels for a single frame, and 1 frame with a new row still blank. In the deceleration after the last touch, 1 more frame was apart by 20.5 pixels with a row still blank. |
+| Pinned, presenting without the transaction | 0 frames apart | 190 of 1,685 moving frames apart, one refresh behind at the median |
+| Pinned, drawing in the scroll view's callback | Not run | 310 of 1,639 moving frames apart, one refresh behind at the median |
+| Pinned, presenting 3 refreshes after the target, as a control | 99 of 240 drag frames apart, by up to 120 pixels | Not run |
+
+In every mode on the phone, the Metal frames reached the screen 2 refreshes after the display link's target, and the UIKit markers moved in the same frame. The control shows that the capture catches a lag of one refresh beyond that.
+
+On the simulator at 60 Hz, the pinned layer and the layer with a margin were 0 frames apart in all five motions moved by code. Presenting without the transaction was apart in 177 of 441 drag frames there, so the simulator shows that lag and the phone does not.
+
+The margin makes the layers larger. At the end of a 15-second scroll through the 318 KB reply, the drawables took 34.1 MB pinned, 51.2 MB with a margin of a quarter of the visible height and 68.2 MB with half, on the simulator and on the phone alike. On the iPhone 17 Pro, three runs of that scroll in each mode gave these process footprints, with the peak read from the kernel's footprint ledger (2026-12-16). The columns above `main` compare the medians of the three runs.
+
+| Mode | Footprint at the end | Above `main` | Peak | Above `main` |
+| --- | --- | --- | --- | --- |
+| `main`, synchronous tiles | 116.6 to 117.1 MB | 0 MB | 141.0 to 141.7 MB | 0 MB |
+| Pinned | 152.9 to 153.6 MB | 36.2 MB | 164.0 MB | 22.6 MB |
+| Margin of a quarter of the visible height | 154.6 to 155.3 MB | 38.0 MB | 172.8 to 173.0 MB | 31.5 MB |
+| Margin of half the visible height | 190.4 to 190.6 MB | 73.6 MB | 214.2 MB | 72.8 MB |
+
+Only the quarter margin stays within the bar of `main` plus 40 MB.
 
 ## Prototype
 
