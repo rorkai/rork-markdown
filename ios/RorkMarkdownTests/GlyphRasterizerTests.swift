@@ -218,7 +218,7 @@ func hugeGlyphsReturnNil() {
     }
 }
 
-@Test("An origin too far from zero for any surface has no pixel instead of trapping")
+@Test("Far and nonfinite origins get no pixel and never trap")
 func farOriginsHaveNoPixel() throws {
     let font = CTFontCreateWithName("Helvetica" as CFString, 17, nil)
     let glyph = try #require(glyphs(of: "a", in: font).first)
@@ -228,6 +228,10 @@ func farOriginsHaveNoPixel() throws {
     let metrics = bitmap.metrics
     #expect(metrics.originPixel(forGlyphAt: CGPoint(x: 6.67e19, y: 10), scale: 2) == nil)
     #expect(metrics.originPixel(forGlyphAt: CGPoint(x: 10, y: -.infinity), scale: 2) == nil)
+    for x in [CGFloat.infinity, -.infinity, .nan] {
+        #expect(GlyphRasterizer.subpixelPosition(forOriginAt: x, numberOfPositions: 3) == 0)
+        #expect(metrics.originPixel(forGlyphAt: CGPoint(x: x, y: 10), scale: 2) == nil)
+    }
     #expect(metrics.originPixel(forGlyphAt: CGPoint(x: 10, y: 10), scale: 2) != nil)
 }
 

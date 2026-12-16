@@ -180,8 +180,13 @@ package enum GlyphRasterizer {
     ///   - numberOfPositions: The number of positions for the glyph's font. Get it from
     ///     ``numberOfSubpixelPositions(for:scale:)``.
     /// - Returns: The index of the position, from 0 up to `numberOfPositions - 1`. The positions
-    ///   divide a pixel into equal parts, and the glyph moves left to the start of its part.
+    ///   divide a pixel into equal parts, and the glyph moves left to the start of its part. It is
+    ///   0 if `x` is infinite or not a number, where ``GlyphMetrics/originPixel(forGlyphAt:scale:)``
+    ///   returns `nil`.
     package static func subpixelPosition(forOriginAt x: CGFloat, numberOfPositions: Int) -> UInt8 {
+        guard x.isFinite else {
+            return 0
+        }
         let x = x + positionTolerance
         let part = Int(((x - x.rounded(.down)) * CGFloat(numberOfPositions)).rounded(.down))
         return UInt8(min(numberOfPositions - 1, part))
@@ -203,6 +208,11 @@ package enum GlyphRasterizer {
     /// 6 points lower than its outline (iOS 27.2 simulator, 2026-12-15). For such a font, the
     /// glyph is drawn into those bounds with half the font size added on each side, scaled by
     /// the font's matrix. A color glyph is drawn into the bounds of its image.
+    ///
+    /// Other fonts can draw outside both bounds too. On iOS 26.1, PingFang SC drew part of a glyph
+    /// of `文字` outside them at 17 points (simulator, 2026-12-16). If an outline glyph's ink
+    /// reaches the edge of the area it was drawn into, the glyph is drawn again with a wider
+    /// margin, up to three times and while the area stays within ``maximumSide``.
     ///
     /// - Parameters:
     ///   - glyph: The glyph's index in `font`.
@@ -236,12 +246,87 @@ package enum GlyphRasterizer {
         guard !bounds.isEmpty, bounds.width.isFinite, bounds.height.isFinite else {
             return emptyBitmap(isColor: isColor)
         }
+        let matrix = CTFontGetMatrix(font)
+        let stretch = max(hypot(matrix.a, matrix.b), hypot(matrix.c, matrix.d))
+        let step = CTFontGetSize(font) * stretch / 2
+        var margin: CGFloat = 0
         if !isColor, CTFontGetSymbolicTraits(font).contains(.traitColorGlyphs) {
-            let matrix = CTFontGetMatrix(font)
-            let stretch = max(hypot(matrix.a, matrix.b), hypot(matrix.c, matrix.d))
-            let margin = CTFontGetSize(font) * stretch / 2
-            bounds = bounds.insetBy(dx: -margin, dy: -margin)
+            margin = step
         }
+        let area = { (margin: CGFloat) in bounds.insetBy(dx: -margin, dy: -margin) }
+        guard
+            var drawn = Self.drawing(
+                glyph,
+                in: font,
+                area: area(margin),
+                isColor: isColor,
+                subpixelPosition: subpixelPosition,
+                scale: scale
+            )
+        else {
+            return nil
+        }
+        var retries = 0
+        while !isColor, drawn.inkReachesEdge, retries < maximumRetries {
+            margin += max(margin, step)
+            retries += 1
+            guard
+                let wider = Self.drawing(
+                    glyph,
+                    in: font,
+                    area: area(margin),
+                    isColor: isColor,
+                    subpixelPosition: subpixelPosition,
+                    scale: scale
+                )
+            else {
+                break
+            }
+            drawn = wider
+        }
+        guard let ink = drawn.ink else {
+            return emptyBitmap(isColor: isColor)
+        }
+        guard
+            ink.columns.count + 2 * padding <= maximumSide,
+            ink.rows.count + 2 * padding <= maximumSide
+        else {
+            return nil
+        }
+        return cropped(drawn.bitmap, to: ink)
+    }
+
+    /// The most times ``bitmap(of:in:subpixelPosition:scale:)`` draws an outline glyph again with
+    /// a wider margin when its ink reaches the edge of the area it was drawn into.
+    private static let maximumRetries = 3
+
+    /// A glyph drawn into an area, with the columns and rows that hold its ink.
+    private struct Drawing {
+        var bitmap: GlyphBitmap
+        var ink: (columns: ClosedRange<Int>, rows: ClosedRange<Int>)?
+
+        /// Whether ink lies in the outermost column or row, where Core Graphics may have cut it off.
+        var inkReachesEdge: Bool {
+            guard let ink else {
+                return false
+            }
+            let metrics = bitmap.metrics
+            return ink.columns.lowerBound == 0 || ink.columns.upperBound == metrics.width - 1
+                || ink.rows.lowerBound == 0 || ink.rows.upperBound == metrics.height - 1
+        }
+    }
+
+    /// Draws a glyph into an area in points, with ``padding`` around it, or returns `nil` if the
+    /// area is wider or taller than ``maximumSide`` or Core Graphics cannot create its context.
+    private static func drawing(
+        _ glyph: CGGlyph,
+        in font: CTFont,
+        area bounds: CGRect,
+        isColor: Bool,
+        subpixelPosition: UInt8,
+        scale: CGFloat
+    ) -> Drawing? {
+        var glyph = glyph
         let deviceBounds = CGRect(
             x: bounds.minX * scale,
             y: bounds.minY * scale,
@@ -298,16 +383,8 @@ package enum GlyphRasterizer {
         guard isDrawn else {
             return nil
         }
-        guard let ink = inkBounds(of: pixels, width: width, height: height, isColor: isColor) else {
-            return emptyBitmap(isColor: isColor)
-        }
-        guard
-            ink.columns.count + 2 * padding <= maximumSide,
-            ink.rows.count + 2 * padding <= maximumSide
-        else {
-            return nil
-        }
-        return cropped(GlyphBitmap(metrics: metrics, pixels: pixels), to: ink)
+        let ink = inkBounds(of: pixels, width: width, height: height, isColor: isColor)
+        return Drawing(bitmap: GlyphBitmap(metrics: metrics, pixels: pixels), ink: ink)
     }
 
     private static func emptyBitmap(isColor: Bool) -> GlyphBitmap {
