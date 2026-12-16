@@ -81,6 +81,7 @@ public struct Markdown: View {
     ///
     /// - It holds a task box, emoji, or struck or underlined text.
     /// - It holds a directional embedding, override or isolate.
+    /// - Core Text orders its right-to-left text differently from TextKit.
     /// - TextKit adds a hyphen at one of its line breaks.
     /// - It is longer than 2,048 UTF-16 code units.
     /// - It draws more than 64 points past a side of the view.

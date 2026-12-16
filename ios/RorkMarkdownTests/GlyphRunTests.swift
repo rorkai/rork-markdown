@@ -91,7 +91,7 @@ func glyphRendererDrawsBlocksLikeTextKit() async throws {
 
 @MainActor
 @Test(
-    "A task box, struck text, emoji, an isolate or a hyphen that TextKit adds makes a block fall back"
+    "A task box, struck text, emoji, reordered text or a hyphen that TextKit adds makes a block fall back"
 )
 func blocksThatRunsCannotDrawFallBack() throws {
     let style = LayoutStyle.standard(for: .standard)
@@ -128,6 +128,16 @@ func blocksThatRunsCannotDrawFallBack() throws {
         name: "warning sign with a variation selector before a non-joiner",
         document: TestDocument([.paragraph([.text("Watch \u{26A0}\u{FE0F}\u{200C} out")])])
     )
+    let reorderedLink = LayoutSample(
+        name: "link after digits and a right-to-left mark",
+        document: TestDocument([
+            .paragraph([
+                .text("123\u{200F}"),
+                .link("https://example.com", [.text("shop")]),
+                .text(" and then enough words follow so that the paragraph wraps onto a new line."),
+            ])
+        ])
+    )
     let isolateInQuote = LayoutSample(
         name: "directional isolate in a quote",
         document: TestDocument([.quote([.paragraph([.text("abc שלום\u{2066}site\u{2069}")])])])
@@ -137,9 +147,9 @@ func blocksThatRunsCannotDrawFallBack() throws {
             ["task list", "inline styles", "emoji paragraph"].contains($0.name)
         } + [
             softHyphens, longWord, supplementary, longParagraph, emojiByJoinerControl,
-            isolateInQuote,
+            isolateInQuote, reorderedLink,
         ]
-    #expect(samples.count == 9)
+    #expect(samples.count == 10)
     for sample in samples {
         #expect(
             sample.layouts(style: style).allSatisfy { !$0.isDrawableFromRuns },

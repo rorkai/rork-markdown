@@ -327,7 +327,8 @@ The surface's layer draws a block only when the runs and rectangles that the blo
 - A block with a task box, because a task box is not in the display list.
 - A block with struck or underlined text, because TextKit draws those lines at offsets from the baseline that the font's metrics do not give.
 - A block with emoji, because TextKit draws an emoji's image resampled onto other pixels than the bitmap that the atlas holds, as the [measurements](TextEngineMeasurements.md#drawing-from-the-layout) record. Core Text can pick an emoji font that the text's attributes do not name, so a variation selector or a character that defaults to emoji counts too.
-- A block with a directional embedding, override or isolate. In a quote, TextKit put the text of an isolate on the other side of the right-to-left text before it than Core Text did (iOS 27.2 simulator, 2026-12-16).
+- A block where Core Text orders the characters of a line differently from TextKit, because its glyphs would draw outside the link areas that TextKit gives. Core Text moved a link after digits and a right-to-left mark (iOS 27.2 simulator, 2026-12-16). For a block with right-to-left letters, the layout compares where both put the first and last character of each run on every line.
+- A block with a directional embedding, override or isolate. In a quote, TextKit put the text of an isolate on the other side of the right-to-left text before it than Core Text did (iOS 27.2 simulator, 2026-12-16). An override can also reorder text that has no right-to-left letters.
 - A block where TextKit ends a line with a hyphen that the text does not hold, as at a break after a soft hyphen. Its line is then wider than Core Text's line of the same characters, which is how the layout finds it.
 - A block longer than 2,048 UTF-16 code units, because the check and its first runs lay out its paragraphs again on the main thread.
 - The text of every built-in code card.

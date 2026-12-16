@@ -130,24 +130,29 @@ package final class BlockLayout {
     /// 2026-12-16). Core Text can pick an emoji font that the text's attributes do not name, so a
     /// variation selector or a character that defaults to emoji also makes it false.
     ///
-    /// It is false for a block with a directional embedding, override or isolate. TextKit put the
-    /// text of an isolate in a quote on the other side of the right-to-left text before it than
-    /// Core Text did, and outside the link areas that TextKit gives (iOS 27.2 simulator,
-    /// 2026-12-16).
+    /// It is false when Core Text orders the characters of a line differently from TextKit,
+    /// because the glyphs would then draw outside the link areas that TextKit gives. It is also
+    /// false for a block with a directional embedding, override or isolate. TextKit put the text
+    /// of an isolate in a quote on the other side of the right-to-left text before it than
+    /// Core Text did (iOS 27.2 simulator, 2026-12-16), and an override can reorder text that has
+    /// no right-to-left letters.
     ///
     /// It is also false for a block longer than ``maximumLengthDrawnFromRuns``, because the
     /// first read and the first runs both lay out its paragraphs again with Core Text on the
     /// main thread. The first read checks the text's attributes and lays out again each line
-    /// that ends inside a word, so a layout that never draws from runs does none of that work.
+    /// that ends inside a word, and every line of a block with right-to-left text. A layout that
+    /// never draws from runs does none of that work.
     package private(set) lazy var isDrawableFromRuns =
         textLength <= Self.maximumLengthDrawnFromRuns && taskBoxes.isEmpty
-        && !hasTextThatRunsMiss() && !hasGlyphsInsertedAtLineEnds()
+        && !hasTextThatRunsMiss() && !hasLinesThatCoreTextLaysOutDifferently()
 
     /// The most UTF-16 code units that a block drawn from runs can hold.
     ///
     /// For a Japanese paragraph of this length, the first read of ``isDrawableFromRuns`` and the
-    /// runs and rectangles of 50 lines took 3.7 ms together, and the time grows with the length
-    /// (Debug build on the iOS 27.2 simulator, 2026-12-16).
+    /// runs and rectangles of 50 lines took 3.7 ms together, and the time grows with the length.
+    /// Right-to-left text costs more, because the first read lays out every line. For an Arabic
+    /// paragraph of 2,000 characters, the first read took 6.0 ms and the runs of its 45 lines
+    /// 5.0 ms (Debug build on the iOS 27.2 simulator, 2026-12-16).
     package static let maximumLengthDrawnFromRuns = 2_048
 
     /// Where the paragraph that holds a line starts.
@@ -831,33 +836,84 @@ package final class BlockLayout {
         return found
     }
 
-    /// Returns whether TextKit ends a line with a glyph that Core Text's layout of the same
-    /// characters lacks, such as a hyphen.
+    /// Returns whether Core Text lays out one of the block's lines differently from TextKit in a
+    /// way that the runs would show.
     ///
-    /// Only a line that ends without white space before the end of its paragraph can get such a
-    /// glyph. Core Text gives every other line the width that TextKit gives it.
-    private func hasGlyphsInsertedAtLineEnds() -> Bool {
+    /// TextKit can end a line with a glyph that the text does not hold, such as a hyphen. Only a
+    /// line that ends without white space before the end of its paragraph can get one, and
+    /// Core Text then gives the line another width than TextKit does.
+    ///
+    /// Core Text can also order the characters of a line with right-to-left text differently
+    /// from TextKit, as it did for a link after digits and a right-to-left mark (iOS 27.2
+    /// simulator, 2026-12-16). Without right-to-left characters, a paragraph keeps its characters
+    /// in order, so only a block that has them compares the order of each line.
+    private func hasLinesThatCoreTextLaysOutDifferently() -> Bool {
+        let hasRightToLeftText =
+            contentStorage.attributedString.map { Self.hasRightToLeftCharacters($0.string) } ?? true
         var typesetters = CoreTextTypesetters()
         for position in lineFragments.indices {
             let (fragment, index) = lineFragments[position]
             let line = fragment.textLineFragments[index]
             let characters = line.characterRange
-            let text = line.attributedString.string as NSString
-            guard index < fragment.textLineFragments.count - 1, characters.length > 0 else {
+            guard characters.length > 0 else {
                 continue
             }
+            let text = line.attributedString.string as NSString
             let last = Unicode.Scalar(text.character(at: characters.upperBound - 1))
-            guard !(last.map(CharacterSet.whitespacesAndNewlines.contains) ?? false),
+            let mayEndWithInsertedGlyph =
+                index < fragment.textLineFragments.count - 1
+                && !(last.map(CharacterSet.whitespacesAndNewlines.contains) ?? false)
+            guard mayEndWithInsertedGlyph || hasRightToLeftText,
                 let (coreTextLine, _) = coreTextLine(at: position, using: &typesetters)
             else {
                 continue
             }
             let width = CTLineGetTypographicBounds(coreTextLine, nil, nil, nil)
-            if abs(width - line.typographicBounds.width) > 0.01 {
+            if mayEndWithInsertedGlyph, abs(width - line.typographicBounds.width) > 0.01 {
+                return true
+            }
+            if hasRightToLeftText, Self.ordersCharacters(of: coreTextLine, unlike: line) {
                 return true
             }
         }
         return false
+    }
+
+    /// Returns whether a Core Text line puts the first or last character of one of its runs
+    /// elsewhere than TextKit's line of the same characters.
+    ///
+    /// TextKit gives a character's location from the start of its line fragment, which lies the
+    /// glyph origin before where Core Text's offsets start. A location matches if it is within
+    /// half a point of either of Core Text's two caret offsets for the character.
+    private static func ordersCharacters(
+        of coreTextLine: CTLine,
+        unlike line: NSTextLineFragment
+    ) -> Bool {
+        for run in CTLineGetGlyphRuns(coreTextLine) as? [CTRun] ?? [] {
+            let range = CTRunGetStringRange(run)
+            for character in [range.location, range.location + range.length - 1] {
+                var secondary: CGFloat = 0
+                let primary = CTLineGetOffsetForStringIndex(coreTextLine, character, &secondary)
+                let location = line.locationForCharacter(at: character).x - line.glyphOrigin.x
+                if abs(location - primary) > 0.5, abs(location - secondary) > 0.5 {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    /// Returns whether a string holds a letter of a right-to-left script or a right-to-left mark.
+    private static func hasRightToLeftCharacters(_ string: String) -> Bool {
+        string.unicodeScalars.contains { scalar in
+            switch scalar.value {
+            case 0x0590...0x08FF, 0x200F, 0xFB1D...0xFDFF, 0xFE70...0xFEFF, 0x10800...0x10FFF,
+                0x1E800...0x1EFFF:
+                true
+            default:
+                false
+            }
+        }
     }
 
     /// Returns a y coordinate moved to the nearest pixel boundary of a context, so that the
