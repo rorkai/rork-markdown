@@ -26,6 +26,7 @@ use crate::document::{Document, Kind};
 use crate::html::{self, Start as HtmlStart};
 use crate::inline::{Inlines, Span};
 use crate::leaf::{self, Begin, CODE_INDENT, Context, Pending, Verdict};
+use crate::math::{Display, Scan};
 use crate::memory;
 use crate::model::{Cursor, DEPTH_LIMIT, Model, Run, at, count, next_stop, record, text};
 use crate::reference::{self, Definition, References};
@@ -43,10 +44,19 @@ const TABLE_LEVELS: usize = 5;
 /// more bytes up to the row, which then bound the cells instead.
 const PADDING_FLOOR: usize = 10_000;
 
-/// The blocks of a reply, with the model that shows them.
+/// A streaming Markdown parser for callers that read the [`Document`] directly.
+///
+/// Keep one [`Source`] and one `Blocks` for the life of a reply. After each [`Source::push`],
+/// call [`advance`](Self::advance) to read the new text. After [`Source::finish`], call
+/// [`finish`](Self::finish) once to settle the reply. A caller that needs only the finished
+/// document can skip every call to `advance`.
+///
+/// Use [`crate::Parser`] when the renderer needs a patch for each update. Reading the document
+/// directly saves the work of keeping a second copy and writing patches.
 #[derive(Clone, Debug)]
 pub struct Blocks {
     model: Model,
+    display: Option<Display>,
     line: Line,
     /// The open quotes, lists and list items, from the outermost.
     stack: Vec<Container>,
@@ -454,9 +464,11 @@ struct Closing {
 
 impl Blocks {
     /// Starts with an empty reply.
+    #[must_use]
     pub fn new() -> Self {
         Self {
             model: Model::new(),
+            display: None,
             line: Line::new(0, Stage::Open),
             stack: Vec::new(),
             open: Open::None,
@@ -466,13 +478,42 @@ impl Blocks {
         }
     }
 
+    /// Starts an empty reply that recognizes TeX formulas.
+    ///
+    /// `$...$` and `\(...\)` delimit an inline formula, and inside a paragraph so does
+    /// `$$...$$`. A single dollar cannot touch whitespace inside a formula or close before a
+    /// digit, so prices stay text. Code keeps the delimiters as text.
+    ///
+    /// A line that starts with `$$` or `\[` at the top level of the reply opens a display formula
+    /// in a block of its own, unless a formula that the paragraph above opened still waits for
+    /// its closing delimiter. The display formula can span blank lines and ends at the matching
+    /// `$$` or `\]` at the end of a line. When other text follows that delimiter on its line, the
+    /// formula is inline instead. Only the top level has display formulas. Inside a block quote or a list
+    /// item, the same delimiters make an inline formula in the paragraph, and the formula keeps
+    /// the line breaks between them.
+    #[must_use]
+    pub fn with_math() -> Self {
+        let mut blocks = Self::new();
+        blocks.model.math = true;
+        blocks
+    }
+
+    pub(crate) fn restart(&mut self) {
+        *self = if self.model.math {
+            Self::with_math()
+        } else {
+            Self::new()
+        };
+    }
+
     /// Returns the document that shows the reply so far.
+    #[must_use]
     pub fn document(&self) -> &Document {
         self.model.document()
     }
 
     /// Returns the bytes that the model and the state of the open blocks reserve on the heap.
-    pub fn memory(&self) -> usize {
+    pub(crate) fn memory(&self) -> usize {
         let open = match &self.open {
             Open::Paragraph(paragraph) => {
                 memory::reserved(&paragraph.hidden)
@@ -491,20 +532,72 @@ impl Blocks {
             + open
     }
 
-    /// Returns the first record that changed since the last call, if any changed.
+    /// Returns and clears the position from which to check for changes since the last call.
+    ///
+    /// Every block before this position is unchanged. Within its block the position follows the
+    /// rules of [`crate::Writer::write`], so the ancestors of an edited record can change too.
+    /// Returns `None` if the model has no changes to report. When [`Document::plain_text_from`]
+    /// is set, the plain text can still grow as the source grows.
+    ///
+    /// A renderer can keep the blocks before the change. Here the underline turns the second
+    /// paragraph into a heading. The first paragraph stays in the cache.
+    ///
+    /// ```
+    /// use rork_markdown_core::{Blocks, Kind, Source};
+    ///
+    /// fn update(blocks: &mut Blocks, cache: &mut Vec<Kind>) {
+    ///     if let Some(from) = blocks.take_changed() {
+    ///         cache.truncate(from.block);
+    ///         for block in &blocks.document().blocks[from.block..] {
+    ///             cache.push(block.records[0].kind);
+    ///         }
+    ///     }
+    /// }
+    ///
+    /// let mut source = Source::new();
+    /// let mut blocks = Blocks::new();
+    /// let mut cache = Vec::new();
+    /// source.push(b"First.\n\nSecond\n");
+    /// blocks.advance(&source);
+    /// update(&mut blocks, &mut cache);
+    /// assert_eq!(cache, [Kind::Paragraph, Kind::Paragraph]);
+    ///
+    /// source.push(b"---");
+    /// source.finish();
+    /// blocks.finish(&source);
+    /// update(&mut blocks, &mut cache);
+    /// assert_eq!(cache, [Kind::Paragraph, Kind::Heading]);
+    /// ```
     pub fn take_changed(&mut self) -> Option<Position> {
         self.model.take_changed()
     }
 
     /// Reads the text that the source gained since the last call.
+    ///
+    /// # Panics
+    ///
+    /// May panic if the source lost text or changed any text already read.
     pub fn advance(&mut self, source: &Source) {
+        self.read_lines(source, false);
+    }
+
+    fn read_lines(&mut self, source: &Source, finished: bool) {
         let bytes = source.text().as_bytes();
         while !self.plain {
+            if self.model.math && self.line.start == self.line.read && self.display_may_open() {
+                match self.display_line(source, finished) {
+                    Scan::Waiting => return,
+                    Scan::Closed { next, end } => {
+                        self.close_leaf(source);
+                        Display::show(&mut self.model, source, self.line.start, end);
+                        self.begin_line(next);
+                        continue;
+                    }
+                    Scan::Text => {}
+                }
+            }
             let from = self.line.read;
-            let Some(offset) = bytes[from..]
-                .iter()
-                .position(|&byte| byte == b'\n' || byte == b'\r')
-            else {
+            let Some(offset) = line_ending(&bytes[from..]) else {
                 self.read(source, bytes.len());
                 return;
             };
@@ -520,18 +613,65 @@ impl Blocks {
         }
     }
 
+    /// Returns whether a display formula may open at the start of the current line.
+    ///
+    /// A line that starts with a delimiter continues no container and no indented code, and
+    /// only a paragraph lets it continue lazily. A formula that waits for its closing delimiter
+    /// in the paragraph above takes that delimiter.
+    fn display_may_open(&self) -> bool {
+        match &self.open {
+            Open::None | Open::Indented { .. } => true,
+            Open::Paragraph(paragraph) => {
+                self.stack.is_empty()
+                    && !paragraph.inlines.as_ref().is_some_and(Inlines::in_formula)
+            }
+            _ => false,
+        }
+    }
+
+    fn display_line(&mut self, source: &Source, finished: bool) -> Scan {
+        let start = self.line.start;
+        if self.display.is_none() {
+            let bytes = &source.text().as_bytes()[start..];
+            if !finished && matches!(bytes, [b'$' | b'\\']) {
+                return Scan::Waiting;
+            }
+            let Some(display) = Display::new(bytes, start) else {
+                return Scan::Text;
+            };
+            if !self.stack.is_empty() || matches!(self.open, Open::Indented { .. }) {
+                self.close_leaf(source);
+                self.close_containers(0);
+            }
+            self.display = Some(display);
+        }
+        let hidden = matches!(&self.open, Open::Paragraph(paragraph) if !paragraph.shown());
+        let Some(display) = &mut self.display else {
+            return Scan::Text;
+        };
+        let result = display.scan(&mut self.model, source, start, finished, hidden);
+        if !matches!(result, Scan::Waiting) {
+            self.display = None;
+        }
+        result
+    }
+
     /// Ends the reply, so that its last line ends and every open block closes.
     ///
     /// When a link looked up a label that only a later definition holds, the reply is read again
     /// from its start with every definition known, and the model notes that every block may have
     /// changed.
+    ///
+    /// # Panics
+    ///
+    /// May panic if the source lost text or changed any text already read.
     pub fn finish(&mut self, source: &Source) {
         self.close_all(source);
         if self.references.defines_missed() {
             let mut references = std::mem::take(&mut self.references);
             references.restart();
             let strings = self.model.take_strings();
-            *self = Self::new();
+            self.restart();
             self.references = references;
             self.model.reuse_strings(strings);
             self.close_all(source);
@@ -540,7 +680,7 @@ impl Blocks {
 
     /// Reads the rest of the reply and closes every open block.
     fn close_all(&mut self, source: &Source) {
-        self.advance(source);
+        self.read_lines(source, true);
         let end = source.text().len();
         if !self.plain && self.line.start < end {
             self.end_line(source, end..end);
@@ -1798,29 +1938,28 @@ impl Blocks {
     /// counted as a block.
     fn close_leaf(&mut self, source: &Source) -> bool {
         let mut shown = true;
-        match std::mem::replace(&mut self.open, Open::None) {
-            Open::Paragraph(mut paragraph) => {
+        let mut revealed = false;
+        match &mut self.open {
+            Open::Paragraph(paragraph) => {
                 let counted = paragraph.counts();
                 if !paragraph.shown() {
                     paragraph.definitions.finish();
                     paragraph.reveal(&mut self.model, source, &mut self.references, Arrived::All);
                 }
-                if !counted && paragraph.counts() {
-                    self.add_child();
-                }
+                revealed = !counted && paragraph.counts();
                 if let Some(inlines) = &mut paragraph.inlines {
                     inlines.finish(&mut self.model, source, &mut self.references);
                 }
                 self.references.settle();
                 shown = paragraph.counts();
             }
-            Open::Heading(Some(mut inlines)) => {
+            Open::Heading(Some(inlines)) => {
                 inlines.finish(&mut self.model, source, &mut self.references);
             }
             Open::Table(Table {
                 alignments,
-                row: Some(mut row),
-                mut scanner,
+                row: Some(row),
+                scanner,
             }) => {
                 let depth = self.stack.len();
                 row.end(
@@ -1828,14 +1967,18 @@ impl Blocks {
                     source,
                     &mut self.references,
                     &mut Cells {
-                        alignments: &alignments,
-                        scanner: &mut scanner,
+                        alignments,
+                        scanner,
                     },
                     depth,
                     &mut self.padded,
                 );
             }
             _ => {}
+        }
+        self.open = Open::None;
+        if revealed {
+            self.add_child();
         }
         self.model.close(self.stack.len());
         shown
@@ -2136,11 +2279,11 @@ impl Paragraph {
             at(source, start),
             at(source, self.last.end),
         ));
-        let mut inlines = if self.split {
+        let inlines = self.inlines.insert(if self.split {
             Inlines::table(start)
         } else {
             Inlines::new(start)
-        };
+        });
         let starts = self
             .hidden
             .iter()
@@ -2154,7 +2297,6 @@ impl Paragraph {
         inlines.feed(model, source, references, self.last.content_end);
         self.starts
             .extend(self.hidden.drain(..).map(|line| line.first));
-        self.inlines = Some(inlines);
     }
 
     /// Drops the paragraph's record, which the model shows, and hides its lines again.
@@ -2507,12 +2649,27 @@ fn define(source: &Source, references: &mut References, lines: &[Span]) {
     });
 }
 
+fn line_ending(bytes: &[u8]) -> Option<usize> {
+    let (words, tail) = bytes.as_chunks::<8>();
+    for (index, word) in words.iter().enumerate() {
+        let bits = u64::from_le_bytes(*word);
+        let matches = |byte| {
+            let diff = bits ^ u64::from_le_bytes([byte; 8]);
+            diff.wrapping_sub(0x0101_0101_0101_0101) & !diff & 0x8080_8080_8080_8080
+        };
+        let endings = matches(b'\n') | matches(b'\r');
+        if endings != 0 {
+            return Some(index * 8 + endings.trailing_zeros() as usize / 8);
+        }
+    }
+    tail.iter()
+        .position(|&byte| byte == b'\n' || byte == b'\r')
+        .map(|index| words.len() * 8 + index)
+}
+
 /// Returns the line of a paragraph that starts at `first` and ends with a line ending.
 fn line_span(bytes: &[u8], first: usize) -> Span {
-    let end = bytes[first..]
-        .iter()
-        .position(|&byte| byte == b'\n' || byte == b'\r')
-        .map_or(bytes.len(), |offset| first + offset);
+    let end = line_ending(&bytes[first..]).map_or(bytes.len(), |offset| first + offset);
     let ending_end = if bytes[end..].starts_with(b"\r\n") {
         end + 2
     } else {

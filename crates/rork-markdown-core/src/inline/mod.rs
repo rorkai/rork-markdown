@@ -26,6 +26,7 @@
 
 mod bare;
 mod delimiters;
+mod formula;
 mod tag;
 mod tail;
 
@@ -46,6 +47,11 @@ use tail::Tail;
 /// The class of each byte for a run of text, which ends before a byte that starts an inline
 /// construct and may end before a byte where a URL or an email address starts.
 const CLASSES: [u8; 256] = classes();
+const WITH_MATH: [u8; 256] = {
+    let mut classes = CLASSES;
+    classes[b'$' as usize] = STARTS;
+    classes
+};
 
 /// The class of a byte that starts an inline construct.
 const STARTS: u8 = 1;
@@ -184,6 +190,10 @@ enum Pending {
         at: At,
         count: usize,
     },
+    Formula {
+        delimiter: formula::Delimiter,
+        pos: At,
+    },
     /// An autolink or a piece of raw HTML whose `<` is at the cursor.
     Tag {
         tag: Tag,
@@ -241,6 +251,10 @@ enum Act {
         shown: String,
     },
     Code {
+        length: usize,
+        end: At,
+    },
+    Formula {
         length: usize,
         end: At,
     },
@@ -413,6 +427,11 @@ impl Inlines {
             })
     }
 
+    /// Returns whether a formula before the cursor waits for its closing delimiter.
+    pub fn in_formula(&self) -> bool {
+        matches!(self.pending, Pending::Formula { .. })
+    }
+
     /// Reads the current line up to `to` and lets the model show it.
     pub fn feed(
         &mut self,
@@ -428,7 +447,9 @@ impl Inlines {
     /// Ends the current line where the bytes read so far end.
     pub fn end_line(&mut self, model: &mut Model, source: &Source, references: &mut References) {
         self.ended = true;
-        self.scan(model, source, references);
+        if !matches!(self.pending, Pending::None) {
+            self.scan(model, source, references);
+        }
     }
 
     /// Reads the line ending of `line`, and starts the next line at `next`.
@@ -463,8 +484,10 @@ impl Inlines {
     /// The content keeps the buffers that it grew, for [`restart`](Self::restart) to reuse.
     pub fn finish(&mut self, model: &mut Model, source: &Source, references: &mut References) {
         self.ended = true;
-        self.terminators = Some(self.terminators(source));
-        self.scan(model, source, references);
+        if !matches!(self.pending, Pending::None) {
+            self.terminators = Some(self.terminators(source));
+            self.scan(model, source, references);
+        }
         let mut matches = std::mem::take(&mut self.matches);
         self.delimiters.drop_brackets(nesting(model), &mut matches);
         self.apply(model, source, &mut matches, None);
@@ -482,9 +505,11 @@ impl Inlines {
     /// Reads from the cursor until a construct waits or the bytes received so far end.
     fn scan(&mut self, model: &mut Model, source: &Source, references: &mut References) {
         loop {
-            let outcome = match std::mem::replace(&mut self.pending, Pending::None) {
-                Pending::None => self.start(source),
-                pending => self.resume(source, references, pending),
+            let outcome = if matches!(self.pending, Pending::None) {
+                self.start(source, model.math)
+            } else {
+                let pending = std::mem::replace(&mut self.pending, Pending::None);
+                self.resume(source, references, pending, model.math)
             };
             match outcome {
                 Outcome::Idle | Outcome::Blocked => break,
@@ -503,7 +528,7 @@ impl Inlines {
     }
 
     /// Reads the byte at the cursor when no construct waits there.
-    fn start(&mut self, source: &Source) -> Outcome {
+    fn start(&mut self, source: &Source, math: bool) -> Outcome {
         let bytes = source.text().as_bytes();
         let limit = self.limit();
         if self.cursor >= limit {
@@ -514,6 +539,7 @@ impl Inlines {
             };
         }
         match bytes[self.cursor] {
+            b'$' | b'\\' if math => self.begin_formula(source),
             b'\\' | b'!' | b'&' | b']' => {
                 self.pending = Pending::Again;
                 Outcome::Moved
@@ -536,14 +562,18 @@ impl Inlines {
             _ => {
                 let links = self.delimiters.bracket().is_none();
                 let first = self.line_first();
-                if links && self.bare(bytes, self.cursor, first, limit) {
+                if links
+                    && CLASSES[usize::from(bytes[self.cursor])] == BARE
+                    && self.bare(bytes, self.cursor, first, limit)
+                {
                     return self.start_bare(bytes, first);
                 }
+                let classes = if math { &WITH_MATH } else { &CLASSES };
                 let mut end = self.cursor + 1;
-                while end < limit {
-                    let class = CLASSES[usize::from(bytes[end])];
-                    if class == STARTS
-                        || (class == BARE && links && self.bare(bytes, end, first, limit))
+                for &byte in &bytes[end..limit] {
+                    let class = classes[usize::from(byte)];
+                    if class != 0
+                        && (class == STARTS || (links && self.bare(bytes, end, first, limit)))
                     {
                         break;
                     }
@@ -668,11 +698,14 @@ impl Inlines {
         source: &Source,
         references: &mut References,
         pending: Pending,
+        math: bool,
     ) -> Outcome {
         let bytes = source.text().as_bytes();
         match pending {
             Pending::None => Outcome::Idle,
+            Pending::Formula { delimiter, pos } => self.formula(source, delimiter, pos),
             Pending::Again => match bytes[self.cursor] {
+                b'$' | b'\\' if math => self.begin_formula(source),
                 b'\\' => self.backslash(bytes),
                 b'!' => self.bang(bytes),
                 b'&' => self.entity(source),
@@ -1020,6 +1053,12 @@ impl Inlines {
                 self.run = Run::new(end);
                 self.delimiters.note(1);
                 self.advance(source, At::on_cursor_line(end));
+            }
+            Act::Formula { length, end } => {
+                self.show_formula(model, source, length, end);
+                self.run = Run::new(end.offset);
+                self.delimiters.note(2);
+                self.advance(source, end);
             }
             Act::Code { length, end } => {
                 if self.code_span(model, source, length, end) {

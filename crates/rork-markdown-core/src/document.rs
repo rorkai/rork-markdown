@@ -127,10 +127,10 @@ pub struct Block {
 #[derive(Clone, Debug)]
 pub struct Strings {
     texts: Vec<Box<str>>,
-    /// The id of the latest string with each hash. A key is the hash and not the string, so
+    /// After indexing, the latest id for each hash. A key is the hash and not the string, so
     /// that growing the map never hashes an earlier string again.
     latest: HashMap<u64, u32>,
-    /// For each id, the id of the string before it with the same hash, if any.
+    /// Once indexed, the previous id with the same hash for each string, if any.
     earlier: Vec<Option<u32>>,
     hasher: RandomState,
 }
@@ -154,31 +154,46 @@ impl Strings {
     /// Creates a table that holds only the empty string.
     #[must_use]
     pub fn new() -> Self {
-        let mut strings = Self {
+        Self {
             texts: Vec::new(),
             latest: HashMap::new(),
             earlier: Vec::new(),
             hasher: RandomState::new(),
-        };
-        strings.intern("");
-        strings
+        }
     }
 
     /// Returns the id of a string, adding the string first if the table does not hold it.
     pub fn intern(&mut self, text: &str) -> u32 {
+        if text.is_empty() {
+            return 0;
+        }
+        let id = u32::try_from(self.texts.len() + 1).unwrap_or(u32::MAX);
+        if self.latest.is_empty() {
+            for (known, entry) in (1..).zip(&self.texts) {
+                if entry.as_ref() == text {
+                    return known;
+                }
+            }
+            if self.texts.len() < 4 {
+                self.texts.push(Box::from(text));
+                return id;
+            }
+            for (known, entry) in (1..).zip(&self.texts) {
+                let hash = self.hasher.hash_one(entry);
+                self.earlier.push(self.latest.insert(hash, known));
+            }
+        }
         let hash = self.hasher.hash_one(text);
         let mut candidate = self.latest.get(&hash).copied();
         while let Some(id) = candidate {
             if self.get(id) == text {
                 return id;
             }
-            candidate = usize::try_from(id)
-                .ok()
+            candidate = Self::index(id)
                 .and_then(|index| self.earlier.get(index))
                 .copied()
                 .flatten();
         }
-        let id = u32::try_from(self.texts.len()).unwrap_or(u32::MAX);
         self.earlier.push(self.latest.insert(hash, id));
         self.texts.push(Box::from(text));
         id
@@ -187,10 +202,13 @@ impl Strings {
     /// Returns the string with an id, or the empty string for an id that the table never gave.
     #[must_use]
     pub fn get(&self, id: u32) -> &str {
-        usize::try_from(id)
-            .ok()
+        Self::index(id)
             .and_then(|index| self.texts.get(index))
             .map_or("", |text| text)
+    }
+
+    fn index(id: u32) -> Option<usize> {
+        usize::try_from(id.checked_sub(1)?).ok()
     }
 }
 

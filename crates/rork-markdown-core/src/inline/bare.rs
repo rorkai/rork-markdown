@@ -623,6 +623,7 @@ struct RunRead {
 /// Returns whether the byte at `at` may start a URL or an email address, judged by the byte
 /// before it and the bytes after it that arrived, when the line starts at `first` and its
 /// content that arrived ends at `limit`.
+#[inline]
 pub fn starts(bytes: &[u8], at: usize, first: usize, limit: usize) -> bool {
     let before = (at > first).then(|| bytes[at - 1]);
     let next = |offset: usize, wanted: u8| {

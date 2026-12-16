@@ -21,7 +21,7 @@ pub struct Source {
     pending: Vec<u8>,
     units: usize,
     checkpoints: Vec<usize>,
-    ascii: bool,
+    ascii_prefix: usize,
 }
 
 impl Source {
@@ -33,7 +33,7 @@ impl Source {
             pending: Vec::new(),
             units: 0,
             checkpoints: Vec::new(),
-            ascii: true,
+            ascii_prefix: 0,
         }
     }
 
@@ -68,6 +68,12 @@ impl Source {
             joined = both;
             joined.as_slice()
         };
+        if !input.ends_with(b"\r")
+            && let Ok(valid) = std::str::from_utf8(input)
+        {
+            self.extend(valid);
+            return Vec::new();
+        }
         let mut replaced = Vec::new();
         let mut consumed = 0;
         for chunk in input.utf8_chunks() {
@@ -111,30 +117,41 @@ impl Source {
     /// text counts the whole text.
     #[must_use]
     pub fn utf16(&self, byte: usize) -> usize {
-        let byte = byte.min(self.text.len());
-        if self.ascii {
+        if byte >= self.text.len() {
+            return self.units;
+        }
+        let from = self.ascii_prefix;
+        if byte <= from {
             return byte;
         }
-        let chunk = byte / STRIDE;
+        let chunk = (byte - from) / STRIDE;
         let base = chunk
             .checked_sub(1)
             .and_then(|index| self.checkpoints.get(index))
             .copied()
-            .unwrap_or(0);
-        base + units(&self.text.as_bytes()[chunk * STRIDE..byte])
+            .unwrap_or(from);
+        base + units(&self.text.as_bytes()[from + chunk * STRIDE..byte])
     }
 
     fn extend(&mut self, text: &str) {
+        let start = self.text.len();
         self.text.push_str(text);
-        self.units += units(text.as_bytes());
-        self.ascii &= text.is_ascii();
-        let bytes = self.text.as_bytes();
-        while let Some(chunk) = bytes.get(self.checkpoints.len() * STRIDE..)
-            && chunk.len() >= STRIDE
-        {
-            let base = self.checkpoints.last().copied().unwrap_or(0);
-            self.checkpoints.push(base + units(&chunk[..STRIDE]));
+        let from = self.ascii_prefix;
+        if from == start && text.is_ascii() {
+            self.ascii_prefix = self.text.len();
+            self.units = self.text.len();
+            return;
         }
+        let mut offset = start;
+        let mut next = from + (self.checkpoints.len() + 1) * STRIDE;
+        let bytes = self.text.as_bytes();
+        while next <= bytes.len() {
+            self.units += units(&bytes[offset..next]);
+            self.checkpoints.push(self.units);
+            offset = next;
+            next += STRIDE;
+        }
+        self.units += units(&bytes[offset..]);
     }
 
     fn replace(&mut self, replaced: &mut Vec<Range<usize>>) {
@@ -155,10 +172,20 @@ impl Default for Source {
 
 /// Counts the UTF-16 code units of the characters whose first byte lies in `bytes`.
 fn units(bytes: &[u8]) -> usize {
-    bytes
-        .iter()
-        .map(|&byte| usize::from(byte & 0xC0 != 0x80) + usize::from(byte >= 0xF0))
-        .sum()
+    let (words, tail) = bytes.as_chunks::<8>();
+    let mut count = words.len() * 8;
+    for word in words {
+        let bits = u64::from_ne_bytes(*word);
+        let high = bits & 0x8080_8080_8080_8080;
+        let continuations = high & !(bits << 1);
+        let four_byte_starts = high & (bits << 1) & (bits << 2) & (bits << 3);
+        count -= continuations.count_ones() as usize;
+        count += four_byte_starts.count_ones() as usize;
+    }
+    for &byte in tail {
+        count += usize::from(byte & 0xC0 != 0x80) + usize::from(byte >= 0xF0);
+    }
+    count
 }
 
 /// Returns whether bytes form the start of a UTF-8 sequence that more bytes could complete.

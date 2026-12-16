@@ -14,8 +14,8 @@
 //! The replies come from a seeded generator, so a seed and a case number name one case for good.
 //! They mix lines built from Markdown syntax with spec examples, slices of long documents, deep
 //! nesting, CR and CRLF line ends and malformed UTF-8, and a chunk may end anywhere, even inside a
-//! UTF-8 sequence or a CRLF. A failing case shrinks to a smaller one that still fails before the
-//! run reports it.
+//! UTF-8 sequence or a CRLF. Half of the cases parse with TeX formulas on. A failing case shrinks
+//! to a smaller one that still fails before the run reports it.
 
 mod case;
 mod random;
@@ -27,7 +27,7 @@ use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use case::{Failure, Step};
+use case::{Case, Failure};
 use random::Random;
 use reply::Corpus;
 
@@ -85,9 +85,9 @@ pub fn run(options: &HashMap<String, String>, documents: &[String]) -> Result<u8
         {
             break;
         }
-        let steps = reply::case(&mut Random::for_case(seed, number), &corpus);
-        if let Err(failure) = case::run(&steps) {
-            return report(seed, number, steps, &failure, options.get("--output"));
+        let case = reply::case(&mut Random::for_case(seed, number), &corpus);
+        if let Err(failure) = case::run(&case.steps, case.math) {
+            return report(seed, number, case, &failure, options.get("--output"));
         }
         number += 1;
     }
@@ -152,18 +152,24 @@ fn corpus(spec: Option<&String>, documents: &[String]) -> Result<Corpus, String>
 fn report(
     seed: u64,
     number: u64,
-    steps: Vec<Step>,
+    case: Case,
     failure: &Failure,
     output: Option<&String>,
 ) -> Result<u8, String> {
+    let Case { math, steps } = case;
+    let parser = if math {
+        "a parser with TeX formulas"
+    } else {
+        "a parser without TeX formulas"
+    };
     let mut text = format!(
-        "Case {number} of seed {seed} fails after step {} of {}, because {}\n",
+        "Case {number} of seed {seed} fails on {parser} after step {} of {}, because {}\n",
         failure.step + 1,
         steps.len(),
         sentence(&failure.problem)
     );
-    let shrunk = case::shrink(steps, |candidate| case::run(candidate).is_err());
-    if let Err(failure) = case::run(&shrunk) {
+    let shrunk = case::shrink(steps, |candidate| case::run(candidate, math).is_err());
+    if let Err(failure) = case::run(&shrunk, math) {
         let _ = writeln!(
             text,
             "It shrinks to {}, and fails after step {} because {}",
@@ -219,8 +225,8 @@ mod tests {
     fn the_parser_passes_generated_cases() {
         let corpus = corpus();
         for number in 0..20 {
-            let steps = case(&mut Random::for_case(1, number), &corpus);
-            if let Err(failure) = run(&steps) {
+            let case = case(&mut Random::for_case(1, number), &corpus);
+            if let Err(failure) = run(&case.steps, case.math) {
                 panic!(
                     "Case {number} fails after step {}: {}",
                     failure.step + 1,

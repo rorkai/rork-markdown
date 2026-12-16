@@ -348,3 +348,17 @@ fn an_empty_child_comes_and_goes_without_its_unchanged_sibling() {
         }
     }
 }
+
+#[test]
+fn string_ids_survive_the_start_of_indexing() {
+    let mut strings = Document::default().strings;
+    let entries = ["a", "b", "c", "d", "e", "f"];
+    for (id, entry) in (1..).zip(entries) {
+        assert_eq!(strings.intern(entry), id);
+        assert_eq!(strings.intern(""), 0);
+        for (known, previous) in (1..=id).zip(entries) {
+            assert_eq!(strings.intern(previous), known);
+            assert_eq!(strings.get(known), previous);
+        }
+    }
+}
