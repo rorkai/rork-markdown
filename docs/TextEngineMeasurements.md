@@ -10,7 +10,7 @@ These budgets are set before the prototype runs, so that the numbers judge the d
 | --- | --- |
 | Binary size that the layout crate and its dependencies add to a stripped arm64 app | At most 2 MB, on top of the core's 800 KB |
 | Memory that a laid-out reply keeps | At most a third of TextKit's estimate for the same reply, for the 318 KB reply, the tables reply and a CJK reply. The memory of open paragraphs is reported on its own. |
-| Process footprint while the 318 KB reply scrolls | At most `main` on the same run plus 40 MB. On the phone, the drawables for the visible area and a margin of a quarter of its height took 51.2 MB, and the footprint ended 38.0 MB above the prototype's synchronous tiles at a042c03 in three preliminary runs (2026-12-16). The comparison with `main` waits for a run of five alternating pairs. From #77 on, `main` draws its tiles synchronously. On the drawing prototype's run on `main` at a042c03, synchronous tiles took 92 MB, which would put the bar at 132 MB. |
+| Process footprint while the 318 KB reply scrolls | At most `main` on the same run plus 40 MB, judged by five alternating pairs against `main` before step 3 ships. In preliminary pairs on the phone, the Metal layer of `main` at 2b84d66 ended 83.6 MB above `main`'s tiles, and 61.7 MB above them once the layer shrank to 370 by 1,311 points (2026-12-16). Both miss the bar. Both arms of these runs still hold TextKit's layouts, which the Metal arm of step 3 does not. [Footprint on the phone](#footprint-on-the-phone) has the runs and the parts of the footprint. |
 | Process footprint with several long replies open | At most `main` on the same run. The drawables and the atlas do not grow with the number of open documents. |
 | Analysis of one append to a paragraph of 20,000 UTF-16 units of Latin text, at the user-initiated quality of service | At most 2 ms on the phone, off the main thread |
 | One append to an open paragraph, with copying the input, building the rendered text, analysis and publishing together | At most 20 ms on the phone, a quarter of the 80 ms between appends, at each [streaming size](#streaming-sizes). A miss starts the changes that [Streaming](TextEngine.md#streaming) describes. |
@@ -68,7 +68,9 @@ The streaming budgets apply at three sizes of an open paragraph.
 The footprint measurements report these parts on their own.
 
 - The drawables.
-- The atlas.
+- The atlas and the vertex buffers.
+- The tiles that still draw.
+- The laid-out text, which is TextKit's layouts until step 3.
 - The Metal device and its pipelines.
 - Font tables, the shaping state of each font and the fallback cache.
 - The rest of the process.
@@ -193,7 +195,7 @@ In every mode except the control, the Metal frames reached the phone's screen 2 
 
 On an iOS 27.2 simulator at 60 Hz, recorded with `simctl io recordVideo` (2026-12-15), the pinned layer and the layer with a margin were 0 frames apart in all five motions moved by code. Presenting without the transaction was apart in 177 of 441 drag frames there, so the simulator shows that lag and the phone does not.
 
-The margin makes the layers larger. At the end of a 15-second scroll through the 318 KB reply, the drawables took 34.1 MB pinned, 51.2 MB with a margin of a quarter of the visible height and 68.2 MB with half, on the simulator and on the phone alike. On the iPhone 17 Pro, three runs of that scroll in each mode gave these process footprints, with the peak read from the kernel's footprint ledger (2026-12-16). The base is the prototype's tile mode at a042c03, which draws its tiles synchronously as `main` does from #77 on. The Metal modes used 3 drawables for each layer and the prototype's growing atlas, which holds at most 4 MB of gray and 4 MB of color glyphs. The columns above the base compare the medians of the three runs. Three runs are fewer than the five alternating pairs that [Benchmarks](Testing.md#benchmarks) asks for, so these numbers are preliminary. The quarter margin ends 2 MB under the bar, and a run of five pairs against `main` decides it before step 3 ships.
+The margin makes the layers larger. At the end of a 15-second scroll through the 318 KB reply, the drawables took 34.1 MB pinned, 51.2 MB with a margin of a quarter of the visible height and 68.2 MB with half, on the simulator and on the phone alike. On the iPhone 17 Pro, three runs of that scroll in each mode gave these process footprints, with the peak read from the kernel's footprint ledger (2026-12-16). The base is the prototype's tile mode at a042c03, which draws its tiles synchronously as `main` does from #77 on. The Metal modes used 3 drawables for each layer and the prototype's growing atlas, which holds at most 4 MB of gray and 4 MB of color glyphs. The columns above the base compare the medians of the three runs. Three runs are fewer than the five alternating pairs that [Benchmarks](Testing.md#benchmarks) asks for, so these numbers are preliminary. Five pairs against `main` follow in [Footprint on the phone](#footprint-on-the-phone).
 
 | Mode | Footprint at the end | Above the base | Peak | Above the base |
 | --- | --- | --- | --- | --- |
@@ -202,7 +204,34 @@ The margin makes the layers larger. At the end of a 15-second scroll through the
 | Margin of a quarter of the visible height | 154.6 to 155.3 MB | 38.0 MB | 172.8 to 173.0 MB | 31.5 MB |
 | Margin of half the visible height | 190.4 to 190.6 MB | 73.6 MB | 214.2 MB | 72.8 MB |
 
-The pinned layer and the quarter margin stay within 40 MB of the base, and the half margin does not.
+The pinned layer and the quarter margin stay within 40 MB of this base, and the half margin does not. Against `main`, the quarter margin misses the bar.
+
+## Footprint on the phone
+
+Two runs of five alternating pairs scrolled the 318 KB reply for 15 seconds with tiles and with the Metal layer, on the iPhone 17 Pro with iOS 27.0.1 (2026-12-16). Each run read the footprint and the peak from the kernel's footprint ledger when the scroll ended. Every run held 120 frames a second without a hitch. The layer of `main` changed the size of its drawables once in four of its five runs, and the smaller layer never did. The first run is `main` at 2b84d66, whose layer covered 498 by 1,536 points. In the second, the layer covers 370 by 1,311 points, as [Drawing on iOS](TextEngine.md#drawing-on-ios) describes. Each cell gives the median and, in parentheses, the range. The columns above the tiles compare the runs of each pair.
+
+| Run | Tiles at the end | Metal at the end | Metal above tiles | Tiles peak | Metal peak | Peak above tiles |
+| --- | --- | --- | --- | --- | --- | --- |
+| `main` at 2b84d66 | 80.6 MB (80.0 to 81.1) | 164.2 MB (163.9 to 164.7) | 83.6 MB (83.2 to 84.3) | 97.0 MB (95.3 to 97.2) | 181.5 MB (168.1 to 181.9) | 84.5 MB (72.5 to 86.6) |
+| Layer of 370 by 1,311 points | 80.6 MB (80.4 to 80.9) | 142.3 MB (135.2 to 143.0) | 61.7 MB (54.8 to 62.5) | 96.7 MB (95.0 to 97.0) | 146.5 MB (146.5 to 146.6) | 49.8 MB (49.5 to 51.6) |
+
+Both runs miss the bar. With the smaller layer, the Metal arm still ends 21.7 MB over the 40 MB that the budget allows. Both runs are preliminary, because both arms hold TextKit's layouts and the Metal arm of step 3 will not.
+
+The second run also broke its footprint at the end into parts. The drawables are three surfaces of 4 bytes a pixel. The tiles are those that hold contents, also at 4 bytes a pixel. The TextKit layouts are the estimate that each layout gives of the memory it keeps. The rest is the median footprint minus the other parts.
+
+| Part | Tiles | Metal |
+| --- | --- | --- |
+| Drawables | 0 MB | 50.0 MB |
+| Atlas and vertex buffers | 0 MB | 0.9 MB |
+| Tiles | 24.0 MB | 8.0 MB |
+| TextKit layouts of the 318 KB reply | 29.8 MB | 29.8 MB |
+| The rest of the process | 26.8 MB | 53.6 MB |
+
+The rest of the Metal arm is 26.8 MB larger. It holds the Metal device and its pipelines, the glyph bitmaps that wait for the atlas and Core Text's caches, which the run did not measure on their own. The smaller layer saved 28.8 MB of drawables, but the gap shrank by 21.9 MB at the end and by 34.7 MB at the peak, and why the two differ is not known.
+
+Step 3 takes the TextKit layouts out of the Metal arm. Without their 29.8 MB, the gap would be 31.9 MB plus what the layouts of step 3 keep. The memory budget allows those a third of TextKit's estimate, 9.9 MB, which would end 1.8 MB over the bar. If the run of step 3 misses, the next change to measure is a margin only on the side that the scroll moves toward.
+
+Why `main`'s tiles ended at 80.6 MB, while the prototype's tile mode at a042c03 ended at 116.6 to 117.1 MB, is not known. Pairs of the two builds would show it.
 
 ## Prototype
 
