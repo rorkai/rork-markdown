@@ -99,8 +99,11 @@ pub struct RmdFontTable {
 /// `CTFontTableTag` holds it, such as `0x636D6170` for `cmap`. `out_table` points to a table that
 /// the core has set to null bytes, a length of 0 and a null owner, and the callback leaves it that
 /// way when the font has no such table. Otherwise it writes the table, whose bytes must stay valid
-/// and unchanged until the core passes `owner` to `release_table`. `out_table` is valid only during
-/// the call.
+/// and unchanged until the core passes `owner` to `release_table`. When the owner or
+/// `release_table` is null, the core cannot release the table, and the bytes stay in use until the
+/// core passes the context to `release_context`. When that callback is null too, they stay in use
+/// until `rmd_font_state_free` returns, or until `rmd_font_state_add_font` returns when that call
+/// fails. `out_table` is valid only during the call.
 pub type RmdCopyTableCallback =
     Option<unsafe extern "C" fn(context: *mut c_void, tag: u32, out_table: *mut RmdFontTable)>;
 
@@ -226,8 +229,10 @@ pub unsafe extern "C" fn rmd_font_state_create(
 /// `state` is null or a font state from `rmd_font_state_create` that is not being freed.
 /// `source` is null or points to a source whose callbacks keep the promises that
 /// `RmdFontSource` and `RmdCopyTableCallback` describe. `variations` points to
-/// `variation_count` readable values unless `variation_count` is 0. `out_index` is null or points
-/// to aligned storage for a `uint16_t`, which may be uninitialized.
+/// `variation_count` readable values unless `variation_count` is 0, and they stay unchanged until
+/// the call returns, also while the source's callbacks run. `out_index` is null or points to
+/// aligned storage for a `uint16_t`, which may be uninitialized and which nothing else writes
+/// until the call returns.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_font_state_add_font(
     state: Option<&RmdFontState>,
@@ -335,8 +340,10 @@ pub unsafe extern "C" fn rmd_font_state_free(state: Option<&mut *mut RmdFontStat
 ///
 /// `state` is null or a font state from `rmd_font_state_create` that is not being freed. `text`
 /// points to `len` readable bytes unless `len` is 0, and `runs` points to `run_count` readable runs
-/// unless `run_count` is 0. `style` is null or points to a readable style. `out_display_list` is
-/// null or points to aligned storage for a pointer, which may be uninitialized.
+/// unless `run_count` is 0. `style` is null or points to a readable style. The text, the runs and
+/// the style stay unchanged until the call returns, also while the callbacks of a font source run.
+/// `out_display_list` is null or points to aligned storage for a pointer, which may be
+/// uninitialized and which nothing else writes until the call returns.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_display_list_create(
     state: Option<&RmdFontState>,
