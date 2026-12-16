@@ -92,7 +92,8 @@ typedef struct {
  * way when the font has no such table. Otherwise it writes the table, whose bytes must stay valid
  * and unchanged until the core passes `owner` to `release_table`. When the owner or
  * `release_table` is null, the core cannot release the table, and the bytes stay in use until the
- * core passes the context to `release_context`. When that callback is null too, they stay in use
+ * core passes the context to `release_context`. When that callback or the context is null too,
+ * they stay in use
  * until `rmd_font_state_free` returns, or until `rmd_font_state_add_font` returns when that call
  * fails. `out_table` is valid only during the call.
  */
@@ -528,10 +529,10 @@ RmdStatus rmd_font_state_create(RmdFontState **out_state);
  * `state` is null or a font state from `rmd_font_state_create` that is not being freed.
  * `source` is null or points to a source whose callbacks keep the promises that
  * `RmdFontSource` and `RmdCopyTableCallback` describe. `variations` points to
- * `variation_count` readable values unless `variation_count` is 0, and they stay unchanged until
- * the call returns, also while the source's callbacks run. `out_index` is null or points to
- * aligned storage for a `uint16_t`, which may be uninitialized and which nothing else writes
- * until the call returns.
+ * `variation_count` readable values unless `variation_count` is 0. The source and the variations
+ * stay unchanged until the call returns, also while the source's callbacks run. `out_index` is
+ * null or points to aligned storage for a `uint16_t`, which may be uninitialized and which nothing
+ * else reads or writes until the call returns, the source's callbacks included.
  */
 RmdStatus rmd_font_state_add_font(const RmdFontState *state,
                                   const RmdFontSource *source,
@@ -556,7 +557,8 @@ RmdStatus rmd_font_state_add_font(const RmdFontState *state,
  * # Safety
  *
  * `state` is null or points to a pointer that is null or holds a font state from
- * `rmd_font_state_create` that no other thread is using and nothing else frees.
+ * `rmd_font_state_create` that no other thread is using and nothing else frees. Nothing else
+ * reads or writes that pointer until the call returns, the release callbacks included.
  */
 RmdStatus rmd_font_state_free(RmdFontState **state);
 
@@ -591,7 +593,8 @@ RmdStatus rmd_font_state_free(RmdFontState **state);
  * unless `run_count` is 0. `style` is null or points to a readable style. The text, the runs and
  * the style stay unchanged until the call returns, also while the callbacks of a font source run.
  * `out_display_list` is null or points to aligned storage for a pointer, which may be
- * uninitialized and which nothing else writes until the call returns.
+ * uninitialized and which nothing else reads or writes until the call returns, the callbacks
+ * included.
  */
 RmdStatus rmd_display_list_create(const RmdFontState *state,
                                   const uint8_t *text,
