@@ -73,7 +73,7 @@ SIMULATOR ?= $(NEWEST_IPHONE)
 BENCHMARK_ARGUMENTS ?=
 BENCHMARK_CORE_ARGUMENTS ?=
 
-.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures documents check-rust check-spec check-header-import check-panics check-abi check-link check-android check xcframework benchmark-build benchmark benchmark-core demo-build demo fuzz miri tables check-tables
+.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures documents check-rust check-spec check-header-import check-panics test-build check-abi-build check-abi check-link-build check-link check-android check xcframework benchmark-build benchmark benchmark-core demo-build demo fuzz miri tables check-tables
 
 setup:
 	mise install
@@ -105,8 +105,11 @@ test-check-swift:
 build: xcframework
 	xcodebuild build -quiet -scheme $(SCHEME) -destination 'generic/platform=iOS Simulator' -derivedDataPath $(DERIVED_DATA) $(WARNINGS_AS_ERRORS)
 
-test: xcframework
-	xcodebuild test -quiet -scheme $(SCHEME) -destination '$(DESTINATION)' -derivedDataPath $(DERIVED_DATA) $(if $(TEST_RESULTS),-resultBundlePath '$(TEST_RESULTS)') $(WARNINGS_AS_ERRORS)
+test-build: xcframework
+	xcodebuild build-for-testing -quiet -scheme $(SCHEME) -destination '$(DESTINATION)' -derivedDataPath $(DERIVED_DATA) $(WARNINGS_AS_ERRORS)
+
+test: test-build
+	xcodebuild test-without-building -quiet -scheme $(SCHEME) -destination '$(DESTINATION)' -derivedDataPath $(DERIVED_DATA) $(if $(TEST_RESULTS),-resultBundlePath '$(TEST_RESULTS)')
 
 benchmark-build: xcframework
 	xcodebuild build -quiet -project $(BENCHMARK_PROJECT) -scheme RorkMarkdownBenchmark -configuration Release -destination 'generic/platform=iOS Simulator' -derivedDataPath $(BENCHMARK_DATA)
@@ -203,17 +206,19 @@ check-panics:
 	xcrun swiftc -O -swift-version 6 -warnings-as-errors -I $(PANIC_BUILD)/include $(PANIC_CHECKS)/PanicChecks.swift $(PANIC_CHECKS)/main.swift $(PANIC_BUILD)/target/release/librork_markdown_ffi.a -o $(PANIC_BUILD)/panic-checks
 	$(PANIC_BUILD)/panic-checks
 
-check-abi: xcframework
+check-abi-build: xcframework
 	mkdir -p $(STREAM_BUILD)
 	$(SIMULATOR_SWIFTC) -I $(SIMULATOR_SLICE)/Headers -parse-as-library -module-name RorkMarkdown -emit-module -emit-module-path $(STREAM_BUILD)/RorkMarkdown.swiftmodule -emit-library -static -o $(STREAM_BUILD)/libRorkMarkdown.a $(shell find ios/RorkMarkdown -name '*.swift')
 	$(SIMULATOR_SWIFTC) -warnings-as-errors -I $(STREAM_BUILD) -I $(SIMULATOR_SLICE)/Headers $(STREAM_CHECKS)/main.swift $(STREAM_CHECKS)/StreamTranscript.swift ios/RorkMarkdownTests/PatchTranscript.swift $(STREAM_BUILD)/libRorkMarkdown.a $(SIMULATOR_SLICE)/librork_markdown.a -o $(STREAM_BUILD)/stream-checks
 	$(CARGO) run --quiet --release --locked -p rork-markdown-benchmark --bin transcript -- $(DOCUMENTS) > $(STREAM_BUILD)/rust.txt
+
+check-abi: check-abi-build
 	xcrun simctl bootstatus $(SIMULATOR) -b
 	xcrun simctl spawn $(SIMULATOR) $(CURDIR)/$(STREAM_BUILD)/stream-checks $(addprefix $(CURDIR)/,$(DOCUMENTS)) > $(STREAM_BUILD)/swift.txt
 	@cmp -s $(STREAM_BUILD)/rust.txt $(STREAM_BUILD)/swift.txt || { diff $(STREAM_BUILD)/rust.txt $(STREAM_BUILD)/swift.txt | head -40; echo "The Swift program's transcript in $(STREAM_BUILD)/swift.txt differs from the Rust one in $(STREAM_BUILD)/rust.txt." >&2; exit 1; }
 	@echo "The Swift program's transcript of $(words $(DOCUMENTS)) documents matches the Rust one."
 
-check-link: xcframework
+check-link-build: xcframework
 	rm -rf $(LINK_CHECK_BUILD)/CNeighbor.xcframework $(LINK_CHECK_BUILD)/headers
 	mkdir -p $(LINK_CHECK_BUILD)/headers/CNeighbor
 	$(CBINDGEN) --quiet --lang c --crate $(NEIGHBOR_CRATE) --output $(LINK_CHECK_BUILD)/headers/CNeighbor/neighbor.h
@@ -227,6 +232,8 @@ check-link: xcframework
 	xcodebuild build -quiet -project $(LINK_CHECK_PROJECT) -scheme RorkMarkdownLinkCheck -configuration Release -destination 'generic/platform=iOS Simulator' -derivedDataPath $(LINK_CHECK_BUILD)/xcode
 	xcodebuild build -quiet -project $(LINK_CHECK_PROJECT) -scheme RorkMarkdownLinkCheck -configuration Release -destination 'generic/platform=macOS,variant=Mac Catalyst' -derivedDataPath $(LINK_CHECK_BUILD)/xcode CODE_SIGNING_ALLOWED=NO
 	@for binary in $(LINK_CHECK_BINARIES); do for arch in $$(lipo -archs $$binary); do count=$$(nm -m -arch $$arch $$binary | grep -c ' _rust_eh_personality$$'); [ $$count -eq 2 ] || { echo "The $$arch code in $$binary does not hold a Rust personality routine for each library, so the core shares the other library's Rust runtime." >&2; exit 1; }; done; done
+
+check-link: check-link-build
 	xcrun simctl bootstatus $(SIMULATOR) -b
 	xcrun simctl install $(SIMULATOR) $(LINK_CHECK_APP)
 	date '+%Y-%m-%d %H:%M:%S' > $(LINK_CHECK_BUILD)/launched.txt

@@ -17,7 +17,7 @@ Clone the repository, read `mise.toml`, and run `make setup` once. It installs t
 | `make check-commits` | Checks the message of each commit on the branch that is not on `main`. |
 | `make test-check-swift` | Runs the tests of the Swift checks in `ios/CheckSwift`. |
 | `make build` | Builds the package for the iOS simulator. |
-| `make test` | Runs the tests on the newest iPhone simulator, or on the one `DESTINATION` names, and writes a result bundle to the path `TEST_RESULTS` names. |
+| `make test` | Builds the tests with `make test-build`, then runs them on the newest iPhone simulator, or on the one `DESTINATION` names, and writes a result bundle to the path `TEST_RESULTS` names. |
 | `make docs` | Builds the DocC documentation and fails on any warning. |
 | `make xcframework` | Builds the core into `.build/xcframework/CRorkMarkdown.xcframework`, which the package links, and fails if one of its libraries exports more than the C API. Run it before opening the package in Xcode. The targets that build the package run it first. |
 | `make demo` | Builds the demo app in Release and opens it on the newest iPhone simulator, or on `SIMULATOR`, with the conversation that `DEMO_SCENARIO` names. |
@@ -33,8 +33,8 @@ Clone the repository, read `mise.toml`, and run `make setup` once. It installs t
 | `make check-android` | Builds the Android library with Gradle, then runs its unit tests and Android lint. |
 | `make check-header-import` | Type-checks a Swift file that uses every export and constant of the C header, so a header that Swift imports with the wrong types fails. |
 | `make check-panics` | Makes each export of a Release build of the FFI crate panic once and checks what the export leaves behind, as [Testing.md](docs/Testing.md#panics) describes. |
-| `make check-abi` | Streams the shared documents through the C ABI into the Swift decoder on a simulator and fails if its transcript differs from the Rust one, as [Testing.md](docs/Testing.md#the-c-abi) describes. |
-| `make check-link` | Builds an app that links the core next to a second Rust library, checks that each library keeps its own Rust runtime and runs the app on a simulator, as [Testing.md](docs/Testing.md#the-xcframework) describes. |
+| `make check-abi` | Builds its programs with `make check-abi-build`, then streams the shared documents through the C ABI into the Swift decoder on a simulator and fails if its transcript differs from the Rust one, as [Testing.md](docs/Testing.md#the-c-abi) describes. |
+| `make check-link` | Builds an app that links the core next to a second Rust library and checks that each library keeps its own Rust runtime, which `make check-link-build` does alone, then runs the app on a simulator, as [Testing.md](docs/Testing.md#the-xcframework) describes. |
 | `make check` | Runs `lint`, `check-rust`, `check-header-import`, `check-panics`, `check-android`, `test-check-swift`, `test`, `check-abi`, `check-link` and `docs`. CI runs the same steps and also checks the pull request's title, description and commits. |
 
 The Makefile runs Swift through `xcrun`. A standalone toolchain earlier on `PATH`, such as one installed by swiftly, fails to build against Xcode's SDK (2026-12-09).
