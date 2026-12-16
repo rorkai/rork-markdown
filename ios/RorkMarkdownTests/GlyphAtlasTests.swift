@@ -125,6 +125,20 @@ func commandBuffersKeepTheAtlasAlive() throws {
 }
 
 @MainActor
+@Test("Releasing one atlas does not return a glyph to prefetching while another atlas holds it")
+func glyphsStayHeldWhileAnyAtlasHoldsThem() throws {
+    let kept = try TestAtlas(pageBudget: 1)
+    let keys: [GlyphKey]
+    do {
+        let released = try TestAtlas(pageBudget: 1, sharingCacheWith: kept)
+        keys = try released.entries(for: "ab", in: released.atlas.beginFrame()).map(\.0)
+        _ = try kept.entries(for: "ab", in: kept.atlas.beginFrame())
+    }
+    kept.cache.prefetch(keys)
+    #expect(kept.cache.prefetchedCount == 0)
+}
+
+@MainActor
 @Test("A glyph taller than a page gets a page of exactly its own width and height")
 func tallGlyphsGetPagesOfTheirOwnSize() throws {
     let atlas = try TestAtlas(pageBudget: 1)
@@ -165,7 +179,7 @@ func releasedAtlasesReturnTheirGlyphsToPrefetching() throws {
 private struct TestAtlas {
     let atlas: GlyphAtlas
     let cache: GlyphBitmapCache
-    let fontInstances = FontInstances()
+    let fontInstances: FontInstances
     let font = UIFont.systemFont(ofSize: 17)
     let scale = 2
     let pageSide = 96
@@ -174,9 +188,12 @@ private struct TestAtlas {
         pageSide * pageSide
     }
 
-    init(pageBudget: Int) throws {
+    init(pageBudget: Int, sharingCacheWith other: TestAtlas? = nil) throws {
         let device = try #require(MTLCreateSystemDefaultDevice())
-        cache = GlyphBitmapCache(fontInstances: fontInstances, totalCostLimit: 1 << 20)
+        fontInstances = other?.fontInstances ?? FontInstances()
+        cache =
+            other?.cache
+            ?? GlyphBitmapCache(fontInstances: fontInstances, totalCostLimit: 1 << 20)
         atlas = GlyphAtlas(
             device: device,
             cache: cache,

@@ -134,7 +134,8 @@ package final class GlyphAtlas {
     /// Starts a frame, and first evicts pages over the budget, least recently sampled first.
     ///
     /// Call ``GlyphAtlasFrame/noteCompleted()`` once the GPU finishes the frame. Until then, the
-    /// pages that it sampled stay in the atlas. A page that no frame in flight sampled can be
+    /// pages that it sampled stay in the atlas. The frame does not keep the atlas or its textures
+    /// alive, so keep a reference to the atlas until the GPU completes the frame. A page that no frame in flight sampled can be
     /// evicted, whatever order the frames complete in.
     package func beginFrame() -> GlyphAtlasFrame {
         for serial in completions.serials.withLock({ serials in
