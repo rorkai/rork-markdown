@@ -119,6 +119,32 @@ func repliesSharingTheScreenTakeTheirPart() async throws {
 }
 
 @MainActor
+@Test(
+    "A short reply in a short scroll view gets a text layer of its height rounded up to 256 points"
+)
+func shortReplyInAShortScrollViewTakesItsHeight() async throws {
+    try await loadSharedGlyphRenderer()
+    let window = try makeWindow()
+    let scrollView = UIScrollView(
+        frame: CGRect(x: 0, y: 0, width: window.bounds.width, height: 320)
+    )
+    window.addSubview(scrollView)
+    window.isHidden = false
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    document.update(text: "A short reply.", isComplete: true)
+    await document.layout.laidOut()
+    let surface = MarkdownSurfaceView(
+        frame: CGRect(x: 0, y: 0, width: scrollView.bounds.width, height: document.layout.height)
+    )
+    surface.drawsTextWithMetal = true
+    surface.reply = document.layout
+    scrollView.addSubview(surface)
+    scrollView.contentSize = surface.frame.size
+    surface.layoutIfNeeded()
+    #expect(try #require(surface.textLayer).frame.height == 256)
+}
+
+@MainActor
 @Test("A text layer outside a scroll view keeps its height while its view grows by a few lines")
 func textLayerOutsideAScrollViewKeepsItsHeight() async throws {
     try await loadSharedGlyphRenderer()
