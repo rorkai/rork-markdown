@@ -169,7 +169,7 @@ fn the_exports_return_the_patches_of_the_core_parser() {
     let (status, buffer) = host.reset(2, b"> text\n");
     assert_eq!(
         (status, take(buffer)),
-        (RMD_OK, Some(core.reset(2, b"> text\n")))
+        (RMD_OK, core.reset(2, b"> text\n").ok())
     );
     let (status, buffer) = host.append(b"\nmore\n\n");
     assert_eq!((status, take(buffer)), (RMD_OK, core.push(b"\nmore\n\n")));
@@ -192,7 +192,7 @@ fn a_buffer_keeps_its_parser_busy_and_outlives_it() {
     assert_eq!(status, RMD_OK);
     drop(host);
     let mut core = Parser::new();
-    core.push(b"one\n\n");
+    let _ = core.push(b"one\n\n");
     assert_eq!(take(second), core.push(b"two\n\n"));
 }
 

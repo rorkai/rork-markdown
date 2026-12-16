@@ -15,6 +15,20 @@ const STRIDE: usize = 64;
 /// The source also converts byte offsets into UTF-16 offsets, which patches use. A checkpoint
 /// every 64 bytes keeps each conversion to a scan of at most 63 bytes, and a source that holds
 /// only ASCII converts without a scan.
+///
+/// # Example
+///
+/// ```
+/// use rork_markdown_core::Source;
+///
+/// let mut source = Source::new();
+/// source.push(b"caf\xC3");
+/// assert_eq!(source.text(), "caf");
+///
+/// source.push(b"\xA9 \xF0\x9F\x8D\xB0");
+/// assert_eq!(source.text(), "café 🍰");
+/// assert_eq!(source.utf16_offset(source.text().len()), 7);
+/// ```
 #[derive(Clone, Debug)]
 pub struct Source {
     text: String,
@@ -116,7 +130,7 @@ impl Source {
     /// an offset inside a character counts that whole character. An offset past the end of the
     /// text counts the whole text.
     #[must_use]
-    pub fn utf16(&self, byte: usize) -> usize {
+    pub fn utf16_offset(&self, byte: usize) -> usize {
         if byte >= self.text.len() {
             return self.units;
         }

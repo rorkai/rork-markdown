@@ -5,13 +5,33 @@
 //! blocks whose records form trees. A [`Writer`] compares each new document with the one it last
 //! described and writes a patch in the format that `docs/PatchFormat.md` specifies. A [`Parser`]
 //! ties the three together, building the document from the source as the reply streams in.
-//! The [`characters`] module answers what `CommonMark` asks of Unicode and the HTML Standard about
-//! single characters.
+//!
+//! # Example
+//!
+//! ```
+//! use rork_markdown_core::{Parser, RecordKind};
+//!
+//! let mut parser = Parser::new();
+//! let mut patches = Vec::new();
+//! for chunk in ["# Hel", "lo\n\nA *streamed*", " reply."] {
+//!     patches.extend(parser.push(chunk.as_bytes()));
+//! }
+//! patches.extend(parser.finish());
+//! assert!(!patches.is_empty());
+//!
+//! let kinds: Vec<RecordKind> = parser
+//!     .document()
+//!     .blocks
+//!     .iter()
+//!     .map(|block| block.records[0].kind)
+//!     .collect();
+//! assert_eq!(kinds, [RecordKind::Heading, RecordKind::Paragraph]);
+//! ```
 
 #![forbid(unsafe_code)]
 
 mod blocks;
-pub mod characters;
+mod characters;
 mod definition;
 mod document;
 mod escape;
@@ -29,7 +49,7 @@ mod source;
 mod writer;
 
 pub use blocks::Blocks;
-pub use document::{Block, Document, Kind, Record, Strings};
-pub use parser::Parser;
+pub use document::{Block, Document, InvalidRecordKind, Record, RecordKind, Strings};
+pub use parser::{Parser, ResetError};
 pub use source::Source;
-pub use writer::{Position, Writer};
+pub use writer::{RecordPosition, Writer};

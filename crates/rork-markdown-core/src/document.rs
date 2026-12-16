@@ -1,4 +1,6 @@
 use std::collections::HashMap;
+use std::error::Error;
+use std::fmt;
 use std::hash::{BuildHasher, RandomState};
 
 use crate::memory;
@@ -11,7 +13,7 @@ use crate::memory;
 /// every value it does not use is 0. The writer turns the ids into offsets when it writes a patch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u16)]
-pub enum Kind {
+pub enum RecordKind {
     /// A paragraph.
     Paragraph = 1,
     /// A heading. Flag bit 0 marks a setext heading, and value 0 is the level from 1 to 6.
@@ -60,7 +62,7 @@ pub enum Kind {
     InlineHtml = 41,
 }
 
-impl Kind {
+impl RecordKind {
     /// Returns whether records of this kind are segments, which hold text and have no children.
     #[must_use]
     pub fn is_segment(self) -> bool {
@@ -78,15 +80,77 @@ impl Kind {
     }
 }
 
+impl From<RecordKind> for u16 {
+    fn from(kind: RecordKind) -> Self {
+        kind as Self
+    }
+}
+
+impl TryFrom<u16> for RecordKind {
+    type Error = InvalidRecordKind;
+
+    /// Returns the kind that patch format 1.0 gives the number `value`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidRecordKind`] for a number that patch format 1.0 gives no kind, such as 0
+    /// or 13, since the block kinds end at 12 and the inline kinds start at 32.
+    fn try_from(value: u16) -> Result<Self, Self::Error> {
+        Ok(match value {
+            1 => Self::Paragraph,
+            2 => Self::Heading,
+            3 => Self::Quote,
+            4 => Self::List,
+            5 => Self::Item,
+            6 => Self::Code,
+            7 => Self::Math,
+            8 => Self::Table,
+            9 => Self::Row,
+            10 => Self::Cell,
+            11 => Self::ThematicBreak,
+            12 => Self::Html,
+            32 => Self::Text,
+            33 => Self::Replaced,
+            34 => Self::Emphasis,
+            35 => Self::Strong,
+            36 => Self::Strikethrough,
+            37 => Self::CodeSpan,
+            38 => Self::Link,
+            39 => Self::Image,
+            40 => Self::InlineMath,
+            41 => Self::InlineHtml,
+            _ => return Err(InvalidRecordKind { value }),
+        })
+    }
+}
+
+/// The error for a number that patch format 1.0 gives no [`RecordKind`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct InvalidRecordKind {
+    value: u16,
+}
+
+impl fmt::Display for InvalidRecordKind {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "patch format 1.0 has no record kind {}",
+            self.value
+        )
+    }
+}
+
+impl Error for InvalidRecordKind {}
+
 /// One node of a block's tree, laid out as patch format 1.0 lays out a record.
 ///
 /// Offsets count UTF-16 code units from the start of the reply, and a range runs from `start` up
 /// to but not including `end`. `size` counts the record and all of its descendants, so it is at
 /// least 1, and `depth` is 0 for a block's root.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Record {
     /// The kind of the record.
-    pub kind: Kind,
+    pub kind: RecordKind,
     /// Flags whose meaning depends on the kind.
     pub flags: u16,
     /// The depth below the block's root, at most 63.
@@ -106,7 +170,7 @@ pub struct Record {
 ///
 /// `records` holds the block's tree in preorder, so the root comes first. A block always has a
 /// root.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Block {
     /// The id of the block, which is never 0 and stays the same while the block lives.
     pub id: u64,
@@ -186,7 +250,7 @@ impl Strings {
         let hash = self.hasher.hash_one(text);
         let mut candidate = self.latest.get(&hash).copied();
         while let Some(id) = candidate {
-            if self.get(id) == text {
+            if self.get(id) == Some(text) {
                 return id;
             }
             candidate = Self::index(id)
@@ -199,12 +263,15 @@ impl Strings {
         id
     }
 
-    /// Returns the string with an id, or the empty string for an id that the table never gave.
+    /// Returns the string with an id, or `None` for an id that the table never gave.
     #[must_use]
-    pub fn get(&self, id: u32) -> &str {
+    pub fn get(&self, id: u32) -> Option<&str> {
+        if id == 0 {
+            return Some("");
+        }
         Self::index(id)
             .and_then(|index| self.texts.get(index))
-            .map_or("", |text| text)
+            .map(AsRef::as_ref)
     }
 
     fn index(id: u32) -> Option<usize> {
@@ -241,4 +308,21 @@ pub struct Document {
     pub plain_text_from: Option<u32>,
     /// The strings that the records reference.
     pub strings: Strings,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RecordKind;
+
+    #[test]
+    fn each_record_kind_converts_from_its_own_number_only() {
+        let mut kinds = 0;
+        for value in 0..=u16::MAX {
+            if let Ok(kind) = RecordKind::try_from(value) {
+                assert_eq!(u16::from(kind), value);
+                kinds += 1;
+            }
+        }
+        assert_eq!(kinds, 22);
+    }
 }

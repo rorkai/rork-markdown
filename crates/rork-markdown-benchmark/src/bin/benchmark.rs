@@ -168,7 +168,7 @@ fn stream(pieces: &[&str]) -> Stream {
         max: times.last().copied().unwrap_or_default(),
         finish,
         snapshot,
-        memory: parser.memory(),
+        memory: parser.heap_size(),
     }
 }
 

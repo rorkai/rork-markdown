@@ -14,7 +14,7 @@
 //! so that a match can tell whether its emphasis would nest deeper than the model allows without
 //! looking at those records.
 
-use crate::document::Kind;
+use crate::document::RecordKind;
 
 /// The index that marks no entry.
 const NONE: usize = usize::MAX;
@@ -100,7 +100,7 @@ struct Waiting {
 /// the reply.
 #[derive(Clone, Copy, Debug)]
 pub struct Match {
-    pub kind: Kind,
+    pub kind: RecordKind,
     pub start: usize,
     pub content_start: usize,
     pub content_end: usize,
@@ -488,11 +488,11 @@ impl Delimiters {
             if height <= limit {
                 matches.push(Match {
                     kind: if tilde {
-                        Kind::Strikethrough
+                        RecordKind::Strikethrough
                     } else if used == 2 {
-                        Kind::Strong
+                        RecordKind::Strong
                     } else {
-                        Kind::Emphasis
+                        RecordKind::Emphasis
                     },
                     start: content_start - used,
                     content_start,

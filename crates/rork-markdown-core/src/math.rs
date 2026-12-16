@@ -1,6 +1,6 @@
 //! Display formulas that start a block and may contain blank lines.
 
-use crate::document::Kind;
+use crate::document::RecordKind;
 use crate::model::{Model, Run, at, record};
 use crate::source::Source;
 
@@ -54,7 +54,7 @@ impl Display {
             if self.shown.end == start {
                 if model.depth() == 0 {
                     model.open(record(
-                        Kind::Paragraph,
+                        RecordKind::Paragraph,
                         at(source, start),
                         at(source, start),
                     ));
@@ -86,7 +86,11 @@ impl Display {
     }
 
     pub fn show(model: &mut Model, source: &Source, start: usize, end: usize) {
-        model.open_in_place(record(Kind::Math, at(source, start), at(source, end + 2)));
+        model.open_in_place(record(
+            RecordKind::Math,
+            at(source, start),
+            at(source, end + 2),
+        ));
         let mut from = start + 2;
         for line in source.text()[from..end].split_inclusive('\n') {
             model.show(source, &mut Run::new(from), from + line.len());

@@ -1,7 +1,7 @@
 //! Writes the core's character tables from pinned copies of the Unicode Character Database and of
 //! the HTML Standard's named character references, as `make tables` does.
 //!
-//! The output is a Rust module of sorted static arrays that `rork_markdown_core::characters`
+//! The output is a Rust module of sorted static arrays that the core's `characters` module
 //! searches. Every character is written as a `\u{…}` escape, so the module stays ASCII and its
 //! bytes depend only on the data.
 

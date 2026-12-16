@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use rork_markdown_core::{Block, Document, Kind, Position, Record, Writer};
+use rork_markdown_core::{Block, Document, Record, RecordKind, RecordPosition, Writer};
 use rork_markdown_oracle::{Consumer, Operation, Outcome};
 
 fn paragraph(id: u64, start: u32, end: u32) -> Block {
@@ -18,7 +18,10 @@ fn paragraph(id: u64, start: u32, end: u32) -> Block {
     };
     Block {
         id,
-        records: vec![record(Kind::Paragraph, 0, 2), record(Kind::Text, 1, 1)],
+        records: vec![
+            record(RecordKind::Paragraph, 0, 2),
+            record(RecordKind::Text, 1, 1),
+        ],
     }
 }
 
@@ -42,12 +45,12 @@ fn replaced_input_goes_out_once_with_the_next_patch() {
     writer.note_replaced_input(1..2);
     writer.note_replaced_input(2..3);
     writer.note_replaced_input(3..3);
-    assert!(writer.write(&document, Position::START).is_none());
+    assert!(writer.write(&document, RecordPosition::START).is_none());
     assert_eq!(writer.revision(), 0);
 
     document.blocks = vec![paragraph(1, 0, 4)];
     let patch = writer
-        .write(&document, Position::START)
+        .write(&document, RecordPosition::START)
         .expect("a block appeared");
     assert_eq!(
         diagnostics(&mut consumer, &patch),
@@ -59,7 +62,7 @@ fn replaced_input_goes_out_once_with_the_next_patch() {
     let patch = writer
         .write(
             &document,
-            Position {
+            RecordPosition {
                 block: 0,
                 record: 1,
             },
@@ -90,18 +93,18 @@ fn text_that_resolves_into_an_empty_link_changes_through_an_update() {
     consumer.append("[][a]");
     document.blocks = vec![paragraph(1, 0, 5)];
     let patch = writer
-        .write(&document, Position::START)
+        .write(&document, RecordPosition::START)
         .expect("a block appeared");
     assert_eq!(consumer.receive(&patch).outcome, Outcome::Applied);
 
     let destination = document.strings.intern("https://example.com");
     let link = &mut document.blocks[0].records[1];
-    link.kind = Kind::Link;
+    link.kind = RecordKind::Link;
     link.values = [destination, 0, 0, 0];
     let patch = writer
         .write(
             &document,
-            Position {
+            RecordPosition {
                 block: 0,
                 record: 1,
             },
@@ -111,7 +114,7 @@ fn text_that_resolves_into_an_empty_link_changes_through_an_update() {
     assert!(
         matches!(
             operations.as_slice(),
-            [Operation::Update { index: 1, kind, .. }] if *kind == Kind::Link as u16
+            [Operation::Update { index: 1, kind, .. }] if *kind == u16::from(RecordKind::Link)
         ),
         "{operations:?}"
     );
@@ -149,14 +152,14 @@ fn quoted_paragraph(
     };
     let mut records = vec![Record {
         end: range.end,
-        ..record(Kind::Paragraph, 1, 1, range.start)
+        ..record(RecordKind::Paragraph, 1, 1, range.start)
     }];
     for offset in texts {
-        let text = record(Kind::Text, 2, 1, offset);
+        let text = record(RecordKind::Text, 2, 1, offset);
         if linked.contains(&offset) {
             records.push(Record {
                 values: [destination, 0, 0, 0],
-                ..record(Kind::Link, 2, 2, offset)
+                ..record(RecordKind::Link, 2, 2, offset)
             });
             records.push(Record { depth: 3, ..text });
         } else {
@@ -170,7 +173,7 @@ fn quoted_paragraph(
 /// Returns a quote that holds `paragraphs` and spans `end` characters.
 fn quote(paragraphs: Vec<Vec<Record>>, end: u32) -> Document {
     let mut records = vec![Record {
-        kind: Kind::Quote,
+        kind: RecordKind::Quote,
         flags: 0,
         depth: 0,
         size: 1,
@@ -205,7 +208,7 @@ fn the_cap_merges_the_runs_that_resend_the_fewest_records() {
     consumer.append(&"x".repeat(292));
     for changed in [false, true] {
         let patch = writer
-            .write(&document(changed), Position::START)
+            .write(&document(changed), RecordPosition::START)
             .expect("the quote changed");
         assert_eq!(consumer.receive(&patch).outcome, Outcome::Applied);
         if changed {
@@ -245,7 +248,7 @@ fn the_cap_does_not_count_records_that_a_merge_holds_already() {
     consumer.append(&"x".repeat(117));
     for changed in [false, true] {
         let patch = writer
-            .write(&document(changed), Position::START)
+            .write(&document(changed), RecordPosition::START)
             .expect("the quote changed");
         assert_eq!(consumer.receive(&patch).outcome, Outcome::Applied);
         if changed {
@@ -266,7 +269,7 @@ fn changes_on_either_side_of_unchanged_text_keep_their_own_runs() {
     consumer.append(&"x".repeat(12));
     let mut document = quote(vec![quoted_paragraph(0..12, 0..12, &[], 0)], 12);
     let patch = writer
-        .write(&document, Position::START)
+        .write(&document, RecordPosition::START)
         .expect("a block appeared");
     assert_eq!(consumer.receive(&patch).outcome, Outcome::Applied);
 
@@ -277,7 +280,7 @@ fn changes_on_either_side_of_unchanged_text_keep_their_own_runs() {
     )
     .blocks;
     let patch = writer
-        .write(&document, Position::START)
+        .write(&document, RecordPosition::START)
         .expect("two segments became links");
     assert_eq!(consumer.receive(&patch).outcome, Outcome::Applied);
     assert_eq!(sent_records(&patch), [2, 2]);
@@ -293,13 +296,13 @@ fn an_empty_block_goes_in_before_a_block_at_the_same_start() {
         ..Document::default()
     };
     let patch = writer
-        .write(&document, Position::START)
+        .write(&document, RecordPosition::START)
         .expect("a block appeared");
     assert_eq!(consumer.receive(&patch).outcome, Outcome::Applied);
 
     document.blocks.insert(0, paragraph(2, 0, 0));
     let patch = writer
-        .write(&document, Position::START)
+        .write(&document, RecordPosition::START)
         .expect("an empty block appeared");
     let operations = rork_markdown_oracle::operations(&patch).expect("a well-formed patch");
     assert!(
@@ -330,7 +333,7 @@ fn an_empty_child_comes_and_goes_without_its_unchanged_sibling() {
     };
     for (empty, expected) in [(false, None), (true, Some((0, 1))), (false, Some((1, 0)))] {
         let patch = writer
-            .write(&document(empty), Position::START)
+            .write(&document(empty), RecordPosition::START)
             .expect("the quote changed");
         assert_eq!(consumer.receive(&patch).outcome, Outcome::Applied);
         if let Some(expected) = expected {
@@ -358,7 +361,7 @@ fn string_ids_survive_the_start_of_indexing() {
         assert_eq!(strings.intern(""), 0);
         for (known, previous) in (1..=id).zip(entries) {
             assert_eq!(strings.intern(previous), known);
-            assert_eq!(strings.get(known), previous);
+            assert_eq!(strings.get(known), Some(previous));
         }
     }
 }

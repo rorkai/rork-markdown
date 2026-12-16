@@ -1,3 +1,5 @@
+use std::error::Error;
+use std::fmt;
 use std::ops::Range;
 
 use crate::blocks::Blocks;
@@ -44,6 +46,24 @@ use crate::writer::Writer;
 /// may hold, and a table counts two more for its rows and cells. A table that would nest deeper
 /// stays a paragraph, and emphasis, strikethrough or a link that would nest deeper shows its
 /// delimiters as text.
+///
+/// # Example
+///
+/// Two dashes can still become a thematic break or a line of text, so they wait for the byte
+/// that decides.
+///
+/// ```
+/// use rork_markdown_core::{Parser, RecordKind};
+///
+/// let mut parser = Parser::new();
+/// let _ = parser.push(b"--");
+/// assert!(parser.document().blocks.is_empty());
+///
+/// let patch = parser.push(b"-\n");
+/// assert!(patch.is_some());
+/// let first = &parser.document().blocks[0].records[0];
+/// assert_eq!(first.kind, RecordKind::ThematicBreak);
+/// ```
 #[derive(Clone, Debug)]
 pub struct Parser {
     source: Source,
@@ -81,6 +101,7 @@ impl Parser {
     /// those bytes until the next chunk. Each maximal invalid subpart of malformed UTF-8 reads as
     /// U+FFFD, and the next patch flags that it replaced input. After [`finish`](Self::finish), the
     /// parser ignores further chunks and returns `None`.
+    #[must_use]
     pub fn push(&mut self, bytes: &[u8]) -> Option<Vec<u8>> {
         if self.finished {
             return None;
@@ -94,6 +115,7 @@ impl Parser {
     /// changed.
     ///
     /// A second call returns `None`.
+    #[must_use]
     pub fn finish(&mut self) -> Option<Vec<u8>> {
         if self.finished {
             return None;
@@ -109,9 +131,20 @@ impl Parser {
     ///
     /// The parser drops the old reply's text, its model and the writer's copy of the model before
     /// it reads `bytes`. The new reply stays open, so later chunks continue it. Malformed UTF-8
-    /// reads as U+FFFD, and the full replacement flags that it replaced input. The caller checks
-    /// that `generation` is newer than [`generation`](Self::generation).
-    pub fn reset(&mut self, generation: u64, bytes: &[u8]) -> Vec<u8> {
+    /// reads as U+FFFD, and the full replacement flags that it replaced input.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ResetError`] and leaves the parser unchanged when `generation` is not newer than
+    /// [`generation`](Self::generation).
+    pub fn reset(&mut self, generation: u64, bytes: &[u8]) -> Result<Vec<u8>, ResetError> {
+        let current = self.generation();
+        if generation <= current {
+            return Err(ResetError {
+                requested: generation,
+                current,
+            });
+        }
         self.source = Source::new();
         self.writer.reset(generation);
         self.blocks.restart();
@@ -120,7 +153,7 @@ impl Parser {
         self.blocks.advance(&self.source);
         self.note(replaced);
         self.blocks.take_changed();
-        self.writer.replace(self.blocks.document())
+        Ok(self.writer.replace(self.blocks.document()))
     }
 
     /// Returns the generation that the parser's patches carry, which starts at 1.
@@ -166,6 +199,7 @@ impl Parser {
     ///
     /// The platform asks for one when it misses or rejects a patch. The patch carries the input
     /// replacements noted since the last patch.
+    #[must_use]
     pub fn snapshot(&mut self) -> Option<Vec<u8>> {
         self.writer.snapshot(&self.blocks.document().strings)
     }
@@ -177,7 +211,7 @@ impl Parser {
     /// own overhead and the space a hash table keeps for its control bytes. The call visits every
     /// block, so its cost grows with the number of blocks in the reply.
     #[must_use]
-    pub fn memory(&self) -> usize {
+    pub fn heap_size(&self) -> usize {
         self.source.memory() + self.blocks.memory() + self.writer.memory()
     }
 
@@ -202,3 +236,22 @@ impl Default for Parser {
         Self::new()
     }
 }
+
+/// The error that [`Parser::reset`] returns for a generation that is not newer than the parser's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ResetError {
+    requested: u64,
+    current: u64,
+}
+
+impl fmt::Display for ResetError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "generation {} is not newer than the parser's generation {}",
+            self.requested, self.current
+        )
+    }
+}
+
+impl Error for ResetError {}

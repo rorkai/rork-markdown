@@ -9,14 +9,14 @@ use rork_markdown_oracle::{Consumer, Outcome};
 /// Returns a parser that read `bytes` in one push and then finished.
 pub fn one_shot(bytes: &[u8]) -> Parser {
     let mut parser = fresh(bytes);
-    parser.finish();
+    let _ = parser.finish();
     parser
 }
 
 /// Returns a parser that read `bytes` in one push, without a finish.
 pub fn fresh(bytes: &[u8]) -> Parser {
     let mut parser = Parser::new();
-    parser.push(bytes);
+    let _ = parser.push(bytes);
     parser
 }
 
@@ -60,13 +60,13 @@ pub fn model(document: &Document) -> String {
             let count = record.kind.string_count();
             let strings: Vec<&str> = record.values[..count]
                 .iter()
-                .map(|&id| document.strings.get(id))
+                .map(|&id| document.strings.get(id).unwrap_or_default())
                 .collect();
             let values = if count == 0 { record.values } else { [0; 4] };
             let _ = write!(
                 text,
                 " ({} {} {} {} {}..{} {values:?} {strings:?})",
-                record.kind as u16,
+                u16::from(record.kind),
                 record.flags,
                 record.depth,
                 record.size,

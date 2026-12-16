@@ -11,15 +11,15 @@ use crate::plan;
 /// A record in a document, given by the index of its block and its index in that block.
 ///
 /// A writer takes one to learn where a document's changes begin, as [`Writer::write`] describes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Position {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct RecordPosition {
     /// The index of the block in the document.
     pub block: usize,
     /// The index of the record in the block.
     pub record: usize,
 }
 
-impl Position {
+impl RecordPosition {
     /// The first record of the first block, which says that anything may have changed.
     pub const START: Self = Self {
         block: 0,
@@ -33,6 +33,21 @@ impl Position {
 /// platform holds at the writer's revision. Each patch that [`write`](Self::write) returns
 /// describes what changed since then, as `docs/PatchFormat.md` specifies, and raises the revision
 /// by one. A writer starts at generation 1 and revision 0 with an empty model.
+///
+/// # Example
+///
+/// ```
+/// use rork_markdown_core::{Parser, RecordPosition, Writer};
+///
+/// let mut parser = Parser::new();
+/// let _ = parser.push(b"Hello\n\n");
+///
+/// let mut writer = Writer::new();
+/// let patch = writer.write(parser.document(), RecordPosition::START);
+/// assert!(patch.is_some());
+/// assert_eq!(writer.revision(), 1);
+/// assert!(writer.write(parser.document(), RecordPosition::START).is_none());
+/// ```
 #[derive(Clone, Debug)]
 pub struct Writer {
     generation: u64,
@@ -90,7 +105,7 @@ impl Writer {
     /// must be unchanged since the last patch. If its record is above 0, the block it names must
     /// have the same id and root start as before. In that block, the record just before the index
     /// and each of its ancestors must keep their start and depth and may change in any other way,
-    /// and every other record before the index must be unchanged. [`Position::START`] always meets
+    /// and every other record before the index must be unchanged. [`RecordPosition::START`] always meets
     /// these conditions. The work for an ordinary patch grows with the records from
     /// `changed_from` to the end of the document, plus the depth of the record that it names,
     /// plus any earlier records that a merged run has to send again.
@@ -108,7 +123,8 @@ impl Writer {
     /// Debug builds check the conditions for `changed_from`, in time that grows with the records
     /// before it, and panic when the document breaks them. A document that breaks the rules that
     /// [`Document`] lists may make any build panic or write a patch that the platform rejects.
-    pub fn write(&mut self, document: &Document, changed_from: Position) -> Option<Vec<u8>> {
+    #[must_use]
+    pub fn write(&mut self, document: &Document, changed_from: RecordPosition) -> Option<Vec<u8>> {
         debug_assert!(
             self.unchanged_before(document, changed_from),
             "the document changed before {changed_from:?}"
@@ -154,6 +170,7 @@ impl Writer {
     ///
     /// The patch carries the input replacements noted since the last patch, and its flags say
     /// whether the generation replaced input at all.
+    #[must_use]
     pub fn replace(&mut self, document: &Document) -> Vec<u8> {
         self.blocks.clone_from(&document.blocks);
         self.parents = self
@@ -172,6 +189,7 @@ impl Writer {
     /// The platform asks for one when it misses or rejects a patch. `strings` is the table that
     /// the last written document referenced. Like [`replace`](Self::replace), the patch carries
     /// the input replacements noted since the last patch.
+    #[must_use]
     pub fn snapshot(&mut self, strings: &Strings) -> Option<Vec<u8>> {
         if self.served == Some(self.revision) {
             return None;
@@ -379,7 +397,7 @@ impl Writer {
 
     /// Returns whether a document meets the conditions that [`write`](Self::write) sets for
     /// `changed_from`.
-    fn unchanged_before(&self, document: &Document, changed_from: Position) -> bool {
+    fn unchanged_before(&self, document: &Document, changed_from: RecordPosition) -> bool {
         let first = changed_from
             .block
             .min(self.blocks.len())

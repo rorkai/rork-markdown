@@ -78,8 +78,12 @@ fn stream(name: &str, text: &str, transcript: &mut String) {
     host.transcript.push_str(&host.consumer.model());
     host.consumer.reset(2, text);
     host.transcript.push_str("reset 2 ");
-    let patch = host.parser.reset(2, text.as_bytes());
-    host.deliver(&patch);
+    match host.parser.reset(2, text.as_bytes()) {
+        Ok(patch) => host.deliver(&patch),
+        Err(error) => {
+            let _ = writeln!(host.transcript, "{error}");
+        }
+    }
     host.transcript.push_str("finish ");
     let patch = host.parser.finish();
     host.deliver_or_no_change(patch);

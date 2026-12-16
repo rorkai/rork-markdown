@@ -1,10 +1,10 @@
 //! The document that the parser shows, which grows only at its right edge while a reply streams
 //! in.
 
-use crate::document::{Block, Document, Kind, Record, Strings};
+use crate::document::{Block, Document, Record, RecordKind, Strings};
 use crate::memory;
 use crate::source::Source;
-use crate::writer::Position;
+use crate::writer::RecordPosition;
 
 /// The deepest that a record may sit below its block's root, so that the 64 ancestor entries of a
 /// Replace reach every record.
@@ -20,10 +20,10 @@ pub struct Model {
     pub math: bool,
     document: Document,
     next_id: u64,
-    changed: Option<Position>,
+    changed: Option<RecordPosition>,
     /// The id, root start and root kind of the last block, once [`Model::drop_open`] drops it,
     /// until a block opens or the writer takes the changes.
-    dropped: Option<(u64, u32, Kind)>,
+    dropped: Option<(u64, u32, RecordKind)>,
     /// The indices of the open records of the last block, from its root down.
     path: Vec<usize>,
     /// Buffers that [`Model::wrap`] empties and reuses, so wrapping allocates only as it grows.
@@ -88,7 +88,7 @@ impl Model {
     }
 
     /// Returns the first record that changed since the last call, if any changed.
-    pub fn take_changed(&mut self) -> Option<Position> {
+    pub fn take_changed(&mut self) -> Option<RecordPosition> {
         self.dropped = None;
         self.changed.take()
     }
@@ -96,10 +96,10 @@ impl Model {
     /// Notes that a record of the last block changed, so that the next write starts there.
     fn touch(&mut self, record: usize) {
         let block = self.document.blocks.len().saturating_sub(1);
-        self.note(Position { block, record });
+        self.note(RecordPosition { block, record });
     }
 
-    fn note(&mut self, position: Position) {
+    fn note(&mut self, position: RecordPosition) {
         self.changed = Some(match self.changed {
             Some(changed)
                 if (changed.block, changed.record) <= (position.block, position.record) =>
@@ -203,7 +203,7 @@ impl Model {
         let mut changed = (removed > 0).then_some(index);
         if index > first {
             let last = &mut block.records[index - 1];
-            if last.kind == Kind::Text
+            if last.kind == RecordKind::Text
                 && usize::from(last.depth) == self.path.len()
                 && last.end > from
             {
@@ -233,7 +233,7 @@ impl Model {
                 Some((block.id, root.start, root.kind))
             });
             let block = self.document.blocks.len();
-            self.note(Position { block, record: 0 });
+            self.note(RecordPosition { block, record: 0 });
             return;
         }
         let Some(block) = self.document.blocks.last_mut() else {
@@ -272,7 +272,7 @@ impl Model {
         let mut changed = index;
         if index > first {
             let last = &mut block.records[index - 1];
-            if last.kind == Kind::Text && usize::from(last.depth) == base && last.end > from {
+            if last.kind == RecordKind::Text && usize::from(last.depth) == base && last.end > from {
                 let mut rest = *last;
                 rest.start = from;
                 last.end = from;
@@ -293,7 +293,7 @@ impl Model {
         let mut position = 0;
         while let Some(&record) = stream.get(position) {
             let size = (record.size as usize).max(1);
-            if record.kind == Kind::Text && usize::from(record.depth) == base {
+            if record.kind == RecordKind::Text && usize::from(record.depth) == base {
                 replay.text(record);
             } else {
                 replay.events_until(record.start);
@@ -322,7 +322,7 @@ impl Model {
         let index = block.records.len().checked_sub(1)?;
         let record = block.records[index];
         (self.path.last().is_some_and(|&parent| parent < index)
-            && record.kind == Kind::Text
+            && record.kind == RecordKind::Text
             && usize::from(record.depth) == self.path.len()
             && record.end == end)
             .then_some(index)
@@ -399,7 +399,7 @@ impl Model {
             .last()
             .and_then(|block| block.records.last())
             .is_some_and(|record| {
-                record.kind == Kind::ThematicBreak && usize::from(record.depth) == depth
+                record.kind == RecordKind::ThematicBreak && usize::from(record.depth) == depth
             })
     }
 
@@ -421,7 +421,7 @@ impl Model {
     pub fn plain_text(&mut self, offset: u32) {
         self.path.clear();
         self.document.plain_text_from = Some(offset);
-        self.note(Position {
+        self.note(RecordPosition {
             block: self.document.blocks.len(),
             record: 0,
         });
@@ -446,7 +446,8 @@ impl Model {
                 run.end = nul;
             }
             if nul < to {
-                let mut replaced = record(Kind::Replaced, at(source, nul), at(source, nul + 1));
+                let mut replaced =
+                    record(RecordKind::Replaced, at(source, nul), at(source, nul + 1));
                 replaced.values[0] = self.document.strings.intern("\u{FFFD}");
                 self.push(replaced);
                 run.end = nul + 1;
@@ -475,8 +476,11 @@ impl Model {
                     if stop > target {
                         if split || column < target {
                             let spaces = " ".repeat(stop - column.max(target));
-                            let mut replaced =
-                                record(Kind::Replaced, at(source, offset), at(source, offset + 1));
+                            let mut replaced = record(
+                                RecordKind::Replaced,
+                                at(source, offset),
+                                at(source, offset + 1),
+                            );
                             replaced.values[0] = self.document.strings.intern(&spaces);
                             self.push(replaced);
                             return offset + 1;
@@ -509,7 +513,7 @@ impl Model {
     /// string id that the writer kept still names the same string.
     pub fn reuse_strings(&mut self, strings: Strings) {
         self.document.strings = strings;
-        self.note(Position {
+        self.note(RecordPosition {
             block: 0,
             record: 0,
         });
@@ -619,7 +623,7 @@ pub fn next_stop(column: usize) -> usize {
 
 /// Returns the UTF-16 offset of a byte offset.
 pub fn at(source: &Source, byte: usize) -> u32 {
-    count(source.utf16(byte))
+    count(source.utf16_offset(byte))
 }
 
 /// Converts a count to the width that records use, saturating at the largest one.
@@ -628,7 +632,7 @@ pub fn count(value: usize) -> u32 {
 }
 
 /// Returns a record without children, whose depth [`Model::push`] and [`Model::open`] set.
-pub fn record(kind: Kind, start: u32, end: u32) -> Record {
+pub fn record(kind: RecordKind, start: u32, end: u32) -> Record {
     Record {
         kind,
         flags: 0,
@@ -642,5 +646,5 @@ pub fn record(kind: Kind, start: u32, end: u32) -> Record {
 
 /// Returns a text segment for the bytes from `start` to `end`.
 pub fn text(source: &Source, start: usize, end: usize) -> Record {
-    record(Kind::Text, at(source, start), at(source, end))
+    record(RecordKind::Text, at(source, start), at(source, end))
 }

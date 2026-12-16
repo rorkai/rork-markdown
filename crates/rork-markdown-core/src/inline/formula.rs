@@ -1,7 +1,7 @@
 //! Inline formulas keep TeX commands and punctuation as source text.
 
 use super::{Act, At, Inlines, Outcome, Pending, show_text};
-use crate::document::Kind;
+use crate::document::RecordKind;
 use crate::model::{Model, Run, at, record};
 use crate::source::Source;
 
@@ -135,7 +135,7 @@ impl Inlines {
     pub(super) fn show_formula(&self, model: &mut Model, source: &Source, length: usize, end: At) {
         let depth = model.depth();
         model.open(record(
-            Kind::InlineMath,
+            RecordKind::InlineMath,
             at(source, self.cursor),
             at(source, end.offset),
         ));
