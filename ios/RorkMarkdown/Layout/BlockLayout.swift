@@ -129,10 +129,20 @@ package final class BlockLayout {
     /// covers. In a paragraph with emoji, 37% of the ink differed (iOS 27.2 simulator,
     /// 2026-12-16).
     ///
-    /// The first read checks the text's attributes and lays out again with Core Text each line
+    /// It is also false for a block longer than ``maximumLengthDrawnFromRuns``, because the
+    /// first read and the first runs both lay out its paragraphs again with Core Text on the
+    /// main thread. The first read checks the text's attributes and lays out again each line
     /// that ends inside a word, so a layout that never draws from runs does none of that work.
     package private(set) lazy var isDrawableFromRuns =
-        taskBoxes.isEmpty && !hasTextThatRunsMiss() && !hasGlyphsInsertedAtLineEnds()
+        textLength <= Self.maximumLengthDrawnFromRuns && taskBoxes.isEmpty
+        && !hasTextThatRunsMiss() && !hasGlyphsInsertedAtLineEnds()
+
+    /// The most UTF-16 code units that a block drawn from runs can hold.
+    ///
+    /// For a Japanese paragraph of this length, the first read of ``isDrawableFromRuns`` and the
+    /// runs and rectangles of 50 lines took 3.7 ms together, and the time grows with the length
+    /// (Debug build on the iOS 27.2 simulator, 2026-12-16).
+    package static let maximumLengthDrawnFromRuns = 2_048
 
     /// Where the paragraph that holds a line starts.
     private struct LineParagraph {
@@ -565,7 +575,7 @@ package final class BlockLayout {
     ///   origins in the block's coordinates.
     package func glyphRuns(lines range: Range<Int>) -> [GlyphRun] {
         var runs: [GlyphRun] = []
-        forEachCoreTextRun(lines: range) { _, run, attributes, origin in
+        forEachCoreTextRun(lines: range) { _, run, attributes, origin, _ in
             let count = CTRunGetGlyphCount(run)
             guard let font = attributes[.font] as? UIFont else {
                 return
@@ -597,7 +607,8 @@ package final class BlockLayout {
     /// beside them.
     ///
     /// A background spans its run's advance, and from the ascent of the tallest font on the line
-    /// above the baseline to the descent of the deepest one below it, as TextKit draws it. The
+    /// above the baseline to the descent of the deepest one below it, as TextKit draws it. A line
+    /// break's font does not count. The
     /// advance starts at the pen position of the run's first glyph, which can differ from where
     /// the glyph sits when it is a combining mark that the font offsets. A rule spans the lines
     /// of its quote, also outside `range`.
@@ -607,7 +618,7 @@ package final class BlockLayout {
     ///   coordinates.
     package func rectangles(lines range: Range<Int>) -> [TextRectangle] {
         var rectangles: [TextRectangle] = []
-        forEachCoreTextRun(lines: range) { line, run, attributes, origin in
+        forEachCoreTextRun(lines: range) { line, run, attributes, origin, text in
             guard let color = attributes[.backgroundColor] as? UIColor else {
                 return
             }
@@ -618,9 +629,7 @@ package final class BlockLayout {
             CTRunGetBaseAdvancesAndOrigins(run, first, nil, &offset)
             let start = position.x - offset.x
             let width = CTRunGetTypographicBounds(run, CFRange(), nil, nil, nil)
-            var ascent: CGFloat = 0
-            var descent: CGFloat = 0
-            CTLineGetTypographicBounds(line, &ascent, &descent, nil)
+            let (ascent, descent) = Self.ascentAndDescent(of: line, in: text)
             rectangles.append(
                 TextRectangle(
                     kind: .background,
@@ -647,10 +656,11 @@ package final class BlockLayout {
     }
 
     /// Calls a closure with each Core Text run of some lines, the Core Text line that holds it,
-    /// its attributes and the origin of its line on the baseline in the block's coordinates.
+    /// its attributes, the origin of its line on the baseline in the block's coordinates and the
+    /// text of its paragraph, which the run's string range indexes.
     private func forEachCoreTextRun(
         lines range: Range<Int>,
-        _ body: (CTLine, CTRun, [NSAttributedString.Key: Any], CGPoint) -> Void
+        _ body: (CTLine, CTRun, [NSAttributedString.Key: Any], CGPoint, NSString) -> Void
     ) {
         var typesetters = CoreTextTypesetters()
         for position in range.clamped(to: lineFragments.indices) {
@@ -658,12 +668,36 @@ package final class BlockLayout {
             else {
                 continue
             }
+            let (fragment, index) = lineFragments[position]
+            let text = fragment.textLineFragments[index].attributedString.string as NSString
             let runs = CTLineGetGlyphRuns(coreTextLine) as? [CTRun] ?? []
             for run in runs where CTRunGetGlyphCount(run) > 0 {
                 let attributes = CTRunGetAttributes(run) as? [NSAttributedString.Key: Any] ?? [:]
-                body(coreTextLine, run, attributes, origin)
+                body(coreTextLine, run, attributes, origin, text)
             }
         }
+    }
+
+    /// Returns the ascent of the tallest font and the descent of the deepest one on a line,
+    /// leaving out runs that hold only line breaks, as TextKit does for a background.
+    private static func ascentAndDescent(of line: CTLine, in text: NSString) -> (CGFloat, CGFloat) {
+        var ascent: CGFloat = 0
+        var descent: CGFloat = 0
+        for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] {
+            let range = CTRunGetStringRange(run)
+            let holdsOnlyLineBreaks = (range.location..<range.location + range.length).allSatisfy {
+                Unicode.Scalar(text.character(at: $0)).map(CharacterSet.newlines.contains) ?? false
+            }
+            guard !holdsOnlyLineBreaks else {
+                continue
+            }
+            var runAscent: CGFloat = 0
+            var runDescent: CGFloat = 0
+            CTRunGetTypographicBounds(run, CFRange(), &runAscent, &runDescent, nil)
+            ascent = max(ascent, runAscent)
+            descent = max(descent, runDescent)
+        }
+        return (ascent, descent)
     }
 
     /// The typesetter of each paragraph's attributed string, so that the lines of a paragraph
@@ -717,7 +751,7 @@ package final class BlockLayout {
     /// Returns whether the text has color glyphs, a strikethrough or an underline.
     private func hasTextThatRunsMiss() -> Bool {
         guard let string = contentStorage.attributedString else {
-            return false
+            return true
         }
         var found = false
         string.enumerateAttributes(in: NSRange(location: 0, length: string.length)) {
@@ -750,9 +784,11 @@ package final class BlockLayout {
             let line = fragment.textLineFragments[index]
             let characters = line.characterRange
             let text = line.attributedString.string as NSString
-            guard index < fragment.textLineFragments.count - 1, characters.length > 0,
-                let last = Unicode.Scalar(text.character(at: characters.upperBound - 1)),
-                !CharacterSet.whitespacesAndNewlines.contains(last),
+            guard index < fragment.textLineFragments.count - 1, characters.length > 0 else {
+                continue
+            }
+            let last = Unicode.Scalar(text.character(at: characters.upperBound - 1))
+            guard !(last.map(CharacterSet.whitespacesAndNewlines.contains) ?? false),
                 let (coreTextLine, _) = coreTextLine(at: position, using: &typesetters)
             else {
                 continue

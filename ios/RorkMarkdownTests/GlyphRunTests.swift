@@ -95,11 +95,29 @@ func blocksThatRunsCannotDrawFallBack() throws {
             .paragraph([.text(String(repeating: "internationalization", count: 3) + " ends.")])
         ])
     )
+    let supplementary = LayoutSample(
+        name: "word with supplementary letters longer than a line",
+        document: TestDocument([
+            .paragraph([.text(String(repeating: "tim\u{1D41E}line", count: 6) + " ends.")])
+        ])
+    )
+    let longParagraph = LayoutSample(
+        name: "paragraph longer than the limit",
+        document: TestDocument([
+            .paragraph([
+                .text(
+                    String(repeating: LayoutSamples.latin + " ", count: 20)
+                        .prefix(BlockLayout.maximumLengthDrawnFromRuns + 1)
+                        .description
+                )
+            ])
+        ])
+    )
     let samples =
         try LayoutSamples.all().filter {
             ["task list", "inline styles", "emoji paragraph"].contains($0.name)
-        } + [softHyphens, longWord]
-    #expect(samples.count == 5)
+        } + [softHyphens, longWord, supplementary, longParagraph]
+    #expect(samples.count == 7)
     for sample in samples {
         #expect(
             sample.layouts(style: style).allSatisfy { !$0.isDrawableFromRuns },
@@ -188,6 +206,12 @@ private let drawingSamples: [LayoutSample] = {
         LayoutSample(
             name: "mixed-direction code span with a mark",
             document: TestDocument([.paragraph([.text("one "), .code("جِ"), .text(" hi!")])])
+        ),
+        LayoutSample(
+            name: "code span before a hard break",
+            document: TestDocument([
+                .paragraph([.code("make test"), .lineBreak, .text("Then push the branch.")])
+            ])
         ),
         LayoutSample(
             name: "trailing line separator",

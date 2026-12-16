@@ -74,10 +74,10 @@ public struct Markdown: View {
     ///
     /// With Metal, a view draws paragraphs, headings, lists and quotes from a glyph atlas once
     /// the shaders compile, a moment after the first view needs them. The view decides for each
-    /// paragraph, heading, list item or quoted block it lays out on its own. One that holds a
-    /// task box, emoji, struck or underlined text, or a hyphen that TextKit adds at a line break
-    /// still draws in tiles, as do code blocks at the top level of the reply and every view at a
-    /// display scale that is not a whole number. Views that exist keep the renderer they started with. The
+    /// paragraph, heading, quote, list item and table row on its own. One that holds a task box,
+    /// emoji, struck or underlined text, or a hyphen that TextKit adds at a line break still
+    /// draws in tiles, as does one longer than 2,048 UTF-16 code units. So do code blocks at the
+    /// top level of the reply and every view at a display scale that is not a whole number. Views that exist keep the renderer they started with. The
     /// default is `false`.
     ///
     /// The switch lets you compare the two renderers. Set it before the first Markdown view
