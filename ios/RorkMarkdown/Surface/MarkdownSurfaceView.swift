@@ -35,6 +35,11 @@ package import UIKit
 ///
 /// If ``allowsTextSelection`` is on, the reader selects text with a long press or a double tap
 /// and copies it from the edit menu, as in a text view that cannot be edited.
+///
+/// If ``drawsTextWithMetal`` is on, a ``MetalTextLayer`` draws the units that it can draw within a
+/// quarter of a screen of the visible area, and tiles draw only the other units. The layer
+/// draws again when the visible area comes within a sixteenth of a screen of the edge of the
+/// area that it covers, when one of its units changes or moves, and when the appearance changes.
 @MainActor
 package final class MarkdownSurfaceView: UIView {
     /// The reply that the view draws.
@@ -82,6 +87,55 @@ package final class MarkdownSurfaceView: UIView {
     /// the view the reply's new height, so the text stays where it is in every frame. Turn this on
     /// when the host sizes the view to its intrinsic height, as SwiftUI does.
     package var keepsVisibleContentInPlace = false
+
+    /// Whether the view draws the text of paragraphs, headings, lists and quotes with Metal.
+    ///
+    /// The view draws a unit with Metal only if ``BlockLayout/isDrawableFromRuns`` is true for
+    /// its layout and it belongs to no code block. Until ``SharedGlyphRenderer`` is ready, every
+    /// unit draws in tiles. A new view takes the value of ``drawsTextWithMetalByDefault``.
+    package var drawsTextWithMetal = MarkdownSurfaceView.drawsTextWithMetalByDefault {
+        didSet {
+            guard drawsTextWithMetal != oldValue else {
+                return
+            }
+            releaseTextLayer()
+            setNeedsLayout()
+        }
+    }
+
+    /// The value of ``drawsTextWithMetal`` for views created later.
+    package static var drawsTextWithMetalByDefault = false
+
+    /// The layer that draws the units near the visible area with Metal, or `nil` while
+    /// ``drawsTextWithMetal`` is off, the renderer is not ready or the view is off screen.
+    package private(set) var textLayer: MetalTextLayer?
+
+    /// What ``textLayer`` drew last, or `nil` when it needs to draw again.
+    private var textLayerContent: TextLayerContent?
+
+    /// The glyph runs and rectangles of the lines that ``textLayer`` draws, in the coordinates of
+    /// each unit, by the units' serials.
+    private var textLayerRuns: [UInt64: UnitRuns] = [:]
+
+    /// The area that a text layer covers and the parts of units that it draws there.
+    private struct TextLayerContent: Equatable {
+        var area: CGRect
+        var units: [DrawnUnit]
+    }
+
+    /// The lines of a unit that a text layer draws, and where the unit's top is.
+    private struct DrawnUnit: Equatable {
+        var serial: UInt64
+        var lines: Range<Int>
+        var top: CGFloat
+    }
+
+    /// The glyph runs and rectangles of some lines of a unit.
+    private struct UnitRuns {
+        var lines: Range<Int>
+        var runs: [GlyphRun]
+        var rectangles: [TextRectangle]
+    }
 
     /// Whether the reader can select the text and copy it.
     ///
@@ -248,6 +302,13 @@ package final class MarkdownSurfaceView: UIView {
     /// placeholder until a later turn.
     private static let viewsOnScreenLimit = 0.005
 
+    /// How far in points the text layer reaches past each side of the view.
+    ///
+    /// TextKit's rendering surface of a line reached up to 60 points past the view in the layout
+    /// samples, in headings that run right to left (iOS 27.2 simulator, 2026-12-16). A unit that
+    /// draws farther keeps its tiles, so the layer keeps its width while the reader scrolls.
+    private static let textLayerHorizontalMargin: CGFloat = 64
+
     /// The boxes that stand in for views of blocks on screen that show no built-in text, until the
     /// views are made, by the ids of their blocks.
     private var placeholders: [UInt64: BackgroundLayer] = [:]
@@ -312,6 +373,9 @@ package final class MarkdownSurfaceView: UIView {
     /// The text interaction follows at the next frame if ``allowsTextSelection`` is on.
     package override func didMoveToWindow() {
         super.didMoveToWindow()
+        if window == nil {
+            releaseTextLayer()
+        }
         observeScrollView()
         setNeedsLayout()
         addTextInteractionAtNextFrame()
@@ -520,11 +584,16 @@ package final class MarkdownSurfaceView: UIView {
             }
         }
         updateCodeBlocks(in: area, of: reply, scale: scale)
+        let textLayerDraws = updateTextLayer(visible: visible, of: reply, scale: scale)
         var needed: Set<TileKey> = []
         var tilesOffScreen: [(tile: TileLayer, distance: CGFloat)] = []
         for unit in reply.units(in: area) {
+            if textLayerDraws, isDrawnByTextLayer(unit) {
+                continue
+            }
             let unitTop = Self.round(unit.top, scale: scale)
             let host = tileHost(for: unit)
+            let drawing = Self.integral(unit.layout.drawingBounds, scale: scale)
             for (index, run) in unit.lineRuns.enumerated() {
                 let top = Self.round(unitTop + unit.layout.top(ofLines: run), scale: scale)
                 let bottom = Self.round(unitTop + unit.layout.bottom(ofLines: run), scale: scale)
@@ -532,7 +601,7 @@ package final class MarkdownSurfaceView: UIView {
                     continue
                 }
                 let rowDistance = max(0, visible.minY - bottom, top - visible.maxY)
-                for (column, span) in host.columns(of: unit.layout.drawingBounds) {
+                for (column, span) in host.columns(of: drawing) {
                     let key = TileKey(serial: unit.serial, run: index, column: column)
                     needed.insert(key)
                     let frame = CGRect(
@@ -541,14 +610,13 @@ package final class MarkdownSurfaceView: UIView {
                         width: span.upperBound - span.lowerBound,
                         height: bottom - top
                     )
+                    let origin = CGPoint(x: span.lowerBound, y: top - unitTop)
                     let distance = max(rowDistance, host.distance(to: span))
                     if let tile = tiles[key] {
                         if tile.superlayer !== host.layer {
                             insert(tile, into: host.layer)
                         }
-                        if tile.frame != frame {
-                            tile.frame = frame
-                        }
+                        tile.setFrame(frame, origin: origin)
                         if distance == 0, tile.waitsToDraw {
                             tile.drawInNextCommit()
                         }
@@ -558,7 +626,7 @@ package final class MarkdownSurfaceView: UIView {
                     tile.configure(
                         layout: unit.layout,
                         lines: run,
-                        origin: CGPoint(x: span.lowerBound, y: top - unitTop),
+                        origin: origin,
                         traits: traitCollection,
                         scale: scale
                     )
@@ -582,6 +650,149 @@ package final class MarkdownSurfaceView: UIView {
             recycle(tile)
         }
         updateBackgrounds(in: area, of: reply, scale: scale)
+    }
+
+    /// Updates ``textLayer`` for the visible area and returns whether it draws the units that
+    /// ``isDrawnByTextLayer(_:)`` accepts.
+    ///
+    /// The layer covers the reply within a quarter of the visible height above and below the
+    /// visible area, and the view's width with ``textLayerHorizontalMargin`` on each side. It
+    /// keeps what it drew while the visible area, grown by a sixteenth of its height, stays inside
+    /// that area and its units have the same serials, lines and tops. A view whose grown area
+    /// holds none of the units that the layer draws gives its layer back to the pool. If the layer
+    /// would be taller or wider than a drawable can be, or the renderer does not draw at the
+    /// display scale, the view keeps its tiles instead.
+    private func updateTextLayer(visible: CGRect, of reply: ReplyLayout, scale: CGFloat) -> Bool {
+        guard drawsTextWithMetal else {
+            return false
+        }
+        guard GlyphRenderer.draws(atScale: scale) else {
+            releaseTextLayer()
+            return false
+        }
+        guard SharedGlyphRenderer.renderer != nil else {
+            SharedGlyphRenderer.load { [weak self] in
+                self?.setNeedsLayout()
+            }
+            return false
+        }
+        let replyArea = CGRect(x: bounds.minX, y: 0, width: bounds.width, height: reply.height)
+        let verticalMargin = visible.height / 4
+        let grown = visible.insetBy(dx: 0, dy: -verticalMargin).intersection(replyArea)
+        guard !grown.isNull, !grown.isEmpty else {
+            releaseTextLayer()
+            return true
+        }
+        let top = (grown.minY * scale).rounded(.down) / scale
+        let bottom = (grown.maxY * scale).rounded(.up) / scale
+        let horizontalMargin = Self.textLayerHorizontalMargin
+        let left = ((bounds.minX - horizontalMargin) * scale).rounded(.down) / scale
+        let right = ((bounds.maxX + horizontalMargin) * scale).rounded(.up) / scale
+        let maximumSide = MetalTextLayer.maximumSide(scale: scale)
+        guard bottom - top <= maximumSide, right - left <= maximumSide else {
+            releaseTextLayer()
+            return false
+        }
+        if textLayer != nil, let drawn = textLayerContent {
+            let needed = visible.insetBy(dx: 0, dy: -verticalMargin / 4).intersection(replyArea)
+            if needed.isNull || (drawn.area.minY <= needed.minY && drawn.area.maxY >= needed.maxY),
+                drawn.units == drawnUnits(in: drawn.area, of: reply, scale: scale).map(\.drawn)
+            {
+                return true
+            }
+        }
+        let height = MetalTextLayer.height(covering: bottom - top, scale: scale)
+        let area = CGRect(x: bounds.minX, y: top, width: bounds.width, height: bottom - top)
+        let units = drawnUnits(in: area, of: reply, scale: scale)
+        guard !units.isEmpty else {
+            releaseTextLayer()
+            return true
+        }
+        guard let layer = textLayer ?? MetalTextLayer.dequeueReusableLayer(height: height) else {
+            return false
+        }
+        if layer.superlayer !== self.layer {
+            self.layer.insertSublayer(layer, above: backgroundContainer)
+        }
+        layer.setFrame(CGRect(x: left, y: top, width: right - left, height: height), scale: scale)
+        var runs: [GlyphRun] = []
+        var rectangles: [TextRectangle] = []
+        var unitRuns: [UInt64: UnitRuns] = [:]
+        for (unit, drawn) in units {
+            let cached = textLayerRuns[drawn.serial].flatMap { $0.lines == drawn.lines ? $0 : nil }
+            let content =
+                cached
+                ?? UnitRuns(
+                    lines: drawn.lines,
+                    runs: unit.layout.glyphRuns(lines: drawn.lines),
+                    rectangles: unit.layout.rectangles(lines: drawn.lines)
+                )
+            unitRuns[drawn.serial] = content
+            let offset = CGPoint(x: -left, y: drawn.top - top)
+            for var run in content.runs {
+                run.positions = run.positions.map {
+                    CGPoint(x: $0.x + offset.x, y: $0.y + offset.y)
+                }
+                runs.append(run)
+            }
+            for var rectangle in content.rectangles {
+                rectangle.frame = rectangle.frame.offsetBy(dx: offset.x, dy: offset.y)
+                rectangles.append(rectangle)
+            }
+        }
+        layer.setContent(runs, rectangles: rectangles, traits: traitCollection)
+        textLayer = layer
+        textLayerRuns = unitRuns
+        textLayerContent = TextLayerContent(area: area, units: units.map(\.drawn))
+        return true
+    }
+
+    /// Returns the units in an area that the text layer draws, each with the lines that reach
+    /// into the area.
+    private func drawnUnits(
+        in area: CGRect,
+        of reply: ReplyLayout,
+        scale: CGFloat
+    ) -> [(unit: PlacedUnit, drawn: DrawnUnit)] {
+        var units: [(unit: PlacedUnit, drawn: DrawnUnit)] = []
+        for unit in reply.units(in: area) where isDrawnByTextLayer(unit) {
+            let unitTop = Self.round(unit.top, scale: scale)
+            var lines: Range<Int>?
+            for run in unit.lineRuns {
+                let top = Self.round(unitTop + unit.layout.top(ofLines: run), scale: scale)
+                let bottom = Self.round(unitTop + unit.layout.bottom(ofLines: run), scale: scale)
+                guard bottom > area.minY, top < area.maxY, bottom > top else {
+                    continue
+                }
+                lines = (lines?.lowerBound ?? run.lowerBound)..<run.upperBound
+            }
+            if let lines {
+                units.append((unit, DrawnUnit(serial: unit.serial, lines: lines, top: unitTop)))
+            }
+        }
+        return units
+    }
+
+    /// Returns whether the text layer draws a unit.
+    ///
+    /// The layer draws a unit outside code blocks if the unit's drawing stays within
+    /// ``textLayerHorizontalMargin`` of the view's sides and its layout's runs hold all that it
+    /// draws.
+    private func isDrawnByTextLayer(_ unit: PlacedUnit) -> Bool {
+        let drawing = unit.layout.drawingBounds
+        let margin = Self.textLayerHorizontalMargin
+        return unit.codeBlock == nil && drawing.minX >= bounds.minX - margin
+            && drawing.maxX <= bounds.maxX + margin && unit.layout.isDrawableFromRuns
+    }
+
+    /// Gives the text layer back to the pool.
+    private func releaseTextLayer() {
+        if let textLayer {
+            MetalTextLayer.addReusableLayer(textLayer)
+        }
+        textLayer = nil
+        textLayerContent = nil
+        textLayerRuns.removeAll()
     }
 
     /// Returns the part of the reply within half a screen of the visible area.
@@ -1283,9 +1494,14 @@ package final class MarkdownSurfaceView: UIView {
         for card in codeViews.values {
             card.updateColors(traits: traitCollection)
         }
+        if textLayer != nil {
+            textLayerContent = nil
+            setNeedsLayout()
+        }
     }
 
     private func removeAllLayers() {
+        releaseTextLayer()
         for tile in tiles.values {
             recycle(tile)
         }
@@ -1317,6 +1533,27 @@ package final class MarkdownSurfaceView: UIView {
 
     private static func round(_ value: CGFloat, scale: CGFloat) -> CGFloat {
         (value * scale).rounded() / scale
+    }
+
+    /// Returns the smallest rectangle with edges on device pixels that contains a rectangle.
+    ///
+    /// Core Animation stretches the backing store of a layer whose width ends between pixels to
+    /// fit the layer. That blurs its text more the farther right it lies, where right-to-left
+    /// text sits.
+    private static func integral(_ rect: CGRect, scale: CGFloat) -> CGRect {
+        let pixels = CGRect(
+            x: rect.minX * scale,
+            y: rect.minY * scale,
+            width: rect.width * scale,
+            height: rect.height * scale
+        )
+        .integral
+        return CGRect(
+            x: pixels.minX / scale,
+            y: pixels.minY / scale,
+            width: pixels.width / scale,
+            height: pixels.height / scale
+        )
     }
 
     /// The units as VoiceOver elements, each followed by the elements of its links.
@@ -1530,6 +1767,27 @@ final class TileLayer: CALayer {
         self.origin = origin
         self.traits = traits
         contentsScale = scale
+    }
+
+    /// Moves the tile, and draws it again if the point of the unit at its top-left corner changed.
+    ///
+    /// That point moves when the display scale changes, because the tile's edges stay on device
+    /// pixels. A tile that waits to draw keeps waiting.
+    ///
+    /// - Parameters:
+    ///   - frame: The frame in the coordinates of the tile's superlayer.
+    ///   - origin: The point of the unit's coordinates at the tile's top-left corner.
+    func setFrame(_ frame: CGRect, origin: CGPoint) {
+        if self.frame != frame {
+            self.frame = frame
+        }
+        guard self.origin != origin else {
+            return
+        }
+        self.origin = origin
+        if !waitsToDraw {
+            setNeedsDisplay()
+        }
     }
 
     /// Draws the tile again with new traits.

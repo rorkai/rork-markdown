@@ -284,7 +284,7 @@ A layer draws only when its visible part or its content changed. It marks the la
 
 Each frame draws all visible content into its new drawable, because a drawable does not keep the pixels of an earlier frame. The renderer keeps no backing texture of its own, which would cost another viewport of memory. A streamed reply therefore builds only its own vertices again, while every frame still draws everything visible.
 
-A layer has 3 drawables. With 2, waiting for the next drawable blocked the main thread and scrolling ran at half rate on a 120 Hz phone, as the [prototype](TextEngineMeasurements.md#drawing-prototype) records. A layer's height rounds up to fixed steps, so its drawable size does not change every frame at the ends of a reply. Layers come from a pool that keeps layers of each step for reuse, instead of a new layer whenever a surface comes on screen, because the prototype created a layer for every message that scrolled into view. The benchmark counts layers created and drawable reallocations.
+A layer has 3 drawables. With 2, waiting for the next drawable blocked the main thread and scrolling ran at half rate on a 120 Hz phone, as the [prototype](TextEngineMeasurements.md#drawing-prototype) records. A layer's height rounds up to a multiple of 256 points, so its drawable size does not change every frame at the ends of a reply. A surface that leaves the screen puts its layer in a pool of two, and a surface that comes on screen takes a layer of its height from the pool before any other, instead of creating one, because the prototype created a layer for every message that scrolled into view. The benchmark counts layers created and drawable reallocations.
 
 Glyph origins follow Core Graphics. Outline glyphs sit on whole pixels in y and on one to three subpixel positions in x by their size in pixels. A color glyph's image rounds to the nearest pixel. The [checks](TextEngineMeasurements.md#checks) record where Core Graphics switches between one, two and three positions. The atlas keeps a gray bitmap for each subpixel position that a glyph uses and one bitmap for each color glyph. A document's origin snaps to the pixel grid as well, so its glyphs do not shift between frames while it scrolls.
 
@@ -292,7 +292,7 @@ How far a glyph composited by the GPU can differ from one that Core Graphics dra
 
 ### Atlas
 
-Every layer on a device shares one atlas for each screen scale, so no glyph is rasterized twice. The atlas has pages of 512 by 512 pixels, which take 256 KB in gray and 1 MB in color. It evicts the pages used least recently, only at the start of a frame. A frame pins every page that it samples until the GPU completes the frame's command buffer, which the renderer learns from a completion handler. New glyphs go only into regions that no frame in flight reads, so writing them needs no other synchronization with the GPU. Vertex buffers rotate the same way and are reused only after their frame completes.
+Every layer on a device shares one atlas, whose glyph keys include the screen scale, so no glyph is rasterized twice. The atlas has pages of 512 by 512 pixels, which take 256 KB in gray and 1 MB in color. It evicts the pages used least recently, only at the start of a frame. A frame pins every page that it samples until the GPU completes the frame's command buffer, which the renderer learns from a completion handler. New glyphs go only into regions that no frame in flight reads, so writing them needs no other synchronization with the GPU. Vertex buffers rotate the same way and are reused only after their frame completes.
 
 Each page has a generation, which rises when the page is evicted. A batch of vertices records the generation of every page it samples, and a frame builds again any batch whose page has a newer generation. A document that returns with an unchanged layout after another document reused its pages therefore draws the right glyphs.
 
@@ -319,6 +319,26 @@ The measurement compares the text with a UIKit sibling in a capture of the phone
 - A keyboard change.
 
 The frame meter cannot show text and views apart. It measures gaps between display link callbacks and busy time on the main thread, not when a layer's content reached the screen.
+
+### Blocks that keep their tiles
+
+The surface's layer draws a block only when the runs and rectangles that the block's layout gives hold everything TextKit draws for it. Any other block keeps drawing in tiles with TextKit. These keep their tiles:
+
+- A block with a task box, because a task box is not in the display list.
+- A block with struck or underlined text, because TextKit draws those lines at offsets from the baseline that the font's metrics do not give.
+- A block with emoji, because TextKit draws an emoji's image resampled onto other pixels than the bitmap that the atlas holds, as the [measurements](TextEngineMeasurements.md#drawing-from-the-layout) record. Core Text can pick an emoji font that the text's attributes do not name, so the emoji presentation selector U+FE0F or a character that defaults to emoji counts too.
+- A block where Core Text orders the characters of a line differently from TextKit, because its glyphs would draw outside the link areas that TextKit gives. Core Text moved a link after digits and a right-to-left mark (iOS 27.2 simulator, 2026-12-16). For a block with right-to-left letters, the layout compares where both put the first and last character of each run on every line.
+- A block with a directional embedding, override or isolate. In a quote, TextKit put the text of an isolate on the other side of the right-to-left text before it than Core Text did (iOS 27.2 simulator, 2026-12-16). An override can also reorder text that has no right-to-left letters.
+- A block with a background, such as a code span's, and a default-ignorable character, such as a zero-width space or a right-to-left mark. TextKit counted the font of a right-to-left mark after a code span in the background's height in a heading, and left it out in a heading inside a quote (iOS 27.2 simulator, 2026-12-16).
+- A block where TextKit ends a line with a hyphen that the text does not hold, as at a break after a soft hyphen. Its line is then wider than Core Text's line of the same characters, which is how the layout finds it.
+- A block longer than 2,048 UTF-16 code units, because the check and its first runs lay out its paragraphs again on the main thread.
+- The text of every built-in code card.
+
+The decision is made for each unit that the layout lays out on its own. A list has a unit for each item and a table for each row, so an item next to a task item can still draw with Metal. A paragraph, a heading and a quote are one unit each, so a task list inside a quote keeps the whole quote in tiles.
+
+The layer spans the view's width and 64 points past each side, so its drawables keep their size while the reader scrolls. TextKit's rendering surface of a line reached up to 60 points past the view in the layout samples (iOS 27.2 simulator, 2026-12-16). A unit that draws farther keeps its tiles, as does a line that holds a thousand spaces.
+
+A whole view keeps its tiles when the layer cannot draw it. That happens at a display scale that is not a whole number, because glyph bitmaps are keyed by whole scales. It also happens when the layer would be taller or wider than the 16,384 pixels of a drawable, which only a view outside a scroll view or a very wide view reaches.
 
 ### Code blocks
 
@@ -511,7 +531,7 @@ The new renderer arrives in seven steps. Each step can be verified on its own an
 
 1. Dependencies. Each dependency arrives in a pull request of its own with the part of the layout crate that uses it, so this step is several pull requests. Each is verified by its build, its size and its license. Nothing links the crate yet.
 2. Layout. The display lists, the geometry queries, streaming, and the iOS font provider and break iterator land with their Rust tests. Engineering.md names the exception for the work of an append to an open paragraph, with its bound. The golden tests compare line ranges, advances and carets with TextKit, but no pixels, because nothing draws yet. The FFI crate links the crate, and the renderer does not call it.
-3. Drawing. The decisions that block this step close first. The Metal renderer, the Core Graphics path and the shaders land behind a runtime switch in SPI, which is off by default, together with the pixel goldens and the drawing baseline test.
+3. Drawing. The decisions that block this step close first. The Metal renderer, the Core Graphics path and the shaders land behind a runtime switch in SPI, `Markdown.drawsTextWithMetal` in the `TextEngine` SPI, which is off by default, together with the pixel goldens and the drawing baseline test.
 4. Interaction. Selection, hit testing and accessibility move to the core's geometry behind the same switch, and the embedding API lands as SPI. The selection tests run against both engines.
 5. Default. The new renderer becomes the default when the phone run passes the matrix and the budgets of [TextEngineMeasurements.md](TextEngineMeasurements.md) and each accessibility setting works with it. AGENTS.md and Engineering.md stop naming TextKit 2. One release ships with the new renderer as the default and TextKit behind the runtime switch, so an app can switch back without waiting for a library release.
 6. TextKit leaves. The comparison with TextKit becomes a report, and the engine's own goldens gate. The Core Text shaper stays as a runtime fallback if HarfRust shapes on iOS.

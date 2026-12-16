@@ -1,0 +1,158 @@
+import Metal
+import RorkMarkdown
+import Testing
+import UIKit
+
+@MainActor
+@Test("A surface draws plain units with Metal, keeps tiles for a task list and draws on change")
+func surfaceDrawsPlainUnitsWithMetal() async throws {
+    try await loadSharedGlyphRenderer()
+    let text = """
+        A first paragraph that wraps onto a second line, because it is longer than the view.
+
+        - [ ] A task
+
+        > A quote of one line.
+
+        A last paragraph.
+        """
+    let tiles = try await HostedSurface(text: text, drawsTextWithMetal: false).tileCount
+    let hosted = try await HostedSurface(text: text, drawsTextWithMetal: true)
+    #expect(tiles == 4)
+    #expect(hosted.tileCount == 1)
+    let layer = try #require(hosted.surface.textLayer)
+    #expect(layer.superlayer === hosted.surface.layer)
+    CATransaction.flush()
+    let drawCount = layer.drawCount
+    #expect(drawCount > 0)
+    hosted.surface.setNeedsLayout()
+    hosted.surface.layoutIfNeeded()
+    CATransaction.flush()
+    #expect(layer.drawCount == drawCount)
+    hosted.document.update(text: text + " It grew.", isComplete: true)
+    hosted.surface.layoutIfNeeded()
+    CATransaction.flush()
+    #expect(layer.drawCount == drawCount + 1)
+}
+
+@MainActor
+@Test("A text layer draws again near the edge of its area and goes back to the pool off screen")
+func textLayerFollowsTheVisibleArea() async throws {
+    try await loadSharedGlyphRenderer()
+    let text = Array(repeating: LayoutSamples.latin, count: 40).joined(separator: "\n\n")
+    let hosted = try await HostedSurface(text: text, drawsTextWithMetal: true)
+    let layer = try #require(hosted.surface.textLayer)
+    CATransaction.flush()
+    let drawCount = layer.drawCount
+    #expect(layer.frame.minY == 0)
+    #expect(layer.frame.height == 1_024)
+
+    hosted.scrollView.contentOffset.y = 100
+    CATransaction.flush()
+    #expect(layer.drawCount == drawCount)
+
+    hosted.scrollView.contentOffset.y = 200
+    CATransaction.flush()
+    #expect(layer.drawCount == drawCount + 1)
+    #expect(layer.frame.height == 1_280)
+
+    hosted.scrollView.contentOffset.y = 1_000
+    CATransaction.flush()
+    #expect(layer.drawCount == drawCount + 2)
+    #expect(layer.frame.minY == 800)
+
+    let created = MetalTextLayer.creationCount
+    hosted.surface.removeFromSuperview()
+    #expect(hosted.surface.textLayer == nil)
+    #expect(layer.superlayer == nil)
+    hosted.scrollView.addSubview(hosted.surface)
+    hosted.surface.layoutIfNeeded()
+    #expect(hosted.surface.textLayer != nil)
+    #expect(MetalTextLayer.creationCount == created)
+}
+
+@MainActor
+@Test("A unit that draws far past the view keeps its tiles, and the text layer keeps its width")
+func unitPastTheViewKeepsItsTiles() async throws {
+    try await loadSharedGlyphRenderer()
+    let text = "A short paragraph.\n\na" + String(repeating: " ", count: 1_000) + "b"
+    let hosted = try await HostedSurface(text: text, drawsTextWithMetal: true)
+    let layer = try #require(hosted.surface.textLayer)
+    let bounds = hosted.surface.bounds
+    #expect(hosted.tileCount >= 1)
+    #expect(layer.frame.minX == bounds.minX - 64)
+    #expect(layer.frame.width == bounds.width + 128)
+}
+
+@MainActor
+@Test("A surface outside a scroll view that is taller than a drawable keeps its tiles")
+func surfaceTallerThanADrawableKeepsItsTiles() async throws {
+    try await loadSharedGlyphRenderer()
+    let window = try makeWindow()
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    let text = Array(repeating: LayoutSamples.latin, count: 160).joined(separator: "\n\n")
+    document.update(text: text, isComplete: true)
+    await document.layout.laidOut()
+    let height = document.layout.height
+    let surface = MarkdownSurfaceView(
+        frame: CGRect(x: 0, y: 0, width: window.bounds.width, height: height)
+    )
+    surface.drawsTextWithMetal = true
+    window.addSubview(surface)
+    window.isHidden = false
+    surface.reply = document.layout
+    surface.layoutIfNeeded()
+    let units = document.layout.units(in: CGRect(x: 0, y: 0, width: 1, height: height))
+    let tiles = (surface.layer.sublayers ?? []).dropFirst().count {
+        !($0 is MetalTextLayer) && !($0.delegate is UIView)
+    }
+    #expect(height * surface.traitCollection.displayScale > MetalTextLayer.maximumPixelSide)
+    #expect(surface.textLayer == nil)
+    #expect(tiles >= units.count)
+}
+
+/// A surface in a scroll view as tall as a window, with all of its text laid out, so that no
+/// layout job installs new layouts while a test runs.
+@MainActor
+private struct HostedSurface {
+    let window: UIWindow
+    let scrollView: UIScrollView
+    let document: ReplyDocument
+    let surface: MarkdownSurfaceView
+
+    init(text: String, drawsTextWithMetal: Bool) async throws {
+        window = try makeWindow()
+        scrollView = UIScrollView(frame: window.bounds)
+        window.addSubview(scrollView)
+        window.isHidden = false
+        document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+        document.update(text: text, isComplete: true)
+        await document.layout.laidOut()
+        surface = MarkdownSurfaceView(frame: scrollView.bounds)
+        surface.drawsTextWithMetal = drawsTextWithMetal
+        surface.reply = document.layout
+        scrollView.addSubview(surface)
+        surface.layoutIfNeeded()
+        surface.frame.size.height = document.layout.height
+        scrollView.contentSize = surface.frame.size
+        surface.layoutIfNeeded()
+    }
+
+    /// The number of tiles, which are the surface's own sublayers apart from the first, which
+    /// holds the block backgrounds, the text layer and the layers of subviews.
+    var tileCount: Int {
+        (surface.layer.sublayers ?? []).dropFirst().count {
+            !($0 is MetalTextLayer) && !($0.delegate is UIView)
+        }
+    }
+}
+
+@MainActor
+private func loadSharedGlyphRenderer() async throws {
+    try #require(MTLCreateSystemDefaultDevice() != nil)
+    await withCheckedContinuation { continuation in
+        SharedGlyphRenderer.load {
+            continuation.resume()
+        }
+    }
+}

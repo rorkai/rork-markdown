@@ -36,11 +36,48 @@ package struct GlyphRun: Sendable {
     }
 }
 
-/// Draws glyph runs with Metal from a glyph atlas.
+/// A filled rectangle that a renderer draws with glyph runs.
+package struct TextRectangle: Sendable {
+    /// What a rectangle stands for, which decides whether it draws below or above the glyphs.
+    package enum Kind: Sendable {
+        /// The background of some text, such as inline code, which draws below the glyphs.
+        ///
+        /// Its left and right edges move left to whole pixels, as TextKit draws a background.
+        case background
+
+        /// A rule, such as the one beside a quote, which draws above the glyphs.
+        case rule
+    }
+
+    /// Whether the rectangle draws below or above the glyphs.
+    package var kind: Kind
+
+    /// The rectangle in points from the top left of the drawn area.
+    package var frame: CGRect
+
+    /// The fill color, which the renderer clamps to sRGB like a run's color.
+    package var color: UIColor
+
+    /// Creates a rectangle.
+    ///
+    /// - Parameters:
+    ///   - kind: Whether the rectangle draws below or above the glyphs.
+    ///   - frame: The rectangle in points from the top left of the drawn area.
+    ///   - color: The fill color.
+    package init(kind: Kind, frame: CGRect, color: UIColor) {
+        self.kind = kind
+        self.frame = frame
+        self.color = color
+    }
+}
+
+/// Draws glyph runs and rectangles with Metal from a glyph atlas.
 ///
-/// The renderer draws glyphs in the order of their runs, with one draw call for each stretch of
-/// glyphs on the same atlas page. Each call to
-/// ``render(_:viewportSize:scale:commandBuffer:renderCommandEncoder:)`` is one frame of the atlas.
+/// The renderer draws backgrounds first, then glyphs in the order of their runs, then rules. It
+/// makes one draw call for each stretch of glyphs on the same atlas page and one for each kind of
+/// rectangle. Each call to
+/// ``render(_:rectangles:viewportSize:scale:commandBuffer:renderCommandEncoder:)`` is one frame
+/// of the atlas.
 /// The command buffer keeps the renderer, the pages the frame samples and its vertex buffer alive
 /// until the GPU completes it. Create one renderer for each atlas and share it, because creating
 /// one compiles the shaders.
@@ -53,7 +90,8 @@ package final class GlyphRenderer {
     package let fontInstances: FontInstances
 
     private let device: any MTLDevice
-    private let pipelineState: any MTLRenderPipelineState
+    private let glyphPipelineState: any MTLRenderPipelineState
+    private let rectanglePipelineState: any MTLRenderPipelineState
     private let completedFrames = CompletedFrames()
     private var freeBuffers: [any MTLBuffer] = []
     private var buffersInFlight: [Int: any MTLBuffer] = [:]
@@ -83,45 +121,61 @@ package final class GlyphRenderer {
         self.device = device
         self.atlas = atlas
         self.fontInstances = fontInstances
-        pipelineState = try await GlyphShaders.makePipelineState(
+        let pipelineStates = try await GlyphShaders.makePipelineStates(
             device: device,
             colorPixelFormat: colorPixelFormat,
             sampleCount: sampleCount
         )
+        glyphPipelineState = pipelineStates.glyphs
+        rectanglePipelineState = pipelineStates.rectangles
     }
 
-    /// Encodes the glyphs of `runs` into a render pass.
+    /// Returns whether the renderer draws at a scale, which must be a whole number of pixels in a
+    /// point from 1 to 255, because glyph bitmaps are keyed by that number.
+    package static func draws(atScale scale: CGFloat) -> Bool {
+        UInt8(exactly: scale).map { $0 > 0 } ?? false
+    }
+
+    /// Encodes the glyphs of `runs` and the rectangles into a render pass.
     ///
-    /// A later glyph draws over an earlier one where their ink overlaps. A glyph that the atlas
-    /// cannot hold, such as one whose bitmap would be larger than ``GlyphRasterizer/maximumSide``,
-    /// is not drawn.
+    /// A later glyph draws over an earlier one where their ink overlaps. A rectangle's edge that
+    /// falls inside a pixel covers that pixel in proportion to its area, as Core Graphics fills
+    /// it. A glyph that the atlas cannot hold, such as one whose bitmap would be larger than
+    /// ``GlyphRasterizer/maximumSide``, is not drawn. Dynamic colors resolve with the current
+    /// trait collection, so call this method inside `performAsCurrent(_:)` of the traits to draw
+    /// with.
     ///
     /// - Parameters:
     ///   - runs: The runs to draw, in points from the top left of the color attachment.
+    ///   - rectangles: The rectangles to draw, in the same coordinates. Backgrounds draw below
+    ///     every glyph and rules above, each kind in the order of the array.
     ///   - viewportSize: The size of the color attachment in points. The renderer sets the
     ///     encoder's viewport to cover all of it.
-    ///   - scale: The number of pixels of the color attachment in a point. If it is not a whole
-    ///     number from 1 to 255, the renderer draws nothing.
+    ///   - scale: The number of pixels of the color attachment in a point. If
+    ///     ``draws(atScale:)`` returns false for it, the renderer draws nothing.
     ///   - commandBuffer: The command buffer that `renderCommandEncoder` belongs to. Commit it, or
     ///     the atlas pages that the frame samples and its vertex buffer stay in use for good.
     ///   - renderCommandEncoder: The encoder of a render pass whose color attachment has the
     ///     renderer's pixel format and sample count.
     package func render(
         _ runs: [GlyphRun],
+        rectangles: [TextRectangle] = [],
         viewportSize: CGSize,
         scale: CGFloat,
         commandBuffer: any MTLCommandBuffer,
         renderCommandEncoder: any MTLRenderCommandEncoder
     ) {
-        guard let pixelsPerPoint = UInt8(exactly: scale), pixelsPerPoint > 0 else {
+        guard Self.draws(atScale: scale), let pixelsPerPoint = UInt8(exactly: scale) else {
             return
         }
         recycleBuffers()
         let frame = atlas.beginFrame(commandBuffer: commandBuffer)
         var batches: [QuadBatch] = []
+        appendQuads(of: rectangles, kind: .background, scale: scale, to: &batches)
         for run in runs {
             appendQuads(of: run, scale: pixelsPerPoint, in: frame, to: &batches)
         }
+        appendQuads(of: rectangles, kind: .rule, scale: scale, to: &batches)
         let count = batches.reduce(0) { $0 + $1.quads.count }
         guard count > 0 else {
             freeBuffers.removeAll()
@@ -143,7 +197,6 @@ package final class GlyphRenderer {
             Float(viewportSize.width * scale),
             Float(viewportSize.height * scale)
         )
-        renderCommandEncoder.setRenderPipelineState(pipelineState)
         renderCommandEncoder.setViewport(
             MTLViewport(
                 originX: 0,
@@ -160,9 +213,20 @@ package final class GlyphRenderer {
             index: 1
         )
         var offset = 0
+        var drawsGlyphs: Bool?
         for batch in batches {
-            guard let texture = atlas.texture(forPage: batch.page, in: frame) else {
-                continue
+            if let page = batch.page {
+                guard let texture = atlas.texture(forPage: page, in: frame) else {
+                    continue
+                }
+                if drawsGlyphs != true {
+                    renderCommandEncoder.setRenderPipelineState(glyphPipelineState)
+                    drawsGlyphs = true
+                }
+                renderCommandEncoder.setFragmentTexture(texture, index: 0)
+            } else if drawsGlyphs != false {
+                renderCommandEncoder.setRenderPipelineState(rectanglePipelineState)
+                drawsGlyphs = false
             }
             let length = batch.quads.count * MemoryLayout<GlyphQuad>.stride
             batch.quads.withUnsafeBytes { bytes in
@@ -171,7 +235,6 @@ package final class GlyphRenderer {
                 }
             }
             renderCommandEncoder.setVertexBuffer(buffer, offset: offset, index: 0)
-            renderCommandEncoder.setFragmentTexture(texture, index: 0)
             renderCommandEncoder.drawPrimitives(
                 type: .triangleStrip,
                 vertexStart: 0,
@@ -179,6 +242,51 @@ package final class GlyphRenderer {
                 instanceCount: batch.quads.count
             )
             offset += length
+        }
+    }
+
+    /// Appends one quad for each rectangle of a kind that covers every pixel the rectangle
+    /// touches, with the rectangle's edges in pixels as its texture frame.
+    private func appendQuads(
+        of rectangles: [TextRectangle],
+        kind: TextRectangle.Kind,
+        scale: CGFloat,
+        to batches: inout [QuadBatch]
+    ) {
+        var quads: [GlyphQuad] = []
+        for rectangle in rectangles where rectangle.kind == kind {
+            let frame = rectangle.frame
+            guard frame.width > 0, frame.height > 0, frame.minX.isFinite, frame.maxX.isFinite,
+                frame.minY.isFinite, frame.maxY.isFinite
+            else {
+                continue
+            }
+            var minX = frame.minX * scale
+            var maxX = frame.maxX * scale
+            if kind == .background {
+                minX.round(.down)
+                maxX.round(.down)
+            }
+            let minY = frame.minY * scale
+            let maxY = frame.maxY * scale
+            let left = minX.rounded(.down)
+            let top = minY.rounded(.down)
+            quads.append(
+                GlyphQuad(
+                    frame: SIMD4(
+                        Float(left),
+                        Float(top),
+                        Float(maxX.rounded(.up) - left),
+                        Float(maxY.rounded(.up) - top)
+                    ),
+                    textureFrame: SIMD4(Float(minX), Float(minY), Float(maxX), Float(maxY)),
+                    color: Self.components(of: rectangle.color),
+                    isColor: 0
+                )
+            )
+        }
+        if !quads.isEmpty {
+            batches.append(QuadBatch(page: nil, quads: quads))
         }
     }
 
@@ -289,9 +397,9 @@ package final class GlyphRenderer {
     }
 }
 
-/// Glyph quads in draw order that sample the same atlas page.
+/// Quads in draw order that sample the same atlas page, or rectangles when the page is `nil`.
 private struct QuadBatch {
-    var page: Int
+    var page: Int?
     var quads: [GlyphQuad]
 }
 

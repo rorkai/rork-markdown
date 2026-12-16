@@ -69,6 +69,34 @@ public struct Markdown: View {
     public var body: some View {
         MarkdownSurface(text: text, isComplete: isComplete)
     }
+
+    /// Whether Markdown views created from now on draw their text with Metal.
+    ///
+    /// With Metal, a view draws its text from a glyph atlas once the shaders compile, a moment
+    /// after the first view needs them. Views that exist keep the renderer they started with. The
+    /// default is `false`.
+    ///
+    /// The view makes the choice for each paragraph, heading, quote, list item and table row. One
+    /// of these still draws in tiles with TextKit if any of the following is true:
+    ///
+    /// - It holds a task box, emoji, or struck or underlined text.
+    /// - It holds a directional embedding, override or isolate.
+    /// - It holds a code span and a default-ignorable character, such as a zero-width space.
+    /// - Core Text orders its right-to-left text differently from TextKit.
+    /// - TextKit adds a hyphen at one of its line breaks.
+    /// - It is longer than 2,048 UTF-16 code units.
+    /// - It draws more than 64 points past a side of the view.
+    ///
+    /// The built-in cards of code blocks at the top level of the reply always draw their text in
+    /// tiles. A whole view keeps its tiles at a display scale that is not a whole number, and when
+    /// the text near the visible area would need a drawable taller or wider than 16,384 pixels.
+    ///
+    /// The switch lets you compare the two renderers. Set it before the first Markdown view
+    /// appears, for example in your app's initializer.
+    @_spi(TextEngine) @MainActor public static var drawsTextWithMetal: Bool {
+        get { MarkdownSurfaceView.drawsTextWithMetalByDefault }
+        set { MarkdownSurfaceView.drawsTextWithMetalByDefault = newValue }
+    }
 }
 
 /// The UIKit view that draws a ``Markdown`` view's text.

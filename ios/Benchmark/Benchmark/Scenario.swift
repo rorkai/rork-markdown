@@ -81,6 +81,17 @@ struct Scenario {
     /// a reader holds a selection while a reply streams.
     var selectsLastMessage = false
 
+    /// Returns whether every run draws text with Metal, which `-metal 1` turns on.
+    ///
+    /// The setting holds for the whole launch, because a cell keeps the renderer that its
+    /// Markdown view started with.
+    static func drawsTextWithMetal(_ arguments: [String]) -> Bool {
+        guard let index = arguments.firstIndex(of: "-metal"), index + 1 < arguments.endIndex else {
+            return false
+        }
+        return arguments[index + 1] == "1"
+    }
+
     /// The UTF-16 code units that each streamed update adds, 40 units every 80 ms, about 500
     /// characters per second.
     static let unitsPerUpdate = 40

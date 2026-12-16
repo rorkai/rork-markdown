@@ -118,6 +118,49 @@ package final class BlockLayout {
     private var quoteRulesByLine: [[Int]] = []
     private var taskBoxes: [(frame: CGRect, isChecked: Bool, line: Int)] = []
 
+    /// Whether ``glyphRuns(lines:)`` and ``rectangles(lines:)`` hold everything that
+    /// ``draw(lines:in:for:)`` draws, so that a glyph atlas can draw the block as TextKit does.
+    ///
+    /// It is false for a block with a task box or with text that has a strikethrough or an
+    /// underline, because the runs do not reproduce how TextKit draws those. It is false when
+    /// TextKit ends a line with a glyph that the text does not hold, such as the hyphen at a
+    /// break after a soft hyphen. It is also false for a block with color glyphs such as emoji,
+    /// because TextKit draws their images resampled onto other pixels than an atlas bitmap
+    /// covers. In a paragraph with emoji, 37% of the ink differed (iOS 27.2 simulator,
+    /// 2026-12-16). Core Text can pick an emoji font that the text's attributes do not name, so
+    /// the emoji presentation selector U+FE0F or a character that defaults to emoji also makes it
+    /// false.
+    ///
+    /// It is false for a block with a background, such as a code span's, and a default-ignorable
+    /// character, such as a zero-width space or a right-to-left mark. TextKit counted the font of
+    /// a right-to-left mark after a code span in the background's height in a heading, and left
+    /// it out in a heading inside a quote (iOS 27.2 simulator, 2026-12-16).
+    ///
+    /// It is false when Core Text orders the characters of a line differently from TextKit,
+    /// because the glyphs would then draw outside the link areas that TextKit gives. It is also
+    /// false for a block with a directional embedding, override or isolate. TextKit put the text
+    /// of an isolate in a quote on the other side of the right-to-left text before it than
+    /// Core Text did (iOS 27.2 simulator, 2026-12-16), and an override can reorder text that has
+    /// no right-to-left letters.
+    ///
+    /// It is also false for a block longer than ``maximumLengthDrawnFromRuns``, because the
+    /// first read and the first runs both lay out its paragraphs again with Core Text on the
+    /// main thread. The first read checks the text's attributes and lays out again each line
+    /// that ends inside a word, and every line of a block with right-to-left text. A layout that
+    /// never draws from runs does none of that work.
+    package private(set) lazy var isDrawableFromRuns =
+        textLength <= Self.maximumLengthDrawnFromRuns && taskBoxes.isEmpty
+        && !hasTextThatRunsMiss() && !hasLinesThatCoreTextLaysOutDifferently()
+
+    /// The most UTF-16 code units that a block drawn from runs can hold.
+    ///
+    /// For a Japanese paragraph of this length, the first read of ``isDrawableFromRuns`` and the
+    /// runs and rectangles of 50 lines took 3.7 ms together, and the time grows with the length.
+    /// Right-to-left text costs more, because the first read lays out every line. For an Arabic
+    /// paragraph of 2,000 characters, the first read took 6.0 ms and the runs of its 45 lines
+    /// 5.0 ms (Debug build on the iOS 27.2 simulator, 2026-12-16).
+    package static let maximumLengthDrawnFromRuns = 2_048
+
     /// Where the paragraph that holds a line starts.
     private struct LineParagraph {
         /// The UTF-16 offset of the paragraph's first character in the block's text.
@@ -533,6 +576,356 @@ package final class BlockLayout {
             between: top,
             and: bottom
         )
+    }
+
+    /// Returns the glyphs of some of the block's lines where ``draw(lines:in:for:)`` draws them.
+    ///
+    /// Core Text lays out each line again at the line breaks that TextKit chose, with an offset
+    /// that puts tab stops where TextKit puts them. A line that runs left to right passes its
+    /// distance from the left edge. TextKit measures the tab stops of a paragraph that runs right
+    /// to left from where each line starts, plus the paragraph's tail indent, so such a line
+    /// passes the tail indent with its sign flipped. The colors are the text's colors, which can
+    /// be dynamic, so resolve them with the traits to draw with.
+    ///
+    /// - Parameter range: The indices in ``lines``. Indices outside ``lines`` have no glyphs.
+    /// - Returns: The runs in the order of the lines and of Core Text's runs on each line, with
+    ///   origins in the block's coordinates.
+    package func glyphRuns(lines range: Range<Int>) -> [GlyphRun] {
+        var runs: [GlyphRun] = []
+        forEachCoreTextLine(lines: range) { line, origin, _ in
+            for (run, attributes) in Self.runsWithGlyphs(of: line) {
+                guard let font = attributes[.font] as? UIFont else {
+                    continue
+                }
+                let count = CTRunGetGlyphCount(run)
+                var glyphs = [CGGlyph](repeating: 0, count: count)
+                var positions = [CGPoint](repeating: .zero, count: count)
+                CTRunGetGlyphs(run, CFRange(), &glyphs)
+                CTRunGetPositions(run, CFRange(), &positions)
+                var glyphRun = GlyphRun(
+                    font: font,
+                    glyphs: [],
+                    positions: [],
+                    color: attributes[.foregroundColor] as? UIColor ?? .black
+                )
+                for (glyph, position) in zip(glyphs, positions) where glyph != 0xFFFF {
+                    glyphRun.glyphs.append(glyph)
+                    glyphRun.positions.append(
+                        CGPoint(x: origin.x + position.x, y: origin.y - position.y)
+                    )
+                }
+                if !glyphRun.glyphs.isEmpty {
+                    runs.append(glyphRun)
+                }
+            }
+        }
+        return runs
+    }
+
+    /// Returns the backgrounds of the text on some of the block's lines and the quote rules
+    /// beside them.
+    ///
+    /// A background spans its run's advance, and from the ascent of the tallest font on the line
+    /// above the baseline to the descent of the deepest one below it, as TextKit draws it. A line
+    /// break's font does not count, and the font of a character without a glyph does. The
+    /// advance starts at the pen position of the run's first glyph, which can differ from where
+    /// the glyph sits when it is a combining mark that the font offsets. A rule spans the lines
+    /// of its quote, also outside `range`.
+    ///
+    /// - Parameter range: The indices in ``lines``. Indices outside ``lines`` have no rectangles.
+    /// - Returns: The backgrounds in the order of the lines, then the rules, in the block's
+    ///   coordinates.
+    package func rectangles(lines range: Range<Int>) -> [TextRectangle] {
+        var rectangles: [TextRectangle] = []
+        forEachCoreTextLine(lines: range) { line, origin, string in
+            var metrics: (ascent: CGFloat, descent: CGFloat)?
+            for (run, attributes) in Self.runsWithGlyphs(of: line) {
+                guard let color = attributes[.backgroundColor] as? UIColor else {
+                    continue
+                }
+                let first = CFRange(location: 0, length: 1)
+                var position = CGPoint.zero
+                var offset = CGPoint.zero
+                CTRunGetPositions(run, first, &position)
+                CTRunGetBaseAdvancesAndOrigins(run, first, nil, &offset)
+                let start = position.x - offset.x
+                let width = CTRunGetTypographicBounds(run, CFRange(), nil, nil, nil)
+                let (ascent, descent) = metrics ?? Self.ascentAndDescent(of: line, in: string)
+                metrics = (ascent, descent)
+                rectangles.append(
+                    TextRectangle(
+                        kind: .background,
+                        frame: CGRect(
+                            x: origin.x + start,
+                            y: origin.y - ascent,
+                            width: width,
+                            height: ascent + descent
+                        ),
+                        color: color
+                    )
+                )
+            }
+        }
+        var rules: Set<Int> = []
+        for line in range.clamped(to: quoteRulesByLine.indices) {
+            rules.formUnion(quoteRulesByLine[line])
+        }
+        for index in rules.sorted() {
+            rectangles.append(
+                TextRectangle(kind: .rule, frame: quoteRules[index], color: style.quoteRuleColor)
+            )
+        }
+        return rectangles
+    }
+
+    /// Calls a closure with Core Text's layout of each of some lines, the origin of the line on
+    /// the baseline in the block's coordinates and the attributed string of its paragraph, which
+    /// the line's string range indexes.
+    private func forEachCoreTextLine(
+        lines range: Range<Int>,
+        _ body: (CTLine, CGPoint, NSAttributedString) -> Void
+    ) {
+        var typesetters = CoreTextTypesetters()
+        for position in range.clamped(to: lineFragments.indices) {
+            guard let (coreTextLine, origin) = coreTextLine(at: position, using: &typesetters)
+            else {
+                continue
+            }
+            let (fragment, index) = lineFragments[position]
+            body(coreTextLine, origin, fragment.textLineFragments[index].attributedString)
+        }
+    }
+
+    /// Returns the runs of a Core Text line that have glyphs, each with its attributes.
+    private static func runsWithGlyphs(
+        of line: CTLine
+    ) -> [(run: CTRun, attributes: [NSAttributedString.Key: Any])] {
+        (CTLineGetGlyphRuns(line) as? [CTRun] ?? []).compactMap { run in
+            guard CTRunGetGlyphCount(run) > 0 else {
+                return nil
+            }
+            return (run, CTRunGetAttributes(run) as? [NSAttributedString.Key: Any] ?? [:])
+        }
+    }
+
+    /// Returns the ascent of the tallest font and the descent of the deepest one on a line, as
+    /// TextKit sizes a background.
+    ///
+    /// TextKit counts the font of every character on the line apart from line breaks. Core Text
+    /// can put a character without a glyph into the run of another font, so the fonts come from
+    /// the attributed string as well as from the runs.
+    private static func ascentAndDescent(
+        of line: CTLine,
+        in string: NSAttributedString
+    ) -> (CGFloat, CGFloat) {
+        let text = string.string as NSString
+        let holdsOnlyLineBreaks = { (range: NSRange) in
+            (range.location..<range.location + range.length).allSatisfy {
+                Self.lineTerminators.contains(text.character(at: $0))
+            }
+        }
+        var ascent: CGFloat = 0
+        var descent: CGFloat = 0
+        for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] {
+            let range = CTRunGetStringRange(run)
+            guard !holdsOnlyLineBreaks(NSRange(location: range.location, length: range.length))
+            else {
+                continue
+            }
+            var runAscent: CGFloat = 0
+            var runDescent: CGFloat = 0
+            CTRunGetTypographicBounds(run, CFRange(), &runAscent, &runDescent, nil)
+            ascent = max(ascent, runAscent)
+            descent = max(descent, runDescent)
+        }
+        let lineRange = CTLineGetStringRange(line)
+        string.enumerateAttribute(
+            .font,
+            in: NSRange(location: lineRange.location, length: lineRange.length)
+        ) { value, range, _ in
+            guard let font = value as? UIFont, !holdsOnlyLineBreaks(range) else {
+                return
+            }
+            ascent = max(ascent, CTFontGetAscent(font as CTFont))
+            descent = max(descent, CTFontGetDescent(font as CTFont))
+        }
+        return (ascent, descent)
+    }
+
+    /// The UTF-16 code units whose font TextKit leaves out of a line's height.
+    ///
+    /// A vertical tab stays on its line in TextKit, and its font counts.
+    private static let lineTerminators: Set<unichar> = [0x0A, 0x0C, 0x0D, 0x85, 0x2028, 0x2029]
+
+    /// The typesetter of each paragraph's attributed string, so that the lines of a paragraph
+    /// share one.
+    private typealias CoreTextTypesetters = [ObjectIdentifier: (NSAttributedString, CTTypesetter)]
+
+    /// Returns Core Text's layout of one of the block's lines at the line break that TextKit
+    /// chose, with the origin of the line on the baseline in the block's coordinates.
+    ///
+    /// - Parameters:
+    ///   - position: The index in ``lines``.
+    ///   - typesetters: The typesetters made so far, which this method adds to.
+    /// - Returns: The line and its origin, or `nil` for a line without characters.
+    private func coreTextLine(
+        at position: Int,
+        using typesetters: inout CoreTextTypesetters
+    ) -> (CTLine, CGPoint)? {
+        let (fragment, index) = lineFragments[position]
+        let line = fragment.textLineFragments[index]
+        let characters = line.characterRange
+        guard characters.length > 0 else {
+            return nil
+        }
+        let string = line.attributedString
+        let typesetter: CTTypesetter
+        if let known = typesetters[ObjectIdentifier(string)], known.0 === string {
+            typesetter = known.1
+        } else {
+            typesetter = CTTypesetterCreateWithAttributedString(string)
+            typesetters[ObjectIdentifier(string)] = (string, typesetter)
+        }
+        let frame = fragment.layoutFragmentFrame
+        let lineBox = line.typographicBounds.offsetBy(dx: frame.minX, dy: frame.minY)
+        let origin = CGPoint(
+            x: lineBox.minX + line.glyphOrigin.x,
+            y: lineBox.minY + line.glyphOrigin.y
+        )
+        let isRightToLeft =
+            position < lineParagraphs.count && lineParagraphs[position].isRightToLeft
+        let tailIndent =
+            (string.attribute(.paragraphStyle, at: characters.location, effectiveRange: nil)
+            as? NSParagraphStyle)?.tailIndent ?? 0
+        let coreTextLine = CTTypesetterCreateLineWithOffset(
+            typesetter,
+            CFRange(location: characters.location, length: characters.length),
+            Double(isRightToLeft ? -tailIndent : origin.x)
+        )
+        return (coreTextLine, origin)
+    }
+
+    /// Returns whether the text has color glyphs, a strikethrough, an underline, a character
+    /// that can draw as emoji, a directional formatting character, or a background together with
+    /// a default-ignorable character.
+    private func hasTextThatRunsMiss() -> Bool {
+        guard let string = contentStorage.attributedString else {
+            return true
+        }
+        var hasDefaultIgnorableCharacter = false
+        for scalar in string.string.unicodeScalars {
+            switch scalar.value {
+            case 0xFE0F, 0x202A...0x202E, 0x2066...0x2069:
+                return true
+            default:
+                if scalar.properties.isEmojiPresentation {
+                    return true
+                }
+                if scalar.properties.isDefaultIgnorableCodePoint {
+                    hasDefaultIgnorableCharacter = true
+                }
+            }
+        }
+        var found = false
+        string.enumerateAttributes(in: NSRange(location: 0, length: string.length)) {
+            attributes,
+            _,
+            stop in
+            let font = attributes[.font] as? UIFont
+            let hasColorGlyphs =
+                font.map { CTFontGetSymbolicTraits($0 as CTFont).contains(.traitColorGlyphs) }
+                ?? false
+            let isStruck = (attributes[.strikethroughStyle] as? Int ?? 0) != 0
+            let isUnderlined = (attributes[.underlineStyle] as? Int ?? 0) != 0
+            let hasBackground = attributes[.backgroundColor] != nil
+            if hasColorGlyphs || isStruck || isUnderlined
+                || (hasBackground && hasDefaultIgnorableCharacter)
+            {
+                found = true
+                stop.pointee = true
+            }
+        }
+        return found
+    }
+
+    /// Returns whether Core Text lays out one of the block's lines differently from TextKit in a
+    /// way that the runs would show.
+    ///
+    /// TextKit can end a line with a glyph that the text does not hold, such as a hyphen. Only a
+    /// line that ends without white space before the end of its paragraph can get one, and
+    /// Core Text then gives the line another width than TextKit does.
+    ///
+    /// Core Text can also order the characters of a line with right-to-left text differently
+    /// from TextKit, as it did for a link after digits and a right-to-left mark (iOS 27.2
+    /// simulator, 2026-12-16). Without right-to-left characters, a paragraph keeps its characters
+    /// in order, so only a block that has them compares the order of each line.
+    private func hasLinesThatCoreTextLaysOutDifferently() -> Bool {
+        let hasRightToLeftText =
+            contentStorage.attributedString.map { Self.hasRightToLeftCharacters($0.string) } ?? true
+        var typesetters = CoreTextTypesetters()
+        for position in lineFragments.indices {
+            let (fragment, index) = lineFragments[position]
+            let line = fragment.textLineFragments[index]
+            let characters = line.characterRange
+            guard characters.length > 0 else {
+                continue
+            }
+            let text = line.attributedString.string as NSString
+            let last = Unicode.Scalar(text.character(at: characters.upperBound - 1))
+            let mayEndWithInsertedGlyph =
+                index < fragment.textLineFragments.count - 1
+                && !(last.map(CharacterSet.whitespacesAndNewlines.contains) ?? false)
+            guard mayEndWithInsertedGlyph || hasRightToLeftText,
+                let (coreTextLine, _) = coreTextLine(at: position, using: &typesetters)
+            else {
+                continue
+            }
+            let width = CTLineGetTypographicBounds(coreTextLine, nil, nil, nil)
+            if mayEndWithInsertedGlyph, abs(width - line.typographicBounds.width) > 0.01 {
+                return true
+            }
+            if hasRightToLeftText, Self.ordersCharacters(of: coreTextLine, unlike: line) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Returns whether a Core Text line puts the first or last character of one of its runs
+    /// elsewhere than TextKit's line of the same characters.
+    ///
+    /// TextKit gives a character's location from the start of its line fragment, which lies the
+    /// glyph origin before where Core Text's offsets start. A location matches if it is within
+    /// half a point of either of Core Text's two caret offsets for the character.
+    private static func ordersCharacters(
+        of coreTextLine: CTLine,
+        unlike line: NSTextLineFragment
+    ) -> Bool {
+        for run in CTLineGetGlyphRuns(coreTextLine) as? [CTRun] ?? [] {
+            let range = CTRunGetStringRange(run)
+            for character in [range.location, range.location + range.length - 1] {
+                var secondary: CGFloat = 0
+                let primary = CTLineGetOffsetForStringIndex(coreTextLine, character, &secondary)
+                let location = line.locationForCharacter(at: character).x - line.glyphOrigin.x
+                if abs(location - primary) > 0.5, abs(location - secondary) > 0.5 {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    /// Returns whether a string holds a letter of a right-to-left script or a right-to-left mark.
+    private static func hasRightToLeftCharacters(_ string: String) -> Bool {
+        string.unicodeScalars.contains { scalar in
+            switch scalar.value {
+            case 0x0590...0x08FF, 0x200F, 0xFB1D...0xFDFF, 0xFE70...0xFEFF, 0x10800...0x10FFF,
+                0x1E800...0x1EFFF:
+                true
+            default:
+                false
+            }
+        }
     }
 
     /// Returns a y coordinate moved to the nearest pixel boundary of a context, so that the

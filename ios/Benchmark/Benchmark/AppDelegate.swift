@@ -1,3 +1,4 @@
+import RorkMarkdown
 import UIKit
 
 /// Starts the benchmark in a single window.
@@ -26,10 +27,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let scene = scene as? UIWindowScene else {
             return
         }
+        let arguments = ProcessInfo.processInfo.arguments
+        MarkdownSurfaceView.drawsTextWithMetalByDefault = Scenario.drawsTextWithMetal(arguments)
         let window = UIWindow(windowScene: scene)
-        window.rootViewController = BenchmarkViewController(
-            scenarios: Scenario.parse(ProcessInfo.processInfo.arguments)
-        )
+        window.rootViewController = BenchmarkViewController(scenarios: Scenario.parse(arguments))
         window.makeKeyAndVisible()
         self.window = window
     }

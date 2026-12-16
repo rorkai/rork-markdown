@@ -91,3 +91,34 @@ func longReplyBuildsCodeCardsBeforeFirstScreen() async throws {
     }
     #expect(surface.subviews.flatMap(\.subviews).filter(\.isHidden).count == 4)
 }
+
+@MainActor
+@Test("Tiles start and end on device pixels when a right-to-left block ends between them")
+func tilesOfRightToLeftTextEndOnPixels() async throws {
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    document.update(
+        text: """
+            ## قائمة النزهة
+
+            هذه قائمة بسيطة لنزهة **قصيرة** في نهاية الأسبوع:
+            """,
+        isComplete: true
+    )
+    await document.layout.laidOut()
+    let window = try makeWindow()
+    let surface = MarkdownSurfaceView(frame: window.bounds)
+    window.addSubview(surface)
+    window.isHidden = false
+    surface.reply = document.layout
+    surface.layoutIfNeeded()
+    let scale = surface.traitCollection.displayScale
+    let isOnPixel = { (value: CGFloat) in abs(value * scale - (value * scale).rounded()) < 0.001 }
+    let reply = CGRect(x: 0, y: 0, width: 1, height: document.layout.height)
+    let units = document.layout.units(in: reply)
+    #expect(units.contains { !isOnPixel($0.layout.drawingBounds.maxX) })
+    let tiles = (surface.layer.sublayers ?? []).dropFirst().filter { !($0.delegate is UIView) }
+    #expect(tiles.count == units.count)
+    for tile in tiles {
+        #expect(isOnPixel(tile.frame.minX) && isOnPixel(tile.frame.maxX), "\(tile.frame)")
+    }
+}
