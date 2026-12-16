@@ -1,6 +1,7 @@
 //! Tells the kind of a leaf block from the first bytes of its line, one byte at a time.
 
 use crate::html::{self, Start, Tag};
+use crate::math::{MathDelimiters, Opener};
 
 /// The columns of indentation that start indented code, and that a line of it loses.
 pub const CODE_INDENT: usize = 4;
@@ -20,6 +21,8 @@ pub enum Context {
         length: usize,
     },
     Html(u8),
+    /// An open display formula, whose lines are its content.
+    Display,
 }
 
 /// A construct that the bytes of a line so far could still become.
@@ -47,6 +50,10 @@ pub enum Pending {
     /// A `<` that could start an HTML block. `ruled_out` says that kinds 1 to 6 no longer can,
     /// and `tag` reads the line for kind 7.
     Html { ruled_out: bool, tag: Option<Tag> },
+    /// A run of `$` that could open a display formula with exactly two.
+    Dollars(usize),
+    /// A backslash that could open a display formula with `\[`.
+    Backslash,
 }
 
 /// The kind that a line settles as before its end.
@@ -57,6 +64,10 @@ pub enum Verdict {
     Code,
     HtmlStart(u8),
     Html,
+    /// The opening delimiter of a display formula.
+    Display(Opener),
+    /// A line of a display formula's content.
+    Formula,
 }
 
 /// What the first byte of a leaf block tells about its line.
@@ -66,8 +77,9 @@ pub enum Begin {
 }
 
 /// Classifies the first byte of a leaf block that is not a space or a tab, which sits `indent`
-/// columns after the start of the innermost container's content.
-pub fn begin(context: Context, byte: u8, indent: usize) -> Begin {
+/// columns after the start of the innermost container's content, where `math` holds the display
+/// delimiters that may open a formula on the line.
+pub fn begin(context: Context, byte: u8, indent: usize, math: MathDelimiters) -> Begin {
     let paragraph = context == Context::Paragraph;
     let continues = matches!(context, Context::Paragraph | Context::Lazy);
     match context {
@@ -79,6 +91,7 @@ pub fn begin(context: Context, byte: u8, indent: usize) -> Begin {
         }
         Context::Fenced { .. } => Begin::Known(Verdict::Code),
         Context::Html(_) => Begin::Known(Verdict::Html),
+        Context::Display => Begin::Known(Verdict::Formula),
         _ if indent >= CODE_INDENT => Begin::Known(if continues {
             Verdict::Text
         } else {
@@ -106,6 +119,8 @@ pub fn begin(context: Context, byte: u8, indent: usize) -> Begin {
                 b'=' if paragraph => marks(true, false),
                 b'-' => marks(paragraph, true),
                 b'*' | b'_' => marks(false, true),
+                b'$' if math.contains(MathDelimiters::DOUBLE_DOLLAR) => Pending::Dollars(1),
+                b'\\' if math.contains(MathDelimiters::BRACKETS) => Pending::Backslash,
                 _ => return Begin::Known(Verdict::Text),
             })
         }
@@ -194,5 +209,19 @@ pub fn step(
             }
             (*ruled_out && tag.is_none()).then_some(Verdict::Text)
         }
+        Pending::Dollars(count) if byte == b'$' => {
+            *count += 1;
+            (*count > 2).then_some(Verdict::Text)
+        }
+        Pending::Dollars(count) => Some(if *count == 2 {
+            Verdict::Display(Opener::DoubleDollar)
+        } else {
+            Verdict::Text
+        }),
+        Pending::Backslash => Some(if byte == b'[' {
+            Verdict::Display(Opener::Bracket)
+        } else {
+            Verdict::Text
+        }),
     }
 }

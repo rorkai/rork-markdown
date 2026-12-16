@@ -32,7 +32,7 @@ It is written for a reader who knows TeX and how math fonts work but does not kn
 
 ## What readers see today
 
-The parser in #82 recognizes all four delimiters, but only when a Rust caller creates it with `with_math`, and it recognizes display math only at the top level. Inside a quote or a list item, `$$` becomes an inline formula. While a formula waits for its closing delimiter, its source shows as text. The platform cannot turn math on through the C ABI, so the platform views read every formula as ordinary Markdown. `\(x\)` shows as (x), and `$a*b*c$` shows b in emphasis.
+The parser recognizes every delimiter as this design describes once a caller turns it on, through `Parser::with_math` in Rust, the flags of `rmd_parser_create` in C, and the `MarkdownMathDelimiters` SPI in Swift. The platform views keep math off until Step 4, so they read every formula as ordinary Markdown. `\(x\)` shows as (x), and `$a*b*c$` shows b in emphasis.
 
 ## What model replies contain
 
@@ -93,7 +93,7 @@ The extraction first drops fenced code blocks and code spans. It then reads `\(�
 
 Display math is a block. `$$` and `\[` open it only at the start of a line, after the markers of its containers and at most three spaces of indentation, as a code fence opens. A line indented by four spaces stays what it would be without math, such as an indented code block. In the middle of a line they are text, and `\[` stays the escape of a bracket, so the shell's `$$` for its process ID, a price tier such as `($$) and ($$)`, and an escaped citation such as `\[1\]` never become math. Three or more dollar signs in a row are text. In the generated replies, every `$$` formula and all but 3 of 9,105 `\[` formulas start their line. TeX, Pandoc and KaTeX's auto-render also accept `$$` in the middle of a paragraph (2026-12-15), but that reading costs these false formulas and gains almost nothing in replies.
 
-Display math may span lines, but a blank line ends a `$$` or `\[` formula that has not closed. A stray `$$` then pairs with nothing, instead of with the opener of the next formula, which would turn every formula after it into text and the text between them into math. No generated display formula holds a blank line. Text after the closing delimiter on the same line, as in `\] cubic centimeters.`, starts a paragraph after the formula. A math fence ends as any fenced code block does.
+Display math may span lines, but a blank line ends a `$$` or `\[` formula that has not closed. A stray `$$` then pairs with nothing, instead of with the opener of the next formula, which would turn every formula after it into text and the text between them into math. No generated display formula holds a blank line. Text after the closing delimiter on the same line, as in `\] cubic centimeters.`, starts a paragraph after the formula. A math fence ends as any fenced code block does, so it holds blank lines, and without a closing fence it runs to the end of its container. It never falls back.
 
 With math on, `\(` opens an inline formula instead of escaping a parenthesis, as Pandoc's `tex_math_single_backslash` does ([Pandoc manual](https://pandoc.org/MANUAL.html), 3.14, read 2026-12-15). A `\(` or `\[` that never closes falls back to the escape, so the text shows `(` or `[`.
 
@@ -103,7 +103,7 @@ GitHub and GitLab render fenced code blocks with the info string `math` as displ
 
 A single `$` opens an inline formula only when all of these hold.
 
-- A character other than whitespace follows the opening `$`, and no ASCII letter or digit comes right before it.
+- A character other than whitespace follows the opening `$`, and no ASCII letter or digit comes right before it. Neither does a character whose Grapheme_Cluster_Break is Prepend, such as U+0600 ARABIC NUMBER SIGN, because UAX #29 joins it to the `$` after it in one grapheme cluster.
 - A character other than whitespace comes right before the closing `$`. None of an ASCII letter or digit, `_`, `{`, `(`, `@` or `#` follows it, and neither does a period followed by a digit.
 - Both lie on the same line.
 - Neither `$` is part of a longer run of dollar signs, and no backslash escapes either one.
@@ -209,7 +209,7 @@ The syntax belongs to a parser for its whole life. Changing it creates a parser 
 
 A formula does not show its raw TeX while it streams, except in three cases. A single `$` formula can outlast its wait, a formula can pass a limit, and a formula can end without its closing delimiter.
 
-`$$`, `\(`, `\[` and a math fence open a formula as soon as they arrive. The core sends the formula's record at once with its open flag set, and the formula typesets from the text that has arrived. The core holds back a control word at the end of an open formula until a character that is not a letter arrives, so `\fr` never shows on its way to `\frac`. It holds back a trailing `$` or backslash that may begin the closing delimiter the same way, and the argument of a command that names something, such as `\begin{ali` or `\color{re`, until its closing brace arrives. A group, an environment or a `\left` that has not closed is closed at the end of what arrived, and an argument that has not arrived lays out as empty. While `\frac{a+b}{` streams, the reader sees a+b over a fraction bar with nothing below it, and the denominator fills in.
+`$$`, `\(`, `\[` and a math fence open a formula as soon as they arrive. The core sends the formula's record at once with its open flag set, and the formula typesets from the text that has arrived. The core holds back a control word at the end of an open formula until a character that is not a letter arrives, so `\fr` never shows on its way to `\frac`. It holds back a trailing `$` or backslash that may begin the closing delimiter the same way, and the argument of a command that names something, such as `\begin{ali` or `\color{re`, until its closing brace or the end of its line arrives. Once a formula's source passes the 8,192 code units of [Limits](#limits), it lays out as text, and the core holds nothing back but a partial closing delimiter. A group, an environment or a `\left` that has not closed is closed at the end of what arrived, and an argument that has not arrived lays out as empty. While `\frac{a+b}{` streams, the reader sees a+b over a fraction bar with nothing below it, and the denominator fills in.
 
 An open formula changes only as its own content grows. A binary operator at the end of what arrived keeps its binary spacing, because TeX's rule that turns a bin atom at the end of a list into an ord applies only once that list has closed, whether it is a group such as `{a+}` or the whole formula, so nothing moves when an atom that keeps it binary arrives next. A rel, close or punct atom after it, as when `=` follows `a+`, turns it into an ord, as it would in a closed formula. An open display formula sits at the leading edge of the text width and moves to the center once it closes, so it does not shift left on every append as it grows.
 
@@ -241,7 +241,7 @@ Three other behaviors were rejected.
 - Waiting for the end of the line holds back a paragraph that is one long line, which is common in replies, for as long as the line takes to stream.
 - Leaving the single `$` off by default, as MathJax, KaTeX's auto-render and Streamdown do (2026-12-15), shows the source of most formulas from Claude, Gemini and Llama.
 
-When the reply finishes, or a blank line, the formula's paragraph or its container ends it, a formula without its closing delimiter falls back to what the Markdown would be without it, which is its source for `$` and an escaped parenthesis or bracket for `\(` and `\[`. A display block falls back to the blocks its lines make when its opener is read as text, and the first of them keeps the block's id. When the opener interrupted a paragraph that its lines continue once they are text, as with `Intro` followed by an unclosed `$$x`, that paragraph keeps its own id instead. A delimiter that never closes is more often a stray than a formula that was cut off, and treating it as math would typeset the rest of the reply. An unclosed `$$` in remark-math does exactly that (micromark-extension-math 3.1.0, 2026-12-15).
+When the reply finishes, or a blank line, the formula's paragraph or its container ends it, a formula without its closing delimiter falls back to what the Markdown would be without it, except in a math fence, which is its source for `$` and an escaped parenthesis or bracket for `\(` and `\[`. A display block falls back to the blocks its lines make when its opener is read as text, and the first of them keeps the block's id. When the opener interrupted a paragraph that its lines continue once they are text, as with `Intro` followed by an unclosed `$$x`, that paragraph keeps its own id instead. A delimiter that never closes is more often a stray than a formula that was cut off, and treating it as math would typeset the rest of the reply. An unclosed `$$` in remark-math does exactly that (micromark-extension-math 3.1.0, 2026-12-15).
 
 ## The TeX subset
 
@@ -315,7 +315,7 @@ The error color is the color of `mathError` text, which is the platform's red by
 - Flag bit 1 of `inline-math` marks a single `$` record that still waits, as [Streaming](#streaming) describes.
 - Value 0 of both kinds names the delimiter. It is 1 for `$` and 3 for `\(` in `inline-math`, and 2 for `$$`, 4 for `\[` and 5 for a fence in `math`.
 
-Every change of an inline formula's flags comes with a change to its segments, so it goes out as a Replace whose run sends the record again with its new flags, never as an Update alone. Closing a formula adds the U+2069 segment of its closing delimiter. Ending a wait in a formula turns the text segment of the `$` into the U+2066 segment and adds the U+2069 one. Ending a wait in text removes the record and inserts what the Markdown makes of its text, which can reach the records around it, as when `*Price $5*` becomes emphasis once its wait ends. A display formula's delimiters have no segments, so an Update clears its open flag, and its range end moves as [PatchFormat.md](PatchFormat.md) describes for any record.
+Every change of an inline formula's flags comes with a change to its segments, so one patch carries an Update of the record's flags and a Replace of its segments, never the Update alone. Closing a formula adds the U+2069 segment of its closing delimiter. Ending a wait in a formula turns the text segment of the `$` into the U+2066 segment and adds the U+2069 one. Ending a wait in text removes the record and inserts what the Markdown makes of its text, which can reach the records around it, as when `*Price $5*` becomes emphasis once its wait ends. A display formula's delimiters have no segments, so an Update clears its open flag, and its range end moves as [PatchFormat.md](PatchFormat.md) describes for any record.
 
 ### Rendered text
 
@@ -513,7 +513,7 @@ These budgets are set before anything is measured, as [TextEngineMeasurements.md
 
 | Budget | Bar |
 | --- | --- |
-| The core's appends with math on | Within the budgets of [Engineering.md](Engineering.md#performance) on `mixed`, `steps` and a new `math` document |
+| The core's appends with math on | Within the budgets of [Engineering.md](Engineering.md#performance) on `mixed`, `steps` and the `math` document in `fixtures/documents` |
 | Parsing and laying out one inline formula | At most 30 µs at the median and 150 µs at the 99th percentile |
 | Parsing and laying out one display formula | At most 150 µs at the median and 1 ms at the 99th percentile |
 | The first formula of a reply, cold, with its font instances created | At most 2 ms |

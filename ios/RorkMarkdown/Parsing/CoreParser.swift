@@ -30,13 +30,15 @@ final class CoreParser {
 
     /// Creates a parser at generation 1.
     ///
-    /// - Throws: ``Failure`` if the core was built for another version of the C ABI or cannot
-    ///   create a parser.
-    init() throws(Failure) {
+    /// - Parameter mathDelimiters: The TeX delimiters that the parser reads as math for its whole
+    ///   life. The empty set keeps math off.
+    /// - Throws: ``Failure`` if the core was built for another version of the C ABI, does not
+    ///   define a flag in `mathDelimiters`, or cannot create a parser.
+    init(mathDelimiters: MarkdownMathDelimiters = []) throws(Failure) {
         guard rmd_abi_version() == RMD_ABI_VERSION else {
             throw Failure(status: RMD_UNSUPPORTED, message: "")
         }
-        let status = rmd_parser_create(0, &parser)
+        let status = rmd_parser_create(mathDelimiters.rawValue, &parser)
         guard status == RMD_OK, parser != nil else {
             throw Failure(status: status, message: "")
         }

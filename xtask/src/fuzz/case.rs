@@ -5,7 +5,7 @@ use std::fmt::{self, Write as _};
 use std::panic::{self, AssertUnwindSafe};
 use std::time::{Duration, Instant};
 
-use rork_markdown_core::Parser;
+use rork_markdown_core::{MathDelimiters, Parser};
 use rork_markdown_oracle::Consumer;
 
 use crate::stream::{apply, consumer_model, deliver, model};
@@ -24,8 +24,8 @@ thread_local! {
 /// The calls of one case and the parser they run on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Case {
-    /// Whether the parser recognizes TeX formulas, as [`Parser::with_math`] turns on.
-    pub math: bool,
+    /// The TeX delimiters that the parser reads as math, as [`Parser::with_math`] takes them.
+    pub math: MathDelimiters,
     /// The calls that the host makes, in order.
     pub steps: Vec<Step>,
 }
@@ -117,11 +117,11 @@ pub fn catch_panics() {
     }));
 }
 
-/// Runs the steps of a case on a parser with or without TeX formulas and returns the first thing
-/// that went wrong, including a panic.
-pub fn run(steps: &[Step], math: bool) -> Result<(), Failure> {
+/// Runs the steps of a case on a parser that reads the TeX delimiters in `math` as math and
+/// returns the first thing that went wrong, including a panic.
+pub fn run(steps: &[Step], math: MathDelimiters) -> Result<(), Failure> {
     let mut run = Run {
-        parser: parser(math),
+        parser: Parser::with_math(math),
         math,
         consumer: Consumer::new(),
         shown: 0,
@@ -144,20 +144,11 @@ pub fn run(steps: &[Step], math: bool) -> Result<(), Failure> {
     }
 }
 
-/// Returns a parser for an empty reply that recognizes TeX formulas if `math` is set.
-fn parser(math: bool) -> Parser {
-    if math {
-        Parser::with_math()
-    } else {
-        Parser::new()
-    }
-}
-
 /// The parser and the consumer of a running case, with the reply that the parser read since its
 /// last reset.
 struct Run {
     parser: Parser,
-    math: bool,
+    math: MathDelimiters,
     consumer: Consumer,
     shown: usize,
     reply: Vec<u8>,
@@ -252,7 +243,7 @@ impl Run {
     /// Compares the parser and the consumer with a parser that read the reply so far in one push,
     /// or in one push and a finish once the reply has ended.
     fn compare(&self) -> Result<(), String> {
-        let mut reference = parser(self.math);
+        let mut reference = Parser::with_math(self.math);
         let _ = reference.push(&self.reply);
         let name = if self.parser.is_finished() {
             let _ = reference.finish();

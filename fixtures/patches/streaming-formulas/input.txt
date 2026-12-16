@@ -1,0 +1,6 @@
+append "Pay $5"
+patch 1.bin
+append "$ now\n\n$$\nx^2"
+patch 2.bin
+append "\n$$\n"
+patch 3.bin

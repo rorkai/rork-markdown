@@ -2,6 +2,7 @@
 //! in.
 
 use crate::document::{Block, Document, Record, RecordKind, Strings};
+use crate::math::MathDelimiters;
 use crate::memory;
 use crate::source::Source;
 use crate::writer::RecordPosition;
@@ -17,7 +18,8 @@ pub const DEPTH_LIMIT: usize = 63;
 /// open record's size and end grow with the records below it.
 #[derive(Clone, Debug)]
 pub struct Model {
-    pub math: bool,
+    /// The TeX delimiters that the parser reads as math.
+    pub math: MathDelimiters,
     document: Document,
     next_id: u64,
     changed: Option<RecordPosition>,
@@ -29,6 +31,24 @@ pub struct Model {
     /// Buffers that [`Model::wrap`] empties and reuses, so wrapping allocates only as it grows.
     stream: Vec<Record>,
     opened: Vec<(usize, Wrap)>,
+}
+
+/// The state of a [`Model`] that [`Model::rewind`] restores, which drops every record added
+/// since and undoes the growth of the records that were open.
+#[derive(Clone, Debug)]
+pub struct Checkpoint {
+    blocks: usize,
+    records: usize,
+    next_id: u64,
+    /// The indices of the open records, from the root down, with each record as it was.
+    path: Vec<(usize, Record)>,
+}
+
+impl Checkpoint {
+    /// Returns the bytes that the checkpoint reserves on the heap.
+    pub fn memory(&self) -> usize {
+        memory::reserved(&self.path)
+    }
 }
 
 /// A position in the indentation of a line, which may lie inside a tab.
@@ -64,7 +84,7 @@ pub struct Wrap {
 impl Model {
     pub fn new() -> Self {
         Self {
-            math: false,
+            math: MathDelimiters::default(),
             document: Document::default(),
             next_id: 1,
             changed: None,
@@ -118,26 +138,9 @@ impl Model {
     /// and no write happened since. The writer then sends only what differs between the two,
     /// such as the last line that a table takes from a paragraph, instead of the whole block.
     pub fn open(&mut self, record: Record) -> usize {
-        let reuse = matches!(self.dropped, Some((_, start, kind)) if start == record.start && kind == record.kind);
-        self.open_reusing(record, reuse)
-    }
-
-    /// Opens a record as [`Model::open`] does, except that a new block takes the id of the block
-    /// that [`Model::drop_open`] dropped last whenever their roots start at the same place,
-    /// whatever their kinds.
-    ///
-    /// A block that replaces a provisional block of another kind uses it, so that a reply read in
-    /// pieces gives the block the same id as the reply read at once, which never showed the
-    /// provisional block.
-    pub fn open_in_place(&mut self, record: Record) -> usize {
-        let reuse = matches!(self.dropped, Some((_, start, _)) if start == record.start);
-        self.open_reusing(record, reuse)
-    }
-
-    fn open_reusing(&mut self, record: Record, reuse: bool) -> usize {
         if self.path.is_empty() {
             let id = match self.dropped.take() {
-                Some((id, ..)) if reuse => id,
+                Some((id, start, kind)) if start == record.start && kind == record.kind => id,
                 _ => {
                     self.next_id += 1;
                     self.next_id - 1
@@ -153,6 +156,53 @@ impl Model {
         let index = self.push(record);
         self.path.push(index);
         index
+    }
+
+    /// Opens again the record at `index` of the last block, which must be the last child of the
+    /// innermost open record, so that its subtree grows.
+    pub fn reopen(&mut self, index: usize) {
+        self.path.push(index);
+    }
+
+    /// Returns the state that [`Model::rewind`] restores.
+    ///
+    /// The work grows with the number of open records, which is at most [`DEPTH_LIMIT`] plus one.
+    pub fn checkpoint(&self) -> Checkpoint {
+        let block = self.document.blocks.last();
+        Checkpoint {
+            blocks: self.document.blocks.len(),
+            records: block.map_or(0, |block| block.records.len()),
+            next_id: self.next_id,
+            path: self
+                .path
+                .iter()
+                .filter_map(|&index| Some((index, *block?.records.get(index)?)))
+                .collect(),
+        }
+    }
+
+    /// Restores the state of a checkpoint that this model took, as long as no record that was
+    /// not open then has changed since.
+    ///
+    /// The blocks that opened since then are dropped, and the next block takes the id that the
+    /// first of them took, so that the ids never depend on how the reply arrived. The work grows
+    /// with the records that were added since the checkpoint.
+    pub fn rewind(&mut self, checkpoint: &Checkpoint) {
+        self.document.blocks.truncate(checkpoint.blocks);
+        self.next_id = checkpoint.next_id;
+        self.dropped = None;
+        self.path.clear();
+        if let Some(block) = self.document.blocks.last_mut() {
+            block.records.truncate(checkpoint.records);
+            for &(index, record) in &checkpoint.path {
+                block.records[index] = record;
+                self.path.push(index);
+            }
+        }
+        self.note(RecordPosition {
+            block: checkpoint.blocks.saturating_sub(1),
+            record: checkpoint.records,
+        });
     }
 
     /// Appends a child of the innermost open record and returns its index.

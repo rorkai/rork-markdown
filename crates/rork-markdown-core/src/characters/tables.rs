@@ -862,6 +862,25 @@ pub(super) static WORD_PARTS: [(char, char); 483] = [
     ('\u{e0100}', '\u{e01ef}'),
 ];
 
+/// The characters whose `Grapheme_Cluster_Break` is Prepend, as inclusive ranges in order.
+pub(super) static PREPEND: [(char, char); 15] = [
+    ('\u{600}', '\u{605}'),
+    ('\u{6dd}', '\u{6dd}'),
+    ('\u{70f}', '\u{70f}'),
+    ('\u{890}', '\u{891}'),
+    ('\u{8e2}', '\u{8e2}'),
+    ('\u{d4e}', '\u{d4e}'),
+    ('\u{110bd}', '\u{110bd}'),
+    ('\u{110cd}', '\u{110cd}'),
+    ('\u{111c2}', '\u{111c3}'),
+    ('\u{113d1}', '\u{113d1}'),
+    ('\u{1193f}', '\u{1193f}'),
+    ('\u{11941}', '\u{11941}'),
+    ('\u{11a84}', '\u{11a89}'),
+    ('\u{11d46}', '\u{11d46}'),
+    ('\u{11f02}', '\u{11f02}'),
+];
+
 /// The full case folding of each character that does not fold to itself, in order of the
 /// character.
 pub(super) static CASE_FOLDING: [(char, &str); 1606] = [

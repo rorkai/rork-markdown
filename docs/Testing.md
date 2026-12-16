@@ -119,7 +119,7 @@ Every scenario except `scroll-transcript-cold` and the SwiftUI scenarios also gi
 - The bytes that the core's buffers reserve once the document is finished.
 - The same append times, the one-shot parse time per byte and the reserved bytes at 1, 2, 4, 8 and 16 times the document's size. If time and memory grow linearly, the times per append and per byte stay flat while the bytes grow with the size.
 
-`BENCHMARK_CORE_ARGUMENTS="-document mixed,steps -runs 9"` picks the documents and the number of runs. The program exits with a failure when a document goes over a budget in [Engineering.md](Engineering.md#performance). On a Mac with Apple silicon, times come in steps of about 42 ns (2026-12-12), so an append time there is a multiple of that step.
+`BENCHMARK_CORE_ARGUMENTS="-document mixed,steps -runs 9"` picks the documents and the number of runs, and `-math all` streams every document with each TeX delimiter read as math, which is off by default. The program exits with a failure when a document goes over a budget in [Engineering.md](Engineering.md#performance). On a Mac with Apple silicon, times come in steps of about 42 ns (2026-12-12), so an append time there is a multiple of that step.
 
 The shared documents are synthetic. A seeded generator in `crates/rork-markdown-benchmark` writes them, `make documents` writes them again, and `make check-rust` fails if the committed ones differ from what it writes. These are the documents.
 
@@ -127,6 +127,7 @@ The shared documents are synthetic. A seeded generator in `crates/rork-markdown-
 | --- | --- |
 | `mixed` | A 318 KB reply of many short sections, each with a heading, paragraphs and one other block. Some paragraphs are Japanese. |
 | `steps` | A 318 KB reply that is one numbered list, whose steps each hold a code block |
+| `math` | A 318 KB reply of short sections whose prose holds inline formulas, prices and shell variables, each with a display formula, a math fence, a list or a quote |
 | `code-400` | One code block of 400 lines |
 | `code-2000` | One code block of 2,000 lines |
 | `table-1000` | One table of 1,000 rows, which the core reads as a paragraph until it parses tables |
@@ -159,6 +160,8 @@ The FFI crate's `panic-injection` feature makes an export panic while the `RMD_I
 - Lines built from Markdown syntax, with CR and CRLF line ends, malformed UTF-8 and text outside ASCII.
 - Examples from the CommonMark spec, and slices of the documents in `fixtures/documents`.
 - Quotes and lists nested deeper than the 63 levels that records allow.
+
+Each case also picks the TeX delimiters that its parser reads as math. Half the cases pick none, a quarter pick all five and the rest pick a random set, and the lines hold formulas, prices, shell parameters, runs of dollar signs, partial control words and openers that never close.
 
 A case cuts each reply into chunks of random sizes, so a chunk may end inside a UTF-8 sequence or between a CR and an LF. Now and then the host loses a patch and catches up with a snapshot, starts a second consumer from a snapshot, resets the reply to a newer generation or pushes after the finish. After each step the reference consumer has applied every patch, and its model, the parser's model and the parser's text equal those of a parser that read the reply so far in one push, or in one push and a finish once the reply has ended. A panic fails the case too.
 

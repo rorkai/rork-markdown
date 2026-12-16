@@ -53,11 +53,12 @@ Commands:
                             its examples too, --seed to repeat a run, one of --cases, --seconds
                             or --case to choose the cases, and --output with a directory for the
                             failing case.
-  tables <categories> <case-folding> <entities>
-                            Write the core's character tables from DerivedGeneralCategory.txt
-                            and CaseFolding.txt of the Unicode Character Database and from the
-                            HTML Standard's entities.json to the file that --output names, as
-                            make tables does after it downloads the pinned data.
+  tables <categories> <case-folding> <entities> <grapheme-breaks>
+                            Write the core's character tables from DerivedGeneralCategory.txt,
+                            CaseFolding.txt and GraphemeBreakProperty.txt of the Unicode
+                            Character Database and from the HTML Standard's entities.json to the
+                            file that --output names, as make tables does after it downloads the
+                            pinned data.
 
 Options:
   --root <directory>        Read file contents from this directory instead of the working
@@ -281,7 +282,7 @@ fn check_spec(commonmark: &str, gfm: &str) -> u8 {
 }
 
 fn write_tables(arguments: &Arguments) -> Result<u8, String> {
-    let ([categories, case_folding, entities], Some(output)) = (
+    let ([categories, case_folding, entities, grapheme_breaks], Some(output)) = (
         arguments.positional.as_slice(),
         arguments.options.get("--output"),
     ) else {
@@ -291,6 +292,7 @@ fn write_tables(arguments: &Arguments) -> Result<u8, String> {
         categories: &read_text(categories)?,
         case_folding: &read_text(case_folding)?,
         entities: &read_text(entities)?,
+        grapheme_breaks: &read_text(grapheme_breaks)?,
     })?;
     fs::write(output, module).map_err(|error| format!("{output} cannot be written: {error}"))?;
     Ok(0)

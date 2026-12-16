@@ -157,10 +157,10 @@ fn report(
     output: Option<&String>,
 ) -> Result<u8, String> {
     let Case { math, steps } = case;
-    let parser = if math {
-        "a parser with TeX formulas"
+    let parser = if math.is_empty() {
+        "a parser without TeX formulas".to_owned()
     } else {
-        "a parser without TeX formulas"
+        format!("a parser that reads {math:?} as math")
     };
     let mut text = format!(
         "Case {number} of seed {seed} fails on {parser} after step {} of {}, because {}\n",

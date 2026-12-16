@@ -125,7 +125,7 @@ Language models stream about 300 to 530 characters per second, in updates about 
 
 The core parser also has absolute budgets on the shared documents in `fixtures/documents`. They apply on an iPhone.
 
-- An append into a 318 KB reply, `mixed` or `steps`, takes at most 50 µs at the median and 250 µs at the 99th percentile.
+- An append into a 318 KB reply, `mixed`, `steps` or `math`, takes at most 50 µs at the median and 250 µs at the 99th percentile, with math off or on.
 - An append into the 400-line code block of `code-400` takes at most 20 µs at the median and 100 µs at the 99th percentile.
 - A 318 KB reply parses in at most 10 ms when it arrives in one append.
 - The core adds at most 800 KB to a stripped app.

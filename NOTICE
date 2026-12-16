@@ -10,9 +10,9 @@ Unicode Character Database 18.0.0
 https://www.unicode.org/Public/18.0.0/ucd/
 
 crates/rork-markdown-core/src/characters/tables.rs holds the general categories
-P, S and Zs from extracted/DerivedGeneralCategory.txt and the common and full
-case foldings from CaseFolding.txt, rewritten as Rust arrays by
-xtask/src/tables.rs.
+P, S and Zs from extracted/DerivedGeneralCategory.txt, the Prepend characters
+from auxiliary/GraphemeBreakProperty.txt and the common and full case foldings
+from CaseFolding.txt, rewritten as Rust arrays by xtask/src/tables.rs.
 
 UNICODE LICENSE V3
 

@@ -4,6 +4,7 @@ use std::ops::Range;
 
 use crate::blocks::Blocks;
 use crate::document::Document;
+use crate::math::MathDelimiters;
 use crate::source::Source;
 use crate::writer::Writer;
 
@@ -79,10 +80,11 @@ impl Parser {
         Self::with_blocks(Blocks::new())
     }
 
-    /// Starts an empty reply with the TeX delimiters of [`Blocks::with_math`] enabled.
+    /// Creates a parser for an empty reply at generation 1 that reads the TeX delimiters in
+    /// `math` as math, as [`Blocks::with_math`] describes.
     #[must_use]
-    pub fn with_math() -> Self {
-        Self::with_blocks(Blocks::with_math())
+    pub fn with_math(math: MathDelimiters) -> Self {
+        Self::with_blocks(Blocks::with_math(math))
     }
 
     fn with_blocks(blocks: Blocks) -> Self {

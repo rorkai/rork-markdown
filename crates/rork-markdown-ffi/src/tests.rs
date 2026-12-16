@@ -23,9 +23,14 @@ struct Host {
 
 impl Host {
     fn new() -> Self {
+        Self::with_flags(0)
+    }
+
+    fn with_flags(flags: u32) -> Self {
         let mut parser = MaybeUninit::new(ptr::dangling_mut());
         // SAFETY: `parser` is aligned storage for a pointer.
-        assert_eq!(unsafe { rmd_parser_create(0, Some(&mut parser)) }, RMD_OK);
+        let status = unsafe { rmd_parser_create(flags, Some(&mut parser)) };
+        assert_eq!(status, RMD_OK);
         Self {
             // SAFETY: `rmd_parser_create` writes its output before anything else.
             parser: unsafe { parser.assume_init() },
@@ -173,6 +178,36 @@ fn the_exports_return_the_patches_of_the_core_parser() {
     );
     let (status, buffer) = host.append(b"\nmore\n\n");
     assert_eq!((status, take(buffer)), (RMD_OK, core.push(b"\nmore\n\n")));
+}
+
+#[test]
+fn each_math_option_turns_on_its_delimiter_and_an_unknown_bit_is_unsupported() {
+    let _exclusive = exclusive();
+    let reply = b"$x$ and \\(y\\)\n\n$$\nz\n$$\n\n\\[w\\]\n\n```math\nv\n```\n";
+    let options = [
+        (0, MathDelimiters::default()),
+        (RMD_PARSER_MATH_DOLLAR, MathDelimiters::DOLLAR),
+        (RMD_PARSER_MATH_DOUBLE_DOLLAR, MathDelimiters::DOUBLE_DOLLAR),
+        (RMD_PARSER_MATH_PARENTHESES, MathDelimiters::PARENTHESES),
+        (RMD_PARSER_MATH_BRACKETS, MathDelimiters::BRACKETS),
+        (RMD_PARSER_MATH_FENCE, MathDelimiters::FENCE),
+        (RMD_PARSER_MATH_ALL, MathDelimiters::ALL),
+    ];
+    for (flags, math) in options {
+        let mut host = Host::with_flags(flags);
+        let mut core = Parser::with_math(math);
+        let (status, buffer) = host.append(reply);
+        let patch = core.push(reply);
+        assert_eq!((status, take(buffer)), (status_of(patch.as_ref()), patch));
+        let (status, buffer) = host.reset(2, reply);
+        assert_eq!((status, take(buffer)), (RMD_OK, core.reset(2, reply).ok()));
+    }
+    let mut parser = MaybeUninit::new(ptr::dangling_mut());
+    // SAFETY: `parser` is aligned storage for a pointer.
+    let status = unsafe { rmd_parser_create(RMD_PARSER_MATH_ALL + 1, Some(&mut parser)) };
+    // SAFETY: `rmd_parser_create` writes its output before anything else.
+    let created = unsafe { parser.assume_init() };
+    assert_eq!((status, created), (RMD_UNSUPPORTED, ptr::null_mut()));
 }
 
 #[test]

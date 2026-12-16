@@ -50,6 +50,7 @@ mod writer;
 
 pub use blocks::Blocks;
 pub use document::{Block, Document, InvalidRecordKind, Record, RecordKind, Strings};
+pub use math::MathDelimiters;
 pub use parser::{Parser, ResetError};
 pub use source::Source;
 pub use writer::{RecordPosition, Writer};
