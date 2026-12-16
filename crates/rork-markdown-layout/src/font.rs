@@ -152,6 +152,30 @@ impl Font {
         glyph_id(glyph.filter(|glyph| *glyph != GlyphId::NOTDEF)?)
     }
 
+    /// Returns this font at the point on its variation axes that `variation` gives.
+    ///
+    /// Each pair is an axis tag and its value in the axis's own units, as Core Text's
+    /// `CTFontCopyVariation` reports them, such as `(*b"opsz", 17.0)`. An axis that the font
+    /// does not have is ignored, an axis that `variation` leaves out keeps its default value,
+    /// and a value outside an axis's range is clamped to it. The new font shares this font's
+    /// tables.
+    #[must_use]
+    pub fn with_variation(&self, variation: &[([u8; 4], f32)]) -> Self {
+        let font = self
+            .font
+            .instance_builder()
+            .variations(variation.iter().map(|(tag, value)| (Tag::new(tag), *value)))
+            .build();
+        Self {
+            font,
+            subtable: self.subtable,
+        }
+    }
+
+    pub(crate) fn model(&self) -> &model::Font {
+        &self.font
+    }
+
     /// Returns the glyph that the font gives the variation sequence of `character` followed by
     /// `selector`, or `None` when the font does not list the sequence.
     ///

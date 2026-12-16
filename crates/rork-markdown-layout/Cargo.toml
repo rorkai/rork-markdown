@@ -12,4 +12,5 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+harfrust = "0.16.2"
 read-fonts = "0.47.0"
