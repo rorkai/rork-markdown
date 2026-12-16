@@ -57,7 +57,7 @@ package final class GlyphBitmapCache: Sendable {
         var newest: GlyphKey?
         var totalCost = 0
         var rasterizing: Set<GlyphKey> = []
-        var inAtlas: Set<GlyphKey> = []
+        var atlasCounts: [GlyphKey: Int] = [:]
         var rasterizedOnMainThreadCount = 0
 
         mutating func insert(_ bitmap: GlyphBitmap, for key: GlyphKey) {
@@ -87,6 +87,13 @@ package final class GlyphBitmapCache: Sendable {
             }
             totalCost -= entry.bitmap.pixels.count
             return entry.bitmap
+        }
+
+        mutating func releaseFromAtlas(_ key: GlyphKey) {
+            guard let count = atlasCounts[key] else {
+                return
+            }
+            atlasCounts[key] = count > 1 ? count - 1 : nil
         }
     }
 
@@ -134,7 +141,7 @@ package final class GlyphBitmapCache: Sendable {
         for key in keys where !attempted.contains(key) {
             let isClaimed = state.withLock { state in
                 guard
-                    state.prefetched[key] == nil, !state.inAtlas.contains(key),
+                    state.prefetched[key] == nil, state.atlasCounts[key] == nil,
                     !state.rasterizing.contains(key)
                 else {
                     return false
@@ -151,7 +158,7 @@ package final class GlyphBitmapCache: Sendable {
                 state.rasterizing.remove(key)
                 guard
                     let bitmap, bitmap.pixels.count <= totalCostLimit,
-                    !state.inAtlas.contains(key), state.prefetched[key] == nil
+                    state.atlasCounts[key] == nil, state.prefetched[key] == nil
                 else {
                     return false
                 }
@@ -176,17 +183,17 @@ package final class GlyphBitmapCache: Sendable {
 
     /// Removes and returns a glyph's bitmap for the atlas, and rasterizes it now if no worker did.
     ///
-    /// From this call on, the cache treats the glyph as in the atlas and does not prefetch it
-    /// again until ``noteEvicted(_:)`` names it.
+    /// From this call on, the cache treats the glyph as in an atlas and does not prefetch it
+    /// again until ``noteEvicted(_:)`` names it once for each call that returned a bitmap.
     ///
     /// - Returns: The bitmap, or `nil` if the key's font is unknown or
     ///   ``GlyphRasterizer/bitmap(of:in:subpixelPosition:scale:)`` returns `nil` for the glyph.
     ///   That covers a bitmap that is too large and a graphics context that Core Graphics cannot
-    ///   create. After `nil`, the cache does not treat the glyph as in the atlas, so a later call
-    ///   tries again.
+    ///   create. After `nil`, the cache drops only the claim that this call made, so a later call
+    ///   tries again. A glyph that another atlas took stays out of prefetching.
     package func take(_ key: GlyphKey) -> GlyphBitmap? {
         let prefetched = state.withLock { state -> GlyphBitmap? in
-            state.inAtlas.insert(key)
+            state.atlasCounts[key, default: 0] += 1
             return state.remove(key)
         }
         if let prefetched {
@@ -195,7 +202,7 @@ package final class GlyphBitmapCache: Sendable {
         let bitmap = rasterize(key)
         state.withLock { state in
             if bitmap == nil {
-                state.inAtlas.remove(key)
+                state.releaseFromAtlas(key)
             } else {
                 state.rasterizedOnMainThreadCount += 1
             }
@@ -203,12 +210,15 @@ package final class GlyphBitmapCache: Sendable {
         return bitmap
     }
 
-    /// Records that the atlas dropped glyphs, so that workers can prefetch them again.
+    /// Records that an atlas dropped glyphs, so that workers can prefetch them again.
+    ///
+    /// Each key undoes one call to ``take(_:)`` that returned a bitmap. A glyph that two atlases
+    /// took stays out of prefetching until both drop it.
     package func noteEvicted(_ keys: some Sequence<GlyphKey>) {
         let keys = Array(keys)
         state.withLock { state in
             for key in keys {
-                state.inAtlas.remove(key)
+                state.releaseFromAtlas(key)
             }
         }
     }
