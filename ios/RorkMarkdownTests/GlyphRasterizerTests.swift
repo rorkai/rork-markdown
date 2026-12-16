@@ -175,7 +175,7 @@ private func expectInkKept(of text: String, in font: CTFont, scale: CGFloat) thr
 }
 
 @Test(
-    "A glyph that draws outside every bounds its font reports keeps all its ink or returns nil",
+    "A glyph that draws outside every bounds its font reports keeps all its ink",
     arguments: [CGFloat(2), CGFloat(3)]
 )
 func inkOutsideTheBoundsIsKept(scale: CGFloat) throws {
@@ -187,16 +187,9 @@ func inkOutsideTheBoundsIsKept(scale: CGFloat) throws {
             let drawn = try #require(
                 canvas.inkBounds(of: canvas.drawing(glyph, font: font, at: point))
             )
-            guard
-                let bitmap = GlyphRasterizer.bitmap(
-                    of: glyph,
-                    in: font,
-                    subpixelPosition: 0,
-                    scale: scale
-                )
-            else {
-                continue
-            }
+            let bitmap = try #require(
+                GlyphRasterizer.bitmap(of: glyph, in: font, subpixelPosition: 0, scale: scale)
+            )
             let origin = try #require(bitmap.metrics.originPixel(forGlyphAt: point, scale: scale))
             let copied = try #require(canvas.inkBounds(of: canvas.copying(bitmap, to: origin)))
             #expect(
