@@ -113,7 +113,7 @@ jobs:
           persist-credentials: false
       - name: Show the Xcode version
         run: xcodebuild -version
-      - name: Boot the iPhone 17 simulator
+      - name: Find the iPhone 17 simulator
         run: |
           runtime="com.apple.CoreSimulator.SimRuntime.iOS-${IOS//./-}"
           until udid=$(xcrun simctl list devices available --json | jq -r --arg runtime "$runtime" '[.devices[$runtime][]? | select(.name == "iPhone 17")][0].udid // empty') && [ -n "$udid" ]; do
@@ -125,15 +125,38 @@ jobs:
             sleep 10
           done
           echo "The iPhone 17 simulator on iOS $IOS was listed after $SECONDS seconds."
-          xcrun simctl bootstatus "$udid" -b
-          echo "The iPhone 17 simulator on iOS $IOS finished booting after $SECONDS seconds."
           echo "DESTINATION=platform=iOS Simulator,id=$udid" >> "$GITHUB_ENV"
           echo "SIMULATOR=$udid" >> "$GITHUB_ENV"
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
+      - name: Build the core
+        run: make xcframework
+      - name: Build the documentation
+        run: make -o xcframework docs
+      - name: Build the tests
+        run: make -o xcframework test-build
+      - name: Build the C ABI check
+        run: make -o xcframework check-abi-build
+      - name: Install cbindgen
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          version: 2026.11.14
+          install_args: cargo:cbindgen
+      - name: Build the app that links the core next to a second Rust library
+        run: make -o xcframework check-link-build
+        env:
+          MISE_EXEC_AUTO_INSTALL: "false"
+      - name: Build the benchmark app
+        run: make -o xcframework benchmark-build
+      - name: Build the demo app
+        run: make -o xcframework demo-build
+      - name: Boot the iPhone 17 simulator
+        run: |
+          xcrun simctl bootstatus "$SIMULATOR" -b
+          echo "The iPhone 17 simulator on iOS $IOS finished booting after $SECONDS seconds."
       - name: Test
         id: test
-        run: make test TEST_RESULTS="$RUNNER_TEMP/test-results/tests.xcresult"
+        run: make -o test-build test TEST_RESULTS="$RUNNER_TEMP/test-results/tests.xcresult"
       - name: Show why the tests failed
         if: failure() && steps.test.outcome == 'failure'
         run: |
@@ -152,19 +175,6 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - name: Stream the shared documents through the C ABI
-        run: make check-abi
-      - name: Install cbindgen
-        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
-        with:
-          version: 2026.11.14
-          install_args: cargo:cbindgen
+        run: make -o check-abi-build check-abi
       - name: Link the core next to a second Rust library
-        run: make check-link
-        env:
-          MISE_EXEC_AUTO_INSTALL: "false"
-      - name: Build the benchmark app
-        run: make benchmark-build
-      - name: Build the demo app
-        run: make demo-build
-      - name: Build the documentation
-        run: make docs
+        run: make -o check-link-build check-link
