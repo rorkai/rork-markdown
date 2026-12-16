@@ -1,0 +1,452 @@
+//! Text analysis with `parley_engine`, which finds where the lines of a text can break and the
+//! bidi level of each character.
+//!
+//! Break opportunities follow UAX #14 through ICU4X's line segmenter, with one change that keeps
+//! a Korean word whole, as TextKit's Hangul word priority does. A Hangul character has no
+//! opportunity before it when the grapheme cluster before it starts with a Hangul character.
+//!
+//! UAX #14 leaves the words of scripts such as Thai, Lao, Khmer and Myanmar to a dictionary, and
+//! gives their letters and marks the class SA. The analysis carries no dictionary, so two
+//! characters of the class SA never have an opportunity between them, and such text breaks only
+//! where other rules allow, such as after a space or a punctuation mark. ICU4X alone would break
+//! around a few of them, such as the Lao letter U+0EA3.
+//!
+//! Bidi levels follow UAX #9. A line feed, a carriage return or the paragraph separator U+2029
+//! ends a paragraph, as in TextKit, and each paragraph takes its own direction. UAX #9 bounds its
+//! own work, with at most 125 levels of embedding and 63 bracket pairs open at once. The analysis
+//! adds one bound of the same kind, because `parley_engine` takes time quadratic in the number of
+//! isolates inside directional overrides. A paragraph whose overrides hold more than 64 isolates
+//! treats each of its overrides as an embedding of the same direction, so the characters inside
+//! keep their own directions instead of taking the override's.
+//!
+//! Every behavior of `parley_engine` and ICU4X that this module describes is that of
+//! `parley_engine` 0.14.0 and `icu_segmenter` 2.4.0, and TextKit's paragraphs are those that
+//! `NSString` finds on macOS 27.0.1, all observed on 2026-12-16.
+
+use std::fmt;
+use std::ops::Range;
+
+use icu_properties::CodePointMapData;
+use icu_properties::props::{BidiClass, LineBreak, Script};
+use parley_engine::{AnalysisDataSources, AnalysisOptions, BaseDirection};
+
+use crate::display_list::WritingDirection;
+
+/// A position where a line can start.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct BreakOpportunity {
+    /// The position, as a byte offset in the analyzed text.
+    pub offset: u32,
+    /// Whether the line before it must end there, as after a line feed.
+    pub mandatory: bool,
+}
+
+/// A paragraph of a text and the direction that it takes.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ParagraphDirection {
+    /// The paragraph's bytes in the analyzed text, including the separator that ends it.
+    pub range: Range<u32>,
+    /// The direction of the paragraph.
+    pub direction: WritingDirection,
+}
+
+/// A run of characters that share one bidi level, which UAX #9 calls a level run.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct LevelRun {
+    /// The run's bytes in the analyzed text, which can reach from one paragraph into the next.
+    pub range: Range<u32>,
+    /// The bidi level, which is even for left-to-right text and odd for right-to-left text.
+    pub level: u8,
+}
+
+/// Why text cannot be analyzed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Error {
+    /// The text is 4 GiB or longer, so a 32-bit byte offset cannot reach all of it.
+    TextTooLong,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::TextTooLong => "the text is 4 GiB or longer",
+        })
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// The paragraph directions, break opportunities and level runs of a text, which
+/// [`Analyzer::analyze`] fills in.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Analysis {
+    paragraph_directions: Vec<ParagraphDirection>,
+    break_opportunities: Vec<BreakOpportunity>,
+    level_runs: Vec<LevelRun>,
+}
+
+impl Analysis {
+    /// Creates an empty analysis, for [`Analyzer::analyze`] to fill in.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The paragraphs of the text in order, each with its direction, which together cover all of
+    /// it. Empty text has none.
+    ///
+    /// A line feed, a carriage return or the paragraph separator U+2029 ends a paragraph, as in
+    /// TextKit, and belongs to the paragraph that it ends. A carriage return and the line feed
+    /// after it end one paragraph together.
+    #[must_use]
+    pub fn paragraph_directions(&self) -> &[ParagraphDirection] {
+        &self.paragraph_directions
+    }
+
+    /// The positions inside the text where a line can start, in increasing order.
+    ///
+    /// Every opportunity lies on a grapheme cluster boundary, so one that ICU4X finds inside a
+    /// cluster, as between a space and an accent that combines with it, is left out. Neither end
+    /// of the text is included, because a paragraph always starts and ends a line there. A line
+    /// feed at the end of the text therefore adds no opportunity.
+    #[must_use]
+    pub fn break_opportunities(&self) -> &[BreakOpportunity] {
+        &self.break_opportunities
+    }
+
+    /// The level runs of the text in logical order, which together cover all of it. Empty text
+    /// has none.
+    ///
+    /// Each grapheme cluster takes the level of its first character, so a run never splits a
+    /// cluster. UAX #9 alone can give the characters of one cluster different levels, as it gives
+    /// the Arabic number sign U+0600 and a digit after it.
+    #[must_use]
+    pub fn level_runs(&self) -> &[LevelRun] {
+        &self.level_runs
+    }
+}
+
+/// Analyzes text, keeping its memory from one text to the next.
+///
+/// # Examples
+///
+/// ```
+/// use rork_markdown_layout::analysis::{Analysis, Analyzer, BreakOpportunity};
+///
+/// let mut analyzer = Analyzer::new();
+/// let mut analysis = Analysis::new();
+/// analyzer.analyze("Hello, world", None, &mut analysis)?;
+/// let opportunity = BreakOpportunity { offset: 7, mandatory: false };
+/// assert_eq!(analysis.break_opportunities(), [opportunity]);
+/// # Ok::<(), rork_markdown_layout::analysis::Error>(())
+/// ```
+#[derive(Default)]
+pub struct Analyzer {
+    parley: parley_engine::Analyzer,
+    analysis: parley_engine::Analysis,
+    isolate_directions: Vec<bool>,
+    open_isolates: Vec<Option<usize>>,
+    directional_status: Vec<DirectionalStatus>,
+    rewritten_text: String,
+}
+
+impl Analyzer {
+    /// Creates an analyzer with empty buffers, which then grow to fit the longest paragraph that
+    /// it analyzes.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Analyzes `text` and replaces what `analysis` held with the result.
+    ///
+    /// `direction` is the direction of every paragraph in `text`, or `None` to give each
+    /// paragraph the direction of its first strong character, as UAX #9 does. A paragraph without
+    /// a strong character is then left to right.
+    ///
+    /// Each mandatory break of UAX #14, such as after a line feed or the line separator U+2028,
+    /// ends a line. A carriage return and the line feed after it end one line together.
+    ///
+    /// The time and memory it takes grow in proportion to the length of `text`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::TextTooLong`] when `text` is 4 GiB or longer. `analysis` is unchanged
+    /// after an error.
+    pub fn analyze(
+        &mut self,
+        text: &str,
+        direction: Option<WritingDirection>,
+        analysis: &mut Analysis,
+    ) -> Result<(), Error> {
+        u32::try_from(text.len()).map_err(|_| Error::TextTooLong)?;
+        let options = AnalysisOptions {
+            base_direction: match direction {
+                None => BaseDirection::Auto,
+                Some(WritingDirection::LeftToRight) => BaseDirection::Ltr,
+                Some(WritingDirection::RightToLeft) => BaseDirection::Rtl,
+            },
+            ..AnalysisOptions::default()
+        };
+        analysis.paragraph_directions.clear();
+        analysis.break_opportunities.clear();
+        analysis.level_runs.clear();
+        let mut start = 0;
+        while start < text.len() {
+            let end = paragraph_end(text, start);
+            self.analyze_paragraph(text, start..end, &options, analysis);
+            start = end;
+        }
+        Ok(())
+    }
+
+    /// Analyzes the paragraph of `text` in `range` and adds the result to `analysis`.
+    fn analyze_paragraph(
+        &mut self,
+        text: &str,
+        range: Range<usize>,
+        options: &AnalysisOptions<'_>,
+        analysis: &mut Analysis,
+    ) {
+        let paragraph = &text[range.clone()];
+        let rewritten = rewrite_explicit_formatting(
+            paragraph,
+            &mut self.isolate_directions,
+            &mut self.open_isolates,
+            &mut self.directional_status,
+            &mut self.rewritten_text,
+        );
+        self.parley.analyze(
+            if rewritten {
+                &self.rewritten_text
+            } else {
+                paragraph
+            },
+            options,
+            &mut self.analysis,
+            &AnalysisDataSources::default(),
+        );
+
+        analysis.paragraph_directions.push(ParagraphDirection {
+            range: byte_offset(range.start)..byte_offset(range.end),
+            direction: if self.analysis.paragraph_level().is_rtl() {
+                WritingDirection::RightToLeft
+            } else {
+                WritingDirection::LeftToRight
+            },
+        });
+        if range.start > 0 {
+            analysis.break_opportunities.push(BreakOpportunity {
+                offset: byte_offset(range.start),
+                mandatory: true,
+            });
+        }
+        let line_breaks = CodePointMapData::<LineBreak>::new();
+        let levels = self.analysis.bidi_levels();
+        let mut mandatory_at = None;
+        let mut after_hangul_cluster = false;
+        let mut after_complex_context = false;
+        let mut characters = paragraph.char_indices().peekable();
+        let mut index = 0;
+        while let Some((start, character)) = characters.next() {
+            let offset = byte_offset(range.start + start);
+            let end = byte_offset(range.start + start + character.len_utf8());
+            let info = self.analysis.char_info().get(index);
+            let grapheme_start = info.is_none_or(|info| info.is_grapheme_start());
+            let hangul = info.is_some_and(|info| info.script == Script::Hangul);
+            let complex_context = line_breaks.get(character) == LineBreak::ComplexContext;
+            if start > 0 {
+                let soft = grapheme_start
+                    && !(after_hangul_cluster && hangul)
+                    && !(after_complex_context && complex_context)
+                    && info.is_some_and(|info| info.is_soft_wrap_opportunity());
+                let mandatory = mandatory_at == Some(offset);
+                if mandatory || soft {
+                    analysis
+                        .break_opportunities
+                        .push(BreakOpportunity { offset, mandatory });
+                }
+            }
+            if grapheme_start {
+                after_hangul_cluster = hangul;
+            }
+            after_complex_context = complex_context;
+            let next = characters.peek().map(|&(_, next)| next);
+            if ends_line(character, next) {
+                mandatory_at = Some(end);
+            }
+
+            let level = levels.get(index).map_or(0, |level| level.to_u8());
+            match analysis.level_runs.last_mut() {
+                Some(run) if run.level == level || !grapheme_start => run.range.end = end,
+                _ => analysis.level_runs.push(LevelRun {
+                    range: offset..end,
+                    level,
+                }),
+            }
+            index += 1;
+        }
+    }
+}
+
+/// Prints none of the analyzer's buffers, so that text from an earlier analysis never reaches a
+/// log.
+impl fmt::Debug for Analyzer {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Analyzer").finish_non_exhaustive()
+    }
+}
+
+/// An entry of the directional status stack of UAX #9, without the levels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DirectionalStatus {
+    Embedding,
+    Override,
+    Isolate,
+}
+
+/// The most isolates that the directional overrides of one paragraph can hold before the
+/// analysis treats those overrides as embeddings.
+const MAX_OVERRIDDEN_ISOLATES: usize = 64;
+
+const FIRST_STRONG_ISOLATE: char = '\u{2068}';
+const LEFT_TO_RIGHT_OVERRIDE: char = '\u{202D}';
+const RIGHT_TO_LEFT_OVERRIDE: char = '\u{202E}';
+
+/// Writes the text that `parley_engine` analyzes in place of `paragraph` to `rewritten_text`
+/// and returns `true`, or returns `false` when `paragraph` needs no change.
+///
+/// `parley_engine` takes time quadratic in the length of the text in two cases. It resolves each
+/// first-strong isolate by scanning ahead to the pop directional isolate U+2069 that closes it,
+/// which nested isolates repeat. It also scans ahead from each isolate that a directional override
+/// holds, because the override hides which character closes the isolate. The rewritten text
+/// replaces each first-strong isolate with the left-to-right or right-to-left isolate that UAX #9
+/// resolves it to. When the overrides hold more than [`MAX_OVERRIDDEN_ISOLATES`] isolates, it
+/// also replaces each override with the embedding of the same direction. Each character that it
+/// swaps takes three bytes in UTF-8 and differs from the one it replaces in no Unicode property
+/// that the analysis reads other than its bidi class, so every offset and break stays the same.
+fn rewrite_explicit_formatting(
+    paragraph: &str,
+    isolate_directions: &mut Vec<bool>,
+    open_isolates: &mut Vec<Option<usize>>,
+    directional_status: &mut Vec<DirectionalStatus>,
+    rewritten_text: &mut String,
+) -> bool {
+    if !paragraph.contains([
+        FIRST_STRONG_ISOLATE,
+        LEFT_TO_RIGHT_OVERRIDE,
+        RIGHT_TO_LEFT_OVERRIDE,
+    ]) {
+        return false;
+    }
+    let classes = CodePointMapData::<BidiClass>::new();
+    isolate_directions.clear();
+    open_isolates.clear();
+    directional_status.clear();
+    let mut overridden_isolates = 0;
+    for character in paragraph.chars() {
+        let class = classes.get(character);
+        match class {
+            BidiClass::LeftToRightEmbedding | BidiClass::RightToLeftEmbedding => {
+                directional_status.push(DirectionalStatus::Embedding);
+            }
+            BidiClass::LeftToRightOverride | BidiClass::RightToLeftOverride => {
+                directional_status.push(DirectionalStatus::Override);
+            }
+            BidiClass::PopDirectionalFormat => {
+                if directional_status
+                    .last()
+                    .is_some_and(|&status| status != DirectionalStatus::Isolate)
+                {
+                    directional_status.pop();
+                }
+            }
+            BidiClass::FirstStrongIsolate
+            | BidiClass::LeftToRightIsolate
+            | BidiClass::RightToLeftIsolate => {
+                if directional_status.last() == Some(&DirectionalStatus::Override) {
+                    overridden_isolates += 1;
+                }
+                directional_status.push(DirectionalStatus::Isolate);
+                let first_strong = if class == BidiClass::FirstStrongIsolate {
+                    isolate_directions.push(false);
+                    Some(isolate_directions.len() - 1)
+                } else {
+                    None
+                };
+                open_isolates.push(first_strong);
+            }
+            BidiClass::PopDirectionalIsolate => {
+                if open_isolates.pop().is_some() {
+                    while directional_status
+                        .pop()
+                        .is_some_and(|status| status != DirectionalStatus::Isolate)
+                    {
+                    }
+                }
+            }
+            BidiClass::ParagraphSeparator => {
+                open_isolates.clear();
+                directional_status.clear();
+            }
+            BidiClass::LeftToRight | BidiClass::RightToLeft | BidiClass::ArabicLetter => {
+                if let Some(isolate) = open_isolates.last_mut().and_then(Option::take) {
+                    isolate_directions[isolate] = class != BidiClass::LeftToRight;
+                }
+            }
+            _ => {}
+        }
+    }
+    let embed_overrides = overridden_isolates > MAX_OVERRIDDEN_ISOLATES;
+    if isolate_directions.is_empty() && !embed_overrides {
+        return false;
+    }
+    let mut directions = isolate_directions.iter();
+    rewritten_text.clear();
+    rewritten_text.extend(paragraph.chars().map(|character| match character {
+        FIRST_STRONG_ISOLATE => {
+            if directions.next() == Some(&true) {
+                '\u{2067}'
+            } else {
+                '\u{2066}'
+            }
+        }
+        LEFT_TO_RIGHT_OVERRIDE if embed_overrides => '\u{202A}',
+        RIGHT_TO_LEFT_OVERRIDE if embed_overrides => '\u{202B}',
+        _ => character,
+    }));
+    true
+}
+
+/// The end of the paragraph of `text` that starts at `start`, which lies after the separator
+/// that ends it or at the end of `text`. A carriage return and the line feed after it count as
+/// one separator.
+fn paragraph_end(text: &str, start: usize) -> usize {
+    let rest = &text[start..];
+    rest.find(['\n', '\r', '\u{2029}'])
+        .map_or(text.len(), |index| {
+            let separator = &rest[index..];
+            let length = if separator.starts_with("\r\n") {
+                2
+            } else {
+                separator.chars().next().map_or(1, char::len_utf8)
+            };
+            start + index + length
+        })
+}
+
+/// Whether a line must end after `character` when `next` follows it, by UAX #14's classes BK,
+/// CR, LF and NL.
+fn ends_line(character: char, next: Option<char>) -> bool {
+    match character {
+        '\r' => next != Some('\n'),
+        '\n' | '\u{B}' | '\u{C}' | '\u{85}' | '\u{2028}' | '\u{2029}' => true,
+        _ => false,
+    }
+}
+
+/// Converts a byte offset that [`Analyzer::analyze`] has already checked to fit in 32 bits.
+fn byte_offset(offset: usize) -> u32 {
+    u32::try_from(offset).unwrap_or(u32::MAX)
+}
