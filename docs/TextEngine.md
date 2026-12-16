@@ -354,7 +354,7 @@ Metal Shading Language is a dialect of C++, so [AGENTS.md](../AGENTS.md) names t
 
 ### Drawing without Metal
 
-The renderer also draws a display list with Core Graphics through `CTFontDrawGlyphs`. Previews for context menus and drag, snapshots and the surface's `render(in:)` use it, because `render(in:)` returns a blank image for a `CAMetalLayer` (2026-12-15). In the drawing prototype, a display list drawn this way matched TextKit except for anti-aliasing at glyph edges, as its [row](TextEngineMeasurements.md#drawing-prototype) records.
+The renderer also draws glyph runs and rectangles with Core Graphics through `CTFontDrawGlyphs`. Core Animation's `render(in:)` returns a blank image for a `CAMetalLayer` (2026-12-15), so the surface's text layer overrides `render(in:)` and draws its content this way. A snapshot that a host draws by rendering the layer tree into an image therefore holds the text. Core Animation calls the override of each layer in the tree, in that layer's coordinates. In the drawing prototype, a display list drawn this way matched TextKit except for anti-aliasing at glyph edges, as its [row](TextEngineMeasurements.md#drawing-prototype) records. The renderer's Core Graphics path draws every sample within two levels of TextKit in each pixel, as [Drawing from the layout](TextEngineMeasurements.md#drawing-from-the-layout) records.
 
 ## Selection, hit testing and accessibility
 

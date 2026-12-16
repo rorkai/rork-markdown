@@ -136,6 +136,76 @@ package final class GlyphRenderer {
         UInt8(exactly: scale).map { $0 > 0 } ?? false
     }
 
+    /// Draws the glyphs of `runs` and the rectangles into a Core Graphics context, in the order
+    /// that ``render(_:rectangles:viewportSize:scale:commandBuffer:renderCommandEncoder:)`` draws
+    /// them.
+    ///
+    /// Use this method where Metal cannot draw, such as in the context that `render(in:)` of a
+    /// layer tree draws into. Glyphs draw with `CTFontDrawGlyphs`, as TextKit draws them, so a
+    /// glyph of any size draws. The text matrix flips y, so the glyph positions go to Core Text
+    /// with y negated. The left and right edges of a background move left to whole
+    /// pixels of the context's device space. Dynamic colors resolve with the current trait
+    /// collection, so call this method inside `performAsCurrent(_:)` of the traits to draw with.
+    ///
+    /// - Parameters:
+    ///   - runs: The runs to draw, in points from the top left of the drawn area.
+    ///   - rectangles: The rectangles to draw, in the same coordinates. Backgrounds draw below
+    ///     every glyph and rules above, each kind in the order of the array.
+    ///   - context: A context whose user space starts at the top left of the drawn area, with y
+    ///     growing downward, as in a UIKit drawing context. Its graphics state is the same after
+    ///     the call.
+    nonisolated package static func draw(
+        _ runs: [GlyphRun],
+        rectangles: [TextRectangle] = [],
+        in context: CGContext
+    ) {
+        context.saveGState()
+        defer { context.restoreGState() }
+        fill(rectangles, kind: .background, in: context)
+        context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+        for run in runs where !run.glyphs.isEmpty && run.glyphs.count == run.positions.count {
+            context.setFillColor(run.color.cgColor)
+            let textPositions = run.positions.map { CGPoint(x: $0.x, y: -$0.y) }
+            run.glyphs.withUnsafeBufferPointer { glyphs in
+                textPositions.withUnsafeBufferPointer { positions in
+                    guard let glyphs = glyphs.baseAddress, let positions = positions.baseAddress
+                    else {
+                        return
+                    }
+                    CTFontDrawGlyphs(
+                        run.font as CTFont,
+                        glyphs,
+                        positions,
+                        run.glyphs.count,
+                        context
+                    )
+                }
+            }
+        }
+        fill(rectangles, kind: .rule, in: context)
+    }
+
+    /// Fills the rectangles of one kind with Core Graphics.
+    nonisolated private static func fill(
+        _ rectangles: [TextRectangle],
+        kind: TextRectangle.Kind,
+        in context: CGContext
+    ) {
+        for rectangle in rectangles where rectangle.kind == kind && !rectangle.frame.isEmpty {
+            var frame = rectangle.frame
+            if kind == .background {
+                let pixels = context.convertToDeviceSpace(frame)
+                let left = pixels.minX.rounded(.down)
+                let right = pixels.maxX.rounded(.down)
+                frame = context.convertToUserSpace(
+                    CGRect(x: left, y: pixels.minY, width: right - left, height: pixels.height)
+                )
+            }
+            context.setFillColor(rectangle.color.cgColor)
+            context.fill(frame)
+        }
+    }
+
     /// Encodes the glyphs of `runs` and the rectangles into a render pass.
     ///
     /// A later glyph draws over an earlier one where their ink overlaps. A rectangle's edge that

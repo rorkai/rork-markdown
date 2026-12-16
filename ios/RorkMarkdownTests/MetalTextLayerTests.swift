@@ -111,6 +111,33 @@ func surfaceTallerThanADrawableKeepsItsTiles() async throws {
     #expect(tiles >= units.count)
 }
 
+@MainActor
+@Test("A surface that draws text with Metal renders it into a context as its tiles do")
+func surfaceRendersMetalTextLikeTiles() async throws {
+    try await loadSharedGlyphRenderer()
+    let text = """
+        A first paragraph that wraps onto a second line, because it is longer than the view.
+
+        > A quote of one line with `code` in it.
+
+        - An item
+        - Another item
+        """
+    let tiles = try await HostedSurface(text: text, drawsTextWithMetal: false)
+    let metal = try await HostedSurface(text: text, drawsTextWithMetal: true)
+    CATransaction.flush()
+    #expect(metal.surface.textLayer != nil)
+    #expect(metal.tileCount == 0)
+    let expected = tiles.renderedPixels()
+    let rendered = metal.renderedPixels()
+    let ink = stride(from: 0, to: expected.count, by: 4).count { expected[$0 + 3] >= 24 }
+    let different = stride(from: 0, to: expected.count, by: 4).count { start in
+        (start..<start + 4).contains { abs(Int(rendered[$0]) - Int(expected[$0])) > 2 }
+    }
+    #expect(ink > 10_000)
+    #expect(different == 0)
+}
+
 /// A surface in a scroll view as tall as a window, with all of its text laid out, so that no
 /// layout job installs new layouts while a test runs.
 @MainActor
@@ -136,6 +163,34 @@ private struct HostedSurface {
         surface.frame.size.height = document.layout.height
         scrollView.contentSize = surface.frame.size
         surface.layoutIfNeeded()
+    }
+
+    /// Returns the RGBA pixels, premultiplied and from the top row down, that `render(in:)` of
+    /// the surface's layer draws at the display scale.
+    func renderedPixels() -> [UInt8] {
+        let scale = surface.traitCollection.displayScale
+        let width = Int(surface.bounds.width * scale)
+        let height = Int(surface.bounds.height * scale)
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        pixels.withUnsafeMutableBytes { buffer in
+            guard
+                let context = CGContext(
+                    data: buffer.baseAddress,
+                    width: width,
+                    height: height,
+                    bitsPerComponent: 8,
+                    bytesPerRow: width * 4,
+                    space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                )
+            else {
+                return
+            }
+            context.translateBy(x: 0, y: CGFloat(height))
+            context.scaleBy(x: scale, y: -scale)
+            surface.layer.render(in: context)
+        }
+        return pixels
     }
 
     /// The number of tiles, which are the surface's own sublayers apart from the first, which
