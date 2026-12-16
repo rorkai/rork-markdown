@@ -112,7 +112,7 @@ impl Inlines {
                 };
             }
             let next = text[offset..].chars().next();
-            if next.is_some_and(|next| next == '$' || characters::is_whitespace(next)) {
+            if next.is_some_and(|next| next == '$' || next.is_whitespace()) {
                 return fail;
             }
         }
@@ -129,7 +129,7 @@ impl Inlines {
                 let spaced = text[..closer]
                     .chars()
                     .next_back()
-                    .is_some_and(characters::is_whitespace);
+                    .is_some_and(char::is_whitespace);
                 return match closes(bytes, closer, limit, line_ended) {
                     _ if spaced => fail,
                     Some(true) => closed_at(Opener::Dollar, closer + 1),
