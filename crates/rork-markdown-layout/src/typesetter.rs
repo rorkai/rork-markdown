@@ -1,0 +1,2920 @@
+//! Line layout, which breaks the text of a paragraph into lines at a width and writes the lines
+//! as the line groups of the paragraph's display list.
+//!
+//! [`Typesetter::lay_out`] analyzes the text and shapes each stretch of it that has one style run,
+//! one script and one bidi level. Adjacent style runs with the same font and style count as one run
+//! here, so splitting a run changes no glyphs. It then breaks the shaped text into lines greedily.
+//! A line holds the text up to the last break opportunity at which its content fits the width.
+//! Whitespace at the end of a line does not count toward the width and hangs past the line's end,
+//! as in TextKit. That covers a no-break space, the invisible characters that rule L1 below treats
+//! as whitespace and the invisible directional marks. It leaves out a tab, a figure space and a
+//! narrow no-break space, which TextKit counts, and a control character or a noncharacter such as
+//! U+001B or U+FFFF, which draws a glyph here. A grapheme cluster hangs only when all of its
+//! characters do. A line that breaks right after a soft hyphen draws it as the hyphen U+2010, or as
+//! a hyphen-minus when the font lacks that, and counts it toward the width, as TextKit 2 does.
+//! Anywhere else a soft hyphen stays invisible. When no opportunity fits, the line breaks between
+//! grapheme clusters, and it always holds at least one cluster. That break can pass a soft hyphen
+//! whose hyphen alone keeps the line from fitting, and the soft hyphen then stays invisible, as in
+//! TextKit 2.
+//!
+//! The text is shaped once as a whole, leaving out each character that ends a line, such as a line
+//! feed or a form feed, which has no glyph, as it has no width in TextKit. A line can end where
+//! HarfRust marks a break unsafe, or inside a shaped cluster such as a ligature. The text on each
+//! side of such a break is then shaped again on its own, so that each line holds the glyphs of its
+//! own text. To find where a line ends, only the text at its unsafe ends is shaped again, and the
+//! whole text's glyphs measure the rest. That text reaches to the nearest shaped cluster boundary
+//! where both sets of glyphs allow them to join, as HarfRust's flags for unsafe concatenation tell,
+//! but at most 16 shaped clusters away. When no such boundary lies that close, the measured width
+//! is only an estimate, and shaping the whole line again checks it. The search for where a line
+//! ends checks only some of the estimates, so a line can end before a later break opportunity that
+//! would fit once shaped again. The checks of estimates that measured as fitting and of those that
+//! measured too wide each shape no more than 32 times the length of the text up to the furthest
+//! line end that the search has measured, so the limit does not depend on the text after it. Past
+//! that limit an estimate counts as too wide, so a long line in text whose glyphs seldom join, such
+//! as capitals that kern with every neighbor, can end early. The search also stops after 16
+//! possible line ends in a row whose content is too wide, and a line can end inside a shaped
+//! cluster only at one of the cluster's first 16 grapheme cluster boundaries. These bounds keep the
+//! time linear in the length of the text. HarfRust marks no break unsafe across more than 255
+//! glyphs, so a change that shaping a line again makes there can make the line overflow the width.
+//!
+//! Each line is reordered on its own by rules L1 and L2 of UAX #9. Rule L1 gives the line's
+//! paragraph level to the whitespace at the end of the line and to each segment or paragraph
+//! separator, such as a tab, with the whitespace before it. Explicit formatting characters and
+//! boundary neutrals count as whitespace here, as UAX #9 asks of an analysis that keeps them, and a
+//! grapheme cluster counts as whitespace only when all of its characters do. Every other character
+//! that hangs, such as a no-break space, takes the paragraph level too, so all of the whitespace
+//! that hangs lies at the line's visual end. A soft hyphen that a line draws as a hyphen keeps its
+//! own level instead, so that the hyphen stays with the word before it, as in TextKit 2. A line of
+//! a left-to-right paragraph starts its content at the left edge, and a line of a right-to-left
+//! paragraph ends its content at the right edge of the width, so the whitespace that hangs can lie
+//! past an edge. With an infinite width, every line starts its content at the left edge.
+//!
+//! A line box holds the largest ascent of the fonts of its text, rounded to a whole point, above
+//! the baseline. Below the baseline it holds the largest sum of a font's descent, rounded to a
+//! whole point, and its line gap. Each value comes from the font's `hhea` table, where Core Text
+//! reads them, and a negative line gap counts as 0. A font without a readable `hhea` table takes
+//! the values from its `OS/2` table, then from the box around its glyphs, and otherwise rises one
+//! em above the baseline. A line lower than the paragraph's minimum line height grows to it, and
+//! the added height lies above the glyphs. TextKit 2 stacks lines this way for most fonts, but it
+//! gives some fonts more height, such as Helvetica and Times, and Core Text scales the metrics and
+//! advances of Apple Color Emoji below 28 points. The layout does neither.
+//!
+//! The ink of a line covers the outlines and images of its glyphs where the font places them. A
+//! glyph that its font draws from an `SVG ` document covers the font's bounding box instead,
+//! because the layout does not measure SVG artwork. A glyph that its font draws from a bitmap also
+//! covers the font's ascent and descent, because Core Text can draw the bitmap elsewhere than the
+//! font places it, as it draws Apple Color Emoji 0.125 em lower. A line whose ink would reach
+//! more than 1/64 point above the bottom of the ink of the lines before it grows by the
+//! difference, rounded up to a whole point, and that height lies above its glyphs, so the ink of
+//! two lines does not overlap.
+//!
+//! Every character takes the font of its style run, so a character that the font lacks shapes to
+//! the missing glyph, and a tab advances by the width of its glyph.
+//!
+//! Every behavior of TextKit and Core Text that this module describes is that of macOS 27.0.1,
+//! observed on 2026-12-16.
+
+use std::collections::{BTreeMap, HashMap};
+use std::fmt;
+use std::hash::{BuildHasherDefault, Hasher};
+use std::ops::Range;
+
+use icu_properties::props::{BidiClass, DefaultIgnorableCodePoint};
+use icu_properties::{CodePointMapData, CodePointSetData};
+use read_fonts::model;
+use read_fonts::types::{F48Dot16, GlyphId};
+
+use crate::analysis::{Analysis, Analyzer};
+use crate::display_list::{
+    Glyph, Line, LineGroupContents, MAX_GLYPHS, MAX_LINES, Run, WritingDirection,
+};
+use crate::shape::{self, FontInstance, SegmentProperties, ShapedGlyph};
+
+/// A stretch of a paragraph's text that has one font instance and one text style.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct StyleRun {
+    /// The run's bytes in the paragraph's text.
+    pub range: Range<u32>,
+    /// The index of the run's font instance in the fonts that [`Typesetter::lay_out`] takes,
+    /// which the run's glyph runs in the display list keep.
+    pub font: u16,
+    /// The index of the run's text style in the theme, which the run's glyph runs in the display
+    /// list keep.
+    pub style: u16,
+}
+
+/// How the lines of a paragraph fill its width and stack, as an `NSParagraphStyle` sets them in
+/// TextKit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ParagraphStyle {
+    /// The width in points that lines break to fit, or infinity for lines that end only where a
+    /// line must end, such as after a line feed.
+    pub width: f32,
+    /// The direction of every paragraph of the text, or `None` to give each paragraph the
+    /// direction of its first strong character.
+    pub direction: Option<WritingDirection>,
+    /// The least height of a line box, in points.
+    pub minimum_line_height: f32,
+    /// The space in points between the bottom of one line box and the top of the next.
+    pub line_spacing: f32,
+}
+
+impl Default for ParagraphStyle {
+    /// Returns a style with an infinite width, no minimum line height and no line spacing, which
+    /// gives each paragraph the direction of its first strong character.
+    fn default() -> Self {
+        Self {
+            width: f32::INFINITY,
+            direction: None,
+            minimum_line_height: 0.0,
+            line_spacing: 0.0,
+        }
+    }
+}
+
+/// Why a paragraph cannot be laid out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Error {
+    /// The text is 4 GiB or longer, so a 32-bit byte offset cannot reach all of it.
+    TextTooLong,
+    /// The style runs do not cover the text in order without gaps, a run is empty or does not end
+    /// on a grapheme cluster boundary, or a run names a font that the fonts do not hold.
+    InvalidRuns,
+    /// The width is negative or not a number, or the minimum line height or the line spacing is
+    /// negative or not finite.
+    InvalidStyle,
+    /// A font instance's point size is negative or not finite, or a position or an advance in
+    /// the layout is not finite, which a large point size, minimum line height or line spacing
+    /// can cause.
+    InvalidPointSize,
+    /// HarfRust could not shape the text with one of the fonts, as for
+    /// [`shape::Error::Shaping`].
+    Shaping,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::TextTooLong => "the text is 4 GiB or longer",
+            Self::InvalidRuns => {
+                "the style runs do not cover the text on grapheme cluster boundaries, or name a \
+                 missing font"
+            }
+            Self::InvalidStyle => {
+                "the width is negative or not a number, or a line height or spacing is negative \
+                 or not finite"
+            }
+            Self::InvalidPointSize => {
+                "a point size is negative or not finite, or a position in the layout is not finite"
+            }
+            Self::Shaping => "the text could not be shaped with one of the fonts",
+        })
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// Lays out paragraphs into display lists, keeping its memory from one paragraph to the next.
+///
+/// # Examples
+///
+/// A font with only a character map gives each glyph half an em, so at 10 points each character
+/// of `"ab cd"` is 5 points wide. At a width of 12 points, the line breaks after the space.
+///
+/// ```
+/// use std::sync::Arc;
+///
+/// use rork_markdown_layout::font::{Font, TableData};
+/// use rork_markdown_layout::shape::FontInstance;
+/// use rork_markdown_layout::typesetter::{ParagraphStyle, StyleRun, Typesetter};
+///
+/// let cmap: TableData = Arc::new(vec![0_u8, 0, 0, 0]);
+/// let font = Font::from_tables(move |tag| (&tag == b"cmap").then(|| Arc::clone(&cmap)))?;
+/// let fonts = [FontInstance { font, point_size: 10.0 }];
+/// let runs = [StyleRun { range: 0..5, font: 0, style: 0 }];
+/// let style = ParagraphStyle { width: 12.0, ..ParagraphStyle::default() };
+/// let mut line_groups = Vec::new();
+/// Typesetter::new().lay_out("ab cd", &runs, &fonts, &style, &mut line_groups)?;
+/// let lines = &line_groups[0].lines;
+/// assert_eq!(lines.len(), 2);
+/// assert_eq!((lines[0].text_start, lines[0].text_length), (0, 3));
+/// assert_eq!((lines[0].left, lines[0].right), (0.0, 10.0));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Default)]
+pub struct Typesetter {
+    analyzer: Analyzer,
+    analysis: Analysis,
+    content_ends: Vec<u32>,
+    items: Vec<Item>,
+    glyphs: Vec<ShapedGlyph>,
+    boundaries: Vec<Boundary>,
+    endable: Vec<usize>,
+    end_widths: BTreeMap<(u32, u32), EndWidth>,
+    window: Option<StartWindow>,
+    window_glyphs: Vec<ShapedGlyph>,
+    window_widths: Vec<(u32, f64)>,
+    candidates: Vec<(LineEnd, Measured)>,
+    checked: u64,
+    too_wide_checked: u64,
+    measured_to: u32,
+    lowest_ink: f64,
+    edge_glyphs: Vec<ShapedGlyph>,
+    hyphens: Vec<Option<Vec<ShapedGlyph>>>,
+    portions: Vec<Portion>,
+    reshaped: Vec<ShapedGlyph>,
+    separators: Vec<Range<u32>>,
+    segments: Vec<Segment>,
+    order: Vec<usize>,
+    clusters: Vec<(u32, usize)>,
+    staged_runs: Vec<StagedRun>,
+    staged_glyphs: Vec<StagedGlyph>,
+    utf16: Vec<u32>,
+    line_start: u32,
+    glyph_info: HashMap<u32, GlyphInfo, BuildHasherDefault<GlyphKeyHasher>>,
+}
+
+impl Typesetter {
+    /// Creates a typesetter with empty buffers, which then grow to fit the longest paragraph that
+    /// it lays out.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Lays out a paragraph and replaces what `line_groups` held with its display list.
+    ///
+    /// `runs` gives each byte of `text` its font instance and text style, and each run's font is
+    /// an index into `fonts`. `style` sets the width and how the lines stack. Lines stack from
+    /// y = 0, and each one starts `style.line_spacing` below the bottom of the line before.
+    /// Empty text has no lines, and a line feed at the end of the text ends the last line
+    /// without adding an empty one.
+    ///
+    /// Each line group holds at most 32 lines and 4,096 glyphs, and a line with more glyphs
+    /// continues into the next line groups. The text ranges of its entries together cover the
+    /// line's text, including text without glyphs, and no two of them overlap, except that a shaped
+    /// cluster with more than 4,096 glyphs splits across line groups whose entries share its text.
+    /// Such a cluster is a grapheme cluster with that many marks, or a ligature or another cluster
+    /// that shaping formed across grapheme clusters. A glyph run ends where its glyphs change
+    /// between color and outline glyphs, which can happen inside a grapheme cluster, and before it
+    /// would hold more than 65,535 UTF-16 code units. A single shaped cluster longer than that
+    /// does not split into more runs for its length. The text range of each of its runs holds the
+    /// cluster's first 65,535 code units or fewer, and ends between grapheme clusters, or between
+    /// characters when no grapheme cluster ends within them.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::TextTooLong`] when `text` is 4 GiB or longer, [`Error::InvalidRuns`] when
+    /// `runs` leave a gap, split a grapheme cluster or name a missing font, and
+    /// [`Error::InvalidStyle`] when `style` holds a width, height or spacing that cannot be laid
+    /// out. Returns [`Error::InvalidPointSize`] when a point size is negative or not finite, or
+    /// a position or an advance in the layout is not finite, and [`Error::Shaping`] when a font
+    /// instance cannot shape the text, as [`shape::shape`] describes. `line_groups` is empty
+    /// after an error.
+    pub fn lay_out(
+        &mut self,
+        text: &str,
+        runs: &[StyleRun],
+        fonts: &[FontInstance],
+        style: &ParagraphStyle,
+        line_groups: &mut Vec<LineGroupContents>,
+    ) -> Result<(), Error> {
+        line_groups.clear();
+        let laid_out = self.lay_out_lines(text, runs, fonts, style, line_groups);
+        if laid_out.is_err() {
+            line_groups.clear();
+        }
+        laid_out
+    }
+
+    fn lay_out_lines(
+        &mut self,
+        text: &str,
+        runs: &[StyleRun],
+        fonts: &[FontInstance],
+        style: &ParagraphStyle,
+        line_groups: &mut Vec<LineGroupContents>,
+    ) -> Result<(), Error> {
+        let length = u32::try_from(text.len()).map_err(|_| Error::TextTooLong)?;
+        check_style(style)?;
+        check_runs(text, runs, fonts)?;
+        self.analyzer
+            .analyze(text, style.direction, &mut self.analysis)
+            .map_err(|_| Error::TextTooLong)?;
+        if runs
+            .iter()
+            .any(|run| !self.analysis.is_grapheme_boundary(run.range.end))
+        {
+            return Err(Error::InvalidRuns);
+        }
+        self.find_content_ends(text, length);
+        self.itemize(text, runs, length);
+        self.shape_items(text, fonts, length)?;
+        self.find_endable();
+        self.end_widths.clear();
+        self.checked = 0;
+        self.too_wide_checked = 0;
+        self.measured_to = 0;
+        self.lowest_ink = f64::NEG_INFINITY;
+        self.window = None;
+        self.hyphens.clear();
+        self.hyphens.resize(fonts.len(), None);
+        self.glyph_info.clear();
+        let mut writer = Writer {
+            groups: line_groups,
+            text_start: 0,
+            held_before: Vec::new(),
+        };
+        let mut top = 0.0_f64;
+        let mut start = 0;
+        while start < length {
+            let (end, hyphenated) = self.line_end(text, fonts, style, start, length)?;
+            let line = (start..end, hyphenated);
+            top = self.write_line(text, runs, fonts, style, line, top, &mut writer)?;
+            start = end;
+        }
+        Ok(())
+    }
+
+    /// Records where the content of a line would end if the line ended at each break
+    /// opportunity, and then at the end of the text, leaving out the grapheme clusters at its end
+    /// that hang. A soft hyphen right before the opportunity counts as content, because the line
+    /// draws it as a hyphen.
+    fn find_content_ends(&mut self, text: &str, length: u32) {
+        self.content_ends.clear();
+        let opportunities = self.analysis.break_opportunities();
+        let record = |offset: u32, end: u32, content_ends: &mut Vec<u32>| {
+            while let Some(opportunity) = opportunities
+                .get(content_ends.len())
+                .filter(|opportunity| opportunity.offset <= offset)
+            {
+                content_ends.push(end.min(opportunity.offset));
+            }
+        };
+        let mut content_end = 0;
+        let mut hanging = true;
+        let mut soft_hyphen = false;
+        for (index, character) in text.char_indices() {
+            let offset = offset_of(index);
+            if self.analysis.is_grapheme_boundary(offset) {
+                if !hanging {
+                    content_end = offset;
+                }
+                let end = if soft_hyphen { offset } else { content_end };
+                record(offset, end, &mut self.content_ends);
+                hanging = true;
+                soft_hyphen = true;
+            }
+            hanging &= hangs(character);
+            soft_hyphen &= character == SOFT_HYPHEN;
+        }
+        if !hanging {
+            content_end = length;
+        }
+        record(length, content_end, &mut self.content_ends);
+        self.content_ends.push(content_end);
+    }
+
+    /// Splits the text into items, each with one style run, one level run and one script run,
+    /// and ends an item at every mandatory break and after every segment or paragraph separator
+    /// of UAX #9, such as a tab. Adjacent style runs with the same font and style count as one,
+    /// so that a boundary between them changes no glyphs. Shaping then never joins a mark to the separator before it,
+    /// which would put the mark in the separator's cluster although a grapheme cluster ends
+    /// after the separator.
+    fn itemize(&mut self, text: &str, runs: &[StyleRun], length: u32) {
+        self.items.clear();
+        let levels = self.analysis.level_runs();
+        let scripts = self.analysis.script_runs();
+        let mut mandatory = self
+            .analysis
+            .break_opportunities()
+            .iter()
+            .filter(|opportunity| opportunity.mandatory)
+            .map(|opportunity| opportunity.offset)
+            .peekable();
+        let mut separators = text
+            .match_indices(['\t', '\u{0B}', '\u{1C}', '\u{1D}', '\u{1E}', '\u{1F}'])
+            .map(|(index, separator)| offset_of(index + separator.len()))
+            .peekable();
+        let (mut run, mut level, mut script) = (0, 0, 0);
+        let (mut start, mut style_end) = (0, 0);
+        while start < length {
+            while runs.get(run).is_some_and(|run| run.range.end <= start) {
+                run += 1;
+            }
+            while levels.get(level).is_some_and(|run| run.range.end <= start) {
+                level += 1;
+            }
+            while scripts
+                .get(script)
+                .is_some_and(|run| run.range.end <= start)
+            {
+                script += 1;
+            }
+            while mandatory.next_if(|&offset| offset <= start).is_some() {}
+            while separators.next_if(|&offset| offset <= start).is_some() {}
+            let (Some(style_run), Some(level_run), Some(script_run)) =
+                (runs.get(run), levels.get(level), scripts.get(script))
+            else {
+                break;
+            };
+            if style_end <= start {
+                style_end = runs[run..]
+                    .iter()
+                    .take_while(|next| (next.font, next.style) == (style_run.font, style_run.style))
+                    .last()
+                    .map_or(length, |last| last.range.end);
+            }
+            let end = style_end
+                .min(level_run.range.end)
+                .min(script_run.range.end)
+                .min(mandatory.peek().copied().unwrap_or(length))
+                .min(separators.peek().copied().unwrap_or(length));
+            self.items.push(Item {
+                range: start..end,
+                font: style_run.font,
+                style: style_run.style,
+                level: level_run.level,
+                script: script_run.script,
+                glyphs: 0..0,
+            });
+            start = end;
+        }
+    }
+
+    /// Shapes every item, leaving out the characters at its end that end a line, and records the
+    /// advance before each shaped cluster and before those characters. The advance counts from
+    /// the last mandatory break, which no line crosses, so that the text before it costs a
+    /// line's width no precision.
+    fn shape_items(
+        &mut self,
+        text: &str,
+        fonts: &[FontInstance],
+        length: u32,
+    ) -> Result<(), Error> {
+        self.glyphs.clear();
+        self.boundaries.clear();
+        let mut advance = Advance::default();
+        for item in &mut self.items {
+            let start = self.glyphs.len();
+            let shaped_end = line_break_start(text, &item.range);
+            shape::shape(
+                &fonts[usize::from(item.font)],
+                text,
+                bytes(&(item.range.start..shaped_end)),
+                &item.properties(),
+                &mut self.glyphs,
+            )
+            .map_err(shaping_error)?;
+            item.glyphs = start..self.glyphs.len();
+            self.boundaries
+                .push(Boundary::edge(item.range.start, advance));
+            let clusters = self.glyphs[item.glyphs.clone()].chunk_by(|a, b| a.cluster == b.cluster);
+            let mut add = |cluster: &[ShapedGlyph]| {
+                let offset = cluster
+                    .first()
+                    .map_or(item.range.start, |glyph| glyph.cluster);
+                if offset > item.range.start {
+                    self.boundaries.push(Boundary {
+                        offset,
+                        advance,
+                        safe: !cluster.iter().any(|glyph| glyph.unsafe_to_break),
+                        joins: !cluster.iter().any(|glyph| glyph.unsafe_to_concat),
+                        edge: false,
+                        last_end: offset,
+                    });
+                }
+                advance.add(cluster.iter().map(|glyph| f64::from(glyph.x_advance)).sum());
+            };
+            if is_right_to_left(item.level) {
+                clusters.rev().for_each(&mut add);
+            } else {
+                clusters.for_each(&mut add);
+            }
+            if shaped_end > item.range.start && shaped_end < item.range.end {
+                self.boundaries.push(Boundary::edge(shaped_end, advance));
+            }
+            if shaped_end < item.range.end {
+                advance = Advance::default();
+            }
+        }
+        self.boundaries.push(Boundary::edge(length, advance));
+        for index in 1..self.boundaries.len() {
+            let (start, end) = (
+                self.boundaries[index - 1].offset,
+                self.boundaries[index].offset,
+            );
+            self.boundaries[index - 1].last_end = (start + 1..end)
+                .filter(|&offset| self.analysis.is_grapheme_boundary(offset))
+                .nth(MAX_REACH - 1)
+                .unwrap_or(end);
+        }
+        Ok(())
+    }
+
+    /// Records for each break opportunity, and for the end of the text after the last one, the
+    /// index of the first opportunity at or after it where a line can end, as
+    /// [`Self::can_end_at`] tells.
+    fn find_endable(&mut self) {
+        let mut endable = std::mem::take(&mut self.endable);
+        let opportunities = self.analysis.break_opportunities();
+        endable.clear();
+        endable.resize(opportunities.len() + 1, opportunities.len());
+        for (index, opportunity) in opportunities.iter().enumerate().rev() {
+            if self.can_end_at(opportunity.offset) {
+                endable[index] = index;
+            } else {
+                endable[index] = endable[index + 1];
+            }
+        }
+        self.endable = endable;
+    }
+
+    /// Returns where the line that starts at `start` ends, and whether it ends at a soft hyphen
+    /// that it draws as a hyphen.
+    ///
+    /// The line ends at the last break opportunity whose content fits, looking no further than
+    /// [`MAX_REACH`] opportunities in a row whose content is too wide, as [`Self::check`] counts
+    /// them. When none fits, the line breaks inside the word that ends at the first opportunity it
+    /// looked at. A soft hyphen whose hyphen alone keeps the content from fitting does not end that
+    /// word, as in TextKit 2. A line that breaks inside the word right after a soft hyphen draws
+    /// it as a hyphen when the hyphen fits, and a line that holds all of the word also holds the
+    /// text that hangs after it.
+    fn line_end(
+        &mut self,
+        text: &str,
+        fonts: &[FontInstance],
+        style: &ParagraphStyle,
+        start: u32,
+        length: u32,
+    ) -> Result<(u32, bool), Error> {
+        let opportunities = self.analysis.break_opportunities();
+        let first = opportunities.partition_point(|opportunity| opportunity.offset <= start);
+        if style.width == f32::INFINITY {
+            let end = opportunities[first..]
+                .iter()
+                .find(|opportunity| opportunity.mandatory)
+                .map_or(length, |opportunity| opportunity.offset);
+            return Ok((end, false));
+        }
+        self.candidates.clear();
+        let mut word = None;
+        let mut scan = Scan::default();
+        let mut index = first;
+        loop {
+            let (candidate, mandatory) = self.candidate(index, start, length);
+            if !self.can_end_at(candidate.end) {
+                word.get_or_insert(index);
+                index = self.endable[index];
+                continue;
+            }
+            let fit = self.check(text, fonts, start, candidate, style.width, &mut scan)?;
+            if fit != (Fit::TooWide { hyphen_only: true }) {
+                word.get_or_insert(index);
+            }
+            if mandatory || scan.ended() {
+                break;
+            }
+            index += 1;
+        }
+        if let Some(end) = self.last_fitting(text, fonts, start, style.width)? {
+            return Ok((end, self.hyphenates(text, start, end)));
+        }
+        let word_index = word.unwrap_or(index);
+        let (word, _) = self.candidate(word_index, start, length);
+        let mut end = self.cluster_break(text, fonts, start, length, word, style.width)?;
+        if end == word.end {
+            end = self.hanging_end(text, word_index, start, length);
+        }
+        let hyphenated = self.hyphen_fits(text, fonts, start, end, style.width)?;
+        Ok((end, hyphenated))
+    }
+
+    /// Returns where a line from `start` that holds all of the word ending at the break
+    /// opportunity at `index` ends, which is at the last later opportunity that adds only text
+    /// that hangs, up to the first one where the line must end. The text that hangs then stays
+    /// with the word, as it does after a word that fits.
+    fn hanging_end(&self, text: &str, index: usize, start: u32, length: u32) -> u32 {
+        let (word, mut mandatory) = self.candidate(index, start, length);
+        let (mut end, mut hanging_to) = (word.end, word.end);
+        let mut next = index;
+        while !mandatory {
+            next += 1;
+            let candidate;
+            (candidate, mandatory) = self.candidate(next, start, length);
+            if !text[bytes(&(hanging_to..candidate.end))].chars().all(hangs) {
+                break;
+            }
+            hanging_to = candidate.end;
+            if self.can_end_at(candidate.end) {
+                end = candidate.end;
+            }
+        }
+        end
+    }
+
+    /// Returns whether the line from `start` to `end`, which breaks between grapheme clusters
+    /// inside a word, draws the soft hyphen right before `end` as a hyphen, which it does when
+    /// the hyphen fits `width` after the rest of the line.
+    fn hyphen_fits(
+        &mut self,
+        text: &str,
+        fonts: &[FontInstance],
+        start: u32,
+        end: u32,
+        width: f32,
+    ) -> Result<bool, Error> {
+        if index(end) >= text.len() || !text[bytes(&(start..end))].ends_with(SOFT_HYPHEN) {
+            return Ok(false);
+        }
+        let candidate = LineEnd {
+            end,
+            content_end: end,
+        };
+        let hyphen: f64 = self
+            .hyphen_glyphs(fonts, end)?
+            .iter()
+            .map(|glyph| f64::from(glyph.x_advance))
+            .sum();
+        let own = self.line_width(text, fonts, start, candidate)? + hyphen;
+        Ok(fits_width(own, width))
+    }
+
+    /// Returns where a line from `start` ends at the break opportunity at `index`, or at the end
+    /// of the text for the index past the last opportunity, with where the line's content ends,
+    /// and whether the line must end there.
+    fn candidate(&self, index: usize, start: u32, length: u32) -> (LineEnd, bool) {
+        let (end, mandatory) = self
+            .analysis
+            .break_opportunities()
+            .get(index)
+            .map_or((length, true), |opportunity| {
+                (opportunity.offset, opportunity.mandatory)
+            });
+        let content_end = self
+            .content_ends
+            .get(index)
+            .map_or(start, |&content_end| content_end.max(start));
+        let candidate = LineEnd { end, content_end };
+        (candidate, mandatory)
+    }
+
+    /// Checks how the content of the line from `start` to `candidate.end` compares with `width`,
+    /// records the candidate in [`Self::candidates`] when the line can end there, counts it in
+    /// `scan`, and returns the result.
+    ///
+    /// A candidate whose fit check could not join the glyphs that measured it is recorded even
+    /// when it measured too wide, because the line's own glyphs can make it fit. After
+    /// [`MAX_REACH`] such candidates that measured as fitting since the last one whose width was
+    /// exact or checked, the last one is checked with [`Self::fits_by_own_glyphs`], and the
+    /// search ends when it does not fit.
+    fn check(
+        &mut self,
+        text: &str,
+        fonts: &[FontInstance],
+        start: u32,
+        candidate: LineEnd,
+        width: f32,
+        scan: &mut Scan,
+    ) -> Result<Fit, Error> {
+        self.measured_to = self.measured_to.max(candidate.end);
+        let (fit, verified) = self.fits(text, fonts, start, candidate, width)?;
+        match (fit, verified) {
+            (Fit::Fits, true) => {
+                self.candidates.push((candidate, Measured::Exact));
+                *scan = Scan::default();
+            }
+            (Fit::Fits, false) => {
+                scan.too_wide = 0;
+                scan.unverified += 1;
+                if scan.unverified < MAX_REACH {
+                    self.candidates.push((candidate, Measured::Fits));
+                } else if self.fits_by_own_glyphs(
+                    text,
+                    fonts,
+                    start,
+                    (candidate, Measured::Fits),
+                    width,
+                )? {
+                    self.candidates.push((candidate, Measured::Exact));
+                    scan.unverified = 0;
+                } else {
+                    scan.stopped = true;
+                }
+            }
+            (Fit::TooWide { .. }, verified) => {
+                if !verified {
+                    self.candidates.push((candidate, Measured::TooWide));
+                }
+                scan.too_wide += 1;
+            }
+        }
+        Ok(fit)
+    }
+
+    /// Returns whether the line from `start` to `candidate.end`, which measured as `measured`,
+    /// fits `width` with the glyphs that it holds and the hyphen that it draws at a soft hyphen,
+    /// or `false` when the check would shape too much.
+    ///
+    /// [`Self::too_wide_checked`] counts the length of every line that measured too wide and was
+    /// checked so far in the paragraph, and [`Self::checked`] counts that of every other checked
+    /// line. A check runs only when its count with its own line stays within twice [`MAX_REACH`]
+    /// times [`Self::measured_to`], the end of the furthest candidate that [`Self::check`] has
+    /// measured. The checks therefore shape no more than twice that in all, the text after that
+    /// candidate never changes which of them run, and checks of distant candidates that measured
+    /// too wide, such as the end of a long word, never take the checks that later lines need.
+    fn fits_by_own_glyphs(
+        &mut self,
+        text: &str,
+        fonts: &[FontInstance],
+        start: u32,
+        (candidate, measured): (LineEnd, Measured),
+        width: f32,
+    ) -> Result<bool, Error> {
+        let spent = if measured == Measured::TooWide {
+            &mut self.too_wide_checked
+        } else {
+            &mut self.checked
+        };
+        let checked = *spent + u64::from(candidate.end - start);
+        if checked > u64::from(self.measured_to) * 2 * MAX_REACH as u64 {
+            return Ok(false);
+        }
+        *spent = checked;
+        let own = self.line_width(text, fonts, start, candidate)?
+            + self.hyphen_width(text, fonts, start, candidate.end)?;
+        Ok(fits_width(own, width))
+    }
+
+    /// Returns the end of the last line in [`Self::candidates`] that fits `width`, or `None` when
+    /// none does, and empties the candidates.
+    ///
+    /// A candidate whose fit check could not join the glyphs that measured it is checked again
+    /// with [`Self::fits_by_own_glyphs`]. The candidates that measured as fitting are checked
+    /// from the last, at most [`MAX_REACH`] of them, until one fits. Of the candidates after that
+    /// one that measured too wide, the first is checked next, and only when it fits are the rest
+    /// checked from the last, until one fits or [`MAX_REACH`] of them have been checked. Every
+    /// other candidate counts as too wide.
+    fn last_fitting(
+        &mut self,
+        text: &str,
+        fonts: &[FontInstance],
+        start: u32,
+        width: f32,
+    ) -> Result<Option<u32>, Error> {
+        let mut fitting = None;
+        let mut checks = 0;
+        for index in (0..self.candidates.len()).rev() {
+            let (candidate, measured) = self.candidates[index];
+            let fits = match measured {
+                Measured::Exact => true,
+                Measured::Fits if checks < MAX_REACH => {
+                    checks += 1;
+                    self.fits_by_own_glyphs(text, fonts, start, (candidate, measured), width)?
+                }
+                Measured::Fits | Measured::TooWide => false,
+            };
+            if fits {
+                fitting = Some(index);
+                break;
+            }
+        }
+        let after = fitting.map_or(0, |index| index + 1);
+        let nearest = (after..self.candidates.len())
+            .find(|&index| self.candidates[index].1 == Measured::TooWide);
+        if let Some(nearest) = nearest
+            && self.fits_by_own_glyphs(text, fonts, start, self.candidates[nearest], width)?
+        {
+            fitting = Some(nearest);
+            let mut checks = 1;
+            let mut index = self.candidates.len();
+            while index > nearest + 1 && checks < MAX_REACH {
+                index -= 1;
+                let (candidate, measured) = self.candidates[index];
+                if measured == Measured::TooWide {
+                    checks += 1;
+                    if self.fits_by_own_glyphs(text, fonts, start, (candidate, measured), width)? {
+                        fitting = Some(index);
+                        break;
+                    }
+                }
+            }
+        }
+        let end = fitting.map(|index| self.candidates[index].0.end);
+        self.candidates.clear();
+        Ok(end)
+    }
+
+    /// Returns the width of the content of the line from `start` to `candidate.end` with the
+    /// glyphs that [`Self::build_portions`] gives it, leaving out the hyphen that it draws at a
+    /// soft hyphen.
+    fn line_width(
+        &mut self,
+        text: &str,
+        fonts: &[FontInstance],
+        start: u32,
+        candidate: LineEnd,
+    ) -> Result<f64, Error> {
+        let LineEnd {
+            end, content_end, ..
+        } = candidate;
+        self.build_portions(text, fonts, start..end)?;
+        let mut width = 0.0;
+        for portion in &self.portions {
+            let glyphs = if portion.reshaped {
+                &self.reshaped[portion.glyphs.clone()]
+            } else {
+                &self.glyphs[portion.glyphs.clone()]
+            };
+            width += content_width(glyphs, content_end);
+        }
+        Ok(width)
+    }
+
+    /// Returns the advance of the hyphen that the line from `start` to `end` draws at a soft
+    /// hyphen, or 0 when it draws none.
+    fn hyphen_width(
+        &mut self,
+        text: &str,
+        fonts: &[FontInstance],
+        start: u32,
+        end: u32,
+    ) -> Result<f64, Error> {
+        if !self.hyphenates(text, start, end) {
+            return Ok(0.0);
+        }
+        Ok(self
+            .hyphen_glyphs(fonts, end)?
+            .iter()
+            .map(|glyph| f64::from(glyph.x_advance))
+            .sum())
+    }
+
+    /// Returns how the content of the line from `start` to `candidate.end` compares with
+    /// `width`, and whether the result is exact, which it is when the glyphs that measured the
+    /// line join or when the whole line was shaped again.
+    ///
+    /// The line's own glyphs measure its start, and the whole text's glyphs measure the rest.
+    /// When the line's own glyphs at its end can differ from those, its end is shaped again. The
+    /// line's width counts the hyphen that it draws at a soft hyphen. Widths compare as
+    /// [`fits_width`] describes.
+    fn fits(
+        &mut self,
+        text: &str,
+        fonts: &[FontInstance],
+        start: u32,
+        candidate: LineEnd,
+        width: f32,
+    ) -> Result<(Fit, bool), Error> {
+        let LineEnd {
+            end, content_end, ..
+        } = candidate;
+        let measure = self.measure(text, fonts, start, end, content_end)?;
+        if !measure.open_end && fits_width(measure.width, width) {
+            return Ok((Fit::Fits, measure.joins));
+        }
+        let (own, exact) = if measure.open_end {
+            self.end_width(text, fonts, start, end, content_end, &measure)?
+        } else {
+            (measure.width, measure.joins)
+        };
+        let fit = if fits_width(own, width) {
+            Fit::Fits
+        } else {
+            Fit::TooWide {
+                hyphen_only: fits_width(own - measure.hyphen, width),
+            }
+        };
+        Ok((fit, exact))
+    }
+
+    /// Measures the content of the line from `start` to `end`, which ends at `content_end`, with
+    /// the line's own glyphs in [`Self::start_window`] and the whole text's glyphs after it,
+    /// adding the hyphen that the line draws when it ends at a soft hyphen.
+    fn measure(
+        &mut self,
+        text: &str,
+        fonts: &[FontInstance],
+        start: u32,
+        end: u32,
+        content_end: u32,
+    ) -> Result<Measure, Error> {
+        let window_end = self.start_window(text, fonts, start)?;
+        let hyphen = self.hyphen_width(text, fonts, start, end)?;
+        let measure = |width: f64, open_end: bool, joins: bool| Measure {
+            width,
+            hyphen,
+            window_end,
+            open_end,
+            joins,
+        };
+        if content_end <= start {
+            return Ok(measure(0.0, false, true));
+        }
+        let window_joins = self
+            .window
+            .is_none_or(|window| window.start != start || window.joins);
+        if end < window_end || end == window_end && !window_joins {
+            let own = self.own_width(text, fonts, start..end, content_end)?;
+            return Ok(measure(own + hyphen, false, true));
+        }
+        let own = if window_end > start {
+            let before = self
+                .window_widths
+                .partition_point(|&(cluster, _)| cluster < content_end);
+            before
+                .checked_sub(1)
+                .map_or(0.0, |last| self.window_widths[last].1)
+        } else {
+            0.0
+        };
+        let width = hyphen
+            + if content_end <= window_end {
+                own
+            } else {
+                own + self
+                    .content_advance(content_end)
+                    .since(self.advance_at(window_end))
+            };
+        let open_end = content_end > window_end && end > window_end && !self.is_safe(end);
+        Ok(measure(width, open_end, window_joins))
+    }
+
+    /// Shapes the text at the end of the line from `start` to `end` again and returns the width
+    /// of the line's content with those glyphs, which `measure` began, and whether that width is
+    /// exact, which it is when the whole line was shaped again or when the glyphs that measured it
+    /// join on both sides.
+    ///
+    /// The text starts at the last shaped cluster boundary before `end` where the whole text's
+    /// glyphs and the glyphs shaped again join, as the `unsafe_to_concat` flags of both tell,
+    /// counting at most [`MAX_REACH`] clusters. When that boundary lies inside the line's
+    /// [`Self::start_window`], the whole line is shaped again instead. Every other result is
+    /// kept in [`Self::end_widths`], so that the lines that start before the same end shape it
+    /// once.
+    fn end_width(
+        &mut self,
+        text: &str,
+        fonts: &[FontInstance],
+        start: u32,
+        end: u32,
+        content_end: u32,
+        measure: &Measure,
+    ) -> Result<(f64, bool), Error> {
+        let key = (end, content_end);
+        let kept = self
+            .end_widths
+            .get(&key)
+            .copied()
+            .filter(|kept| kept.offset >= measure.window_end && kept.offset > start);
+        let kept = match kept {
+            Some(kept) => Some(kept),
+            None => self.shape_end(text, fonts, start, end, content_end, measure)?,
+        };
+        let Some(kept) = kept else {
+            let own = self.own_width(text, fonts, start..end, content_end)?;
+            return Ok((own + measure.hyphen, true));
+        };
+        self.end_widths.insert(key, kept);
+        let EndWidth { offset, own, joins } = kept;
+        let exact = measure.joins && joins;
+        let Some(own) = own else {
+            return Ok((measure.width, exact));
+        };
+        let replaced = self
+            .content_advance(content_end)
+            .since(self.advance_at(offset));
+        Ok((measure.width - replaced + own, exact))
+    }
+
+    /// Finds where [`Self::end_width`] shapes the end of the line from `start` to `end` again and
+    /// shapes it, or returns `None` when that place lies inside the line's start window.
+    fn shape_end(
+        &mut self,
+        text: &str,
+        fonts: &[FontInstance],
+        start: u32,
+        end: u32,
+        content_end: u32,
+        measure: &Measure,
+    ) -> Result<Option<EndWidth>, Error> {
+        let holding = self
+            .boundaries
+            .partition_point(|boundary| boundary.offset < end)
+            .saturating_sub(1);
+        let mut index = holding;
+        loop {
+            while index > 0 && holding - index + 1 < MAX_REACH && !self.boundaries[index].joins {
+                index -= 1;
+            }
+            let Some(&boundary) = self.boundaries.get(index) else {
+                return Ok(Some(EndWidth {
+                    offset: end,
+                    own: None,
+                    joins: false,
+                }));
+            };
+            if boundary.offset < measure.window_end || boundary.offset <= start {
+                return Ok(None);
+            }
+            if content_end <= boundary.offset {
+                return Ok(Some(EndWidth {
+                    offset: boundary.offset,
+                    own: None,
+                    joins: boundary.joins,
+                }));
+            }
+            let own = self.own_width(text, fonts, boundary.offset..end, content_end)?;
+            let joins = boundary.joins
+                && (boundary.edge
+                    || !self
+                        .edge_glyphs
+                        .iter()
+                        .any(|glyph| glyph.cluster == boundary.offset && glyph.unsafe_to_concat));
+            if joins || index == 0 || holding - index + 1 >= MAX_REACH {
+                return Ok(Some(EndWidth {
+                    offset: boundary.offset,
+                    own: Some(own),
+                    joins,
+                }));
+            }
+            index -= 1;
+        }
+    }
+
+    /// Returns where the start window of the line from `start` ends, shapes the window on its own
+    /// into [`Self::window_glyphs`], and records in [`Self::window_widths`] the advance of its
+    /// glyphs up to each of its shaped clusters.
+    ///
+    /// A line that starts inside a shaped cluster, or where HarfRust marks a break unsafe, can
+    /// take other glyphs at its start than the whole text has there. Its start window is the
+    /// text from `start` to the first shaped cluster boundary where the glyphs shaped on their
+    /// own and the whole text's glyphs join, as the `unsafe_to_concat` flags of both tell,
+    /// counting at most [`MAX_REACH`] clusters. The window is empty, ending at `start`, when the
+    /// whole text's glyphs can be cut at `start`.
+    fn start_window(
+        &mut self,
+        text: &str,
+        fonts: &[FontInstance],
+        start: u32,
+    ) -> Result<u32, Error> {
+        if self.is_safe(start) {
+            return Ok(start);
+        }
+        if let Some(window) = self.window.as_ref().filter(|window| window.start == start) {
+            return Ok(window.end);
+        }
+        let holding = self
+            .boundaries
+            .partition_point(|boundary| boundary.offset <= start)
+            .saturating_sub(1);
+        let last = self.boundaries.len().saturating_sub(1);
+        let mut index = holding;
+        let (end, joins) = loop {
+            index = (index + 1).min(last);
+            while index < last && index - holding < MAX_REACH && !self.boundaries[index].joins {
+                index += 1;
+            }
+            let Some(&boundary) = self.boundaries.get(index) else {
+                break (start, true);
+            };
+            let beyond = if boundary.edge {
+                boundary.offset
+            } else {
+                self.boundaries
+                    .get(index + 1)
+                    .map_or(boundary.offset, |next| next.offset)
+            };
+            shape_alone(
+                &self.items,
+                text,
+                fonts,
+                start..beyond,
+                &mut self.window_glyphs,
+            )?;
+            let mut at_boundary = self
+                .window_glyphs
+                .iter()
+                .filter(|glyph| glyph.cluster == boundary.offset)
+                .peekable();
+            let joins = boundary.joins
+                && (boundary.edge
+                    || at_boundary.peek().is_some()
+                        && !at_boundary.any(|glyph| glyph.unsafe_to_concat));
+            if joins || index >= last || index - holding >= MAX_REACH {
+                break (boundary.offset, joins);
+            }
+        };
+        self.window_glyphs.retain(|glyph| glyph.cluster < end);
+        self.window_widths.clear();
+        self.window_widths.extend(
+            self.window_glyphs
+                .iter()
+                .map(|glyph| (glyph.cluster, f64::from(glyph.x_advance))),
+        );
+        self.window_widths
+            .sort_unstable_by_key(|&(cluster, _)| cluster);
+        let mut width = 0.0;
+        for (_, advance) in &mut self.window_widths {
+            width += *advance;
+            *advance = width;
+        }
+        self.window = Some(StartWindow { start, end, joins });
+        Ok(end)
+    }
+
+    /// Shapes `range`, which one item holds, on its own into [`Self::edge_glyphs`], and returns
+    /// the advance of its glyphs before `content_end`.
+    fn own_width(
+        &mut self,
+        text: &str,
+        fonts: &[FontInstance],
+        range: Range<u32>,
+        content_end: u32,
+    ) -> Result<f64, Error> {
+        shape_alone(&self.items, text, fonts, range, &mut self.edge_glyphs)?;
+        Ok(content_width(&self.edge_glyphs, content_end))
+    }
+
+    /// Returns the end of the line that starts at `start` when no break opportunity fits, which is
+    /// the last grapheme cluster boundary that fits inside the word whose content ends at
+    /// `word.content_end`, or at that end, or the end of the first cluster when none fits. The
+    /// search looks no further than [`MAX_REACH`] boundaries in a row whose content is too wide, as
+    /// [`Self::check`] counts them. The line then takes the grapheme clusters right after its end,
+    /// up to `word.end`, whose characters all hang, such as spaces or a soft hyphen, as long as its
+    /// content still fits without a hyphen. When the glyphs
+    /// that measure such a line cannot join, the line's own glyphs check it, at most [`MAX_REACH`]
+    /// times per line. A line whose first cluster does not fit takes all of them, so that they hang
+    /// instead of filling a line of their own. A line that cannot end where none fits, as
+    /// [`Self::can_end_at`] tells, ends at [`Self::allowed_end`]. `length` is the length of the
+    /// text.
+    fn cluster_break(
+        &mut self,
+        text: &str,
+        fonts: &[FontInstance],
+        start: u32,
+        length: u32,
+        word: LineEnd,
+        width: f32,
+    ) -> Result<u32, Error> {
+        if word.content_end <= start {
+            return Ok(self.allowed_end(word.end, length));
+        }
+        let first = self.next_grapheme_boundary(start, word.content_end);
+        self.candidates.clear();
+        let mut scan = Scan::default();
+        let mut content_end = start;
+        let mut cluster_start = start;
+        let mut offset = first;
+        while !scan.ended() {
+            if !text[bytes(&(cluster_start..offset))].chars().all(hangs) {
+                content_end = offset;
+            }
+            cluster_start = offset;
+            if !self.can_end_at(offset) {
+                if offset >= word.content_end {
+                    break;
+                }
+                offset = self.allowed_end(offset, word.content_end);
+                continue;
+            }
+            let candidate = LineEnd {
+                end: offset,
+                content_end,
+            };
+            self.check(text, fonts, start, candidate, width, &mut scan)?;
+            if offset >= word.content_end {
+                break;
+            }
+            offset = self.next_grapheme_boundary(offset, word.content_end);
+        }
+        let fitting = self.last_fitting(text, fonts, start, width)?;
+        let mut end = fitting.unwrap_or_else(|| self.allowed_end(first, length));
+        let content_end = self.content_end(text, start, end);
+        let mut checks = 0;
+        while end < word.end {
+            let next = self.next_grapheme_boundary(end, word.end);
+            if !self.can_end_at(next) || !text[bytes(&(end..next))].chars().all(hangs) {
+                break;
+            }
+            if fitting.is_some() {
+                let candidate = LineEnd {
+                    end: next,
+                    content_end,
+                };
+                let fits = match self.fits(text, fonts, start, candidate, width)? {
+                    (fit, true) => matches!(fit, Fit::Fits | Fit::TooWide { hyphen_only: true }),
+                    (_, false) if checks < MAX_REACH => {
+                        checks += 1;
+                        fits_width(self.line_width(text, fonts, start, candidate)?, width)
+                    }
+                    (_, false) => false,
+                };
+                if !fits {
+                    break;
+                }
+            }
+            end = next;
+        }
+        Ok(end)
+    }
+
+    /// Returns whether a line can end at `offset`, which it can at a boundary of the whole text's
+    /// shaped clusters and at the first [`MAX_REACH`] grapheme cluster boundaries inside such a
+    /// cluster, so that a fit check never shapes more than that many grapheme clusters of one
+    /// shaped cluster again.
+    fn can_end_at(&self, offset: u32) -> bool {
+        self.boundary(offset)
+            .is_none_or(|boundary| boundary.offset == offset || offset <= boundary.last_end)
+    }
+
+    /// Returns `offset` when a line can end there, and otherwise the first grapheme cluster
+    /// boundary after it where a line can end, which comes at the end of the shaped cluster that
+    /// holds `offset` or later, or `limit` when that boundary lies past `limit`.
+    fn allowed_end(&self, offset: u32, limit: u32) -> u32 {
+        let mut offset = offset;
+        while offset < limit {
+            if !self.can_end_at(offset) {
+                let next = self
+                    .boundaries
+                    .partition_point(|boundary| boundary.offset <= offset);
+                offset = self
+                    .boundaries
+                    .get(next)
+                    .map_or(limit, |boundary| boundary.offset.min(limit));
+            } else if self.analysis.is_grapheme_boundary(offset) {
+                break;
+            } else {
+                offset = self.next_grapheme_boundary(offset, limit);
+            }
+        }
+        offset
+    }
+
+    /// Returns the first grapheme cluster boundary after `offset`, or `limit` when none comes
+    /// before it.
+    fn next_grapheme_boundary(&self, offset: u32, limit: u32) -> u32 {
+        (offset + 1..limit)
+            .find(|&offset| self.analysis.is_grapheme_boundary(offset))
+            .unwrap_or(limit)
+    }
+
+    /// Returns whether the line from `start` to `end` draws the soft hyphen before `end` as a
+    /// hyphen, which it does when `end` is a break opportunity before the end of the text.
+    fn hyphenates(&self, text: &str, start: u32, end: u32) -> bool {
+        text[bytes(&(start..end))].ends_with(SOFT_HYPHEN)
+            && index(end) < text.len()
+            && self
+                .analysis
+                .break_opportunities()
+                .binary_search_by_key(&end, |opportunity| opportunity.offset)
+                .is_ok()
+    }
+
+    /// Returns the glyphs that a line draws for the soft hyphen before `end`, which are those of
+    /// the hyphen U+2010 in the soft hyphen's font, or of the hyphen-minus when the font lacks
+    /// it.
+    fn hyphen_glyphs(&mut self, fonts: &[FontInstance], end: u32) -> Result<&[ShapedGlyph], Error> {
+        let soft_hyphen = end - offset_of(SOFT_HYPHEN.len_utf8());
+        let item = &self.items[self
+            .items
+            .partition_point(|item| item.range.end <= soft_hyphen)];
+        let font = usize::from(item.font);
+        if self.hyphens[font].is_none() {
+            let properties = SegmentProperties {
+                direction: WritingDirection::LeftToRight,
+                script: *b"Zyyy",
+                language: None,
+            };
+            let mut glyphs = Vec::new();
+            for hyphen in ["\u{2010}", "-"] {
+                glyphs.clear();
+                shape::shape(
+                    &fonts[font],
+                    hyphen,
+                    0..hyphen.len(),
+                    &properties,
+                    &mut glyphs,
+                )
+                .map_err(shaping_error)?;
+                if glyphs.iter().all(|glyph| glyph.id != 0) {
+                    break;
+                }
+            }
+            for glyph in &mut glyphs {
+                glyph.cluster = 0;
+            }
+            self.hyphens[font] = Some(glyphs);
+        }
+        Ok(self.hyphens[font].as_deref().unwrap_or_default())
+    }
+
+    /// Returns the advance of the whole text's glyphs up to `content_end`, counting all of the
+    /// shaped cluster that holds the character before it, even when shaping left out the hanging
+    /// characters that the cluster also covers.
+    fn content_advance(&self, content_end: u32) -> Advance {
+        let Some(last) = content_end.checked_sub(1) else {
+            return Advance::default();
+        };
+        let next = self
+            .boundaries
+            .partition_point(|boundary| boundary.offset <= last);
+        self.boundaries
+            .get(next)
+            .or(self.boundaries.last())
+            .map_or(Advance::default(), |boundary| boundary.advance)
+    }
+
+    /// Returns the advance of the whole text's glyphs before `offset`, counting a cluster that
+    /// `offset` falls inside as after it.
+    fn advance_at(&self, offset: u32) -> Advance {
+        self.boundary(offset)
+            .map_or(Advance::default(), |boundary| boundary.advance)
+    }
+
+    /// Returns whether the whole text's glyphs can be cut at `offset` without shaping again.
+    fn is_safe(&self, offset: u32) -> bool {
+        self.boundary(offset)
+            .is_some_and(|boundary| boundary.offset == offset && boundary.safe)
+    }
+
+    fn boundary(&self, offset: u32) -> Option<&Boundary> {
+        let index = self
+            .boundaries
+            .partition_point(|boundary| boundary.offset <= offset);
+        self.boundaries.get(index.checked_sub(1)?)
+    }
+
+    /// Collects the part of each item that the line in `range` holds, with its glyphs.
+    fn build_portions(
+        &mut self,
+        text: &str,
+        fonts: &[FontInstance],
+        range: Range<u32>,
+    ) -> Result<(), Error> {
+        self.portions.clear();
+        self.reshaped.clear();
+        let first = self
+            .items
+            .partition_point(|item| item.range.end <= range.start);
+        for index in first..self.items.len() {
+            let item = &self.items[index];
+            if item.range.start >= range.end {
+                break;
+            }
+            let start = item.range.start.max(range.start);
+            let end = item.range.end.min(range.end);
+            let reshape = (start > item.range.start && !self.is_safe(start))
+                || (end < item.range.end && !self.is_safe(end));
+            let glyphs = if reshape {
+                let first_glyph = self.reshaped.len();
+                shape::shape(
+                    &fonts[usize::from(item.font)],
+                    text,
+                    bytes(&(start..line_break_start(text, &(start..end)))),
+                    &item.properties(),
+                    &mut self.reshaped,
+                )
+                .map_err(shaping_error)?;
+                first_glyph..self.reshaped.len()
+            } else {
+                cluster_slice(
+                    &self.glyphs,
+                    item.glyphs.clone(),
+                    is_right_to_left(item.level),
+                    start..end,
+                )
+            };
+            self.portions.push(Portion {
+                item: index,
+                range: start..end,
+                reshaped: reshape,
+                glyphs,
+            });
+        }
+        Ok(())
+    }
+
+    /// Lays out the line in `range` at `top`, drawing the soft hyphen at its end as a hyphen
+    /// when it is `hyphenated`, writes it, and returns the top of the next line.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the line needs the paragraph's text, runs, fonts and style, and the writer"
+    )]
+    fn write_line(
+        &mut self,
+        text: &str,
+        runs: &[StyleRun],
+        fonts: &[FontInstance],
+        style: &ParagraphStyle,
+        (range, hyphenated): (Range<u32>, bool),
+        top: f64,
+        writer: &mut Writer<'_>,
+    ) -> Result<f64, Error> {
+        self.build_portions(text, fonts, range.clone())?;
+        let content_end = if hyphenated {
+            self.add_hyphen(fonts, range.end)?;
+            range.end
+        } else {
+            self.content_end(text, range.start, range.end)
+        };
+        let direction = self.direction_at(range.start);
+        let paragraph_level = u8::from(direction == WritingDirection::RightToLeft);
+        self.find_separators(text, range.clone(), content_end, hyphenated);
+        self.build_segments(paragraph_level, content_end);
+        self.reorder();
+        self.fill_utf16(text, range.clone());
+
+        let (ascent, below) = line_metrics(runs, fonts, range.clone());
+        let (advance, content) = self.stage(fonts);
+        let ink_top = self
+            .staged_glyphs
+            .iter()
+            .filter_map(|glyph| glyph.ink)
+            .fold(f32::INFINITY, |highest, (top, _)| highest.min(top));
+        let mut height = (ascent + below).max(style.minimum_line_height);
+        let mut baseline = top + f64::from(height - below);
+        let overlap = self.lowest_ink - (baseline + f64::from(ink_top));
+        if overlap > INK_TOLERANCE {
+            let raise = overlap.ceil();
+            baseline += raise;
+            height = narrow(f64::from(height) + raise);
+        }
+        let mut lowest_ink = self.lowest_ink;
+        for glyph in &mut self.staged_glyphs {
+            if let Some((top, bottom)) = glyph.ink.as_mut() {
+                lowest_ink = lowest_ink.max(baseline + f64::from(*bottom));
+                *top = narrow(baseline + f64::from(*top));
+                *bottom = narrow(baseline + f64::from(*bottom));
+            }
+        }
+        let (content_left, content_right) = content.unwrap_or(match direction {
+            WritingDirection::LeftToRight => (0.0, 0.0),
+            WritingDirection::RightToLeft => (advance, advance),
+        });
+        let origin = if direction == WritingDirection::RightToLeft && style.width.is_finite() {
+            f64::from(style.width) - content_right
+        } else {
+            -content_left
+        };
+        let line = LineBox {
+            top: narrow(top),
+            height,
+            baseline: narrow(baseline),
+            left: narrow(origin + content_left),
+            right: narrow(origin + content_right),
+            origin,
+            direction,
+        };
+        let glyphs_are_finite = self.staged_glyphs.iter().all(|glyph| {
+            narrow(origin + glyph.pen).is_finite()
+                && (narrow(glyph.pen) + glyph.x_offset).is_finite()
+                && glyph
+                    .ink
+                    .is_none_or(|(top, bottom)| top.is_finite() && bottom.is_finite())
+        });
+        let line_is_finite = [
+            line.top,
+            height,
+            line.top + height,
+            line.baseline,
+            line.left,
+            line.right,
+            narrow(origin),
+            narrow(advance),
+            narrow(origin + advance),
+        ]
+        .iter()
+        .all(|value| value.is_finite());
+        if !glyphs_are_finite || !line_is_finite {
+            return Err(Error::InvalidPointSize);
+        }
+        self.lowest_ink = lowest_ink;
+        writer.write(
+            &line,
+            &self.staged_runs,
+            &self.staged_glyphs,
+            &self.utf16,
+            range.start,
+        )?;
+        Ok(top + f64::from(height) + f64::from(style.line_spacing))
+    }
+
+    /// Draws the soft hyphen before `end`, where the line ends, as a hyphen, putting the
+    /// hyphen's glyphs in place of the soft hyphen's at the logical end of the line's last
+    /// portion.
+    fn add_hyphen(&mut self, fonts: &[FontInstance], end: u32) -> Result<(), Error> {
+        let soft_hyphen = end - offset_of(SOFT_HYPHEN.len_utf8());
+        self.hyphen_glyphs(fonts, end)?;
+        let Some(portion) = self.portions.last_mut() else {
+            return Ok(());
+        };
+        if !portion.reshaped {
+            let first = self.reshaped.len();
+            self.reshaped
+                .extend_from_slice(&self.glyphs[portion.glyphs.clone()]);
+            portion.glyphs = first..self.reshaped.len();
+            portion.reshaped = true;
+        }
+        let item = &self.items[portion.item];
+        let Some(hyphen) = self.hyphens[usize::from(item.font)].as_deref() else {
+            return Ok(());
+        };
+        let count = self.reshaped.len();
+        self.reshaped.retain(|glyph| glyph.cluster != soft_hyphen);
+        portion.glyphs.end -= count - self.reshaped.len();
+        let at = if is_right_to_left(item.level) {
+            portion.glyphs.start
+        } else {
+            portion.glyphs.end
+        };
+        self.reshaped.splice(
+            at..at,
+            hyphen.iter().map(|glyph| ShapedGlyph {
+                cluster: soft_hyphen,
+                ..*glyph
+            }),
+        );
+        portion.glyphs.end += hyphen.len();
+        Ok(())
+    }
+
+    /// Returns the direction of the paragraph that holds `offset`.
+    fn direction_at(&self, offset: u32) -> WritingDirection {
+        let paragraphs = self.analysis.paragraph_directions();
+        let index = paragraphs.partition_point(|paragraph| paragraph.range.end <= offset);
+        paragraphs
+            .get(index)
+            .map_or(WritingDirection::LeftToRight, |paragraph| {
+                paragraph.direction
+            })
+    }
+
+    /// Collects the ranges of the line in `range` that rule L1 gives the paragraph's level,
+    /// taking each grapheme cluster as a whole, and gives that level to the whitespace that
+    /// hangs from `content_end` on too. When the line is `hyphenated`, the soft hyphen at its
+    /// end keeps its level, so that the hyphen follows the text before it, as in TextKit 2.
+    fn find_separators(
+        &mut self,
+        text: &str,
+        range: Range<u32>,
+        content_end: u32,
+        hyphenated: bool,
+    ) {
+        self.separators.clear();
+        let classes = CodePointMapData::<BidiClass>::new();
+        let mut whitespace_start = None;
+        let mut cluster_start = range.start;
+        let mut reset = Reset::Whitespace;
+        for (index, character) in text[bytes(&range)].char_indices() {
+            let offset = range.start + offset_of(index);
+            if offset > range.start && self.analysis.is_grapheme_boundary(offset) {
+                reset.apply(
+                    cluster_start..offset,
+                    &mut whitespace_start,
+                    &mut self.separators,
+                );
+                cluster_start = offset;
+                reset = Reset::Whitespace;
+            }
+            reset = reset.max(Reset::of(classes.get(character)));
+        }
+        if cluster_start < range.end {
+            let reset = if hyphenated { Reset::Content } else { reset };
+            reset.apply(
+                cluster_start..range.end,
+                &mut whitespace_start,
+                &mut self.separators,
+            );
+        }
+        let trailing = whitespace_start.map_or(content_end, |start| start.min(content_end));
+        while self
+            .separators
+            .last()
+            .is_some_and(|separator| separator.start >= trailing)
+        {
+            self.separators.pop();
+        }
+        if trailing < range.end {
+            push_merged(&mut self.separators, trailing..range.end);
+        }
+    }
+
+    /// Splits the line's portions into segments of one level each, after rule L1, and ends a
+    /// segment where the content of the line ends at `content_end`.
+    fn build_segments(&mut self, paragraph_level: u8, content_end: u32) {
+        self.segments.clear();
+        for (index, portion) in self.portions.iter().enumerate() {
+            let item = &self.items[portion.item];
+            let mut start = portion.range.start;
+            while start < portion.range.end {
+                let separator = self.separators.get(
+                    self.separators
+                        .partition_point(|separator| separator.end <= start),
+                );
+                let (mut end, level) = match separator {
+                    Some(separator) if separator.start <= start => {
+                        (separator.end.min(portion.range.end), paragraph_level)
+                    }
+                    Some(separator) => (separator.start.min(portion.range.end), item.level),
+                    None => (portion.range.end, item.level),
+                };
+                if start < content_end {
+                    end = end.min(content_end);
+                }
+                let source = if portion.reshaped {
+                    &self.reshaped
+                } else {
+                    &self.glyphs
+                };
+                let glyphs = cluster_slice(
+                    source,
+                    portion.glyphs.clone(),
+                    is_right_to_left(item.level),
+                    start..end,
+                );
+                self.segments.push(Segment {
+                    portion: index,
+                    range: start..end,
+                    level,
+                    glyphs,
+                    trailing: start >= content_end,
+                });
+                start = end;
+            }
+        }
+    }
+
+    /// Puts the line's segments in visual order by rule L2.
+    fn reorder(&mut self) {
+        self.order.clear();
+        self.order.extend(0..self.segments.len());
+        let levels = || self.segments.iter().map(|segment| segment.level);
+        let highest = levels().max().unwrap_or(0);
+        let Some(lowest_odd) = levels().filter(|level| level % 2 == 1).min() else {
+            return;
+        };
+        for level in (lowest_odd..=highest).rev() {
+            let mut index = 0;
+            while index < self.order.len() {
+                let reaches = |index: usize| {
+                    self.order
+                        .get(index)
+                        .is_some_and(|&segment| self.segments[segment].level >= level)
+                };
+                if reaches(index) {
+                    let mut end = index + 1;
+                    while reaches(end) {
+                        end += 1;
+                    }
+                    self.order[index..end].reverse();
+                    index = end;
+                } else {
+                    index += 1;
+                }
+            }
+        }
+    }
+
+    /// Records the UTF-16 offset from the start of the line in `range` of each of its bytes and
+    /// of its end.
+    fn fill_utf16(&mut self, text: &str, range: Range<u32>) {
+        self.utf16.clear();
+        self.line_start = range.start;
+        let mut units = 0;
+        for character in text[bytes(&range)].chars() {
+            self.utf16
+                .extend(std::iter::repeat_n(units, character.len_utf8()));
+            units += 1 + u32::from(character > '\u{FFFF}');
+        }
+        self.utf16.push(units);
+    }
+
+    /// Places the glyphs of the line's segments in visual order from x = 0 with their ink measured
+    /// down from the baseline, splits them into glyph runs, and returns the line's advance with the
+    /// left and right of its content, or `None` for the content when all of it hangs.
+    ///
+    /// The content reaches from the pen position where its first segment in visual order starts
+    /// to where its last one ends, which leaves out the whitespace that hangs at the visual end.
+    /// Taking pen positions instead of each segment's extent keeps the edges the same however
+    /// style runs split the content, even when a glyph has a negative advance.
+    fn stage(&mut self, fonts: &[FontInstance]) -> (f64, Option<(f64, f64)>) {
+        self.staged_runs.clear();
+        self.staged_glyphs.clear();
+        let mut pen = 0.0;
+        let mut content: Option<(f64, f64)> = None;
+        for position in 0..self.order.len() {
+            let index = self.order[position];
+            let advance = self.stage_segment(fonts, index, pen);
+            if !self.segments[index].trailing {
+                content =
+                    Some(content.map_or((pen, pen + advance), |(first, _)| (first, pen + advance)));
+            }
+            pen += advance;
+        }
+        (
+            pen,
+            content.map(|(first, last)| (first.min(last), first.max(last))),
+        )
+    }
+
+    /// Places the glyphs of segment `index` in visual order from x = `pen`, splits them into
+    /// glyph runs, and returns their advance.
+    fn stage_segment(&mut self, fonts: &[FontInstance], index: usize, pen: f64) -> f64 {
+        let segment = &self.segments[index];
+        let portion = &self.portions[segment.portion];
+        let item = &self.items[portion.item];
+        let source = if portion.reshaped {
+            &self.reshaped
+        } else {
+            &self.glyphs
+        };
+        let glyphs = &source[segment.glyphs.clone()];
+        let right_to_left = is_right_to_left(segment.level);
+        let reversed = right_to_left != is_right_to_left(item.level);
+        let visual = |position: usize| {
+            if reversed {
+                glyphs.len() - 1 - position
+            } else {
+                position
+            }
+        };
+        group_clusters(
+            &mut self.clusters,
+            &self.analysis,
+            (0..glyphs.len()).map(|position| glyphs[visual(position)].cluster),
+            right_to_left,
+            segment.range.start,
+        );
+        let cluster_end = |index: usize| {
+            let next = if right_to_left {
+                index.checked_sub(1)
+            } else {
+                Some(index + 1)
+            };
+            next.and_then(|next| self.clusters.get(next))
+                .map_or(segment.range.end, |&(start, _)| start)
+        };
+
+        let instance = &fonts[usize::from(item.font)];
+        let mut chunk: Option<Chunk> = None;
+        let mut advance = 0.0;
+        let mut position = 0;
+        for (cluster, &(cluster_start, count)) in self.clusters.iter().enumerate() {
+            let end = cluster_end(cluster);
+            let mut clipped_end = None;
+            for nth in 0..count {
+                let glyph = &glyphs[visual(position + nth)];
+                let info = glyph_info(&mut self.glyph_info, instance, item.font, glyph.id);
+                let same_run = chunk.as_ref().is_some_and(|chunk| {
+                    chunk.color == info.color
+                        && (nth > 0
+                            || self.utf16_at(chunk.range.end.max(end))
+                                - self.utf16_at(chunk.range.start.min(cluster_start))
+                                <= MAX_RUN_UNITS)
+                });
+                if !same_run {
+                    if let Some(chunk) = chunk.take() {
+                        let end = self.staged_glyphs.len();
+                        self.staged_runs.push(chunk.into_run(item, segment, end));
+                    }
+                    let clipped_end =
+                        *clipped_end.get_or_insert_with(|| self.clipped_end(cluster_start, end));
+                    chunk = Some(Chunk {
+                        range: cluster_start..clipped_end,
+                        color: info.color,
+                        first_glyph: self.staged_glyphs.len(),
+                    });
+                } else if let Some(chunk) = chunk.as_mut().filter(|_| nth == 0) {
+                    chunk.range.start = chunk.range.start.min(cluster_start);
+                    chunk.range.end = chunk.range.end.max(end);
+                }
+                let ink = info.ink.map(|(highest, lowest)| {
+                    let top = -glyph.y_offset - highest;
+                    let bottom = -glyph.y_offset - lowest;
+                    (top.min(bottom), top.max(bottom))
+                });
+                self.staged_glyphs.push(StagedGlyph {
+                    id: glyph.id,
+                    cluster: cluster_start,
+                    cluster_end: end,
+                    starts_cluster: nth == 0,
+                    pen: pen + advance,
+                    x_offset: glyph.x_offset,
+                    advance: glyph.x_advance,
+                    y_offset: glyph.y_offset,
+                    ink,
+                });
+                advance += f64::from(glyph.x_advance);
+            }
+            position += count;
+        }
+        if let Some(chunk) = chunk {
+            let end = self.staged_glyphs.len();
+            self.staged_runs.push(chunk.into_run(item, segment, end));
+        }
+        advance
+    }
+
+    /// Returns where the content of the line from `start` to `end` ends, before the grapheme
+    /// clusters at its end whose characters all hang.
+    fn content_end(&self, text: &str, start: u32, end: u32) -> u32 {
+        let mut content_end = end;
+        while content_end > start {
+            let cluster_start = (start..content_end)
+                .rev()
+                .find(|&offset| self.analysis.is_grapheme_boundary(offset))
+                .unwrap_or(start);
+            if !text[bytes(&(cluster_start..content_end))]
+                .chars()
+                .all(hangs)
+            {
+                break;
+            }
+            content_end = cluster_start;
+        }
+        content_end
+    }
+
+    /// Returns the UTF-16 offset from the start of the line of `offset`, a byte offset in the
+    /// line that [`Self::fill_utf16`] recorded.
+    fn utf16_at(&self, offset: u32) -> u32 {
+        self.utf16
+            .get(index(offset - self.line_start))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Returns `end`, or when `end` lies more than [`MAX_RUN_UNITS`] UTF-16 code units after
+    /// `start`, the last grapheme cluster boundary after `start` within that many, or the last
+    /// character boundary within it when no cluster ends there.
+    fn clipped_end(&self, start: u32, end: u32) -> u32 {
+        let limit = self.utf16_at(start) + MAX_RUN_UNITS;
+        if self.utf16_at(end) <= limit {
+            return end;
+        }
+        let mut character = start;
+        let mut cluster = None;
+        for offset in start + 1..end {
+            let units = self.utf16_at(offset);
+            if units > limit {
+                break;
+            }
+            if units != self.utf16_at(offset - 1) {
+                character = offset;
+                if self.analysis.is_grapheme_boundary(offset) {
+                    cluster = Some(offset);
+                }
+            }
+        }
+        cluster.unwrap_or(character)
+    }
+}
+
+/// Prints none of the typesetter's buffers, so that text from an earlier paragraph never reaches
+/// a log.
+impl fmt::Debug for Typesetter {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Typesetter").finish_non_exhaustive()
+    }
+}
+
+/// The most UTF-16 code units that a glyph run's text range holds.
+const MAX_RUN_UNITS: u32 = 65_535;
+
+/// The soft hyphen U+00AD, which marks where a word can break and is drawn as a hyphen only at
+/// the end of a line that breaks there.
+const SOFT_HYPHEN: char = '\u{AD}';
+
+/// The most shaped clusters at each end of a line that a fit check shapes again on their own,
+/// when the whole text's glyphs cannot be cut there. It also bounds how many candidate line ends
+/// in a row whose content is too wide the search for a line end tries. The whole text's glyphs
+/// measure the rest of the line, so that each check takes time bounded by the clusters at the
+/// line's ends, and each search takes time bounded by the length of the line.
+const MAX_REACH: usize = 16;
+
+/// The most, in points, that the ink of a line can reach into the ink of the lines before it
+/// without growing the line, which covers the rounding of ink positions that touch.
+const INK_TOLERANCE: f64 = 1.0 / 64.0;
+
+/// How the content of a line compares with the paragraph's width.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fit {
+    /// The content fits.
+    Fits,
+    /// The content is too wide. `hyphen_only` tells whether the content fits without the hyphen
+    /// that the line draws at a soft hyphen.
+    TooWide { hyphen_only: bool },
+}
+
+/// The width of a line's content as a fit check first measures it.
+#[derive(Clone, Copy, Debug)]
+struct Measure {
+    /// The width with the line's own glyphs in its start window, the whole text's glyphs after
+    /// them, and the hyphen that the line draws at a soft hyphen.
+    width: f64,
+    /// The advance of that hyphen, or 0 when the line draws none.
+    hyphen: f64,
+    /// Where the line's start window ends.
+    window_end: u32,
+    /// Whether the line's own glyphs at its end can differ from the whole text's.
+    open_end: bool,
+    /// Whether the glyphs that measured the line's start join those that measured the rest.
+    joins: bool,
+}
+
+/// A place where a line can end, at a break opportunity or at the end of the text.
+#[derive(Clone, Copy, Debug)]
+struct LineEnd {
+    /// Where the line ends.
+    end: u32,
+    /// Where the line's content ends, counting a soft hyphen right before `end` that the line
+    /// draws as a hyphen.
+    content_end: u32,
+}
+
+/// How the fit check of a candidate line end in [`Typesetter::candidates`] measured it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Measured {
+    /// The content fits, measured with glyphs that join.
+    Exact,
+    /// The content measured as fitting with glyphs that might not join.
+    Fits,
+    /// The content measured too wide with glyphs that might not join.
+    TooWide,
+}
+
+/// How the search for a line end counts the candidates it has checked since the last one that
+/// fits exactly.
+#[derive(Clone, Copy, Debug, Default)]
+struct Scan {
+    /// The candidates in a row whose content is too wide.
+    too_wide: usize,
+    /// The candidates that measured as fitting without joining the glyphs that measured them,
+    /// since the last one whose width was exact or checked.
+    unverified: usize,
+    /// Whether the search stops, because a candidate did not fit with the line's own glyphs.
+    stopped: bool,
+}
+
+impl Scan {
+    /// Returns whether the search ends.
+    fn ended(self) -> bool {
+        self.stopped || self.too_wide >= MAX_REACH
+    }
+}
+
+/// The text at the start of a line that a cut at its start changes, which ends where the whole
+/// text's glyphs can be cut.
+#[derive(Clone, Copy, Debug)]
+struct StartWindow {
+    start: u32,
+    end: u32,
+    /// Whether the window's glyphs join the whole text's glyphs after it. When they do not, the
+    /// window ends [`MAX_REACH`] clusters from its start and its last glyphs can take context
+    /// from the text after it. A line that ends at the window's end is then shaped on its own,
+    /// and a line that ends later is checked with its own glyphs before it ends there.
+    joins: bool,
+}
+
+/// Where [`Typesetter::end_width`] shapes the end of a line again, with what it measures there.
+#[derive(Clone, Copy, Debug)]
+struct EndWidth {
+    offset: u32,
+    /// The advance of the glyphs shaped again before the line's content ends, or `None` when
+    /// the content ends at or before `offset`, so that the whole text's glyphs measure all of it.
+    own: Option<f64>,
+    /// Whether the glyphs shaped again join the whole text's glyphs before them.
+    joins: bool,
+}
+
+/// A stretch of the text with one font instance, text style, bidi level and script, which is
+/// shaped on its own.
+#[derive(Clone, Debug)]
+struct Item {
+    range: Range<u32>,
+    font: u16,
+    style: u16,
+    level: u8,
+    script: [u8; 4],
+    glyphs: Range<usize>,
+}
+
+impl Item {
+    fn properties(&self) -> SegmentProperties<'static> {
+        SegmentProperties {
+            direction: if is_right_to_left(self.level) {
+                WritingDirection::RightToLeft
+            } else {
+                WritingDirection::LeftToRight
+            },
+            script: self.script,
+            language: None,
+        }
+    }
+}
+
+/// The start of a shaped cluster, with the advance of the whole text's glyphs from the last
+/// mandatory break before it.
+#[derive(Clone, Copy, Debug)]
+struct Boundary {
+    offset: u32,
+    advance: Advance,
+    /// Whether shaping the text on each side on its own gives the whole text's glyphs, as the
+    /// `unsafe_to_break` flag of HarfRust tells.
+    safe: bool,
+    /// Whether the whole text's glyphs on one side can join glyphs shaped on their own on the
+    /// other side, as the `unsafe_to_concat` flag of HarfRust tells, when those glyphs allow it
+    /// too.
+    joins: bool,
+    /// Whether the whole text was shaped in separate pieces on each side, as at the start of an
+    /// item, so that any glyphs join there.
+    edge: bool,
+    /// The last offset inside the cluster where a line can end, which is its [`MAX_REACH`]th
+    /// grapheme cluster boundary, or the cluster's end when it holds fewer.
+    last_end: u32,
+}
+
+impl Boundary {
+    /// Returns a boundary where the whole text was shaped in separate pieces.
+    fn edge(offset: u32, advance: Advance) -> Self {
+        Self {
+            offset,
+            advance,
+            safe: true,
+            joins: true,
+            edge: true,
+            last_end: offset,
+        }
+    }
+}
+
+/// The advance of the whole text's glyphs before a shaped cluster boundary, kept as the sum of
+/// two `f64` values, so that the advance from one boundary to a later one keeps the precision of
+/// the glyphs between them however wide the glyphs before them are.
+#[derive(Clone, Copy, Debug, Default)]
+struct Advance {
+    high: f64,
+    /// The rounding error of the sums that `high` holds.
+    low: f64,
+}
+
+impl Advance {
+    fn add(&mut self, advance: f64) {
+        let sum = self.high + advance;
+        let added = sum - self.high;
+        self.low += (self.high - (sum - added)) + (advance - added);
+        self.high = sum;
+    }
+
+    /// Returns the advance from `earlier` to this one.
+    fn since(self, earlier: Self) -> f64 {
+        (self.high - earlier.high) + (self.low - earlier.low)
+    }
+}
+
+/// The part of an item that a line holds, with its glyphs in the whole text's glyphs or in the
+/// glyphs that the line shaped again.
+#[derive(Clone, Debug)]
+struct Portion {
+    item: usize,
+    range: Range<u32>,
+    reshaped: bool,
+    glyphs: Range<usize>,
+}
+
+/// A part of a portion with one level after rule L1.
+#[derive(Clone, Debug)]
+struct Segment {
+    portion: usize,
+    range: Range<u32>,
+    level: u8,
+    glyphs: Range<usize>,
+    trailing: bool,
+}
+
+/// A glyph run that is still being filled.
+struct Chunk {
+    range: Range<u32>,
+    color: bool,
+    first_glyph: usize,
+}
+
+impl Chunk {
+    fn into_run(self, item: &Item, segment: &Segment, end: usize) -> StagedRun {
+        StagedRun {
+            font: item.font,
+            style: item.style,
+            level: segment.level,
+            color: self.color,
+            range: self.range,
+            glyphs: self.first_glyph..end,
+            trailing: segment.trailing,
+        }
+    }
+}
+
+/// A glyph run of a line, with byte offsets and positions from the line's start.
+#[derive(Clone, Debug)]
+struct StagedRun {
+    font: u16,
+    style: u16,
+    level: u8,
+    color: bool,
+    range: Range<u32>,
+    glyphs: Range<usize>,
+    trailing: bool,
+}
+
+/// A glyph of a line, with the byte offsets of the grapheme cluster that holds it and its
+/// position from the line's start, and whether it is the first glyph of that cluster.
+#[derive(Clone, Copy, Debug)]
+struct StagedGlyph {
+    id: u16,
+    cluster: u32,
+    cluster_end: u32,
+    starts_cluster: bool,
+    pen: f64,
+    x_offset: f32,
+    advance: f32,
+    y_offset: f32,
+    ink: Option<(f32, f32)>,
+}
+
+/// The ink of a glyph above the baseline, as its highest and lowest y in points, and whether it
+/// is a color glyph.
+#[derive(Clone, Copy, Debug)]
+struct GlyphInfo {
+    ink: Option<(f32, f32)>,
+    color: bool,
+}
+
+/// Hashes the key of a glyph in [`Typesetter::glyph_info`], which is its font's index and its id.
+#[derive(Default)]
+struct GlyphKeyHasher(u64);
+
+impl Hasher for GlyphKeyHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 = (self.0 ^ u64::from(byte)).wrapping_mul(0x0100_0000_01B3);
+        }
+    }
+
+    fn write_u32(&mut self, value: u32) {
+        self.0 = u64::from(value).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
+}
+
+/// The geometry of a line before it is written.
+struct LineBox {
+    top: f32,
+    height: f32,
+    baseline: f32,
+    left: f32,
+    right: f32,
+    origin: f64,
+    direction: WritingDirection,
+}
+
+impl LineBox {
+    /// Returns the line's entry in a line group, whose runs are those in `runs` and hold what
+    /// `part` covers, or the whole line, whose text is `whole_line`, when it has one entry.
+    fn entry(&self, part: &Part, whole_line: Option<Range<u32>>, runs: Range<usize>) -> Line {
+        let (text, left, right) = whole_line.map_or_else(
+            || {
+                let edge = match self.direction {
+                    WritingDirection::LeftToRight => self.right,
+                    WritingDirection::RightToLeft => self.left,
+                };
+                let (left, right) = part.content.map_or((edge, edge), |(first, last)| {
+                    (first.min(last), first.max(last))
+                });
+                (part.text.clone(), left, right)
+            },
+            |text| (text, self.left, self.right),
+        );
+        let (ink_top, ink_bottom) = part.ink.unwrap_or((self.top, self.top));
+        Line {
+            top: self.top,
+            height: self.height,
+            baseline: self.baseline,
+            ink_top,
+            ink_bottom,
+            left,
+            right: right.max(left),
+            text_start: text.start,
+            text_length: text.end - text.start,
+            first_run: index_of(runs.start),
+            run_count: index_of(runs.len()),
+            direction: self.direction,
+        }
+    }
+}
+
+/// Writes lines into line groups.
+struct Writer<'a> {
+    groups: &'a mut Vec<LineGroupContents>,
+    text_start: u32,
+    held_before: Vec<u32>,
+}
+
+impl Writer<'_> {
+    /// Writes a line whose runs and glyphs `runs` and `glyphs` hold, starting a new line group
+    /// when the last one is full and continuing the line into the next one when it holds more
+    /// glyphs than one line group.
+    ///
+    /// Returns [`Error::InvalidPointSize`] when the advance of a glyph run is not finite.
+    fn write(
+        &mut self,
+        line: &LineBox,
+        runs: &[StagedRun],
+        glyphs: &[StagedGlyph],
+        utf16: &[u32],
+        line_start: u32,
+    ) -> Result<(), Error> {
+        let text_start = self.text_start;
+        let units =
+            |offset: u32| text_start + utf16.get(index(offset - line_start)).copied().unwrap_or(0);
+        let full = self.groups.last().is_none_or(|group| {
+            group.lines.len() == MAX_LINES
+                || (!group.lines.is_empty() && group.glyphs.len() + glyphs.len() > MAX_GLYPHS)
+        });
+        if full {
+            self.groups.push(LineGroupContents::new());
+        }
+        let first_group = self.groups.len().saturating_sub(1);
+        let line_end = line_start + offset_of(utf16.len().saturating_sub(1));
+        let splits = self
+            .groups
+            .last()
+            .is_some_and(|group| group.glyphs.len() + glyphs.len() > MAX_GLYPHS);
+        if splits {
+            fill_held_before(&mut self.held_before, glyphs, line_start..line_end);
+        }
+        let mut next = 0;
+        let mut cluster_first = 0;
+        let mut run_index = 0;
+        let mut continued = false;
+        while let Some(group) = self.groups.last_mut() {
+            let first_run = group.runs.len();
+            let capacity = MAX_GLYPHS - group.glyphs.len();
+            let end = if splits {
+                let taken = next - cluster_first;
+                group_end(glyphs, &self.held_before, line_start, next, taken, capacity)
+            } else {
+                glyphs.len()
+            };
+            let mut part = Part::default();
+            while let Some(run) = runs.get(run_index) {
+                let start = run.glyphs.start.max(next);
+                let stop = run.glyphs.end.min(end);
+                if start < stop {
+                    let whole = start == run.glyphs.start && stop == run.glyphs.end;
+                    write_run(
+                        group,
+                        &mut part,
+                        line,
+                        run,
+                        &glyphs[start..stop],
+                        whole,
+                        &units,
+                    )?;
+                }
+                if run.glyphs.end > end {
+                    break;
+                }
+                run_index += 1;
+            }
+            cluster_first = (next..=end)
+                .rev()
+                .find(|&index| glyphs.get(index).is_none_or(|glyph| glyph.starts_cluster))
+                .unwrap_or(cluster_first);
+            next = end;
+            let finished = run_index == runs.len();
+            let whole_line = (finished && !continued).then(|| {
+                units(line_start)..units(line_start + offset_of(utf16.len().saturating_sub(1)))
+            });
+            let runs = first_run..group.runs.len();
+            group.lines.push(line.entry(&part, whole_line, runs));
+            if finished {
+                break;
+            }
+            group.continues_into_next = true;
+            self.groups.push(LineGroupContents {
+                continues_from_previous: true,
+                ..LineGroupContents::new()
+            });
+            continued = true;
+        }
+        if continued {
+            cover(
+                &mut self.groups[first_group..],
+                units(line_start)..units(line_end),
+            );
+        }
+        self.text_start = units(line_end);
+        Ok(())
+    }
+}
+
+/// Returns where the line group that takes a line's glyphs from index `next` on ends, given
+/// room for `capacity` more glyphs, when earlier groups took `taken` glyphs of the cluster that
+/// the glyph at `next` belongs to.
+///
+/// A group ends before a glyph that starts a grapheme cluster, at the last such glyph within
+/// its room where no glyph of another group holds text between the first and the last
+/// character that its own glyphs hold, so that the text ranges of the line's entries do not
+/// overlap. Only the glyphs that earlier groups took from the cluster at `next` can share its
+/// text. `held_before` tells how many of the line's glyphs hold text before each byte of the
+/// line, which starts at `line_start`. Without such a glyph, the group ends at the last glyph
+/// within its room that starts a cluster, and only a cluster with more glyphs than the room
+/// splits.
+fn group_end(
+    glyphs: &[StagedGlyph],
+    held_before: &[u32],
+    line_start: u32,
+    next: usize,
+    taken: usize,
+    capacity: usize,
+) -> usize {
+    let limit = (next + capacity).min(glyphs.len());
+    let held = |offset: u32| {
+        held_before
+            .get(index(offset - line_start))
+            .copied()
+            .unwrap_or(0)
+    };
+    let mut low = u32::MAX;
+    let mut high = 0;
+    let mut cluster_start = None;
+    let mut contiguous = None;
+    for end in next + 1..=limit {
+        let glyph = &glyphs[end - 1];
+        low = low.min(glyph.cluster);
+        high = high.max(glyph.cluster_end);
+        if glyphs.get(end).is_none_or(|glyph| glyph.starts_cluster) {
+            cluster_start = Some(end);
+            if index(held(high) - held(low)) == end - next + taken {
+                contiguous = Some(end);
+            }
+        }
+    }
+    contiguous.or(cluster_start).unwrap_or(limit)
+}
+
+/// Fills `held_before` with how many of `glyphs` start their cluster before each byte offset of
+/// the line in `line`, and before its end.
+fn fill_held_before(held_before: &mut Vec<u32>, glyphs: &[StagedGlyph], line: Range<u32>) {
+    held_before.clear();
+    held_before.resize(index(line.end - line.start) + 1, 0);
+    for glyph in glyphs {
+        held_before[index(glyph.cluster - line.start) + 1] += 1;
+    }
+    for offset in 1..held_before.len() {
+        held_before[offset] += held_before[offset - 1];
+    }
+}
+
+/// Widens the text ranges of the entries that a line has in `groups`, so that together they
+/// cover the line's text `text`, with text that no glyph holds joining the entry that holds the
+/// text after it.
+fn cover(groups: &mut [LineGroupContents], text: Range<u32>) {
+    let mut entries: Vec<&mut Line> = groups
+        .iter_mut()
+        .filter_map(|group| group.lines.last_mut())
+        .collect();
+    entries.sort_by_key(|line| line.text_start);
+    let mut covered = text.start;
+    for line in &mut entries {
+        let end = line.text_start + line.text_length;
+        line.text_start = line.text_start.min(covered);
+        line.text_length = end - line.text_start;
+        covered = covered.max(end);
+    }
+    if let Some(line) = entries
+        .iter_mut()
+        .max_by_key(|line| line.text_start + line.text_length)
+    {
+        line.text_length = text.end - line.text_start;
+    }
+}
+
+/// What the runs of one entry of a line cover.
+///
+/// `content` holds the pen position where the entry's first run outside the hanging whitespace
+/// starts and where its last one ends, which bound its content as [`Typesetter::stage`] bounds
+/// a whole line's.
+#[derive(Default)]
+struct Part {
+    text: Range<u32>,
+    content: Option<(f32, f32)>,
+    ink: Option<(f32, f32)>,
+}
+
+/// Writes the glyphs `glyphs` of a staged run as one run of `group`, and adds what they cover to
+/// `part`.
+///
+/// Returns [`Error::InvalidPointSize`], and writes nothing, when the run's advance or its right
+/// edge is not finite, or when the position of a glyph in the run or in the line is not
+/// finite.
+fn write_run(
+    group: &mut LineGroupContents,
+    part: &mut Part,
+    line: &LineBox,
+    run: &StagedRun,
+    glyphs: &[StagedGlyph],
+    whole: bool,
+    units: &impl Fn(u32) -> u32,
+) -> Result<(), Error> {
+    let Some(first) = glyphs.first() else {
+        return Ok(());
+    };
+    let covered = glyphs
+        .iter()
+        .map(|glyph| glyph.cluster)
+        .min()
+        .unwrap_or(run.range.start)
+        ..glyphs
+            .iter()
+            .map(|glyph| glyph.cluster_end)
+            .max()
+            .unwrap_or(run.range.end);
+    let range = if whole {
+        run.range.clone()
+    } else {
+        covered.start.max(run.range.start)..covered.end.min(run.range.end)
+    };
+    let (text_start, text_end) = (units(range.start), units(range.end));
+    let x = narrow(line.origin + first.pen);
+    let advance = narrow(glyphs.iter().map(|glyph| f64::from(glyph.advance)).sum());
+    let position = |glyph: &StagedGlyph| narrow(glyph.pen - first.pen) + glyph.x_offset;
+    let finite = |glyph: &StagedGlyph| {
+        let position = position(glyph);
+        position.is_finite()
+            && (x + position).is_finite()
+            && (line.baseline - glyph.y_offset).is_finite()
+    };
+    if !advance.is_finite() || !(x + advance).is_finite() || !glyphs.iter().all(finite) {
+        return Err(Error::InvalidPointSize);
+    }
+    let has_vertical_offsets = glyphs.iter().any(|glyph| glyph.y_offset != 0.0);
+    let first_vertical_offset = if has_vertical_offsets {
+        index_of(group.vertical_offsets.len())
+    } else {
+        0
+    };
+    let first_glyph = index_of(group.glyphs.len());
+    for glyph in glyphs {
+        group.glyphs.push(Glyph {
+            id: glyph.id,
+            cluster: u16::try_from(units(glyph.cluster) - text_start).unwrap_or(u16::MAX),
+            x: position(glyph),
+        });
+        if has_vertical_offsets {
+            group.vertical_offsets.push(-glyph.y_offset);
+        }
+        if let Some((top, bottom)) = glyph.ink {
+            part.ink = Some(part.ink.map_or((top, bottom), |(highest, lowest)| {
+                (highest.min(top), lowest.max(bottom))
+            }));
+        }
+    }
+    group.runs.push(Run {
+        font: run.font,
+        style: run.style,
+        bidi_level: run.level,
+        has_vertical_offsets,
+        has_color_glyphs: run.color,
+        text_start,
+        text_length: u16::try_from(text_end - text_start).unwrap_or(u16::MAX),
+        x,
+        advance,
+        first_glyph,
+        glyph_count: index_of(glyphs.len()),
+        first_vertical_offset,
+    });
+    let covered = units(covered.start.min(range.start))..units(covered.end.max(range.end));
+    part.text = if part.text.is_empty() {
+        covered
+    } else {
+        part.text.start.min(covered.start)..part.text.end.max(covered.end)
+    };
+    if !run.trailing {
+        part.content = Some((part.content.map_or(x, |(first, _)| first), x + advance));
+    }
+    Ok(())
+}
+
+/// Fills `clusters` with the start and the glyph count of each grapheme cluster of a segment
+/// that starts at `segment_start`, from the clusters that shaping gave its glyphs in visual
+/// order, which run from right to left when `right_to_left` is set.
+///
+/// Each glyph belongs to the grapheme cluster that holds the start of its shaped cluster, or to
+/// the segment's start when that grapheme cluster starts before the segment. That happens when
+/// shaping puts the first characters of a grapheme cluster in a shaped cluster of the text
+/// before it, which another segment holds.
+fn group_clusters(
+    clusters: &mut Vec<(u32, usize)>,
+    analysis: &Analysis,
+    shaped: impl Iterator<Item = u32>,
+    right_to_left: bool,
+    segment_start: u32,
+) {
+    clusters.clear();
+    for cluster in shaped {
+        match clusters.last_mut() {
+            Some((last, count))
+                if *last == cluster || !analysis.is_grapheme_boundary((*last).max(cluster)) =>
+            {
+                *last = (*last).min(cluster);
+                *count += 1;
+            }
+            _ => clusters.push((cluster, 1)),
+        }
+    }
+    let first = if right_to_left {
+        clusters.last_mut()
+    } else {
+        clusters.first_mut()
+    };
+    if let Some((start, _)) =
+        first.filter(|(start, _)| *start > segment_start && !analysis.is_grapheme_boundary(*start))
+    {
+        *start = (segment_start..*start)
+            .rev()
+            .find(|&offset| analysis.is_grapheme_boundary(offset))
+            .unwrap_or(segment_start);
+    }
+}
+
+/// Shapes `range` on its own into `glyphs`, replacing what they held, with the properties of the
+/// item in `items` that holds it, and leaves out the characters at its end that end a line.
+fn shape_alone(
+    items: &[Item],
+    text: &str,
+    fonts: &[FontInstance],
+    range: Range<u32>,
+    glyphs: &mut Vec<ShapedGlyph>,
+) -> Result<(), Error> {
+    glyphs.clear();
+    let Some(item) = items.get(items.partition_point(|item| item.range.end <= range.start)) else {
+        return Ok(());
+    };
+    shape::shape(
+        &fonts[usize::from(item.font)],
+        text,
+        bytes(&(range.start..line_break_start(text, &range))),
+        &item.properties(),
+        glyphs,
+    )
+    .map_err(shaping_error)
+}
+
+/// Returns the advance of the glyphs in `glyphs` whose cluster starts before `content_end`.
+fn content_width(glyphs: &[ShapedGlyph], content_end: u32) -> f64 {
+    glyphs
+        .iter()
+        .filter(|glyph| glyph.cluster < content_end)
+        .map(|glyph| f64::from(glyph.x_advance))
+        .sum()
+}
+
+/// Returns the glyph's ink and color, reading them from the font the first time.
+///
+/// The ink comes from the glyph's outline or image. A glyph that the font draws from an `SVG `
+/// document, whose artwork read-fonts does not measure, covers the font's bounding box instead.
+fn glyph_info(
+    cache: &mut HashMap<u32, GlyphInfo, BuildHasherDefault<GlyphKeyHasher>>,
+    instance: &FontInstance,
+    font: u16,
+    glyph: u16,
+) -> GlyphInfo {
+    *cache
+        .entry(u32::from(font) << 16 | u32::from(glyph))
+        .or_insert_with(|| {
+            let model = instance.font.model();
+            let scale = instance.point_size / f32::from(model.units_per_em().max(1));
+            let extents = if instance.font.has_svg_document(glyph) {
+                None
+            } else {
+                model.glyph_metrics().extents(GlyphId::from(glyph))
+            };
+            let ink = match extents {
+                Some(extents) if extents.width > 0.0 || extents.height > 0.0 => Some((
+                    extents.y_bearing * scale,
+                    (extents.y_bearing - extents.height) * scale,
+                )),
+                Some(_) => None,
+                None => {
+                    let bounds = model.metrics().bounds;
+                    Some((
+                        font_units(bounds.y_max) * scale,
+                        font_units(bounds.y_min) * scale,
+                    ))
+                }
+            };
+            let ink = if instance.font.has_bitmap(glyph) {
+                let (ascender, descender, _) = vertical_metrics(model);
+                let (ascent, descent) = (narrow(ascender) * scale, narrow(descender) * scale);
+                Some(ink.map_or((ascent, descent), |(highest, lowest)| {
+                    (highest.max(ascent), lowest.min(descent))
+                }))
+            } else {
+                ink
+            };
+            GlyphInfo {
+                ink,
+                color: instance.font.is_color_glyph(glyph),
+            }
+        })
+}
+
+/// Returns the height above the baseline and the depth below it of the line in `range`, from
+/// the fonts of the style runs that it holds.
+fn line_metrics(runs: &[StyleRun], fonts: &[FontInstance], range: Range<u32>) -> (f32, f32) {
+    let first = runs.partition_point(|run| run.range.end <= range.start);
+    let mut ascent = 0.0_f32;
+    let mut below = 0.0_f32;
+    for run in runs[first..]
+        .iter()
+        .take_while(|run| run.range.start < range.end)
+    {
+        let instance = &fonts[usize::from(run.font)];
+        let model = instance.font.model();
+        let units_per_em = f64::from(model.units_per_em().max(1));
+        let (ascender, descender, line_gap) = vertical_metrics(model);
+        let points = |units: f64| units * f64::from(instance.point_size) / units_per_em;
+        ascent = ascent.max(narrow(points(ascender).round()));
+        below = below.max(narrow(
+            points(-descender).round() + points(line_gap).max(0.0),
+        ));
+    }
+    (ascent, below)
+}
+
+/// Returns the ascender, the descender and the line gap of a font in font units, from its `hhea`
+/// table, then its `OS/2` table, then the box around its glyphs, or one em above the baseline.
+fn vertical_metrics(model: &model::Font) -> (f64, f64, f64) {
+    let metrics = model.metrics();
+    let bounds = metrics.bounds;
+    metrics.hhea_line.or(metrics.typo_line).map_or(
+        if bounds.y_max > bounds.y_min {
+            (bounds.y_max.to_f64(), bounds.y_min.to_f64(), 0.0)
+        } else {
+            (f64::from(model.units_per_em().max(1)), 0.0, 0.0)
+        },
+        |line| {
+            (
+                line.ascender.to_f64(),
+                line.descender.to_f64(),
+                line.line_gap.to_f64(),
+            )
+        },
+    )
+}
+
+/// Whether a character hangs past the end of a line when only such characters follow it.
+///
+/// These are the characters with the Unicode `White_Space` property, other than the tab, the
+/// figure space and the narrow no-break space, which TextKit counts toward the width, the
+/// invisible characters that rule L1 treats as whitespace, such as a zero-width space, and the
+/// directional marks U+061C, U+200E and U+200F, which are invisible too. A boundary neutral hangs
+/// only when it is a default ignorable code point, which shaping hides, so a control character
+/// such as U+001B or a noncharacter such as U+FFFF does not, because it shapes to a glyph.
+fn hangs(character: char) -> bool {
+    match character {
+        '\u{0A}'..='\u{0D}'
+        | ' '
+        | '\u{85}'
+        | '\u{A0}'
+        | '\u{1680}'
+        | '\u{2000}'..='\u{2006}'
+        | '\u{2008}'..='\u{200A}'
+        | '\u{2028}'
+        | '\u{2029}'
+        | '\u{205F}'
+        | '\u{3000}'
+        | '\u{061C}'
+        | '\u{200E}'
+        | '\u{200F}' => true,
+        '\t' | '\u{2007}' | '\u{202F}' => false,
+        _ => match CodePointMapData::<BidiClass>::new().get(character) {
+            BidiClass::BoundaryNeutral => {
+                CodePointSetData::new::<DefaultIgnorableCodePoint>().contains(character)
+            }
+            class => resets_at_line_end(class),
+        },
+    }
+}
+
+/// Whether a character always ends the line it stands on, as a line feed does.
+fn ends_line(character: char) -> bool {
+    matches!(
+        character,
+        '\n' | '\u{0B}' | '\u{0C}' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}'
+    )
+}
+
+/// Returns where the characters that end a line start at the end of `range`, or the end of
+/// `range` when it ends with none.
+fn line_break_start(text: &str, range: &Range<u32>) -> u32 {
+    let breaks: usize = text[bytes(range)]
+        .chars()
+        .rev()
+        .take_while(|&character| ends_line(character))
+        .map(char::len_utf8)
+        .sum();
+    range.end - offset_of(breaks)
+}
+
+/// How rule L1 treats a grapheme cluster, from the bidi classes of its characters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Reset {
+    /// Every character is whitespace, which takes the paragraph's level when only whitespace or
+    /// a separator follows it.
+    Whitespace,
+    /// A character is neither whitespace nor a separator, so the cluster keeps its level.
+    Content,
+    /// A character is a segment or paragraph separator, which takes the paragraph's level with
+    /// the whitespace before it.
+    Separator,
+}
+
+impl Reset {
+    fn of(class: BidiClass) -> Self {
+        if matches!(
+            class,
+            BidiClass::SegmentSeparator | BidiClass::ParagraphSeparator
+        ) {
+            Self::Separator
+        } else if resets_at_line_end(class) {
+            Self::Whitespace
+        } else {
+            Self::Content
+        }
+    }
+
+    /// Adds the cluster in `cluster` to the separators, or to the whitespace that starts at
+    /// `whitespace_start`.
+    fn apply(
+        self,
+        cluster: Range<u32>,
+        whitespace_start: &mut Option<u32>,
+        separators: &mut Vec<Range<u32>>,
+    ) {
+        match self {
+            Self::Whitespace => {
+                whitespace_start.get_or_insert(cluster.start);
+            }
+            Self::Content => *whitespace_start = None,
+            Self::Separator => {
+                let start = whitespace_start.take().unwrap_or(cluster.start);
+                push_merged(separators, start..cluster.end);
+            }
+        }
+    }
+}
+
+/// Whether rule L1 gives a character of `class` the paragraph's level when only such characters
+/// follow it on the line.
+fn resets_at_line_end(class: BidiClass) -> bool {
+    matches!(
+        class,
+        BidiClass::WhiteSpace
+            | BidiClass::LeftToRightIsolate
+            | BidiClass::RightToLeftIsolate
+            | BidiClass::FirstStrongIsolate
+            | BidiClass::PopDirectionalIsolate
+            | BidiClass::BoundaryNeutral
+            | BidiClass::LeftToRightEmbedding
+            | BidiClass::RightToLeftEmbedding
+            | BidiClass::LeftToRightOverride
+            | BidiClass::RightToLeftOverride
+            | BidiClass::PopDirectionalFormat
+    )
+}
+
+/// Adds `range` to `ranges`, joining it with the last range when the two meet.
+fn push_merged(ranges: &mut Vec<Range<u32>>, range: Range<u32>) {
+    match ranges.last_mut() {
+        Some(last) if last.end >= range.start => last.end = last.end.max(range.end),
+        _ => ranges.push(range),
+    }
+}
+
+/// Returns the glyphs in `glyphs` of `source` whose clusters start inside `range`, which lie
+/// next to each other because clusters only grow, or only shrink in right-to-left text.
+fn cluster_slice(
+    source: &[ShapedGlyph],
+    glyphs: Range<usize>,
+    right_to_left: bool,
+    range: Range<u32>,
+) -> Range<usize> {
+    let slice = &source[glyphs.clone()];
+    let (start, end) = if right_to_left {
+        (
+            slice.partition_point(|glyph| glyph.cluster >= range.end),
+            slice.partition_point(|glyph| glyph.cluster >= range.start),
+        )
+    } else {
+        (
+            slice.partition_point(|glyph| glyph.cluster < range.start),
+            slice.partition_point(|glyph| glyph.cluster < range.end),
+        )
+    };
+    glyphs.start + start..glyphs.start + end
+}
+
+fn check_style(style: &ParagraphStyle) -> Result<(), Error> {
+    let valid = style.width >= 0.0
+        && style.minimum_line_height.is_finite()
+        && style.minimum_line_height >= 0.0
+        && style.line_spacing.is_finite()
+        && style.line_spacing >= 0.0;
+    if valid {
+        Ok(())
+    } else {
+        Err(Error::InvalidStyle)
+    }
+}
+
+fn check_runs(text: &str, runs: &[StyleRun], fonts: &[FontInstance]) -> Result<(), Error> {
+    let mut expected = 0;
+    for run in runs {
+        let valid = run.range.start == expected
+            && run.range.end > run.range.start
+            && text.is_char_boundary(index(run.range.end))
+            && usize::from(run.font) < fonts.len();
+        if !valid {
+            return Err(Error::InvalidRuns);
+        }
+        expected = run.range.end;
+    }
+    if index(expected) == text.len() {
+        Ok(())
+    } else {
+        Err(Error::InvalidRuns)
+    }
+}
+
+fn shaping_error(error: shape::Error) -> Error {
+    match error {
+        shape::Error::InvalidRange => Error::InvalidRuns,
+        shape::Error::InvalidPointSize => Error::InvalidPointSize,
+        _ => Error::Shaping,
+    }
+}
+
+fn is_right_to_left(level: u8) -> bool {
+    level % 2 == 1
+}
+
+/// Returns whether content that advances by `advance` points fits `width`. Its edges span the
+/// magnitude of the advance, which glyphs with negative advances can make negative, and the
+/// comparison uses `f32`, the precision of the display list.
+fn fits_width(advance: f64, width: f32) -> bool {
+    narrow(advance.abs()) <= width
+}
+
+/// Converts a position in points to the `f32` that the display list holds.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a position past f32's range becomes infinite, which the layout reports as an error"
+)]
+fn narrow(value: f64) -> f32 {
+    value as f32
+}
+
+/// Converts a font unit value to `f32`.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "font unit values come from 16-bit fields and their variations, far inside f32's range"
+)]
+fn font_units(value: F48Dot16) -> f32 {
+    value.to_f64() as f32
+}
+
+/// Converts a range of byte offsets to the `usize` range that indexes the text.
+fn bytes(range: &Range<u32>) -> Range<usize> {
+    index(range.start)..index(range.end)
+}
+
+/// Converts a byte offset to the `usize` that indexes the text.
+fn index(offset: u32) -> usize {
+    usize::try_from(offset).unwrap_or(usize::MAX)
+}
+
+/// Converts a byte offset inside text that [`Typesetter::lay_out`] has checked to be shorter than
+/// 4 GiB.
+fn offset_of(offset: usize) -> u32 {
+    u32::try_from(offset).unwrap_or(u32::MAX)
+}
+
+/// Converts an index into a line group's arrays, which hold at most a few thousand entries.
+fn index_of(index: usize) -> u32 {
+    u32::try_from(index).unwrap_or(u32::MAX)
+}

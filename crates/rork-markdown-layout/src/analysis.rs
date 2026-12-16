@@ -1,5 +1,5 @@
-//! Text analysis with `parley_engine`, which finds where the lines of a text can break and the
-//! bidi level of each character.
+//! Text analysis with `parley_engine`, which finds where the lines of a text can break, the bidi
+//! level and script of each character, and the text's grapheme clusters.
 //!
 //! Break opportunities follow UAX #14 through ICU4X's line segmenter, with one change that keeps
 //! a Korean word whole, as TextKit's Hangul word priority does. A Hangul character has no
@@ -19,6 +19,13 @@
 //! treats each of its overrides as an embedding of the same direction, so the characters inside
 //! keep their own directions instead of taking the override's.
 //!
+//! Each character takes a script by UAX #24, and a character whose script is Common, Inherited or
+//! Unknown takes the script of the character before it in its paragraph, or of the first character
+//! after it that has a script of its own when it starts the paragraph. A later paragraph therefore
+//! never changes the scripts of an earlier one. Each grapheme cluster takes the script of its
+//! first character that has a script of its own, such as a Devanagari vowel sign after a dotted
+//! circle, so the shaping of one cluster never splits between two scripts.
+//!
 //! Every behavior of `parley_engine` and ICU4X that this module describes is that of
 //! `parley_engine` 0.14.0 and `icu_segmenter` 2.4.0, and TextKit's paragraphs are those that
 //! `NSString` finds on macOS 27.0.1, all observed on 2026-12-16.
@@ -26,8 +33,8 @@
 use std::fmt;
 use std::ops::Range;
 
-use icu_properties::CodePointMapData;
 use icu_properties::props::{BidiClass, LineBreak, Script};
+use icu_properties::{CodePointMapData, PropertyNamesShort, PropertyNamesShortBorrowed};
 use parley_engine::{AnalysisDataSources, AnalysisOptions, BaseDirection};
 
 use crate::display_list::WritingDirection;
@@ -59,6 +66,16 @@ pub struct LevelRun {
     pub level: u8,
 }
 
+/// A run of characters that share one script, which shaping takes as the script of its text.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ScriptRun {
+    /// The run's bytes in the analyzed text.
+    pub range: Range<u32>,
+    /// The script's ISO 15924 code, such as `*b"Latn"`, or `*b"Zyyy"` when no character of the
+    /// run's paragraph has a script of its own.
+    pub script: [u8; 4],
+}
+
 /// Why text cannot be analyzed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -77,13 +94,14 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// The paragraph directions, break opportunities and level runs of a text, which
-/// [`Analyzer::analyze`] fills in.
+/// The results of analyzing a text, which [`Analyzer::analyze`] fills in and line layout reads.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Analysis {
     paragraph_directions: Vec<ParagraphDirection>,
     break_opportunities: Vec<BreakOpportunity>,
     level_runs: Vec<LevelRun>,
+    script_runs: Vec<ScriptRun>,
+    grapheme_boundaries: Vec<u64>,
 }
 
 impl Analysis {
@@ -124,6 +142,72 @@ impl Analysis {
     #[must_use]
     pub fn level_runs(&self) -> &[LevelRun] {
         &self.level_runs
+    }
+
+    /// The script runs of the text in logical order, which together cover all of it. Each
+    /// paragraph starts a new run, and empty text has none.
+    #[must_use]
+    pub fn script_runs(&self) -> &[ScriptRun] {
+        &self.script_runs
+    }
+
+    /// Whether a grapheme cluster starts or ends at `offset`, a byte offset in the analyzed text.
+    ///
+    /// Both ends of the text are boundaries, and an offset past its end is none. Empty text has
+    /// no grapheme clusters and so no boundaries.
+    #[must_use]
+    pub fn is_grapheme_boundary(&self, offset: u32) -> bool {
+        let word = usize::try_from(offset / 64).unwrap_or(usize::MAX);
+        self.grapheme_boundaries
+            .get(word)
+            .is_some_and(|bits| bits & (1 << (offset % 64)) != 0)
+    }
+
+    /// Adds the character in `character`, of the paragraph that starts at `paragraph_start`, to
+    /// the script runs. `code` is the script that the character gives its grapheme cluster, which
+    /// starts at `cluster_start`, or `None` when it gives none, and a cluster that takes a script
+    /// after its first character moves into a run of that script as a whole.
+    fn add_to_script_runs(
+        &mut self,
+        character: Range<u32>,
+        (paragraph_start, cluster_start): (u32, u32),
+        code: Option<[u8; 4]>,
+    ) {
+        let end = character.end;
+        let run = self
+            .script_runs
+            .last_mut()
+            .filter(|run| run.range.end > paragraph_start);
+        match (run, code) {
+            (Some(run), None) => run.range.end = end,
+            (Some(run), Some(code)) if run.script == code => run.range.end = end,
+            (Some(run), Some(code)) if run.script == COMMON => {
+                run.range.end = end;
+                run.script = code;
+            }
+            (Some(run), Some(code)) if run.range.start < cluster_start => {
+                run.range.end = cluster_start;
+                self.script_runs.push(ScriptRun {
+                    range: cluster_start..end,
+                    script: code,
+                });
+            }
+            (Some(run), Some(code)) => {
+                run.range.end = end;
+                run.script = code;
+            }
+            (None, code) => self.script_runs.push(ScriptRun {
+                range: character,
+                script: code.unwrap_or(COMMON),
+            }),
+        }
+    }
+
+    fn mark_grapheme_boundary(&mut self, offset: u32) {
+        let word = usize::try_from(offset / 64).unwrap_or(usize::MAX);
+        if let Some(bits) = self.grapheme_boundaries.get_mut(word) {
+            *bits |= 1 << (offset % 64);
+        }
     }
 }
 
@@ -192,12 +276,18 @@ impl Analyzer {
         analysis.paragraph_directions.clear();
         analysis.break_opportunities.clear();
         analysis.level_runs.clear();
+        analysis.script_runs.clear();
+        analysis.grapheme_boundaries.clear();
+        if !text.is_empty() {
+            analysis.grapheme_boundaries.resize(text.len() / 64 + 1, 0);
+        }
         let mut start = 0;
         while start < text.len() {
             let end = paragraph_end(text, start);
             self.analyze_paragraph(text, start..end, &options, analysis);
             start = end;
         }
+        analysis.mark_grapheme_boundary(byte_offset(text.len()));
         Ok(())
     }
 
@@ -243,11 +333,14 @@ impl Analyzer {
             });
         }
         let line_breaks = CodePointMapData::<LineBreak>::new();
+        let script_names = PropertyNamesShort::<Script>::new();
         let levels = self.analysis.bidi_levels();
         let mut mandatory_at = None;
         let mut after_hangul_cluster = false;
         let mut after_complex_context = false;
         let mut characters = paragraph.char_indices().peekable();
+        let mut cluster_start = 0;
+        let mut cluster_has_script = false;
         let mut index = 0;
         while let Some((start, character)) = characters.next() {
             let offset = byte_offset(range.start + start);
@@ -277,6 +370,22 @@ impl Analyzer {
                 mandatory_at = Some(end);
             }
 
+            if grapheme_start {
+                analysis.mark_grapheme_boundary(offset);
+                cluster_start = offset;
+                cluster_has_script = false;
+            }
+            let script = info.map_or(Script::Unknown, |info| info.script);
+            let code = (!cluster_has_script
+                && !matches!(script, Script::Common | Script::Inherited | Script::Unknown))
+            .then(|| script_code(script_names, script));
+            cluster_has_script |= code.is_some();
+            analysis.add_to_script_runs(
+                offset..end,
+                (byte_offset(range.start), cluster_start),
+                code,
+            );
+
             let level = levels.get(index).map_or(0, |level| level.to_u8());
             match analysis.level_runs.last_mut() {
                 Some(run) if run.level == level || !grapheme_start => run.range.end = end,
@@ -304,6 +413,17 @@ enum DirectionalStatus {
     Embedding,
     Override,
     Isolate,
+}
+
+/// The ISO 15924 code of the script Common.
+const COMMON: [u8; 4] = *b"Zyyy";
+
+/// Returns the ISO 15924 code of `script`, or that of Common when ICU4X has none for it.
+fn script_code(names: PropertyNamesShortBorrowed<'static, Script>, script: Script) -> [u8; 4] {
+    names
+        .get(script)
+        .and_then(|name| name.as_bytes().try_into().ok())
+        .unwrap_or(COMMON)
 }
 
 /// The most isolates that the directional overrides of one paragraph can hold before the

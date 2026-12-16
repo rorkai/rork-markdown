@@ -205,21 +205,35 @@ impl Font {
     /// Color Emoji also holds glyphs that are not color glyphs.
     #[must_use]
     pub fn is_color_glyph(&self, glyph: u16) -> bool {
-        let glyph = GlyphId::from(glyph);
+        self.has_bitmap(glyph)
+            || self
+                .font
+                .tables()
+                .colr()
+                .is_ok_and(|colr| has_colr_layers(&colr, GlyphId::from(glyph)))
+            || self.has_svg_document(glyph)
+    }
+
+    /// Returns whether the font has an image for `glyph` in its `sbix` or `CBDT` table, as
+    /// [`Self::is_color_glyph`] counts one.
+    pub(crate) fn has_bitmap(&self, glyph: u16) -> bool {
+        let id = GlyphId::from(glyph);
         let tables = self.font.tables();
-        tables.sbix().is_ok_and(|sbix| has_sbix_image(&sbix, glyph))
+        tables.sbix().is_ok_and(|sbix| has_sbix_image(&sbix, id))
             || tables.cblc().is_ok_and(|cblc| {
                 tables
                     .cbdt()
-                    .is_ok_and(|cbdt| has_cbdt_image(&cblc, &cbdt, glyph))
+                    .is_ok_and(|cbdt| has_cbdt_image(&cblc, &cbdt, id))
             })
-            || tables
-                .colr()
-                .is_ok_and(|colr| has_colr_layers(&colr, glyph))
-            || tables.svg().is_ok_and(|svg| {
-                svg.glyph_data(glyph)
-                    .is_some_and(|document| !document.is_empty())
-            })
+    }
+
+    /// Returns whether the font has a document for `glyph` in its `SVG ` table that is not
+    /// empty.
+    pub(crate) fn has_svg_document(&self, glyph: u16) -> bool {
+        self.font.tables().svg().is_ok_and(|svg| {
+            svg.glyph_data(GlyphId::from(glyph))
+                .is_some_and(|document| !document.is_empty())
+        })
     }
 }
 
