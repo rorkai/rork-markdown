@@ -81,6 +81,7 @@ package final class GlyphAtlas {
     private var nextPage = 0
     private var nextFrame = 0
     private var framesInFlight: Set<Int> = []
+    private var pagesSampledByFrame: [Int: Set<Int>] = [:]
     private static let openPageLimit = 4
 
     /// Creates an empty atlas.
@@ -113,13 +114,19 @@ package final class GlyphAtlas {
 
     /// Starts a frame whose command buffer tells the atlas when the GPU finishes it.
     ///
+    /// The command buffer keeps the atlas, and with it every page the frame samples, alive until
+    /// the GPU completes the buffer. A buffer made with
+    /// `makeCommandBufferWithUnretainedReferences()` therefore never samples a released texture.
+    ///
     /// - Parameter commandBuffer: The command buffer that the frame's drawing goes into. Commit
     ///   it, or the pages that the frame samples stay in the atlas for good.
     /// - Returns: The frame to pass to ``entry(for:in:)``.
     package func beginFrame(commandBuffer: any MTLCommandBuffer) -> GlyphAtlasFrame {
         let frame = beginFrame()
-        commandBuffer.addCompletedHandler { _ in
-            frame.noteCompleted()
+        commandBuffer.addCompletedHandler { [self] _ in
+            withExtendedLifetime(self) {
+                frame.noteCompleted()
+            }
         }
         return frame
     }
@@ -127,16 +134,15 @@ package final class GlyphAtlas {
     /// Starts a frame, and first evicts pages over the budget, least recently sampled first.
     ///
     /// Call ``GlyphAtlasFrame/noteCompleted()`` once the GPU finishes the frame. Until then, the
-    /// pages that it sampled stay in the atlas. The atlas keeps every page that the oldest frame
-    /// in flight or a later frame sampled. When frames complete in the order they start, as they
-    /// do on one command queue, those are exactly the pages that frames in flight sample. If a
-    /// later frame completes first, its pages stay until the older frames complete too.
+    /// pages that it sampled stay in the atlas. A page that no frame in flight sampled can be
+    /// evicted, whatever order the frames complete in.
     package func beginFrame() -> GlyphAtlasFrame {
         for serial in completions.serials.withLock({ serials in
             defer { serials.removeAll() }
             return serials
         }) {
             framesInFlight.remove(serial)
+            pagesSampledByFrame[serial] = nil
         }
         evict(isColor: false, toFit: grayBudget)
         evict(isColor: true, toFit: colorBudget)
@@ -154,8 +160,8 @@ package final class GlyphAtlas {
     ///   tries again.
     package func entry(for key: GlyphKey, in frame: GlyphAtlasFrame) -> Entry? {
         if let entry = entries[key] {
-            if let page = entry.page {
-                pages[page]?.noteSampled(by: frame)
+            if let identifier = entry.page, let page = pages[identifier] {
+                noteSampled(page, by: frame)
             }
             return entry
         }
@@ -185,7 +191,7 @@ package final class GlyphAtlas {
             bytesPerRow: bitmap.bytesPerRow
         )
         page.keys.append(key)
-        page.noteSampled(by: frame)
+        noteSampled(page, by: frame)
         let entry = Entry(page: page.identifier, x: x, y: y, metrics: metrics)
         entries[key] = entry
         return entry
@@ -203,8 +209,15 @@ package final class GlyphAtlas {
         guard let page = pages[identifier] else {
             return nil
         }
-        page.noteSampled(by: frame)
+        noteSampled(page, by: frame)
         return page.texture
+    }
+
+    private func noteSampled(_ page: Page, by frame: GlyphAtlasFrame) {
+        page.noteSampled(by: frame)
+        if framesInFlight.contains(frame.serial) {
+            pagesSampledByFrame[frame.serial, default: []].insert(page.identifier)
+        }
     }
 
     private func space(width: Int, height: Int, isColor: Bool) -> (Page, Int, Int)? {
@@ -258,9 +271,11 @@ package final class GlyphAtlas {
         guard (isColor ? colorAllocatedSize : grayAllocatedSize) > budget else {
             return
         }
-        let oldestInFlight = framesInFlight.min() ?? Int.max
+        let pinned = framesInFlight.reduce(into: Set<Int>()) { pinned, serial in
+            pinned.formUnion(pagesSampledByFrame[serial] ?? [])
+        }
         let candidates = pages.values
-            .filter { $0.isColor == isColor && $0.lastFrame < oldestInFlight }
+            .filter { $0.isColor == isColor && !pinned.contains($0.identifier) }
             .sorted { $0.lastFrame < $1.lastFrame }
         for page in candidates where (isColor ? colorAllocatedSize : grayAllocatedSize) > budget {
             pages[page.identifier] = nil

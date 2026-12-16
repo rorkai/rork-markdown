@@ -93,6 +93,38 @@ func reusedVerticesKeepTheirPagesRecent() throws {
 }
 
 @MainActor
+@Test("A frame still in flight does not keep pages that only completed frames sampled")
+func completedFramesReleaseTheirOwnPages() throws {
+    let atlas = try TestAtlas(pageBudget: 1)
+    _ = atlas.atlas.beginFrame()
+    let frame = atlas.atlas.beginFrame()
+    let sampled = try atlas.entries(for: "abcdefghijklmnopqrstuvwxyz", in: frame)
+    let pages = Set(sampled.compactMap(\.1.page))
+    frame.noteCompleted()
+    _ = atlas.atlas.beginFrame()
+    #expect(pages.count > 1)
+    #expect(atlas.atlas.evictionCount == pages.count - 1)
+    #expect(atlas.atlas.grayAllocatedSize <= atlas.pageBytes)
+}
+
+@MainActor
+@Test("A frame's command buffer keeps the atlas alive until the GPU completes it")
+func commandBuffersKeepTheAtlasAlive() throws {
+    let device = try #require(MTLCreateSystemDefaultDevice())
+    let queue = try #require(device.makeCommandQueue())
+    let commandBuffer = try #require(queue.makeCommandBufferWithUnretainedReferences())
+    weak var released: GlyphAtlas?
+    do {
+        let atlas = try TestAtlas(pageBudget: 1)
+        released = atlas.atlas
+        _ = atlas.atlas.beginFrame(commandBuffer: commandBuffer)
+    }
+    #expect(released != nil)
+    commandBuffer.commit()
+    commandBuffer.waitUntilCompleted()
+}
+
+@MainActor
 @Test("A glyph taller than a page gets a page of exactly its own width and height")
 func tallGlyphsGetPagesOfTheirOwnSize() throws {
     let atlas = try TestAtlas(pageBudget: 1)
