@@ -1,6 +1,6 @@
 # Display list format
 
-The core's text layout describes each laid-out paragraph as a display list, which a platform renderer draws and which the core's geometry queries read. This document specifies version 1.0 of that format. The reader and the writer in `crates/rork-markdown-layout` implement it, and the cases in `fixtures/display-lists` let a reader in another language check itself against them.
+The core's text layout describes each laid-out paragraph as a display list, which a platform renderer draws and which the core's geometry queries read. This document specifies version 1.0 of that format. The reader and the writer in `crates/rork-markdown-layout` implement it, and so does the reader `LineGroup` in the Swift package. The cases in `fixtures/display-lists` let a reader in another language check itself against them.
 
 Version 1.0 is a draft until the library's first release, and until then it changes without a new version number. From that release on, a change to the meaning of any byte changes the version, as [Versions](#versions) describes.
 
