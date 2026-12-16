@@ -16,8 +16,9 @@ package struct GlyphRun: Sendable {
 
     /// The color of outline glyphs, whose alpha is also the opacity of color glyphs.
     ///
-    /// A color without RGB components, such as a pattern color, draws outline glyphs in black
-    /// with the color's alpha.
+    /// The renderer clamps each component to sRGB, as a Core Graphics context in sRGB does. A
+    /// color without RGB components, such as a pattern color, draws outline glyphs in black with
+    /// the color's alpha.
     package var color: UIColor
 
     /// Creates a run.
@@ -97,7 +98,8 @@ package final class GlyphRenderer {
     ///
     /// - Parameters:
     ///   - runs: The runs to draw, in points from the top left of the color attachment.
-    ///   - viewportSize: The size of the color attachment in points.
+    ///   - viewportSize: The size of the color attachment in points. The renderer sets the
+    ///     encoder's viewport to cover all of it.
     ///   - scale: The number of pixels of the color attachment in a point. If it is not a whole
     ///     number from 1 to 255, the renderer draws nothing.
     ///   - commandBuffer: The command buffer that `renderCommandEncoder` belongs to. Commit it, or
@@ -121,7 +123,11 @@ package final class GlyphRenderer {
             appendQuads(of: run, scale: pixelsPerPoint, in: frame, to: &batches)
         }
         let count = batches.reduce(0) { $0 + $1.quads.count }
-        guard count > 0, let buffer = vertexBuffer(holding: count) else {
+        guard count > 0 else {
+            freeBuffers.removeAll()
+            return
+        }
+        guard let buffer = vertexBuffer(holding: count) else {
             return
         }
         nextFrame += 1
@@ -138,6 +144,16 @@ package final class GlyphRenderer {
             Float(viewportSize.height * scale)
         )
         renderCommandEncoder.setRenderPipelineState(pipelineState)
+        renderCommandEncoder.setViewport(
+            MTLViewport(
+                originX: 0,
+                originY: 0,
+                width: Double(viewportPixels.x),
+                height: Double(viewportPixels.y),
+                znear: 0,
+                zfar: 1
+            )
+        )
         renderCommandEncoder.setVertexBytes(
             &viewportPixels,
             length: MemoryLayout<SIMD2<Float>>.size,
@@ -255,7 +271,10 @@ package final class GlyphRenderer {
         var blue: CGFloat = 0
         var alpha: CGFloat = 0
         if color.getRed(&red, green: &green, blue: &blue, alpha: &alpha) {
-            return SIMD4(Float(red), Float(green), Float(blue), Float(alpha))
+            return SIMD4(Float(red), Float(green), Float(blue), Float(alpha)).clamped(
+                lowerBound: .zero,
+                upperBound: .one
+            )
         }
         let cgColor = color.cgColor
         guard
@@ -266,7 +285,7 @@ package final class GlyphRenderer {
         else {
             return SIMD4(0, 0, 0, Float(cgColor.alpha))
         }
-        return SIMD4(components.map { Float($0) })
+        return SIMD4(components.map { Float($0) }).clamped(lowerBound: .zero, upperBound: .one)
     }
 }
 

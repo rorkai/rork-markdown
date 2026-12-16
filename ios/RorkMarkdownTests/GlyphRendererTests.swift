@@ -91,7 +91,7 @@ func commandBuffersKeepTheRendererAlive() async throws {
         )
         encoder.endEncoding()
     }
-    #expect(released != nil)
+    try #require(released != nil)
     commitAndWait(commandBuffer)
 }
 
