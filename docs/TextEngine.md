@@ -1,6 +1,6 @@
 # Text engine
 
-This document designs the text engine that replaces TextKit 2 in the iOS renderer. It is a proposal, and nothing in the repository implements it yet. [AGENTS.md](../AGENTS.md) and [Engineering.md](Engineering.md) still settle TextKit 2, and the steps in [Migration](#migration) change those lines as they go.
+This document designs the text engine that replaces TextKit 2 in the iOS renderer. It is a proposal. The repository holds the glyph rasterizer, the atlas and the shaders that [Drawing on iOS](#drawing-on-ios) describes, and no surface draws with them yet. [AGENTS.md](../AGENTS.md) and [Engineering.md](Engineering.md) still settle TextKit 2, and the steps in [Migration](#migration) change those lines as they go.
 
 It is written for a reader who knows how text engines shape, break and draw text but does not know this repository. Each section states a decision and the alternatives it rejects. [TextEngineMeasurements.md](TextEngineMeasurements.md) owns the measurements. It lists each risk with the measurement that shows it and the bar it must meet, the budgets set before anything is measured, and the numbers measured so far. [Open decisions](#open-decisions) lists what those numbers still have to settle.
 
@@ -326,11 +326,11 @@ The text of a code card does not draw into the surface's layer. A card scrolls s
 
 ### Shaders
 
-The package has no Metal code today. Xcode builds `.metal` sources only with the Metal Toolchain, which has been a separate download since Xcode 26 ([Apple](https://developer.apple.com/documentation/xcode/downloading-and-installing-additional-xcode-components), read 2026-12-15). An app that adds the package must not need it. The renderer therefore compiles its shaders from source at run time, off the main thread, when the first renderer is created. Until the pipelines are ready, a surface draws with the Core Graphics path. A host learns that text can draw when the renderer's asynchronous initializer returns, as [Drawing](#drawing) shows. The prototype measures the compile on a cold launch.
+Xcode builds `.metal` sources only with the Metal Toolchain, which has been a separate download since Xcode 26 ([Apple](https://developer.apple.com/documentation/xcode/downloading-and-installing-additional-xcode-components), read 2026-12-15). An app that adds the package must not need it. The renderer therefore compiles its shaders from source at run time, off the main thread, when the first renderer is created. Until the pipelines are ready, a surface draws with the Core Graphics path. A host learns that text can draw when the renderer's asynchronous initializer returns, as [Drawing](#drawing) shows. The prototype measures the compile on a cold launch.
 
 A precompiled Metal library was the alternative. It costs nothing at launch, but the repository would carry a binary that CI must rebuild and compare, and CI would need the toolchain.
 
-Metal Shading Language is a dialect of C++, which [AGENTS.md](../AGENTS.md) does not allow. The step that adds the shaders also adds a named exception for the shader source of the iOS renderer. Before that step, a check confirms that the hosted CI runner's simulator has a Metal device that draws the same pixels as a local Mac.
+Metal Shading Language is a dialect of C++, so [AGENTS.md](../AGENTS.md) names the shader source as an exception to its rule against C and C++. A test draws glyphs with the shaders and compares every pixel with the rasterizer's bitmaps. It passes on the simulators of the hosted CI runner as it does on a local Mac (2026-12-16).
 
 ### Drawing without Metal
 
@@ -511,7 +511,7 @@ The new renderer arrives in seven steps. Each step can be verified on its own an
 
 1. Dependencies. Each dependency arrives in a pull request of its own with the part of the layout crate that uses it, so this step is several pull requests. Each is verified by its build, its size and its license. Nothing links the crate yet.
 2. Layout. The display lists, the geometry queries, streaming, and the iOS font provider and break iterator land with their Rust tests. Engineering.md names the exception for the work of an append to an open paragraph, with its bound. The golden tests compare line ranges, advances and carets with TextKit, but no pixels, because nothing draws yet. The FFI crate links the crate, and the renderer does not call it.
-3. Drawing. The decisions that block this step close first. The Metal renderer, the Core Graphics path and the shaders land behind a runtime switch in SPI, which is off by default, together with the pixel goldens and the drawing baseline test. AGENTS.md gains the exception for the shader source.
+3. Drawing. The decisions that block this step close first. The Metal renderer, the Core Graphics path and the shaders land behind a runtime switch in SPI, which is off by default, together with the pixel goldens and the drawing baseline test.
 4. Interaction. Selection, hit testing and accessibility move to the core's geometry behind the same switch, and the embedding API lands as SPI. The selection tests run against both engines.
 5. Default. The new renderer becomes the default when the phone run passes the matrix and the budgets of [TextEngineMeasurements.md](TextEngineMeasurements.md) and each accessibility setting works with it. AGENTS.md and Engineering.md stop naming TextKit 2. One release ships with the new renderer as the default and TextKit behind the runtime switch, so an app can switch back without waiting for a library release.
 6. TextKit leaves. The comparison with TextKit becomes a report, and the engine's own goldens gate. The Core Text shaper stays as a runtime fallback if HarfRust shapes on iOS.

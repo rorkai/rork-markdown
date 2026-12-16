@@ -4,7 +4,7 @@ rork-markdown is a native Markdown renderer for streaming text on iOS and Androi
 
 These choices are settled. A Rust core under `crates/` holds the parser, the streaming state and TeX math, and exposes them through a C ABI. The Swift package renders on top of it with TextKit 2, uses Swift 6 with complete strict concurrency checking, supports iOS 26 and later and builds with Swift Package Manager. The Android library builds with Gradle and the Android Gradle Plugin into an AAR, and its renderer can use the same core later.
 
-The repository contains no C or C++ of its own. The one exception is the C header that cbindgen generates for the core, which holds only declarations. Rust crates take no build dependency on C either, such as `cc`, `cmake` or `bindgen`. The top-level folders are settled too. `crates/` holds only Rust, `ios/` holds the Swift package's sources, tests and demo apps, and `android/` holds the Gradle project. `xtask/` holds the repository checks that every platform shares, as a Rust crate that `cargo xtask` runs. Fixtures that tests in more than one language read live in `fixtures/`. `Package.swift` stays at the root, because Swift Package Manager installs a package by URL only from there. Beyond these choices the architecture is open, so treat the code inside these folders as a placeholder, not a design.
+The repository contains no C or C++ of its own. The C header that cbindgen generates for the core is one exception, and it holds only declarations. The other is the Metal Shading Language source of the iOS renderer's shaders in `ios/RorkMarkdown/Drawing/GlyphShaders.swift`, which the renderer compiles at run time. Rust crates take no build dependency on C either, such as `cc`, `cmake` or `bindgen`. The top-level folders are settled too. `crates/` holds only Rust, `ios/` holds the Swift package's sources, tests and demo apps, and `android/` holds the Gradle project. `xtask/` holds the repository checks that every platform shares, as a Rust crate that `cargo xtask` runs. Fixtures that tests in more than one language read live in `fixtures/`. `Package.swift` stays at the root, because Swift Package Manager installs a package by URL only from there. Beyond these choices the architecture is open, so treat the code inside these folders as a placeholder, not a design.
 
 ## Nothing internal
 
@@ -68,7 +68,7 @@ The [pull-request](.agents/skills/pull-request/SKILL.md) skill takes a change fr
   - Text measured with a different engine than the one that draws it.
   - Offsets that mix UTF-16, scalar, UTF-8 and `Character` counts.
   - A range that can split a grapheme cluster.
-- Flag C or C++ source other than the header cbindgen generates, and a Rust build dependency on C such as `cc`, `cmake` or `bindgen`.
+- Flag C or C++ source other than the header cbindgen generates and the shader source in `GlyphShaders.swift`, and a Rust build dependency on C such as `cc`, `cmake` or `bindgen`.
 
 ### Nothing internal and clean room
 
