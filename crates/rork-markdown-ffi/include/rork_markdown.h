@@ -23,6 +23,25 @@
 typedef struct RmdBuffer RmdBuffer;
 
 /**
+ * The layout of one paragraph, as the line groups of its display list.
+ *
+ * Create one with `rmd_display_list_create` and free it with `rmd_display_list_free`. It owns its
+ * bytes, never changes and stays valid after the font state that laid it out is freed. Every
+ * call that takes a display list, except the free call, may run on any thread at the same time
+ * as others.
+ */
+typedef struct RmdDisplayList RmdDisplayList;
+
+/**
+ * The fonts that display lists are laid out with, and the scratch memory that laying out reuses.
+ *
+ * Create one with `rmd_font_state_create` and destroy it with `rmd_font_state_free`. Every call
+ * that takes a font state, except the free call, may run on any thread at the same time as
+ * others. The host never reads its fields.
+ */
+typedef struct RmdFontState RmdFontState;
+
+/**
  * A streaming parser for one reply.
  *
  * Create one with `rmd_parser_create` and destroy it with `rmd_parser_free`. The host never reads
@@ -39,6 +58,137 @@ typedef uint32_t RmdStatus;
  * A format that `rmd_parser_export` writes.
  */
 typedef uint32_t RmdExportFormat;
+
+/**
+ * One font table that a font source gives the core.
+ */
+typedef struct {
+  /**
+   * The table's first byte, or null when the font has no such table.
+   */
+  const uint8_t *bytes;
+  /**
+   * The table's length in bytes.
+   */
+  size_t len;
+  /**
+   * What keeps the bytes valid, such as the `CFData` that `CTFontCopyTable` returns. The core
+   * passes it to the source's `release_table` once it no longer reads the bytes.
+   */
+  void *owner;
+} RmdFontTable;
+
+/**
+ * Gives the core the table that `tag` names, as `CTFontCopyTable` does.
+ *
+ * `tag` is the table's four-character code as a big-endian integer, which is how
+ * `CTFontTableTag` holds it, such as `0x636D6170` for `cmap`. `out_table` points to a table that
+ * the core has set to null bytes, a length of 0 and a null owner, and the callback leaves it that
+ * way when the font has no such table. Otherwise it writes the table, whose bytes must stay valid
+ * and unchanged until the core passes `owner` to `release_table`. `out_table` is valid only during
+ * the call.
+ */
+typedef void (*RmdCopyTableCallback)(void *context, uint32_t tag, RmdFontTable *out_table);
+
+/**
+ * Releases a pointer that the core no longer needs, such as a table's owner or a source's
+ * context.
+ */
+typedef void (*RmdReleaseCallback)(void *pointer);
+
+/**
+ * Where a font's tables come from, which is usually a `CTFont` that `CTFontCopyTable` reads.
+ *
+ * The core calls `copy_table` the first time it needs a table, which can be during any later
+ * layout, on any thread and at the same time on several threads. It calls `release_table` once
+ * for each table owner that it got, and `release_context` once after the last of them, both on
+ * any thread. It never passes a null pointer to a release callback, so a null owner or context
+ * is never released, and either release callback may be null when there is nothing to
+ * release. The callbacks call no function of the core, because a layout inside `copy_table`
+ * that needs the table being copied would wait for that same call to return.
+ */
+typedef struct {
+  /**
+   * What the callbacks read the tables from, such as a retained `CTFont`.
+   */
+  void *context;
+  /**
+   * Gives the core one table of the font.
+   */
+  RmdCopyTableCallback copy_table;
+  /**
+   * Releases the owner of a table that `copy_table` gave.
+   */
+  RmdReleaseCallback release_table;
+  /**
+   * Releases `context`.
+   */
+  RmdReleaseCallback release_context;
+} RmdFontSource;
+
+/**
+ * The value of one variation axis of a font, such as its weight or its optical size.
+ */
+typedef struct {
+  /**
+   * The axis's four-character code as a big-endian integer, such as `0x6F70737A` for `opsz`.
+   */
+  uint32_t tag;
+  /**
+   * The value on the axis, in the axis's own units, as `CTFontCopyVariation` reports it.
+   */
+  float value;
+} RmdVariation;
+
+/**
+ * A stretch of a paragraph's text that takes one font and one text style.
+ */
+typedef struct {
+  /**
+   * The byte offset in the paragraph's UTF-8 text where the run starts.
+   */
+  uint32_t start;
+  /**
+   * The byte offset where the run ends, which is the start of the next run.
+   */
+  uint32_t end;
+  /**
+   * The index that `rmd_font_state_add_font` gave the run's font.
+   */
+  uint16_t font;
+  /**
+   * The index of the run's text style in the host's theme, which the display list keeps.
+   */
+  uint16_t style;
+} RmdStyleRun;
+
+/**
+ * The direction that a paragraph's lines take, which `NSWritingDirection` also names.
+ */
+typedef uint32_t RmdWritingDirection;
+
+/**
+ * How the lines of a paragraph fill its width and stack, as an `NSParagraphStyle` sets them.
+ */
+typedef struct {
+  /**
+   * The width in points that lines break to fit, or infinity for lines that end only where a
+   * line must end, such as after a line feed.
+   */
+  float width;
+  /**
+   * The direction of every paragraph of the text.
+   */
+  RmdWritingDirection direction;
+  /**
+   * The least height of a line box, in points.
+   */
+  float minimum_line_height;
+  /**
+   * The space in points between the bottom of one line box and the top of the next.
+   */
+  float line_spacing;
+} RmdParagraphStyle;
 
 /**
  * The call succeeded and its outputs are set.
@@ -87,6 +237,11 @@ typedef uint32_t RmdExportFormat;
 #define RMD_UNSUPPORTED 7u
 
 /**
+ * The layout could not shape the text or place its glyphs, and the call's outputs are empty.
+ */
+#define RMD_LAYOUT_FAILED 8u
+
+/**
  * The export format for the plain text that a reader sees.
  */
 #define RMD_EXPORT_PLAIN_TEXT 0u
@@ -95,6 +250,21 @@ typedef uint32_t RmdExportFormat;
  * The export format for HTML that escapes all text and attributes and leaves out raw HTML.
  */
 #define RMD_EXPORT_HTML 1u
+
+/**
+ * Left to right, as in Latin text.
+ */
+#define RMD_WRITING_DIRECTION_LEFT_TO_RIGHT 0u
+
+/**
+ * Right to left, as in Arabic and Hebrew text.
+ */
+#define RMD_WRITING_DIRECTION_RIGHT_TO_LEFT 1u
+
+/**
+ * The direction of each paragraph's first strong character, as UAX #9 finds it.
+ */
+#define RMD_WRITING_DIRECTION_NATURAL 2u
 
 #ifdef __cplusplus
 extern "C" {
@@ -313,6 +483,165 @@ RmdStatus rmd_parser_last_error(const RmdParser *parser,
  * no other thread is using and nothing else frees.
  */
 RmdStatus rmd_parser_free(RmdParser **parser);
+
+/**
+ * Creates an empty font state.
+ *
+ * On `RMD_OK`, `*out_state` holds a font state that the caller owns and destroys with
+ * `rmd_font_state_free`. A null `out_state` returns `RMD_INVALID_ARGUMENT`. A panic leaves
+ * `*out_state` null, and there is nothing to free.
+ *
+ * # Safety
+ *
+ * `out_state` is null or points to aligned storage for a pointer, which may be uninitialized.
+ */
+RmdStatus rmd_font_state_create(RmdFontState **out_state);
+
+/**
+ * Adds a font instance to a font state and gives it the next index, starting from 0.
+ *
+ * The instance is the font that `source` reads, at `point_size` points and at the values in
+ * `variations` on its variation axes. Every other axis keeps its default. On `RMD_OK`,
+ * `*out_index` holds the index that style runs and the display list's runs name the instance by.
+ * The state keeps the instance until it is freed.
+ *
+ * The call takes ownership of `source->context` as soon as it begins, whatever status it returns,
+ * and the core calls `source->release_context` once it no longer needs the context. When the call
+ * fails, that happens before it returns. The call borrows `state`, `source` and `variations` only
+ * while it runs. It returns `RMD_INVALID_ARGUMENT` when `state`, `source`, `source->copy_table`
+ * or `out_index` is null, when `variations` is null and `variation_count` is not 0, when the
+ * source gives no `cmap` table or one whose list of subtables is cut short, and when the state
+ * already holds 65,536 fonts. A point size that is negative or not finite fails each layout that
+ * uses the font with `RMD_LAYOUT_FAILED`. A panic leaves `*out_index` at 0, and the core still
+ * releases the context once it no longer needs it.
+ *
+ * # Safety
+ *
+ * `state` is null or a font state from `rmd_font_state_create` that is not being freed.
+ * `source` is null or points to a source whose callbacks keep the promises that
+ * `RmdFontSource` and `RmdCopyTableCallback` describe. `variations` points to
+ * `variation_count` readable values unless `variation_count` is 0. `out_index` is null or points
+ * to aligned storage for a `uint16_t`, which may be uninitialized.
+ */
+RmdStatus rmd_font_state_add_font(const RmdFontState *state,
+                                  const RmdFontSource *source,
+                                  float point_size,
+                                  const RmdVariation *variations,
+                                  size_t variation_count,
+                                  uint16_t *out_index);
+
+/**
+ * Destroys a font state and sets the caller's pointer to null.
+ *
+ * The call takes ownership of the font state that `*state` holds, and the pointer is invalid once
+ * the call begins, whatever status it returns. The core releases each font's tables and context
+ * through its source's callbacks during the call. Display lists that the state laid out stay
+ * valid until they are freed.
+ *
+ * If `state` itself is null, the call returns `RMD_INVALID_ARGUMENT`. If it points to a null
+ * pointer, the call does nothing and returns `RMD_OK`, so freeing again through the same cleared
+ * pointer is safe. If freeing the state panics, the call returns `RMD_PANIC` and the rest of the
+ * state leaks.
+ *
+ * # Safety
+ *
+ * `state` is null or points to a pointer that is null or holds a font state from
+ * `rmd_font_state_create` that no other thread is using and nothing else frees.
+ */
+RmdStatus rmd_font_state_free(RmdFontState **state);
+
+/**
+ * Lays out a paragraph and returns its display list.
+ *
+ * `text` holds the paragraph's UTF-8 text, and `runs` give each part of it a font from `state`
+ * and a text style. The runs cover the text in order without gaps, and each one ends between two
+ * grapheme clusters. `style` sets the width and how the lines stack. The display list's line
+ * groups hold the lines from the top, in version 1.0 of the format that `docs/DisplayList.md`
+ * specifies, and empty text gives a display list without line groups.
+ *
+ * On `RMD_OK`, `*out_display_list` holds a display list that the caller owns and frees with
+ * `rmd_display_list_free`. The call borrows `state`, `text`, `runs` and `style` only while it
+ * runs, and it keeps no pointer to them. It may call the sources of the fonts that the runs name.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` when `state`, `style` or `out_display_list` is null,
+ * when `text` or `runs` is null with a nonzero count, and when the text is not UTF-8 or is 4 GiB
+ * or longer. It returns the same when the runs leave a gap, end inside a grapheme cluster or
+ * name a font that the state does not hold, and when the style's direction is not one of the
+ * `RMD_WRITING_DIRECTION` values or its width is negative or not a number. A minimum line height
+ * or line spacing that is negative or not finite is invalid too. The call returns
+ * `RMD_LAYOUT_FAILED` when a font cannot shape the text, or when a point size, a line height or
+ * a spacing puts a glyph or a line at a position that is not finite, which a point size that is
+ * negative or not finite always does. A panic leaves `*out_display_list` null, and there is
+ * nothing to free.
+ *
+ * # Safety
+ *
+ * `state` is null or a font state from `rmd_font_state_create` that is not being freed. `text`
+ * points to `len` readable bytes unless `len` is 0, and `runs` points to `run_count` readable runs
+ * unless `run_count` is 0. `style` is null or points to a readable style. `out_display_list` is
+ * null or points to aligned storage for a pointer, which may be uninitialized.
+ */
+RmdStatus rmd_display_list_create(const RmdFontState *state,
+                                  const uint8_t *text,
+                                  size_t len,
+                                  const RmdStyleRun *runs,
+                                  size_t run_count,
+                                  const RmdParagraphStyle *style,
+                                  RmdDisplayList **out_display_list);
+
+/**
+ * Returns how many line groups a display list holds.
+ *
+ * The call borrows `display_list` only while it runs. A panic leaves `*out_count` at 0.
+ *
+ * # Safety
+ *
+ * `display_list` is null or a display list from `rmd_display_list_create` that is not being
+ * freed. `out_count` is null or points to aligned storage for a `size_t`, which may be
+ * uninitialized.
+ */
+RmdStatus rmd_display_list_line_group_count(const RmdDisplayList *display_list, size_t *out_count);
+
+/**
+ * Returns a pointer to the bytes of one line group of a display list and their count.
+ *
+ * `index` counts the line groups from the top, from 0. An index that is not less than the count
+ * that `rmd_display_list_line_group_count` gives returns `RMD_INVALID_ARGUMENT`. `*out_bytes`
+ * points into the display list, which still owns the bytes, so the caller never frees that
+ * pointer. The bytes stay valid and unchanged until the display list is freed, and they start on
+ * a 4-byte boundary, as the format asks of a reader that binds its arrays in place. The call
+ * borrows `display_list` only while it runs. A panic leaves both outputs empty.
+ *
+ * # Safety
+ *
+ * `display_list` is null or a display list from `rmd_display_list_create` that is not being
+ * freed. `out_bytes` and `out_len` are null or point to aligned storage for their types, which
+ * may be uninitialized. The two outputs do not overlap, and nothing else reads or writes them
+ * during the call.
+ */
+RmdStatus rmd_display_list_line_group_bytes(const RmdDisplayList *display_list,
+                                            size_t index,
+                                            const uint8_t **out_bytes,
+                                            size_t *out_len);
+
+/**
+ * Frees a display list and sets the caller's pointer to null.
+ *
+ * The call takes ownership of the display list that `*display_list` holds, and the pointer is
+ * invalid once the call begins, whatever status it returns.
+ *
+ * If `display_list` itself is null, the call returns `RMD_INVALID_ARGUMENT`. If it points to a
+ * null pointer, the call does nothing and returns `RMD_OK`, so freeing again through the same
+ * cleared pointer is safe. If freeing the display list panics, the call returns `RMD_PANIC` and
+ * the rest of it leaks.
+ *
+ * # Safety
+ *
+ * `display_list` is null or points to a pointer that is null or holds a display list from
+ * `rmd_display_list_create`. No other thread is using that display list, nothing else frees it,
+ * and no pointer from `rmd_display_list_line_group_bytes` is read once the call begins.
+ */
+RmdStatus rmd_display_list_free(RmdDisplayList **display_list);
 
 #ifdef __cplusplus
 }  // extern "C"

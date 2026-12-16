@@ -6,6 +6,8 @@ use std::thread;
 
 use super::*;
 
+mod layout;
+
 /// Keeps the tests from running at the same time.
 ///
 /// With the panic-injection feature, every export reads the environment and one test changes it,
