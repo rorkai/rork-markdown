@@ -189,8 +189,8 @@ package final class GlyphBitmapCache: Sendable {
     /// - Returns: The bitmap, or `nil` if the key's font is unknown or
     ///   ``GlyphRasterizer/bitmap(of:in:subpixelPosition:scale:)`` returns `nil` for the glyph.
     ///   That covers a bitmap that is too large and a graphics context that Core Graphics cannot
-    ///   create. After `nil`, the cache does not treat the glyph as in the atlas, so a later call
-    ///   tries again.
+    ///   create. After `nil`, the cache drops only the claim that this call made, so a later call
+    ///   tries again. A glyph that another atlas took stays out of prefetching.
     package func take(_ key: GlyphKey) -> GlyphBitmap? {
         let prefetched = state.withLock { state -> GlyphBitmap? in
             state.atlasCounts[key, default: 0] += 1

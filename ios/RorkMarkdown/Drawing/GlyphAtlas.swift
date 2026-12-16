@@ -154,7 +154,9 @@ package final class GlyphAtlas {
 
     /// Returns where a glyph lies in the atlas, and copies its bitmap in if the atlas lacks it.
     ///
-    /// The page that holds the glyph stays in the atlas until `frame` completes.
+    /// The page that holds the glyph stays in the atlas until `frame` completes. Pass a frame that
+    /// this atlas's ``beginFrame()`` or ``beginFrame(commandBuffer:)`` returned, because the
+    /// atlas tells its frames apart only by their serial numbers.
     ///
     /// - Returns: The entry, or `nil` if the glyph's font is unknown, its bitmap is too large, or
     ///   Core Graphics or Metal cannot allocate the memory it needs. After `nil`, a later call
@@ -202,7 +204,8 @@ package final class GlyphAtlas {
     ///
     /// Call it for each page that a frame's vertices sample, including vertices that the frame
     /// reuses from an earlier frame. The page then stays in the atlas until `frame` completes,
-    /// and it counts as used by `frame` when the atlas picks pages to evict.
+    /// and it counts as used by `frame` when the atlas picks pages to evict. Pass a frame that
+    /// this atlas started.
     package func texture(
         forPage identifier: Int,
         in frame: GlyphAtlasFrame
