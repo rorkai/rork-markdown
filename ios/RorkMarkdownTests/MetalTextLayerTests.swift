@@ -138,6 +138,86 @@ func surfaceRendersMetalTextLikeTiles() async throws {
     #expect(different == 0)
 }
 
+@MainActor
+@Test(
+    "A copy of the text layer that Core Animation animates renders the layer's text, and neither draws outside the layer's bounds"
+)
+func textLayerCopiesRenderTheLayersText() async throws {
+    try await loadSharedGlyphRenderer()
+    let paragraph = String(
+        repeating: "A paragraph that wraps onto many lines of the view. ",
+        count: 30
+    )
+    let text = Array(repeating: paragraph, count: 12).joined(separator: "\n\n")
+    let hosted = try await HostedSurface(text: text, drawsTextWithMetal: true)
+    CATransaction.flush()
+    let layer = try #require(hosted.surface.textLayer)
+    let copy = try #require(layer.presentation())
+    let original = BoundedRendering(of: layer)
+    let copied = BoundedRendering(of: copy)
+    let different = zip(copied.pixels, original.pixels).count { $0 != $1 }
+    #expect(different == 0)
+    #expect(original.ink > 10_000)
+    #expect(original.inkOutsideBounds == 0)
+}
+
+/// The pixels that `render(in:)` of a layer draws at a scale of 1 into a context with room
+/// around the layer's bounds.
+@MainActor
+private struct BoundedRendering {
+    static let margin = 400
+
+    /// The pixels as RGBA, premultiplied, from the top row down.
+    let pixels: [UInt8]
+    let ink: Int
+    let inkOutsideBounds: Int
+
+    init(of layer: CALayer) {
+        let margin = Self.margin
+        let inner = CGRect(
+            x: CGFloat(margin),
+            y: CGFloat(margin),
+            width: layer.bounds.width.rounded(.up),
+            height: layer.bounds.height.rounded(.up)
+        )
+        let width = Int(inner.width) + 2 * margin
+        let height = Int(inner.height) + 2 * margin
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        pixels.withUnsafeMutableBytes { buffer in
+            guard
+                let context = CGContext(
+                    data: buffer.baseAddress,
+                    width: width,
+                    height: height,
+                    bitsPerComponent: 8,
+                    bytesPerRow: width * 4,
+                    space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                )
+            else {
+                return
+            }
+            context.translateBy(x: 0, y: CGFloat(height))
+            context.scaleBy(x: 1, y: -1)
+            context.translateBy(x: CGFloat(margin), y: CGFloat(margin))
+            layer.render(in: context)
+        }
+        var ink = 0
+        var inkOutsideBounds = 0
+        for row in 0..<height {
+            for column in 0..<width where pixels[(row * width + column) * 4 + 3] > 0 {
+                ink += 1
+                if !inner.contains(CGPoint(x: CGFloat(column) + 0.5, y: CGFloat(row) + 0.5)) {
+                    inkOutsideBounds += 1
+                }
+            }
+        }
+        self.pixels = pixels
+        self.ink = ink
+        self.inkOutsideBounds = inkOutsideBounds
+    }
+}
+
 /// A surface in a scroll view as tall as a window, with all of its text laid out, so that no
 /// layout job installs new layouts while a test runs.
 @MainActor

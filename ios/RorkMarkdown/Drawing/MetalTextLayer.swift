@@ -120,7 +120,7 @@ package final class MetalTextLayer: CAMetalLayer {
     /// The runs, rectangles and traits that the layer draws.
     ///
     /// The lock lets ``render(in:)`` read them on the thread that renders the layer tree.
-    private let content = Mutex(Content())
+    private let content: Mutex<Content>
 
     /// Creates a layer that draws with a renderer and sends its frames to a command queue.
     ///
@@ -131,6 +131,7 @@ package final class MetalTextLayer: CAMetalLayer {
     package init(glyphRenderer: GlyphRenderer, commandQueue: any MTLCommandQueue) {
         let state = MainActorState(glyphRenderer: glyphRenderer, commandQueue: commandQueue)
         self.state = state
+        content = Mutex(Content())
         super.init()
         state.layer = self
         device = commandQueue.device
@@ -143,9 +144,13 @@ package final class MetalTextLayer: CAMetalLayer {
         Self.creationCount += 1
     }
 
-    /// Creates a copy that Core Animation shows while it animates the layer, which never draws.
+    /// Creates a copy that Core Animation shows while it animates the layer.
+    ///
+    /// The copy never draws with Metal. It keeps the content that the layer had, so
+    /// ``render(in:)`` of the copy draws the same text.
     package override init(layer: Any) {
         state = nil
+        content = Mutex((layer as? MetalTextLayer)?.content.withLock { $0 } ?? Content())
         super.init(layer: layer)
     }
 
@@ -266,9 +271,12 @@ package final class MetalTextLayer: CAMetalLayer {
     ///
     /// Core Animation cannot read a Metal layer's drawables when it renders a layer tree into a
     /// context, so without this method a snapshot through `render(in:)` would hold none of the
-    /// text.
+    /// text. The drawing clips to the layer's bounds, as the drawable does.
     package override func render(in ctx: CGContext) {
         let content = content.withLock { $0 }
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        ctx.clip(to: bounds)
         content.traits.performAsCurrent {
             GlyphRenderer.draw(content.runs, rectangles: content.rectangles, in: ctx)
         }
@@ -294,7 +302,6 @@ package final class MetalTextLayer: CAMetalLayer {
         nil
     }
 
-    /// What a layer draws.
     private struct Content: Sendable {
         var runs: [GlyphRun] = []
         var rectangles: [TextRectangle] = []

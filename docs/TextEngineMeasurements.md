@@ -122,7 +122,9 @@ The Metal renderer drew the glyph runs, backgrounds and quote rules that each bl
 
 TextKit draws an emoji's image resampled and one pixel row taller than the bitmap of the same glyph that Core Graphics draws in place, which is why a block with emoji keeps its tiles. The test of the renderer allows Devanagari, Arabic, Persian and mixed direction 3% of their ink, and every other sample none, by more than two levels. At a scale of 3, the samples stayed within that allowance. The most was 2.42% of the ink of an Arabic quote.
 
-Drawn with Core Graphics through `GlyphRenderer.draw`, the same runs and rectangles differed from TextKit's drawing in no pixel by more than two levels, for every sample that draws from runs, including Devanagari, Arabic, Persian and mixed direction, at a scale of 2. The `render(in:)` of a surface whose text the Metal layer draws differed in no pixel by more than two levels from the same surface drawn in tiles, at a scale of 3 (iOS 27.2 simulator, 2026-12-16).
+At a scale of 2, `GlyphRenderer.draw` drew the runs and rectangles of every sample that draws from runs within two levels of TextKit's drawing in each pixel (iOS 27.2 simulator, 2026-12-16).
+
+At a scale of 3, `render(in:)` of one surface whose text the Metal layer draws differed in no pixel by more than two levels from the same surface drawn in tiles. The surface held a paragraph, a quote with inline code and a short list (iOS 27.2 simulator, 2026-12-16).
 
 ## Checks
 
