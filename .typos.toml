@@ -16,6 +16,7 @@ isCancelled = "isCancelled"
 [default.extend-words]
 caf = "caf"
 hel = "hel"
+trak = "trak"
 udid = "udid"
 
 amongst = "among"

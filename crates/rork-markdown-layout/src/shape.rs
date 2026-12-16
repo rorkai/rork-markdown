@@ -1,0 +1,299 @@
+//! Shaping with HarfRust, which turns a range of a paragraph's text into positioned glyphs of one
+//! font instance.
+//!
+//! Shaping looks up each character's glyph the way [`Font::glyph`] and [`Font::variation_glyph`]
+//! do, and the font's substitutions can then replace that glyph with others. HarfRust can split
+//! a character before that lookup, as it splits the Thai vowel U+0E33 into U+0E4D and U+0E32, so
+//! a character that the font maps can still shape to glyph 0, the missing glyph.
+//!
+//! Every behavior of HarfRust, HarfBuzz and Core Text that this module describes is that of
+//! HarfRust 0.16.2, the HarfBuzz code that it ports and Core Text on macOS 27.0.1, observed on
+//! 2026-12-16.
+
+use std::fmt;
+use std::ops::Range;
+use std::str::FromStr;
+
+use harfrust::{
+    Buffer, BufferFlags, Direction, Feature, FontFuncs, GlyphId, Language, Script, ShapeOptions,
+    ShaperFont, Tag,
+};
+
+use crate::display_list::WritingDirection;
+use crate::font::Font;
+
+/// A font at one point size, which shaping uses with the font's default features.
+///
+/// The font carries its point on the variation axes, which [`Font::with_variation`] sets. On iOS
+/// that is the variation that Core Text applies, the optical size of the system font included.
+#[derive(Clone, Debug)]
+pub struct FontInstance {
+    /// The font, at its point on the variation axes.
+    pub font: Font,
+    /// The size in points, which scales the glyphs and picks the tracking of the font's `trak`
+    /// table. HarfRust applies that table only when the font also has a `STAT` table, as Apple's
+    /// system fonts do.
+    pub point_size: f32,
+}
+
+/// The direction, script and language of the text that one call shapes, which HarfRust calls the
+/// segment properties.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SegmentProperties<'a> {
+    /// The direction of the text, which is the direction of its bidi level.
+    pub direction: WritingDirection,
+    /// The script's ISO 15924 code, such as `*b"Latn"` or `*b"Arab"`. A code that HarfRust does
+    /// not know, `*b"Zyyy"` for common characters included, shapes with only the features that
+    /// every script gets.
+    pub script: [u8; 4],
+    /// The language as a BCP 47 tag, such as `"en"` or `"zh-Hans"`, or `None` when it is not
+    /// known.
+    pub language: Option<&'a str>,
+}
+
+/// A glyph that shaping placed.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ShapedGlyph {
+    /// The glyph id in the font.
+    pub id: u16,
+    /// The start of the glyph's cluster, as a byte offset in the paragraph's text.
+    pub cluster: u32,
+    /// How far the glyph moves the pen, in points.
+    pub x_advance: f32,
+    /// How far the glyph is drawn to the right of the pen, in points.
+    pub x_offset: f32,
+    /// How far the glyph is drawn above the baseline, in points.
+    pub y_offset: f32,
+    /// Whether a line break at the start of this glyph's cluster, which is a position in the
+    /// text's logical order, can shape the text on either side of it differently, so that the text
+    /// must be shaped again to break there. A set flag means that the glyphs can change, not that
+    /// they do.
+    pub unsafe_to_break: bool,
+    /// Whether a change to the text on one side of the start of this glyph's cluster can change
+    /// the glyphs on the other side, which HarfRust calls unsafe to concatenate. A clear flag
+    /// alone does not make it safe to join glyphs from two shapings there. As in HarfBuzz, they
+    /// join safely only where the glyph at the join has a clear flag in both shapings.
+    pub unsafe_to_concat: bool,
+}
+
+/// Why text cannot be shaped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Error {
+    /// The range does not lie inside the text on character boundaries, or the text is longer
+    /// than a 32-bit byte offset can reach.
+    InvalidRange,
+    /// The point size is negative or not finite, or it scales a glyph's position past the
+    /// largest `f32`.
+    InvalidPointSize,
+    /// HarfRust could not shape the text with this font, such as when the font's lookups nest
+    /// deeper or run longer than HarfRust allows, or give a glyph an id above 65,535, which the
+    /// display list cannot hold.
+    Shaping,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::InvalidRange => {
+                "the range does not lie inside the text on character boundaries, or the text is \
+                 4 GiB or longer"
+            }
+            Self::InvalidPointSize => {
+                "the point size is negative or not finite, or too large for finite glyph positions"
+            }
+            Self::Shaping => "the text could not be shaped with this font",
+        })
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// Shapes the text in `range` of a paragraph's `text` with one font instance, and appends its
+/// glyphs to `glyphs` in visual order.
+///
+/// `range` counts bytes of `text`, and it should start and end on grapheme cluster boundaries,
+/// as every range in the layout does. A range that splits a cluster shapes each part on its own.
+///
+/// The text before and after the range is context, the way a line is shaped within its
+/// paragraph, so an Arabic letter at the start of the range joins the letter before it. HarfRust
+/// reads at most five characters of context on each side, as HarfBuzz does. A letter at the start
+/// of the range therefore stays unjoined when five or more marks come before it, even though the
+/// letter before those marks, shaped in its own range, still takes its joining form. A font with
+/// an AAT `morx` table is shaped without context, as HarfBuzz shapes it, so in such a font that
+/// letter stays unjoined.
+///
+/// The range's glyphs match the whole text's glyphs when each end of the range is an end of
+/// `text` or the start of a cluster in the whole text's glyphs that is not
+/// [unsafe to break](ShapedGlyph::unsafe_to_break), except where HarfRust leaves unmarked a
+/// boundary that a rule of the font crosses. As in HarfBuzz, that happens to a rule that looks
+/// past the five characters of context, such as the form of a Syriac alaph after a dalath and five
+/// marks, and to a rule that spans more than 255 glyphs, such as Arabic joining across hundreds of
+/// marks. It also happens to a glyph that a `morx` table adds because of the text before it, such
+/// as the dotted circle that Kohinoor Devanagari adds after a virama and a zero-width space, where
+/// Core Text adds none. HarfRust reverses a run whose direction is not its script's own, such as
+/// Arabic under a left-to-right override, but not the run's context, so the text before the run
+/// acts as the text after it.
+///
+/// Shaping leaves out two things that HarfBuzz does and Core Text does not. It adds no dotted
+/// circle before a mark just because the mark starts the paragraph, and it leaves the digits
+/// around a fraction slash, U+2044, as they are. A script's own rules can still add a dotted
+/// circle, as they do before a Devanagari vowel sign that follows no consonant, where Core Text
+/// adds one too.
+///
+/// Each glyph's cluster counts bytes from the start of `text`, not of `range`. An empty range
+/// appends nothing, and so can a range of characters that HarfRust hides, such as a zero-width
+/// non-joiner in a font without a space glyph.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidRange`] when `range` does not lie inside `text` on character
+/// boundaries or `text` is 4 GiB or longer, and [`Error::InvalidPointSize`] when the point size is
+/// negative or not finite, or so large that a glyph's position is not finite. Returns
+/// [`Error::Shaping`] when HarfRust cannot shape the text with the font, such as when the font's
+/// lookups go past HarfRust's limits. `glyphs` is unchanged after an error.
+///
+/// # Examples
+///
+/// A font with only a character map shapes each character to its glyph and gives it half an
+/// em, because the font has no widths.
+///
+/// ```
+/// use std::sync::Arc;
+///
+/// use rork_markdown_layout::display_list::WritingDirection;
+/// use rork_markdown_layout::font::{Font, TableData};
+/// use rork_markdown_layout::shape::{FontInstance, SegmentProperties, shape};
+///
+/// let cmap: TableData = Arc::new(vec![0_u8, 0, 0, 0]);
+/// let font = Font::from_tables(move |tag| (&tag == b"cmap").then(|| Arc::clone(&cmap)))?;
+/// let instance = FontInstance { font, point_size: 20.0 };
+/// let properties = SegmentProperties {
+///     direction: WritingDirection::LeftToRight,
+///     script: *b"Latn",
+///     language: Some("en"),
+/// };
+/// let mut glyphs = Vec::new();
+/// shape(&instance, "an apple", 3..8, &properties, &mut glyphs)?;
+/// assert_eq!(glyphs.len(), 5);
+/// assert_eq!(glyphs[0].cluster, 3);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub fn shape(
+    instance: &FontInstance,
+    text: &str,
+    range: Range<usize>,
+    properties: &SegmentProperties<'_>,
+    glyphs: &mut Vec<ShapedGlyph>,
+) -> Result<(), Error> {
+    let shaped = text.get(range.clone()).ok_or(Error::InvalidRange)?;
+    let base = u32::try_from(range.start).map_err(|_| Error::InvalidRange)?;
+    u32::try_from(text.len()).map_err(|_| Error::InvalidRange)?;
+    if !instance.point_size.is_finite() || instance.point_size < 0.0 {
+        return Err(Error::InvalidPointSize);
+    }
+    let script = Script::from_iso15924_tag(Tag::new(&properties.script)).unwrap_or(Script::UNKNOWN);
+    if shaped.is_empty() {
+        return Ok(());
+    }
+
+    let mut buffer = Buffer::new();
+    for (offset, character) in shaped.char_indices() {
+        let offset = u32::try_from(offset).map_err(|_| Error::InvalidRange)?;
+        buffer.push(u32::from(character), base + offset);
+    }
+    buffer.set_pre_context(&text[..range.start]);
+    buffer.set_post_context(&text[range.end..]);
+    buffer.set_direction(match properties.direction {
+        WritingDirection::LeftToRight => Direction::LeftToRight,
+        WritingDirection::RightToLeft => Direction::RightToLeft,
+    });
+    buffer.set_script(Some(script));
+    buffer.set_language(
+        properties
+            .language
+            .and_then(|tag| Language::from_str(tag).ok()),
+    );
+    buffer.set_flags(BufferFlags::PRODUCE_UNSAFE_TO_CONCAT);
+
+    let character_map = CharacterMap(&instance.font);
+    let units_per_em = instance.font.model().units_per_em().max(1);
+    let font = ShaperFont::new(instance.font.model())
+        .with_font_funcs(Some(&character_map))
+        .with_scale(i32::from(units_per_em) * SUBUNITS);
+    let features = [b"frac", b"numr", b"dnom"].map(|tag| Feature::new(Tag::new(tag), 0, ..));
+    let options = ShapeOptions::new()
+        .point_size(Some(instance.point_size))
+        .features(&features);
+    harfrust::shape(&font, &mut buffer, options).map_err(|_| Error::Shaping)?;
+    if !buffer.allocation_successful() {
+        return Err(Error::Shaping);
+    }
+
+    let scale = instance.point_size / f32::from(units_per_em);
+    let start = glyphs.len();
+    let appended = buffer
+        .glyph_infos()
+        .iter()
+        .zip(buffer.glyph_positions())
+        .try_for_each(|(info, position)| {
+            let glyph = ShapedGlyph {
+                id: u16::try_from(info.glyph_id).map_err(|_| Error::Shaping)?,
+                cluster: info.cluster,
+                x_advance: points(position.x_advance, scale),
+                x_offset: points(position.x_offset, scale),
+                y_offset: points(position.y_offset, scale),
+                unsafe_to_break: info.unsafe_to_break(),
+                unsafe_to_concat: info.unsafe_to_concat(),
+            };
+            if !(glyph.x_advance.is_finite()
+                && glyph.x_offset.is_finite()
+                && glyph.y_offset.is_finite())
+            {
+                return Err(Error::InvalidPointSize);
+            }
+            glyphs.push(glyph);
+            Ok(())
+        });
+    if appended.is_err() {
+        glyphs.truncate(start);
+    }
+    appended
+}
+
+/// The parts of a font unit that HarfRust's positions count, so that the fractional advances of
+/// a variable font are not rounded to whole font units.
+const SUBUNITS: i32 = 256;
+
+/// Converts a distance in subunits, [`SUBUNITS`] to a font unit, to points, with `scale` points
+/// to a font unit.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "an advance or offset of up to 65,535 font units stays below 2^24 subunits, where f32 \
+              is exact"
+)]
+fn points(subunits: i32, scale: f32) -> f32 {
+    subunits as f32 / SUBUNITS as f32 * scale
+}
+
+/// The character map that shaping reads, which is the one that [`Font::glyph`] reads.
+struct CharacterMap<'a>(&'a Font);
+
+impl FontFuncs for CharacterMap<'_> {
+    fn nominal_glyph(&self, _: &ShaperFont<'_, '_>, character: u32) -> Option<GlyphId> {
+        let glyph = self.0.glyph(char::from_u32(character)?)?;
+        Some(GlyphId::from(glyph))
+    }
+
+    fn variation_glyph(
+        &self,
+        _: &ShaperFont<'_, '_>,
+        character: u32,
+        selector: u32,
+    ) -> Option<GlyphId> {
+        let glyph = self
+            .0
+            .variation_glyph(char::from_u32(character)?, char::from_u32(selector)?)?;
+        Some(GlyphId::from(glyph))
+    }
+}
