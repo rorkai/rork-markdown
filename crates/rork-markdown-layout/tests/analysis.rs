@@ -1,0 +1,208 @@
+//! Analyzes paragraphs and checks their break opportunities and level runs.
+
+use std::time::{Duration, Instant};
+
+use rork_markdown_layout::analysis::{Analysis, Analyzer, Error, LevelRun};
+use rork_markdown_layout::display_list::WritingDirection;
+use rork_markdown_layout::display_list::WritingDirection::{LeftToRight, RightToLeft};
+
+fn analyzed(text: &str, direction: Option<WritingDirection>) -> Result<Analysis, Error> {
+    let mut analysis = Analysis::new();
+    Analyzer::new().analyze(text, direction, &mut analysis)?;
+    Ok(analysis)
+}
+
+fn directions(analysis: &Analysis) -> Vec<(std::ops::Range<u32>, WritingDirection)> {
+    analysis
+        .paragraph_directions()
+        .iter()
+        .map(|paragraph| (paragraph.range.clone(), paragraph.direction))
+        .collect()
+}
+
+fn level_at(analysis: &Analysis, offset: u32) -> Option<u8> {
+    analysis
+        .level_runs()
+        .iter()
+        .find(|run| run.range.contains(&offset))
+        .map(|run| run.level)
+}
+
+fn offsets(text: &str) -> Result<Vec<(u32, bool)>, Error> {
+    Ok(analyzed(text, None)?
+        .break_opportunities()
+        .iter()
+        .map(|opportunity| (opportunity.offset, opportunity.mandatory))
+        .collect())
+}
+
+#[test]
+fn lines_break_after_spaces_hyphens_and_between_ideographs() {
+    assert_eq!(
+        offsets("Hello, world! foo-bar"),
+        Ok(vec![(7, false), (14, false), (18, false)])
+    );
+    assert_eq!(offsets("今天去"), Ok(vec![(3, false), (6, false)]));
+}
+
+#[test]
+fn two_hangul_characters_have_no_opportunity_between_them() {
+    assert_eq!(offsets("안녕하세요 여러분"), Ok(vec![(16, false)]));
+    assert_eq!(offsets("한\u{301}글 여러분"), Ok(vec![(9, false)]));
+}
+
+#[test]
+fn words_of_dictionary_scripts_have_no_opportunities_inside_them() {
+    assert_eq!(offsets("สวัสดีครับ ทุกคน"), Ok(vec![(31, false)]));
+    assert_eq!(offsets("ກຣາມ ລາວ"), Ok(vec![(13, false)]));
+    assert_eq!(offsets("กา\u{e5a}กา"), Ok(vec![(9, false)]));
+}
+
+#[test]
+fn line_separators_end_lines() {
+    assert_eq!(
+        offsets("a\nb\r\nc\rd\u{2028}e\n"),
+        Ok(vec![(2, true), (5, true), (7, true), (11, true)])
+    );
+}
+
+#[test]
+fn level_runs_cover_the_text_in_logical_order() {
+    let run = |range, level| LevelRun { range, level };
+    let mixed = analyzed("abc عربي def", None).expect("the text is short");
+    assert_eq!(directions(&mixed), [(0..16, LeftToRight)]);
+    assert_eq!(
+        mixed.level_runs(),
+        [run(0..4, 0), run(4..12, 1), run(12..16, 0)]
+    );
+
+    let arabic = analyzed("عربي abc", None).expect("the text is short");
+    assert_eq!(directions(&arabic), [(0..12, RightToLeft)]);
+    assert_eq!(arabic.level_runs(), [run(0..9, 1), run(9..12, 2)]);
+
+    let forced = analyzed("عربي abc", Some(LeftToRight)).expect("the text is short");
+    assert_eq!(directions(&forced), [(0..12, LeftToRight)]);
+    assert_eq!(forced.level_runs(), [run(0..8, 1), run(8..12, 0)]);
+}
+
+#[test]
+fn a_new_paragraph_replaces_the_previous_analysis() {
+    let mut analyzer = Analyzer::new();
+    let mut analysis = Analysis::new();
+    analyzer
+        .analyze("عربي abc", None, &mut analysis)
+        .expect("the text is short");
+    analyzer
+        .analyze("", None, &mut analysis)
+        .expect("the text is short");
+    assert_eq!(analysis, Analysis::new());
+}
+
+#[test]
+fn opportunities_and_level_runs_keep_grapheme_clusters_whole() {
+    assert_eq!(offsets("A \u{301}B"), Ok(vec![]));
+    let number = analyzed("\u{600}1", None).expect("the text is short");
+    assert_eq!(
+        number.level_runs(),
+        [LevelRun {
+            range: 0..3,
+            level: 2
+        }]
+    );
+}
+
+#[test]
+fn a_first_strong_isolate_takes_the_direction_of_its_own_first_strong_character() {
+    let run = |range, level| LevelRun { range, level };
+    let nested =
+        analyzed("\u{2068}\u{2066}a\u{2069}\u{5d0}\u{2069}b", None).expect("the text is short");
+    assert_eq!(
+        nested.level_runs(),
+        [
+            run(0..3, 0),
+            run(3..6, 1),
+            run(6..7, 2),
+            run(7..12, 1),
+            run(12..16, 0)
+        ]
+    );
+
+    let ended_by_separator = analyzed("\u{2068} 1\u{85}\u{5d0}", None).expect("the text is short");
+    assert_eq!(
+        ended_by_separator.level_runs(),
+        [run(0..3, 1), run(3..5, 2), run(5..9, 1)]
+    );
+
+    let ended_by_pop =
+        analyzed("\u{2068} \u{2069}\u{5d0}", Some(LeftToRight)).expect("the text is short");
+    assert_eq!(
+        ended_by_pop.level_runs(),
+        [run(0..3, 0), run(3..4, 2), run(4..7, 0), run(7..9, 1)]
+    );
+}
+
+#[test]
+fn each_paragraph_takes_the_direction_of_its_own_first_strong_character() {
+    let run = |range, level| LevelRun { range, level };
+    let analysis = analyzed("a\u{2029}אב!\r\nb\nג", None).expect("the text is short");
+    assert_eq!(
+        directions(&analysis),
+        [
+            (0..4, LeftToRight),
+            (4..11, RightToLeft),
+            (11..13, LeftToRight),
+            (13..15, RightToLeft)
+        ]
+    );
+    assert_eq!(
+        analysis.level_runs(),
+        [run(0..4, 0), run(4..11, 1), run(11..13, 0), run(13..15, 1)]
+    );
+}
+
+#[test]
+fn overrides_holding_more_than_64_isolates_act_as_embeddings() {
+    let overridden_b = |isolates: usize| {
+        let text = format!("\u{202E}{}b\u{202C}", "\u{2066}a\u{2069}".repeat(isolates));
+        let analysis = analyzed(&text, Some(LeftToRight)).expect("the text is short");
+        let offset = u32::try_from(text.len() - 4).expect("the text is short");
+        level_at(&analysis, offset)
+    };
+    assert_eq!(overridden_b(64), Some(1));
+    assert_eq!(overridden_b(65), Some(2));
+}
+
+#[test]
+fn isolates_inside_an_override_take_time_linear_in_their_number() {
+    let best_time = |isolates: usize| -> Result<Duration, Error> {
+        let text = format!("\u{202D}{}\u{202C}", "\u{2066}a\u{2069}".repeat(isolates));
+        let mut analyzer = Analyzer::new();
+        let mut analysis = Analysis::new();
+        let mut best = Duration::MAX;
+        for _ in 0..3 {
+            let start = Instant::now();
+            analyzer.analyze(&text, None, &mut analysis)?;
+            best = best.min(start.elapsed());
+        }
+        Ok(best)
+    };
+    let small = best_time(3_000).expect("the text is short");
+    let large = best_time(30_000).expect("the text is short");
+    assert!(
+        large < small * 30,
+        "3,000 isolates took {small:?} and 30,000 took {large:?}"
+    );
+}
+
+#[test]
+fn an_analyzer_prints_no_text_from_earlier_analyses() {
+    let mut analyzer = Analyzer::new();
+    let mut analysis = Analysis::new();
+    analyzer
+        .analyze("\u{2068}earlier text\u{2069}", None, &mut analysis)
+        .expect("the text is short");
+    analyzer
+        .analyze("later", None, &mut analysis)
+        .expect("the text is short");
+    assert!(!format!("{analyzer:?}").contains("earlier"));
+}

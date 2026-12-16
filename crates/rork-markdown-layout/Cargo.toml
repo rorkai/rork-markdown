@@ -13,4 +13,6 @@ workspace = true
 
 [dependencies]
 harfrust = "0.16.2"
+icu_properties = "2.4.0"
+parley_engine = "0.14.0"
 read-fonts = "0.47.0"
