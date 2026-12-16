@@ -302,6 +302,13 @@ package final class MarkdownSurfaceView: UIView {
     /// placeholder until a later turn.
     private static let viewsOnScreenLimit = 0.005
 
+    /// How far in points the text layer reaches past each side of the view.
+    ///
+    /// TextKit's rendering surface of a line reached up to 60 points past the view in the layout
+    /// samples, in headings that run right to left (iOS 27.2 simulator, 2026-12-16). A unit that
+    /// draws farther keeps its tiles, so the layer keeps its width while the reader scrolls.
+    private static let textLayerHorizontalMargin: CGFloat = 64
+
     /// The boxes that stand in for views of blocks on screen that show no built-in text, until the
     /// views are made, by the ids of their blocks.
     private var placeholders: [UInt64: BackgroundLayer] = [:]
@@ -581,7 +588,7 @@ package final class MarkdownSurfaceView: UIView {
         var needed: Set<TileKey> = []
         var tilesOffScreen: [(tile: TileLayer, distance: CGFloat)] = []
         for unit in reply.units(in: area) {
-            if textLayerDraws, Self.isDrawnByTextLayer(unit) {
+            if textLayerDraws, isDrawnByTextLayer(unit) {
                 continue
             }
             let unitTop = Self.round(unit.top, scale: scale)
@@ -649,11 +656,12 @@ package final class MarkdownSurfaceView: UIView {
     /// ``isDrawnByTextLayer(_:)`` accepts.
     ///
     /// The layer covers the reply within a quarter of the visible height above and below the
-    /// visible area. It keeps what it drew while the visible area, grown by a sixteenth of its
-    /// height, stays inside that area and its units have the same serials, lines and tops. A view
-    /// whose grown area holds none of the units that the layer draws gives its layer back to the
-    /// pool. If the grown area or the text in it is larger than a drawable can be, or the
-    /// renderer does not draw at the display scale, the view keeps its tiles instead.
+    /// visible area, and the view's width with ``textLayerHorizontalMargin`` on each side. It
+    /// keeps what it drew while the visible area, grown by a sixteenth of its height, stays inside
+    /// that area and its units have the same serials, lines and tops. A view whose grown area
+    /// holds none of the units that the layer draws gives its layer back to the pool. If the layer
+    /// would be taller or wider than a drawable can be, or the renderer does not draw at the
+    /// display scale, the view keeps its tiles instead.
     private func updateTextLayer(visible: CGRect, of reply: ReplyLayout, scale: CGFloat) -> Bool {
         guard drawsTextWithMetal else {
             return false
@@ -669,21 +677,24 @@ package final class MarkdownSurfaceView: UIView {
             return false
         }
         let replyArea = CGRect(x: bounds.minX, y: 0, width: bounds.width, height: reply.height)
-        let margin = visible.height / 4
-        let grown = visible.insetBy(dx: 0, dy: -margin).intersection(replyArea)
+        let verticalMargin = visible.height / 4
+        let grown = visible.insetBy(dx: 0, dy: -verticalMargin).intersection(replyArea)
         guard !grown.isNull, !grown.isEmpty else {
             releaseTextLayer()
             return true
         }
         let top = (grown.minY * scale).rounded(.down) / scale
         let bottom = (grown.maxY * scale).rounded(.up) / scale
+        let horizontalMargin = Self.textLayerHorizontalMargin
+        let left = ((bounds.minX - horizontalMargin) * scale).rounded(.down) / scale
+        let right = ((bounds.maxX + horizontalMargin) * scale).rounded(.up) / scale
         let maximumSide = MetalTextLayer.maximumSide(scale: scale)
-        guard bottom - top <= maximumSide else {
+        guard bottom - top <= maximumSide, right - left <= maximumSide else {
             releaseTextLayer()
             return false
         }
         if textLayer != nil, let drawn = textLayerContent {
-            let needed = visible.insetBy(dx: 0, dy: -margin / 4).intersection(replyArea)
+            let needed = visible.insetBy(dx: 0, dy: -verticalMargin / 4).intersection(replyArea)
             if needed.isNull || (drawn.area.minY <= needed.minY && drawn.area.maxY >= needed.maxY),
                 drawn.units == drawnUnits(in: drawn.area, of: reply, scale: scale).map(\.drawn)
             {
@@ -697,17 +708,6 @@ package final class MarkdownSurfaceView: UIView {
             releaseTextLayer()
             return true
         }
-        var drawing = CGRect(x: bounds.minX, y: 0, width: bounds.width, height: 0)
-        for (unit, _) in units {
-            drawing = drawing.union(unit.layout.drawingBounds)
-        }
-        drawing = Self.integral(drawing, scale: scale)
-        guard drawing.width <= maximumSide else {
-            releaseTextLayer()
-            return false
-        }
-        let left = drawing.minX
-        let right = drawing.maxX
         guard let layer = textLayer ?? MetalTextLayer.dequeueReusableLayer(height: height) else {
             return false
         }
@@ -755,7 +755,7 @@ package final class MarkdownSurfaceView: UIView {
         scale: CGFloat
     ) -> [(unit: PlacedUnit, drawn: DrawnUnit)] {
         var units: [(unit: PlacedUnit, drawn: DrawnUnit)] = []
-        for unit in reply.units(in: area) where Self.isDrawnByTextLayer(unit) {
+        for unit in reply.units(in: area) where isDrawnByTextLayer(unit) {
             let unitTop = Self.round(unit.top, scale: scale)
             var lines: Range<Int>?
             for run in unit.lineRuns {
@@ -773,10 +773,16 @@ package final class MarkdownSurfaceView: UIView {
         return units
     }
 
-    /// Returns whether the text layer draws a unit, which it does for a unit outside code blocks
-    /// whose layout's runs hold all that it draws.
-    private static func isDrawnByTextLayer(_ unit: PlacedUnit) -> Bool {
-        unit.codeBlock == nil && unit.layout.isDrawableFromRuns
+    /// Returns whether the text layer draws a unit.
+    ///
+    /// The layer draws a unit outside code blocks if the unit's drawing stays within
+    /// ``textLayerHorizontalMargin`` of the view's sides and its layout's runs hold all that it
+    /// draws.
+    private func isDrawnByTextLayer(_ unit: PlacedUnit) -> Bool {
+        let drawing = unit.layout.drawingBounds
+        let margin = Self.textLayerHorizontalMargin
+        return unit.codeBlock == nil && drawing.minX >= bounds.minX - margin
+            && drawing.maxX <= bounds.maxX + margin && unit.layout.isDrawableFromRuns
     }
 
     /// Gives the text layer back to the pool.

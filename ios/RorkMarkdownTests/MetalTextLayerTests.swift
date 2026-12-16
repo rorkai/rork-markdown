@@ -72,6 +72,19 @@ func textLayerFollowsTheVisibleArea() async throws {
 }
 
 @MainActor
+@Test("A unit that draws far past the view keeps its tiles, and the text layer keeps its width")
+func unitPastTheViewKeepsItsTiles() async throws {
+    try await loadSharedGlyphRenderer()
+    let text = "A short paragraph.\n\na" + String(repeating: " ", count: 1_000) + "b"
+    let hosted = try await HostedSurface(text: text, drawsTextWithMetal: true)
+    let layer = try #require(hosted.surface.textLayer)
+    let bounds = hosted.surface.bounds
+    #expect(hosted.tileCount >= 1)
+    #expect(layer.frame.minX == bounds.minX - 64)
+    #expect(layer.frame.width == bounds.width + 128)
+}
+
+@MainActor
 @Test("A surface outside a scroll view that is taller than a drawable keeps its tiles")
 func surfaceTallerThanADrawableKeepsItsTiles() async throws {
     try await loadSharedGlyphRenderer()

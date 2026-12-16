@@ -214,6 +214,18 @@ private let drawingSamples: [LayoutSample] = {
             ])
         ),
         LayoutSample(
+            name: "code span before a zero-width space in a heading",
+            document: TestDocument([.heading(2, [.code("Run"), .text("\u{200B}")])])
+        ),
+        LayoutSample(
+            name: "code span before a right-to-left mark in a heading",
+            document: TestDocument([.heading(2, [.code("Run"), .text("\u{200F}")])])
+        ),
+        LayoutSample(
+            name: "code span before a zero-width space",
+            document: TestDocument([.paragraph([.code("Run"), .text("\u{200B}")])])
+        ),
+        LayoutSample(
             name: "trailing line separator",
             document: TestDocument([.paragraph([.text("A line that ends at a separator\u{2028}")])])
         ),

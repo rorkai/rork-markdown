@@ -575,29 +575,31 @@ package final class BlockLayout {
     ///   origins in the block's coordinates.
     package func glyphRuns(lines range: Range<Int>) -> [GlyphRun] {
         var runs: [GlyphRun] = []
-        forEachCoreTextRun(lines: range) { _, run, attributes, origin, _ in
-            let count = CTRunGetGlyphCount(run)
-            guard let font = attributes[.font] as? UIFont else {
-                return
-            }
-            var glyphs = [CGGlyph](repeating: 0, count: count)
-            var positions = [CGPoint](repeating: .zero, count: count)
-            CTRunGetGlyphs(run, CFRange(), &glyphs)
-            CTRunGetPositions(run, CFRange(), &positions)
-            var glyphRun = GlyphRun(
-                font: font,
-                glyphs: [],
-                positions: [],
-                color: attributes[.foregroundColor] as? UIColor ?? .black
-            )
-            for (glyph, position) in zip(glyphs, positions) where glyph != 0xFFFF {
-                glyphRun.glyphs.append(glyph)
-                glyphRun.positions.append(
-                    CGPoint(x: origin.x + position.x, y: origin.y - position.y)
+        forEachCoreTextLine(lines: range) { line, origin, _ in
+            for (run, attributes) in Self.runsWithGlyphs(of: line) {
+                guard let font = attributes[.font] as? UIFont else {
+                    continue
+                }
+                let count = CTRunGetGlyphCount(run)
+                var glyphs = [CGGlyph](repeating: 0, count: count)
+                var positions = [CGPoint](repeating: .zero, count: count)
+                CTRunGetGlyphs(run, CFRange(), &glyphs)
+                CTRunGetPositions(run, CFRange(), &positions)
+                var glyphRun = GlyphRun(
+                    font: font,
+                    glyphs: [],
+                    positions: [],
+                    color: attributes[.foregroundColor] as? UIColor ?? .black
                 )
-            }
-            if !glyphRun.glyphs.isEmpty {
-                runs.append(glyphRun)
+                for (glyph, position) in zip(glyphs, positions) where glyph != 0xFFFF {
+                    glyphRun.glyphs.append(glyph)
+                    glyphRun.positions.append(
+                        CGPoint(x: origin.x + position.x, y: origin.y - position.y)
+                    )
+                }
+                if !glyphRun.glyphs.isEmpty {
+                    runs.append(glyphRun)
+                }
             }
         }
         return runs
@@ -608,7 +610,7 @@ package final class BlockLayout {
     ///
     /// A background spans its run's advance, and from the ascent of the tallest font on the line
     /// above the baseline to the descent of the deepest one below it, as TextKit draws it. A line
-    /// break's font does not count. The
+    /// break's font does not count, and the font of a character without a glyph does. The
     /// advance starts at the pen position of the run's first glyph, which can differ from where
     /// the glyph sits when it is a combining mark that the font offsets. A rule spans the lines
     /// of its quote, also outside `range`.
@@ -618,30 +620,34 @@ package final class BlockLayout {
     ///   coordinates.
     package func rectangles(lines range: Range<Int>) -> [TextRectangle] {
         var rectangles: [TextRectangle] = []
-        forEachCoreTextRun(lines: range) { line, run, attributes, origin, text in
-            guard let color = attributes[.backgroundColor] as? UIColor else {
-                return
-            }
-            let first = CFRange(location: 0, length: 1)
-            var position = CGPoint.zero
-            var offset = CGPoint.zero
-            CTRunGetPositions(run, first, &position)
-            CTRunGetBaseAdvancesAndOrigins(run, first, nil, &offset)
-            let start = position.x - offset.x
-            let width = CTRunGetTypographicBounds(run, CFRange(), nil, nil, nil)
-            let (ascent, descent) = Self.ascentAndDescent(of: line, in: text)
-            rectangles.append(
-                TextRectangle(
-                    kind: .background,
-                    frame: CGRect(
-                        x: origin.x + start,
-                        y: origin.y - ascent,
-                        width: width,
-                        height: ascent + descent
-                    ),
-                    color: color
+        forEachCoreTextLine(lines: range) { line, origin, string in
+            var metrics: (ascent: CGFloat, descent: CGFloat)?
+            for (run, attributes) in Self.runsWithGlyphs(of: line) {
+                guard let color = attributes[.backgroundColor] as? UIColor else {
+                    continue
+                }
+                let first = CFRange(location: 0, length: 1)
+                var position = CGPoint.zero
+                var offset = CGPoint.zero
+                CTRunGetPositions(run, first, &position)
+                CTRunGetBaseAdvancesAndOrigins(run, first, nil, &offset)
+                let start = position.x - offset.x
+                let width = CTRunGetTypographicBounds(run, CFRange(), nil, nil, nil)
+                let (ascent, descent) = metrics ?? Self.ascentAndDescent(of: line, in: string)
+                metrics = (ascent, descent)
+                rectangles.append(
+                    TextRectangle(
+                        kind: .background,
+                        frame: CGRect(
+                            x: origin.x + start,
+                            y: origin.y - ascent,
+                            width: width,
+                            height: ascent + descent
+                        ),
+                        color: color
+                    )
                 )
-            )
+            }
         }
         var rules: Set<Int> = []
         for line in range.clamped(to: quoteRulesByLine.indices) {
@@ -655,12 +661,12 @@ package final class BlockLayout {
         return rectangles
     }
 
-    /// Calls a closure with each Core Text run of some lines, the Core Text line that holds it,
-    /// its attributes, the origin of its line on the baseline in the block's coordinates and the
-    /// text of its paragraph, which the run's string range indexes.
-    private func forEachCoreTextRun(
+    /// Calls a closure with Core Text's layout of each of some lines, the origin of the line on
+    /// the baseline in the block's coordinates and the attributed string of its paragraph, which
+    /// the line's string range indexes.
+    private func forEachCoreTextLine(
         lines range: Range<Int>,
-        _ body: (CTLine, CTRun, [NSAttributedString.Key: Any], CGPoint, NSString) -> Void
+        _ body: (CTLine, CGPoint, NSAttributedString) -> Void
     ) {
         var typesetters = CoreTextTypesetters()
         for position in range.clamped(to: lineFragments.indices) {
@@ -669,26 +675,45 @@ package final class BlockLayout {
                 continue
             }
             let (fragment, index) = lineFragments[position]
-            let text = fragment.textLineFragments[index].attributedString.string as NSString
-            let runs = CTLineGetGlyphRuns(coreTextLine) as? [CTRun] ?? []
-            for run in runs where CTRunGetGlyphCount(run) > 0 {
-                let attributes = CTRunGetAttributes(run) as? [NSAttributedString.Key: Any] ?? [:]
-                body(coreTextLine, run, attributes, origin, text)
-            }
+            body(coreTextLine, origin, fragment.textLineFragments[index].attributedString)
         }
     }
 
-    /// Returns the ascent of the tallest font and the descent of the deepest one on a line,
-    /// leaving out runs that hold only line breaks, as TextKit does for a background.
-    private static func ascentAndDescent(of line: CTLine, in text: NSString) -> (CGFloat, CGFloat) {
+    /// Returns the runs of a Core Text line that have glyphs, each with its attributes.
+    private static func runsWithGlyphs(
+        of line: CTLine
+    ) -> [(run: CTRun, attributes: [NSAttributedString.Key: Any])] {
+        (CTLineGetGlyphRuns(line) as? [CTRun] ?? []).compactMap { run in
+            guard CTRunGetGlyphCount(run) > 0 else {
+                return nil
+            }
+            return (run, CTRunGetAttributes(run) as? [NSAttributedString.Key: Any] ?? [:])
+        }
+    }
+
+    /// Returns the ascent of the tallest font and the descent of the deepest one on a line, as
+    /// TextKit sizes a background.
+    ///
+    /// TextKit counts the font of every character on the line apart from line breaks. Core Text
+    /// can put a character without a glyph into the run of another font, as it does with a
+    /// zero-width space after a code span, so the fonts come from the attributed string as well
+    /// as from the runs.
+    private static func ascentAndDescent(
+        of line: CTLine,
+        in string: NSAttributedString
+    ) -> (CGFloat, CGFloat) {
+        let text = string.string as NSString
+        let holdsOnlyLineBreaks = { (range: NSRange) in
+            (range.location..<range.location + range.length).allSatisfy {
+                Unicode.Scalar(text.character(at: $0)).map(CharacterSet.newlines.contains) ?? false
+            }
+        }
         var ascent: CGFloat = 0
         var descent: CGFloat = 0
         for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] {
             let range = CTRunGetStringRange(run)
-            let holdsOnlyLineBreaks = (range.location..<range.location + range.length).allSatisfy {
-                Unicode.Scalar(text.character(at: $0)).map(CharacterSet.newlines.contains) ?? false
-            }
-            guard !holdsOnlyLineBreaks else {
+            guard !holdsOnlyLineBreaks(NSRange(location: range.location, length: range.length))
+            else {
                 continue
             }
             var runAscent: CGFloat = 0
@@ -696,6 +721,17 @@ package final class BlockLayout {
             CTRunGetTypographicBounds(run, CFRange(), &runAscent, &runDescent, nil)
             ascent = max(ascent, runAscent)
             descent = max(descent, runDescent)
+        }
+        let lineRange = CTLineGetStringRange(line)
+        string.enumerateAttribute(
+            .font,
+            in: NSRange(location: lineRange.location, length: lineRange.length)
+        ) { value, range, _ in
+            guard let font = value as? UIFont, !holdsOnlyLineBreaks(range) else {
+                return
+            }
+            ascent = max(ascent, CTFontGetAscent(font as CTFont))
+            descent = max(descent, CTFontGetDescent(font as CTFont))
         }
         return (ascent, descent)
     }

@@ -326,7 +326,9 @@ The surface's layer draws a block only when the runs and rectangles that the blo
 
 The decision is made for each unit that the layout lays out on its own. A list has a unit for each item and a table for each row, so an item next to a task item can still draw with Metal. A paragraph, a heading and a quote are one unit each, so a task list inside a quote keeps the whole quote in tiles.
 
-A whole view keeps its tiles when the layer cannot draw it. That happens at a display scale that is not a whole number, because glyph bitmaps are keyed by whole scales. It also happens when the area around the visible text is taller or wider than the 16,384 pixels of a drawable, which only a view outside a scroll view reaches.
+The layer spans the view's width and 64 points past each side, so its drawables keep their size while the reader scrolls. TextKit's rendering surface of a line reached up to 60 points past the view in the layout samples (iOS 27.2 simulator, 2026-12-16). A unit that draws farther keeps its tiles, as does a line that holds a thousand spaces.
+
+A whole view keeps its tiles when the layer cannot draw it. That happens at a display scale that is not a whole number, because glyph bitmaps are keyed by whole scales. It also happens when the layer would be taller or wider than the 16,384 pixels of a drawable, which only a view outside a scroll view or a very wide view reaches.
 
 ### Code blocks
 
