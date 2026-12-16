@@ -330,7 +330,7 @@ Xcode builds `.metal` sources only with the Metal Toolchain, which has been a se
 
 A precompiled Metal library was the alternative. It costs nothing at launch, but the repository would carry a binary that CI must rebuild and compare, and CI would need the toolchain.
 
-Metal Shading Language is a dialect of C++, so [AGENTS.md](../AGENTS.md) names the shader source as an exception to its rule against C and C++. A test draws glyphs with the shaders and compares every pixel with the rasterizer's bitmaps. It passes on the simulator of the hosted CI runner as it does on a local Mac.
+Metal Shading Language is a dialect of C++, so [AGENTS.md](../AGENTS.md) names the shader source as an exception to its rule against C and C++. A test draws glyphs with the shaders and compares every pixel with the rasterizer's bitmaps. It passes on the simulators of the hosted CI runner as it does on a local Mac (2026-12-16).
 
 ### Drawing without Metal
 

@@ -11,16 +11,7 @@ import UIKit
 )
 func metalDrawsTheRasterizedPixels(scale: CGFloat) async throws {
     let device = try #require(MTLCreateSystemDefaultDevice())
-    let fontInstances = FontInstances()
-    let cache = GlyphBitmapCache(fontInstances: fontInstances, totalCostLimit: 1 << 20)
-    let atlas = GlyphAtlas(device: device, cache: cache)
-    let renderer = try await GlyphRenderer(
-        device: device,
-        colorPixelFormat: .bgra8Unorm,
-        sampleCount: 1,
-        atlas: atlas,
-        fontInstances: fontInstances
-    )
+    let renderer = try await makeRenderer(on: device)
     let samples: [(UIFont, String, UIColor)] = [
         (UIFont.systemFont(ofSize: 17), "Wag", .white),
         (UIFont.italicSystemFont(ofSize: 15.5), "fy", .red),
@@ -51,6 +42,79 @@ func metalDrawsTheRasterizedPixels(scale: CGFloat) async throws {
     }
 }
 
+@MainActor
+@Test("A later glyph draws over an earlier one on another atlas page, whichever page came first")
+func laterGlyphsDrawOverEarlierOnes() async throws {
+    let device = try #require(MTLCreateSystemDefaultDevice())
+    let font = UIFont.italicSystemFont(ofSize: 40)
+    let glyphs = glyphs(of: "fl", in: font)
+    try #require(glyphs.count == 2)
+    let runs = [
+        GlyphRun(font: font, glyphs: [glyphs[0]], positions: [CGPoint(x: 10, y: 50)], color: .red),
+        GlyphRun(font: font, glyphs: [glyphs[1]], positions: [CGPoint(x: 18, y: 50)], color: .blue),
+    ]
+    let canvas = RenderCanvas(width: 60, height: 64, scale: 2)
+    let fresh = try await makeRenderer(on: device, pageSide: 16)
+    let drawn = try canvas.draw(runs, with: fresh, on: device)
+    let reused = try await makeRenderer(on: device, pageSide: 16)
+    _ = try canvas.draw([runs[1]], with: reused, on: device)
+    #expect(try canvas.draw(runs, with: reused, on: device) == drawn)
+    #expect(try canvas.draw(runs.reversed(), with: fresh, on: device) != drawn)
+}
+
+@MainActor
+@Test("A frame's command buffer keeps the renderer and its vertex buffer alive until it completes")
+func commandBuffersKeepTheRendererAlive() async throws {
+    let device = try #require(MTLCreateSystemDefaultDevice())
+    let canvas = RenderCanvas(width: 40, height: 40, scale: 2)
+    let texture = try canvas.makeTexture(on: device)
+    let queue = try #require(device.makeCommandQueue())
+    let commandBuffer = try #require(queue.makeCommandBufferWithUnretainedReferences())
+    let font = UIFont.systemFont(ofSize: 17)
+    let run = GlyphRun(
+        font: font,
+        glyphs: glyphs(of: "A", in: font),
+        positions: [CGPoint(x: 10, y: 30)],
+        color: .white
+    )
+    weak var released: GlyphRenderer?
+    do {
+        let renderer = try await makeRenderer(on: device)
+        released = renderer
+        let encoder = try canvas.makeRenderCommandEncoder(drawingInto: texture, in: commandBuffer)
+        renderer.render(
+            [run],
+            viewportSize: canvas.size,
+            scale: canvas.scale,
+            commandBuffer: commandBuffer,
+            renderCommandEncoder: encoder
+        )
+        encoder.endEncoding()
+    }
+    #expect(released != nil)
+    commitAndWait(commandBuffer)
+}
+
+private func commitAndWait(_ commandBuffer: any MTLCommandBuffer) {
+    commandBuffer.commit()
+    commandBuffer.waitUntilCompleted()
+}
+
+@MainActor
+private func makeRenderer(on device: any MTLDevice, pageSide: Int = 512) async throws
+    -> GlyphRenderer
+{
+    let fontInstances = FontInstances()
+    let cache = GlyphBitmapCache(fontInstances: fontInstances, totalCostLimit: 1 << 20)
+    return try await GlyphRenderer(
+        device: device,
+        colorPixelFormat: .bgra8Unorm,
+        sampleCount: 1,
+        atlas: GlyphAtlas(device: device, cache: cache, pageSide: pageSide),
+        fontInstances: fontInstances
+    )
+}
+
 private func glyphs(of text: String, in font: UIFont) -> [CGGlyph] {
     let characters = Array(text.utf16)
     var glyphs = [CGGlyph](repeating: 0, count: characters.count)
@@ -73,9 +137,7 @@ private struct RenderCanvas {
         self.height = Int(height * scale)
     }
 
-    func draw(_ runs: [GlyphRun], with renderer: GlyphRenderer, on device: any MTLDevice) throws
-        -> [UInt8]
-    {
+    func makeTexture(on device: any MTLDevice) throws -> any MTLTexture {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .bgra8Unorm,
             width: width,
@@ -84,15 +146,29 @@ private struct RenderCanvas {
         )
         descriptor.usage = [.renderTarget, .shaderRead]
         descriptor.storageMode = .shared
-        let texture = try #require(device.makeTexture(descriptor: descriptor))
-        let queue = try #require(device.makeCommandQueue())
-        let commandBuffer = try #require(queue.makeCommandBuffer())
+        return try #require(device.makeTexture(descriptor: descriptor))
+    }
+
+    /// Starts a render pass that clears `texture` to transparent black.
+    func makeRenderCommandEncoder(
+        drawingInto texture: any MTLTexture,
+        in commandBuffer: any MTLCommandBuffer
+    ) throws -> any MTLRenderCommandEncoder {
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = texture
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
         pass.colorAttachments[0].storeAction = .store
-        let encoder = try #require(commandBuffer.makeRenderCommandEncoder(descriptor: pass))
+        return try #require(commandBuffer.makeRenderCommandEncoder(descriptor: pass))
+    }
+
+    func draw(_ runs: [GlyphRun], with renderer: GlyphRenderer, on device: any MTLDevice) throws
+        -> [UInt8]
+    {
+        let texture = try makeTexture(on: device)
+        let queue = try #require(device.makeCommandQueue())
+        let commandBuffer = try #require(queue.makeCommandBuffer())
+        let encoder = try makeRenderCommandEncoder(drawingInto: texture, in: commandBuffer)
         renderer.render(
             runs,
             viewportSize: size,
@@ -101,8 +177,7 @@ private struct RenderCanvas {
             renderCommandEncoder: encoder
         )
         encoder.endEncoding()
-        commandBuffer.commit()
-        commandBuffer.waitUntilCompleted()
+        commitAndWait(commandBuffer)
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
         texture.getBytes(
             &pixels,

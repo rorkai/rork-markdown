@@ -15,6 +15,9 @@ package struct GlyphRun: Sendable {
     package var positions: [CGPoint]
 
     /// The color of outline glyphs, whose alpha is also the opacity of color glyphs.
+    ///
+    /// A color without RGB components, such as a pattern color, draws outline glyphs in black
+    /// with the color's alpha.
     package var color: UIColor
 
     /// Creates a run.
@@ -34,11 +37,12 @@ package struct GlyphRun: Sendable {
 
 /// Draws glyph runs with Metal from a glyph atlas.
 ///
-/// The renderer draws the glyphs of each atlas page with one draw call. Each call to
+/// The renderer draws glyphs in the order of their runs, with one draw call for each stretch of
+/// glyphs on the same atlas page. Each call to
 /// ``render(_:viewportSize:scale:commandBuffer:renderCommandEncoder:)`` is one frame of the atlas.
-/// The pages it samples and its vertex buffer stay in use until the GPU completes the command
-/// buffer. Create one renderer for each atlas and share it, because creating one compiles the
-/// shaders.
+/// The command buffer keeps the renderer, the pages the frame samples and its vertex buffer alive
+/// until the GPU completes it. Create one renderer for each atlas and share it, because creating
+/// one compiles the shaders.
 @MainActor
 package final class GlyphRenderer {
     /// The atlas that the renderer copies glyphs into and samples.
@@ -60,7 +64,9 @@ package final class GlyphRenderer {
     ///
     /// - Parameters:
     ///   - device: The device that draws.
-    ///   - colorPixelFormat: The pixel format of the render pass's color attachment.
+    ///   - colorPixelFormat: The pixel format of the render pass's color attachment. Use a format
+    ///     without sRGB conversion, such as `bgra8Unorm`. The shaders write colors as they are
+    ///     encoded, so an sRGB format would encode them again and draw them too light.
     ///   - sampleCount: The number of samples for each pixel of the color attachment.
     ///   - atlas: The atlas that holds the glyphs. It must belong to `device`.
     ///   - fontInstances: The fonts that `atlas`'s bitmap cache knows.
@@ -85,13 +91,15 @@ package final class GlyphRenderer {
 
     /// Encodes the glyphs of `runs` into a render pass.
     ///
-    /// A glyph that the atlas cannot hold, such as one whose bitmap would be larger than
-    /// ``GlyphRasterizer/maximumSide``, is not drawn.
+    /// A later glyph draws over an earlier one where their ink overlaps. A glyph that the atlas
+    /// cannot hold, such as one whose bitmap would be larger than ``GlyphRasterizer/maximumSide``,
+    /// is not drawn.
     ///
     /// - Parameters:
     ///   - runs: The runs to draw, in points from the top left of the color attachment.
     ///   - viewportSize: The size of the color attachment in points.
-    ///   - scale: The number of pixels of the color attachment in a point.
+    ///   - scale: The number of pixels of the color attachment in a point. If it is not a whole
+    ///     number from 1 to 255, the renderer draws nothing.
     ///   - commandBuffer: The command buffer that `renderCommandEncoder` belongs to. Commit it, or
     ///     the atlas pages that the frame samples and its vertex buffer stay in use for good.
     ///   - renderCommandEncoder: The encoder of a render pass whose color attachment has the
@@ -103,13 +111,16 @@ package final class GlyphRenderer {
         commandBuffer: any MTLCommandBuffer,
         renderCommandEncoder: any MTLRenderCommandEncoder
     ) {
+        guard let pixelsPerPoint = UInt8(exactly: scale), pixelsPerPoint > 0 else {
+            return
+        }
         recycleBuffers()
         let frame = atlas.beginFrame(commandBuffer: commandBuffer)
-        var quadsByPage: [Int: [GlyphQuad]] = [:]
+        var batches: [QuadBatch] = []
         for run in runs {
-            appendQuads(of: run, scale: scale, in: frame, to: &quadsByPage)
+            appendQuads(of: run, scale: pixelsPerPoint, in: frame, to: &batches)
         }
-        let count = quadsByPage.values.reduce(0) { $0 + $1.count }
+        let count = batches.reduce(0) { $0 + $1.quads.count }
         guard count > 0, let buffer = vertexBuffer(holding: count) else {
             return
         }
@@ -117,8 +128,10 @@ package final class GlyphRenderer {
         let serial = nextFrame
         buffersInFlight[serial] = buffer
         let completedFrames = completedFrames
-        commandBuffer.addCompletedHandler { _ in
-            completedFrames.serials.withLock { $0.append(serial) }
+        commandBuffer.addCompletedHandler { [self] _ in
+            withExtendedLifetime(self) {
+                completedFrames.serials.withLock { $0.append(serial) }
+            }
         }
         var viewportPixels = SIMD2(
             Float(viewportSize.width * scale),
@@ -131,12 +144,12 @@ package final class GlyphRenderer {
             index: 1
         )
         var offset = 0
-        for (page, quads) in quadsByPage.sorted(by: { $0.key < $1.key }) {
-            guard let texture = atlas.texture(forPage: page, in: frame) else {
+        for batch in batches {
+            guard let texture = atlas.texture(forPage: batch.page, in: frame) else {
                 continue
             }
-            let length = quads.count * MemoryLayout<GlyphQuad>.stride
-            quads.withUnsafeBytes { bytes in
+            let length = batch.quads.count * MemoryLayout<GlyphQuad>.stride
+            batch.quads.withUnsafeBytes { bytes in
                 if let base = bytes.baseAddress {
                     buffer.contents().advanced(by: offset).copyMemory(from: base, byteCount: length)
                 }
@@ -147,7 +160,7 @@ package final class GlyphRenderer {
                 type: .triangleStrip,
                 vertexStart: 0,
                 vertexCount: 4,
-                instanceCount: quads.count
+                instanceCount: batch.quads.count
             )
             offset += length
         }
@@ -155,10 +168,11 @@ package final class GlyphRenderer {
 
     private func appendQuads(
         of run: GlyphRun,
-        scale: CGFloat,
+        scale pixelsPerPoint: UInt8,
         in frame: GlyphAtlasFrame,
-        to quadsByPage: inout [Int: [GlyphQuad]]
+        to batches: inout [QuadBatch]
     ) {
+        let scale = CGFloat(pixelsPerPoint)
         let font = run.font as CTFont
         let fontInstance = fontInstances.identifier(for: run.font)
         let numberOfPositions = GlyphRasterizer.numberOfSubpixelPositions(for: font, scale: scale)
@@ -176,7 +190,7 @@ package final class GlyphRenderer {
                 fontInstance: fontInstance,
                 glyph: glyph,
                 subpixelPosition: subpixelPosition,
-                scale: UInt8(scale)
+                scale: pixelsPerPoint
             )
             guard
                 let entry = atlas.entry(for: key, in: frame),
@@ -202,16 +216,24 @@ package final class GlyphRenderer {
                 color: color,
                 isColor: metrics.isColor ? 1 : 0
             )
-            quadsByPage[page, default: []].append(quad)
+            if batches.last?.page == page {
+                batches[batches.count - 1].quads.append(quad)
+            } else {
+                batches.append(QuadBatch(page: page, quads: [quad]))
+            }
         }
     }
 
+    /// Returns a buffer for `count` quads with a capacity of the next power of two, at least 64.
+    ///
+    /// Free buffers of any other capacity are released, so a frame with many glyphs does not
+    /// keep its memory once later frames need less.
     private func vertexBuffer(holding count: Int) -> (any MTLBuffer)? {
-        let length = count * MemoryLayout<GlyphQuad>.stride
-        if let index = freeBuffers.firstIndex(where: { $0.length >= length }) {
-            return freeBuffers.remove(at: index)
+        let capacity = max(count, 64).nextPowerOfTwo * MemoryLayout<GlyphQuad>.stride
+        freeBuffers.removeAll { $0.length != capacity }
+        if let buffer = freeBuffers.popLast() {
+            return buffer
         }
-        let capacity = max(length, 64 * MemoryLayout<GlyphQuad>.stride).nextPowerOfTwo
         return device.makeBuffer(length: capacity, options: .storageModeShared)
     }
 
@@ -232,9 +254,26 @@ package final class GlyphRenderer {
         var green: CGFloat = 0
         var blue: CGFloat = 0
         var alpha: CGFloat = 0
-        color.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
-        return SIMD4(Float(red), Float(green), Float(blue), Float(alpha))
+        if color.getRed(&red, green: &green, blue: &blue, alpha: &alpha) {
+            return SIMD4(Float(red), Float(green), Float(blue), Float(alpha))
+        }
+        let cgColor = color.cgColor
+        guard
+            let space = CGColorSpace(name: CGColorSpace.extendedSRGB),
+            let components = cgColor.converted(to: space, intent: .defaultIntent, options: nil)?
+                .components,
+            components.count == 4
+        else {
+            return SIMD4(0, 0, 0, Float(cgColor.alpha))
+        }
+        return SIMD4(components.map { Float($0) })
     }
+}
+
+/// Glyph quads in draw order that sample the same atlas page.
+private struct QuadBatch {
+    var page: Int
+    var quads: [GlyphQuad]
 }
 
 /// One glyph quad as the vertex function reads it.
