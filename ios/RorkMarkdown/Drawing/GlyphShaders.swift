@@ -78,8 +78,10 @@ enum GlyphShaders {
         }
         """
 
-    /// The pipelines that draw glyph quads and rectangles, and the depth and stencil state they
-    /// draw with.
+    /// The states that the renderer sets on the host's encoder.
+    ///
+    /// Both pipelines are built for the same attachment pixel formats and sample count, so one
+    /// render pass can draw with either of them.
     struct Pipelines {
         /// The pipeline that draws glyph quads from an atlas page.
         let glyphs: any MTLRenderPipelineState

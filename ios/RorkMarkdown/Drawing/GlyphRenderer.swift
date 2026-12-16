@@ -483,15 +483,15 @@ package final class GlyphRenderer {
 
     /// Returns a buffer for `count` quads with a capacity of the next power of two, at least 64.
     ///
-    /// The renderer reuses the free buffer if it has that capacity and releases it otherwise.
+    /// The renderer reuses the free buffer if it has that capacity. Otherwise it releases the free
+    /// buffer before it allocates the new one, so the two never take memory at the same time.
     private func vertexBuffer(holding count: Int) -> (any MTLBuffer)? {
         let length = max(count, 64).nextPowerOfTwo * MemoryLayout<GlyphQuad>.stride
         vertexBufferLength = length
-        let freeBuffer = freeVertexBuffer
-        freeVertexBuffer = nil
-        if let freeBuffer, freeBuffer.length == length {
-            return freeBuffer
+        if freeVertexBuffer?.length == length {
+            return freeVertexBuffer.take()
         }
+        freeVertexBuffer = nil
         return device.makeBuffer(length: length, options: .storageModeShared)
     }
 

@@ -167,14 +167,19 @@ func largeVertexBuffersAreReleasedWhenTheirFramesComplete() async throws {
     }
     #expect(renderer.vertexBufferAllocatedSize >= count * 52)
     for commandBuffer in commandBuffers {
-        await withCheckedContinuation { continuation in
-            commandBuffer.addCompletedHandler { _ in
-                continuation.resume()
-            }
-            commandBuffer.commit()
-        }
+        commitAndWait(commandBuffer)
     }
+    await runJobsEnqueuedOnMainActor()
     #expect(renderer.vertexBufferAllocatedSize == 0)
+}
+
+/// Returns once the main actor has run every job that was enqueued on it before the call.
+///
+/// The main actor's executor is the main dispatch queue, which runs jobs in the order they are
+/// enqueued. A task that this function enqueues therefore runs after them.
+@MainActor
+private func runJobsEnqueuedOnMainActor() async {
+    await Task { @MainActor in }.value
 }
 
 @MainActor
@@ -210,6 +215,8 @@ func commandBuffersKeepTheRendererAlive() async throws {
     commitAndWait(commandBuffer)
 }
 
+/// Commits the buffer and returns after the GPU completes it and every completed handler of the
+/// buffer has run.
 private func commitAndWait(_ commandBuffer: any MTLCommandBuffer) {
     commandBuffer.commit()
     commandBuffer.waitUntilCompleted()
