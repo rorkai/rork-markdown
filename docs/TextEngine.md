@@ -322,7 +322,15 @@ The frame meter cannot show text and views apart. It measures gaps between displ
 
 ### Blocks that keep their tiles
 
-The surface's layer draws a block only when the runs and rectangles that the block's layout gives hold everything TextKit draws for it. Any other block keeps drawing in tiles with TextKit. A task box is not in the display list. TextKit draws a strikethrough and an underline at offsets from the baseline that the font's metrics do not give. TextKit also draws an emoji's image resampled onto other pixels than the bitmap that the atlas holds, as the [measurements](TextEngineMeasurements.md#drawing-from-the-layout) record. TextKit can end a line with a hyphen that the text does not hold, as at a break after a soft hyphen. Its line is then wider than Core Text's line of the same characters, which is how the layout finds it. A block with a task box, struck or underlined text, emoji or such a hyphen therefore keeps its tiles, and so does the text of every code card. A block longer than 2,048 UTF-16 code units keeps its tiles too, because the check and its first runs lay out its paragraphs again on the main thread.
+The surface's layer draws a block only when the runs and rectangles that the block's layout gives hold everything TextKit draws for it. Any other block keeps drawing in tiles with TextKit. These keep their tiles:
+
+- A block with a task box, because a task box is not in the display list.
+- A block with struck or underlined text, because TextKit draws those lines at offsets from the baseline that the font's metrics do not give.
+- A block with emoji, because TextKit draws an emoji's image resampled onto other pixels than the bitmap that the atlas holds, as the [measurements](TextEngineMeasurements.md#drawing-from-the-layout) record. Core Text can pick an emoji font that the text's attributes do not name, so a variation selector or a character that defaults to emoji counts too.
+- A block with a directional embedding, override or isolate. In a quote, TextKit put the text of an isolate on the other side of the right-to-left text before it than Core Text did (iOS 27.2 simulator, 2026-12-16).
+- A block where TextKit ends a line with a hyphen that the text does not hold, as at a break after a soft hyphen. Its line is then wider than Core Text's line of the same characters, which is how the layout finds it.
+- A block longer than 2,048 UTF-16 code units, because the check and its first runs lay out its paragraphs again on the main thread.
+- The text of every built-in code card.
 
 The decision is made for each unit that the layout lays out on its own. A list has a unit for each item and a table for each row, so an item next to a task item can still draw with Metal. A paragraph, a heading and a quote are one unit each, so a task list inside a quote keeps the whole quote in tiles.
 

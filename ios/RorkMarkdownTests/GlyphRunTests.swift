@@ -72,6 +72,15 @@ func glyphRendererDrawsBlocksLikeTextKit() async throws {
                 Double(different) <= allowance * Double(ink),
                 "\(sample.name): \(different) of \(ink) ink pixels differ"
             )
+            let region = largestRegionOfStrongDifferences(
+                drawn,
+                expected.pixels,
+                width: expected.pixelWidth
+            )
+            #expect(
+                region <= 4,
+                "\(sample.name): \(region) adjacent pixels differ by more than 64 levels"
+            )
             checked += 1
         }
     }
@@ -81,7 +90,9 @@ func glyphRendererDrawsBlocksLikeTextKit() async throws {
 }
 
 @MainActor
-@Test("A task box, struck text, emoji or a hyphen that TextKit adds makes a block fall back")
+@Test(
+    "A task box, struck text, emoji, an isolate or a hyphen that TextKit adds makes a block fall back"
+)
 func blocksThatRunsCannotDrawFallBack() throws {
     let style = LayoutStyle.standard(for: .standard)
     let words = Array(repeating: "Dinner\u{00AD}time", count: 12).joined()
@@ -113,17 +124,67 @@ func blocksThatRunsCannotDrawFallBack() throws {
             ])
         ])
     )
+    let emojiByJoinerControl = LayoutSample(
+        name: "warning sign with a variation selector before a non-joiner",
+        document: TestDocument([.paragraph([.text("Watch \u{26A0}\u{FE0F}\u{200C} out")])])
+    )
+    let isolateInQuote = LayoutSample(
+        name: "directional isolate in a quote",
+        document: TestDocument([.quote([.paragraph([.text("abc שלום\u{2066}site\u{2069}")])])])
+    )
     let samples =
         try LayoutSamples.all().filter {
             ["task list", "inline styles", "emoji paragraph"].contains($0.name)
-        } + [softHyphens, longWord, supplementary, longParagraph]
-    #expect(samples.count == 7)
+        } + [
+            softHyphens, longWord, supplementary, longParagraph, emojiByJoinerControl,
+            isolateInQuote,
+        ]
+    #expect(samples.count == 9)
     for sample in samples {
         #expect(
             sample.layouts(style: style).allSatisfy { !$0.isDrawableFromRuns },
             "\(sample.name)"
         )
     }
+}
+
+/// Returns the number of pixels in the largest group of adjacent pixels that each differ by more
+/// than 64 levels in some channel.
+///
+/// A missing or misplaced glyph leaves such a group, and anti-aliasing does not. Without this
+/// check, a missing letter in a long sample in a script with an allowance can pass.
+private func largestRegionOfStrongDifferences(
+    _ drawn: [UInt8],
+    _ expected: [UInt8],
+    width: Int
+) -> Int {
+    let count = drawn.count / 4
+    var isStrong = (0..<count).map { pixel in
+        (pixel * 4..<pixel * 4 + 4).contains { abs(Int(drawn[$0]) - Int(expected[$0])) > 64 }
+    }
+    var largest = 0
+    var stack: [Int] = []
+    for seed in 0..<count where isStrong[seed] {
+        isStrong[seed] = false
+        stack.append(seed)
+        var size = 0
+        while let pixel = stack.popLast() {
+            size += 1
+            let x = pixel % width
+            let neighbors = [
+                x > 0 ? pixel - 1 : nil,
+                x < width - 1 ? pixel + 1 : nil,
+                pixel >= width ? pixel - width : nil,
+                pixel + width < count ? pixel + width : nil,
+            ]
+            for case let neighbor? in neighbors where isStrong[neighbor] {
+                isStrong[neighbor] = false
+                stack.append(neighbor)
+            }
+        }
+        largest = max(largest, size)
+    }
+    return largest
 }
 
 /// Returns the share of ink pixels that may differ by more than two levels in some channel.
@@ -224,6 +285,10 @@ private let drawingSamples: [LayoutSample] = {
         LayoutSample(
             name: "code span before a zero-width space",
             document: TestDocument([.paragraph([.code("Run"), .text("\u{200B}")])])
+        ),
+        LayoutSample(
+            name: "code span before a vertical tab in a heading",
+            document: TestDocument([.heading(1, [.code("Run"), .text("\u{0B}")])])
         ),
         LayoutSample(
             name: "trailing line separator",

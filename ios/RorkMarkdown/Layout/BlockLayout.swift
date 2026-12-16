@@ -127,6 +127,12 @@ package final class BlockLayout {
     /// break after a soft hyphen. It is also false for a block with color glyphs such as emoji,
     /// because TextKit draws their images resampled onto other pixels than an atlas bitmap
     /// covers. In a paragraph with emoji, 37% of the ink differed (iOS 27.2 simulator,
+    /// 2026-12-16). Core Text can pick an emoji font that the text's attributes do not name, so a
+    /// variation selector or a character that defaults to emoji also makes it false.
+    ///
+    /// It is false for a block with a directional embedding, override or isolate. TextKit put the
+    /// text of an isolate in a quote on the other side of the right-to-left text before it than
+    /// Core Text did, and outside the link areas that TextKit gives (iOS 27.2 simulator,
     /// 2026-12-16).
     ///
     /// It is also false for a block longer than ``maximumLengthDrawnFromRuns``, because the
@@ -705,7 +711,7 @@ package final class BlockLayout {
         let text = string.string as NSString
         let holdsOnlyLineBreaks = { (range: NSRange) in
             (range.location..<range.location + range.length).allSatisfy {
-                Unicode.Scalar(text.character(at: $0)).map(CharacterSet.newlines.contains) ?? false
+                Self.lineTerminators.contains(text.character(at: $0))
             }
         }
         var ascent: CGFloat = 0
@@ -735,6 +741,11 @@ package final class BlockLayout {
         }
         return (ascent, descent)
     }
+
+    /// The UTF-16 code units whose font TextKit leaves out of a line's height.
+    ///
+    /// A vertical tab stays on its line in TextKit, and its font counts.
+    private static let lineTerminators: Set<unichar> = [0x0A, 0x0C, 0x0D, 0x85, 0x2028, 0x2029]
 
     /// The typesetter of each paragraph's attributed string, so that the lines of a paragraph
     /// share one.
@@ -784,9 +795,21 @@ package final class BlockLayout {
         return (coreTextLine, origin)
     }
 
-    /// Returns whether the text has color glyphs, a strikethrough or an underline.
+    /// Returns whether the text has color glyphs, a strikethrough, an underline, a character
+    /// that can draw as emoji or a directional formatting character.
     private func hasTextThatRunsMiss() -> Bool {
         guard let string = contentStorage.attributedString else {
+            return true
+        }
+        let hasCharacterThatRunsMiss = string.string.unicodeScalars.contains { scalar in
+            switch scalar.value {
+            case 0xFE0F, 0x202A...0x202E, 0x2066...0x2069:
+                true
+            default:
+                scalar.properties.isEmojiPresentation
+            }
+        }
+        guard !hasCharacterThatRunsMiss else {
             return true
         }
         var found = false

@@ -80,13 +80,14 @@ public struct Markdown: View {
     /// of these still draws in tiles with TextKit if any of the following is true:
     ///
     /// - It holds a task box, emoji, or struck or underlined text.
+    /// - It holds a directional embedding, override or isolate.
     /// - TextKit adds a hyphen at one of its line breaks.
     /// - It is longer than 2,048 UTF-16 code units.
     /// - It draws more than 64 points past a side of the view.
     ///
-    /// Code blocks at the top level of the reply always draw in tiles. A whole view keeps its
-    /// tiles at a display scale that is not a whole number, and when the text near the visible
-    /// area would need a drawable taller or wider than 16,384 pixels.
+    /// The built-in cards of code blocks at the top level of the reply always draw their text in
+    /// tiles. A whole view keeps its tiles at a display scale that is not a whole number, and when
+    /// the text near the visible area would need a drawable taller or wider than 16,384 pixels.
     ///
     /// The switch lets you compare the two renderers. Set it before the first Markdown view
     /// appears, for example in your app's initializer.
