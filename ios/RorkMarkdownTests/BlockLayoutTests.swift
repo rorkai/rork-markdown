@@ -140,11 +140,20 @@ func lineDrawingMatchesBlockDrawing(sample: LayoutSample) {
     }
 }
 
+/// The test lays out every sample once before it compares.
+///
+/// The first layout of a text in a process can give some glyphs advances that differ by up to
+/// 1.4e-8 points from every later layout of that text, on any thread. Core Text did so for the
+/// level 3 heading in SF at 20 points on the iOS 26.1 simulator, and the comparison without
+/// this first layout failed there, but it passed on 27.2 (2026-12-16).
 @Test("Layouts built and drawn on other threads match those built and drawn on the main thread")
 @MainActor
 func backgroundLayoutMatchesMainLayout() async throws {
     let samples = try LayoutSamples.all()
     let style = TextSize.standard.style
+    for sample in samples {
+        _ = sample.layouts(style: style)
+    }
     let reference = samples.map { sample in
         sample.layouts(style: style).map { layout in
             (layout.height, layout.lines, InkCanvas(layout))

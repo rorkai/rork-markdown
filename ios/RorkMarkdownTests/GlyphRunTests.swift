@@ -362,3 +362,39 @@ private func commitAndWait(_ commandBuffer: any MTLCommandBuffer) {
     commandBuffer.commit()
     commandBuffer.waitUntilCompleted()
 }
+
+@MainActor
+@Test(
+    "Core Graphics draws the runs and rectangles of each sample as TextKit draws the block, whatever text matrix and drawing mode the context had, and restores its text matrix"
+)
+func coreGraphicsDrawsBlocksLikeTextKit() throws {
+    let style = LayoutStyle.standard(for: .standard)
+    var checked = 0
+    for sample in try LayoutSamples.all() + drawingSamples {
+        for layout in sample.layouts(style: style) where layout.isDrawableFromRuns {
+            let lines = 0..<layout.lines.count
+            let runs = layout.glyphRuns(lines: lines)
+            let rectangles = layout.rectangles(lines: lines)
+            let expected = InkCanvas(layout)
+            let textMatrix = CGAffineTransform(translationX: 25, y: 30)
+            var restoredTextMatrix = CGAffineTransform.identity
+            let drawn = InkCanvas(width: layout.width, height: layout.height) { context in
+                context.textMatrix = textMatrix
+                context.setTextDrawingMode(.invisible)
+                UITraitCollection.standard.performAsCurrent {
+                    GlyphRenderer.draw(runs, rectangles: rectangles, in: context)
+                }
+                restoredTextMatrix = context.textMatrix
+            }
+            #expect(restoredTextMatrix == textMatrix)
+            let different = stride(from: 0, to: drawn.pixels.count, by: 4).count { start in
+                (start..<start + 4).contains {
+                    abs(Int(drawn.pixels[$0]) - Int(expected.pixels[$0])) > 2
+                }
+            }
+            #expect(different == 0, "\(sample.name): \(different) pixels differ")
+            checked += 1
+        }
+    }
+    #expect(checked > 60)
+}
