@@ -78,11 +78,19 @@ func textLayerFollowsTheVisibleArea() async throws {
 }
 
 @MainActor
-@Test("Two long replies that share the screen each get a text layer of their part of it")
-func repliesSharingTheScreenTakeTheirPart() async throws {
+@Test(
+    "Two long replies that share the screen each get a text layer of their part of it",
+    arguments: [(800.0, 768.0), (320.0, 256.0)]
+)
+func repliesSharingTheScreenTakeTheirPart(
+    visibleHeight: CGFloat,
+    layerHeight: CGFloat
+) async throws {
     try await loadSharedGlyphRenderer()
     let window = try makeWindow()
-    let scrollView = UIScrollView(frame: window.bounds)
+    let scrollView = UIScrollView(
+        frame: CGRect(x: 0, y: 0, width: window.bounds.width, height: visibleHeight)
+    )
     window.addSubview(scrollView)
     window.isHidden = false
     let text = Array(repeating: LayoutSamples.latin, count: 40).joined(separator: "\n\n")
@@ -109,13 +117,13 @@ func repliesSharingTheScreenTakeTheirPart() async throws {
         surfaces.append(surface)
     }
     scrollView.contentSize = CGSize(width: scrollView.bounds.width, height: contentHeight)
-    scrollView.contentOffset.y = documents[0].layout.height - 400
+    scrollView.contentOffset.y = documents[0].layout.height - visibleHeight / 2
     for surface in surfaces {
         surface.layoutIfNeeded()
     }
     CATransaction.flush()
     let heights = try surfaces.map { try #require($0.textLayer).frame.height }
-    #expect(heights == [768, 768])
+    #expect(heights == [layerHeight, layerHeight])
 }
 
 @MainActor
