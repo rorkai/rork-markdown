@@ -223,6 +223,39 @@ func stretchedGlyphsKeepTheirInk() throws {
     try expectInkKept(of: "文字", in: font, scale: 3, baseline: 250, points: 300)
 }
 
+@Test("An outline that Core Graphics draws at its exact origin lands within half a pixel of it")
+func exactOriginOutlinesLandWithinHalfAPixel() throws {
+    var slanted = CGAffineTransform(a: 1, b: 0, c: 0.25, d: 1, tx: 0, ty: 0)
+    let fonts = [
+        CTFontCreateWithName("Helvetica" as CFString, 342, nil),
+        CTFontCreateWithName("Helvetica" as CFString, 300, &slanted),
+    ]
+    let scale = CGFloat(3)
+    let canvas = Canvas(scale: scale, points: 700 / scale)
+    for font in fonts {
+        for glyph in glyphs(of: ".", in: font) {
+            let bitmap = try #require(
+                GlyphRasterizer.bitmap(of: glyph, in: font, subpixelPosition: 0, scale: scale)
+            )
+            for fraction in [CGFloat(0), 0.25, 0.5, 0.75] {
+                let pixel = CGPoint(x: 60 + fraction, y: 500 + fraction)
+                let point = CGPoint(x: pixel.x / scale, y: pixel.y / scale)
+                let origin = try #require(
+                    bitmap.metrics.originPixel(forGlyphAt: point, scale: scale)
+                )
+                let middle = CGPoint(x: CGFloat(origin.x) + 0.5, y: CGFloat(origin.y) - 0.5)
+                #expect(abs(middle.x - pixel.x) <= 0.5 && abs(middle.y - pixel.y) <= 0.5)
+                let placed = CGPoint(x: middle.x / scale, y: middle.y / scale)
+                #expect(
+                    canvas.copying(bitmap, to: origin)
+                        == canvas.drawing(glyph, font: font, at: placed),
+                    "glyph \(glyph) at \(CTFontGetSize(font)) points, origin \(pixel) in pixels"
+                )
+            }
+        }
+    }
+}
+
 @Test("A regional indicator without its pair is an outline in the text color, not a color image")
 func loneRegionalIndicatorsAreOutlines() throws {
     let font = CTFontCreateWithName("AppleColorEmoji" as CFString, 17, nil)

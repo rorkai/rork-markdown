@@ -61,7 +61,9 @@ package struct GlyphMetrics: Equatable, Sendable {
     /// Core Graphics moves an outline glyph's origin 0.001 device pixels right and up, then down
     /// to a whole pixel and left to one of a few subpixel positions. The bitmap already holds
     /// the glyph at its subpixel position. A color glyph's image moves to the nearest pixel
-    /// instead (iOS 27.2 simulator, 2026-12-15). TextKit draws its text through Core Graphics,
+    /// instead (iOS 27.2 simulator, 2026-12-15). If the font's em square is more than 1,024
+    /// device pixels wide or tall, Core Graphics draws an outline at its exact origin. The
+    /// bitmap then lands within half a pixel of it in each direction. TextKit draws its text through Core Graphics,
     /// so a bitmap copied to this pixel matches TextKit's drawing.
     ///
     /// Two cases can still land a pixel away. Core Graphics' own rounding decides which pixel gets
@@ -153,6 +155,8 @@ package enum GlyphRasterizer {
     /// divided by the length in glyph space of one unit along x in device space, which is
     /// |ad − bc| / hypot(b, d) for a matrix that is not singular. A font of at least 100/3 device
     /// pixels has one position, a font of at least 50/3 has two, and a smaller font has three.
+    /// A font large enough that Core Graphics draws its outlines at their exact origin has no
+    /// positions, as ``bitmap(of:in:subpixelPosition:scale:)`` describes, and this returns 1.
     /// This matched Core Graphics for the matrices the tests cover, which scale and shear (iOS
     /// 27.2 simulator, 2026-12-15). Mac Catalyst uses another grid. There, Core Graphics drew the
     /// 5-point system font at 2x with four positions, and bitmaps placed with this method were a
@@ -196,7 +200,11 @@ package enum GlyphRasterizer {
     ///
     /// An outline glyph is drawn in the middle of its part of the pixel, with the default text
     /// settings. Core Graphics then moves it to the start of that part, as it does when it draws
-    /// the glyph in place. A color glyph is drawn with its image's corner already on the nearest
+    /// the glyph in place. If the font's em square, transformed by its matrix, is more than 1,024
+    /// device pixels wide or tall, Core Graphics draws outlines at their exact origin instead
+    /// (iOS 26.1 and 27.2 simulators, 2026-12-16). No bitmap matches such a glyph at every
+    /// origin, so it is drawn in the middle of the pixel in both directions. Placed at its
+    /// origin pixel, it then lands within half a pixel of where Core Text draws it. A color glyph is drawn with its image's corner already on the nearest
     /// pixel, because Core Graphics can round a corner that lies exactly halfway between two
     /// pixels one way inside the bitmap and the other way in place.
     ///
@@ -363,10 +371,11 @@ package enum GlyphRasterizer {
         }
         let count = numberOfSubpixelPositions(for: font, scale: scale)
         let offset = isColor ? 0 : (CGFloat(subpixelPosition) + 0.5) / CGFloat(count)
+        let offsetY: CGFloat = !isColor && drawsAtExactOrigin(font, scale: scale) ? 0.5 : 0
         let left = Int((deviceBounds.minX + offset).rounded(.down)) - padding
         let right = Int((deviceBounds.maxX + offset).rounded(.up)) + padding
-        let bottom = Int(deviceBounds.minY.rounded(.down)) - padding
-        let top = Int(deviceBounds.maxY.rounded(.up)) + padding
+        let bottom = Int((deviceBounds.minY + offsetY).rounded(.down)) - padding
+        let top = Int((deviceBounds.maxY + offsetY).rounded(.up)) + padding
         let width = right - left
         let height = top - bottom
         guard width <= maximumSide, height <= maximumSide else {
@@ -395,7 +404,7 @@ package enum GlyphRasterizer {
             else {
                 return false
             }
-            context.translateBy(x: CGFloat(-left) + offset, y: CGFloat(-bottom))
+            context.translateBy(x: CGFloat(-left) + offset, y: CGFloat(-bottom) + offsetY)
             context.scaleBy(x: scale, y: scale)
             var origin = CGPoint(x: -imageOffsetX / scale, y: -imageOffsetY / scale)
             CTFontDrawGlyphs(font, &glyph, &origin, 1, context)
@@ -406,6 +415,15 @@ package enum GlyphRasterizer {
         }
         let ink = inkBounds(of: pixels, width: width, height: height, isColor: isColor)
         return Drawing(bitmap: GlyphBitmap(metrics: metrics, pixels: pixels), ink: ink)
+    }
+
+    /// Returns whether Core Graphics draws the font's outline glyphs at their exact origin
+    /// instead of on the pixel grid, which it does once the font's em square, transformed by its
+    /// matrix, is more than 1,024 device pixels wide or tall.
+    private static func drawsAtExactOrigin(_ font: CTFont, scale: CGFloat) -> Bool {
+        let side = CTFontGetSize(font) * scale
+        let em = CGRect(x: 0, y: 0, width: side, height: side).applying(CTFontGetMatrix(font))
+        return max(em.width, em.height) > 1024
     }
 
     private static func emptyBitmap(isColor: Bool) -> GlyphBitmap {
