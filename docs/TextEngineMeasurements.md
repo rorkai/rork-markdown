@@ -10,7 +10,7 @@ These budgets are set before the prototype runs, so that the numbers judge the d
 | --- | --- |
 | Binary size that the layout crate and its dependencies add to a stripped arm64 app | At most 2 MB, on top of the core's 800 KB |
 | Memory that a laid-out reply keeps | At most a third of TextKit's estimate for the same reply, for the 318 KB reply, the tables reply and a CJK reply. The memory of open paragraphs is reported on its own. |
-| Process footprint while the 318 KB reply scrolls | At most `main` on the same run plus 40 MB. On the phone, the drawables for the visible area and a margin of a quarter of its height took 51.2 MB, and the footprint ended 38.0 MB above the prototype's synchronous tiles at a042c03, in preliminary runs that a run of five pairs against `main` confirms (2026-12-16). From #77 on, `main` draws its tiles synchronously. On the drawing prototype's run on `main` at a042c03, synchronous tiles took 92 MB, which would put the bar at 132 MB. |
+| Process footprint while the 318 KB reply scrolls | At most `main` on the same run plus 40 MB. On the phone, the drawables for the visible area and a margin of a quarter of its height took 51.2 MB, and the footprint ended 38.0 MB above the prototype's synchronous tiles at a042c03 in three preliminary runs (2026-12-16). The comparison with `main` waits for a run of five alternating pairs. From #77 on, `main` draws its tiles synchronously. On the drawing prototype's run on `main` at a042c03, synchronous tiles took 92 MB, which would put the bar at 132 MB. |
 | Process footprint with several long replies open | At most `main` on the same run. The drawables and the atlas do not grow with the number of open documents. |
 | Analysis of one append to a paragraph of 20,000 UTF-16 units of Latin text, at the user-initiated quality of service | At most 2 ms on the phone, off the main thread |
 | One append to an open paragraph, with copying the input, building the rendered text, analysis and publishing together | At most 20 ms on the phone, a quarter of the 80 ms between appends, at each [streaming size](#streaming-sizes). A miss starts the changes that [Streaming](TextEngine.md#streaming) describes. |
@@ -168,16 +168,16 @@ In every mode except the control, the Metal frames reached the phone's screen 2 
 
 On an iOS 27.2 simulator at 60 Hz, recorded with `simctl io recordVideo` (2026-12-15), the pinned layer and the layer with a margin were 0 frames apart in all five motions moved by code. Presenting without the transaction was apart in 177 of 441 drag frames there, so the simulator shows that lag and the phone does not.
 
-The margin makes the layers larger. At the end of a 15-second scroll through the 318 KB reply, the drawables took 34.1 MB pinned, 51.2 MB with a margin of a quarter of the visible height and 68.2 MB with half, on the simulator and on the phone alike. On the iPhone 17 Pro, three runs of that scroll in each mode gave these process footprints, with the peak read from the kernel's footprint ledger (2026-12-16). `main` here is the prototype's tile mode at a042c03, drawing its tiles synchronously as `main` does from #77 on. The columns above `main` compare the medians of the three runs. Three runs are fewer than the five alternating pairs that [Benchmarks](Testing.md#benchmarks) asks for, so these numbers are preliminary. The quarter margin ends 2 MB under the bar, and a run of five pairs confirms it before step 3 ships.
+The margin makes the layers larger. At the end of a 15-second scroll through the 318 KB reply, the drawables took 34.1 MB pinned, 51.2 MB with a margin of a quarter of the visible height and 68.2 MB with half, on the simulator and on the phone alike. On the iPhone 17 Pro, three runs of that scroll in each mode gave these process footprints, with the peak read from the kernel's footprint ledger (2026-12-16). The base is the prototype's tile mode at a042c03, which draws its tiles synchronously as `main` does from #77 on. The Metal modes used 3 drawables for each layer and the prototype's growing atlas, which holds at most 4 MB of gray and 4 MB of color glyphs. The columns above the base compare the medians of the three runs. Three runs are fewer than the five alternating pairs that [Benchmarks](Testing.md#benchmarks) asks for, so these numbers are preliminary. The quarter margin ends 2 MB under the bar, and a run of five pairs against `main` decides it before step 3 ships.
 
-| Mode | Footprint at the end | Above `main` | Peak | Above `main` |
+| Mode | Footprint at the end | Above the base | Peak | Above the base |
 | --- | --- | --- | --- | --- |
-| `main`, synchronous tiles | 116.6 to 117.1 MB | 0 MB | 141.0 to 141.7 MB | 0 MB |
+| Base, synchronous tiles | 116.6 to 117.1 MB | 0 MB | 141.0 to 141.7 MB | 0 MB |
 | Pinned | 152.9 to 153.6 MB | 36.2 MB | 164.0 MB | 22.6 MB |
 | Margin of a quarter of the visible height | 154.6 to 155.3 MB | 38.0 MB | 172.8 to 173.0 MB | 31.5 MB |
 | Margin of half the visible height | 190.4 to 190.6 MB | 73.6 MB | 214.2 MB | 72.8 MB |
 
-The pinned layer and the quarter margin stay within the bar of `main` plus 40 MB, and the half margin does not.
+The pinned layer and the quarter margin stay within 40 MB of the base, and the half margin does not.
 
 ## Prototype
 
