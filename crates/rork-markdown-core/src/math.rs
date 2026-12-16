@@ -135,8 +135,9 @@ pub enum Opener {
 /// That is a control word until a byte that is not a letter ends it, so `\fr` never shows on
 /// its way to `\frac`, and a backslash until the byte after it arrives, which may complete a
 /// closing delimiter. It is also a command that names something, such as `\begin` or `\color`,
-/// with the spaces after it and its argument, until the argument's closing brace or the end of
-/// the line arrives. Each byte of the source passes once, in order.
+/// with the spaces after it and the arguments that name something, until the closing brace of
+/// the last of them or the end of the line arrives. `\fcolorbox` names two colors, and every
+/// other such command names one thing. Each byte of the source passes once, in order.
 #[derive(Clone, Copy, Debug)]
 pub struct Hold {
     state: State,
@@ -144,6 +145,8 @@ pub struct Hold {
     name: [u8; NAME_LIMIT],
     /// The number of letters in the latest control word.
     length: usize,
+    /// The number of the latest control word's naming arguments that have closed.
+    closed: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -165,6 +168,7 @@ impl Hold {
             state: State::Plain,
             name: [0; NAME_LIMIT],
             length: 0,
+            closed: 0,
         }
     }
 
@@ -175,6 +179,7 @@ impl Hold {
             State::Backslash(start) if byte.is_ascii_alphabetic() => {
                 self.name[0] = byte;
                 self.length = 1;
+                self.closed = 0;
                 State::Word(start)
             }
             State::Backslash(_) => State::Plain,
@@ -185,15 +190,22 @@ impl Hold {
                 self.length += 1;
                 State::Word(start)
             }
-            State::Word(start) | State::Space(start) if byte == b'{' && self.names() => {
+            State::Word(start) | State::Space(start) if byte == b'{' && self.names() > 0 => {
                 State::Argument(start)
             }
             State::Word(start) | State::Space(start)
-                if matches!(byte, b' ' | b'\t') && self.names() =>
+                if matches!(byte, b' ' | b'\t') && self.names() > 0 =>
             {
                 State::Space(start)
             }
-            State::Argument(_) if byte == b'}' => State::Plain,
+            State::Argument(start) if byte == b'}' => {
+                self.closed += 1;
+                if self.closed < self.names() {
+                    State::Space(start)
+                } else {
+                    State::Plain
+                }
+            }
             State::Argument(start) => State::Argument(start),
             _ if byte == b'\\' => State::Backslash(at),
             _ => State::Plain,
@@ -211,25 +223,28 @@ impl Hold {
         }
     }
 
-    /// Returns whether the latest control word is a command whose argument names something.
-    fn names(&self) -> bool {
-        self.name
-            .get(..self.length)
-            .is_some_and(|name| NAMING.contains(&name))
+    /// Returns how many arguments of the latest control word name something.
+    fn names(&self) -> usize {
+        match self.name.get(..self.length) {
+            Some(b"fcolorbox") => 2,
+            Some(name) if NAMING.contains(&name) => 1,
+            _ => 0,
+        }
     }
 }
 
 /// Finds the closing delimiter of a `$$` or `\[` display formula in its lines.
 ///
-/// A backslash escapes the byte after it, so `\$` and `\\` never start a delimiter. The bytes of
-/// each line pass once, in order.
+/// A backslash escapes the byte after it, so `\$` and `\\` never start a delimiter, and a run of
+/// three or more dollar signs is text, so `$$` closes only when the byte after it is not a `$`.
+/// The bytes of each line pass once, in order.
 #[derive(Clone, Copy, Debug)]
 pub struct Closer {
     opener: Opener,
     /// Whether the byte before is a backslash that no backslash before it escapes.
     escaped: bool,
-    /// The offset of a `$` right before the next byte, which that byte may turn into `$$`.
-    dollar: Option<usize>,
+    /// The start and the length of the run of dollar signs right before the next byte.
+    dollars: Option<(usize, usize)>,
 }
 
 impl Closer {
@@ -237,44 +252,50 @@ impl Closer {
         Self {
             opener,
             escaped: false,
-            dollar: None,
+            dollars: None,
         }
     }
 
     /// Reads the byte at `at` and returns where the closing delimiter starts when this byte ends
-    /// it.
+    /// it, which for `$$` is the byte after it.
     pub fn step(&mut self, byte: u8, at: usize) -> Option<usize> {
         if std::mem::take(&mut self.escaped) {
             return (self.opener == Opener::Bracket && byte == b']').then(|| at - 1);
         }
-        let dollar = self.dollar.take();
-        match byte {
-            b'\\' => self.escaped = true,
-            b'$' if self.opener == Opener::DoubleDollar => {
-                if dollar.is_some() {
-                    return dollar;
-                }
-                self.dollar = Some(at);
-            }
-            _ => {}
+        if byte == b'$' && self.opener == Opener::DoubleDollar {
+            self.dollars = Some(
+                self.dollars
+                    .map_or((at, 1), |(start, run)| (start, run + 1)),
+            );
+            return None;
         }
-        None
+        self.escaped = byte == b'\\';
+        self.end()
     }
 
-    /// Returns where a delimiter that the next byte may complete starts, which is a lone `$` or
-    /// a backslash right before `end`.
+    /// Returns where the closing delimiter starts when the line ends right after it, and starts
+    /// a new run of dollar signs.
+    pub fn end(&mut self) -> Option<usize> {
+        self.dollars
+            .take()
+            .and_then(|(start, run)| (run == 2).then_some(start))
+    }
+
+    /// Returns where a delimiter that the next byte may complete starts, which is a backslash
+    /// right before `end` after `\[`, or one or two dollar signs right before it after `$$`.
     pub fn partial(&self, end: usize) -> Option<usize> {
-        if self.escaped {
+        if self.escaped && self.opener == Opener::Bracket {
             Some(end - 1)
         } else {
-            self.dollar
+            self.dollars
+                .and_then(|(start, run)| (run <= 2).then_some(start))
         }
     }
 
     /// Starts a new line, which no delimiter continues from the line before.
     pub fn line(&mut self) {
         self.escaped = false;
-        self.dollar = None;
+        self.dollars = None;
     }
 }
 
@@ -304,6 +325,9 @@ mod tests {
         assert_eq!(held("\\begin{ali\n"), None);
         assert_eq!(held(r"\mathbb{R"), None);
         assert_eq!(held(r"\colorboxes{re"), None);
+        assert_eq!(held(r"\fcolorbox{red} {bl"), Some(0));
+        assert_eq!(held(r"\fcolorbox{red}{blue}{te"), None);
+        assert_eq!(held(r"\colorbox{red}{te"), None);
     }
 
     fn closed(opener: Opener, source: &str) -> Option<usize> {
@@ -312,6 +336,7 @@ mod tests {
             .bytes()
             .enumerate()
             .find_map(|(at, byte)| closer.step(byte, at))
+            .or_else(|| closer.end())
     }
 
     #[test]
@@ -319,7 +344,19 @@ mod tests {
         assert_eq!(closed(Opener::DoubleDollar, r"a \$$ b $$"), Some(8));
         assert_eq!(closed(Opener::DoubleDollar, r"a \\$$"), Some(4));
         assert_eq!(closed(Opener::DoubleDollar, r"\text{$x$} $"), None);
+        assert_eq!(closed(Opener::DoubleDollar, r"a$$$b$$ c"), Some(5));
+        assert_eq!(closed(Opener::DoubleDollar, r"a$$$"), None);
         assert_eq!(closed(Opener::Bracket, r"a \\] \]"), Some(6));
         assert_eq!(closed(Opener::Bracket, "$$"), None);
+    }
+
+    #[test]
+    fn only_a_bracket_display_holds_back_a_trailing_backslash() {
+        for (opener, partial) in [(Opener::DoubleDollar, None), (Opener::Bracket, Some(1))] {
+            let mut closer = Closer::new(opener);
+            closer.step(b'x', 0);
+            closer.step(b'\\', 1);
+            assert_eq!(closer.partial(2), partial);
+        }
     }
 }

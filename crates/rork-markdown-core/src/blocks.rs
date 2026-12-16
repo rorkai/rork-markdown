@@ -42,6 +42,11 @@ const DIGIT_LIMIT: usize = 9;
 /// cell, an inline record and a text segment.
 const TABLE_LEVELS: usize = 5;
 
+/// The levels of records that the line of a display formula may add below its container, which
+/// are those of the paragraph that text after its closing delimiter starts, an inline record and
+/// a text segment.
+const DISPLAY_LEVELS: usize = 3;
+
 /// The number of empty cells that short table rows may add to a reply, unless the reply has
 /// more bytes up to the row, which then bound the cells instead.
 const PADDING_FLOOR: usize = 10_000;
@@ -85,7 +90,7 @@ pub struct Blocks {
 enum Redo {
     /// The formula falls back, and its delimiter reads as text before this offset.
     FallBack(usize),
-    /// The formula closed after it interrupted a paragraph, which has to close before it.
+    /// The formula closed after it interrupted a leaf block, which has to close before it.
     Close,
 }
 
@@ -1308,6 +1313,11 @@ impl Blocks {
             .closes
             .take_if(|line| *line == self.line.start)
             .is_some();
+        let kept = self.line.started.len();
+        if self.depth_after(kept).1 + DISPLAY_LEVELS > DEPTH_LIMIT + 1 {
+            self.plain_text(source);
+            return;
+        }
         let suspended = (!known).then(|| {
             Box::new(Suspended {
                 line: self.line.start,
@@ -1320,8 +1330,7 @@ impl Blocks {
         if suspended.is_some() {
             self.model.close(self.stack.len());
         }
-        let kept = self.line.started.len();
-        if !self.enter(source, kept, 2, Child::Block, false) {
+        if !self.enter(source, kept, DISPLAY_LEVELS, Child::Block, false) {
             return;
         }
         self.close_leaf(source);
@@ -1366,7 +1375,7 @@ impl Blocks {
             return;
         };
         if let Some(suspended) = &display.suspended
-            && matches!(suspended.open, Open::Paragraph(_))
+            && !matches!(suspended.open, Open::None)
         {
             self.redo = Some(Redo::Close);
             return;
@@ -1416,21 +1425,9 @@ impl Blocks {
         first.then_some(item)
     }
 
-    /// Closes the containers that the line does not continue and opens the first `kept` of the
-    /// containers that it starts.
-    ///
-    /// `below` counts the levels of records that the line adds under those containers, and
-    /// `child` says what it adds to the innermost one. `blank` says that nothing follows the
-    /// markers of the containers that it starts. Returns false when the records would nest deeper
-    /// than the model allows, once the rest of the reply shows as plain text.
-    fn enter(
-        &mut self,
-        source: &Source,
-        kept: usize,
-        below: usize,
-        child: Child,
-        blank: bool,
-    ) -> bool {
+    /// Returns how many of the open containers the line keeps, and the depth below the
+    /// containers that it keeps and the first `kept` of those it starts.
+    fn depth_after(&self, kept: usize) -> (usize, usize) {
         let matched = self.line.matched;
         let reuse = kept > 0
             && matches!(
@@ -1449,10 +1446,30 @@ impl Blocks {
                 _ => 1,
             })
             .sum();
-        if keep + added + below > DEPTH_LIMIT + 1 {
+        (keep, keep + added)
+    }
+
+    /// Closes the containers that the line does not continue and opens the first `kept` of the
+    /// containers that it starts.
+    ///
+    /// `below` counts the levels of records that the line adds under those containers, and
+    /// `child` says what it adds to the innermost one. `blank` says that nothing follows the
+    /// markers of the containers that it starts. Returns false when the records would nest deeper
+    /// than the model allows, once the rest of the reply shows as plain text.
+    fn enter(
+        &mut self,
+        source: &Source,
+        kept: usize,
+        below: usize,
+        child: Child,
+        blank: bool,
+    ) -> bool {
+        let (keep, depth) = self.depth_after(kept);
+        if depth + below > DEPTH_LIMIT + 1 {
             self.plain_text(source);
             return false;
         }
+        let reuse = keep > self.line.matched;
         if keep < self.stack.len() || kept > 0 {
             self.close_leaf(source);
             self.close_containers(keep);
@@ -1680,6 +1697,9 @@ impl Blocks {
         if !matches!(self.line.status, Status::Settled(_)) && !self.settle_line(source, &ending) {
             return;
         }
+        if !self.close_at_line_end(source, ending.start) {
+            return;
+        }
         let mut revealed = false;
         let mut empty = None;
         let depth = self.stack.len();
@@ -1765,6 +1785,19 @@ impl Blocks {
             self.extend(source, ending.start);
             self.end_line(source, ending);
         }
+    }
+
+    /// Closes the open display formula when its closing delimiter ends the line at `line_end`,
+    /// and returns false when the lines from the start of the formula's line are read again.
+    fn close_at_line_end(&mut self, source: &Source, line_end: usize) -> bool {
+        if let Open::Display(display) = &mut self.open
+            && let Status::Settled(Role::Formula(run)) = &mut self.line.status
+            && let Some(closer) = display.closer.end()
+        {
+            show_line(&mut self.model, source, run, closer);
+            self.close_display(source, closer, line_end);
+        }
+        self.redo.is_none()
     }
 
     /// Settles the current line, which did not settle before its line ending, and returns false
@@ -2120,8 +2153,7 @@ impl Blocks {
         self.close_leaf(source);
         let first = self.line.first;
         let info = unescape(source.text()[first + length..end].trim_matches([' ', '\t']));
-        let math = self.model.math.contains(MathDelimiters::FENCE)
-            && info.split([' ', '\t']).next() == Some("math");
+        let math = self.model.math.contains(MathDelimiters::FENCE) && info == "math";
         let mut root = record(
             if math {
                 RecordKind::Math
