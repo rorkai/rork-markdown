@@ -8,6 +8,7 @@ func describe(_ status: RmdStatus) -> String {
     case RMD_POISONED: "poisoned"
     case RMD_PANIC: "panic"
     case RMD_UNSUPPORTED: "unsupported"
+    case RMD_LAYOUT_FAILED: "layout failed"
     default: "unknown"
     }
 }
@@ -36,5 +37,48 @@ func callEveryExport(text: [UInt8], generation: UInt64, start: UInt32, end: UInt
         rmd_parser_last_error(parser, &message, messageCapacity, &length),
         rmd_buffer_free(&buffer),
         rmd_parser_free(&parser),
+    ]
+}
+
+func writingDirections() -> [RmdWritingDirection] {
+    [
+        RMD_WRITING_DIRECTION_LEFT_TO_RIGHT, RMD_WRITING_DIRECTION_RIGHT_TO_LEFT,
+        RMD_WRITING_DIRECTION_NATURAL,
+    ]
+}
+
+func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> [RmdStatus] {
+    let copyTable: RmdCopyTableCallback = { context, tag, table in
+        table?.pointee = RmdFontTable(bytes: nil, len: Int(tag), owner: context)
+    }
+    let release: RmdReleaseCallback = { pointer in _ = pointer }
+    var source = RmdFontSource(
+        context: context,
+        copy_table: copyTable,
+        release_table: release,
+        release_context: release
+    )
+    let variations = [RmdVariation(tag: 0x7767_6874, value: 700)]
+    let runs = [RmdStyleRun(start: 0, end: UInt32(text.count), font: 0, style: 0)]
+    var style = RmdParagraphStyle(
+        width: .infinity,
+        direction: RMD_WRITING_DIRECTION_NATURAL,
+        minimum_line_height: 0,
+        line_spacing: 0
+    )
+    var state: OpaquePointer?
+    var index: UInt16 = 0
+    var displayList: OpaquePointer?
+    var count: Int = 0
+    var bytes: UnsafePointer<UInt8>?
+    var length: Int = 0
+    return [
+        rmd_font_state_create(&state),
+        rmd_font_state_add_font(state, &source, 17, variations, variations.count, &index),
+        rmd_display_list_create(state, text, text.count, runs, runs.count, &style, &displayList),
+        rmd_display_list_line_group_count(displayList, &count),
+        rmd_display_list_line_group_bytes(displayList, 0, &bytes, &length),
+        rmd_display_list_free(&displayList),
+        rmd_font_state_free(&state),
     ]
 }

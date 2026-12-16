@@ -549,6 +549,7 @@ name = "rork-markdown-ffi"
 version = "0.1.0"
 dependencies = [
  "rork-markdown-core",
+ "rork-markdown-layout",
 ]
 
 [[package]]

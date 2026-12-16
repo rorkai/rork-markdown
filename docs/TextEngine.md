@@ -254,7 +254,7 @@ The main thread reads display lists, encodes drawing and answers geometry querie
 
 A cold first frame also needs the glyphs that the atlas lacks. After the main thread lays out the first screen, it rasterizes them across cores with `DispatchQueue.concurrentPerform` and waits for them before it draws, and that time counts toward the time to the first text. The measurements include a cold open, and a fast scroll into a discarded document that holds one very long paragraph of mixed-direction text.
 
-The shared font state holds the font instances with their tables, HarfRust's fonts and shape plans, and the fallback cache. Layout mostly reads it and takes a lock only to add an instance or a fallback answer. Scratch buffers for analysis and shaping come from a pool, and each thread holds one set at a time.
+The shared font state holds the font instances with their tables, HarfRust's fonts and shape plans, and the fallback cache. Layout mostly reads it and takes a lock only to add an instance or a fallback answer. Scratch buffers for analysis and shaping come from a pool, and each thread holds one set at a time. A set goes back to the pool only after a paragraph of at most 1,024 bytes of UTF-8, and the pool keeps at most 4 sets, because a set keeps buffers sized to the longest paragraph it laid out. A fresh set costs 1 to 5 µs, about 2% of the layout of a paragraph of 1,024 bytes and less of a longer one, as the [checks](TextEngineMeasurements.md#checks) record.
 
 Workers also rasterize, but only for the paragraphs near the visible area, because a long Chinese reply has more distinct glyphs than the gray atlas holds. After a job lays out such a paragraph, it rasterizes with Core Text the glyphs that the atlas lacks, and the main thread only copies the bitmaps into the atlas. A glyph evicted after that is rasterized on the main thread when a frame needs it, which the eviction rate bounds. In the drawing prototype, rasterizing on first draw made the first open of the long reply slower than synchronous tiles, as its [row](TextEngineMeasurements.md#drawing-prototype) records.
 
@@ -262,7 +262,7 @@ A thread pool inside the core, such as Rayon, was the alternative. It would hide
 
 ## Memory
 
-A closed paragraph keeps its display list and its rendered text as UTF-8. An open paragraph also keeps its analysis and shaped runs until it closes. Scratch buffers return to the pool after each layout.
+A closed paragraph keeps its display list and its rendered text as UTF-8. An open paragraph also keeps its analysis and shaped runs until it closes. Scratch buffers return to the pool after each layout of a paragraph of at most 1,024 bytes while the pool holds fewer than 4 sets, so the pool keeps about 1.3 MB at most.
 
 With the sizes in the [display list](#display-list)'s table, Latin text costs about 8 bytes for each UTF-16 code unit in glyphs, 1 to 3 bytes in lines and runs, and 1 byte in rendered text, about 11 bytes in all. A table row costs more for each code unit, because it has many short runs, and so does Chinese text, which takes 3 bytes of UTF-8 for each code unit. The target is therefore relative. Everything that a laid-out reply keeps stays within a third of TextKit's estimate for the same reply, and the memory of open paragraphs is reported on its own, because their analysis and shaped runs cost more than their display lists.
 

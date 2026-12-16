@@ -1,0 +1,695 @@
+//! The exports that lay out paragraphs into display lists.
+//!
+//! A host creates one font state and adds a font to it for each font instance that its theme
+//! uses. Each paragraph then becomes a display list, whose line groups hold the bytes that
+//! `docs/DisplayList.md` specifies. The font state can be shared by every thread, and a display
+//! list never changes once it is created.
+
+use std::ffi::c_void;
+use std::mem::{self, MaybeUninit};
+use std::ptr;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use rork_markdown_layout::display_list::WritingDirection;
+use rork_markdown_layout::font::{Font, TableData};
+use rork_markdown_layout::shape::FontInstance;
+use rork_markdown_layout::typesetter::{self, ParagraphStyle, StyleRun, Typesetter};
+
+use crate::{
+    Function, RMD_INVALID_ARGUMENT, RMD_LAYOUT_FAILED, RMD_OK, RMD_PANIC, RmdStatus, clear,
+    guarded, input, panic_if_selected,
+};
+
+/// The fonts that display lists are laid out with, and the scratch memory that laying out reuses.
+///
+/// Create one with `rmd_font_state_create` and destroy it with `rmd_font_state_free`. Every call
+/// that takes a font state, except the free call, may run on any thread at the same time as
+/// others. The host never reads its fields.
+///
+/// The scratch memory of a layout goes back to the state's pool only when the paragraph held at
+/// most 1,024 bytes and the pool holds fewer than 4 sets. The pool therefore keeps at most 4 sets
+/// sized for such paragraphs, which took about 1.3 MB together in the largest case measured. A
+/// longer paragraph lays out with scratch memory that is freed before the call returns.
+pub struct RmdFontState {
+    fonts: Mutex<Arc<Vec<FontInstance>>>,
+    typesetters: Mutex<Vec<Typesetter>>,
+}
+
+/// The longest paragraph, in bytes of UTF-8, whose typesetter goes back to the pool.
+///
+/// A typesetter keeps buffers sized to the longest paragraph it has laid out, which took at most
+/// 323 bytes for each byte of text in the cases measured, so one that laid out at most 1,024 bytes
+/// keeps about 330 KB at most. Most paragraphs of the benchmark replies are shorter, and a longer
+/// one lays out about 2% slower or less with a fresh typesetter.
+const POOLED_TEXT_LIMIT: usize = 1024;
+
+/// The most typesetters that a font state's pool keeps.
+///
+/// A fresh typesetter costs a layout 1 to 5 µs, so a layout that finds the pool empty loses
+/// little.
+const POOL_LIMIT: usize = 4;
+
+/// The layout of one paragraph, as the line groups of its display list.
+///
+/// Create one with `rmd_display_list_create` and free it with `rmd_display_list_free`. It owns its
+/// bytes, never changes and stays valid after the font state that laid it out is freed. Every
+/// call that takes a display list, except the free call, may run on any thread at the same time
+/// as others.
+pub struct RmdDisplayList {
+    line_groups: Box<[LineGroup]>,
+}
+
+/// The bytes of one line group, kept in 4-byte words so that they start on a 4-byte boundary.
+struct LineGroup {
+    words: Box<[u32]>,
+    len: usize,
+}
+
+impl LineGroup {
+    fn new(bytes: &[u8]) -> Self {
+        let words = bytes
+            .chunks(4)
+            .map(|chunk| {
+                let mut word = [0; 4];
+                word[..chunk.len()].copy_from_slice(chunk);
+                u32::from_ne_bytes(word)
+            })
+            .collect();
+        Self {
+            words,
+            len: bytes.len(),
+        }
+    }
+}
+
+/// One font table that a font source gives the core.
+#[repr(C)]
+pub struct RmdFontTable {
+    /// The table's first byte, or null when the font has no such table.
+    pub bytes: *const u8,
+    /// The table's length in bytes.
+    pub len: usize,
+    /// What keeps the bytes valid, such as the `CFData` that `CTFontCopyTable` returns. The core
+    /// passes it to the source's `release_table` once it no longer reads the bytes.
+    pub owner: *mut c_void,
+}
+
+/// Gives the core the table that `tag` names, as `CTFontCopyTable` does.
+///
+/// `tag` is the table's four-character code as a big-endian integer, which is how
+/// `CTFontTableTag` holds it, such as `0x636D6170` for `cmap`. `out_table` points to a table that
+/// the core has set to null bytes, a length of 0 and a null owner, and the callback leaves it that
+/// way when the font has no such table. Otherwise it writes the table, whose bytes must stay valid
+/// and unchanged until the core passes `owner` to `release_table`. When the owner or
+/// `release_table` is null, the core cannot release the table, and the bytes stay in use until the
+/// core passes the context to `release_context`. When that callback or the context is null too,
+/// they stay in use
+/// until `rmd_font_state_free` returns, or until `rmd_font_state_add_font` returns when that call
+/// fails. `out_table` is valid only during the call.
+pub type RmdCopyTableCallback =
+    Option<unsafe extern "C" fn(context: *mut c_void, tag: u32, out_table: *mut RmdFontTable)>;
+
+/// Releases a pointer that the core no longer needs, such as a table's owner or a source's
+/// context.
+pub type RmdReleaseCallback = Option<unsafe extern "C" fn(pointer: *mut c_void)>;
+
+/// Where a font's tables come from, which is usually a `CTFont` that `CTFontCopyTable` reads.
+///
+/// The core calls `copy_table` the first time it needs a table, which can be during any later
+/// layout, on any thread and at the same time on several threads. It calls `release_table` once
+/// for each table owner that it got, and `release_context` once after the last of them, both on
+/// any thread. It never passes a null pointer to a release callback, so a null owner or context
+/// is never released, and either release callback may be null when there is nothing to
+/// release. The callbacks call no function of the core, because a layout inside `copy_table`
+/// that needs the table being copied would wait for that same call to return.
+#[repr(C)]
+pub struct RmdFontSource {
+    /// What the callbacks read the tables from, such as a retained `CTFont`.
+    pub context: *mut c_void,
+    /// Gives the core one table of the font.
+    pub copy_table: RmdCopyTableCallback,
+    /// Releases the owner of a table that `copy_table` gave.
+    pub release_table: RmdReleaseCallback,
+    /// Releases `context`.
+    pub release_context: RmdReleaseCallback,
+}
+
+/// The value of one variation axis of a font, such as its weight or its optical size.
+#[repr(C)]
+pub struct RmdVariation {
+    /// The axis's four-character code as a big-endian integer, such as `0x6F70737A` for `opsz`.
+    pub tag: u32,
+    /// The value on the axis, in the axis's own units, as `CTFontCopyVariation` reports it.
+    pub value: f32,
+}
+
+/// The direction that a paragraph's lines take, which `NSWritingDirection` also names.
+pub type RmdWritingDirection = u32;
+
+/// Left to right, as in Latin text.
+pub const RMD_WRITING_DIRECTION_LEFT_TO_RIGHT: RmdWritingDirection = 0_u32;
+
+/// Right to left, as in Arabic and Hebrew text.
+pub const RMD_WRITING_DIRECTION_RIGHT_TO_LEFT: RmdWritingDirection = 1_u32;
+
+/// The direction of each paragraph's first strong character, as UAX #9 finds it.
+pub const RMD_WRITING_DIRECTION_NATURAL: RmdWritingDirection = 2_u32;
+
+/// How the lines of a paragraph fill its width and stack, as an `NSParagraphStyle` sets them.
+#[repr(C)]
+pub struct RmdParagraphStyle {
+    /// The width in points that lines break to fit, or infinity for lines that end only where a
+    /// line must end, such as after a line feed.
+    pub width: f32,
+    /// The direction of every paragraph of the text.
+    pub direction: RmdWritingDirection,
+    /// The least height of a line box, in points.
+    pub minimum_line_height: f32,
+    /// The space in points between the bottom of one line box and the top of the next.
+    pub line_spacing: f32,
+}
+
+/// A stretch of a paragraph's text that takes one font and one text style.
+#[repr(C)]
+pub struct RmdStyleRun {
+    /// The byte offset in the paragraph's UTF-8 text where the run starts.
+    pub start: u32,
+    /// The byte offset where the run ends, which is the start of the next run.
+    pub end: u32,
+    /// The index that `rmd_font_state_add_font` gave the run's font.
+    pub font: u16,
+    /// The index of the run's text style in the host's theme, which the display list keeps.
+    pub style: u16,
+}
+
+/// Creates an empty font state.
+///
+/// On `RMD_OK`, `*out_state` holds a font state that the caller owns and destroys with
+/// `rmd_font_state_free`. A null `out_state` returns `RMD_INVALID_ARGUMENT`. A panic leaves
+/// `*out_state` null, and there is nothing to free.
+///
+/// # Safety
+///
+/// `out_state` is null or points to aligned storage for a pointer, which may be uninitialized.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_font_state_create(
+    out_state: Option<&mut MaybeUninit<*mut RmdFontState>>,
+) -> RmdStatus {
+    guarded(RMD_PANIC, || {
+        let Some(out_state) = clear(out_state, ptr::null_mut()) else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        let state = Box::new(RmdFontState {
+            fonts: Mutex::new(Arc::new(Vec::new())),
+            typesetters: Mutex::new(Vec::new()),
+        });
+        panic_if_selected(Function::FontStateCreate);
+        *out_state = Box::into_raw(state);
+        RMD_OK
+    })
+}
+
+/// Adds a font instance to a font state and gives it the next index, starting from 0.
+///
+/// The instance is the font that `source` reads, at `point_size` points and at the values in
+/// `variations` on its variation axes. Every other axis keeps its default. On `RMD_OK`,
+/// `*out_index` holds the index that style runs and the display list's runs name the instance by.
+/// The state keeps the instance until it is freed.
+///
+/// The call takes ownership of `source->context` as soon as it begins, whatever status it returns,
+/// and the core calls `source->release_context` once it no longer needs the context. When the call
+/// fails, that happens before it returns. The call borrows `state`, `source` and `variations` only
+/// while it runs. It returns `RMD_INVALID_ARGUMENT` when `state`, `source`, `source->copy_table`
+/// or `out_index` is null, when `variations` is null and `variation_count` is not 0, when the
+/// source gives no `cmap` table or one whose list of subtables is cut short, and when the state
+/// already holds 65,536 fonts. A point size that is negative or not finite fails each layout that
+/// uses the font with `RMD_LAYOUT_FAILED`. A panic leaves `*out_index` at 0, and the core still
+/// releases the context once it no longer needs it.
+///
+/// # Safety
+///
+/// `state` is null or a font state from `rmd_font_state_create` that is not being freed.
+/// `source` is null or points to a source whose callbacks keep the promises that
+/// `RmdFontSource` and `RmdCopyTableCallback` describe. `variations` points to
+/// `variation_count` readable values unless `variation_count` is 0. The source and the variations
+/// stay unchanged until the call returns, also while the source's callbacks run. `out_index` is
+/// null or points to aligned storage for a `uint16_t`, which may be uninitialized and which nothing
+/// else reads or writes until the call returns, the source's callbacks included.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_font_state_add_font(
+    state: Option<&RmdFontState>,
+    source: Option<&RmdFontSource>,
+    point_size: f32,
+    variations: *const RmdVariation,
+    variation_count: usize,
+    out_index: Option<&mut MaybeUninit<u16>>,
+) -> RmdStatus {
+    guarded(RMD_PANIC, || {
+        let out_index = clear(out_index, 0);
+        // SAFETY: The caller guarantees that the source's callbacks keep the promises that
+        // `RmdFontSource` describes, and the call owns its context from here on.
+        let source = source.map(|source| unsafe { Source::adopt(source) });
+        let (Some(state), Some(Some(source)), Some(out_index)) = (state, source, out_index) else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        // SAFETY: The caller guarantees that `variations` points to `variation_count` readable
+        // values unless `variation_count` is 0, and `values` checks the null pointer.
+        let Some(variations) = (unsafe { values(variations, variation_count) }) else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        panic_if_selected(Function::FontStateAddFont);
+        let source = Arc::new(source);
+        let Ok(font) = Font::from_tables(move |tag| source.copy(tag)) else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        let axes: Vec<([u8; 4], f32)> = variations
+            .iter()
+            .map(|variation| (variation.tag.to_be_bytes(), variation.value))
+            .collect();
+        let instance = FontInstance {
+            font: font.with_variation(&axes),
+            point_size,
+        };
+        let mut fonts = state.fonts.lock().unwrap_or_else(PoisonError::into_inner);
+        let Ok(index) = u16::try_from(fonts.len()) else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        Arc::make_mut(&mut fonts).push(instance);
+        *out_index = index;
+        RMD_OK
+    })
+}
+
+/// Destroys a font state and sets the caller's pointer to null.
+///
+/// The call takes ownership of the font state that `*state` holds, and the pointer is invalid once
+/// the call begins, whatever status it returns. The core releases each font's tables and context
+/// through its source's callbacks during the call. Display lists that the state laid out stay
+/// valid until they are freed.
+///
+/// If `state` itself is null, the call returns `RMD_INVALID_ARGUMENT`. If it points to a null
+/// pointer, the call does nothing and returns `RMD_OK`, so freeing again through the same cleared
+/// pointer is safe. If freeing the state panics, the call returns `RMD_PANIC` and the rest of the
+/// state leaks.
+///
+/// # Safety
+///
+/// `state` is null or points to a pointer that is null or holds a font state from
+/// `rmd_font_state_create` that no other thread is using and nothing else frees. Nothing else
+/// reads or writes that pointer until the call returns, the release callbacks included.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_font_state_free(state: Option<&mut *mut RmdFontState>) -> RmdStatus {
+    guarded(RMD_PANIC, || {
+        let Some(slot) = state else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        let raw = mem::replace(slot, ptr::null_mut());
+        if !raw.is_null() {
+            // SAFETY: The caller guarantees that `raw` came from `Box::into_raw` in this library,
+            // that nothing else frees it and that no other thread uses it. The caller's pointer
+            // is already null.
+            let state = unsafe { Box::from_raw(raw) };
+            panic_if_selected(Function::FontStateFree);
+            drop(state);
+        }
+        RMD_OK
+    })
+}
+
+/// Lays out a paragraph and returns its display list.
+///
+/// `text` holds the paragraph's UTF-8 text, and `runs` give each part of it a font from `state`
+/// and a text style. The runs cover the text in order without gaps, and each one ends between two
+/// grapheme clusters. `style` sets the width and how the lines stack. The display list's line
+/// groups hold the lines from the top, in version 1.0 of the format that `docs/DisplayList.md`
+/// specifies, and empty text gives a display list without line groups.
+///
+/// On `RMD_OK`, `*out_display_list` holds a display list that the caller owns and frees with
+/// `rmd_display_list_free`. The call borrows `state`, `text`, `runs` and `style` only while it
+/// runs, and it keeps no pointer to them. It may call the sources of the fonts that the runs name.
+///
+/// The call returns `RMD_INVALID_ARGUMENT` when `state`, `style` or `out_display_list` is null,
+/// when `text` or `runs` is null with a nonzero count, and when the text is not UTF-8 or is 4 GiB
+/// or longer. It returns the same when the runs leave a gap, end inside a grapheme cluster or
+/// name a font that the state does not hold, and when the style's direction is not one of the
+/// `RMD_WRITING_DIRECTION` values or its width is negative or not a number. A minimum line height
+/// or line spacing that is negative or not finite is invalid too. The call returns
+/// `RMD_LAYOUT_FAILED` when a font cannot shape the text, or when a point size, a line height or
+/// a spacing puts a glyph or a line at a position that is not finite, which a point size that is
+/// negative or not finite always does. A panic leaves `*out_display_list` null, and there is
+/// nothing to free.
+///
+/// # Safety
+///
+/// `state` is null or a font state from `rmd_font_state_create` that is not being freed. `text`
+/// points to `len` readable bytes unless `len` is 0, and `runs` points to `run_count` readable runs
+/// unless `run_count` is 0. `style` is null or points to a readable style. The text, the runs and
+/// the style stay unchanged until the call returns, also while the callbacks of a font source run.
+/// `out_display_list` is null or points to aligned storage for a pointer, which may be
+/// uninitialized and which nothing else reads or writes until the call returns, the callbacks
+/// included.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_display_list_create(
+    state: Option<&RmdFontState>,
+    text: *const u8,
+    len: usize,
+    runs: *const RmdStyleRun,
+    run_count: usize,
+    style: Option<&RmdParagraphStyle>,
+    out_display_list: Option<&mut MaybeUninit<*mut RmdDisplayList>>,
+) -> RmdStatus {
+    guarded(RMD_PANIC, || {
+        let out_display_list = clear(out_display_list, ptr::null_mut());
+        let (Some(state), Some(style), Some(out_display_list)) = (state, style, out_display_list)
+        else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        // SAFETY: The caller guarantees that `text` points to `len` readable bytes unless `len`
+        // is 0, and `input` checks the null pointer.
+        let text = unsafe { input(text, len) }.and_then(|text| std::str::from_utf8(text).ok());
+        // SAFETY: The caller guarantees that `runs` points to `run_count` readable runs unless
+        // `run_count` is 0, and `values` checks the null pointer.
+        let runs = unsafe { values(runs, run_count) };
+        let direction = match style.direction {
+            RMD_WRITING_DIRECTION_LEFT_TO_RIGHT => Some(Some(WritingDirection::LeftToRight)),
+            RMD_WRITING_DIRECTION_RIGHT_TO_LEFT => Some(Some(WritingDirection::RightToLeft)),
+            RMD_WRITING_DIRECTION_NATURAL => Some(None),
+            _ => None,
+        };
+        let (Some(text), Some(runs), Some(direction)) = (text, runs, direction) else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        panic_if_selected(Function::DisplayListCreate);
+        let runs: Vec<StyleRun> = runs
+            .iter()
+            .map(|run| StyleRun {
+                range: run.start..run.end,
+                font: run.font,
+                style: run.style,
+            })
+            .collect();
+        let style = ParagraphStyle {
+            width: style.width,
+            direction,
+            minimum_line_height: style.minimum_line_height,
+            line_spacing: style.line_spacing,
+        };
+        match state.lay_out(text, &runs, &style) {
+            Ok(display_list) => {
+                *out_display_list = Box::into_raw(Box::new(display_list));
+                RMD_OK
+            }
+            Err(status) => status,
+        }
+    })
+}
+
+/// Returns how many line groups a display list holds.
+///
+/// The call borrows `display_list` only while it runs. A panic leaves `*out_count` at 0.
+///
+/// # Safety
+///
+/// `display_list` is null or a display list from `rmd_display_list_create` that is not being
+/// freed. `out_count` is null or points to aligned storage for a `size_t`, which may be
+/// uninitialized.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_display_list_line_group_count(
+    display_list: Option<&RmdDisplayList>,
+    out_count: Option<&mut MaybeUninit<usize>>,
+) -> RmdStatus {
+    guarded(RMD_PANIC, || {
+        let out_count = clear(out_count, 0);
+        let (Some(display_list), Some(out_count)) = (display_list, out_count) else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        panic_if_selected(Function::DisplayListLineGroupCount);
+        *out_count = display_list.line_groups.len();
+        RMD_OK
+    })
+}
+
+/// Returns a pointer to the bytes of one line group of a display list and their count.
+///
+/// `index` counts the line groups from the top, from 0. An index that is not less than the count
+/// that `rmd_display_list_line_group_count` gives returns `RMD_INVALID_ARGUMENT`. `*out_bytes`
+/// points into the display list, which still owns the bytes, so the caller never frees that
+/// pointer. The bytes stay valid and unchanged until the display list is freed, and they start on
+/// a 4-byte boundary, as the format asks of a reader that binds its arrays in place. The call
+/// borrows `display_list` only while it runs. A panic leaves both outputs empty.
+///
+/// # Safety
+///
+/// `display_list` is null or a display list from `rmd_display_list_create` that is not being
+/// freed. `out_bytes` and `out_len` are null or point to aligned storage for their types, which
+/// may be uninitialized. The two outputs do not overlap, and nothing else reads or writes them
+/// during the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_display_list_line_group_bytes(
+    display_list: Option<&RmdDisplayList>,
+    index: usize,
+    out_bytes: Option<&mut MaybeUninit<*const u8>>,
+    out_len: Option<&mut MaybeUninit<usize>>,
+) -> RmdStatus {
+    guarded(RMD_PANIC, || {
+        let out_bytes = clear(out_bytes, ptr::null());
+        let out_len = clear(out_len, 0);
+        let (Some(display_list), Some(out_bytes), Some(out_len)) =
+            (display_list, out_bytes, out_len)
+        else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        let Some(line_group) = display_list.line_groups.get(index) else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        panic_if_selected(Function::DisplayListLineGroupBytes);
+        *out_bytes = line_group.words.as_ptr().cast();
+        *out_len = line_group.len;
+        RMD_OK
+    })
+}
+
+/// Frees a display list and sets the caller's pointer to null.
+///
+/// The call takes ownership of the display list that `*display_list` holds, and the pointer is
+/// invalid once the call begins, whatever status it returns.
+///
+/// If `display_list` itself is null, the call returns `RMD_INVALID_ARGUMENT`. If it points to a
+/// null pointer, the call does nothing and returns `RMD_OK`, so freeing again through the same
+/// cleared pointer is safe. If freeing the display list panics, the call returns `RMD_PANIC` and
+/// the rest of it leaks.
+///
+/// # Safety
+///
+/// `display_list` is null or points to a pointer that is null or holds a display list from
+/// `rmd_display_list_create`. No other thread is using that display list, nothing else frees it,
+/// and no pointer from `rmd_display_list_line_group_bytes` is read once the call begins.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_display_list_free(
+    display_list: Option<&mut *mut RmdDisplayList>,
+) -> RmdStatus {
+    guarded(RMD_PANIC, || {
+        let Some(slot) = display_list else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        let raw = mem::replace(slot, ptr::null_mut());
+        if !raw.is_null() {
+            // SAFETY: The caller guarantees that `raw` came from `Box::into_raw` in this library,
+            // that nothing else frees it and that nothing still reads its bytes. The caller's
+            // pointer is already null.
+            let display_list = unsafe { Box::from_raw(raw) };
+            panic_if_selected(Function::DisplayListFree);
+            drop(display_list);
+        }
+        RMD_OK
+    })
+}
+
+impl RmdFontState {
+    /// Lays out a paragraph with a typesetter from the pool, which goes back to the pool when the
+    /// layout ends without a panic and [`Self::give_back`] keeps it.
+    fn lay_out(
+        &self,
+        text: &str,
+        runs: &[StyleRun],
+        style: &ParagraphStyle,
+    ) -> Result<RmdDisplayList, RmdStatus> {
+        let fonts = Arc::clone(&self.fonts.lock().unwrap_or_else(PoisonError::into_inner));
+        let mut typesetter = self
+            .typesetters
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop()
+            .unwrap_or_default();
+        let mut contents = Vec::new();
+        let laid_out = typesetter.lay_out(text, runs, &fonts, style, &mut contents);
+        self.give_back(typesetter, text.len());
+        laid_out.map_err(|error| match error {
+            typesetter::Error::TextTooLong
+            | typesetter::Error::InvalidRuns
+            | typesetter::Error::InvalidStyle => RMD_INVALID_ARGUMENT,
+            _ => RMD_LAYOUT_FAILED,
+        })?;
+        let line_groups = contents
+            .iter()
+            .map(|line_group| line_group.to_bytes().map(|bytes| LineGroup::new(&bytes)))
+            .collect::<Result<_, _>>()
+            .map_err(|_| RMD_LAYOUT_FAILED)?;
+        Ok(RmdDisplayList { line_groups })
+    }
+
+    /// Puts a typesetter that laid out `len` bytes back in the pool, or drops it, outside the
+    /// lock, when the paragraph was longer than [`POOLED_TEXT_LIMIT`] or the pool is full.
+    pub(crate) fn give_back(&self, typesetter: Typesetter, len: usize) {
+        if len > POOLED_TEXT_LIMIT {
+            return;
+        }
+        let mut pool = self
+            .typesetters
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if pool.len() < POOL_LIMIT {
+            pool.push(typesetter);
+            return;
+        }
+        drop(pool);
+    }
+
+    /// Returns how many typesetters the pool holds.
+    #[cfg(test)]
+    pub(crate) fn pooled(&self) -> usize {
+        self.typesetters
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len()
+    }
+}
+
+/// A host's font source, which owns its context.
+struct Source {
+    context: *mut c_void,
+    copy_table: unsafe extern "C" fn(context: *mut c_void, tag: u32, out_table: *mut RmdFontTable),
+    release_table: RmdReleaseCallback,
+    release_context: RmdReleaseCallback,
+}
+
+// SAFETY: `rmd_font_state_add_font` requires a source's callbacks to work from any thread and at
+// the same time on several threads, and its context to stay valid until `release_context`.
+unsafe impl Send for Source {}
+
+// SAFETY: As above. The core never writes through the context, it only passes it to the callbacks.
+unsafe impl Sync for Source {}
+
+impl Source {
+    /// Takes ownership of a source's context, and returns `None`, having released the context,
+    /// when the source has no `copy_table`.
+    ///
+    /// # Safety
+    ///
+    /// The source's callbacks keep the promises that `RmdFontSource` describes, and nothing else
+    /// releases its context.
+    unsafe fn adopt(source: &RmdFontSource) -> Option<Self> {
+        let Some(copy_table) = source.copy_table else {
+            // SAFETY: The caller hands the context over, and nothing else releases it.
+            unsafe { Self::release(source.release_context, source.context) };
+            return None;
+        };
+        Some(Self {
+            context: source.context,
+            copy_table,
+            release_table: source.release_table,
+            release_context: source.release_context,
+        })
+    }
+
+    /// Returns the table that `tag` names, or `None` when the font has none.
+    fn copy(self: &Arc<Self>, tag: [u8; 4]) -> Option<TableData> {
+        let mut table = RmdFontTable {
+            bytes: ptr::null(),
+            len: 0,
+            owner: ptr::null_mut(),
+        };
+        // SAFETY: The context is valid until `release_context`, which runs only once the source is
+        // dropped, and `table` is valid storage for the call.
+        unsafe { (self.copy_table)(self.context, u32::from_be_bytes(tag), &raw mut table) };
+        let table = Table {
+            bytes: table.bytes,
+            len: table.len,
+            owner: table.owner,
+            source: Arc::clone(self),
+        };
+        (!table.bytes.is_null()).then(|| Arc::new(table) as TableData)
+    }
+
+    /// Releases `pointer` through `release` unless either is null.
+    ///
+    /// # Safety
+    ///
+    /// `pointer` is null or something that `release` releases, which nothing else releases.
+    unsafe fn release(release: RmdReleaseCallback, pointer: *mut c_void) {
+        if let Some(release) = release.filter(|_| !pointer.is_null()) {
+            // SAFETY: The caller hands `pointer` over, and nothing else releases it.
+            unsafe { release(pointer) };
+        }
+    }
+}
+
+impl Drop for Source {
+    fn drop(&mut self) {
+        // SAFETY: The source owns its context, and this is the only place that releases it.
+        unsafe { Self::release(self.release_context, self.context) };
+    }
+}
+
+/// A table that a host's source gave, which holds its source so that the context outlives it.
+struct Table {
+    bytes: *const u8,
+    len: usize,
+    owner: *mut c_void,
+    source: Arc<Source>,
+}
+
+// SAFETY: The source's callbacks work from any thread, and the bytes stay valid and unchanged
+// until the owner is released, which only `drop` does.
+unsafe impl Send for Table {}
+
+// SAFETY: As above. The core only reads the bytes.
+unsafe impl Sync for Table {}
+
+impl AsRef<[u8]> for Table {
+    fn as_ref(&self) -> &[u8] {
+        if self.bytes.is_null() || self.len == 0 {
+            return &[];
+        }
+        // SAFETY: The source promised `len` readable bytes that stay unchanged until the owner is
+        // released in `drop`.
+        unsafe { std::slice::from_raw_parts(self.bytes, self.len) }
+    }
+}
+
+impl Drop for Table {
+    fn drop(&mut self) {
+        // SAFETY: The table owns `owner`, even when the source gave no bytes, and this is the
+        // only place that releases it. The source, and with it the context, lives until after
+        // this call.
+        unsafe { Source::release(self.source.release_table, self.owner) };
+    }
+}
+
+/// Returns the values an export got, or `None` for a null pointer with a nonzero count.
+///
+/// # Safety
+///
+/// `values` points to `count` readable values that stay unchanged during the call, unless `count`
+/// is 0.
+unsafe fn values<'a, T>(values: *const T, count: usize) -> Option<&'a [T]> {
+    if count == 0 {
+        return Some(&[]);
+    }
+    if values.is_null() {
+        return None;
+    }
+    // SAFETY: The caller guarantees that `values` points to `count` readable values, and it is
+    // not null.
+    Some(unsafe { std::slice::from_raw_parts(values, count) })
+}

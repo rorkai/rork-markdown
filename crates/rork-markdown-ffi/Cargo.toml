@@ -13,6 +13,7 @@ crate-type = ["staticlib"]
 
 [dependencies]
 rork-markdown-core = { path = "../rork-markdown-core" }
+rork-markdown-layout = { path = "../rork-markdown-layout" }
 
 [features]
 panic-injection = []
