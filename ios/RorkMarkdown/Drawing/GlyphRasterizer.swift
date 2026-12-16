@@ -11,8 +11,8 @@ package struct GlyphKey: Hashable, Sendable {
 
     /// The index of the horizontal subpixel position.
     ///
-    /// ``GlyphRasterizer/subpixelPosition(forOriginAt:numberOfPositions:)`` returns it for an outline glyph. A color
-    /// glyph always has position 0.
+    /// ``GlyphRasterizer/subpixelPosition(forOriginAt:numberOfPositions:)`` returns it for an
+    /// outline glyph. A color glyph always has position 0.
     package var subpixelPosition: UInt8
 
     /// The number of device pixels in a point.
@@ -63,7 +63,8 @@ package struct GlyphMetrics: Equatable, Sendable {
     /// the glyph at its subpixel position. A color glyph's image moves to the nearest pixel
     /// instead (iOS 27.2 simulator, 2026-12-15). If the font's em square is more than 1,024
     /// device pixels wide or tall, Core Graphics draws an outline at its exact origin. The
-    /// bitmap then lands within half a pixel of it in each direction. TextKit draws its text through Core Graphics,
+    /// bitmap then lands within 0.501 device pixels of it in each direction, because this method
+    /// still moves the origin by 0.001. TextKit draws its text through Core Graphics,
     /// so a bitmap copied to this pixel matches TextKit's drawing.
     ///
     /// Two cases can still land a pixel away. Core Graphics' own rounding decides which pixel gets
@@ -171,7 +172,7 @@ package enum GlyphRasterizer {
         let length = hypot(matrix.b, matrix.d)
         let stretch = length > 0 ? abs(matrix.a * matrix.d - matrix.b * matrix.c) / length : 0
         let pixels = CTFontGetSize(font) * stretch * scale
-        if pixels >= 100 / 3 {
+        if pixels >= 100 / 3 || drawsAtExactOrigin(font, scale: scale) {
             return 1
         }
         return pixels >= 50 / 3 ? 2 : 3
@@ -184,9 +185,9 @@ package enum GlyphRasterizer {
     ///   - numberOfPositions: The number of positions for the glyph's font. Get it from
     ///     ``numberOfSubpixelPositions(for:scale:)``.
     /// - Returns: The index of the position, from 0 up to `numberOfPositions - 1`. The positions
-    ///   divide a pixel into equal parts, and the glyph moves left to the start of its part. It is
-    ///   0 if `x` is infinite or not a number, where ``GlyphMetrics/originPixel(forGlyphAt:scale:)``
-    ///   returns `nil`.
+    /// divide a pixel into equal parts, and the glyph moves left to the start of its part. It is 0
+    /// if `x` is infinite or not a number, where ``GlyphMetrics/originPixel(forGlyphAt:scale:)``
+    /// returns `nil`.
     package static func subpixelPosition(forOriginAt x: CGFloat, numberOfPositions: Int) -> UInt8 {
         guard x.isFinite else {
             return 0
@@ -201,12 +202,13 @@ package enum GlyphRasterizer {
     /// An outline glyph is drawn in the middle of its part of the pixel, with the default text
     /// settings. Core Graphics then moves it to the start of that part, as it does when it draws
     /// the glyph in place. If the font's em square, transformed by its matrix, is more than 1,024
-    /// device pixels wide or tall, Core Graphics draws outlines at their exact origin instead
-    /// (iOS 26.1 and 27.2 simulators, 2026-12-16). No bitmap matches such a glyph at every
-    /// origin, so it is drawn in the middle of the pixel in both directions. Placed at its
-    /// origin pixel, it then lands within half a pixel of where Core Text draws it. A color glyph is drawn with its image's corner already on the nearest
-    /// pixel, because Core Graphics can round a corner that lies exactly halfway between two
-    /// pixels one way inside the bitmap and the other way in place.
+    /// device pixels wide or tall, Core Graphics draws outlines at their exact origin instead (iOS
+    /// 26.1 and 27.2 simulators, 2026-12-16). No bitmap matches such a glyph at every origin, so it
+    /// is drawn in the middle of the pixel in both directions. Placed at its origin pixel, it then
+    /// lands within 0.501 device pixels of where Core Text draws it. A color glyph is drawn with
+    /// its image's corner already on the nearest pixel, because Core Graphics can round a corner
+    /// that lies exactly halfway between two pixels one way inside the bitmap and the other way in
+    /// place.
     ///
     /// The bitmap holds every pixel that Core Text paints for the glyph, with ``padding`` around
     /// them. To find those pixels, an outline glyph is drawn into the bounds that its font reports
@@ -220,10 +222,12 @@ package enum GlyphRasterizer {
     ///
     /// Other fonts can draw outside both bounds too. On iOS 26.1, PingFang SC drew part of a glyph
     /// of `文字` outside them at 17 points (simulator, 2026-12-16). If an outline glyph's ink
-    /// reaches the edge of the area it was drawn into, the glyph is drawn again with a wider
-    /// margin, up to three times. On each axis, the margin stops growing where the cropped
-    /// bitmap could exceed ``maximumSide``. If the ink still reaches the edge of that widest
-    /// area, the bitmap keeps the ink inside it and loses the rest.
+    /// reaches an edge of the area it was drawn into, the glyph is drawn again with that edge
+    /// moved out, up to three times. If the ink stays clear of the opposite edge, that edge moves
+    /// in toward the ink, so the area shifts toward the side the ink spills over. On each axis,
+    /// the edges stop moving out where the cropped bitmap could exceed ``maximumSide``. If the
+    /// ink still reaches an edge of that widest area, the bitmap keeps the ink inside it and
+    /// loses the rest.
     ///
     /// - Parameters:
     ///   - glyph: The glyph's index in `font`.
@@ -264,25 +268,18 @@ package enum GlyphRasterizer {
         let stretch = max(hypot(matrix.a, matrix.b), hypot(matrix.c, matrix.d))
         let step = CTFontGetSize(font) * stretch / 2
         let side = CGFloat(maximumSide - 4 * padding - 2) / scale
-        let widest = CGSize(width: (side - bounds.width) / 2, height: (side - bounds.height) / 2)
-        var margin = CGSize.zero
+        let room = CGSize(width: side - bounds.width, height: side - bounds.height)
+        var margins = Margins.zero
         if !isColor, CTFontGetSymbolicTraits(font).contains(.traitColorGlyphs) {
-            margin = CGSize(
-                width: max(0, min(step, widest.width)),
-                height: max(0, min(step, widest.height))
-            )
-        }
-        let area = { (margin: CGSize) in
-            bounds.insetBy(dx: -margin.width, dy: -margin.height)
-        }
-        let grown = { (margin: CGFloat, widest: CGFloat) in
-            max(margin, min(margin + max(margin, step), widest))
+            let x = max(0, min(step, room.width / 2))
+            let y = max(0, min(step, room.height / 2))
+            margins = Margins(minX: x, maxX: x, minY: y, maxY: y)
         }
         guard
             var drawn = Self.drawing(
                 glyph,
                 in: font,
-                area: area(margin),
+                area: margins.area(around: bounds),
                 isColor: isColor,
                 subpixelPosition: subpixelPosition,
                 scale: scale
@@ -291,18 +288,30 @@ package enum GlyphRasterizer {
             return nil
         }
         var retries = 0
-        while !isColor, drawn.inkReachesEdge, retries < maximumRetries {
+        while !isColor, let ink = drawn.ink, drawn.inkReachesEdge, retries < maximumRetries {
             retries += 1
-            let wider = CGSize(
-                width: grown(margin.width, widest.width),
-                height: grown(margin.height, widest.height)
+            let metrics = drawn.bitmap.metrics
+            let x = nextMargins(
+                (margins.minX, margins.maxX),
+                empty: (ink.columns.lowerBound, metrics.width - 1 - ink.columns.upperBound),
+                step: step,
+                room: room.width,
+                scale: scale
             )
+            let y = nextMargins(
+                (margins.minY, margins.maxY),
+                empty: (metrics.height - 1 - ink.rows.upperBound, ink.rows.lowerBound),
+                step: step,
+                room: room.height,
+                scale: scale
+            )
+            let wider = Margins(minX: x.low, maxX: x.high, minY: y.low, maxY: y.high)
             guard
-                wider != margin,
+                wider != margins,
                 let next = Self.drawing(
                     glyph,
                     in: font,
-                    area: area(wider),
+                    area: wider.area(around: bounds),
                     isColor: isColor,
                     subpixelPosition: subpixelPosition,
                     scale: scale
@@ -310,7 +319,7 @@ package enum GlyphRasterizer {
             else {
                 break
             }
-            margin = wider
+            margins = wider
             drawn = next
         }
         guard let ink = drawn.ink else {
@@ -329,12 +338,72 @@ package enum GlyphRasterizer {
     /// a wider margin when its ink reaches the edge of the area it was drawn into.
     private static let maximumRetries = 3
 
+    /// How far in points the area that a glyph is drawn into reaches past each side of its bounds.
+    ///
+    /// A negative margin leaves out part of the bounds that holds no ink.
+    private struct Margins: Equatable {
+        var minX: CGFloat
+        var maxX: CGFloat
+        var minY: CGFloat
+        var maxY: CGFloat
+
+        static let zero = Margins(minX: 0, maxX: 0, minY: 0, maxY: 0)
+
+        func area(around bounds: CGRect) -> CGRect {
+            CGRect(
+                x: bounds.minX - minX,
+                y: bounds.minY - minY,
+                width: bounds.width + minX + maxX,
+                height: bounds.height + minY + maxY
+            )
+        }
+    }
+
+    /// Returns the margins on the low and the high side of one axis for drawing a glyph again
+    /// after its ink reached an edge.
+    ///
+    /// A side that the ink reached moves out by its margin or by `step`, whichever is larger. If
+    /// the ink reached only the other side, this side moves in to the ink and leaves twice
+    /// ``padding`` pixels clear. The two margins never add up to more than `room`.
+    ///
+    /// - Parameters:
+    ///   - margins: The margins in points that the glyph was drawn with.
+    ///   - empty: The number of pixels on each side between the ink and the bitmap's edge.
+    ///   - step: The least that a side moves out by, in points.
+    ///   - room: The most that the two margins can add up to, in points.
+    ///   - scale: The number of device pixels in a point.
+    /// - Returns: The margins in points on the low and the high side.
+    private static func nextMargins(
+        _ margins: (low: CGFloat, high: CGFloat),
+        empty: (low: Int, high: Int),
+        step: CGFloat,
+        room: CGFloat,
+        scale: CGFloat
+    ) -> (low: CGFloat, high: CGFloat) {
+        let unused = { (pixels: Int) in CGFloat(max(0, pixels - 2 * padding)) / scale }
+        var low = margins.low
+        var high = margins.high
+        if empty.high == 0 {
+            low -= unused(empty.low)
+        }
+        if empty.low == 0 {
+            high -= unused(empty.high)
+        }
+        let outLow = empty.low == 0 ? max(margins.low, step) : 0
+        let outHigh = empty.high == 0 ? max(margins.high, step) : 0
+        let free = max(0, room - low - high)
+        let addedLow = min(outLow, max(free / 2, free - outHigh))
+        let addedHigh = min(outHigh, free - addedLow)
+        return (low + addedLow, high + addedHigh)
+    }
+
     /// A glyph drawn into an area, with the columns and rows that hold its ink.
     private struct Drawing {
         var bitmap: GlyphBitmap
         var ink: (columns: ClosedRange<Int>, rows: ClosedRange<Int>)?
 
-        /// Whether ink lies in the outermost column or row, where Core Graphics may have cut it off.
+        /// Whether ink lies in the outermost column or row, where Core Graphics may have cut it
+        /// off.
         var inkReachesEdge: Bool {
             guard let ink else {
                 return false
@@ -372,17 +441,19 @@ package enum GlyphRasterizer {
         let count = numberOfSubpixelPositions(for: font, scale: scale)
         let offset = isColor ? 0 : (CGFloat(subpixelPosition) + 0.5) / CGFloat(count)
         let offsetY: CGFloat = !isColor && drawsAtExactOrigin(font, scale: scale) ? 0.5 : 0
-        let left = Int((deviceBounds.minX + offset).rounded(.down)) - padding
-        let right = Int((deviceBounds.maxX + offset).rounded(.up)) + padding
-        let bottom = Int((deviceBounds.minY + offsetY).rounded(.down)) - padding
-        let top = Int((deviceBounds.maxY + offsetY).rounded(.up)) + padding
+        let imageOffsetX = isColor ? distanceToNearestPixel(deviceBounds.minX) : 0
+        let imageOffsetY = isColor ? distanceToNearestPixel(deviceBounds.minY) : 0
+        let shiftX = isColor ? -imageOffsetX : offset
+        let shiftY = isColor ? -imageOffsetY : offsetY
+        let left = Int((deviceBounds.minX + shiftX).rounded(.down)) - padding
+        let right = Int((deviceBounds.maxX + shiftX).rounded(.up)) + padding
+        let bottom = Int((deviceBounds.minY + shiftY).rounded(.down)) - padding
+        let top = Int((deviceBounds.maxY + shiftY).rounded(.up)) + padding
         let width = right - left
         let height = top - bottom
         guard width <= maximumSide, height <= maximumSide else {
             return nil
         }
-        let imageOffsetX = isColor ? distanceToNearestPixel(deviceBounds.minX) : 0
-        let imageOffsetY = isColor ? distanceToNearestPixel(deviceBounds.minY) : 0
         let metrics = GlyphMetrics(
             width: width,
             height: height,

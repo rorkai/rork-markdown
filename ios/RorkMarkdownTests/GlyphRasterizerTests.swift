@@ -216,30 +216,44 @@ func inkOutsideTheBoundsIsKept(scale: CGFloat) throws {
     }
 }
 
-@Test("A glyph in a font stretched along one axis keeps its ink when the other axis has room")
+@Test("A glyph in a font stretched along one axis keeps its ink when the bitmap has room for it")
 func stretchedGlyphsKeepTheirInk() throws {
-    var matrix = CGAffineTransform(scaleX: 1, y: 1.5)
-    let font = CTFontCreateWithName("PingFangSC-Regular" as CFString, 120, &matrix)
-    try expectInkKept(of: "文字", in: font, scale: 3, baseline: 250, points: 300)
+    for (x, y) in [(CGFloat(1), CGFloat(1.5)), (1.5, 1)] {
+        var matrix = CGAffineTransform(scaleX: x, y: y)
+        let font = CTFontCreateWithName("PingFangSC-Regular" as CFString, 120, &matrix)
+        try expectInkKept(of: "文字", in: font, scale: 3, baseline: 250, points: 300)
+    }
 }
 
 @Test("An outline that Core Graphics draws at its exact origin lands within half a pixel of it")
 func exactOriginOutlinesLandWithinHalfAPixel() throws {
     var slanted = CGAffineTransform(a: 1, b: 0, c: 0.25, d: 1, tx: 0, ty: 0)
+    var tall = CGAffineTransform(scaleX: 1, y: 36)
     let fonts = [
         CTFontCreateWithName("Helvetica" as CFString, 342, nil),
         CTFontCreateWithName("Helvetica" as CFString, 300, &slanted),
+        CTFontCreateWithName("Helvetica" as CFString, 10, &tall),
     ]
     let scale = CGFloat(3)
     let canvas = Canvas(scale: scale, points: 700 / scale)
     for font in fonts {
+        let count = GlyphRasterizer.numberOfSubpixelPositions(for: font, scale: scale)
         for glyph in glyphs(of: ".", in: font) {
-            let bitmap = try #require(
-                GlyphRasterizer.bitmap(of: glyph, in: font, subpixelPosition: 0, scale: scale)
-            )
             for fraction in [CGFloat(0), 0.25, 0.5, 0.75] {
                 let pixel = CGPoint(x: 60 + fraction, y: 500 + fraction)
                 let point = CGPoint(x: pixel.x / scale, y: pixel.y / scale)
+                let position = GlyphRasterizer.subpixelPosition(
+                    forOriginAt: pixel.x,
+                    numberOfPositions: count
+                )
+                let bitmap = try #require(
+                    GlyphRasterizer.bitmap(
+                        of: glyph,
+                        in: font,
+                        subpixelPosition: position,
+                        scale: scale
+                    )
+                )
                 let origin = try #require(
                     bitmap.metrics.originPixel(forGlyphAt: point, scale: scale)
                 )
@@ -253,6 +267,21 @@ func exactOriginOutlinesLandWithinHalfAPixel() throws {
                 )
             }
         }
+    }
+}
+
+@Test("A color glyph gets a bitmap when its image fits the maximum side once it rounds to pixels")
+func colorGlyphsFitOnceRounded() throws {
+    let font = CTFontCreateWithName("AppleColorEmoji" as CFString, 339.9, nil)
+    let scale = CGFloat(3)
+    let canvas = Canvas(scale: scale, points: 400)
+    for glyph in glyphs(of: "😀", in: font) {
+        let bitmap = try #require(
+            GlyphRasterizer.bitmap(of: glyph, in: font, subpixelPosition: 0, scale: scale)
+        )
+        let point = CGPoint(x: 20, y: 300)
+        let origin = try #require(bitmap.metrics.originPixel(forGlyphAt: point, scale: scale))
+        #expect(canvas.copying(bitmap, to: origin) == canvas.drawing(glyph, font: font, at: point))
     }
 }
 
@@ -469,7 +498,8 @@ private func glyphs(of text: String, in font: CTFont) -> [CGGlyph] {
     return glyphs.filter { $0 != 0 }
 }
 
-/// A square of premultiplied RGBA pixels in sRGB, 80 points on a side.
+/// A square of premultiplied BGRA pixels in sRGB, laid out like the bitmap of a color glyph, 80
+/// points on a side by default.
 ///
 /// It holds every sample glyph whole, so a comparison sees all of the glyph's ink.
 private struct Canvas {
@@ -494,7 +524,8 @@ private struct Canvas {
                     bitsPerComponent: 8,
                     bytesPerRow: side * 4,
                     space: space,
-                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                    bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
+                        | CGBitmapInfo.byteOrder32Little.rawValue
                 )
             else {
                 return
@@ -533,10 +564,7 @@ private struct Canvas {
                 let target = (y * side + x) * 4
                 if metrics.isColor {
                     let source = row * bitmap.bytesPerRow + column * 4
-                    pixels[target] = bitmap.pixels[source + 2]
-                    pixels[target + 1] = bitmap.pixels[source + 1]
-                    pixels[target + 2] = bitmap.pixels[source]
-                    pixels[target + 3] = bitmap.pixels[source + 3]
+                    pixels[target..<target + 4] = bitmap.pixels[source..<source + 4]
                 } else {
                     pixels[target + 3] = bitmap.pixels[row * bitmap.bytesPerRow + column]
                 }
