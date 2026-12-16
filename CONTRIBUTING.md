@@ -19,15 +19,17 @@ Clone the repository, read `mise.toml`, and run `make setup` once. It installs t
 | `make build` | Builds the package for the iOS simulator. |
 | `make test` | Builds the tests with `make test-build`, then runs them on the newest iPhone simulator, or on the one `DESTINATION` names, and writes a result bundle to the path `TEST_RESULTS` names. |
 | `make docs` | Builds the DocC documentation and fails on any warning. |
-| `make xcframework` | Builds the core into `.build/xcframework/CRorkMarkdown.xcframework`, which the package links, and fails if one of its libraries exports more than the C API. Run it before opening the package in Xcode. The targets that build the package run it first. |
+| `make xcframework` | Builds the core into `.build/xcframework/CRorkMarkdown.xcframework`, which the package links, with `LICENSE` and `NOTICE` next to its libraries, and fails if one of its libraries exports more than the C API. Run it before opening the package in Xcode. The targets that build the package run it first. |
 | `make demo` | Builds the demo app in Release and opens it on the newest iPhone simulator, or on `SIMULATOR`, with the conversation that `DEMO_SCENARIO` names. `DEMO_METAL=1` draws the text with Metal. |
 | `make header` | Regenerates the C header of the FFI crate with cbindgen. |
 | `make fixtures` | Writes the patch fixtures in `fixtures/patches` and the display list fixtures in `fixtures/display-lists` again from their cases. |
 | `make documents` | Writes the shared benchmark documents in `fixtures/documents` again from their generator. |
 | `make tables` | Downloads the pinned Unicode and HTML data into `.build` once, checks the SHA-256 of each file as it arrives, and writes the core's character tables again from it. |
-| `make check-rust` | Runs `check-spec` and `check-tables`, checks Rust formatting, and runs Clippy and the Rust tests, the tests of the `xtask` checks included. It fails if the C header does not match the FFI crate, the patch fixtures do not match their cases, or the benchmark documents do not match their generator. |
+| `make check-rust` | Runs `check-spec`, `check-tables` and `check-notices`, checks Rust formatting, and runs Clippy and the Rust tests, the tests of the `xtask` checks included. It fails if the C header does not match the FFI crate, the patch fixtures do not match their cases, or the benchmark documents do not match their generator. |
 | `make check-spec` | Downloads the CommonMark 0.31.2 spec and the GitHub Flavored Markdown 0.29.0.gfm.13 spec into `.build` once and checks their SHA-256. It fails if the core parser's blocks or inline content differ from comrak's on the CommonMark examples or the extension examples of GitHub Flavored Markdown, or if the parser streams any of them into another model than one push gives. |
 | `make check-tables` | Downloads the same data as `make tables` and fails if the core's character tables differ from what `make tables` writes. |
+| `make notices` | Writes the part of `NOTICE` that holds the license files of every crate that the C library compiles in, from the crates that `Cargo.lock` pins. |
+| `make check-notices` | Fails if `NOTICE` differs from what `make notices` writes, such as after a dependency was added or updated. |
 | `make fuzz` | Streams 1,000 seeded random replies into the core parser in random chunks and fails if a patch does not apply or the model differs from a parse of the reply so far, as [Testing.md](docs/Testing.md#fuzzing) describes. `FUZZ_ARGUMENTS` picks the seed and the cases. |
 | `make miri` | Installs the nightly toolchain that the Makefile pins, with Miri, and runs the tests of the FFI crate under Miri, as [Testing.md](docs/Testing.md#miri) describes. |
 | `make check-android` | Builds the Android library with Gradle, then runs its unit tests and Android lint. |
