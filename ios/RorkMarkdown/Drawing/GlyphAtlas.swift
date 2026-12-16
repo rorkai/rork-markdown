@@ -87,11 +87,12 @@ package final class GlyphAtlas {
     ///
     /// - Parameters:
     ///   - device: The device that owns the textures.
-    ///   - cache: The cache that hands over glyph bitmaps and learns which glyphs left the atlas.
+    ///   - cache: The cache that hands over glyph bitmaps and learns which glyphs left the atlas,
+    ///     including every glyph the atlas still holds when it is released.
     ///   - grayBudget: The bytes that gray pages keep after a frame starts.
     ///   - colorBudget: The bytes that color pages keep after a frame starts.
-    ///   - pageSide: The width and height of a page in pixels. A glyph larger than that gets a
-    ///     page of its own size.
+    ///   - pageSide: The width and height of a page in pixels. A glyph wider or taller than that
+    ///     gets a page of exactly its own width and height.
     package init(
         device: any MTLDevice,
         cache: GlyphBitmapCache,
@@ -104,6 +105,10 @@ package final class GlyphAtlas {
         self.grayBudget = grayBudget
         self.colorBudget = colorBudget
         self.pageSide = pageSide
+    }
+
+    deinit {
+        cache.noteEvicted(entries.keys)
     }
 
     /// Starts a frame whose command buffer tells the atlas when the GPU finishes it.
@@ -208,11 +213,13 @@ package final class GlyphAtlas {
                 return (page, x, y)
             }
         }
-        let side = max(pageSide, width, height)
+        let isShared = width <= pageSide && height <= pageSide
+        let pageWidth = isShared ? pageSide : width
+        let pageHeight = isShared ? pageSide : height
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: isColor ? .bgra8Unorm : .r8Unorm,
-            width: side,
-            height: side,
+            width: pageWidth,
+            height: pageHeight,
             mipmapped: false
         )
         descriptor.usage = .shaderRead
@@ -221,14 +228,20 @@ package final class GlyphAtlas {
             return nil
         }
         nextPage += 1
-        let page = Page(identifier: nextPage, texture: texture, isColor: isColor, side: side)
+        let page = Page(
+            identifier: nextPage,
+            texture: texture,
+            isColor: isColor,
+            width: pageWidth,
+            height: pageHeight
+        )
         pages[page.identifier] = page
         if isColor {
             colorAllocatedSize += page.bytes
         } else {
             grayAllocatedSize += page.bytes
         }
-        if side == pageSide {
+        if isShared {
             if isColor {
                 openColorPages = Array((openColorPages + [page]).suffix(Self.openPageLimit))
             } else {
@@ -273,7 +286,8 @@ private final class Page {
     let identifier: Int
     let texture: any MTLTexture
     let isColor: Bool
-    let side: Int
+    let width: Int
+    let height: Int
     var keys: [GlyphKey] = []
     private(set) var lastFrame = 0
     private var rows: [Row] = []
@@ -286,15 +300,16 @@ private final class Page {
         var nextX: Int
     }
 
-    init(identifier: Int, texture: any MTLTexture, isColor: Bool, side: Int) {
+    init(identifier: Int, texture: any MTLTexture, isColor: Bool, width: Int, height: Int) {
         self.identifier = identifier
         self.texture = texture
         self.isColor = isColor
-        self.side = side
+        self.width = width
+        self.height = height
     }
 
     var bytes: Int {
-        side * side * (isColor ? 4 : 1)
+        width * height * (isColor ? 4 : 1)
     }
 
     /// Records that a frame samples the page, without moving the page's last frame back when an
@@ -306,13 +321,13 @@ private final class Page {
     func allocate(width: Int, height: Int) -> (Int, Int)? {
         for index in rows.indices
         where rows[index].height >= height && rows[index].height * 3 <= height * 4
-            && rows[index].nextX + width <= side
+            && rows[index].nextX + width <= self.width
         {
             let x = rows[index].nextX
             rows[index].nextX += width
             return (x, rows[index].y)
         }
-        guard nextRowY + height <= side, width <= side else {
+        guard nextRowY + height <= self.height, width <= self.width else {
             return nil
         }
         let row = Row(y: nextRowY, height: height, nextX: width)

@@ -93,8 +93,46 @@ func reusedVerticesKeepTheirPagesRecent() throws {
 }
 
 @MainActor
+@Test("A glyph taller than a page gets a page of exactly its own width and height")
+func tallGlyphsGetPagesOfTheirOwnSize() throws {
+    let atlas = try TestAtlas(pageBudget: 1)
+    let frame = atlas.atlas.beginFrame()
+    let font = UIFont.systemFont(ofSize: 80)
+    let identifier = atlas.fontInstances.identifier(for: font)
+    var glyph = CGGlyph(0)
+    var character = Array("|".utf16)
+    CTFontGetGlyphsForCharacters(font as CTFont, &character, &glyph, 1)
+    let key = GlyphKey(fontInstance: identifier, glyph: glyph, scale: UInt8(atlas.scale))
+    let entry = try #require(atlas.atlas.entry(for: key, in: frame))
+    let page = try #require(entry.page)
+    let texture = try #require(atlas.atlas.texture(forPage: page, in: frame))
+    #expect(entry.metrics.height > atlas.pageSide)
+    #expect(entry.metrics.width < atlas.pageSide)
+    #expect(texture.width == entry.metrics.width)
+    #expect(texture.height == entry.metrics.height)
+    #expect(atlas.atlas.grayAllocatedSize == entry.metrics.width * entry.metrics.height)
+}
+
+@MainActor
+@Test("Workers prefetch the glyphs of a released atlas again")
+func releasedAtlasesReturnTheirGlyphsToPrefetching() throws {
+    let cache: GlyphBitmapCache
+    let keys: [GlyphKey]
+    do {
+        let atlas = try TestAtlas(pageBudget: 1)
+        cache = atlas.cache
+        keys = try atlas.entries(for: "ab", in: atlas.atlas.beginFrame()).map(\.0)
+        cache.prefetch(keys)
+        #expect(cache.prefetchedCount == 0)
+    }
+    cache.prefetch(keys)
+    #expect(cache.prefetchedCount == keys.count)
+}
+
+@MainActor
 private struct TestAtlas {
     let atlas: GlyphAtlas
+    let cache: GlyphBitmapCache
     let fontInstances = FontInstances()
     let font = UIFont.systemFont(ofSize: 17)
     let scale = 2
@@ -106,7 +144,7 @@ private struct TestAtlas {
 
     init(pageBudget: Int) throws {
         let device = try #require(MTLCreateSystemDefaultDevice())
-        let cache = GlyphBitmapCache(fontInstances: fontInstances, totalCostLimit: 1 << 20)
+        cache = GlyphBitmapCache(fontInstances: fontInstances, totalCostLimit: 1 << 20)
         atlas = GlyphAtlas(
             device: device,
             cache: cache,
