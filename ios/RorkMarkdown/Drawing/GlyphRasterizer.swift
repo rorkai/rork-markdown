@@ -220,6 +220,12 @@ package enum GlyphRasterizer {
     /// the font's matrix. On each axis, that margin stops at the widest that keeps the bitmap
     /// within ``maximumSide``. A color glyph is drawn into the bounds of its image.
     ///
+    /// The two bounds of an outline glyph can each fit within ``maximumSide`` while their union
+    /// does not, as for a lone regional indicator in Apple Color Emoji at 360 points and 3x (iOS
+    /// 26.1 and 27.2 simulators, 2026-12-16). If the union does not fit, the glyph is first drawn
+    /// into the widest area that does, placed to hold the whole outline. If the outline does not
+    /// fit either, the glyph is too large for a bitmap.
+    ///
     /// Other fonts can draw outside both bounds too. On iOS 26.1, PingFang SC drew part of a glyph
     /// of `文字` outside them at 17 points (simulator, 2026-12-16). If an outline glyph's ink
     /// reaches an edge of the area it was drawn into, the glyph is drawn again with that edge
@@ -236,8 +242,8 @@ package enum GlyphRasterizer {
     ///     ``subpixelPosition(forOriginAt:numberOfPositions:)``. A color glyph ignores it.
     ///   - scale: The number of device pixels in a point.
     /// - Returns: The bitmap. It is empty for a glyph that paints no pixel. It is `nil` if the
-    ///   bitmap or the area that the glyph is drawn into would be wider or taller than
-    ///   ``maximumSide``, or if Core Graphics cannot create its context.
+    ///   cropped bitmap, the glyph's outline or its color image would not fit within
+    ///   ``maximumSide`` with its padding, or if Core Graphics cannot create its context.
     package static func bitmap(
         of glyph: CGGlyph,
         in font: CTFont,
@@ -254,9 +260,11 @@ package enum GlyphRasterizer {
             &bounds,
             1
         )
+        var outlineBounds: CGRect?
         if !isColor, let outline = CTFontCreatePathForGlyph(font, glyph, nil), !outline.isEmpty {
-            let outlineBounds = outline.boundingBoxOfPath
-            bounds = bounds.isEmpty ? outlineBounds : bounds.union(outlineBounds)
+            let pathBounds = outline.boundingBoxOfPath
+            outlineBounds = pathBounds
+            bounds = bounds.isEmpty ? pathBounds : bounds.union(pathBounds)
         }
         guard bounds.width.isFinite, bounds.height.isFinite else {
             return nil
@@ -270,10 +278,28 @@ package enum GlyphRasterizer {
         let side = CGFloat(maximumSide - 4 * padding - 2) / scale
         let room = CGSize(width: side - bounds.width, height: side - bounds.height)
         var margins = Margins.zero
-        if !isColor, CTFontGetSymbolicTraits(font).contains(.traitColorGlyphs) {
-            let x = max(0, min(step, room.width / 2))
-            let y = max(0, min(step, room.height / 2))
-            margins = Margins(minX: x, maxX: x, minY: y, maxY: y)
+        if !isColor {
+            var boundsToHold = bounds
+            if room.width < 0 || room.height < 0 {
+                guard let outlineBounds, outlineBounds.width <= side, outlineBounds.height <= side
+                else {
+                    return nil
+                }
+                boundsToHold = outlineBounds
+            }
+            let isInColorFont = CTFontGetSymbolicTraits(font).contains(.traitColorGlyphs)
+            let first = { (low: CGFloat, high: CGFloat, holdLow: CGFloat, holdHigh: CGFloat) in
+                let room = side - (high - low)
+                if room >= 0 {
+                    let margin = isInColorFont ? min(step, room / 2) : 0
+                    return (low: margin, high: margin)
+                }
+                let start = min(max((low + high - side) / 2, holdHigh - side), holdLow)
+                return (low: low - start, high: start + side - high)
+            }
+            let x = first(bounds.minX, bounds.maxX, boundsToHold.minX, boundsToHold.maxX)
+            let y = first(bounds.minY, bounds.maxY, boundsToHold.minY, boundsToHold.maxY)
+            margins = Margins(minX: x.low, maxX: x.high, minY: y.low, maxY: y.high)
         }
         guard
             var drawn = Self.drawing(
@@ -451,9 +477,6 @@ package enum GlyphRasterizer {
         let top = Int((deviceBounds.maxY + shiftY).rounded(.up)) + padding
         let width = right - left
         let height = top - bottom
-        guard width <= maximumSide, height <= maximumSide else {
-            return nil
-        }
         let metrics = GlyphMetrics(
             width: width,
             height: height,

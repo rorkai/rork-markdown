@@ -139,14 +139,16 @@ func colorFontOutlinesKeepTheirInk(scale: CGFloat) throws {
     }
 }
 
-@Test("A large outline in a color font keeps its ink when its margin would exceed the maximum side")
+@Test("A large outline in a color font keeps its ink when its margin or bounds would not fit")
 func largeColorFontOutlinesKeepTheirInk() throws {
-    let font = CTFontCreateForString(
-        UIFont.systemFont(ofSize: 200) as CTFont,
-        "🇦" as CFString,
-        CFRange(location: 0, length: 2)
-    )
-    try expectInkKept(of: "🇦", in: font, scale: 3, baseline: 250, points: 300)
+    for (size, baseline, points) in [(CGFloat(200), CGFloat(250), CGFloat(300)), (360, 400, 500)] {
+        let font = CTFontCreateForString(
+            UIFont.systemFont(ofSize: size) as CTFont,
+            "🇦" as CFString,
+            CFRange(location: 0, length: 2)
+        )
+        try expectInkKept(of: "🇦", in: font, scale: 3, baseline: baseline, points: points)
+    }
 }
 
 private func expectInkKept(
@@ -272,16 +274,22 @@ func exactOriginOutlinesLandWithinHalfAPixel() throws {
 
 @Test("A color glyph gets a bitmap when its image fits the maximum side once it rounds to pixels")
 func colorGlyphsFitOnceRounded() throws {
-    let font = CTFontCreateWithName("AppleColorEmoji" as CFString, 339.9, nil)
     let scale = CGFloat(3)
     let canvas = Canvas(scale: scale, points: 400)
-    for glyph in glyphs(of: "😀", in: font) {
-        let bitmap = try #require(
-            GlyphRasterizer.bitmap(of: glyph, in: font, subpixelPosition: 0, scale: scale)
-        )
-        let point = CGPoint(x: 20, y: 300)
-        let origin = try #require(bitmap.metrics.originPixel(forGlyphAt: point, scale: scale))
-        #expect(canvas.copying(bitmap, to: origin) == canvas.drawing(glyph, font: font, at: point))
+    for size in [CGFloat(339.9), 340] {
+        let font = CTFontCreateWithName("AppleColorEmoji" as CFString, size, nil)
+        for glyph in glyphs(of: "😀", in: font) {
+            let bitmap = try #require(
+                GlyphRasterizer.bitmap(of: glyph, in: font, subpixelPosition: 0, scale: scale),
+                "😀 at \(size) points"
+            )
+            let point = CGPoint(x: 20, y: 300)
+            let origin = try #require(bitmap.metrics.originPixel(forGlyphAt: point, scale: scale))
+            #expect(
+                canvas.copying(bitmap, to: origin) == canvas.drawing(glyph, font: font, at: point),
+                "😀 at \(size) points"
+            )
+        }
     }
 }
 
