@@ -43,6 +43,39 @@ func metalDrawsTheRasterizedPixels(scale: CGFloat) async throws {
 }
 
 @MainActor
+@Test("Metal scales each glyph by its run's opacity and clamps wide colors to sRGB, within a level")
+func metalDrawsTranslucentGlyphs() async throws {
+    let device = try #require(MTLCreateSystemDefaultDevice())
+    let renderer = try await makeRenderer(on: device)
+    let samples: [(UIFont, String, UIColor)] = [
+        (UIFont.systemFont(ofSize: 17), "Wag", UIColor.red.withAlphaComponent(0.25)),
+        (
+            UIFont.italicSystemFont(ofSize: 15.5), "fy",
+            UIColor(displayP3Red: 1, green: 0, blue: 0, alpha: 0.6)
+        ),
+        (
+            try #require(UIFont(name: "AppleColorEmoji", size: 20.5)), "😀",
+            UIColor.white.withAlphaComponent(0.5)
+        ),
+    ]
+    var runs: [GlyphRun] = []
+    var index = 0
+    for (font, text, color) in samples {
+        let glyphs = glyphs(of: text, in: font)
+        let positions = glyphs.indices.map {
+            CGPoint(x: 8 + 36 * CGFloat(index + $0) + 0.37, y: 50.3)
+        }
+        index += glyphs.count
+        runs.append(GlyphRun(font: font, glyphs: glyphs, positions: positions, color: color))
+    }
+    let canvas = RenderCanvas(width: 8 + 36 * CGFloat(index), height: 80, scale: 2)
+    let expected = try canvas.expectedPixels(of: runs)
+    let drawn = try canvas.draw(runs, with: renderer, on: device)
+    #expect(expected.contains { $0 > 0 })
+    #expect(largestDifference(drawn, expected) <= 1)
+}
+
+@MainActor
 @Test("A later glyph draws over an earlier one on another atlas page, whichever page came first")
 func laterGlyphsDrawOverEarlierOnes() async throws {
     let device = try #require(MTLCreateSystemDefaultDevice())
@@ -59,7 +92,89 @@ func laterGlyphsDrawOverEarlierOnes() async throws {
     let reused = try await makeRenderer(on: device, pageSide: 16)
     _ = try canvas.draw([runs[1]], with: reused, on: device)
     #expect(try canvas.draw(runs, with: reused, on: device) == drawn)
-    #expect(try canvas.draw(runs.reversed(), with: fresh, on: device) != drawn)
+    let expected = try canvas.expectedPixels(of: runs)
+    let reversed = try canvas.expectedPixels(of: runs.reversed())
+    #expect(reversed != expected)
+    #expect(largestDifference(drawn, expected) <= 1)
+    let drawnReversed = try canvas.draw(runs.reversed(), with: fresh, on: device)
+    #expect(largestDifference(drawnReversed, reversed) <= 1)
+}
+
+@MainActor
+@Test(
+    "Glyphs draw their pixels in a pass with depth and stencil attachments whatever cull mode, fill mode and depth and stencil tests the encoder had"
+)
+func glyphsDrawWhateverStateTheEncoderHad() async throws {
+    let device = try #require(MTLCreateSystemDefaultDevice())
+    let renderer = try await makeRenderer(
+        on: device,
+        depthAttachmentPixelFormat: .depth32Float_stencil8,
+        stencilAttachmentPixelFormat: .depth32Float_stencil8
+    )
+    let font = UIFont.systemFont(ofSize: 17)
+    let glyphs = glyphs(of: "Wag", in: font)
+    let positions = glyphs.indices.map { CGPoint(x: 8 + 20 * CGFloat($0), y: 30) }
+    let runs = [GlyphRun(font: font, glyphs: glyphs, positions: positions, color: .white)]
+    let canvas = RenderCanvas(width: 72, height: 40, scale: 2)
+    let descriptor = MTLDepthStencilDescriptor()
+    descriptor.depthCompareFunction = .never
+    let stencil = MTLStencilDescriptor()
+    stencil.stencilCompareFunction = .never
+    descriptor.frontFaceStencil = stencil
+    descriptor.backFaceStencil = stencil
+    let rejectingState = try #require(device.makeDepthStencilState(descriptor: descriptor))
+    let drawn = try canvas.draw(
+        runs,
+        with: renderer,
+        on: device,
+        depthStencilPixelFormat: .depth32Float_stencil8
+    ) { encoder in
+        encoder.setCullMode(.front)
+        encoder.setTriangleFillMode(.lines)
+        encoder.setDepthStencilState(rejectingState)
+    }
+    let expected = try canvas.expectedPixels(of: runs)
+    let different = zip(drawn, expected).count { $0 != $1 }
+    #expect(expected.contains { $0 > 0 })
+    #expect(different == 0, "\(different) of \(drawn.count) bytes differ")
+}
+
+@MainActor
+@Test(
+    "A large frame's vertex buffer is released once its frame completes if the next frame draws nothing"
+)
+func largeVertexBuffersAreReleasedWhenTheirFramesComplete() async throws {
+    let device = try #require(MTLCreateSystemDefaultDevice())
+    let renderer = try await makeRenderer(on: device)
+    let canvas = RenderCanvas(width: 40, height: 40, scale: 2)
+    let texture = try canvas.makeTexture(on: device)
+    let queue = try #require(device.makeCommandQueue())
+    let count = 10_000
+    let run = try largeRun(count: count)
+    var commandBuffers: [any MTLCommandBuffer] = []
+    for runs in [[run], []] {
+        let commandBuffer = try #require(queue.makeCommandBuffer())
+        let encoder = try canvas.makeRenderCommandEncoder(drawingInto: texture, in: commandBuffer)
+        renderer.render(
+            runs,
+            viewportSize: canvas.size,
+            scale: canvas.scale,
+            commandBuffer: commandBuffer,
+            renderCommandEncoder: encoder
+        )
+        encoder.endEncoding()
+        commandBuffers.append(commandBuffer)
+    }
+    #expect(renderer.vertexBufferAllocatedSize >= count * 52)
+    for commandBuffer in commandBuffers {
+        await withCheckedContinuation { continuation in
+            commandBuffer.addCompletedHandler { _ in
+                continuation.resume()
+            }
+            commandBuffer.commit()
+        }
+    }
+    #expect(renderer.vertexBufferAllocatedSize == 0)
 }
 
 @MainActor
@@ -101,14 +216,50 @@ private func commitAndWait(_ commandBuffer: any MTLCommandBuffer) {
 }
 
 @MainActor
-private func makeRenderer(on device: any MTLDevice, pageSide: Int = 512) async throws
-    -> GlyphRenderer
-{
+@Test(
+    "Frames that the main actor renders one after another without yielding keep at most three vertex buffers"
+)
+func framesRenderedWithoutYieldingReuseVertexBuffers() async throws {
+    let device = try #require(MTLCreateSystemDefaultDevice())
+    let renderer = try await makeRenderer(on: device)
+    let canvas = RenderCanvas(width: 40, height: 40, scale: 2)
+    let run = try largeRun(count: 10_000)
+    for _ in 0..<20 {
+        _ = try canvas.draw([run], with: renderer, on: device)
+    }
+    #expect(renderer.vertexBufferAllocatedSize <= 3 << 20)
+}
+
+/// Returns a run that repeats one glyph `count` times within the first 30 points of a line.
+private func largeRun(count: Int) throws -> GlyphRun {
+    let font = UIFont.systemFont(ofSize: 17)
+    let glyph = try #require(glyphs(of: "A", in: font).first)
+    return GlyphRun(
+        font: font,
+        glyphs: Array(repeating: glyph, count: count),
+        positions: (0..<count).map { CGPoint(x: CGFloat($0 % 30), y: 30) },
+        color: .white
+    )
+}
+
+private func largestDifference(_ drawn: [UInt8], _ expected: [UInt8]) -> Int {
+    zip(drawn, expected).map { abs(Int($0) - Int($1)) }.max() ?? 0
+}
+
+@MainActor
+private func makeRenderer(
+    on device: any MTLDevice,
+    pageSide: Int = 512,
+    depthAttachmentPixelFormat: MTLPixelFormat = .invalid,
+    stencilAttachmentPixelFormat: MTLPixelFormat = .invalid
+) async throws -> GlyphRenderer {
     let fontInstances = FontInstances()
     let cache = GlyphBitmapCache(fontInstances: fontInstances, totalCostLimit: 1 << 20)
     return try await GlyphRenderer(
         device: device,
         colorPixelFormat: .bgra8Unorm,
+        depthAttachmentPixelFormat: depthAttachmentPixelFormat,
+        stencilAttachmentPixelFormat: stencilAttachmentPixelFormat,
         sampleCount: 1,
         atlas: GlyphAtlas(device: device, cache: cache, pageSide: pageSide),
         fontInstances: fontInstances
@@ -150,8 +301,12 @@ private struct RenderCanvas {
     }
 
     /// Starts a render pass that clears `texture` to transparent black.
+    ///
+    /// If `depthStencilTexture` is not `nil`, the pass also uses it as its depth attachment and
+    /// its stencil attachment, cleared to 0.
     func makeRenderCommandEncoder(
         drawingInto texture: any MTLTexture,
+        depthStencilTexture: (any MTLTexture)? = nil,
         in commandBuffer: any MTLCommandBuffer
     ) throws -> any MTLRenderCommandEncoder {
         let pass = MTLRenderPassDescriptor()
@@ -159,16 +314,51 @@ private struct RenderCanvas {
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
         pass.colorAttachments[0].storeAction = .store
+        if let depthStencilTexture {
+            pass.depthAttachment.texture = depthStencilTexture
+            pass.depthAttachment.loadAction = .clear
+            pass.depthAttachment.clearDepth = 0
+            pass.stencilAttachment.texture = depthStencilTexture
+            pass.stencilAttachment.loadAction = .clear
+            pass.stencilAttachment.clearStencil = 0
+        }
         return try #require(commandBuffer.makeRenderCommandEncoder(descriptor: pass))
     }
 
-    func draw(_ runs: [GlyphRun], with renderer: GlyphRenderer, on device: any MTLDevice) throws
-        -> [UInt8]
-    {
+    /// Draws runs into a new texture and returns its BGRA bytes.
+    ///
+    /// Unless `depthStencilPixelFormat` is `invalid`, the pass also uses a texture of that format
+    /// as its depth and stencil attachments. `prepare` sets state on the encoder before the
+    /// renderer draws.
+    func draw(
+        _ runs: [GlyphRun],
+        with renderer: GlyphRenderer,
+        on device: any MTLDevice,
+        depthStencilPixelFormat: MTLPixelFormat = .invalid,
+        preparing prepare: (any MTLRenderCommandEncoder) -> Void = { _ in }
+    ) throws -> [UInt8] {
         let texture = try makeTexture(on: device)
+        var depthStencilTexture: (any MTLTexture)?
+        if depthStencilPixelFormat != .invalid {
+            let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: depthStencilPixelFormat,
+                width: width,
+                height: height,
+                mipmapped: false
+            )
+            descriptor.usage = .renderTarget
+            descriptor.storageMode = .private
+            let texture = try #require(device.makeTexture(descriptor: descriptor))
+            depthStencilTexture = texture
+        }
         let queue = try #require(device.makeCommandQueue())
         let commandBuffer = try #require(queue.makeCommandBuffer())
-        let encoder = try makeRenderCommandEncoder(drawingInto: texture, in: commandBuffer)
+        let encoder = try makeRenderCommandEncoder(
+            drawingInto: texture,
+            depthStencilTexture: depthStencilTexture,
+            in: commandBuffer
+        )
+        prepare(encoder)
         renderer.render(
             runs,
             viewportSize: size,
@@ -188,9 +378,10 @@ private struct RenderCanvas {
         return pixels
     }
 
-    /// Places each glyph's bitmap at its origin pixel, in the run's color.
+    /// Blends each glyph's bitmap over the pixels at its origin pixel, in the order of the runs.
     ///
-    /// The glyphs do not overlap, so placing a bitmap is the same as blending it.
+    /// Each bitmap blends as premultiplied color over the pixels, scaled by the run's opacity. An
+    /// outline glyph's coverage takes the run's color, with each component clamped to sRGB.
     func expectedPixels(of runs: [GlyphRun]) throws -> [UInt8] {
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
         for run in runs {
@@ -201,6 +392,8 @@ private struct RenderCanvas {
             var blue: CGFloat = 0
             var alpha: CGFloat = 0
             run.color.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+            let color = [blue, green, red].map { min(max($0, 0), 1) }
+            let opacity = min(max(alpha, 0), 1)
             for (glyph, position) in zip(run.glyphs, run.positions) {
                 let isColor = GlyphRasterizer.isColorGlyph(glyph, in: font)
                 let subpixelPosition =
@@ -227,16 +420,21 @@ private struct RenderCanvas {
                         guard (0..<width).contains(x), (0..<height).contains(y) else {
                             continue
                         }
-                        let target = (y * width + x) * 4
+                        let source: [CGFloat]
                         if metrics.isColor {
-                            let source = row * bitmap.bytesPerRow + column * 4
-                            pixels[target..<target + 4] = bitmap.pixels[source..<source + 4]
+                            let start = row * bitmap.bytesPerRow + column * 4
+                            source = bitmap.pixels[start..<start + 4].map { CGFloat($0) * opacity }
                         } else {
-                            let coverage = CGFloat(bitmap.pixels[row * bitmap.bytesPerRow + column])
-                            pixels[target] = UInt8((blue * coverage).rounded())
-                            pixels[target + 1] = UInt8((green * coverage).rounded())
-                            pixels[target + 2] = UInt8((red * coverage).rounded())
-                            pixels[target + 3] = UInt8((alpha * coverage).rounded())
+                            let coverage =
+                                CGFloat(bitmap.pixels[row * bitmap.bytesPerRow + column]) * opacity
+                            source = color.map { $0 * coverage } + [coverage]
+                        }
+                        let target = (y * width + x) * 4
+                        let remaining = 1 - source[3] / 255
+                        for channel in 0..<4 {
+                            let blended =
+                                source[channel] + CGFloat(pixels[target + channel]) * remaining
+                            pixels[target + channel] = UInt8(min(max(blended, 0), 255).rounded())
                         }
                     }
                 }

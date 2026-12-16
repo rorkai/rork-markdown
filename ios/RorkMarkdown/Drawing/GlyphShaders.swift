@@ -78,24 +78,50 @@ enum GlyphShaders {
         }
         """
 
+    /// The pipelines that draw glyph quads and rectangles, and the depth and stencil state they
+    /// draw with.
+    struct Pipelines {
+        /// The pipeline that draws glyph quads from an atlas page.
+        let glyphs: any MTLRenderPipelineState
+
+        /// The pipeline that fills rectangles.
+        let rectangles: any MTLRenderPipelineState
+
+        /// A state that passes every fragment and writes neither depth nor stencil values.
+        let depthStencilState: any MTLDepthStencilState
+    }
+
+    /// The error that `makePipelines` throws if the device returns no depth and stencil state.
+    struct DepthStencilStateUnavailable: Error {}
+
     /// Compiles the shaders and builds the pipelines that draw glyph quads and rectangles.
     ///
     /// - Parameters:
     ///   - device: The device that compiles the shaders and owns the pipelines.
     ///   - colorPixelFormat: The pixel format of the render pass's color attachment.
-    ///   - sampleCount: The number of samples for each pixel of the color attachment.
-    /// - Returns: The two pipelines, which blend premultiplied color over the attachment.
+    ///   - depthAttachmentPixelFormat: The pixel format of the render pass's depth attachment, or
+    ///     `invalid` if it has none.
+    ///   - stencilAttachmentPixelFormat: The pixel format of the render pass's stencil
+    ///     attachment, or `invalid` if it has none.
+    ///   - sampleCount: The number of samples for each pixel of the render pass's attachments.
+    /// - Returns: The two pipelines, which blend premultiplied color over the color attachment,
+    ///   and a depth and stencil state that leaves the other attachments unchanged.
     /// - Throws: The error from Metal if the source does not compile or a pipeline cannot be
-    ///   built for the pixel format and sample count.
-    static func makePipelineStates(
+    ///   built for the pixel formats and sample count, or ``DepthStencilStateUnavailable`` if the
+    ///   device returns no depth and stencil state.
+    static func makePipelines(
         device: any MTLDevice,
         colorPixelFormat: MTLPixelFormat,
+        depthAttachmentPixelFormat: MTLPixelFormat,
+        stencilAttachmentPixelFormat: MTLPixelFormat,
         sampleCount: Int
-    ) async throws -> (glyphs: any MTLRenderPipelineState, rectangles: any MTLRenderPipelineState) {
+    ) async throws -> Pipelines {
         let library = try await device.makeLibrary(source: source, options: nil)
         let descriptor = MTLRenderPipelineDescriptor()
         descriptor.vertexFunction = library.makeFunction(name: "glyphVertex")
         descriptor.rasterSampleCount = sampleCount
+        descriptor.depthAttachmentPixelFormat = depthAttachmentPixelFormat
+        descriptor.stencilAttachmentPixelFormat = stencilAttachmentPixelFormat
         let attachment = descriptor.colorAttachments[0]
         attachment?.pixelFormat = colorPixelFormat
         attachment?.isBlendingEnabled = true
@@ -109,6 +135,18 @@ enum GlyphShaders {
         let glyphs = try await device.makeRenderPipelineState(descriptor: descriptor)
         descriptor.fragmentFunction = library.makeFunction(name: "rectangleFragment")
         let rectangles = try await device.makeRenderPipelineState(descriptor: descriptor)
-        return (glyphs, rectangles)
+        let depthStencilDescriptor = MTLDepthStencilDescriptor()
+        depthStencilDescriptor.depthCompareFunction = .always
+        depthStencilDescriptor.isDepthWriteEnabled = false
+        guard
+            let depthStencilState = device.makeDepthStencilState(descriptor: depthStencilDescriptor)
+        else {
+            throw DepthStencilStateUnavailable()
+        }
+        return Pipelines(
+            glyphs: glyphs,
+            rectangles: rectangles,
+            depthStencilState: depthStencilState
+        )
     }
 }

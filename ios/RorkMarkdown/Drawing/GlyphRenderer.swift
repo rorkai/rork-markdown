@@ -89,15 +89,21 @@ package final class GlyphRenderer {
     /// The fonts that the atlas's glyph keys identify.
     package let fontInstances: FontInstances
 
-    private let device: any MTLDevice
-    private let glyphPipelineState: any MTLRenderPipelineState
-    private let rectanglePipelineState: any MTLRenderPipelineState
-    private let completedFrames = CompletedFrames()
-    private var freeBuffers: [any MTLBuffer] = []
-    private var buffersInFlight: [Int: any MTLBuffer] = [:]
-    private var nextFrame = 0
+    /// The bytes of the vertex buffers that the renderer keeps, for frames in flight and for later
+    /// frames.
+    package var vertexBufferAllocatedSize: Int {
+        vertexBuffersInFlight.values.reduce(freeVertexBuffer?.length ?? 0) { $0 + $1.length }
+    }
 
-    /// Compiles the shaders and creates a renderer that draws into one kind of color attachment.
+    private let device: any MTLDevice
+    private let pipelines: GlyphShaders.Pipelines
+    private let completedFrames = CompletedFrames()
+    private var vertexBufferLength = 0
+    private var freeVertexBuffer: (any MTLBuffer)?
+    private var vertexBuffersInFlight: [Int: any MTLBuffer] = [:]
+    private var frameCount = 0
+
+    /// Compiles the shaders and creates a renderer that draws into one kind of render pass.
     ///
     /// The shaders compile off the main thread.
     ///
@@ -106,14 +112,23 @@ package final class GlyphRenderer {
     ///   - colorPixelFormat: The pixel format of the render pass's color attachment. Use a format
     ///     without sRGB conversion, such as `bgra8Unorm`. The shaders write colors as they are
     ///     encoded, so an sRGB format would encode them again and draw them too light.
-    ///   - sampleCount: The number of samples for each pixel of the color attachment.
+    ///   - depthAttachmentPixelFormat: The pixel format of the render pass's depth attachment, or
+    ///     `invalid` if it has none.
+    ///   - stencilAttachmentPixelFormat: The pixel format of the render pass's stencil
+    ///     attachment, or `invalid` if it has none. A pass that binds a `depth32Float_stencil8`
+    ///     texture as both attachments passes that format for both.
+    ///   - sampleCount: The number of samples for each pixel of the render pass's attachments.
     ///   - atlas: The atlas that holds the glyphs. It must belong to `device`.
     ///   - fontInstances: The fonts that `atlas`'s bitmap cache knows.
     /// - Throws: The error from Metal if the shaders do not compile or the pipeline cannot be
-    ///   built for the pixel format and sample count.
+    ///   built for the pixel formats and sample count, or
+    ///   ``GlyphShaders/DepthStencilStateUnavailable`` if the device returns no depth and stencil
+    ///   state.
     package init(
         device: any MTLDevice,
         colorPixelFormat: MTLPixelFormat,
+        depthAttachmentPixelFormat: MTLPixelFormat = .invalid,
+        stencilAttachmentPixelFormat: MTLPixelFormat = .invalid,
         sampleCount: Int,
         atlas: GlyphAtlas,
         fontInstances: FontInstances
@@ -121,13 +136,13 @@ package final class GlyphRenderer {
         self.device = device
         self.atlas = atlas
         self.fontInstances = fontInstances
-        let pipelineStates = try await GlyphShaders.makePipelineStates(
+        pipelines = try await GlyphShaders.makePipelines(
             device: device,
             colorPixelFormat: colorPixelFormat,
+            depthAttachmentPixelFormat: depthAttachmentPixelFormat,
+            stencilAttachmentPixelFormat: stencilAttachmentPixelFormat,
             sampleCount: sampleCount
         )
-        glyphPipelineState = pipelineStates.glyphs
-        rectanglePipelineState = pipelineStates.rectangles
     }
 
     /// Returns whether the renderer draws at a scale, which must be a whole number of pixels in a
@@ -238,6 +253,19 @@ package final class GlyphRenderer {
     /// trait collection, so call this method inside `performAsCurrent(_:)` of the traits to draw
     /// with.
     ///
+    /// Before it draws, the renderer sets this state of the encoder and leaves it set.
+    ///
+    /// - The viewport, which covers the whole color attachment.
+    /// - A cull mode of `none` and a triangle fill mode of `fill`.
+    /// - A depth and stencil state that passes every fragment and writes neither value.
+    /// - Its pipeline and vertex buffers at indexes 0 and 1.
+    /// - If it draws glyphs, the atlas page at fragment texture index 0.
+    ///
+    /// The renderer keeps the encoder's scissor rectangle and depth test bounds. The scissor
+    /// clips the text, and bounds that the host sets can discard it. The simulators' GPU does
+    /// not support depth bounds, and Metal has no property that tells which devices do (iOS 27.2
+    /// SDK, 2026-12-16), so the renderer leaves them to the host.
+    ///
     /// - Parameters:
     ///   - runs: The runs to draw, in points from the top left of the color attachment.
     ///   - rectangles: The rectangles to draw, in the same coordinates. Backgrounds draw below
@@ -248,8 +276,8 @@ package final class GlyphRenderer {
     ///     ``draws(atScale:)`` returns false for it, the renderer draws nothing.
     ///   - commandBuffer: The command buffer that `renderCommandEncoder` belongs to. Commit it, or
     ///     the atlas pages that the frame samples and its vertex buffer stay in use for good.
-    ///   - renderCommandEncoder: The encoder of a render pass whose color attachment has the
-    ///     renderer's pixel format and sample count.
+    ///   - renderCommandEncoder: The encoder of a render pass whose attachments have the
+    ///     renderer's pixel formats and sample count.
     package func render(
         _ runs: [GlyphRun],
         rectangles: [TextRectangle] = [],
@@ -261,7 +289,7 @@ package final class GlyphRenderer {
         guard Self.draws(atScale: scale), let pixelsPerPoint = UInt8(exactly: scale) else {
             return
         }
-        recycleBuffers()
+        recycleVertexBuffers()
         let frame = atlas.beginFrame(commandBuffer: commandBuffer)
         var batches: [QuadBatch] = []
         appendQuads(of: rectangles, kind: .background, scale: scale, to: &batches)
@@ -271,19 +299,27 @@ package final class GlyphRenderer {
         appendQuads(of: rectangles, kind: .rule, scale: scale, to: &batches)
         let count = batches.reduce(0) { $0 + $1.quads.count }
         guard count > 0 else {
-            freeBuffers.removeAll()
+            vertexBufferLength = 0
+            freeVertexBuffer = nil
             return
         }
         guard let buffer = vertexBuffer(holding: count) else {
             return
         }
-        nextFrame += 1
-        let serial = nextFrame
-        buffersInFlight[serial] = buffer
+        frameCount += 1
+        let serial = frameCount
+        vertexBuffersInFlight[serial] = buffer
         let completedFrames = completedFrames
         commandBuffer.addCompletedHandler { [self] _ in
-            withExtendedLifetime(self) {
-                completedFrames.serials.withLock { $0.append(serial) }
+            let schedulesRecycling = completedFrames.state.withLock { state in
+                state.serials.append(serial)
+                defer { state.isRecyclingScheduled = true }
+                return !state.isRecyclingScheduled
+            }
+            if schedulesRecycling {
+                Task { @MainActor in
+                    recycleVertexBuffers(endsScheduledRecycling: true)
+                }
             }
         }
         var viewportPixels = SIMD2(
@@ -300,6 +336,9 @@ package final class GlyphRenderer {
                 zfar: 1
             )
         )
+        renderCommandEncoder.setCullMode(.none)
+        renderCommandEncoder.setTriangleFillMode(.fill)
+        renderCommandEncoder.setDepthStencilState(pipelines.depthStencilState)
         renderCommandEncoder.setVertexBytes(
             &viewportPixels,
             length: MemoryLayout<SIMD2<Float>>.size,
@@ -313,12 +352,12 @@ package final class GlyphRenderer {
                     continue
                 }
                 if drawsGlyphs != true {
-                    renderCommandEncoder.setRenderPipelineState(glyphPipelineState)
+                    renderCommandEncoder.setRenderPipelineState(pipelines.glyphs)
                     drawsGlyphs = true
                 }
                 renderCommandEncoder.setFragmentTexture(texture, index: 0)
             } else if drawsGlyphs != false {
-                renderCommandEncoder.setRenderPipelineState(rectanglePipelineState)
+                renderCommandEncoder.setRenderPipelineState(pipelines.rectangles)
                 drawsGlyphs = false
             }
             let length = batch.quads.count * MemoryLayout<GlyphQuad>.stride
@@ -443,25 +482,47 @@ package final class GlyphRenderer {
 
     /// Returns a buffer for `count` quads with a capacity of the next power of two, at least 64.
     ///
-    /// Free buffers of any other capacity are released, so a frame with many glyphs does not
-    /// keep its memory once later frames need less.
+    /// The renderer reuses the free buffer if it has that capacity and releases it otherwise.
     private func vertexBuffer(holding count: Int) -> (any MTLBuffer)? {
-        let capacity = max(count, 64).nextPowerOfTwo * MemoryLayout<GlyphQuad>.stride
-        freeBuffers.removeAll { $0.length != capacity }
-        if let buffer = freeBuffers.popLast() {
-            return buffer
+        let length = max(count, 64).nextPowerOfTwo * MemoryLayout<GlyphQuad>.stride
+        vertexBufferLength = length
+        let freeBuffer = freeVertexBuffer
+        freeVertexBuffer = nil
+        if let freeBuffer, freeBuffer.length == length {
+            return freeBuffer
         }
-        return device.makeBuffer(length: capacity, options: .storageModeShared)
+        return device.makeBuffer(length: length, options: .storageModeShared)
     }
 
-    private func recycleBuffers() {
-        let serials = completedFrames.serials.withLock { serials in
-            defer { serials.removeAll() }
-            return serials
+    /// Takes back the vertex buffers of the frames that completed since the last call.
+    ///
+    /// The renderer keeps one of them as its free buffer if the latest frame needed the same
+    /// capacity, and releases the others. If a smaller or empty frame follows a large one, the
+    /// large frame's buffer is released once the GPU completes it. The last frame's buffer stays
+    /// for the next frame of its size. Each render calls this method before it draws. A completed
+    /// handler schedules a call on the main actor unless one is already scheduled. Buffers
+    /// therefore return both while the main actor renders frame after frame without yielding and
+    /// after the last frame.
+    ///
+    /// - Parameter endsScheduledRecycling: Whether the call is the scheduled one. Only that call
+    ///   lets the next completed handler schedule another, so frames rendered before it runs
+    ///   add no tasks.
+    private func recycleVertexBuffers(endsScheduledRecycling: Bool = false) {
+        let serials = completedFrames.state.withLock { state in
+            defer {
+                state.serials.removeAll()
+                if endsScheduledRecycling {
+                    state.isRecyclingScheduled = false
+                }
+            }
+            return state.serials
         }
         for serial in serials {
-            if let buffer = buffersInFlight.removeValue(forKey: serial) {
-                freeBuffers.append(buffer)
+            guard let buffer = vertexBuffersInFlight.removeValue(forKey: serial) else {
+                continue
+            }
+            if freeVertexBuffer == nil, buffer.length == vertexBufferLength {
+                freeVertexBuffer = buffer
             }
         }
     }
@@ -504,9 +565,17 @@ private struct GlyphQuad {
     var isColor: UInt32
 }
 
-/// The frames whose command buffers completed since the renderer last looked.
+/// The frames whose command buffers completed since the renderer last took their buffers back.
+///
+/// `isRecyclingScheduled` is true while a task on the main actor will take them back, so the
+/// completed handlers of many frames schedule one task between them.
 private final class CompletedFrames: Sendable {
-    let serials = Mutex<[Int]>([])
+    struct State {
+        var serials: [Int] = []
+        var isRecyclingScheduled = false
+    }
+
+    let state = Mutex(State())
 }
 
 extension Int {
