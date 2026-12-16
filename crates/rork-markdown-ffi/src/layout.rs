@@ -27,9 +27,9 @@ use crate::{
 /// others. The host never reads its fields.
 ///
 /// The scratch memory of a layout goes back to the state's pool only when the paragraph held at
-/// most 4,096 bytes and the pool holds fewer than 4 sets. The pool therefore keeps at most 4 sets
-/// sized for such paragraphs, which took 2.2 MB together in the largest case measured. A longer
-/// paragraph lays out with scratch memory that is freed before the call returns.
+/// most 1,024 bytes and the pool holds fewer than 4 sets. The pool therefore keeps at most 4 sets
+/// sized for such paragraphs, which took about 1.3 MB together in the largest case measured. A
+/// longer paragraph lays out with scratch memory that is freed before the call returns.
 pub struct RmdFontState {
     fonts: Mutex<Arc<Vec<FontInstance>>>,
     typesetters: Mutex<Vec<Typesetter>>,
@@ -37,15 +37,16 @@ pub struct RmdFontState {
 
 /// The longest paragraph, in bytes of UTF-8, whose typesetter goes back to the pool.
 ///
-/// A typesetter keeps buffers sized to the longest paragraph it has laid out. After a paragraph
-/// of 4,096 bytes, the most it kept was 552,076 bytes, for alternating Latin and Hebrew words.
-/// Every paragraph of the benchmark replies is shorter than 2,800 bytes.
-const POOLED_TEXT_LIMIT: usize = 4096;
+/// A typesetter keeps buffers sized to the longest paragraph it has laid out, which took at most
+/// 323 bytes for each byte of text in the cases measured, so one that laid out at most 1,024 bytes
+/// keeps about 330 KB at most. Most paragraphs of the benchmark replies are shorter, and a longer
+/// one lays out about 2% slower or less with a fresh typesetter.
+const POOLED_TEXT_LIMIT: usize = 1024;
 
 /// The most typesetters that a font state's pool keeps.
 ///
-/// A fresh typesetter lays out about as fast as a pooled one, so a layout that finds the pool
-/// empty loses little.
+/// A fresh typesetter costs a layout 1 to 5 µs, so a layout that finds the pool empty loses
+/// little.
 const POOL_LIMIT: usize = 4;
 
 /// The layout of one paragraph, as the line groups of its display list.

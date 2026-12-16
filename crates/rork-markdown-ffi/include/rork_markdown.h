@@ -40,9 +40,9 @@ typedef struct RmdDisplayList RmdDisplayList;
  * others. The host never reads its fields.
  *
  * The scratch memory of a layout goes back to the state's pool only when the paragraph held at
- * most 4,096 bytes and the pool holds fewer than 4 sets. The pool therefore keeps at most 4 sets
- * sized for such paragraphs, which took 2.2 MB together in the largest case measured. A longer
- * paragraph lays out with scratch memory that is freed before the call returns.
+ * most 1,024 bytes and the pool holds fewer than 4 sets. The pool therefore keeps at most 4 sets
+ * sized for such paragraphs, which took about 1.3 MB together in the largest case measured. A
+ * longer paragraph lays out with scratch memory that is freed before the call returns.
  */
 typedef struct RmdFontState RmdFontState;
 

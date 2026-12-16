@@ -359,16 +359,16 @@ fn a_font_state_lays_out_on_several_threads_at_once() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "Laying out 4 KiB under Miri takes minutes, and the pool runs no unsafe code."
+    ignore = "Laying out 1 KiB under Miri takes minutes, and the pool runs no unsafe code."
 )]
-fn the_pool_keeps_four_typesetters_from_paragraphs_of_at_most_4_kib() {
+fn the_pool_keeps_four_typesetters_from_paragraphs_of_at_most_1_kib() {
     let _exclusive = exclusive();
     let source = TestSource::new(tables());
     let fonts = Fonts::new();
     assert_eq!(fonts.add(&source.source(), &[]), (RMD_OK, 0));
     let state = fonts.state().unwrap();
-    let long = "abcd ".repeat(820);
-    for (text, pooled) in [(&long[..], 0), (&long[..4096], 1)] {
+    let long = "abcd ".repeat(205);
+    for (text, pooled) in [(&long[..], 0), (&long[..1024], 1)] {
         let len = u32::try_from(text.len()).unwrap();
         let (status, display_list) = fonts.lay_out(text, &[run(0..len, 0, 0)]);
         assert_eq!(status, RMD_OK);
