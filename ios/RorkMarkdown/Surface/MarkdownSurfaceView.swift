@@ -586,6 +586,7 @@ package final class MarkdownSurfaceView: UIView {
             }
             let unitTop = Self.round(unit.top, scale: scale)
             let host = tileHost(for: unit)
+            let drawing = Self.integral(unit.layout.drawingBounds, scale: scale)
             for (index, run) in unit.lineRuns.enumerated() {
                 let top = Self.round(unitTop + unit.layout.top(ofLines: run), scale: scale)
                 let bottom = Self.round(unitTop + unit.layout.bottom(ofLines: run), scale: scale)
@@ -593,7 +594,7 @@ package final class MarkdownSurfaceView: UIView {
                     continue
                 }
                 let rowDistance = max(0, visible.minY - bottom, top - visible.maxY)
-                for (column, span) in host.columns(of: unit.layout.drawingBounds) {
+                for (column, span) in host.columns(of: drawing) {
                     let key = TileKey(serial: unit.serial, run: index, column: column)
                     needed.insert(key)
                     let frame = CGRect(
