@@ -143,9 +143,10 @@ package final class GlyphRenderer {
     /// Use this method where Metal cannot draw, such as in the context that `render(in:)` of a
     /// layer tree draws into. Glyphs draw with `CTFontDrawGlyphs`, as TextKit draws them, so a
     /// glyph of any size draws. The text matrix flips y, so the glyph positions go to Core Text
-    /// with y negated. The left and right edges of a background move left to whole
-    /// pixels of the context's device space. Dynamic colors resolve with the current trait
-    /// collection, so call this method inside `performAsCurrent(_:)` of the traits to draw with.
+    /// with y negated. If the context neither rotates nor shears user space, the left and right
+    /// edges of a background move left to whole pixels of its device space. Otherwise backgrounds
+    /// draw where the rectangles are. Dynamic colors resolve with the current trait collection,
+    /// so call this method inside `performAsCurrent(_:)` of the traits to draw with.
     ///
     /// - Parameters:
     ///   - runs: The runs to draw, in points from the top left of the drawn area.
