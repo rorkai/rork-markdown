@@ -267,6 +267,22 @@ fn solid() -> Vec<u8> {
     bytes(&[&[2], &0_u16.to_be_bytes(), &0x4000_u16.to_be_bytes()])
 }
 
+/// Returns a `PaintGlyph` paint, which fills glyph 1's outline with `child`.
+fn glyph_paint(child: &[u8]) -> Vec<u8> {
+    bytes(&[&[10], &u24(6), &1_u16.to_be_bytes(), child])
+}
+
+/// Returns a `PaintTranslate` paint, which moves `child` by no distance.
+fn translate(child: &[u8]) -> Vec<u8> {
+    bytes(&[
+        &[14],
+        &u24(8),
+        &0_i16.to_be_bytes(),
+        &0_i16.to_be_bytes(),
+        child,
+    ])
+}
+
 /// Returns a `PaintColrGlyph` paint, which paints the color glyph of `glyph`.
 fn colr_glyph(glyph: u16) -> Vec<u8> {
     bytes(&[&[11], &glyph.to_be_bytes()])
@@ -430,6 +446,7 @@ fn a_missing_character_takes_the_glyph_of_its_stand_in() {
             (0x20, 1),
             (0x2D, 2),
             (0x3A, 3),
+            (0x2009, 8),
             (0x200B, 4),
             (0xFEFF, 5),
         ]),
@@ -437,18 +454,19 @@ fn a_missing_character_takes_the_glyph_of_its_stand_in() {
     .expect("the font has a character map");
     let characters = [
         '\t', '\n', '\r', '\u{A0}', '\u{2028}', '\u{2029}', '\u{2010}', '\u{2011}', '\u{A789}',
-        '\u{2060}', '\u{FEFF}', '\u{2012}',
+        '\u{2060}', '\u{FEFF}', '\u{202F}', '\u{2012}',
     ];
     let glyphs: Vec<Option<u16>> = characters.iter().map(|c| font.glyph(*c)).collect();
-    let expected = [6, 1, 1, 1, 1, 1, 2, 2, 3, 4, 5].map(Some);
-    assert_eq!(glyphs[..11], expected);
-    assert_eq!(glyphs[11], None);
+    let expected = [6, 1, 1, 1, 1, 1, 2, 2, 3, 4, 5, 8].map(Some);
+    assert_eq!(glyphs[..12], expected);
+    assert_eq!(glyphs[12], None);
     let hyphen = font_with_character_map(character_map(&[(
         (3, 10),
-        format_12(&[(0x2D, 2), (0x2010, 7), (0xFEFF, 5)]),
+        format_12(&[(0x2D, 2), (0x2005, 9), (0x2010, 7), (0xFEFF, 5)]),
     )]))
     .expect("the font has a character map");
     assert_eq!(hyphen.glyph('\u{2011}'), Some(7));
+    assert_eq!(hyphen.glyph('\u{202F}'), Some(9));
     assert_eq!(hyphen.glyph('\u{2060}'), Some(5));
 }
 
@@ -498,7 +516,10 @@ fn a_color_glyph_can_use_other_glyphs_artwork() {
         (*b"CBDT", cbdt),
         (
             *b"COLR",
-            colr_v1(&[(4, layers(0, 1)), (6, colr_glyph(4))], &[solid()]),
+            colr_v1(
+                &[(4, layers(0, 1)), (6, translate(&colr_glyph(4)))],
+                &[glyph_paint(&solid())],
+            ),
         ),
     ])
     .expect("the font has a character map");
@@ -554,6 +575,14 @@ fn color_tables_without_artwork_mark_no_glyph() {
         ),
         (vec![(*b"COLR", colr_v1(&[(6, colr_glyph(9))], &[]))], 6),
         (vec![(*b"COLR", colr_v1(&[(6, colr_glyph(6))], &[]))], 6),
+        (
+            vec![(*b"COLR", colr_v1(&[(6, translate(&colr_glyph(9)))], &[]))],
+            6,
+        ),
+        (
+            vec![(*b"COLR", colr_v1(&[(6, glyph_paint(&[255]))], &[]))],
+            6,
+        ),
         (
             vec![(*b"COLR", colr_v1(&[(6, layers(0, 1))], &[layers(0, 1)]))],
             6,

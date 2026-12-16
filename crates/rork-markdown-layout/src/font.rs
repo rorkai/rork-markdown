@@ -8,7 +8,6 @@
 use std::fmt;
 use std::sync::Arc;
 
-use read_fonts::TableProvider;
 use read_fonts::model::{self, Blob, Source};
 use read_fonts::tables::bitmap::{BitmapContent, BitmapData};
 use read_fonts::tables::cbdt::Cbdt;
@@ -17,6 +16,7 @@ use read_fonts::tables::cmap::{Cmap, CmapSubtable, MapVariant, PlatformId};
 use read_fonts::tables::colr::{Colr, Paint};
 use read_fonts::tables::sbix::{Sbix, Strike};
 use read_fonts::types::{GlyphId, Tag};
+use read_fonts::{ReadError, TableProvider};
 
 /// The bytes of one font table, which the platform can share without copying them.
 pub type TableData = Arc<dyn AsRef<[u8]> + Send + Sync>;
@@ -98,16 +98,18 @@ impl Font {
         Ok(Self { font, subtable })
     }
 
-    /// Returns the glyph that Core Text draws for `character` in this font, or `None` when the
-    /// font has none and Core Text would take the character from another font.
+    /// Returns the glyph that the font's character map gives `character`, read the way Core Text
+    /// reads it, or `None` when it gives none and Core Text would take the character from
+    /// another font.
     ///
-    /// The glyph comes from one subtable of the font's character map, the one that Core Text
-    /// reads. When the character map has a Unicode subtable, only that subtable answers, even
-    /// when a Windows symbol subtable also lists the character. A font whose only map is a symbol
-    /// subtable in format 4 also gives a character from U+0000 to U+00FF the glyph that the
-    /// subtable lists from U+F000 to U+F0FF. When the subtable that answers is in format 10, no
-    /// character has a glyph, even one that another subtable lists. Glyph ids are 16 bits, as in
-    /// the display list and in Core Text, so a glyph above 65,535 counts as none.
+    /// The glyph comes from one subtable of the character map. When the character map has a
+    /// Unicode subtable, only that subtable answers, even when a Windows symbol subtable also
+    /// lists the character. A font whose only map is a symbol subtable in format 4 also gives a
+    /// character from U+0000 to U+00FF the glyph that the subtable lists from U+F000 to U+F0FF.
+    /// When the subtable that answers is in format 10, no character has a glyph, even one that
+    /// another subtable lists. A Macintosh subtable, or one in format 0, is read the way
+    /// read-fonts reads it, which can differ from Core Text. Glyph ids are 16 bits, as in the
+    /// display list and in Core Text, so a glyph above 65,535 counts as none.
     ///
     /// When the subtable gives a character no glyph, Core Text draws the glyph of a stand-in
     /// character, and so does this method. It tries the stand-ins in order.
@@ -117,6 +119,7 @@ impl Font {
     /// | U+0009, U+000A, U+000D, U+00A0, U+2028, U+2029 | U+0020 |
     /// | U+2010 | U+002D |
     /// | U+2011 | U+2010, U+002D |
+    /// | U+202F | U+2009, U+2005 |
     /// | U+A789 | U+003A |
     /// | U+2060 | U+200B, U+FEFF |
     /// | U+FEFF | U+200B |
@@ -288,6 +291,7 @@ fn stand_ins(character: char) -> &'static [char] {
         '\t' | '\n' | '\r' | '\u{A0}' | '\u{2028}' | '\u{2029}' => &[' '],
         '\u{2010}' => &['-'],
         '\u{2011}' => &['\u{2010}', '-'],
+        '\u{202F}' => &['\u{2009}', '\u{2005}'],
         '\u{A789}' => &[':'],
         '\u{2060}' => &['\u{200B}', '\u{FEFF}'],
         '\u{FEFF}' => &['\u{200B}'],
@@ -341,12 +345,21 @@ fn has_pixels<'a>(
         return false;
     };
     *budget = rest;
-    bitmap(glyph).is_some_and(|image| match image.content {
-        BitmapContent::Data(_, data) => !data.is_empty(),
-        BitmapContent::Composite(components) => components
-            .iter()
-            .any(|component| has_pixels(bitmap, GlyphId::from(component.glyph_id()), budget)),
-    })
+    match bitmap(glyph).map(|image| image.content) {
+        Some(BitmapContent::Data(_, data)) => !data.is_empty(),
+        Some(BitmapContent::Composite(components)) => {
+            for component in components {
+                if *budget == 0 {
+                    return false;
+                }
+                if has_pixels(bitmap, GlyphId::from(component.glyph_id()), budget) {
+                    return true;
+                }
+            }
+            false
+        }
+        None => false,
+    }
 }
 
 fn has_colr_layers(colr: &Colr<'_>, glyph: GlyphId) -> bool {
@@ -362,8 +375,8 @@ fn has_colr_layers(colr: &Colr<'_>, glyph: GlyphId) -> bool {
         })
 }
 
-/// Returns whether `paint` draws something, after following the layers and color glyphs that
-/// it paints.
+/// Returns whether `paint` draws something, after following the paints, layers and color glyphs
+/// that it draws through.
 fn has_paint(colr: &Colr<'_>, paint: &Paint<'_>, budget: &mut u8) -> bool {
     let Some(rest) = budget.checked_sub(1) else {
         return false;
@@ -372,16 +385,59 @@ fn has_paint(colr: &Colr<'_>, paint: &Paint<'_>, budget: &mut u8) -> bool {
     match paint {
         Paint::ColrLayers(layers) => {
             let first = usize::try_from(layers.first_layer_index()).unwrap_or(usize::MAX);
-            (0..usize::from(layers.num_layers())).any(|offset| {
-                first
+            for offset in 0..usize::from(layers.num_layers()) {
+                if *budget == 0 {
+                    return false;
+                }
+                let layer = first
                     .checked_add(offset)
-                    .and_then(|index| colr.v1_layer(index))
-                    .is_some_and(|(layer, _)| has_paint(colr, &layer, budget))
-            })
+                    .and_then(|index| colr.v1_layer(index));
+                if layer.is_some_and(|(layer, _)| has_paint(colr, &layer, budget)) {
+                    return true;
+                }
+            }
+            false
         }
         Paint::ColrGlyph(reference) => colr
             .v1_base_glyph(reference.glyph_id().into())
             .is_some_and(|(base, _)| has_paint(colr, &base, budget)),
-        _ => true,
+        Paint::Glyph(paint) => has_child(colr, paint.paint(), budget),
+        Paint::Glyph2(paint) => has_child(colr, paint.paint(), budget),
+        Paint::Transform(paint) => has_child(colr, paint.paint(), budget),
+        Paint::VarTransform(paint) => has_child(colr, paint.paint(), budget),
+        Paint::Translate(paint) => has_child(colr, paint.paint(), budget),
+        Paint::VarTranslate(paint) => has_child(colr, paint.paint(), budget),
+        Paint::Scale(paint) => has_child(colr, paint.paint(), budget),
+        Paint::VarScale(paint) => has_child(colr, paint.paint(), budget),
+        Paint::ScaleAroundCenter(paint) => has_child(colr, paint.paint(), budget),
+        Paint::VarScaleAroundCenter(paint) => has_child(colr, paint.paint(), budget),
+        Paint::ScaleUniform(paint) => has_child(colr, paint.paint(), budget),
+        Paint::VarScaleUniform(paint) => has_child(colr, paint.paint(), budget),
+        Paint::ScaleUniformAroundCenter(paint) => has_child(colr, paint.paint(), budget),
+        Paint::VarScaleUniformAroundCenter(paint) => has_child(colr, paint.paint(), budget),
+        Paint::Rotate(paint) => has_child(colr, paint.paint(), budget),
+        Paint::VarRotate(paint) => has_child(colr, paint.paint(), budget),
+        Paint::RotateAroundCenter(paint) => has_child(colr, paint.paint(), budget),
+        Paint::VarRotateAroundCenter(paint) => has_child(colr, paint.paint(), budget),
+        Paint::Skew(paint) => has_child(colr, paint.paint(), budget),
+        Paint::VarSkew(paint) => has_child(colr, paint.paint(), budget),
+        Paint::SkewAroundCenter(paint) => has_child(colr, paint.paint(), budget),
+        Paint::VarSkewAroundCenter(paint) => has_child(colr, paint.paint(), budget),
+        Paint::Composite(composite) => {
+            has_child(colr, composite.source_paint(), budget)
+                || has_child(colr, composite.backdrop_paint(), budget)
+        }
+        Paint::Solid(_)
+        | Paint::VarSolid(_)
+        | Paint::LinearGradient(_)
+        | Paint::VarLinearGradient(_)
+        | Paint::RadialGradient(_)
+        | Paint::VarRadialGradient(_)
+        | Paint::SweepGradient(_)
+        | Paint::VarSweepGradient(_) => true,
     }
+}
+
+fn has_child(colr: &Colr<'_>, child: Result<Paint<'_>, ReadError>, budget: &mut u8) -> bool {
+    child.is_ok_and(|child| has_paint(colr, &child, budget))
 }
