@@ -25,10 +25,28 @@ use crate::{
 /// Create one with `rmd_font_state_create` and destroy it with `rmd_font_state_free`. Every call
 /// that takes a font state, except the free call, may run on any thread at the same time as
 /// others. The host never reads its fields.
+///
+/// The scratch memory of a layout goes back to the state's pool only when the paragraph held at
+/// most 4,096 bytes and the pool holds fewer than 4 sets. The pool therefore keeps at most 4 sets
+/// sized for such paragraphs, which took 2.2 MB together in the largest case measured. A longer
+/// paragraph lays out with scratch memory that is freed before the call returns.
 pub struct RmdFontState {
     fonts: Mutex<Arc<Vec<FontInstance>>>,
     typesetters: Mutex<Vec<Typesetter>>,
 }
+
+/// The longest paragraph, in bytes of UTF-8, whose typesetter goes back to the pool.
+///
+/// A typesetter keeps buffers sized to the longest paragraph it has laid out. After a paragraph
+/// of 4,096 bytes, the most it kept was 552,076 bytes, for alternating Latin and Hebrew words.
+/// Every paragraph of the benchmark replies is shorter than 2,800 bytes.
+const POOLED_TEXT_LIMIT: usize = 4096;
+
+/// The most typesetters that a font state's pool keeps.
+///
+/// A fresh typesetter lays out about as fast as a pooled one, so a layout that finds the pool
+/// empty loses little.
+const POOL_LIMIT: usize = 4;
 
 /// The layout of one paragraph, as the line groups of its display list.
 ///
@@ -477,8 +495,8 @@ pub unsafe extern "C" fn rmd_display_list_free(
 }
 
 impl RmdFontState {
-    /// Lays out a paragraph with a typesetter from the pool, which goes back to the pool only
-    /// when the layout ends without a panic.
+    /// Lays out a paragraph with a typesetter from the pool, which goes back to the pool when the
+    /// layout ends without a panic and [`Self::give_back`] keeps it.
     fn lay_out(
         &self,
         text: &str,
@@ -494,10 +512,7 @@ impl RmdFontState {
             .unwrap_or_default();
         let mut contents = Vec::new();
         let laid_out = typesetter.lay_out(text, runs, &fonts, style, &mut contents);
-        self.typesetters
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(typesetter);
+        self.give_back(typesetter, text.len());
         laid_out.map_err(|error| match error {
             typesetter::Error::TextTooLong
             | typesetter::Error::InvalidRuns
@@ -510,6 +525,32 @@ impl RmdFontState {
             .collect::<Result<_, _>>()
             .map_err(|_| RMD_LAYOUT_FAILED)?;
         Ok(RmdDisplayList { line_groups })
+    }
+
+    /// Puts a typesetter that laid out `len` bytes back in the pool, or drops it, outside the
+    /// lock, when the paragraph was longer than [`POOLED_TEXT_LIMIT`] or the pool is full.
+    pub(crate) fn give_back(&self, typesetter: Typesetter, len: usize) {
+        if len > POOLED_TEXT_LIMIT {
+            return;
+        }
+        let mut pool = self
+            .typesetters
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if pool.len() < POOL_LIMIT {
+            pool.push(typesetter);
+            return;
+        }
+        drop(pool);
+    }
+
+    /// Returns how many typesetters the pool holds.
+    #[cfg(test)]
+    pub(crate) fn pooled(&self) -> usize {
+        self.typesetters
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len()
     }
 }
 

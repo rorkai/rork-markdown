@@ -5,6 +5,8 @@ use std::ffi::c_void;
 use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use rork_markdown_layout::typesetter::Typesetter;
+
 use super::*;
 
 /// A paragraph style without a width, so that lines end only where the text ends a line.
@@ -352,6 +354,31 @@ fn a_font_state_lays_out_on_several_threads_at_once() {
     assert!(line_groups.windows(2).all(|pair| pair[0] == pair[1]));
     drop(fonts);
     assert_eq!(source.contexts_released(), 1);
+}
+
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "Laying out 4 KiB under Miri takes minutes, and the pool runs no unsafe code."
+)]
+fn the_pool_keeps_four_typesetters_from_paragraphs_of_at_most_4_kib() {
+    let _exclusive = exclusive();
+    let source = TestSource::new(tables());
+    let fonts = Fonts::new();
+    assert_eq!(fonts.add(&source.source(), &[]), (RMD_OK, 0));
+    let state = fonts.state().unwrap();
+    let long = "abcd ".repeat(820);
+    for (text, pooled) in [(&long[..], 0), (&long[..4096], 1)] {
+        let len = u32::try_from(text.len()).unwrap();
+        let (status, display_list) = fonts.lay_out(text, &[run(0..len, 0, 0)]);
+        assert_eq!(status, RMD_OK);
+        take_line_groups(display_list);
+        assert_eq!(state.pooled(), pooled);
+    }
+    for _ in 0..5 {
+        state.give_back(Typesetter::new(), 0);
+    }
+    assert_eq!(state.pooled(), 4);
 }
 
 #[test]
