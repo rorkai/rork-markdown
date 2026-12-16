@@ -91,7 +91,7 @@ func glyphRendererDrawsBlocksLikeTextKit() async throws {
 
 @MainActor
 @Test(
-    "A task box, struck text, emoji, reordered text or a hyphen that TextKit adds makes a block fall back"
+    "A block that runs cannot draw as TextKit does keeps its tiles"
 )
 func blocksThatRunsCannotDrawFallBack() throws {
     let style = LayoutStyle.standard(for: .standard)
@@ -138,6 +138,14 @@ func blocksThatRunsCannotDrawFallBack() throws {
             ])
         ])
     )
+    let markAfterCodeSpan = LayoutSample(
+        name: "code span before a right-to-left mark in a heading",
+        document: TestDocument([.heading(2, [.code("Run"), .text("\u{200F}")])])
+    )
+    let markAfterCodeSpanInQuote = LayoutSample(
+        name: "code span before a right-to-left mark in a heading in a quote",
+        document: TestDocument([.quote([.heading(1, [.code("Run"), .text("\u{200F}")])])])
+    )
     let isolateInQuote = LayoutSample(
         name: "directional isolate in a quote",
         document: TestDocument([.quote([.paragraph([.text("abc שלום\u{2066}site\u{2069}")])])])
@@ -147,9 +155,9 @@ func blocksThatRunsCannotDrawFallBack() throws {
             ["task list", "inline styles", "emoji paragraph"].contains($0.name)
         } + [
             softHyphens, longWord, supplementary, longParagraph, emojiByJoinerControl,
-            isolateInQuote, reorderedLink,
+            isolateInQuote, reorderedLink, markAfterCodeSpan, markAfterCodeSpanInQuote,
         ]
-    #expect(samples.count == 10)
+    #expect(samples.count == 12)
     for sample in samples {
         #expect(
             sample.layouts(style: style).allSatisfy { !$0.isDrawableFromRuns },
@@ -283,18 +291,6 @@ private let drawingSamples: [LayoutSample] = {
             document: TestDocument([
                 .paragraph([.code("make test"), .lineBreak, .text("Then push the branch.")])
             ])
-        ),
-        LayoutSample(
-            name: "code span before a zero-width space in a heading",
-            document: TestDocument([.heading(2, [.code("Run"), .text("\u{200B}")])])
-        ),
-        LayoutSample(
-            name: "code span before a right-to-left mark in a heading",
-            document: TestDocument([.heading(2, [.code("Run"), .text("\u{200F}")])])
-        ),
-        LayoutSample(
-            name: "code span before a zero-width space",
-            document: TestDocument([.paragraph([.code("Run"), .text("\u{200B}")])])
         ),
         LayoutSample(
             name: "code span before a vertical tab in a heading",
