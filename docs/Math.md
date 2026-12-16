@@ -28,13 +28,13 @@ It is written for a reader who knows TeX and how math fonts work but does not kn
 | Decision | What settles it | Blocks |
 | --- | --- | --- |
 | Whether math ships in the TextKit renderer in Step 4 or waits for the Metal renderer in Step 5 | The approver of this design, weighing the work that [Before the new renderer](#before-the-new-renderer) lists against the date of the Metal renderer | Step 4 |
-| Whether VoiceOver reads an `AXMathExpression` on an element of a custom view the way it reads MathML in Safari, and how it reads a binomial | A check with VoiceOver and a braille display on a phone, which [Accessibility](#accessibility) lists | Step 4 |
+| Whether VoiceOver reads an `AXMathExpression` on an element of a custom view the way it reads MathML in Safari, and how it reads a binomial | A check with VoiceOver and a braille display on a phone, which [Accessibility](#accessibility) lists | The step that turns math on, Step 4 or Step 5 |
 | Where the formula pieces and diagonal strokes live in the display list format | The answers to requests 5 and 6 in [Requests to the text engine](#requests-to-the-text-engine) | Step 3 |
-| Whether the rules for a single `$` hold in languages that write the amount before the sign, as in `100$` | A measurement of replies in such languages, such as Arabic, French and Portuguese, which the samples below barely hold | Step 4 |
+| Whether the rules for a single `$` hold in languages that write the amount before the sign, as in `100$` | A measurement of replies in such languages, such as Arabic, French and Portuguese, which the samples below barely hold | The step that turns math on, Step 4 or Step 5 |
 
 ## What readers see today
 
-The parser in #82 recognizes all four delimiters, but only when a Rust caller creates it with `with_math`, and it recognizes display math only at the top level. Inside a quote or a list item, `$$` becomes an inline formula. While a formula waits for its closing delimiter, its source shows as text. The platform cannot turn math on through the C ABI, so the platform views show every formula as the plain text of its source.
+The parser in #82 recognizes all four delimiters, but only when a Rust caller creates it with `with_math`, and it recognizes display math only at the top level. Inside a quote or a list item, `$$` becomes an inline formula. While a formula waits for its closing delimiter, its source shows as text. The platform cannot turn math on through the C ABI, so the platform views read every formula as ordinary Markdown. `\(x\)` shows as (x), and `$a*b*c$` shows b in emphasis.
 
 ## What model replies contain
 
@@ -79,7 +79,7 @@ KaTeX's support table was read at version 0.19.1. Membership in it shows that a 
 | [magpie-ultra-v1.0](https://huggingface.co/datasets/argilla/magpie-ultra-v1.0) | `218cd0a`, no license stated | Rows 0 to 4,999, every assistant turn, split by `primary_tag` into Math and the rest |
 | [WildChat-4.8M](https://huggingface.co/datasets/allenai/WildChat-4.8M) | `c827c6d`, ODC-BY | 76 windows of 100 conversations spread evenly over its 3,199,860 rows, every assistant turn, from 2023-04 to 2025-07 |
 
-The extraction first drops fenced code blocks and code spans. It then reads `\(…\)` anywhere, and `\[…\]` and `$$…$$` when they start a line after any indentation and container markers, each until its closing delimiter unless a blank line comes first. It reads the single `$` by the rules in [Prices and shell variables](#prices-and-shell-variables). A command is a backslash and ASCII letters. Lengths count the content without delimiters. The stream simulation in [Streaming](#streaming) cuts each reply into updates 80 ms apart at 300 and at 530 characters per second.
+The extraction first drops fenced code blocks and code spans. It then reads `\(…\)` anywhere, and `\[…\]` and `$$…$$` when they start a line after any indentation and container markers, each until its closing delimiter unless a blank line comes first. It reads the single `$` by the rules in [Prices and shell variables](#prices-and-shell-variables). A command is a backslash and ASCII letters. Lengths count the content without delimiters. Two counts come from passes of their own. The display formulas that do not start a line come from a pass that read `$$` and `\[` anywhere in a line, and the math fences from a pass over the text with its code blocks kept. The stream simulation in [Streaming](#streaming) cuts each reply into updates 80 ms apart at 300 and at 530 characters per second.
 
 ## Syntax
 
@@ -93,7 +93,7 @@ The extraction first drops fenced code blocks and code spans. It then reads `\(�
 | `\[…\]` at the start of a line | Display math |
 | A fenced code block with the info string `math` | Display math |
 
-Display math is a block. `$$` and `\[` open it only at the start of a line, after any indentation and the markers of its containers. In the middle of a line they are text, and `\[` stays the escape of a bracket, so the shell's `$$` for its process ID, a price tier such as `($$) and ($$)`, and an escaped citation such as `\[1\]` never become math. Three or more dollar signs in a row are text. In the generated replies, every `$$` formula and all but 3 of 9,105 `\[` formulas start their line. TeX, Pandoc and KaTeX's auto-render also accept `$$` in the middle of a paragraph (2026-12-15), but that reading costs these false formulas and gains almost nothing in replies.
+Display math is a block. `$$` and `\[` open it only at the start of a line, after the markers of its containers and at most three spaces of indentation, as a code fence opens. A line indented by four spaces stays what it would be without math, such as an indented code block. In the middle of a line they are text, and `\[` stays the escape of a bracket, so the shell's `$$` for its process ID, a price tier such as `($$) and ($$)`, and an escaped citation such as `\[1\]` never become math. Three or more dollar signs in a row are text. In the generated replies, every `$$` formula and all but 3 of 9,105 `\[` formulas start their line. TeX, Pandoc and KaTeX's auto-render also accept `$$` in the middle of a paragraph (2026-12-15), but that reading costs these false formulas and gains almost nothing in replies.
 
 Display math may span lines, but a blank line ends a `$$` or `\[` formula that has not closed. A stray `$$` then pairs with nothing, instead of with the opener of the next formula, which would turn every formula after it into text and the text between them into math. No generated display formula holds a blank line. Text after the closing delimiter on the same line, as in `\] cubic centimeters.`, starts a paragraph after the formula. A math fence ends as any fenced code block does.
 
@@ -194,7 +194,7 @@ const renderer = new MarkdownRenderer({ mathDelimiters: ["double-dollar", "paren
 
 `MathDelimiters` in Rust is a small set type with the constants above, `union`, `difference`, `contains` and `|`. `Parser::new` keeps CommonMark's behavior, so the conformance checks run unchanged, and `MathDelimiters::default()` is the empty set. The C function takes the flags in the argument that `rmd_parser_create` already has, returns `RMD_UNSUPPORTED` for a bit it does not know, and keeps math off for `0`. Swift adds `MarkdownInlineElement.math` and `MarkdownInlineElement.mathError`, so the color of formulas and of errors goes through `markdownTextAttributes(_:for:)` like the other kinds of text, and `markdownMathFont(named:)` names a font with a MATH table. Kotlin and the web name the same font and colors in their themes. The names follow each platform's guidelines in [Engineering.md](Engineering.md#public-api).
 
-Math stays off in the platform views until the step that typesets it, which turns on typesetting, copy and VoiceOver together. Until then an app sees no change, and its readers keep seeing the plain text of a formula's source. A release in between would otherwise drop the delimiters of `$x$` and hide text after prices, with nothing to typeset it. From that step on, the default is every delimiter, `.all` in Swift, every entry in Kotlin and every name on the web.
+Math stays off in the platform views until the step that typesets it, which turns on typesetting, copy and VoiceOver together. Until then an app sees no change, and its readers keep seeing formulas read as ordinary Markdown. A release in between would otherwise drop the delimiters of `$x$` and hide text after prices, with nothing to typeset it. From that step on, the default is every delimiter, `.all` in Swift, every entry in Kotlin and every name on the web.
 
 | Replies, at 300 characters per second | Single `$` off | On, showing waiting text | On, as this design does |
 | --- | --- | --- | --- |
@@ -259,7 +259,7 @@ A command's atom class comes from TeX, not from Unicode. Unicode's [`MathClass-1
 - ASCII characters take plain.tex's math codes. `-` becomes U+2212 and `*` becomes U+2217, both bin, `/` and `|` stay ord, `:` is rel, `!` and `?` are close, and `'` is a prime.
 - A command that stands for a character, such as `\alpha` or `\leq`, has one row. A character that several commands share, such as U+2223 for `\mid`, `\vert`, `\lvert` and `\rvert`, has a row for each, because each has its own class.
 - Commands with arguments or environments, such as `\frac` and `\begin{matrix}`, are parsed by hand with their argument rules.
-- A character typed directly in a formula, such as `≤`, takes the class of the command that names it, and Unicode's math class only when no command does.
+- A character typed directly in a formula, such as `≤`, takes the class of the command that the table marks as its canonical name, such as `\mid` for U+2223, and Unicode's math class only when no command names it. The tests check both spellings.
 
 The W3C's [`unicode.xml`](https://www.w3.org/2003/entities/2007xml/unicode.xml) and MathClass-15 are not command dictionaries. The first lacks `\to`, `\neq` and `\iff`, swaps `\epsilon` and `\varepsilon`, and lists compound expressions and several names for one character (2026-12-15). A test compares the table with both files and with KaTeX's names and reports every difference, so a reviewer decides each one. The tests also check the atom class and the spacing of each command in the math list, apart from any drawing.
 
@@ -296,7 +296,7 @@ The error color is the color of `mathError` text, which is the platform's red by
 
 - A `math` record can be a child of a `quote` or an `item` record, as a `code` record can, not only a block's root.
 - Flag bit 0 of `math` and `inline-math` marks a formula that is still open. An Update clears it when the closing delimiter arrives.
-- Flag bit 1 of `inline-math` marks a single `$` record that still waits, as [Streaming](#streaming) describes. An Update clears it when the wait ends in a formula, and removes the record when the wait ends in text.
+- Flag bit 1 of `inline-math` marks a single `$` record that still waits, as [Streaming](#streaming) describes. An Update clears it when the wait ends in a formula. An Update cannot remove a record, so when the wait ends in text, a Replace removes the record and its segments and inserts text segments in their place.
 - Value 0 of both kinds names the delimiter. It is 1 for `$` and 3 for `\(` in `inline-math`, and 2 for `$$`, 4 for `\[` and 5 for a fence in `math`.
 
 A formula's segments cover its TeX content and nothing else. The delimiters, the fence lines and the markers of its containers stay uncovered. The lines of a display formula split into segments by the rules of a code block's lines, and a line ending inside an inline formula stays a text segment, which TeX reads as a space. In a table cell, `\|` becomes a `replaced` segment that shows `|`. The control word or name that the core holds back at the end of an open formula is not covered until it ends.
@@ -307,7 +307,7 @@ A formula's identity is the source offset of its opening delimiter, which is the
 
 A formula ends when no record holds its offset after a patch, as when an unmatched opener falls back to Markdown, a wait ends in text or a blank line ends a display formula. The platform then drops what it keeps for that identity, which is the formula's accessibility element, its attachments, its scroll offset and the time its wait began.
 
-Its box is cached apart from its identity, by its TeX content, its style, the math font and the font size. An append to an open formula changes its content and so its box. A new Dynamic Type size, theme or math font changes the key of every box. Text around a formula moves the box but does not change it, so new surrounding metrics only break lines again. The tests check identity and geometry after every append of every split, including an unmatched opener that falls back to Markdown, a wait that ends in text and an emphasis span that closes around a formula.
+Its box is cached apart from its identity, by its TeX content, its style, the math font and the font size, and for a formula with `\text` also by the paragraph's text font and its shaping features, because `\text` shapes with them. An append to an open formula changes its content and so its box. A new Dynamic Type size, theme or math font changes the key of every box. Text around a formula moves the box but does not change it, so new surrounding metrics only break lines again. The tests check identity and geometry after every append of every split, including an unmatched opener that falls back to Markdown, a wait that ends in text and an emphasis span that closes around a formula.
 
 The fuzzer in [Testing.md](Testing.md#fuzzing) adds math to the syntax it generates, with dollars next to digits, letters and shell parameters, runs of dollars, openers that never close and chunks that end inside a control word or a name, and it checks that every way of cutting a reply into appends gives the model of one push.
 
@@ -399,15 +399,15 @@ Math needs a new kind of input to the engine and new items in the display list. 
 1. Font instances of the math font at the sizes the math module computes, with `ssty` on, and the font's tables, MATH included, through the font provider. On iOS the provider serves the system's build 171, and on Android the bundled file.
 2. Text styles and color roles in the theme for math and for math errors, and the name of the math font.
 3. Boxes that the core sizes, as a new input to the line breaker. A formula piece is a box with a width, a height and a depth that the breaker never splits, the line box grows to the tallest box on the line, and a box wider than the line takes a line of its own as a piece that scrolls.
-4. The engine's own analysis switched off inside a formula's range, which holds TeX source. That covers line breaking by UAX #14, bidi classes, grapheme segmentation when a query runs, font fallback and the word tokenizer. The formula is one left-to-right isolate, and the math module shapes `\text` itself.
+4. The engine's own analysis switched off inside a formula's range, which holds TeX source. That covers line breaking by UAX #14, bidi classes, grapheme segmentation when a query runs, font fallback and the word tokenizer. The formula is one left-to-right isolate, and the math module shapes `\text` itself. Both edges of a formula are always grapheme and word boundaries, so a combining mark right after a formula, as in `$x$` followed by U+0301, never joins the formula's last character, whatever arrives later.
 5. Formula pieces in the display list. Each line lists the pieces of formulas on it. A piece entry holds the formula's identity, the rendered range of the piece and of the whole formula, the piece's left and right edges, its height above the baseline and its depth, and its first run and run count. An entry repeats in each line group that the piece reaches, so a piece longer than 4,096 glyphs stays whole. DisplayList.md's rule that a line's runs are in visual order from left to right changes so that a piece's runs may overlap and come in any order, while the pieces themselves keep the visual order.
 6. Diagonal strokes, a line item with two end points, a thickness and a color, which an axis-aligned rectangle cannot express. Only the second tier draws them, and readers skip item kinds they do not know, so this request can land after Step 3.
 7. Selection and geometry that treat a formula as one unit through its piece entries. The caret stops only at a formula's outer edges, a hit on any piece widens to the whole formula, and the scroll offset and clipping of a scrolled piece enter hit testing. `text(in:)` and the tokenizer follow [Selection and copy](#selection-and-copy).
 8. Views that scroll sideways for a display formula or a piece wider than the text width, which the platform mounts, reuses and removes like a code card's view, clips to the text width, and converts between its own coordinates and the paragraph's.
 9. Layout that starts again from a formula's first piece when an append changes an open formula, as an exception to the rule that the work of an update grows with its size.
-10. A cache of the boxes of closed formulas, keyed by content, style, font and size, counted in the engine's memory budget.
+10. A cache of the boxes of closed formulas, keyed as [Formula identity](#formula-identity) describes, counted in the engine's memory budget.
 11. The Core Graphics drawing path that the engine builds in its own step 3, which math's Step 4 needs to draw formulas in the TextKit renderer.
-12. A rule for a formula's rendered text across the two iOS renderers. In the engine it is the formula's TeX content, and in the TextKit renderer each piece is one U+FFFC. Piece entries count the engine's rendered text, and the tests that compare selections in both renderers compare source ranges, which the two share.
+12. A rule for a formula's rendered text across the two iOS renderers. In the engine it is the formula's TeX content, and in the TextKit renderer each attachment is one U+FFFC. Piece entries count the engine's rendered text, and the tests that compare selections in both renderers compare source ranges, which the two share.
 
 ## Drawing
 
@@ -423,9 +423,9 @@ MathML Core never breaks a line of math ([MathML Core](https://w3c.github.io/mat
 
 A formula is one unit for selection. The caret stops before it and after it, never inside, and a selection that touches part of a formula covers all of it, as KaTeX's copy-tex extension widens a selection (KaTeX 0.19.1, 2026-12-15).
 
-Copying gives each formula as its TeX source with the delimiters the reply used, such as `$x^2$` or `\(x^2\)`, so a paste into a Markdown editor or a chat keeps the math. The TeX comes from the formula's segments, so a `\|` in a table cell copies as `|`, and the delimiter comes from its record. A display formula keeps its lines, without the markers of its containers, and a fenced formula copies as a fence with the info string `math`, made of more backticks than any run of backticks in its content. A selection of one formula alone copies with its delimiters too, as copy-tex does. Copying MathML as rich text is left out of this design.
+Copying gives each formula as its TeX source with the delimiters the reply used, such as `$x^2$` or `\(x^2\)`, so a paste into a Markdown editor or a chat keeps the math. The TeX comes from the formula's segments, so a `\|` in a table cell copies as `|`, and the delimiter comes from its record. A formula that is still open copies its opening delimiter and all the source that has arrived after it, including what the core holds back, and no closing delimiter. A waiting `$` record copies as its source text. A display formula keeps its lines, without the markers of its containers, and a fenced formula copies as a fence with the info string `math`, made of more backticks than any run of backticks in its content. A selection of one formula alone copies with its delimiters too, as copy-tex does. Copying MathML as rich text is left out of this design.
 
-`text(in:)`, which Look Up, Translate and Share read, returns the same text as a copy, so they see the TeX of a formula with its delimiters. The tokenizer that a double tap uses treats a formula as one word. A formula is therefore the one thing whose copy differs from the text the reader sees, and Step 4 adds that exception to the rule in [Engineering.md](Engineering.md#accessibility).
+`text(in:)`, which Look Up, Translate and Share read, returns the rendered text, which for a formula is its TeX content without delimiters, so its offsets agree with every other `UITextInput` position. In the TextKit renderer an attachment is one U+FFFC in that text, so there they see no formula. The tokenizer that a double tap uses treats a formula as one word. A copy gives a formula's source with its delimiters, so a formula is the one thing whose copy differs from the text the reader sees, and Step 4 adds that exception to the rule in [Engineering.md](Engineering.md#accessibility).
 
 On the web, the browser would copy the characters of the MathML, so Firefox pastes (x+y)/2 as "x+y2" ([bug 1277701](https://bugzilla.mozilla.org/show_bug.cgi?id=1277701), open on 2026-12-15). The web build handles the copy event and writes the same text as the native platforms.
 
@@ -449,7 +449,17 @@ On iOS, each formula is an accessibility element of its own, in reading order, a
 | An argument that has not arrived | An empty `AXMathExpressionRow` |
 | An error | `AXMathExpressionText` with the source of the failed token |
 
-VoiceOver can then move through the formula's structure, as it does for MathML on the web ([Apple](https://support.apple.com/guide/iphone/use-voiceover-in-apps-iphe4ee74be8/ios), read 2026-12-15). The element's label holds the math crate's spoken form, in the words that TalkBack uses, so a reader who gets no structure still hears the whole formula. The check on a phone covers speech, braille, focus while a formula streams, formulas inside text in another language, swiping through a sentence with several inline formulas, moving across the pieces of a wrapped formula, and how a square root and a binomial read. It also checks whether VoiceOver speaks both the label and the expression, and if it does, the element keeps the expression and drops the label. If VoiceOver gives no structure to a custom element, the label alone carries the formula.
+VoiceOver can then move through the formula's structure, as it does for MathML on the web ([Apple](https://support.apple.com/guide/iphone/use-voiceover-in-apps-iphe4ee74be8/ios), read 2026-12-15). The element's label holds the math crate's spoken form, in the words that TalkBack uses, so a reader who gets no structure still hears the whole formula. The check on a phone covers these cases.
+
+- Speech and braille.
+- Focus while a formula streams.
+- Formulas inside text in another language.
+- Swiping through a sentence with several inline formulas.
+- Moving across the pieces of a wrapped formula.
+- How a square root and a binomial read.
+- Whether VoiceOver speaks both the label and the expression. If it does, the element keeps the expression and drops the label.
+
+If VoiceOver gives no structure to a custom element, the label alone carries the formula.
 
 On Android, TalkBack reads a content description that the platform assembles from the math crate's spoken form. The crate emits it as tokens, such as the start of a fraction, "over" and a superscript, and the Android library turns them into words from its string resources, so another language needs no change to the core. English comes first.
 
@@ -464,12 +474,12 @@ Until Step 4, the platform views keep math off, so readers keep seeing what they
 Step 4 brings typesetting, copy and VoiceOver to the TextKit renderer together. The renderer asks the core for each formula's box and display list through the C ABI and draws them with Core Graphics, through the path that request 11 asks the engine to build. It does so where it lays out the formula's block, which is on the main actor in the jobs that the renderer already slices to stay within a frame, and the budgets below hold there.
 
 - A formula reaches layout whole. The renderer's layout units, which today split a `math` block into runs of 32 source lines, keep each formula in one unit, however many lines it has.
-- An inline formula is one `NSTextAttachment` for each of its pieces, whose bounds are the piece's box with the baseline at the box's depth, so TextKit wraps it where the core's line breaker would. The attachments sit inside a left-to-right isolate, so they keep their order in a right-to-left paragraph.
+- An inline formula that fits within the text width is one `NSTextAttachment`, so TextKit moves it whole to the next line, as the core's line breaker does. A wider formula is one attachment for each of its pieces, so TextKit wraps it only between pieces. An attachment's bounds are its box with the baseline at the box's depth. The attachments sit inside a left-to-right isolate, so they keep their order in a right-to-left paragraph.
 - A display formula is a block as tall as its box's height and depth together.
 - A display formula wider than the text width, or a piece wider than the line, is drawn into a view that scrolls sideways. The surface mounts that view over the attachment's frame, as it mounts a code card's scroll view over a code block today, because TextKit's line fragments are drawn into images that cannot scroll.
-- TextKit treats an attachment as one character. The renderer widens a selection that touches one piece to every piece of its formula, moves the caret and places a hit across the formula's whole span, copies the formula as its source, and splits its VoiceOver elements around each formula.
+- TextKit treats an attachment as one character. The renderer widens a selection that touches one attachment to every attachment of its formula, moves the caret and places a hit across the formula's whole span, copies the formula as its source, and splits its VoiceOver elements around each formula.
 
-That is a large addition to a renderer that has no attachments today, and most of it goes away when TextKit leaves. The open decision at the top asks whether to build it or to let math wait for Step 5. The step is proved on a phone with an alignment longer than 32 lines, an inline piece that scrolls sideways, a visible selection across formulas, and a change of appearance and of Dynamic Type size while a reply streams.
+That is a large addition to a renderer that has no attachments today, and most of it goes away when TextKit leaves. The open decision at the top asks whether to build it or to let math wait for Step 5. The step is proved on a phone with an alignment longer than 32 lines, a short formula that moves whole to the next line, an inline piece that scrolls sideways, a visible selection across formulas, and a change of appearance and of Dynamic Type size while a reply streams.
 
 ## Budgets
 
@@ -491,17 +501,35 @@ These budgets are set before anything is measured, as [TextEngineMeasurements.md
 
 ## Tests
 
-The parser's tests read a file of math examples in the format of the CommonMark spec, which covers each delimiter, display delimiters in the middle of a line, runs of dollars, text after a closing display delimiter, prices before and after their amount, currency codes, shell variables and shell parameters, mixed prices and formulas, containers, table cells and precedence. Every example also streams in every split into appends and must give the model of one push, and the tests check the identity of each formula and the waiting flag after each append. The patch fixtures gain cases for the new flags and values, and the fuzzer generates math, as [Parser and patch format](#parser-and-patch-format) describes. The measured replies are not committed, because not every source states a license, but the examples hold one of each case they showed.
+The parser's tests read a file of math examples in the format of the CommonMark spec, which covers these cases.
+
+- Each delimiter, and runs of dollars.
+- Display delimiters in the middle of a line, after four spaces of indentation, and with text after the closing delimiter.
+- Prices before and after their amount, and currency codes.
+- Shell variables and shell parameters.
+- Prices and formulas in one sentence.
+- Formulas in containers and table cells.
+- Precedence against code spans, emphasis and links.
+
+Every example also streams in every split into appends and must give the model of one push, and the tests check the identity of each formula and the waiting flag after each append. The patch fixtures gain cases for the new flags and values, and the fuzzer generates math, as [Parser and patch format](#parser-and-patch-format) describes. The measured replies are not committed, because not every source states a license, but the examples hold one of each case they showed.
 
 A corpus of formulas written for the repository uses every command of each tier, the letters that map to Letterlike Symbols, and letters that the math font lacks. For each formula, every prefix must parse and lay out without a panic, and the layout of the whole formula while open must equal its layout once closed when nothing was missing, apart from a trailing bin atom and the position of an open display. A generator of TeX tokens fuzzes the math crate and the layout module at each limit and one past it, and checks that a formula past a limit shows as its source and stays so.
 
 Golden tests check layout in three ways.
 
-- The Rust tests lay out the corpus with STIX Two Math build 171, which `make` downloads at its pinned SHA-256, and compare the position of every glyph, rule and stroke with committed reference boxes, within one hundredth of an em. A script creates the references from the boxes that Firefox and Chromium give to the matching elements of the math crate's MathML in the same font, and a reviewer checks each difference between the two browsers before it is committed. The MathML follows TeX where the two differ, so a difference beyond the tolerance is a defect on one side.
-- The Rust tests also draw each display list into an image with a rasterizer that only tests use, and compare it with a committed reference.
+- The Rust tests lay out the corpus with STIX Two Math build 171, which `make` downloads at its pinned SHA-256, and compare the box of every part that MathML gives an element of its own, such as a token, a fraction, a radical or a script, with committed reference boxes, within one hundredth of an em. A script creates the references from the boxes that Firefox and Chromium give to the matching elements of the math crate's MathML in the same font, and a reviewer checks each difference between the two browsers before it is committed. The MathML follows TeX where the two differ, so a difference beyond the tolerance is a defect on one side.
+- The Rust tests also draw each display list into an image with a rasterizer that only tests use, and compare it with a committed reference that a reviewer checked against both browsers' rendering of the same MathML. This comparison covers what has no element of its own, such as a fraction bar, the parts of an assembly and a diagonal stroke.
 - The iOS pixel tests draw the corpus through the renderer that ships math and compare with references named by simulator and runtime, as [Testing.md](Testing.md#test-categories) requires.
 
-The geometry tests cover adjacent formulas, empty formulas, wrapped formulas, formulas in right-to-left paragraphs, rule-only content, pieces in scrolled views and a piece longer than one line group. The accessibility tests compare each formula's `AXMathExpression` with the expected tree, and the copy tests compare the text of selections across formulas. The demo app gains a `math` scenario that streams a reply with formulas in quotes, lists and tables, and with prices and shell variables in its prose. The benchmark gains a `stream-math` scenario.
+The geometry tests cover these cases.
+
+- Adjacent formulas and empty formulas.
+- Wrapped formulas and a piece longer than one line group.
+- Formulas in right-to-left paragraphs.
+- Content made only of rules.
+- Pieces in scrolled views.
+
+The accessibility tests compare each formula's `AXMathExpression` with the expected tree, and the copy tests compare the text of selections across formulas. The demo app gains a `math` scenario that streams a reply with formulas in quotes, lists and tables, and with prices and shell variables in its prose. The benchmark gains a `stream-math` scenario.
 
 ## Steps
 
@@ -511,9 +539,11 @@ Math arrives in seven steps. Each is one or more pull requests, each can be veri
 2. Math lists. The new crate turns TeX into math lists, MathML, the accessibility tree and the spoken form, within its limits.
 3. Layout. The layout crate typesets math lists, once the engine's layout step brings the font provider, the shaper, the display list and requests 1 to 5, 9 and 10.
 4. iOS with TextKit, if the open decision chooses it. It needs the engine's Core Graphics drawing path. Formulas typeset, select, copy and read aloud in the TextKit renderer, and math turns on by default.
-5. iOS with Metal, together with the engine's drawing step. Formulas typeset, select, copy and read aloud in the Metal renderer, and math turns on by default there if Step 4 did not.
+5. iOS with Metal, together with the engine's interaction step, its step 4, because formulas need the selection, hit testing and accessibility that step brings. Formulas typeset, select, copy and read aloud in the Metal renderer, and math turns on by default there if Step 4 did not.
 6. The web, once the web build exists.
 7. Android, once its renderer exists.
+
+Whichever of Steps 4 and 5 turns math on by default waits for the VoiceOver check and the measurement of `100$` in [Open decisions](#open-decisions).
 
 ## Alternatives
 
