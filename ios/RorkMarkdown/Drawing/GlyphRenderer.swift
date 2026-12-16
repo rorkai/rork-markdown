@@ -379,15 +379,16 @@ package final class GlyphRenderer {
     }
 
     /// Returns the horizontal extent in points of the pixels that drawing runs and rectangles
-    /// paints, or `nil` if they paint none.
+    /// covers, or `nil` if they cover none.
     ///
     /// The extent holds the ink of each glyph's bitmap, without its clear padding, and every pixel
     /// that a rectangle covers, where
     /// ``render(_:rectangles:viewportSize:scale:commandBuffer:renderCommandEncoder:)`` puts them
-    /// at the same scale. It leaves out the glyphs that the atlas cannot hold, which the render
-    /// does not draw. Glyphs that the atlas lacks are copied into it, so the next render finds
-    /// them there. Because the extent comes from the bitmaps, it also holds ink that Core Text
-    /// draws outside a glyph's bounds.
+    /// at the same scale. It ignores color, so a transparent run or rectangle still counts. It
+    /// leaves out the glyphs that the atlas cannot hold, which the render does not draw. Glyphs
+    /// that the atlas lacks are copied into it, so the next render usually finds them there. If
+    /// the atlas evicts them first, the render rasterizes them again. Because the extent comes
+    /// from the bitmaps, it also holds ink that Core Text draws outside a glyph's bounds.
     ///
     /// - Parameters:
     ///   - runs: The runs, in points from the top left of the drawn area.

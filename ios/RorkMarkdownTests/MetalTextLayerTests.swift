@@ -80,11 +80,16 @@ func textLayerFollowsTheVisibleArea() async throws {
 @MainActor
 @Test(
     "Two long replies that share the screen each get a text layer of their part of it",
-    arguments: [(800.0, 768.0), (320.0, 256.0)]
+    arguments: [
+        (800.0, 400.0, [768.0, 768.0]),
+        (320.0, 160.0, [256.0, 256.0]),
+        (800.0, 600.0, [1_024.0, 512.0]),
+    ]
 )
 func repliesSharingTheScreenTakeTheirPart(
     visibleHeight: CGFloat,
-    layerHeight: CGFloat
+    shownHeightOfFirst: CGFloat,
+    layerHeights: [CGFloat]
 ) async throws {
     try await loadSharedGlyphRenderer()
     let window = try makeWindow()
@@ -117,13 +122,13 @@ func repliesSharingTheScreenTakeTheirPart(
         surfaces.append(surface)
     }
     scrollView.contentSize = CGSize(width: scrollView.bounds.width, height: contentHeight)
-    scrollView.contentOffset.y = documents[0].layout.height - visibleHeight / 2
+    scrollView.contentOffset.y = documents[0].layout.height - shownHeightOfFirst
     for surface in surfaces {
         surface.layoutIfNeeded()
     }
     CATransaction.flush()
     let heights = try surfaces.map { try #require($0.textLayer).frame.height }
-    #expect(heights == [layerHeight, layerHeight])
+    #expect(heights == layerHeights)
 }
 
 @MainActor
@@ -153,8 +158,11 @@ func shortReplyInAShortScrollViewTakesItsHeight() async throws {
 }
 
 @MainActor
-@Test("A text layer outside a scroll view keeps its height while its view grows by a few lines")
-func textLayerOutsideAScrollViewKeepsItsHeight() async throws {
+@Test(
+    "A text layer keeps its height while its view grows by a few lines, also in a scroll view that grows with it",
+    arguments: [false, true]
+)
+func textLayerKeepsItsHeightWhileItsViewGrows(inScrollView: Bool) async throws {
     try await loadSharedGlyphRenderer()
     let window = try makeWindow()
     window.isHidden = false
@@ -163,7 +171,13 @@ func textLayerOutsideAScrollViewKeepsItsHeight() async throws {
         frame: CGRect(x: 0, y: 0, width: window.bounds.width, height: 0)
     )
     surface.drawsTextWithMetal = true
-    window.addSubview(surface)
+    let scrollView = UIScrollView(frame: surface.frame)
+    if inScrollView {
+        window.addSubview(scrollView)
+        scrollView.addSubview(surface)
+    } else {
+        window.addSubview(surface)
+    }
     surface.reply = document.layout
     var text = ""
     var viewHeights: [CGFloat] = []
@@ -173,6 +187,8 @@ func textLayerOutsideAScrollViewKeepsItsHeight() async throws {
         document.update(text: text, isComplete: false)
         await document.layout.laidOut()
         surface.frame.size.height = document.layout.height
+        scrollView.frame.size.height = document.layout.height
+        scrollView.contentSize = surface.frame.size
         surface.layoutIfNeeded()
         viewHeights.append(surface.bounds.height)
         layerHeights.append(try #require(surface.textLayer).frame.height)

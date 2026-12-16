@@ -681,16 +681,13 @@ package final class MarkdownSurfaceView: UIView {
     /// ``isDrawnByTextLayer(_:)`` accepts.
     ///
     /// The layer covers the part of the reply within a quarter of the visible height above and
-    /// below the visible area. If the reply is at least as tall as the visible area and both
-    /// quarters, and its part is at least as tall as the visible area, the layer takes that full
-    /// height. Inside a long reply the layer therefore keeps the size of its drawables while the
-    /// reader scrolls, and only one reply at a time takes the full height. Otherwise the layer's
-    /// height is the reply's part rounded up to a multiple of ``MetalTextLayer/heightStep``, and
-    /// at most the full height, so replies that share the screen each take only their part. A
-    /// view outside a scroll view uses the rounded height without the limit, so a view that grows
-    /// with its reply resizes its drawables once for each step. The layer spans the view's width,
-    /// and it reaches ``textLayerHorizontalMargin`` past a side if the ink that it draws crosses
-    /// that side.
+    /// below the visible area. Its height is that part's height rounded up to a multiple of
+    /// ``MetalTextLayer/heightStep``, so a view that grows with its reply resizes its drawables
+    /// once for each step. If the visible area lies inside a reply at least as tall as the visible
+    /// area and both quarters, the layer takes that full height instead. While the reader scrolls
+    /// inside a long reply, the layer therefore keeps the size of its drawables, and only one
+    /// reply at a time takes the full height. The layer spans the view's width, and it reaches
+    /// ``textLayerHorizontalMargin`` past a side if the ink that it draws crosses that side.
     ///
     /// The layer keeps what it drew, and its height, while the visible area, grown by a sixteenth
     /// of its height, stays inside the part of the reply that it covers and its units have the
@@ -720,16 +717,13 @@ package final class MarkdownSurfaceView: UIView {
         }
         let top = (grown.minY * scale).rounded(.down) / scale
         let bottom = (grown.maxY * scale).rounded(.up) / scale
-        let roundedHeight = MetalTextLayer.height(covering: bottom - top)
         let fullHeight = ((visible.height + 2 * verticalMargin) * scale).rounded(.up) / scale
-        let height: CGFloat
-        if scrollView == nil {
-            height = roundedHeight
-        } else if reply.height >= fullHeight, grown.height >= visible.height {
-            height = fullHeight
-        } else {
-            height = min(roundedHeight, fullHeight)
-        }
+        let visibleAreaIsInsideReply =
+            Self.round(visible.minY, scale: scale) >= 0
+            && Self.round(visible.maxY, scale: scale) <= Self.round(reply.height, scale: scale)
+        let height =
+            reply.height >= fullHeight && visibleAreaIsInsideReply
+            ? fullHeight : MetalTextLayer.height(covering: bottom - top)
         let horizontalMargin = Self.textLayerHorizontalMargin
         let maximumSide = MetalTextLayer.maximumSide(scale: scale)
         guard height <= maximumSide, bounds.width + 2 * horizontalMargin <= maximumSide else {
