@@ -40,6 +40,9 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// The highlighter of the run's streamed reply, or `nil` when the run colors no code.
     private var highlighter: BenchmarkHighlighter?
 
+    /// The counts of Metal text layers when the run started measuring.
+    private var textLayersAtStart = TextLayers()
+
     /// Whether the run still has to select the text of its last message.
     private var selectsLastMessage = false
 
@@ -229,6 +232,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             self?.frame(link)
         }
         startTime = CACurrentMediaTime()
+        textLayersAtStart = TextLayers()
         meter.start(warmUp: 1)
         guard streams else {
             return
@@ -392,6 +396,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             collectionView.isHidden = false
         }
         let scenario = scenarios[current]
+        let textLayers = TextLayers(since: textLayersAtStart)
         let selectedLength = scenario.selectsLastMessage ? heldSelectionLength() : nil
         let streamed = messages.last
         let highlighter = highlighter
@@ -413,6 +418,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                 selectedLength: selectedLength,
                 layoutMilliseconds: layoutMilliseconds,
                 result: result,
+                textLayers: MarkdownSurfaceView.drawsTextWithMetalByDefault ? textLayers : nil,
                 highlighter: highlighter?.calls,
                 colorLag: lags.isEmpty
                     ? nil
@@ -454,12 +460,35 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
 
         var result: FrameMeter.Result
 
+        /// What the Metal text layers cost during the run, or `nil` when the run draws text in
+        /// tiles.
+        var textLayers: TextLayers?
+
         /// The calls of the run's highlighter, or `nil` when the run colors no code.
         var highlighter: BenchmarkHighlighter.Calls?
 
         /// How long the code lines that ended during the run waited for a highlighter call to
         /// return with them, or `nil` when the run colors no code.
         var colorLag: ColorLag?
+    }
+
+    /// The Metal text layers that a run created and the times their drawables changed size.
+    private struct TextLayers: Encodable {
+        var created: Int
+        var drawableResizes: Int
+
+        /// Takes the counts since the app started.
+        @MainActor init() {
+            created = MetalTextLayer.creationCount
+            drawableResizes = MetalTextLayer.drawableResizeCount
+        }
+
+        /// Takes the counts since `start` was taken.
+        @MainActor init(since start: TextLayers) {
+            self.init()
+            created -= start.created
+            drawableResizes -= start.drawableResizes
+        }
     }
 
     private struct ColorLag: Encodable {

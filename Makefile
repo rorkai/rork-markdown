@@ -69,6 +69,7 @@ DEMO_PROJECT := ios/Demo/Demo.xcodeproj
 DEMO_DATA := .build/demo
 DEMO_APP := $(DEMO_DATA)/Build/Products/Release-iphonesimulator/RorkMarkdownDemo.app
 DEMO_SCENARIO ?= chat
+DEMO_METAL ?= 0
 SIMULATOR ?= $(NEWEST_IPHONE)
 BENCHMARK_ARGUMENTS ?=
 BENCHMARK_CORE_ARGUMENTS ?=
@@ -125,7 +126,7 @@ demo-build: xcframework
 demo: demo-build
 	xcrun simctl bootstatus $(SIMULATOR) -b
 	xcrun simctl install $(SIMULATOR) $(DEMO_APP)
-	xcrun simctl launch --terminate-running-process $(SIMULATOR) com.example.RorkMarkdownDemo -scenario $(DEMO_SCENARIO)
+	xcrun simctl launch --terminate-running-process $(SIMULATOR) com.example.RorkMarkdownDemo -scenario $(DEMO_SCENARIO) -metal $(DEMO_METAL)
 
 benchmark-core:
 	$(CARGO) run --quiet --locked --release --package rork-markdown-benchmark --bin benchmark -- $(BENCHMARK_CORE_ARGUMENTS)

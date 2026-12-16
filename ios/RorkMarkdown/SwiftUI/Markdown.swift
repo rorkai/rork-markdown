@@ -69,6 +69,20 @@ public struct Markdown: View {
     public var body: some View {
         MarkdownSurface(text: text, isComplete: isComplete)
     }
+
+    /// Whether Markdown views created from now on draw their text with Metal.
+    ///
+    /// With Metal, a view draws paragraphs, headings, lists and quotes from a glyph atlas once
+    /// the shaders compile, a moment after the first view needs them. Code blocks, task lists
+    /// and text with emoji, a strikethrough or an underline still draw in tiles. Views that exist
+    /// keep the renderer they started with. The default is `false`.
+    ///
+    /// The switch lets you compare the two renderers. Set it before the first Markdown view
+    /// appears, for example in your app's initializer.
+    @_spi(TextEngine) @MainActor public static var drawsTextWithMetal: Bool {
+        get { MarkdownSurfaceView.drawsTextWithMetalByDefault }
+        set { MarkdownSurfaceView.drawsTextWithMetalByDefault = newValue }
+    }
 }
 
 /// The UIKit view that draws a ``Markdown`` view's text.
