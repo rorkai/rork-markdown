@@ -100,7 +100,23 @@ The drawing prototype drew the same Core Text runs with Core Graphics and with M
 | Bold and italic | 1.41%, not yet explained |
 | Code | 0.82% to 2.5%, not yet explained |
 
-The emoji differ because the prototype placed color glyphs in quarter-pixel bins, while Core Graphics rounds a color glyph's image to the nearest pixel. A rasterizer that places glyphs the way the [checks](#checks) record matched Core Text exactly for emoji, so this row is expected to fall to zero, which the drawing step confirms against TextKit.
+The emoji differ because the prototype placed color glyphs in quarter-pixel bins, while Core Graphics rounds a color glyph's image to the nearest pixel. A rasterizer that places glyphs the way the [checks](#checks) record matched Core Text exactly for emoji. Against TextKit's drawing, emoji did not match, as the next section records.
+
+### Drawing from the layout
+
+The Metal renderer drew the glyph runs, backgrounds and quote rules that each block's layout gives for every sample of the layout tests, and the result was compared with TextKit's drawing of the block at a scale of 2. The share counts the pixels that are ink in either image (iOS 27.2 simulator, 2026-12-16).
+
+| Sample | Ink pixels that differ by more than one level |
+| --- | --- |
+| Latin, CJK, Thai, Tibetan, Vietnamese, Hebrew, stacked marks, line breaking characters, code blocks, lists, quotes and code spans | None |
+| Burmese | One pixel by two levels, in a quote |
+| Mixed direction | 0.07% to 0.33% |
+| Persian | 0.37% to 2.02% |
+| Devanagari | 0.58% to 1.93% |
+| Arabic | 0.49% to 2.53% |
+| Emoji | 0.36% in a heading to 57.9% in a quote, with differences of up to 188 levels |
+
+TextKit draws an emoji's image resampled and one pixel row taller than the bitmap of the same glyph that Core Graphics draws in place, which is why a block with emoji keeps its tiles. The test of the renderer allows Devanagari, Arabic, Persian and mixed direction 3% of their ink, and every other sample none, by more than two levels. At a scale of 3, the samples stayed within that allowance. The most was 2.42% of the ink of an Arabic quote.
 
 ## Checks
 
@@ -123,6 +139,7 @@ These facts were checked before the prototype, and the design relies on them.
 | The color tables of `NotoColorEmoji.ttf` in the Android 9 and 10 SDKs (2026-12-15) | `CBDT` and `CBLC`, with no `sbix` or `COLR` table. The library supports Android from version 8. |
 | The tables that Core Text counts as color glyphs, in `CTFontTraits.h` of the iOS 27.3 SDK (2026-12-15) | `sbix`, `COLR` and `SVG ` |
 | What `CTFontCreateForStringWithLanguage` returns for a range, on iOS simulators and macOS 27 (2026-12-15) | One font and no covered range. For the whole of 中文😀ไทย it returned PingFang, which covers two of the seven code units. |
+| Decorations that TextKit 2 draws at a scale of 4, on the iOS 27.2 simulator (2026-12-16) | A background spans the advance of its run, with both edges moved left to whole pixels, and from the ascent of the tallest font on the line above the baseline to the descent of the deepest one below it. A strikethrough and an underline are 1 pt thick and reach about 0.44 pt past their run, 4.749 pt above and 1 pt below the baseline, which the font's metrics do not give. |
 | Glyph placement by Core Graphics drawing in place, against bitmaps placed on the grid, on the iOS 27.2 simulator (2026-12-15) | Outline glyphs sat on whole pixels in y. In x they took one position at a font size from 100/3 pixels up, two positions, 0 and ½, from 50/3 pixels, and three below that. A color glyph's image rounded to the nearest pixel in 960 of 960 placements at every size from 10 to 36 pixels. |
 
 ## Drawing prototype

@@ -1,0 +1,237 @@
+import Metal
+import RorkMarkdown
+import Testing
+import UIKit
+
+@MainActor
+@Test("The glyph renderer draws the runs and rectangles of each sample as TextKit draws the block")
+func glyphRendererDrawsBlocksLikeTextKit() async throws {
+    let device = try #require(MTLCreateSystemDefaultDevice())
+    let fontInstances = FontInstances()
+    let renderer = try await GlyphRenderer(
+        device: device,
+        colorPixelFormat: .bgra8Unorm,
+        sampleCount: 1,
+        atlas: GlyphAtlas(
+            device: device,
+            cache: GlyphBitmapCache(fontInstances: fontInstances, totalCostLimit: 16 << 20)
+        ),
+        fontInstances: fontInstances
+    )
+    let queue = try #require(device.makeCommandQueue())
+    let style = LayoutStyle.standard(for: .standard)
+    var checked = 0
+    var backgrounds = 0
+    var rules = 0
+    for sample in try LayoutSamples.all() + codeSpanSamples {
+        for layout in sample.layouts(style: style) {
+            guard layout.isDrawableFromRuns else {
+                continue
+            }
+            let lines = 0..<layout.lines.count
+            let margin = InkCanvas.margin
+            let runs = layout.glyphRuns(lines: lines).map { run in
+                var run = run
+                run.positions = run.positions.map { CGPoint(x: $0.x + margin, y: $0.y + margin) }
+                return run
+            }
+            let rectangles = layout.rectangles(lines: lines).map { rectangle in
+                TextRectangle(
+                    kind: rectangle.kind,
+                    frame: rectangle.frame.offsetBy(dx: margin, dy: margin),
+                    color: rectangle.color
+                )
+            }
+            backgrounds += rectangles.count { $0.kind == .background }
+            rules += rectangles.count { $0.kind == .rule }
+            let expected = InkCanvas(layout)
+            let drawn = try drawRGBA(
+                runs,
+                rectangles: rectangles,
+                width: expected.pixelWidth,
+                height: expected.pixelHeight,
+                renderer: renderer,
+                queue: queue
+            )
+            var ink = 0
+            var different = 0
+            for start in stride(from: 0, to: drawn.count, by: 4) {
+                guard max(drawn[start + 3], expected.pixels[start + 3]) >= InkCanvas.inkAlpha else {
+                    continue
+                }
+                ink += 1
+                let isDifferent = (start..<start + 4).contains {
+                    abs(Int(drawn[$0]) - Int(expected.pixels[$0])) > 2
+                }
+                if isDifferent {
+                    different += 1
+                }
+            }
+            let allowance = allowedShareOfDifferentInk(sample.name)
+            #expect(
+                Double(different) <= allowance * Double(ink),
+                "\(sample.name): \(different) of \(ink) ink pixels differ"
+            )
+            checked += 1
+        }
+    }
+    #expect(checked > 60)
+    #expect(backgrounds > 0)
+    #expect(rules > 0)
+}
+
+@MainActor
+@Test("Blocks with a task box, struck text or emoji are not drawable from runs")
+func blocksThatRunsCannotDrawFallBack() throws {
+    let style = LayoutStyle.standard(for: .standard)
+    let samples = try LayoutSamples.all().filter {
+        ["task list", "inline styles", "emoji paragraph"].contains($0.name)
+    }
+    #expect(samples.count == 3)
+    for sample in samples {
+        #expect(
+            sample.layouts(style: style).allSatisfy { !$0.isDrawableFromRuns },
+            "\(sample.name)"
+        )
+    }
+}
+
+/// Returns the share of ink pixels that may differ by more than two levels in some channel.
+///
+/// Text in Devanagari, Arabic and Persian differs from TextKit's drawing in up to 2.6% of ink
+/// pixels by more than one level, and by up to 62 levels (iOS 27.2 simulator, 2026-12-16).
+private func allowedShareOfDifferentInk(_ name: String) -> Double {
+    let scripts = ["devanagari", "arabic", "persian", "mixed-direction"]
+    return scripts.contains { name.hasPrefix($0) } ? 0.03 : 0
+}
+
+private let codeSpanSamples: [LayoutSample] = {
+    let words: [TestInline] = [
+        .text("Run "), .code("make test"), .text(" before "), .code("git push"),
+        .text(". " + LayoutSamples.latin),
+    ]
+    let hebrew: [TestInline] = [
+        .text("הריצו את "), .code("make test"), .text(" ואת "), .code("בדיקה"),
+        .text(" לפני שאתם שולחים את השינוי."),
+    ]
+    return [
+        LayoutSample(name: "code spans paragraph", document: TestDocument([.paragraph(words)])),
+        LayoutSample(name: "code spans heading", document: TestDocument([.heading(3, words)])),
+        LayoutSample(
+            name: "code spans list item",
+            document: TestDocument([.list(TestList(items: [(nil, [.paragraph(words)])]))])
+        ),
+        LayoutSample(
+            name: "code spans quote",
+            document: TestDocument([.quote([.paragraph(words)])])
+        ),
+        LayoutSample(
+            name: "right-to-left code spans",
+            document: TestDocument([.paragraph(hebrew)])
+        ),
+        LayoutSample(
+            name: "right-to-left nested list",
+            document: TestDocument([
+                .list(
+                    TestList(items: [
+                        (
+                            nil,
+                            [
+                                .paragraph([.text("לחם טרי וגבינה")]),
+                                .list(
+                                    TestList(
+                                        isOrdered: true,
+                                        items: [
+                                            (nil, [.paragraph([.text("גבינה לבנה")])]),
+                                            (nil, [.paragraph([.text("גבינה צהובה")])]),
+                                        ]
+                                    )
+                                ),
+                            ]
+                        )
+                    ])
+                )
+            ])
+        ),
+        LayoutSample(
+            name: "right-to-left lists in a quote",
+            document: TestDocument([
+                .quote([
+                    .paragraph([.text("אל תשכחו לבדוק את מזג האוויר לפני היציאה.")]),
+                    .list(
+                        TestList(items: [
+                            (nil, [.paragraph([.text("כובע שמש")])]),
+                            (nil, [.paragraph([.text("מעיל קל")])]),
+                        ])
+                    ),
+                    .list(
+                        TestList(
+                            isOrdered: true,
+                            items: [(nil, [.paragraph([.text("לערב")])])]
+                        )
+                    ),
+                ])
+            ])
+        ),
+    ]
+}()
+
+/// Draws runs and rectangles at the scale of ``InkCanvas`` and returns premultiplied RGBA
+/// pixels from the top row down.
+@MainActor
+private func drawRGBA(
+    _ runs: [GlyphRun],
+    rectangles: [TextRectangle],
+    width: Int,
+    height: Int,
+    renderer: GlyphRenderer,
+    queue: any MTLCommandQueue
+) throws -> [UInt8] {
+    let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+        pixelFormat: .bgra8Unorm,
+        width: width,
+        height: height,
+        mipmapped: false
+    )
+    descriptor.usage = [.renderTarget]
+    descriptor.storageMode = .shared
+    let texture = try #require(queue.device.makeTexture(descriptor: descriptor))
+    let commandBuffer = try #require(queue.makeCommandBuffer())
+    let pass = MTLRenderPassDescriptor()
+    pass.colorAttachments[0].texture = texture
+    pass.colorAttachments[0].loadAction = .clear
+    pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+    pass.colorAttachments[0].storeAction = .store
+    let encoder = try #require(commandBuffer.makeRenderCommandEncoder(descriptor: pass))
+    UITraitCollection.standard.performAsCurrent {
+        renderer.render(
+            runs,
+            rectangles: rectangles,
+            viewportSize: CGSize(
+                width: CGFloat(width) / InkCanvas.scale,
+                height: CGFloat(height) / InkCanvas.scale
+            ),
+            scale: InkCanvas.scale,
+            commandBuffer: commandBuffer,
+            renderCommandEncoder: encoder
+        )
+    }
+    encoder.endEncoding()
+    commitAndWait(commandBuffer)
+    var pixels = [UInt8](repeating: 0, count: width * height * 4)
+    texture.getBytes(
+        &pixels,
+        bytesPerRow: width * 4,
+        from: MTLRegionMake2D(0, 0, width, height),
+        mipmapLevel: 0
+    )
+    for start in stride(from: 0, to: pixels.count, by: 4) {
+        pixels.swapAt(start, start + 2)
+    }
+    return pixels
+}
+
+private func commitAndWait(_ commandBuffer: any MTLCommandBuffer) {
+    commandBuffer.commit()
+    commandBuffer.waitUntilCompleted()
+}

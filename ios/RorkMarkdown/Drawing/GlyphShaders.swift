@@ -1,6 +1,6 @@
 import Metal
 
-/// The Metal shaders that draw glyph quads from atlas pages.
+/// The Metal shaders that draw glyph quads from atlas pages and filled rectangles.
 ///
 /// The package carries the shaders as source and compiles them at run time, so an app that adds
 /// the package does not need the Metal Toolchain.
@@ -10,8 +10,10 @@ enum GlyphShaders {
     /// Each instance is one quad. Its frame and its texture frame are in pixels, with the origin at
     /// the top left. A gray page holds coverage in its red channel, which the fragment function
     /// multiplies by the quad's color. A color page holds premultiplied BGRA, which the fragment
-    /// function scales by the color's alpha. Both write premultiplied color for source-over
-    /// blending.
+    /// function scales by the color's alpha. A rectangle's texture frame holds its left, top,
+    /// right and bottom edges in pixels instead, and its fragment function covers each pixel by
+    /// the area of the pixel inside those edges. All three write premultiplied color for
+    /// source-over blending.
     static let source = """
         #include <metal_stdlib>
         using namespace metal;
@@ -28,6 +30,7 @@ enum GlyphShaders {
             float2 texturePoint;
             float4 color;
             uint isColor [[flat]];
+            float4 edges [[flat]];
         };
 
         vertex GlyphFragment glyphVertex(
@@ -49,6 +52,7 @@ enum GlyphShaders {
             output.texturePoint = quad.textureFrame.xy + corner * quad.textureFrame.zw;
             output.color = quad.color;
             output.isColor = quad.isColor;
+            output.edges = quad.textureFrame;
             return output;
         }
 
@@ -64,26 +68,33 @@ enum GlyphShaders {
             float coverage = sample.r * input.color.a;
             return float4(input.color.rgb * coverage, coverage);
         }
+
+        fragment float4 rectangleFragment(GlyphFragment input [[stage_in]]) {
+            float2 low = max(input.position.xy - 0.5, input.edges.xy);
+            float2 high = min(input.position.xy + 0.5, input.edges.zw);
+            float2 covered = clamp(high - low, 0.0, 1.0);
+            float coverage = covered.x * covered.y * input.color.a;
+            return float4(input.color.rgb * coverage, coverage);
+        }
         """
 
-    /// Compiles the shaders and builds the pipeline that draws glyph quads.
+    /// Compiles the shaders and builds the pipelines that draw glyph quads and rectangles.
     ///
     /// - Parameters:
-    ///   - device: The device that compiles the shaders and owns the pipeline.
+    ///   - device: The device that compiles the shaders and owns the pipelines.
     ///   - colorPixelFormat: The pixel format of the render pass's color attachment.
     ///   - sampleCount: The number of samples for each pixel of the color attachment.
-    /// - Returns: The pipeline, which blends premultiplied color over the attachment.
-    /// - Throws: The error from Metal if the source does not compile or the pipeline cannot be
+    /// - Returns: The two pipelines, which blend premultiplied color over the attachment.
+    /// - Throws: The error from Metal if the source does not compile or a pipeline cannot be
     ///   built for the pixel format and sample count.
-    static func makePipelineState(
+    static func makePipelineStates(
         device: any MTLDevice,
         colorPixelFormat: MTLPixelFormat,
         sampleCount: Int
-    ) async throws -> any MTLRenderPipelineState {
+    ) async throws -> (glyphs: any MTLRenderPipelineState, rectangles: any MTLRenderPipelineState) {
         let library = try await device.makeLibrary(source: source, options: nil)
         let descriptor = MTLRenderPipelineDescriptor()
         descriptor.vertexFunction = library.makeFunction(name: "glyphVertex")
-        descriptor.fragmentFunction = library.makeFunction(name: "glyphFragment")
         descriptor.rasterSampleCount = sampleCount
         let attachment = descriptor.colorAttachments[0]
         attachment?.pixelFormat = colorPixelFormat
@@ -94,6 +105,10 @@ enum GlyphShaders {
         attachment?.sourceAlphaBlendFactor = .one
         attachment?.destinationRGBBlendFactor = .oneMinusSourceAlpha
         attachment?.destinationAlphaBlendFactor = .oneMinusSourceAlpha
-        return try await device.makeRenderPipelineState(descriptor: descriptor)
+        descriptor.fragmentFunction = library.makeFunction(name: "glyphFragment")
+        let glyphs = try await device.makeRenderPipelineState(descriptor: descriptor)
+        descriptor.fragmentFunction = library.makeFunction(name: "rectangleFragment")
+        let rectangles = try await device.makeRenderPipelineState(descriptor: descriptor)
+        return (glyphs, rectangles)
     }
 }

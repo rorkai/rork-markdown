@@ -117,6 +117,20 @@ package final class BlockLayout {
     private var quoteRules: [CGRect] = []
     private var quoteRulesByLine: [[Int]] = []
     private var taskBoxes: [(frame: CGRect, isChecked: Bool, line: Int)] = []
+    private var hasUnderlinedText = false
+    private var hasColorGlyphs = false
+
+    /// Whether ``glyphRuns(lines:)`` and ``rectangles(lines:)`` hold everything that
+    /// ``draw(lines:in:for:)`` draws, so that a glyph atlas can draw the block as TextKit does.
+    ///
+    /// It is false for a block with a task box or with text that has a strikethrough or an
+    /// underline, because the runs do not reproduce how TextKit draws those. It is also false for
+    /// a block with color glyphs such as emoji, because TextKit draws their images resampled
+    /// onto other pixels than an atlas bitmap covers. In a paragraph with emoji, 37% of the ink
+    /// differed (iOS 27.2 simulator, 2026-12-16).
+    package var isDrawableFromRuns: Bool {
+        taskBoxes.isEmpty && !hasUnderlinedText && !hasColorGlyphs
+    }
 
     /// Where the paragraph that holds a line starts.
     private struct LineParagraph {
@@ -196,6 +210,22 @@ package final class BlockLayout {
         measure()
         leadingSpacing = text.leadingSpacing + firstParagraphLineSpacing
         placeDecorations(text)
+        string.enumerateAttribute(.font, in: fullRange) { font, _, stop in
+            if let font = font as? UIFont,
+                CTFontGetSymbolicTraits(font as CTFont).contains(.traitColorGlyphs)
+            {
+                hasColorGlyphs = true
+                stop.pointee = true
+            }
+        }
+        for key in [NSAttributedString.Key.strikethroughStyle, .underlineStyle] {
+            string.enumerateAttribute(key, in: fullRange) { value, _, stop in
+                if let style = value as? Int, style != 0 {
+                    hasUnderlinedText = true
+                    stop.pointee = true
+                }
+            }
+        }
         links = findLinks(in: string)
         retainedBytes = links.reduce(6_200 + 49 * textLength) { $0 + $1.destination.utf8.count }
     }
@@ -533,6 +563,139 @@ package final class BlockLayout {
             between: top,
             and: bottom
         )
+    }
+
+    /// Returns the glyphs of some of the block's lines where ``draw(lines:in:for:)`` draws them.
+    ///
+    /// Core Text lays out each line again at the line breaks that TextKit chose, with an offset
+    /// that puts tab stops where TextKit puts them. A line that runs left to right passes its
+    /// distance from the left edge. TextKit measures the tab stops of a paragraph that runs right
+    /// to left from where each line starts, plus the paragraph's tail indent, so such a line
+    /// passes the tail indent with its sign flipped. The colors are the text's colors, which can
+    /// be dynamic, so resolve them with the traits to draw with.
+    ///
+    /// - Parameter range: The indices in ``lines``. Indices outside ``lines`` have no glyphs.
+    /// - Returns: The runs in the order of the lines and of Core Text's runs on each line, with
+    ///   origins in the block's coordinates.
+    package func glyphRuns(lines range: Range<Int>) -> [GlyphRun] {
+        var runs: [GlyphRun] = []
+        forEachCoreTextRun(lines: range) { _, run, attributes, origin in
+            let count = CTRunGetGlyphCount(run)
+            guard let font = attributes[.font] as? UIFont else {
+                return
+            }
+            var glyphs = [CGGlyph](repeating: 0, count: count)
+            var positions = [CGPoint](repeating: .zero, count: count)
+            CTRunGetGlyphs(run, CFRange(), &glyphs)
+            CTRunGetPositions(run, CFRange(), &positions)
+            var glyphRun = GlyphRun(
+                font: font,
+                glyphs: [],
+                positions: [],
+                color: attributes[.foregroundColor] as? UIColor ?? .black
+            )
+            for (glyph, position) in zip(glyphs, positions) where glyph != 0xFFFF {
+                glyphRun.glyphs.append(glyph)
+                glyphRun.positions.append(
+                    CGPoint(x: origin.x + position.x, y: origin.y - position.y)
+                )
+            }
+            if !glyphRun.glyphs.isEmpty {
+                runs.append(glyphRun)
+            }
+        }
+        return runs
+    }
+
+    /// Returns the backgrounds of the text on some of the block's lines and the quote rules
+    /// beside them.
+    ///
+    /// A background spans its run's advance, and from the ascent of the tallest font on the line
+    /// above the baseline to the descent of the deepest one below it, as TextKit draws it. A
+    /// rule spans the lines of its quote, also outside `range`.
+    ///
+    /// - Parameter range: The indices in ``lines``. Indices outside ``lines`` have no rectangles.
+    /// - Returns: The backgrounds in the order of the lines, then the rules, in the block's
+    ///   coordinates.
+    package func rectangles(lines range: Range<Int>) -> [TextRectangle] {
+        var rectangles: [TextRectangle] = []
+        forEachCoreTextRun(lines: range) { line, run, attributes, origin in
+            guard let color = attributes[.backgroundColor] as? UIColor else {
+                return
+            }
+            var position = CGPoint.zero
+            CTRunGetPositions(run, CFRange(location: 0, length: 1), &position)
+            let width = CTRunGetTypographicBounds(run, CFRange(), nil, nil, nil)
+            var ascent: CGFloat = 0
+            var descent: CGFloat = 0
+            CTLineGetTypographicBounds(line, &ascent, &descent, nil)
+            rectangles.append(
+                TextRectangle(
+                    kind: .background,
+                    frame: CGRect(
+                        x: origin.x + position.x,
+                        y: origin.y - ascent,
+                        width: width,
+                        height: ascent + descent
+                    ),
+                    color: color
+                )
+            )
+        }
+        var rules: Set<Int> = []
+        for line in range.clamped(to: quoteRulesByLine.indices) {
+            rules.formUnion(quoteRulesByLine[line])
+        }
+        for index in rules.sorted() {
+            rectangles.append(
+                TextRectangle(kind: .rule, frame: quoteRules[index], color: style.quoteRuleColor)
+            )
+        }
+        return rectangles
+    }
+
+    /// Calls a closure with each Core Text run of some lines, the Core Text line that holds it,
+    /// its attributes and the origin of its line on the baseline in the block's coordinates.
+    private func forEachCoreTextRun(
+        lines range: Range<Int>,
+        _ body: (CTLine, CTRun, [NSAttributedString.Key: Any], CGPoint) -> Void
+    ) {
+        var typesetters: [ObjectIdentifier: (NSAttributedString, CTTypesetter)] = [:]
+        for position in range.clamped(to: lineFragments.indices) {
+            let (fragment, index) = lineFragments[position]
+            let line = fragment.textLineFragments[index]
+            let string = line.attributedString
+            let typesetter: CTTypesetter
+            if let known = typesetters[ObjectIdentifier(string)], known.0 === string {
+                typesetter = known.1
+            } else {
+                typesetter = CTTypesetterCreateWithAttributedString(string)
+                typesetters[ObjectIdentifier(string)] = (string, typesetter)
+            }
+            let frame = fragment.layoutFragmentFrame
+            let bounds = line.typographicBounds
+            let lineBox = bounds.offsetBy(dx: frame.minX, dy: frame.minY)
+            let origin = CGPoint(
+                x: lineBox.minX + line.glyphOrigin.x,
+                y: lineBox.minY + line.glyphOrigin.y
+            )
+            let characters = line.characterRange
+            let isRightToLeft =
+                position < lineParagraphs.count && lineParagraphs[position].isRightToLeft
+            let tailIndent =
+                (string.attribute(.paragraphStyle, at: characters.location, effectiveRange: nil)
+                as? NSParagraphStyle)?.tailIndent ?? 0
+            let coreTextLine = CTTypesetterCreateLineWithOffset(
+                typesetter,
+                CFRange(location: characters.location, length: characters.length),
+                Double(isRightToLeft ? -tailIndent : origin.x)
+            )
+            let runs = CTLineGetGlyphRuns(coreTextLine) as? [CTRun] ?? []
+            for run in runs where CTRunGetGlyphCount(run) > 0 {
+                let attributes = CTRunGetAttributes(run) as? [NSAttributedString.Key: Any] ?? [:]
+                body(coreTextLine, run, attributes, origin)
+            }
+        }
     }
 
     /// Returns a y coordinate moved to the nearest pixel boundary of a context, so that the
