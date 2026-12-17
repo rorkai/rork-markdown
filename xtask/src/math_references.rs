@@ -27,7 +27,11 @@
 //! from its axis and thickness, which come from the font's constants, the line of an overline or
 //! underline from the border that draws it, and the rule of a square root from the top of its box
 //! and the font's extra ascender. Of the rule of a radical with a degree, it finds only the right
-//! edge.
+//! edge. The rules of a table come from the borders of its cells, row by row, the rules above a row
+//! before those beside its cells, which come cell by cell. A rule across a row spans the cells that
+//! have its border, and each line of a double border is a rule a third of the border's width. The
+//! frame of `\boxed` comes from the border of its row, as its top, left, right and bottom rules,
+//! with the side rules between the other two.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -114,11 +118,70 @@ for (const fraction of document.querySelectorAll('mfrac')) {
   baselines.set(fraction, probe);
 }
 const rule = (left, top, right, bottom) => {
+  const empty = (from, to) => from !== null && to !== null && !(to > from);
+  if (empty(left, right) || empty(top, bottom)) {
+    return;
+  }
   const field = (value) => (value === null ? '-' : number(value));
   lines.push('rule ' + [left, top, right, bottom].map(field).join(' '));
 };
+const borderLines = (style, side) => {
+  const width = parseFloat(style['border' + side + 'Width']);
+  const kind = style['border' + side + 'Style'];
+  if (!(width > 0) || kind === 'none') {
+    return [];
+  }
+  return kind === 'double' ? [[0, width / 3], [(width * 2) / 3, width]] : [[0, width]];
+};
+const table = (element, box, baseline) => {
+  const rows = [...element.children].filter((row) => row.localName === 'mtr');
+  rows.forEach((row, index) => {
+    const cells = [...row.children]
+      .filter((cell) => cell.localName === 'mtd')
+      .map((cell) => ({ rect: cell.getBoundingClientRect(), style: getComputedStyle(cell) }));
+    const across = (side, edge) => {
+      const ruled = cells.filter(({ style }) => borderLines(style, side).length > 0);
+      if (ruled.length === 0) {
+        return;
+      }
+      const left = Math.min(...ruled.map(({ rect }) => rect.left)) - box.left;
+      const right = Math.max(...ruled.map(({ rect }) => rect.right)) - box.left;
+      const top = edge(ruled[0]) - baseline;
+      for (const [from, to] of borderLines(ruled[0].style, side)) {
+        rule(left, top + from, right, top + to);
+      }
+    };
+    across('Top', ({ rect }) => rect.top);
+    for (const { rect, style } of cells) {
+      const top = rect.top + parseFloat(style.borderTopWidth) - baseline;
+      const bottom = rect.bottom - parseFloat(style.borderBottomWidth) - baseline;
+      for (const [from, to] of borderLines(style, 'Left')) {
+        rule(rect.left + from - box.left, top, rect.left + to - box.left, bottom);
+      }
+      const start = rect.right - parseFloat(style.borderRightWidth) - box.left;
+      for (const [from, to] of borderLines(style, 'Right')) {
+        rule(start + from, top, start + to, bottom);
+      }
+    }
+    if (index === rows.length - 1) {
+      across('Bottom', ({ rect, style }) => rect.bottom - parseFloat(style.borderBottomWidth));
+    }
+  });
+};
+const frame = (rect, style, box, baseline) => {
+  const left = rect.left - box.left;
+  const right = rect.right - box.left;
+  const above = parseFloat(style.borderTopWidth);
+  const below = parseFloat(style.borderBottomWidth);
+  const before = parseFloat(style.borderLeftWidth);
+  const after = parseFloat(style.borderRightWidth);
+  rule(left, rect.top - baseline, right, rect.top + above - baseline);
+  rule(left, rect.top + above - baseline, left + before, rect.bottom - below - baseline);
+  rule(right - after, rect.top + above - baseline, right, rect.bottom - below - baseline);
+  rule(left, rect.bottom - below - baseline, right, rect.bottom - baseline);
+};
 const rules = (math, box, baseline) => {
-  for (const element of math.querySelectorAll('mfrac, msqrt, mroot, mover, munder')) {
+  for (const element of math.querySelectorAll('mfrac, msqrt, mroot, mover, munder, mtable, mrow')) {
     if (element.closest('mphantom') !== null) {
       continue;
     }
@@ -151,6 +214,10 @@ const rules = (math, box, baseline) => {
       if (border > 0) {
         rule(left, rect.bottom - border - baseline, right, rect.bottom - baseline);
       }
+    } else if (element.localName === 'mtable') {
+      table(element, box, baseline);
+    } else if (element.localName === 'mrow' && parseFloat(style.borderTopWidth) > 0) {
+      frame(rect, style, box, baseline);
     }
   }
 };

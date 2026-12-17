@@ -38,7 +38,7 @@ fn environment(name: &str) -> Option<Environment> {
     };
     Some(match name {
         "matrix" => plain(AlignmentKind::Matrix, Style::Text),
-        "smallmatrix" => plain(AlignmentKind::Matrix, Style::Script),
+        "smallmatrix" => plain(AlignmentKind::SmallMatrix, Style::Script),
         "pmatrix" => matrix(Some('('), Some(')')),
         "bmatrix" => matrix(Some('['), Some(']')),
         "Bmatrix" => matrix(Some('{'), Some('}')),

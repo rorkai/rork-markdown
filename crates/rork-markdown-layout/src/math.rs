@@ -75,12 +75,25 @@
 //! relatives grow to 1.2, 1.8, 2.4 and 3 ems, the sizes that plain TeX gives them in a 10 point
 //! font. Every delimiter is centered on the math axis.
 //!
+//! An alignment follows LaTeX's `array` and the environments of amsmath. Each cell is a list of
+//! its own at the text size, or at the script size in `smallmatrix`, even when the alignment
+//! sits in a script, as TeX sets the cells of `\halign`, and the alignment is centered on the
+//! math axis, as `\vcenter` centers it. Each column is as wide as its widest cell, and the
+//! columns sit as far apart as the environment's preamble puts them. The rows stack as TeX
+//! stacks boxes, with the environment's `\baselineskip`, `\lineskip` and `\lineskiplimit`, and
+//! each row is at least as tall and as deep as the environment's strut. The rules of an `array`
+//! take no width between columns and their own thickness between rows, as LaTeX's `|` and
+//! `\hline` do. LaTeX's preamble puts a vertical rule in the template of the cell before it, or
+//! of the first cell for a rule before the first column, so a row draws the rule only when it
+//! has that cell. `\boxed` sets its subformula in display style inside a frame of `\fboxrule`
+//! at `\fboxsep` from it, as amsmath's `\fbox` draws it.
+//!
 //! [`MathFont::lay_out`] returns [`Error::Unsupported`] for a formula that holds something that
 //! the module does not typeset yet.
 //!
 //! - An extensible arrow whose labels are wider than its glyph when the font cannot grow the
 //!   glyph, as STIX Two Math cannot grow the equals sign of `\xlongequal{n}`
-//! - Text, frames, alignments and tags
+//! - Text and tags
 //! - A character that the math font lacks, which needs fallback to other fonts
 
 mod boxes;
@@ -118,7 +131,8 @@ pub enum MathSize {
 pub struct FormulaLayout {
     /// The advance of the box, which counts the formula's spacing and is negative for a formula
     /// such as `\!`. Ink can reach past either edge, as the ink of `\mathcal{A}` starts left of
-    /// x 0, so the width is no bound for clipping.
+    /// x 0 and half of an outer vertical rule of an `array` hangs past its edge as in LaTeX, so
+    /// the width is no bound for clipping.
     pub width: f32,
     /// The height of the box above the baseline.
     pub height: f32,
@@ -152,17 +166,17 @@ pub struct MathGlyph {
     pub source: Range<usize>,
 }
 
-/// A rule of a typeset formula, such as a fraction bar or the bar of a radical, which a renderer
-/// fills as a rectangle of the rule kind.
+/// A rule of a typeset formula, such as a fraction bar, the bar of a radical or a side of a frame,
+/// which a renderer fills as a rectangle of the rule kind.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MathRule {
     /// The x of the left edge from the left edge of the formula's box.
     pub x: f32,
     /// The y of the top edge below the formula's baseline, which is negative above it.
     pub y: f32,
-    /// The width, at least 0.
+    /// The width, at least 0, which is the thickness of a vertical rule.
     pub width: f32,
-    /// The height, which is the rule's thickness, at least 0.
+    /// The height, at least 0, which is the thickness of a horizontal rule.
     pub height: f32,
 }
 
@@ -176,16 +190,17 @@ pub enum Error {
     /// overflows `f32`.
     InvalidPointSize,
     /// The formula holds an item that this module does not typeset yet, whose range of the source
-    /// in bytes this gives. A tag gives the range of the whole formula, because the math list
-    /// keeps no range for it.
+    /// in bytes this gives. The math list keeps no range for a tag, so the tag of a formula gives
+    /// the range of the whole formula and the tag of an alignment's row that of the alignment.
     Unsupported(Range<usize>),
     /// The math font could not shape a character, as [`shape::shape`] describes.
     Shaping(shape::Error),
     /// Typesetting the formula would produce more than 65,536 boxes, glyphs and rules, the bound
     /// on the work of one formula, so the formula shows as its source as a formula past one of
-    /// the math crate's bounds does. The count takes a box for each item of a math list, and it
-    /// includes the glyphs that a phantom hides and those that the typesetter tries and drops,
-    /// such as an accent's mark that the font cannot grow.
+    /// the math crate's bounds does. The count takes a box for each item of a math list and each
+    /// cell of an alignment, even an empty one, and it includes the glyphs that a phantom hides
+    /// and those that the typesetter tries and drops, such as an accent's mark that the font
+    /// cannot grow.
     TooLarge,
 }
 
