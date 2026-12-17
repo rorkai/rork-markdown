@@ -1118,15 +1118,21 @@ fn is_visible(font: &Font, character: char) -> bool {
 /// another mark, and the advances of the glyphs before it. The advance grows only by the part of
 /// that reach that the advances of some of the cluster's glyphs after the mark leave, as Core Text
 /// and TextKit 2 measure it. Those are the glyphs that [`nominal_glyphs`] gives each later
-/// character that [`is_stacked`] accepts. The mark's own glyphs after its first count too, because
-/// Core Text draws the mark with one glyph where shaping decomposes it. Core Text draws the glyphs
-/// that count on the moved mark, so their advances go to the cluster's last glyph instead and the
-/// glyphs after them keep their place.
+/// character that [`is_stacked`] accepts, up to the first later spacing mark. The mark's own glyphs
+/// after its first count too, because Core Text draws the mark with one glyph where shaping
+/// decomposes it. Core Text draws the glyphs that count on the moved mark, so their advances go to
+/// the cluster's last glyph instead and the glyphs after them keep their place.
+///
+/// Core Text keeps the advance of a mark after such a spacing mark. In Arial Unicode MS at 17
+/// points, U+0300, U+0F7F, U+20DD and `a` make a line 41.21 points wide, and U+0300, U+0F7F,
+/// U+0483 and `a` one 31.59 points wide, while U+0300, U+0483, U+0F7F and `a` make one 25.92
+/// points wide (macOS 27.0.1, 2026-12-17).
 ///
 /// The font's substitutions can replace one of those glyphs. When the cluster lacks one, every
-/// glyph after the mark counts apart from those that [`nominal_glyphs`] gives the later characters
-/// that [`is_stacked`] rejects. That holds only while the cluster still holds each of their glyphs,
-/// because a replacement of one of them could not be told apart from the others.
+/// glyph after the mark counts apart from those that [`nominal_glyphs`] gives the other later
+/// characters. That holds only while the cluster still holds each of their glyphs, because a
+/// replacement of one of them could not be told apart from the others. The characters that
+/// [`shaping_hides`] belong to neither group, because shaping does not keep their glyphs.
 ///
 /// The mark is the character of `source`, the cluster's text, after the first `hidden` ones, which
 /// shaping hides and which are there because shaping folds them into the mark's cluster. Shaping
@@ -1221,12 +1227,18 @@ fn place_leading_mark(
     if let Some(measured) = overhang(instance, ink) {
         let mut stacked: HashSet<u16> = nominal[hidden].iter().skip(1).copied().collect();
         let mut kept = HashSet::new();
+        let mut after_spacing_mark = false;
         for (character, glyphs) in source.chars().zip(&nominal).skip(hidden + 1) {
-            if is_stacked(character) {
+            if shaping_hides(character) {
+                continue;
+            }
+            if !after_spacing_mark && is_stacked(character) {
                 stacked.extend(glyphs.iter().copied());
             } else {
                 kept.extend(glyphs.iter().copied());
             }
+            after_spacing_mark |= CodePointMapData::<GeneralCategory>::new().get(character)
+                == GeneralCategory::SpacingMark;
         }
         let present: HashSet<u16> = cluster.iter().map(|glyph| glyph.id).collect();
         let replaced = stacked.iter().any(|glyph| !present.contains(glyph))

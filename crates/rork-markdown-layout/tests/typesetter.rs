@@ -1584,6 +1584,10 @@ fn a_leading_mark_moves_when_the_font_replaces_a_mark_after_it()
         placements("\u{301}\u{302}a", &fonts)?,
         [(8.0, vec![(1, 3.0), (5, 3.0), (3, 3.0)])]
     );
+    assert_eq!(
+        placements("\u{301}\u{302}\u{200D}a", &fonts)?,
+        [(8.0, vec![(1, 3.0), (5, 3.0), (3, 3.0)])]
+    );
     let visarga = bytes(&[
         &2_u16.to_be_bytes(),
         &8_u16.to_be_bytes(),
@@ -1777,6 +1781,29 @@ fn a_leading_mark_widens_its_line_by_its_own_overhang_wherever_shaping_puts_it()
     assert_eq!(
         placements("\u{344}\u{300}a", &decomposing)?,
         [(12.0, vec![(2, 1.0), (3, 3.0), (4, 3.0), (5, 7.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_mark_after_a_spacing_mark_keeps_its_advance_when_a_leading_mark_moves()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[
+        ("\u{300}", 0),
+        ("\u{F7F}", 300),
+        ("\u{20DD}", 100),
+        ("a", 500),
+    ])
+    .outline(1, (-400, -100), (500, 700))
+    .table(*b"morx", empty_morx())
+    .instance()?];
+    assert_eq!(
+        placements("\u{300}\u{20DD}\u{F7F}a", &fonts)?,
+        [(12.0, vec![(1, 4.0), (3, 4.0), (2, 4.0), (4, 7.0)])]
+    );
+    assert_eq!(
+        placements("\u{300}\u{F7F}\u{20DD}a", &fonts)?,
+        [(13.0, vec![(1, 4.0), (2, 4.0), (3, 7.0), (4, 8.0)])]
     );
     Ok(())
 }
