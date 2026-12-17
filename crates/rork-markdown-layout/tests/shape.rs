@@ -172,6 +172,23 @@ fn lookups(feature: [u8; 4], lookup_type: u16, subtable: &[u8]) -> Vec<u8> {
     ])
 }
 
+/// Returns `table`, a table of version 1.0 that [`lookups`] wrote, as a table of version 1.2 that
+/// reaches its script and feature lists through the 32-bit offsets of that version, which leaves
+/// their 16-bit offsets at 0.
+fn version_1_2(table: &[u8]) -> Vec<u8> {
+    bytes(&[
+        &0x0001_0002_u32.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &60_u16.to_be_bytes(),
+        &0_u32.to_be_bytes(),
+        &26_u32.to_be_bytes(),
+        &46_u32.to_be_bytes(),
+        &0_u32.to_be_bytes(),
+        &table[10..],
+    ])
+}
+
 /// Returns a `GSUB` table with a contextual substitution in format 3 that applies itself again to
 /// glyph 1, so its nesting has no end.
 fn gsub_calling_itself() -> Vec<u8> {
@@ -518,6 +535,20 @@ fn a_feature_for_vertical_text_leaves_horizontal_text_as_it_is() {
         let glyph = shaped(&instance, "a", 0..1).expect("the text shapes")[0];
         assert_eq!(glyph.id, expected, "{tag:?}");
     }
+    let positioning = font(
+        character_map(&[((3, 10), format_12(&[(u32::from('a'), 1)]))]),
+        vec![(*b"GPOS", gpos_moving_glyphs_1_and_3(*b"vchw"))],
+    )
+    .expect("the font has a character map");
+    let instance = FontInstance {
+        features: vec![FeatureSetting {
+            tag: *b"vchw",
+            value: 1,
+        }],
+        ..FontInstance::with_point_size(positioning, 10.0)
+    };
+    let glyph = shaped(&instance, "a", 0..1).expect("the text shapes")[0];
+    assert_eq!((glyph.x_advance, glyph.x_offset), (1.0, 0.0));
 }
 
 #[test]
@@ -666,6 +697,33 @@ fn the_matrix_scales_how_far_a_hebrew_point_moves_by_a_plus_c() {
         .map(|glyph| (glyph.id, glyph.x_advance, glyph.x_offset, glyph.y_offset))
         .collect();
     assert_eq!(positions, [(3, 0.0, 2.25, 6.0), (1, 8.75, 2.25, 6.0)]);
+}
+
+#[test]
+fn the_matrix_scales_what_a_version_1_2_gpos_table_adds_by_a_plus_c() {
+    let extended = font(
+        character_map(&[((3, 10), format_12(&[(u32::from('a'), 1)]))]),
+        vec![(*b"GPOS", version_1_2(&gpos_moving_glyphs_1_and_3(*b"palt")))],
+    )
+    .expect("the font has a character map");
+    let instance = FontInstance {
+        features: vec![FeatureSetting {
+            tag: *b"palt",
+            value: 1,
+        }],
+        matrix: FontMatrix {
+            a: 2.0,
+            b: 0.0,
+            c: 0.25,
+            d: 3.0,
+        },
+        ..FontInstance::with_point_size(extended, 10.0)
+    };
+    let glyph = shaped(&instance, "a", 0..1).expect("the text shapes")[0];
+    assert_eq!(
+        (glyph.x_advance, glyph.x_offset, glyph.y_offset),
+        (8.75, 2.25, 6.0)
+    );
 }
 
 #[test]

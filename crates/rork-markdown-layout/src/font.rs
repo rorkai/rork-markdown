@@ -400,16 +400,24 @@ impl fmt::Debug for Font {
 
 /// Returns a copy of the `GPOS` table `data` in which no feature lists a lookup and no feature
 /// variation applies, or `None` when the table cannot be read.
+///
+/// The feature list is the one that read-fonts reads, which in version 1.2 is the one that the
+/// 32-bit offset names when that offset is not 0. A list that read-fonts reads runs to the end of
+/// the table, so its length gives where it starts.
 fn without_lookups(data: &[u8]) -> Option<Vec<u8>> {
     let gpos = Gpos::read(FontData::new(data)).ok()?;
     let mut copy = data.to_vec();
     copy.get_mut(gpos.feature_variations_offset_byte_range())?
         .fill(0);
-    if gpos.feature_list_offset().is_null() {
+    let extended = gpos
+        .feature_list2_offset()
+        .is_some_and(|offset| !offset.is_null());
+    if !extended && gpos.feature_list_offset().is_null() {
         return Some(copy);
     }
-    let list_start = usize::try_from(gpos.feature_list_offset().offset().to_u32()).ok()?;
-    for record in gpos.feature_list().ok()?.feature_records() {
+    let list = gpos.feature_list().ok()?;
+    let list_start = data.len().checked_sub(list.offset_data().len())?;
+    for record in list.feature_records() {
         let feature =
             list_start.checked_add(usize::try_from(record.feature_offset().to_u32()).ok()?)?;
         copy.get_mut(feature.checked_add(2)?..feature.checked_add(4)?)?

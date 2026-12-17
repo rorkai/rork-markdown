@@ -316,16 +316,21 @@ package final class CoreFontState: Sendable {
         return features
     }()
 
+    /// The OpenType features that ``openTypeFeatures`` pairs with a selector that turns a feature
+    /// on or off, which are all of its features but `aalt`.
+    static let onOffFeatures = Set(openTypeFeatures.values.map(\.tag)).subtracting(["aalt"])
+
     /// Returns the OpenType feature settings of a font, in the order that
     /// `CTFontCopyFeatureSettings` reports them.
     ///
-    /// A setting that names an OpenType feature keeps its tag and value. Core Text reads any value
-    /// other than 0 as 1, except the value of `aalt` or `nalt`, which picks an alternate, so such
-    /// a value becomes 1. A setting with only a feature type and selector, the form that
+    /// A setting that names an OpenType feature keeps its tag and value, except that a value above
+    /// 1 becomes 1 for a feature in ``onOffFeatures``, which Core Text turns on with any value
+    /// other than 0. Core Text takes the value of `aalt` or `nalt` as the number of an alternate.
+    /// A setting with only a feature type and selector, the form that
     /// `monospacedDigitSystemFont(ofSize:weight:)` and `UIFontDescriptor.FeatureKey.type` give,
     /// becomes the setting that ``openTypeFeatures`` pairs it with. Any other setting is left
     /// out. In a font whose `halt` is on, Core Text ignores `palt` and turns kerning off, so the
-    /// settings then leave `palt` out and end with `kern` off. Both rules follow Core Text on the
+    /// settings then leave `palt` out and end with `kern` off. These rules follow Core Text on the
     /// iOS 27.2 simulator (2026-12-17).
     static func features(of font: CTFont) -> [RmdFeature] {
         let settings = CTFontCopyFeatureSettings(font) as? [[String: Any]] ?? []
@@ -345,8 +350,8 @@ package final class CoreFontState: Sendable {
         if let tag = setting[kCTFontOpenTypeFeatureTag as String] as? String {
             let number = setting[kCTFontOpenTypeFeatureValue as String] as? NSNumber
             return number.flatMap { UInt32(exactly: $0.int64Value) }.map { value in
-                let numbered = tag == "aalt" || tag == "nalt"
-                return OpenTypeFeature(tag: tag, value: numbered ? value : min(value, 1))
+                let onOff = onOffFeatures.contains(tag)
+                return OpenTypeFeature(tag: tag, value: onOff ? min(value, 1) : value)
             }
         }
         guard let type = setting[kCTFontFeatureTypeIdentifierKey as String] as? Int,

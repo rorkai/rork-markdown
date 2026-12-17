@@ -696,9 +696,9 @@ RmdStatus rmd_font_state_create(RmdFontState **out_state);
  * `kern` and `palt` add to them by a + c. A mark keeps its distance from its base's origin
  * scaled by a + c, and an offset across the baseline scales by d. Each glyph's ink maps through
  * the matrix as `CTFontDrawGlyphs` draws the glyph, which leaves a bitmap as it is, and the
- * font's ascent, descent and line gap scale by the magnitude of d. Core Text moves the marks of
- * a slanted font elsewhere in a font with no `GPOS` table, such as Helvetica Neue, and in Arial
- * Hebrew.
+ * font's ascent, descent and line gap scale by the magnitude of d. Core Text places the glyphs of
+ * a slanted font elsewhere in some fonts, such as Helvetica Neue and Noto Nastaliq Urdu, which
+ * the documentation of the layout crate's `FontMatrix` describes.
  *
  * The call takes ownership of `source->context` as soon as it begins, whatever status it returns,
  * and the core calls `source->release_context` once it no longer needs the context. When the call

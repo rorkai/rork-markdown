@@ -78,9 +78,14 @@ pub struct FeatureSetting {
 /// typesetter transforms each glyph's ink as `CTFontDrawGlyphs` draws the glyph, and it scales
 /// the font's ascent, descent and line gap by the magnitude of d.
 ///
-/// In a slanted font with no `GPOS` table, such as Bodoni 72 or Helvetica Neue, Core Text keeps
-/// each mark's ink where it is in upright text, and it places marks differently in Arial Hebrew
-/// too, as the checks record. In such a font a mark can sit apart from where Core Text puts it.
+/// Shaping cannot see which glyphs `GPOS` attaches, so it takes a mark that `GPOS` moves to be
+/// attached, and a mark that `GPOS` attaches exactly where it would sit unattached keeps its
+/// place scaled by a. In two more cases Core Text places slanted glyphs where shaping does not,
+/// as the checks record. In a font with no `GPOS` table, such as Bodoni 72 or Helvetica Neue, it
+/// keeps each mark's ink where it is in upright text, and it places marks differently in Arial
+/// Hebrew too. In a font that joins letters through cursive attachment, such as Noto Nastaliq
+/// Urdu, it scales every distance within a joined word by a + c, where shaping scales only what
+/// `GPOS` changes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FontMatrix {
     /// The factor that x contributes to the new x.
@@ -355,8 +360,8 @@ pub fn shape(
 
 /// The features that the OpenType registry defines for vertical text only, which shaping leaves
 /// out because it lays text out horizontally.
-const VERTICAL_FEATURES: [[u8; 4]; 8] = [
-    *b"valt", *b"vert", *b"vhal", *b"vkna", *b"vkrn", *b"vpal", *b"vrt2", *b"vrtr",
+const VERTICAL_FEATURES: [[u8; 4]; 9] = [
+    *b"valt", *b"vchw", *b"vert", *b"vhal", *b"vkna", *b"vkrn", *b"vpal", *b"vrt2", *b"vrtr",
 ];
 
 /// The text that one call to [`shape`] shapes, with what HarfRust needs to know about it.

@@ -81,6 +81,16 @@ struct ShapingSample: CustomTestStringConvertible, Sendable {
                 text: "q\u{301}Q\u{302}X\u{301}W\u{30C}j\u{323}\u{301} AVATAR"
             ),
             ShapingSample(
+                name: "Times New Roman slanted by a quarter and heightened, with marks",
+                font: {
+                    transformed(
+                        UIFont(name: "TimesNewRomanPSMT", size: 17) ?? .systemFont(ofSize: 17),
+                        CGAffineTransform(a: 1, b: 0, c: 0.25, d: 1.5, tx: 0, ty: 0)
+                    )
+                },
+                text: "q\u{301}Q\u{302}X\u{301}W\u{30C}j\u{323}\u{301} AVATAR"
+            ),
+            ShapingSample(
                 name: "Arial slanted by a quarter, with marks",
                 font: {
                     transformed(
@@ -346,8 +356,11 @@ private func transformed(_ font: CTFont, _ matrix: CGAffineTransform) -> CTFont 
 }
 
 /// Returns the glyphs that the core shapes a line of text into, with the distance in points of
-/// each from the start of the line.
-private func coreGlyphs(_ font: CTFont, _ text: String) throws -> [(id: CGGlyph, x: Double)] {
+/// each from the start of the line and its height in points above the baseline.
+private func coreGlyphs(
+    _ font: CTFont,
+    _ text: String
+) throws -> [(id: CGGlyph, x: Double, y: Double)] {
     let state = try CoreFontState()
     let instance = try state.add(font)
     let lineGroups = try state.displayList(
@@ -361,9 +374,12 @@ private func coreGlyphs(_ font: CTFont, _ text: String) throws -> [(id: CGGlyph,
         group.lines.flatMap { line in
             line.runIndices.flatMap { runIndex in
                 let run = group.run(at: runIndex)
-                return run.glyphIndices.map { index in
+                return run.glyphIndices.enumerated().map { order, index in
                     let glyph = group.glyph(at: index)
-                    return (id: glyph.id, x: Double(run.x + glyph.x))
+                    let down =
+                        run.verticalOffsetIndices.isEmpty
+                        ? 0 : group.verticalOffset(at: run.verticalOffsetIndices.lowerBound + order)
+                    return (id: glyph.id, x: Double(run.x + glyph.x), y: Double(-down))
                 }
             }
         }
@@ -371,8 +387,12 @@ private func coreGlyphs(_ font: CTFont, _ text: String) throws -> [(id: CGGlyph,
 }
 
 /// Returns the glyphs that Core Text shapes a line of text into, with the distance in points of
-/// each from the start of the line after the run's text matrix.
-private func coreTextGlyphs(_ font: CTFont, _ text: String) -> [(id: CGGlyph, x: Double)] {
+/// each from the start of the line and its height in points above the baseline, both after the
+/// run's text matrix.
+private func coreTextGlyphs(
+    _ font: CTFont,
+    _ text: String
+) -> [(id: CGGlyph, x: Double, y: Double)] {
     let line = CTLineCreateWithAttributedString(
         NSAttributedString(string: text, attributes: [.font: font])
     )
@@ -383,7 +403,10 @@ private func coreTextGlyphs(_ font: CTFont, _ text: String) -> [(id: CGGlyph, x:
         CTRunGetGlyphs(run, CFRange(location: 0, length: count), &glyphs)
         CTRunGetPositions(run, CFRange(location: 0, length: count), &positions)
         let matrix = CTRunGetTextMatrix(run)
-        return zip(glyphs, positions).map { (id: $0, x: Double($1.applying(matrix).x)) }
+        return zip(glyphs, positions).map { glyph, position in
+            let placed = position.applying(matrix)
+            return (id: glyph, x: Double(placed.x), y: Double(placed.y))
+        }
     }
 }
 
@@ -393,7 +416,8 @@ private func expectCoreShapesLikeCoreText(_ font: CTFont, _ text: String) throws
     let core = try coreGlyphs(font, text)
     let coreText = coreTextGlyphs(font, text)
     #expect(core.map(\.id) == coreText.map(\.id))
-    let largestDifference = zip(core, coreText).map { abs($0.x - $1.x) }.max() ?? 0
+    let largestDifference =
+        zip(core, coreText).map { max(abs($0.x - $1.x), abs($0.y - $1.y)) }.max() ?? 0
     #expect(largestDifference < 0.01, "A glyph sits \(largestDifference) points from Core Text's.")
 }
 
