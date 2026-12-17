@@ -335,6 +335,7 @@ fn properties(direction: WritingDirection, script: [u8; 4]) -> SegmentProperties
         font_run_start: 0,
         style_run_start: 0,
         font_run_follows_mark: false,
+        text_starts_line: true,
     }
 }
 

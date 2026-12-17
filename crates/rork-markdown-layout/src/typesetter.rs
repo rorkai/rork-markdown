@@ -1681,6 +1681,7 @@ impl Typesetter {
                 font_run_start: 0,
                 style_run_start: 0,
                 font_run_follows_mark: false,
+                text_starts_line: false,
             };
             let mut glyphs = Vec::new();
             for hyphen in ["\u{2010}", "-"] {
@@ -2461,6 +2462,7 @@ impl Item {
             font_run_start: index(self.font_run_start),
             style_run_start: index(self.style_run_start),
             font_run_follows_mark: self.font_run_follows_mark,
+            text_starts_line: true,
         }
     }
 }

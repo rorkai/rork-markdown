@@ -1495,6 +1495,7 @@ fn a_style_run_that_opens_with_a_hidden_mark_keeps_a_mark_in_place_wherever_shap
             font_run_start: 0,
             style_run_start,
             font_run_follows_mark: false,
+            text_starts_line: true,
         };
         let mut glyphs = Vec::new();
         shape(&instance, text, start..text.len(), &properties, &mut glyphs)?;
@@ -1505,6 +1506,45 @@ fn a_style_run_that_opens_with_a_hidden_mark_keeps_a_mark_in_place_wherever_shap
     for start in [3, 5, 8] {
         assert_eq!(width(3, start)?, 5.0, "{start}");
     }
+    Ok(())
+}
+
+#[test]
+fn a_mark_that_starts_text_that_starts_no_line_stays_where_the_font_puts_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let instance = TestFont::new(&[("\u{301}", 0), ("a", 500), ("\u{308}", 0)])
+        .outline(1, (-300, -100), (500, 700))
+        .outline(3, (-400, -200), (500, 700))
+        .instance()?;
+    let placed = |text: &str, start: usize, text_starts_line: bool| {
+        let properties = SegmentProperties {
+            direction: WritingDirection::LeftToRight,
+            script: *b"Latn",
+            language: None,
+            font_run_start: 0,
+            style_run_start: 0,
+            font_run_follows_mark: false,
+            text_starts_line,
+        };
+        let mut glyphs = Vec::new();
+        shape(&instance, text, start..text.len(), &properties, &mut glyphs).map(|()| {
+            glyphs
+                .iter()
+                .map(|glyph| (glyph.id, glyph.x_offset, glyph.x_advance))
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(placed("\u{301}a", 0, true)?, [(1, 3.0, 3.0), (2, 0.0, 5.0)]);
+    assert_eq!(
+        placed("\u{301}a", 0, false)?,
+        [(1, 0.0, 0.0), (2, 0.0, 5.0)]
+    );
+    assert_eq!(placed("\u{344}", 0, true)?, [(3, 4.0, 0.0), (1, 4.0, 4.0)]);
+    assert_eq!(placed("\u{344}", 0, false)?, [(3, 0.0, 0.0), (1, 0.0, 0.0)]);
+    assert_eq!(
+        placed("a\n\u{301}a", 2, false)?,
+        [(1, 3.0, 3.0), (2, 0.0, 5.0)]
+    );
     Ok(())
 }
 
