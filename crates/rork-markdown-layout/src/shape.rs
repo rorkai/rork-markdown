@@ -132,11 +132,11 @@ impl std::error::Error for Error {}
 /// boundary that a rule of the font crosses. As in HarfBuzz, that happens to a rule that looks
 /// past the five characters of context, such as the form of a Syriac alaph after a dalath and five
 /// marks, and to a rule that spans more than 255 glyphs, such as Arabic joining across hundreds of
-/// marks. It also happens to a glyph that a `morx` table adds because of the text before it, such
-/// as the dotted circle that Kohinoor Devanagari adds after a virama and a zero-width space, where
-/// Core Text adds none. HarfRust reverses a run whose direction is not its script's own, such as
-/// Arabic under a left-to-right override, but not the run's context, so the text before the run
-/// acts as the text after it.
+/// marks. It also happens to the dotted circle that HarfRust adds inside a sequence that Unicode
+/// forbids, such as र् before इ with a zero-width space between them. HarfBuzz marks that circle
+/// and the इ unsafe to break, but HarfRust does not, and Core Text adds no circle. HarfRust
+/// reverses a run whose direction is not its script's own, such as Arabic under a left-to-right
+/// override, but not the run's context, so the text before the run acts as the text after it.
 ///
 /// Shaping leaves out two things that HarfBuzz does and Core Text does not. It adds no dotted
 /// circle before a mark just because the mark starts the paragraph, and it leaves the digits
