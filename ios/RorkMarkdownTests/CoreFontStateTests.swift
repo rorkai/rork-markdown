@@ -91,6 +91,41 @@ struct ShapingSample: CustomTestStringConvertible, Sendable {
                 text: "q\u{301}Q\u{302}X\u{301}W\u{30C}j\u{323}\u{301} AVATAR"
             ),
             ShapingSample(
+                name: "Times New Roman slanted by a quarter, with Hebrew points",
+                font: {
+                    transformed(
+                        UIFont(name: "TimesNewRomanPSMT", size: 17) ?? .systemFont(ofSize: 17),
+                        CGAffineTransform(a: 1, b: 0, c: 0.25, d: 1, tx: 0, ty: 0)
+                    )
+                },
+                text:
+                    "\u{5E9}\u{5C1}\u{5B8}\u{5DC}\u{5D5}\u{5B9}\u{5DD} \u{5D1}\u{5BC}\u{5B0}\u{5E8}\u{5B5}"
+            ),
+            ShapingSample(
+                name: "the system font with its ninth stylistic set, slanted by a quarter",
+                font: {
+                    let font = UIFont.systemFont(ofSize: 17)
+                    let descriptor = font.fontDescriptor.addingAttributes([
+                        .featureSettings: [
+                            [
+                                UIFontDescriptor.FeatureKey(
+                                    rawValue: kCTFontOpenTypeFeatureTag as String
+                                ):
+                                    "ss09",
+                                UIFontDescriptor.FeatureKey(
+                                    rawValue: kCTFontOpenTypeFeatureValue as String
+                                ): 1,
+                            ]
+                        ]
+                    ])
+                    return transformed(
+                        UIFont(descriptor: descriptor, size: 17),
+                        CGAffineTransform(a: 1, b: 0, c: 0.25, d: 1, tx: 0, ty: 0)
+                    )
+                },
+                text: "AV 1/x AVATAR Type 3/4"
+            ),
+            ShapingSample(
                 name: "Hiragino Sans with proportional punctuation, slanted by a quarter",
                 font: {
                     let font = UIFont(name: "HiraginoSans-W3", size: 17) ?? .systemFont(ofSize: 17)
@@ -121,6 +156,9 @@ struct FeatureSample: CustomTestStringConvertible, Sendable {
 
         /// An OpenType feature tag and its value.
         case openType(tag: String, value: Int)
+
+        /// Two settings, in this order.
+        indirect case both(Setting, Setting)
     }
 
     let setting: Setting
@@ -134,23 +172,43 @@ struct FeatureSample: CustomTestStringConvertible, Sendable {
 
     static let japanese =
         "\u{3001}A AV\u{3001}A \u{300C}\u{5F15}\u{53F7}\u{300D}\u{3002}\u{3042}\u{30A2}\u{30FC}"
-        + "\u{FF08}\u{FF09}\u{8FBA}\u{9AD8}\u{5D0E}\u{5409}1234"
+        + "\u{FF08}\u{FF09}\u{8FBA}\u{9AD8}\u{5D0E}\u{5409}1234 \u{4E08}\u{4EA4}\u{4F7F}\u{4FA0}"
+        + "\u{4FAD}\u{4FBF}\u{5026}\u{5049}\u{50C5}\u{5132}\u{514E}\u{51A4}\u{537F}\u{50CA}"
+        + "\u{5154}\u{51CB}\u{5265}\u{5036}\u{53F1}\u{5451}\u{5516}\u{4E07}\u{4E0E}\u{4E21}"
+        + "\u{9BF5}"
 
     var testDescription: String {
+        "\(Self.description(of: setting)) in \(fontName)"
+    }
+
+    var attributes: [[CFString: Any]] {
+        Self.attributes(of: setting)
+    }
+
+    private static func description(of setting: Setting) -> String {
         switch setting {
         case let .apple(type, selector):
-            "type \(type) selector \(selector) in \(fontName)"
+            "type \(type) selector \(selector)"
         case let .openType(tag, value):
-            "\(tag) at \(value) in \(fontName)"
+            "\(tag) at \(value)"
+        case let .both(first, second):
+            "\(description(of: first)) and \(description(of: second))"
         }
     }
 
-    var attribute: [CFString: Any] {
+    private static func attributes(of setting: Setting) -> [[CFString: Any]] {
         switch setting {
         case let .apple(type, selector):
-            [kCTFontFeatureTypeIdentifierKey: type, kCTFontFeatureSelectorIdentifierKey: selector]
+            [
+                [
+                    kCTFontFeatureTypeIdentifierKey: type,
+                    kCTFontFeatureSelectorIdentifierKey: selector,
+                ]
+            ]
         case let .openType(tag, value):
-            [kCTFontOpenTypeFeatureTag: tag, kCTFontOpenTypeFeatureValue: value]
+            [[kCTFontOpenTypeFeatureTag: tag, kCTFontOpenTypeFeatureValue: value]]
+        case let .both(first, second):
+            attributes(of: first) + attributes(of: second)
         }
     }
 
@@ -251,6 +309,15 @@ struct FeatureSample: CustomTestStringConvertible, Sendable {
         hiragino(.apple(type: kAlternateKanaType, selector: kAlternateHorizKanaOnSelector)),
         hiragino(.apple(type: kCharacterAlternativesType, selector: 1)),
         hiragino(.apple(type: kCharacterAlternativesType, selector: 2)),
+        hiragino(.apple(type: kCharacterShapeType, selector: kJIS1978CharactersSelector)),
+        hiragino(.apple(type: kCharacterShapeType, selector: kJIS1983CharactersSelector)),
+        hiragino(.apple(type: kCharacterShapeType, selector: kJIS1990CharactersSelector)),
+        hiragino(.apple(type: kCharacterShapeType, selector: kExpertCharactersSelector)),
+        hiragino(.apple(type: kCharacterShapeType, selector: kNLCCharactersSelector)),
+        hiragino(.apple(type: kTextSpacingType, selector: kProportionalTextSelector)),
+        hiragino(.openType(tag: "halt", value: 2)),
+        hiragino(.both(.openType(tag: "palt", value: 1), .openType(tag: "halt", value: 1))),
+        hiragino(.both(.openType(tag: "halt", value: 1), .openType(tag: "palt", value: 1))),
         system(.apple(type: kContextualAlternatesType, selector: kContextualAlternatesOffSelector)),
     ]
 }
@@ -333,7 +400,7 @@ func featureSettingShapesLikeCoreText(sample: FeatureSample) throws {
     let base = sample.font()
     let descriptor = CTFontDescriptorCreateCopyWithAttributes(
         CTFontCopyFontDescriptor(base),
-        [kCTFontFeatureSettingsAttribute: [sample.attribute]] as CFDictionary
+        [kCTFontFeatureSettingsAttribute: sample.attributes] as CFDictionary
     )
     let font = CTFontCreateWithFontDescriptor(descriptor, CTFontGetSize(base), nil)
     let with = coreTextGlyphs(font, sample.text)

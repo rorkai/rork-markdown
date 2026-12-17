@@ -79,8 +79,9 @@ pub struct FeatureSetting {
 /// typesetter transforms each glyph's ink as `CTFontDrawGlyphs` draws the glyph, and it scales
 /// the font's ascent, descent and line gap by the magnitude of d.
 ///
-/// Core Text moves a mark of a slanted font differently in some fonts, such as Helvetica Neue,
-/// as the checks record, so in such a font a mark can sit apart from where Core Text puts it.
+/// Core Text moves the marks of a slanted font differently in fonts with a `morx` table, such as
+/// Helvetica Neue and Arial Hebrew, as the checks record, so in such a font a mark can sit apart
+/// from where Core Text puts it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FontMatrix {
     /// The factor that x contributes to the new x.
@@ -355,20 +356,29 @@ const VERTICAL_FEATURES: [[u8; 4]; 8] = [
     *b"valt", *b"vert", *b"vhal", *b"vkna", *b"vkrn", *b"vpal", *b"vrt2", *b"vrtr",
 ];
 
-/// Returns the tags of the features that position glyphs without choosing them, which are
-/// `kern` and each feature of the font's `GPOS` table.
+/// Returns the tags of the features that only position glyphs, which are `kern` and each feature
+/// of the font's `GPOS` table that its `GSUB` table does not also hold.
+///
+/// Turning off a feature that also substitutes glyphs could change the glyphs of the whole run,
+/// and then no position would be measured without positioning.
 fn positioning_features(font: &Font) -> Vec<Tag> {
+    let tables = font.model().tables();
+    let substituting: Vec<Tag> = tables
+        .gsub()
+        .and_then(|gsub| gsub.feature_list())
+        .map_or_default(|list| {
+            list.feature_records()
+                .iter()
+                .map(|record| Tag::from_be_bytes(record.feature_tag().to_be_bytes()))
+                .collect()
+        });
     let mut tags = vec![Tag::new(b"kern")];
-    if let Ok(list) = font
-        .model()
-        .tables()
-        .gpos()
-        .and_then(|gpos| gpos.feature_list())
-    {
+    if let Ok(list) = tables.gpos().and_then(|gpos| gpos.feature_list()) {
         tags.extend(
             list.feature_records()
                 .iter()
-                .map(|record| Tag::from_be_bytes(record.feature_tag().to_be_bytes())),
+                .map(|record| Tag::from_be_bytes(record.feature_tag().to_be_bytes()))
+                .filter(|tag| !substituting.contains(tag)),
         );
     }
     tags.sort_unstable();
@@ -466,15 +476,11 @@ impl Placement {
         let positions = shaped.glyph_positions();
         let plain = unpositioned.map_or(positions, Buffer::glyph_positions);
         let start = glyphs.len();
-        let mut pen = 0.0_f32;
-        let mut origins = Vec::with_capacity(infos.len());
         for ((info, position), plain) in infos.iter().zip(positions).zip(plain) {
             let advance = self.points(position.x_advance);
             let plain_advance = self.points(plain.x_advance);
             let x = self.points(position.x_offset);
             let plain_x = self.points(plain.x_offset);
-            origins.push(pen + x);
-            pen += advance;
             glyphs.push(ShapedGlyph {
                 id: u16::try_from(info.glyph_id).map_err(|_| Error::Shaping)?,
                 cluster: info.cluster,
@@ -486,23 +492,8 @@ impl Placement {
             });
         }
         let placed = &mut glyphs[start..];
-        let mut pens = Vec::with_capacity(placed.len());
-        let mut pen = 0.0_f32;
-        for glyph in placed.iter() {
-            pens.push(pen);
-            pen += glyph.x_advance;
-        }
-        for index in 0..placed.len() {
-            let moved = positions[index].x_offset != plain[index].x_offset
-                || positions[index].y_offset != plain[index].y_offset;
-            if plain[index].x_advance != 0 || !moved {
-                continue;
-            }
-            if let Some(base) = self.base(infos, plain, index) {
-                let origin = pens[base] + placed[base].x_offset;
-                let distance = origins[index] - origins[base];
-                placed[index].x_offset = (a + c).mul_add(distance, origin) - pens[index];
-            }
+        if unpositioned.is_some() && self.direction == WritingDirection::LeftToRight {
+            self.attach_marks(infos, positions, plain, placed);
         }
         let finite = placed.iter().all(|glyph| {
             glyph.x_advance.is_finite() && glyph.x_offset.is_finite() && glyph.y_offset.is_finite()
@@ -514,18 +505,43 @@ impl Placement {
         }
     }
 
-    /// Returns the index of the glyph that the mark at `index` attaches to, which is the nearest
-    /// glyph in its cluster with an advance, before it in left-to-right text and after it in
-    /// right-to-left text.
-    fn base(&self, infos: &[GlyphInfo], plain: &[GlyphPosition], index: usize) -> Option<usize> {
-        let cluster = infos[index].cluster;
-        let is_base = |&other: &usize| plain[other].x_advance != 0;
-        let in_cluster = |&other: &usize| infos[other].cluster == cluster;
-        match self.direction {
-            WritingDirection::LeftToRight => (0..index).rev().take_while(in_cluster).find(is_base),
-            WritingDirection::RightToLeft => (index + 1..infos.len())
-                .take_while(in_cluster)
-                .find(is_base),
+    /// Moves each mark that positioning attached to a base in its cluster to the base's origin
+    /// plus the mark's distance from it, scaled by a + c, in left-to-right text.
+    ///
+    /// A mark's base is the nearest glyph before it in its cluster that has an advance without
+    /// positioning. The distances add up only the advances between the base and the mark, so the
+    /// text before the cluster does not change them. Right-to-left text needs no move, because a
+    /// mark there comes before its base and starts at the base's origin.
+    fn attach_marks(
+        &self,
+        infos: &[GlyphInfo],
+        positions: &[GlyphPosition],
+        plain: &[GlyphPosition],
+        placed: &mut [ShapedGlyph],
+    ) {
+        let slant = self.matrix.a + self.matrix.c;
+        let mut base: Option<(usize, i32, f32)> = None;
+        for index in 0..placed.len() {
+            let (position, plain) = (&positions[index], &plain[index]);
+            if base.is_some_and(|(start, ..)| infos[start].cluster != infos[index].cluster) {
+                base = None;
+            }
+            if plain.x_advance != 0 {
+                base = Some((index, position.x_advance, placed[index].x_advance));
+                continue;
+            }
+            let Some((start, pen, placed_pen)) = base.as_mut() else {
+                continue;
+            };
+            if position.x_offset != plain.x_offset || position.y_offset != plain.y_offset {
+                let distance = pen
+                    .saturating_add(position.x_offset)
+                    .saturating_sub(positions[*start].x_offset);
+                placed[index].x_offset =
+                    slant.mul_add(self.points(distance), placed[*start].x_offset) - *placed_pen;
+            }
+            *pen = pen.saturating_add(position.x_advance);
+            *placed_pen += placed[index].x_advance;
         }
     }
 

@@ -697,7 +697,7 @@ RmdStatus rmd_font_state_create(RmdFontState **out_state);
  * scaled by a + c, and an offset across the baseline scales by d. Each glyph's ink maps through
  * the matrix as `CTFontDrawGlyphs` draws the glyph, which leaves a bitmap as it is, and the
  * font's ascent, descent and line gap scale by the magnitude of d. Core Text moves the marks of
- * a slanted font elsewhere in some fonts, such as Helvetica Neue.
+ * a slanted font elsewhere in fonts with a `morx` table, such as Helvetica Neue.
  *
  * The call takes ownership of `source->context` as soon as it begins, whatever status it returns,
  * and the core calls `source->release_context` once it no longer needs the context. When the call

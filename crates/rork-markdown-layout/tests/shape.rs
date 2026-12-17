@@ -584,6 +584,15 @@ fn a_mark_keeps_its_distance_from_its_base_scaled_by_a_plus_c() {
         .map(|glyph| (glyph.x_advance, glyph.x_offset, glyph.y_offset))
         .collect();
     assert_eq!(positions, [(8.75, 2.25, 6.0), (0.0, 2.5, 6.0)]);
+    let instance = FontInstance {
+        point_size: 10.3,
+        ..instance
+    };
+    let alone = shaped(&instance, "a\u{301}", 0..3).expect("the text shapes")[1];
+    let text = format!("{}a\u{301}", "a".repeat(100_000));
+    let glyphs = shaped(&instance, &text, 0..text.len()).expect("the text shapes");
+    let mark = glyphs.last().expect("the text has glyphs");
+    assert_eq!(mark.x_offset, alone.x_offset, "after 100,000 glyphs");
 }
 
 #[test]

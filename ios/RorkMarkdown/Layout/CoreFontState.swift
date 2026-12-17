@@ -283,6 +283,12 @@ package final class CoreFontState: Sendable {
         pair(kNumberCaseType, kLowerCaseNumbersSelector, "onum", 1)
         pair(kNumberCaseType, kUpperCaseNumbersSelector, "lnum", 1)
         pair(kCharacterShapeType, kTraditionalCharactersSelector, "trad", 1)
+        pair(kCharacterShapeType, kJIS1978CharactersSelector, "jp78", 1)
+        pair(kCharacterShapeType, kJIS1983CharactersSelector, "jp83", 1)
+        pair(kCharacterShapeType, kJIS1990CharactersSelector, "jp90", 1)
+        pair(kCharacterShapeType, kExpertCharactersSelector, "expt", 1)
+        pair(kCharacterShapeType, kNLCCharactersSelector, "nlck", 1)
+        pair(kTextSpacingType, kProportionalTextSelector, "pwid", 1)
         pair(kTextSpacingType, kMonospacedTextSelector, "fwid", 1)
         pair(kTextSpacingType, kHalfWidthTextSelector, "hwid", 1)
         pair(kTextSpacingType, kThirdWidthTextSelector, "twid", 1)
@@ -314,15 +320,17 @@ package final class CoreFontState: Sendable {
     /// A setting that names an OpenType feature keeps its tag and value. A setting with only a
     /// feature type and selector, the form that `monospacedDigitSystemFont(ofSize:weight:)` and
     /// `UIFontDescriptor.FeatureKey.type` give, becomes the setting that ``openTypeFeatures``
-    /// pairs it with. Any other setting is left out. Core Text turns kerning off in a font whose
-    /// `halt` is on, so the settings then end with `kern` off (iOS 27.2 simulator, 2026-12-17).
+    /// pairs it with. Any other setting is left out. In a font whose `halt` is on, Core Text
+    /// ignores `palt` and turns kerning off, so the settings then leave `palt` out and end with
+    /// `kern` off (iOS 27.2 simulator, 2026-12-17).
     static func features(of font: CTFont) -> [RmdFeature] {
         let settings = CTFontCopyFeatureSettings(font) as? [[String: Any]] ?? []
-        let features = settings.compactMap(openTypeFeature)
-        let kerning =
-            features.last { $0.tag == "halt" }?.value == 1
-            ? [OpenTypeFeature(tag: "kern", value: 0)] : []
-        return (features + kerning).compactMap { feature in
+        var features = settings.compactMap(openTypeFeature)
+        if let halt = features.last(where: { $0.tag == "halt" }), halt.value != 0 {
+            features.removeAll { $0.tag == "palt" }
+            features.append(OpenTypeFeature(tag: "kern", value: 0))
+        }
+        return features.compactMap { feature in
             tag(feature.tag).map { RmdFeature(tag: $0, value: feature.value) }
         }
     }
