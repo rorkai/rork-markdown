@@ -1657,6 +1657,36 @@ fn the_empty_line_takes_the_font_before_the_line_end_only_where_textkit_does()
 }
 
 #[test]
+fn the_empty_line_takes_the_font_before_the_line_end_only_from_8_points_high()
+-> Result<(), Box<dyn std::error::Error>> {
+    let heights = |point_size: f32, d: f32| -> Result<Vec<f32>, Box<dyn std::error::Error>> {
+        let first = FontInstance {
+            point_size,
+            matrix: FontMatrix {
+                d,
+                ..FontMatrix::IDENTITY
+            },
+            ..latin_and_hebrew()?
+        };
+        let runs = [(0..1, 0), (1..2, 1)].map(|(range, font)| StyleRun {
+            range,
+            font,
+            style: 0,
+        });
+        let lines = line_boxes_with(first, "a\n", &runs, &width(30.0))?;
+        Ok(lines.iter().map(|line| line.1).collect())
+    };
+    for (point_size, d) in [(8.0, 1.0), (16.0, 0.5), (32.0, 0.25)] {
+        let lines = heights(point_size, d)?;
+        assert_eq!(lines[1], lines[0], "{point_size} {d}");
+    }
+    for (point_size, d) in [(7.99, 1.0), (16.0, 0.49), (32.0, 0.24)] {
+        assert_eq!(heights(point_size, d)?[1], 20.0, "{point_size} {d}");
+    }
+    Ok(())
+}
+
+#[test]
 fn line_tops_add_up_without_drifting_in_a_long_paragraph() -> Result<(), Box<dyn std::error::Error>>
 {
     let text = "a\n".repeat(20_000);

@@ -79,6 +79,8 @@
 //!
 //! - The text's last paragraph fits on one line.
 //! - The paragraph holds at most 512 characters before its line end, in one font and text style.
+//! - That font is at least 8 points high after its matrix scales it vertically. A 16-point font
+//!   halved vertically qualifies, and a 7.99-point font does not.
 //! - The font maps each of those characters, apart from U+00AD and the control characters.
 //! - None of them is a tab, a mark or an unassigned code point.
 //! - None of them lies above U+FFFF.
@@ -110,7 +112,6 @@
 //! - The font attaches a glyph to the one before it, as Arial attaches the glyph of U+02DE to that
 //!   of `a`.
 //! - The text is underlined or struck through, which a text style does not tell the layout.
-//! - The font is one of a few that always take it, such as Kokonor.
 //!
 //! When the last paragraph holds nothing but a line end of one character, TextKit 2 makes the
 //! empty line 14 points high instead, stacks it 14 points below the top of the line before it and
@@ -316,9 +317,9 @@ impl Typesetter {
     /// `runs` gives each byte of `text` its font instance and text style, and each run's font is
     /// an index into `fonts`. `style` sets the width and how the lines stack. Lines stack from
     /// y = 0, and each one starts `style.line_spacing` below the bottom of the line before.
-    /// Empty text has no lines, and text that ends with a character that ends a line, such as a
-    /// line feed, ends with an empty line, as in TextKit 2. U+000B ends a line too, but text that
-    /// ends with it ends with no empty line, as TextKit 2 ends no line there.
+    /// Empty text has no lines. When the last character of `text` ends a line, such as a line
+    /// feed, an empty line follows it, as in TextKit 2. U+000B ends a line inside the text, but a
+    /// final U+000B adds no empty line, because TextKit 2 ends no line at U+000B.
     ///
     /// Each line group holds at most 32 lines and 4,096 glyphs, and a line with more glyphs
     /// continues into the next line groups. The text ranges of its entries together cover the
@@ -1650,7 +1651,9 @@ impl Typesetter {
         let font = runs
             .get(runs.partition_point(|run| run.range.end <= last_start))
             .and_then(|run| fonts.get(usize::from(run.font)));
-        fits && paragraphs
+        fits && font.is_some_and(|instance| {
+            instance.point_size * instance.matrix.d >= EMPTY_LINE_FONT_MINIMUM_SIZE
+        }) && paragraphs
             .get(index_of_last)
             .is_some_and(|paragraph| paragraph.range.start == last_start)
             && style.minimum_line_height <= 0.0
@@ -2828,6 +2831,10 @@ fn empty_line_metrics(text: &str, font_before: bool) -> Range<u32> {
 /// How many characters the last paragraph can hold before its line end and still give the empty
 /// line after it the font of the last of them, as in TextKit 2.
 const EMPTY_LINE_FONT_REACH: usize = 512;
+
+/// The smallest size, in points scaled by the font matrix's vertical factor, at which the text
+/// before the last line end can give the empty line after it its font, as in TextKit 2.
+const EMPTY_LINE_FONT_MINIMUM_SIZE: f32 = 8.0;
 
 /// Returns whether TextKit 2 can give the empty line after a paragraph that holds `character` in
 /// `font` the font of the character before the paragraph's line end, by the character rules in
