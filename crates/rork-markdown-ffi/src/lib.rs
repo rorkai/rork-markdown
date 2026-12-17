@@ -156,6 +156,7 @@ pub const RMD_EXPORT_HTML: RmdExportFormat = 1_u32;
 ///
 /// Create one with `rmd_parser_create` and destroy it with `rmd_parser_free`. The host never reads
 /// its fields.
+#[derive(Debug)]
 pub struct RmdParser {
     state: State,
     poisoned: Cell<bool>,
@@ -166,18 +167,21 @@ pub struct RmdParser {
 ///
 /// The buffer owns its bytes. Read them with `rmd_buffer_bytes` and free the buffer with
 /// `rmd_buffer_free`. The buffer stays valid after its parser is freed.
+#[derive(Debug)]
 pub struct RmdBuffer {
     bytes: Box<[u8]>,
     _lease: Lease,
 }
 
 /// The core parser of a reply, with what keeps it busy while a buffer is out.
+#[derive(Debug)]
 struct State {
     parser: Parser,
     buffer_out: Arc<AtomicBool>,
 }
 
 /// Keeps a parser busy until the buffer that holds it is dropped.
+#[derive(Debug)]
 struct Lease(Arc<AtomicBool>);
 
 /// What a parser's work produced, before the export writes its outputs.

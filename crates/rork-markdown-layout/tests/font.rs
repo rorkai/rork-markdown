@@ -360,7 +360,7 @@ fn tables() -> HashMap<[u8; 4], TableData> {
     ];
     tables
         .into_iter()
-        .map(|(tag, data)| (tag, Arc::new(data) as TableData))
+        .map(|(tag, data)| (tag, TableData::from_owner(data)))
         .collect()
 }
 
@@ -372,14 +372,14 @@ fn font() -> Result<Font, Error> {
 fn font_replacing(replaced: Tables) -> Result<Font, Error> {
     let mut tables = tables();
     for (tag, data) in replaced {
-        tables.insert(tag, Arc::new(data));
+        tables.insert(tag, TableData::from_owner(data));
     }
     Font::from_tables(move |tag| tables.get(&tag).cloned())
 }
 
 fn font_with_character_map(cmap: Vec<u8>) -> Result<Font, Error> {
-    let cmap: TableData = Arc::new(cmap);
-    Font::from_tables(move |tag| (&tag == b"cmap").then(|| Arc::clone(&cmap)))
+    let cmap = TableData::from_owner(cmap);
+    Font::from_tables(move |tag| (&tag == b"cmap").then(|| cmap.clone()))
 }
 
 #[test]
@@ -468,6 +468,23 @@ fn a_missing_character_takes_the_glyph_of_its_stand_in() {
     assert_eq!(hyphen.glyph('\u{2011}'), Some(7));
     assert_eq!(hyphen.glyph('\u{202F}'), Some(9));
     assert_eq!(hyphen.glyph('\u{2060}'), Some(5));
+}
+
+#[test]
+fn table_data_shows_its_length_and_compares_its_bytes() {
+    #[derive(Debug)]
+    struct Tables {
+        cmap: TableData,
+    }
+    let tables = Tables {
+        cmap: TableData::from_owner(vec![0_u8, 0, 0, 0]),
+    };
+    assert_eq!(
+        format!("{tables:?}"),
+        "Tables { cmap: TableData { len: 4 } }"
+    );
+    assert_eq!(tables.cmap, TableData::from_owner([0_u8; 4]));
+    assert_ne!(tables.cmap, TableData::from_owner([0_u8; 3]));
 }
 
 #[test]
