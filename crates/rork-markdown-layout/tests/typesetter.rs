@@ -1913,6 +1913,10 @@ fn a_line_breaks_before_a_tab_only_when_its_stop_does_not_fit_and_after_it_as_ua
     let text = "a\t\u{E34}b";
     let groups = laid_out(text, &one_run(text), &fonts, &width(30.0))?;
     assert_eq!(line_ranges(&groups), [(0, 3), (3, 1)]);
+    let fonts = [TestFont::new(&[("\u{1780}", 500), (" ", 250), ("\u{17B6}", 300)]).instance()?];
+    let text = format!("{}\t\u{17B6}", "\u{1780} ".repeat(22));
+    let groups = laid_out(&text, &one_run(&text), &fonts, &width(170.0))?;
+    assert_eq!(line_ranges(&groups), [(0, 44), (44, 2)]);
     let fonts = [TestFont::new(&[("ab \u{2010}\u{30FC}", 600)]).instance()?];
     let ranges = |text: &str| {
         laid_out(text, &one_run(text), &fonts, &self::width(30.0))
