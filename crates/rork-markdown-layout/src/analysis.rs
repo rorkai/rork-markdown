@@ -13,9 +13,10 @@
 //!
 //! UAX #14 leaves the words of scripts such as Thai, Lao, Khmer and Myanmar to a dictionary, and
 //! gives their letters and marks the class SA. The analysis carries no dictionary, so two
-//! characters of the class SA never have an opportunity between them, and such text breaks only
-//! where other rules allow, such as after a space or a punctuation mark. ICU4X alone would break
-//! around a few of them, such as the Lao letter U+0EA3.
+//! characters of the class SA have no opportunity between them, and such text breaks only where
+//! other rules allow, such as after a space or a punctuation mark. A mark of the class SA right
+//! after a tab is the one exception, because it takes the tab's class as any combining mark
+//! does. ICU4X alone would break around a few of them, such as the Lao letter U+0EA3.
 //!
 //! Bidi levels follow UAX #9. A line feed, a carriage return or the paragraph separator U+2029
 //! ends a paragraph, as in TextKit, and each paragraph takes its own direction. UAX #9 bounds its
