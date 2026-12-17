@@ -2,9 +2,10 @@
 
 use std::ops::Range;
 
-use read_fonts::tables::math::MathConstant;
+use read_fonts::tables::math::{MathConstant, StretchAxis};
 use rork_markdown_math::{Radical, Style};
 
+use super::stretch::Fit;
 use super::{MathStyle, Typesetter};
 use crate::math::Error;
 use crate::math::boxes::MathBox;
@@ -17,11 +18,11 @@ impl Typesetter<'_> {
     /// parameters of the `MATH` table.
     ///
     /// The sign is the first variant that reaches the radicand's height and depth with the gap
-    /// and the rule, and the radicand sits in the middle of any extra height, as in TeX. A
-    /// degree follows the OpenType specification, which places it with the table's kerns and
-    /// raises its bottom above the sign's bottom by `RadicalDegreeBottomRaisePercent` of the
-    /// sign's height and depth, because TeX sets the degree with a macro whose distances have no
-    /// counterpart in the table.
+    /// and the rule, or the sign's glyph assembly built to that size, and the radicand sits in
+    /// the middle of any extra height, as in TeX. A degree follows the OpenType specification,
+    /// which places it with the table's kerns and raises its bottom above the sign's bottom by
+    /// `RadicalDegreeBottomRaisePercent` of the sign's height and depth, because TeX sets the
+    /// degree with a macro whose distances have no counterpart in the table.
     pub(super) fn radical(
         &mut self,
         radical: &Radical,
@@ -39,9 +40,8 @@ impl Typesetter<'_> {
             style,
         );
         let target = radicand.height + radicand.depth + gap + thickness;
-        let mut sign = self.mapped_character(RADICAL_SIGN, range.clone(), style.size())?;
-        let points = self.points(style.size());
-        self.use_variant(&mut sign, self.font.units(target, points), style);
+        let sign = self.mapped_character(RADICAL_SIGN, range.clone(), style.size())?;
+        let sign = self.grow(sign, target, StretchAxis::Vertical, Fit::Cover, style)?;
         let excess = sign.height + sign.depth - target;
         let clearance = if excess > 0.0 {
             gap + excess / 2.0
@@ -54,6 +54,7 @@ impl Typesetter<'_> {
         let sign_bottom = sign.height - top + sign.depth;
         let radicand_width = radicand.width;
         let mut root = MathBox::kern(sign_width + radicand_width);
+        self.produce(1)?;
         root.add_rule(sign_width, -top, radicand_width, thickness);
         let sign_shift = sign.height - top;
         root.place(sign, 0.0, sign_shift);

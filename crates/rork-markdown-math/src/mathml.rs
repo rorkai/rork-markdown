@@ -189,8 +189,21 @@ impl Writer<'_> {
 
     /// Writes the items of a list in order, with TeX's spacing between its atoms.
     fn items(&mut self, list: &MathList, style: Style) {
+        self.items_before(list, style, None);
+    }
+
+    /// Writes the items of a list in order, with TeX's spacing between its atoms and before the
+    /// `\right` delimiter that closes the list, whose edges `right` gives, and returns the part
+    /// of that last space that goes into the delimiter's `lspace`.
+    ///
+    /// A `\middle` or `\right` delimiter and the space before it take the style that the list
+    /// starts in, as TeX sizes them, even after a command such as `\scriptstyle` changes the
+    /// style of the atoms around it. The `mstyle` elements of such commands close before the
+    /// delimiter, so that it stretches with the whole list, and a `\middle` delimiter opens one
+    /// again after it.
+    fn items_before(&mut self, list: &MathList, style: Style, right: Option<Edges>) -> u8 {
         let depth = self.depth;
-        let spacing = spacing(list, style);
+        let spacing = spacing(list, style, right);
         let mut style = style;
         let mut styles = 0;
         let mut index = 0;
@@ -198,6 +211,9 @@ impl Writer<'_> {
             && !self.full
         {
             let around = spacing.get(index).copied().unwrap_or_default();
+            if matches!(item.kind, ItemKind::Middle(_)) {
+                self.close_styles(styles, depth);
+            }
             if around.space != 0 {
                 self.space(Dimension::mu(i32::from(around.space)));
             }
@@ -213,18 +229,14 @@ impl Writer<'_> {
                 }
                 ItemKind::Middle(delimiter) => {
                     self.fence(*delimiter, "infix", Spacing::default());
+                    if styles > 0 {
+                        self.open_style(style);
+                        styles = 1;
+                    }
                 }
                 ItemKind::Style(new) => {
                     style = *new;
-                    self.depth = level(style);
-                    let mut element = String::new();
-                    let _ = write!(
-                        element,
-                        "<mstyle displaystyle=\"{}\" scriptlevel=\"{}\">",
-                        style == Style::Display,
-                        self.depth
-                    );
-                    self.push(&element);
+                    self.open_style(style);
                     styles += 1;
                 }
                 ItemKind::Space(width) => self.space(*width),
@@ -232,10 +244,33 @@ impl Writer<'_> {
             }
             index += 1;
         }
+        self.close_styles(styles, depth);
+        let end = spacing.last().copied().unwrap_or_default();
+        if end.space != 0 {
+            self.space(Dimension::mu(i32::from(end.space)));
+        }
+        end.lspace
+    }
+
+    /// Closes the `mstyle` elements of `styles` style changes and returns to `depth`.
+    fn close_styles(&mut self, styles: usize, depth: u8) {
         for _ in 0..styles {
             self.push("</mstyle>");
         }
         self.depth = depth;
+    }
+
+    /// Opens an `mstyle` that sets `style`, which the caller closes.
+    fn open_style(&mut self, style: Style) {
+        self.depth = level(style);
+        let mut element = String::new();
+        let _ = write!(
+            element,
+            "<mstyle displaystyle=\"{}\" scriptlevel=\"{}\">",
+            style == Style::Display,
+            self.depth
+        );
+        self.push(&element);
     }
 
     /// Writes a run of digits, with a decimal point between them, as one `mn`.
@@ -261,7 +296,7 @@ impl Writer<'_> {
                 Limits::Display => atom.class == Class::Op && style == Style::Display,
             };
             let padding = match &atom.nucleus {
-                Nucleus::Accent(accent) if accent.base.items.is_empty() => {
+                Nucleus::Accent(accent) if atom.is_extensible_arrow() => {
                     Some(arrow_padding(accent.character))
                 }
                 _ => None,
@@ -412,12 +447,17 @@ impl Writer<'_> {
                     lspace: around.lspace,
                     ..Spacing::default()
                 };
+                self.fence(delimited.left, "prefix", left);
+                let edges = Edges {
+                    left: delimited.right.is_some(),
+                    right: false,
+                };
+                let lspace = self.items_before(&delimited.list, style, Some(edges));
                 let right = Spacing {
+                    lspace,
                     rspace: around.rspace,
                     ..Spacing::default()
                 };
-                self.fence(delimited.left, "prefix", left);
-                self.items(&delimited.list, style);
                 self.fence(delimited.right, "postfix", right);
                 self.push("</mrow>");
             }
@@ -584,23 +624,16 @@ impl Writer<'_> {
         let depth = self.depth;
         let style = match fraction.style {
             Some(set) => {
-                self.depth = level(set);
-                let mut element = String::new();
-                let _ = write!(
-                    element,
-                    "<mstyle displaystyle=\"{}\" scriptlevel=\"{}\">",
-                    set == Style::Display,
-                    self.depth
-                );
-                self.push(&element);
+                self.open_style(set);
                 set
             }
             None => style,
         };
-        let padding = if delimited {
-            ""
-        } else {
-            " style=\"padding-inline:0.12em\""
+        let padding = match (fraction.left, fraction.right) {
+            (None, None) => " style=\"padding-inline:0.12em\"",
+            (Some(_), None) => " style=\"padding-right:0.12em\"",
+            (None, Some(_)) => " style=\"padding-left:0.12em\"",
+            (Some(_), Some(_)) => "",
         };
         self.push("<mfrac");
         if let Some(thickness) = fraction.thickness {
@@ -898,15 +931,21 @@ fn is_single(list: &MathList) -> bool {
     }
 }
 
-/// Returns, for each item of a list, the space that TeX puts before it and where that space goes.
+/// Returns, for each item of a list and then for the `\right` delimiter that may close it, the
+/// space that TeX puts before it and where that space goes.
 ///
 /// The space between two atoms goes into the `rspace` of the first when it is an `mo` whose class
 /// causes the space, then into the `lspace` of the second when it starts with an `mo`, then into
 /// the `rspace` of the first, and otherwise into an `mspace` before the second. Explicit space and
-/// style changes between two atoms do not separate them, as rule 20 of Appendix G reads.
-fn spacing(list: &MathList, style: Style) -> Vec<Spacing> {
-    let mut spacing = vec![Spacing::default(); list.items.len()];
+/// style changes between two atoms do not separate them, as rule 20 of Appendix G reads. A
+/// `\middle` or `\right` delimiter counts as a close atom in the style that the list starts in,
+/// as TeX's `make_left_right` sets it. After a style change, the space before such a delimiter
+/// goes into its `lspace` or an `mspace` before it, which sit outside the change's `mstyle`.
+fn spacing(list: &MathList, style: Style, right: Option<Edges>) -> Vec<Spacing> {
+    let mut spacing = vec![Spacing::default(); list.items.len() + 1];
+    let enclosing = style;
     let mut style = style;
+    let mut restyled = false;
     let mut previous: Option<(usize, Class, Edges)> = None;
     for (index, item) in list.items.iter().enumerate() {
         let (class, after, edges) = match &item.kind {
@@ -914,31 +953,70 @@ fn spacing(list: &MathList, style: Style) -> Vec<Spacing> {
             ItemKind::Middle(_) => (Class::Close, Class::Open, Edges::default()),
             ItemKind::Style(new) => {
                 style = *new;
+                restyled = true;
                 continue;
             }
             ItemKind::Space(_) | ItemKind::Misplaced => continue,
         };
-        if let Some((before, before_class, before_edges)) = previous {
-            let width = before_class.spacing(class, style).mu();
-            let causes = matches!(
-                before_class,
-                Class::Op | Class::Bin | Class::Rel | Class::Punct | Class::Inner
+        if let Some(before) = previous {
+            let fence = matches!(item.kind, ItemKind::Middle(_));
+            let style = if fence { enclosing } else { style };
+            place(
+                &mut spacing,
+                before,
+                (index, class, edges),
+                style,
+                fence && restyled,
             );
-            if width != 0 {
-                if before_edges.right && causes {
-                    spacing[before].rspace = width;
-                } else if edges.left {
-                    spacing[index].lspace = width;
-                } else if before_edges.right {
-                    spacing[before].rspace = width;
-                } else {
-                    spacing[index].space = width;
-                }
-            }
         }
         previous = Some((index, after, edges));
     }
+    if let (Some(before), Some(edges)) = (previous, right) {
+        place(
+            &mut spacing,
+            before,
+            (list.items.len(), Class::Close, edges),
+            enclosing,
+            restyled,
+        );
+    }
     spacing
+}
+
+/// Puts the space between two atoms, each given by its index, its class and its edges, where
+/// [`spacing`] says it goes, or before the second when `outside` keeps it out of the first.
+fn place(
+    spacing: &mut [Spacing],
+    (before, before_class, before_edges): (usize, Class, Edges),
+    (index, class, edges): (usize, Class, Edges),
+    style: Style,
+    outside: bool,
+) {
+    let width = before_class.spacing(class, style).mu();
+    if width == 0 {
+        return;
+    }
+    if outside {
+        if edges.left {
+            spacing[index].lspace = width;
+        } else {
+            spacing[index].space = width;
+        }
+        return;
+    }
+    let causes = matches!(
+        before_class,
+        Class::Op | Class::Bin | Class::Rel | Class::Punct | Class::Inner
+    );
+    if before_edges.right && causes {
+        spacing[before].rspace = width;
+    } else if edges.left {
+        spacing[index].lspace = width;
+    } else if before_edges.right {
+        spacing[before].rspace = width;
+    } else {
+        spacing[index].space = width;
+    }
 }
 
 /// Returns whether the `mo` at each edge of an atom can carry the space beside it.
@@ -996,13 +1074,17 @@ fn level(style: Style) -> u8 {
     }
 }
 
-/// Returns the padding of the scripts of an extensible arrow, which are the kerns of 5 mu at the
-/// tail and 9 mu at the head that amsmath's `\ext@arrow` adds to the arrow's width.
+/// Returns the padding of the scripts of an extensible arrow.
+///
+/// amsmath's `\ext@arrow` makes the arrow 14 mu wider than its wider script and centers each
+/// script over it with a kern of 3 mu on the side of the arrow's head, which puts the script
+/// 5.5 mu from the tail of an arrow that fits it. The padding is therefore 5.5 mu at the tail and
+/// 8.5 mu at the head.
 fn arrow_padding(arrow: char) -> &'static str {
     if matches!(arrow, '←' | '⇐' | '↩' | '↞' | '↼' | '↽') {
-        "padding-left:0.5em;padding-right:0.2778em"
+        "padding-left:0.4722em;padding-right:0.3056em"
     } else {
-        "padding-left:0.2778em;padding-right:0.5em"
+        "padding-left:0.3056em;padding-right:0.4722em"
     }
 }
 
