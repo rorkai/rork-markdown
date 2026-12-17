@@ -51,6 +51,7 @@
 //! cluster that asks for neither, such as ❤ or 1.
 
 use std::collections::HashMap;
+use std::fmt;
 use std::sync::{PoisonError, RwLock};
 
 use icu_properties::CodePointSetData;
@@ -116,9 +117,18 @@ pub trait FallbackProvider {
 /// cache. An emoji sequence as long as 🧑🏻‍❤️‍💋‍🧑🏼 takes 35 bytes. Several threads can use the cache at
 /// the same time. A cache belongs to one provider, because the indices it holds are that
 /// provider's.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct FallbackCache {
     fonts: RwLock<FontsByBase>,
+}
+
+/// Prints none of the cached clusters, so that text from an earlier paragraph never reaches a log.
+impl fmt::Debug for FallbackCache {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("FallbackCache")
+            .finish_non_exhaustive()
+    }
 }
 
 /// The fonts for grapheme clusters on their own, keyed by the base font, then the language, which
