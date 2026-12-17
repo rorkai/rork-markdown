@@ -216,9 +216,9 @@ pub type RmdFallbackFontCallback = Option<
 /// `base_font` and `language` are as in `RmdFallbackFontCallback`, and `position` counts the
 /// fonts of the list from 0. `out_font` points to a `uint16_t` of the core that it has set to 0.
 /// The callback writes the index of the font at that position, which belongs to the same state,
-/// and returns true, or returns false when the list holds fewer fonts. The core treats an index
-/// that the state does not hold as no font. The language and `out_font` are valid only during the
-/// call.
+/// and returns true, or returns false when the list holds fewer fonts. The core passes over a
+/// position whose index the state does not hold, and asks about the next one. The language and
+/// `out_font` are valid only during the call.
 pub type RmdCascadeFontCallback = Option<
     unsafe extern "C" fn(
         context: *mut c_void,
@@ -965,13 +965,7 @@ impl ProviderFonts<'_> {
     /// Returns the font that a callback wrote to `font` when it returned true, after taking the
     /// state's fonts again.
     fn answer(&mut self, found: bool, font: u16) -> Option<u16> {
-        self.fonts = Arc::clone(
-            &self
-                .state
-                .fonts
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner),
-        );
+        self.refresh_fonts();
         found.then_some(font)
     }
 }
@@ -979,6 +973,16 @@ impl ProviderFonts<'_> {
 impl FallbackProvider for ProviderFonts<'_> {
     fn fonts(&self) -> &[FontInstance] {
         &self.fonts
+    }
+
+    fn refresh_fonts(&mut self) {
+        self.fonts = Arc::clone(
+            &self
+                .state
+                .fonts
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
     }
 
     fn fallback_font(&mut self, base: u16, language: Option<&str>, cluster: &str) -> Option<u16> {

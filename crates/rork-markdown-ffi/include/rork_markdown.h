@@ -259,9 +259,9 @@ typedef bool (*RmdFallbackFontCallback)(void *context,
  * `base_font` and `language` are as in `RmdFallbackFontCallback`, and `position` counts the
  * fonts of the list from 0. `out_font` points to a `uint16_t` of the core that it has set to 0.
  * The callback writes the index of the font at that position, which belongs to the same state,
- * and returns true, or returns false when the list holds fewer fonts. The core treats an index
- * that the state does not hold as no font. The language and `out_font` are valid only during the
- * call.
+ * and returns true, or returns false when the list holds fewer fonts. The core passes over a
+ * position whose index the state does not hold, and asks about the next one. The language and
+ * `out_font` are valid only during the call.
  */
 typedef bool (*RmdCascadeFontCallback)(void *context,
                                        uint16_t base_font,

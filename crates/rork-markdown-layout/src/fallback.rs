@@ -25,12 +25,20 @@
 //! Menlo has a glyph for ☺, and neither font maps U+FE0E or lists the sequence (iOS 27.2
 //! simulator, 2026-12-17).
 //!
-//! A cluster takes emoji presentation when U+FE0F follows its first character, and text
-//! presentation when U+FE0E does. Otherwise it takes emoji presentation when one of its
-//! characters has the `Emoji_Presentation` property, such as 😀 or a regional indicator, and text
-//! presentation when none has, such as ❤ or 1. A font fits a cluster's presentation when shaping
-//! gives the cluster a color glyph in emoji presentation, and only outline glyphs in text
-//! presentation, as [`Font::is_color_glyph`](crate::font::Font::is_color_glyph) tells them apart.
+//! A cluster asks for emoji presentation when U+FE0F follows its first character or one of its
+//! characters has the `Emoji_Presentation` property, such as 😀 or a regional indicator. It asks
+//! for text presentation when U+FE0E follows its first character. A font fits emoji presentation
+//! when shaping gives the cluster a color glyph, and text presentation when shaping gives it only
+//! outline glyphs, as [`Font::is_color_glyph`](crate::font::Font::is_color_glyph) tells them
+//! apart. Any glyphs fit another cluster, such as ❤ or 1, unless the cluster before it ends with a
+//! variation selector, which leaves it only outline glyphs. TextKit's font fixing keeps ❤ after 😀
+//! in Apple Color Emoji, but it moves ❤ after ❤️ to Zapf Dingbats, and it treats ✉ and ☀ the same
+//! way (macOS 27.0.1, 2026-12-17).
+//!
+//! Before shaping, only the tables tell whether a font can fit. A cluster keeps the fallback font
+//! of the cluster before it only when that font has color tables, if the cluster asks for emoji
+//! presentation, or has none, if it asks for text presentation. So in 😀✉☕ with U+FE0E after ✉,
+//! ☕ does not keep the outline font that ✉ takes.
 
 use std::collections::HashMap;
 use std::sync::{PoisonError, RwLock};
@@ -58,10 +66,13 @@ pub trait FallbackProvider {
     /// lives, and the methods below can add instances after it.
     ///
     /// A layout that shares a [`FallbackCache`] can find there an index that a call during
-    /// another layout added. It asks the provider again when this slice does not hold that
-    /// index, so after each call of the methods below the slice holds every instance that was
-    /// added before the call.
+    /// another layout added. When this slice does not hold that index, the layout calls
+    /// [`Self::refresh_fonts`] and looks again.
     fn fonts(&self) -> &[FontInstance];
+
+    /// Brings [`Self::fonts`] up to date with the instances that calls during other layouts
+    /// added. The default does nothing, for a provider whose fonts never fall behind.
+    fn refresh_fonts(&mut self) {}
 
     /// Returns the index of the font that the platform picks for `cluster` when the font at
     /// `base` cannot show it, as Core Text's `CTFontCreateForStringWithLanguage` picks one, or
@@ -76,8 +87,8 @@ pub trait FallbackProvider {
     /// `CTFontCopyDefaultCascadeListForLanguages` gives the list, or `None` past its end.
     ///
     /// The layout asks about the positions in order from 0 until a font covers the cluster, this
-    /// method returns `None` or it has asked about 256 positions. An index that [`Self::fonts`]
-    /// does not hold counts as `None`.
+    /// method returns `None` or it has asked about 256 positions. It passes over a position whose
+    /// index [`Self::fonts`] does not hold, and asks about the next one.
     fn cascade_font(&mut self, base: u16, language: Option<&str>, position: usize) -> Option<u16>;
 }
 
@@ -161,16 +172,15 @@ impl Fallback<'_> {
     ///
     /// That is the provider's font when it covers the whole cluster or is a last-resort font, and
     /// otherwise the first font of the cascade list that covers the cluster. When none does, it
-    /// is the provider's font, or `base` when the provider gave none. A font in the cache that
-    /// the provider's fonts do not hold yet, because a call during another layout added it,
-    /// counts as missing from the cache.
+    /// is the provider's font, or `base` when the provider gave none. When the cache holds a font
+    /// for the cluster, which a call during another layout may have added, the provider refreshes
+    /// its fonts to take it. A font that they still do not hold counts as missing from the cache.
     pub(crate) fn alone(&mut self, base: u16, cluster: &str) -> u16 {
         let Some(cache) = self.cache else {
             return base;
         };
-        if let Some(font) = cache
-            .get(base, self.language, cluster)
-            .filter(|&font| self.holds(font))
+        if let Some(font) = cache.get(base, self.language, cluster)
+            && self.holds_refreshed(font)
         {
             return font;
         }
@@ -188,7 +198,11 @@ impl Fallback<'_> {
             _ => self.cascade_font(base, cluster).or(picked).unwrap_or(base),
         };
         let kept = cache.insert(base, self.language, cluster, font);
-        if self.holds(kept) { kept } else { font }
+        if self.holds_refreshed(kept) {
+            kept
+        } else {
+            font
+        }
     }
 
     /// Returns the first font of the cascade list of the font at `base` that covers `cluster`.
@@ -210,6 +224,15 @@ impl Fallback<'_> {
     /// Returns whether the provider holds a font at `index`.
     fn holds(&self, index: u16) -> bool {
         usize::from(index) < self.provider.fonts().len()
+    }
+
+    /// Returns whether the provider holds a font at `index`, after it refreshes its fonts when it
+    /// does not hold one at first.
+    fn holds_refreshed(&mut self, index: u16) -> bool {
+        if !self.holds(index) {
+            self.provider.refresh_fonts();
+        }
+        self.holds(index)
     }
 }
 
@@ -268,27 +291,45 @@ fn lists(font: &Font, base: char, selector: char) -> bool {
 ///
 /// Every such character lies in one of three blocks of 256 code points, so most characters skip
 /// the property's lookup.
-fn is_variation_selector(character: char) -> bool {
+pub(crate) fn is_variation_selector(character: char) -> bool {
     matches!(u32::from(character) >> 8, 0x18 | 0xFE | 0xE01)
         && CodePointSetData::new::<VariationSelector>().contains(character)
 }
 
-/// Returns whether a grapheme cluster takes emoji presentation, as the module's documentation
-/// defines it.
-pub(crate) fn is_emoji(cluster: &str) -> bool {
+/// Returns whether the tables of `font` let it fit the presentation of a grapheme cluster before
+/// shaping, as the module's documentation defines it. `after_selector` tells whether the cluster
+/// before it ends with a variation selector.
+pub(crate) fn may_fit(font: &Font, cluster: &str, after_selector: bool) -> bool {
+    wants_color(cluster, after_selector).is_none_or(|color| color == font.has_color_tables())
+}
+
+/// Returns whether glyphs that hold a color glyph, when `color` is true, or only outline glyphs
+/// fit the presentation of a grapheme cluster. `after_selector` tells whether the cluster before
+/// it ends with a variation selector.
+pub(crate) fn fits(color: bool, cluster: &str, after_selector: bool) -> bool {
+    wants_color(cluster, after_selector).is_none_or(|wanted| wanted == color)
+}
+
+/// Returns `Some(true)` when a grapheme cluster asks for a color glyph, `Some(false)` when it asks
+/// for outline glyphs only, and `None` when any glyphs fit it, as the module's documentation
+/// defines them.
+fn wants_color(cluster: &str, after_selector: bool) -> Option<bool> {
     match cluster.chars().nth(1) {
-        Some('\u{FE0E}') => false,
-        Some('\u{FE0F}') => true,
-        _ => cluster.chars().any(|character| {
-            character >= FIRST_EMOJI_PRESENTATION
-                && CodePointSetData::new::<EmojiPresentation>().contains(character)
-        }),
+        Some('\u{FE0E}') => Some(false),
+        Some('\u{FE0F}') => Some(true),
+        _ if cluster.chars().any(has_emoji_presentation) => Some(true),
+        _ => after_selector.then_some(false),
     }
 }
 
-/// The first character with the `Emoji_Presentation` property, ⌚, which lets text before it skip
-/// the property's lookup.
-const FIRST_EMOJI_PRESENTATION: char = '\u{231A}';
+/// Returns whether `character` has the `Emoji_Presentation` property.
+///
+/// In the Unicode data of `icu_properties` 2.4, every such character lies from U+231A to U+2BFF or
+/// from U+1F000 on, so the characters of most scripts skip the property's lookup.
+fn has_emoji_presentation(character: char) -> bool {
+    matches!(character, '\u{231A}'..='\u{2BFF}' | '\u{1F000}'..)
+        && CodePointSetData::new::<EmojiPresentation>().contains(character)
+}
 
 /// Returns whether a character draws nothing of its own, so a font covers it without a glyph.
 fn needs_no_glyph(character: char) -> bool {

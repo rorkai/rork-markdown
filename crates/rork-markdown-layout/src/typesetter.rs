@@ -104,7 +104,7 @@ use crate::display_list::{
 };
 use crate::fallback::{
     Fallback, FallbackCache, FallbackProvider, FixedFonts, covers_character, covers_with_selectors,
-    is_emoji,
+    fits, is_variation_selector, may_fit,
 };
 use crate::shape::{self, FontInstance, FontMatrix, SegmentProperties, ShapedGlyph};
 
@@ -323,11 +323,12 @@ impl Typesetter {
     /// covers a cluster or fits its presentation, and what more a font that a cluster keeps
     /// needs. A cluster keeps the font of its run when that font covers it. Otherwise it keeps the
     /// font of the cluster before it, when both clusters have the same font in their runs and the
-    /// earlier cluster took a fallback font that covers this one. Otherwise it takes the font for
-    /// it on its own, which `cache` keeps for the run's font, `style.language` and the cluster's
-    /// text. That font is the one that the provider picks when it covers the whole cluster or is a
-    /// last-resort font, then the first font that covers it among the first 256 of the run font's
-    /// cascade list, then the one that the provider picks, and otherwise the run's font.
+    /// earlier cluster took a fallback font that covers this one and whose tables can fit its
+    /// presentation. Otherwise it takes the font for it on its own, which `cache` keeps for the
+    /// run's font, `style.language` and the cluster's text. That font is the one that the
+    /// provider picks when it covers the whole cluster or is a last-resort font, then the first
+    /// font that covers it among the first 256 of the run font's cascade list, then the one that
+    /// the provider picks, and otherwise the run's font.
     ///
     /// After shaping, a cluster whose glyphs hold the missing glyph, glyph 0, or do not fit its
     /// presentation takes the font for it on its own, and keeps it whatever its glyphs in that
@@ -522,11 +523,11 @@ impl Typesetter {
                 } else {
                     match previous {
                         Some((base, font))
-                            if base == run.font
-                                && covers_with_selectors(
-                                    &fallback.instance(font).font,
-                                    cluster,
-                                ) =>
+                            if base == run.font && {
+                                let kept = &fallback.instance(font).font;
+                                covers_with_selectors(kept, cluster)
+                                    && may_fit(kept, cluster, ends_with_selector(text, start))
+                            } =>
                         {
                             font
                         }
@@ -617,7 +618,7 @@ impl Typesetter {
                         .find(|&offset| self.analysis.is_grapheme_boundary(offset))
                         .unwrap_or(end);
                     let cluster = &text[bytes(&(grapheme..grapheme_end))];
-                    if missing || color != is_emoji(cluster) {
+                    if missing || !fits(color, cluster, ends_with_selector(text, grapheme)) {
                         self.refits.push((grapheme..grapheme_end, item.font));
                     }
                     grapheme = grapheme_end;
@@ -3045,6 +3046,14 @@ impl<'a> GraphemeStarts<'a> {
         self.known.set((found, offset));
         found
     }
+}
+
+/// Returns whether the character before `offset` is a variation selector.
+fn ends_with_selector(text: &str, offset: u32) -> bool {
+    text[..index(offset)]
+        .chars()
+        .next_back()
+        .is_some_and(is_variation_selector)
 }
 
 /// Adds a run for the text in `range` to `runs`, joining it to the last run when that run ends

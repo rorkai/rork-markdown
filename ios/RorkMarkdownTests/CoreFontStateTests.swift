@@ -613,6 +613,12 @@ struct FallbackSample: CustomTestStringConvertible, Sendable {
         FallbackSample(name: "a bare heart after an emoji", text: "😀❤"),
         FallbackSample(name: "a bare sun after an emoji", text: "😀☀"),
         FallbackSample(name: "a bare heart after a flag", text: "🇯🇵❤"),
+        FallbackSample(name: "a coffee cup after an envelope after an emoji", text: "😀✉☕"),
+        FallbackSample(
+            name: "a coffee cup after an envelope in text presentation after an emoji",
+            text: "😀✉︎☕",
+            shapesLikeCoreText: false
+        ),
         FallbackSample(name: "Han after Hangul and an emoji", text: "가♨️漢"),
         FallbackSample(name: "Han after a private use character", text: "\u{E000}你好世界"),
         FallbackSample(
