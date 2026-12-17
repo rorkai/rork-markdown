@@ -734,6 +734,11 @@ package final class MarkdownSurfaceView: UIView {
             releaseTextLayer()
             return false
         }
+        let grownArea = CGRect(x: bounds.minX, y: top, width: bounds.width, height: bottom - top)
+        guard !drawnUnits(in: grownArea, of: reply, scale: scale).isEmpty else {
+            releaseTextLayer()
+            return true
+        }
         if textLayer != nil, let drawn = textLayerContent {
             let needed = visible.insetBy(dx: 0, dy: -verticalMargin / 4).intersection(replyArea)
             if needed.isNull || (drawn.area.minY <= needed.minY && drawn.area.maxY >= needed.maxY),
@@ -741,11 +746,6 @@ package final class MarkdownSurfaceView: UIView {
             {
                 return true
             }
-        }
-        let grownArea = CGRect(x: bounds.minX, y: top, width: bounds.width, height: bottom - top)
-        guard !drawnUnits(in: grownArea, of: reply, scale: scale).isEmpty else {
-            releaseTextLayer()
-            return true
         }
         let area = CGRect(
             x: bounds.minX,

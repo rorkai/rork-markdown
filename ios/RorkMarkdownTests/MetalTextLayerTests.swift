@@ -265,8 +265,9 @@ func surfaceThatADrawableCanHoldDrawsWithMetal() async throws {
         frame: CGRect(x: 0, y: 0, width: window.bounds.width, height: 0)
     )
     surface.drawsTextWithMetal = true
+    surface.traitOverrides.displayScale = 3
     window.addSubview(surface)
-    let maximumSide = MetalTextLayer.maximumSide(scale: surface.traitCollection.displayScale)
+    let maximumSide = MetalTextLayer.maximumSide(scale: 3)
     let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
     var text = Array(repeating: LayoutSamples.latin, count: 50).joined(separator: "\n\n")
     document.update(text: text, isComplete: true)
@@ -284,8 +285,8 @@ func surfaceThatADrawableCanHoldDrawsWithMetal() async throws {
 }
 
 @MainActor
-@Test("A view creates no text layer for text that lies only past the margins of the visible area")
-func textLayerWaitsForTextWithinTheMargins() async throws {
+@Test("A view holds a text layer only while text lies within the margins of the visible area")
+func textLayerNeedsTextWithinTheMargins() async throws {
     try await loadSharedGlyphRenderer()
     let code = (1...20).map { "let line\($0) = \($0)" }.joined(separator: "\n")
     let paragraphs = Array(repeating: LayoutSamples.latin, count: 10).joined(separator: "\n\n")
@@ -318,6 +319,10 @@ func textLayerWaitsForTextWithinTheMargins() async throws {
     scrollView.contentOffset.y = textTop + 100
     surface.layoutIfNeeded()
     #expect(surface.textLayer != nil)
+
+    scrollView.contentOffset.y = textTop - 10
+    surface.layoutIfNeeded()
+    #expect(surface.textLayer == nil)
 }
 
 @MainActor
