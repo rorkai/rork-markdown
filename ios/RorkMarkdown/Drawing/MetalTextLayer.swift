@@ -421,81 +421,33 @@ package final class MetalTextLayer: CAMetalLayer {
     /// text. The method draws the newest content, even before the layer draws it, so a snapshot
     /// after a layout pass shows the text of that pass. The drawing clips to the layer's bounds,
     /// as the drawable does. If a new frame waits, the drawing moves to that frame and clips to
-    /// it instead. A snapshot of the superlayer then shows the
-    /// text where the next drawable puts it, and a context that covers only the layer's bounds
-    /// can miss the text.
+    /// it instead. A snapshot of the superlayer then shows the text where the next drawable puts
+    /// it, and a context that covers only the layer's bounds can miss the text.
+    ///
+    /// If the layer has a transform, where setting ``frame`` puts it depends on the transform.
+    /// So while a new frame waits, the method draws the content that the layer last drew, at
+    /// the bounds.
     package override func render(in ctx: CGContext) {
-        let (content, pendingFrame) = drawing.withLock {
-            ($0.pendingContent ?? $0.content, $0.pendingFrame?.frame)
+        let drawing = drawing.withLock { $0 }
+        var content = drawing.pendingContent ?? drawing.content
+        var area = bounds
+        if let pendingFrame = drawing.pendingFrame?.frame {
+            if CATransform3DIsIdentity(transform) {
+                let frame = frame
+                area.origin.x += pendingFrame.minX - frame.minX
+                area.origin.y += pendingFrame.minY - frame.minY
+                area.size = pendingFrame.size
+            } else {
+                content = drawing.content
+            }
         }
         ctx.saveGState()
         defer { ctx.restoreGState() }
-        let area = pendingFrame.map(area(at:)) ?? bounds
         ctx.clip(to: area)
         ctx.translateBy(x: area.minX - bounds.minX, y: area.minY - bounds.minY)
         content.traits.performAsCurrent {
             GlyphRenderer.draw(content.runs, rectangles: content.rectangles, in: ctx)
         }
-    }
-
-    /// Returns the area in the layer's current coordinates that the layer covers once its frame
-    /// becomes `frame`.
-    ///
-    /// ``frame`` is the box around the transformed bounds. Setting it gives the bounds the size
-    /// whose transformed box has the frame's size, and moves the layer so that the box starts at
-    /// the frame's origin. The method finds the same size and position. If no size fits, as for
-    /// a turn of 45 degrees, it keeps the current size.
-    ///
-    /// - Parameter frame: The frame in the superlayer's coordinates.
-    /// - Returns: The area, which is the bounds if `frame` is the current frame.
-    private func area(at frame: CGRect) -> CGRect {
-        let transform = affineTransform()
-        let size = boundsSize(forFrameSize: frame.size, transform: transform) ?? bounds.size
-        let currentFrame = self.frame
-        let currentBoxOrigin = boxOrigin(ofBoundsSize: bounds.size, transform: transform)
-        let boxOrigin = boxOrigin(ofBoundsSize: size, transform: transform)
-        let move = CGSize(
-            width: frame.minX - currentFrame.minX - (boxOrigin.x - currentBoxOrigin.x),
-            height: frame.minY - currentFrame.minY - (boxOrigin.y - currentBoxOrigin.y)
-        ).applying(transform.inverted())
-        return CGRect(
-            x: bounds.minX + anchorPoint.x * (bounds.width - size.width) + move.width,
-            y: bounds.minY + anchorPoint.y * (bounds.height - size.height) + move.height,
-            width: size.width,
-            height: size.height
-        )
-    }
-
-    /// Returns the bounds size whose box after the transform has the given size, or `nil` if no
-    /// size has.
-    private func boundsSize(
-        forFrameSize frameSize: CGSize,
-        transform: CGAffineTransform
-    ) -> CGSize? {
-        let (a, b, c, d) = (abs(transform.a), abs(transform.b), abs(transform.c), abs(transform.d))
-        let determinant = a * d - b * c
-        guard abs(determinant) > 1e-9 else {
-            return nil
-        }
-        return CGSize(
-            width: max(0, (d * frameSize.width - c * frameSize.height) / determinant),
-            height: max(0, (a * frameSize.height - b * frameSize.width) / determinant)
-        )
-    }
-
-    /// Returns the origin of the box around bounds of the given size after the transform,
-    /// relative to the layer's position.
-    private func boxOrigin(ofBoundsSize size: CGSize, transform: CGAffineTransform) -> CGPoint {
-        let rect = CGRect(
-            x: -anchorPoint.x * size.width,
-            y: -anchorPoint.y * size.height,
-            width: size.width,
-            height: size.height
-        )
-        var linear = transform
-        linear.tx = 0
-        linear.ty = 0
-        return rect.applying(linear).origin
     }
 
     /// Draws the content into the next drawable and presents it with the transaction.

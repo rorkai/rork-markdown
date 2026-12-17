@@ -661,13 +661,10 @@ func textLayerCopiesRenderTheLayersText() async throws {
 
 @MainActor
 @Test(
-    "A transformed text layer renders the same snapshot while a new frame waits as after it",
-    arguments: [(0.5, 0.0), (1.0, 0.5)]
+    "A text layer's snapshot while a new frame waits matches the commit, or the screen if transformed",
+    arguments: [(1.0, 0.0), (0.5, 0.0), (1.0, 0.5)]
 )
-func transformedTextLayerRendersTheSameSnapshotWhileAFrameWaits(
-    scale: CGFloat,
-    shear: CGFloat
-) async throws {
+func textLayerSnapshotWhileAFrameWaits(scale: CGFloat, shear: CGFloat) async throws {
     try await loadSharedGlyphRenderer()
     let text = "A paragraph that wraps onto a second line, because it is longer than the view."
     let hosted = try await HostedSurface(text: text, drawsTextWithMetal: true)
@@ -686,34 +683,25 @@ func transformedTextLayerRendersTheSameSnapshotWhileAFrameWaits(
         layer.transform = CATransform3DIdentity
         hosted.surface.layer.sublayerTransform = CATransform3DIdentity
     }
+    let isTransformed = !CATransform3DIsIdentity(layer.transform)
     let pixels = hosted.renderedPixels()
     #expect(stride(from: 3, to: pixels.count, by: 4).count { pixels[$0] > 0 } > 1_000)
 
-    layer.setFrame(layer.frame, scale: layer.contentsScale + 1)
-    #expect(layer.waitsForDrawable)
-    #expect(hosted.renderedPixels() == pixels)
-    CATransaction.flush()
-    #expect(!layer.waitsForDrawable)
-    #expect(hosted.renderedPixels() == pixels)
-
-    layer.setFrame(layer.frame.offsetBy(dx: 0, dy: 32), scale: layer.contentsScale)
-    #expect(layer.waitsForDrawable)
-    let movedPixels = hosted.renderedPixels()
-    CATransaction.flush()
-    #expect(!layer.waitsForDrawable)
-    #expect(movedPixels != pixels)
-    #expect(hosted.renderedPixels() == movedPixels)
-
-    let frame = layer.frame
-    layer.setFrame(
-        CGRect(x: frame.minX, y: frame.minY, width: frame.width * 0.6, height: frame.height - 64),
-        scale: layer.contentsScale
-    )
-    #expect(layer.waitsForDrawable)
-    let resizedPixels = hosted.renderedPixels()
-    CATransaction.flush()
-    #expect(!layer.waitsForDrawable)
-    #expect(hosted.renderedPixels() == resizedPixels)
+    let frames: [(CGRect) -> CGRect] = [
+        { $0 },
+        { $0.offsetBy(dx: 0, dy: 32) },
+        { CGRect(x: $0.minX, y: $0.minY, width: $0.width * 0.6, height: $0.height - 64) },
+    ]
+    for (index, nextFrame) in frames.enumerated() {
+        let shownPixels = hosted.renderedPixels()
+        let scale = layer.contentsScale + (index == 0 ? 1 : 0)
+        layer.setFrame(nextFrame(layer.frame), scale: scale)
+        #expect(layer.waitsForDrawable)
+        let waitingPixels = hosted.renderedPixels()
+        CATransaction.flush()
+        #expect(!layer.waitsForDrawable)
+        #expect(waitingPixels == (isTransformed ? shownPixels : hosted.renderedPixels()))
+    }
 }
 
 /// The pixels that `render(in:)` of a layer draws at a scale of 1 into a context with room
