@@ -85,6 +85,7 @@ $a } c$
 $$a$$
 $$a^2_n$$
 $$\int a$$
+$$\int'_i a$$
 $$\int_0^1 a$$
 $$\oint_C a$$
 $$\sum\nolimits_{n=1}^m a$$

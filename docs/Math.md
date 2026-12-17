@@ -359,7 +359,7 @@ It is a crate of its own because the web's WebAssembly build needs it without th
 
 A `math` module of the layout crate typesets math lists by TeX's rules in Appendix G. The OpenType MATH table supplies the font parameters that TeX reads from its math fonts, glyph variants and assemblies, and leaves classes, spacing and line breaking to the engine ([OpenType 1.9.1](https://learn.microsoft.com/en-us/typography/opentype/spec/math), read 2026-12-15). Where TeX's rules need a parameter that has a MATH counterpart, the module takes the mapping that MathML Core uses for fractions, radicals, scripts, limits and stretched operators ([MathML Core](https://w3c.github.io/mathml-core/), Editor's Draft of 2026-11-30, read 2026-12-15).
 
-TeX and MathML Core differ, and TeX decides each difference for native layout.
+TeX and MathML Core differ, and TeX decides each difference for native layout. Where TeX's rules assume the metric files of its own fonts, the module sets an OpenType font as XeTeX does ([xetex.web](https://github.com/TeX-Live/xetex/blob/master/source/texk/web2c/xetexdir/xetex.web), read 2026-12-17).
 
 | Difference | TeX, which the native layout follows | MathML Core |
 | --- | --- | --- |

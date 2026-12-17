@@ -50,6 +50,9 @@ $\operatorname{rank} A$	width	+0.0150	operator kerning
 $\operatorname{rank} A$	x of glyph 1	+0.0155	operator kerning
 $\operatorname{arg\,max} a$	width	+0.0416	operator space
 $\operatorname{arg\,max} a$	x of glyph 3	+0.0417	operator space
+$$\int'_i a$$	width	+0.0140	italic correction
+$$\int'_i a$$	x of glyph 3	+0.0140	italic correction
+$$\int'_i a$$	y of glyph 2	-0.0480	drop size
 $$\int_0^1 a$$	y of glyph 1	-0.0480	drop size
 $$\int_0^1 a$$	y of glyph 2	-0.0690	drop size
 $$\oint_C a$$	width	-0.0058	large operator scripts, italic correction

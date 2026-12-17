@@ -12,24 +12,24 @@
 //! as TeX's do.
 //!
 //! The space between two atoms is TeX's table in chapter 18 of The `TeXbook`, which
-//! [`Class::spacing`](rork_markdown_math::Class::spacing) gives, at the size of the second atom.
-//! A change of style such as `\displaystyle` leaves the style uncramped, as in TeX. A character
-//! that has no subscript is followed by its italic correction, which TeX adds as a kern, and a
-//! superscript after a character with a subscript moves right by that correction instead.
-//! Scripts follow rule 18 with the table's parameters in place of TeX's, and they shift by the
-//! baseline drops, taken at the size of the scripts, only when the nucleus is not a single
-//! character. An operator from a single character takes its first variant at least as tall as
+//! [`Class::spacing`](rork_markdown_math::Class::spacing) gives, at the size of the second atom. A
+//! change of style such as `\displaystyle` leaves the style uncramped, as in TeX. A character that
+//! has no subscript is followed by its italic correction, which TeX adds as a kern, and a
+//! superscript after a character with a subscript moves right by that correction instead. Scripts
+//! follow rule 18 with the table's parameters in place of TeX's, and they shift by the baseline
+//! drops, taken at the size of the scripts, only when the nucleus is not a single character. An
+//! operator from a single character takes its first variant at least as tall as
 //! `DisplayOperatorMinHeight` in display style and is centered on the math axis in every style, as
 //! rule 13 asks, which also makes it a box whose scripts shift by the drops. It takes no italic
 //! correction after it, as `XeTeX` sets an operator of an OpenType font, so its subscript moves
-//! left by the correction and a superscript over a subscript stays right of it by the
-//! correction. Primes at the start
-//! of a superscript stay on the baseline after the nucleus, because Unicode's prime characters
-//! already sit high, and the rest of the superscript and the subscript attach to the nucleus and
-//! its primes together, as the math crate's MathML writes them. The name of an operator shapes
-//! each run of letters as one text with the font's `math` script. The module reads no math
-//! kerning. An item that the math list marks as misplaced or undefined shows its source in
-//! upright letters of the math font, which a renderer draws in the error style.
+//! left by the correction and a superscript over a subscript stays right of it by the correction.
+//! Primes at the start of a superscript stay on the baseline after the nucleus, because Unicode's
+//! prime characters already sit high, and the rest of the superscript and the subscript attach to
+//! the nucleus and its primes together, as the math crate's MathML writes them, so the subscript of
+//! an operator with primes keeps its place after them. The name of an operator shapes each run of
+//! letters as one text with the font's `math` script. The module reads no math kerning. An item
+//! that the math list marks as misplaced or undefined shows its source in upright letters of the
+//! math font, which a renderer draws in the error style.
 //!
 //! [`MathFont::lay_out`] returns [`Error::Unsupported`] for a formula that holds something that
 //! the module does not typeset yet.

@@ -206,7 +206,7 @@ impl Typesetter<'_> {
             .and_then(|items| items.get(primes..))
             .filter(|items| primes == 0 || !items.is_empty());
         if is_operator_character(atom) {
-            if atom.subscript.is_some() {
+            if atom.subscript.is_some() && primes == 0 {
                 nucleus.width -= nucleus.italic_correction;
             } else {
                 nucleus.italic_correction = 0.0;
