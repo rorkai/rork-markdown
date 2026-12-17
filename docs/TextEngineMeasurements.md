@@ -287,7 +287,13 @@ The renderer never opens a blit encoder. Each frame encodes one render pass and 
 
 The footprint while the reply scrolls includes this memory, so the bar counts it. A reply at rest stops drawing, and the driver should then give the memory back. The next run on the phone reads the graphics ledger every second for 30 seconds after the scroll stops, to show how long that takes while the renderer's queue lives. If it takes much longer than a second, the change to measure is releasing the queue at rest.
 
-The path to the bar is a projection, not a measurement. Step 3 takes TextKit's 29.8 MB of layouts out of the Metal arm, and the memory budget allows the layouts of step 3 a third of that, 9.9 MB. From the 61.7 MB gap of the second run, that leaves 41.8 MB at the end of the scroll, 1.8 MB over the bar. The code card's tile holds 8.0 MB of it. If card text drew without drawables of its own, the gap would be 33.8 MB, 6.2 MB under the bar, but [Code blocks](TextEngine.md#code-blocks) rules out the surface's layer for it today. A Metal layer of the card's own would hold two drawables of the card's visible 370 by 478 points when a run ends, about 12 MB, which is more than the tile. A margin only on the side that the scroll moves toward would save about 5.7 MB of drawables and leave 36.1 MB. The run of step 3 on the phone settles which of these the bar needs.
+The path to the bar is a projection, not a measurement. Step 3 takes TextKit's 29.8 MB of layouts out of the Metal arm, and the memory budget caps the layouts of step 3 at a third of that, 9.9 MB. If they take the whole cap, the 61.7 MB gap of the second run ends at 41.8 MB, 1.8 MB over the bar. That is within the projection's uncertainty, because the cap is a limit and not an estimate. If the run of step 3 misses the bar, these are the options, in the order to try them.
+
+1. A margin only on the side that the scroll moves toward saves about 5.7 MB of drawables and leaves 36.1 MB. It needs no change to the design.
+2. Card text that draws without drawables of its own takes the card's 8.0 MB tile out and leaves 33.8 MB. [Code blocks](TextEngine.md#code-blocks) rules out the surface's layer for it today, so it needs a change to the design.
+3. A Metal layer of the card's own, the other choice that [Code blocks](TextEngine.md#code-blocks) lists, would hold two drawables of the card's visible 370 by 478 points when a run ends. They take about 12 MB, more than the tile, so it does not lower the gap.
+
+The run of step 3 on the phone decides which of these the bar needs.
 
 ## Prototype
 
