@@ -17,7 +17,7 @@ It is written for a reader who knows TeX and how math fonts work but does not kn
 | [Math lists](#math-lists) | A new crate, `rork-markdown-math`, parses TeX into TeX's math lists and writes MathML and the accessibility tree. It has no dependencies and builds for WebAssembly. |
 | [Layout](#layout) | A `math` module of the layout crate typesets math lists with the OpenType MATH table. TeX's rules decide every difference between TeX and MathML Core. |
 | [Font](#the-math-font) | STIX Two Math 2.13 build 171, under the SIL Open Font License, at the size that matches its x-height to the text's. iOS uses the copy that the system ships, and Android and the web bundle it. |
-| [Text engine](#requests-to-the-text-engine) | Eleven numbered requests to the engine and the display list, which the authors of #76 accept or reject one by one. |
+| [Text engine](#requests-to-the-text-engine) | Eleven numbered requests to the engine and the display list. [TextEngine.md](TextEngine.md#math) accepts all of them, and the change that adds math to DisplayList.md specifies requests 5 and 6. |
 | [Drawing](#drawing) | iOS and Android draw a formula from the display list like any other text. The web writes MathML Core with TeX's spacing. |
 | [Accessibility](#accessibility) | VoiceOver reads each formula as an `AXMathExpression`, TalkBack reads a spoken form, and the web exposes MathML. |
 | [Selection and copy](#selection-and-copy) | A formula selects as one unit and copies as its TeX source with its delimiters. |
@@ -435,7 +435,7 @@ An app can name any font with a MATH table, as [Turning math on and off](#turnin
 
 ## Requests to the text engine
 
-Math needs a new kind of input to the engine and new items in the display list. These are the requests, numbered so the authors of #76 can accept or reject each one. TextEngine.md says today that images and math keep rendering as text, and that the platform supplies the size of every attachment, so requests 3 and 4 change it.
+Math needs a new kind of input to the engine and new items in the display list. These are the requests, numbered so the engine's design can answer each one. [TextEngine.md](TextEngine.md#math) accepts all eleven and says how the engine meets each. Requests 5 and 6 change the display list format, so the change that adds math to [DisplayList.md](DisplayList.md) specifies them.
 
 1. Font instances of the math font at the sizes the math module computes, with `ssty` off in display and text styles, its first alternate in script style and its second in scriptscript style, and the font's tables, MATH included, through the font provider. On iOS the provider serves the system's build 171, and on Android the bundled file.
 2. Text styles and color roles in the theme for math and for math errors, and the name of the math font.
