@@ -253,14 +253,24 @@ impl<'a> Parser<'a> {
                 ' ' | '\t' | '\n' | '\r' => {
                     self.bump();
                 }
-                '%' => {
-                    while let Some(character) = self.bump() {
-                        if character == '\n' {
-                            break;
-                        }
-                    }
-                }
+                '%' => self.skip_comment(),
                 _ => break,
+            }
+        }
+    }
+
+    /// Reads a comment from its `%` through the end of its line, which LF, CR or CR LF ends.
+    fn skip_comment(&mut self) {
+        while let Some(character) = self.bump() {
+            match character {
+                '\n' => break,
+                '\r' => {
+                    if self.peek() == Some('\n') {
+                        self.bump();
+                    }
+                    break;
+                }
+                _ => {}
             }
         }
     }
@@ -440,14 +450,7 @@ impl<'a> Parser<'a> {
         match token {
             Token::Character(character) => {
                 push_character(items, character, range, font);
-                while self.rest().starts_with('\u{338}') {
-                    let start = self.position;
-                    self.bump();
-                    let overlay = start..self.position;
-                    if !cross_out_previous(items, &overlay) {
-                        push_character(items, '\u{338}', overlay, font);
-                    }
-                }
+                self.overlays(items, font);
             }
             Token::Begin => {
                 let (list, _) = self.group(font, true);
@@ -462,6 +465,7 @@ impl<'a> Parser<'a> {
             Token::Word(name) => {
                 if !self.command(items, name, range.clone(), font) {
                     push_symbol_command(items, name, range, font);
+                    self.overlays(items, font);
                 }
             }
             Token::ControlSymbol(character) => push_control_symbol(items, character, range, font),
@@ -489,6 +493,19 @@ impl<'a> Parser<'a> {
             self.position = position;
         }
         closes
+    }
+
+    /// Reads each U+0338 COMBINING LONG SOLIDUS OVERLAY right after a symbol, which crosses out
+    /// that symbol, so that an argument of one symbol keeps its overlay.
+    fn overlays(&mut self, items: &mut Vec<Item>, font: Font) {
+        while self.rest().starts_with('\u{338}') {
+            let start = self.position;
+            self.bump();
+            let overlay = start..self.position;
+            if !cross_out_previous(items, &overlay) {
+                push_character(items, '\u{338}', overlay, font);
+            }
+        }
     }
 
     /// Reads a group whose `{` the parser has read, and returns its list with whether its `}`
@@ -649,9 +666,12 @@ impl<'a> Parser<'a> {
             );
             remaining -= used;
         }
+        let mut closed = true;
         if self.peek_token() == Some(Token::Superscript) {
             self.token();
-            superscript.extend(self.argument(font).items);
+            let (argument, argument_closed) = self.read_argument(font, true);
+            superscript.extend(argument.items);
+            closed = argument_closed;
         }
         let end = self.position;
         let reuse = matches!(
@@ -672,7 +692,7 @@ impl<'a> Parser<'a> {
         }) = items.last_mut()
         {
             let mut list = MathList { items: superscript };
-            settle_classes(&mut list, true);
+            settle_classes(&mut list, closed);
             atom.superscript = Some(list);
             item_range.end = end;
         }
@@ -972,8 +992,7 @@ fn push_control_symbol(items: &mut Vec<Item>, character: char, range: Range<usiz
 
 /// Crosses out the symbol just before U+0338 COMBINING LONG SOLIDUS OVERLAY at `range`, which
 /// joins that symbol's range as `\not` does, and returns `false` when no symbol without scripts
-/// ends where the overlay starts. The overlay is read together with the character before it, so
-/// an argument of one character keeps its overlay.
+/// ends where the overlay starts.
 fn cross_out_previous(items: &mut [Item], range: &Range<usize>) -> bool {
     let Some(Item {
         kind: ItemKind::Atom(atom),

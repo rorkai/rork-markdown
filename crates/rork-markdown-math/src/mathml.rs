@@ -423,14 +423,16 @@ impl Writer<'_> {
     /// Writes a symbol as an `mi`, an `mn` or an `mo`.
     ///
     /// A letter in TeX's default italic stays as it is in its `mi`, which MathML Core sets in
-    /// italic itself. A letter that TeX sets upright and Core would set in italic, such as an
+    /// italic itself, and becomes its italic character in an `mo`, which Core leaves upright. A letter that TeX sets upright and Core would set in italic, such as an
     /// uppercase Greek letter, carries `mathvariant="normal"`. An operator that TeX's rules turned
     /// into an ord atom, such as the minus sign of `-x`, is a prefix `mo`.
     fn symbol(&mut self, symbol: Symbol, class: Class, around: Spacing) {
         let styled = symbol.styled_character();
-        let automatic = symbol.variant.is_none() && styled != symbol.character && !symbol.negated;
+        let operator = symbol.is_operator(class);
+        let automatic =
+            !operator && symbol.variant.is_none() && styled != symbol.character && !symbol.negated;
         let character = if automatic { symbol.character } else { styled };
-        let (open, close) = if symbol.is_operator(class) {
+        let (open, close) = if operator {
             let form = if class == Class::Ord && symbol.is_operator_character() {
                 "prefix"
             } else {

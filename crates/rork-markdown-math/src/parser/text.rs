@@ -63,13 +63,7 @@ impl Parser<'_> {
                     text.runs.push(TextRun::Math(list));
                 }
                 '\\' => self.text_command(text, variant),
-                '%' => {
-                    while let Some(character) = self.bump() {
-                        if character == '\n' {
-                            break;
-                        }
-                    }
-                }
+                '%' => self.skip_comment(),
                 ' ' | '\t' | '\n' | '\r' => {
                     while matches!(self.peek(), Some(' ' | '\t' | '\n' | '\r')) {
                         self.bump();

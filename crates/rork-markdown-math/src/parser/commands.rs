@@ -563,6 +563,9 @@ impl Parser<'_> {
     /// for one character, alone or in braces. It reads at most three tokens, so `\not` never parses
     /// a structure only to find that it cannot cross it out.
     fn crossed_out(&mut self, items: &mut Vec<Item>, font: Font) {
+        if self.ends_list() {
+            return;
+        }
         let braced = self.peek_token() == Some(Token::Begin);
         if braced {
             self.token();
@@ -642,8 +645,9 @@ impl Parser<'_> {
 
 /// Appends the argument of a command that only changes the look of its list, such as `\mathbf`.
 ///
-/// One atom without scripts joins the list around it, which settles its class, so `\boldsymbol{+}`
-/// stays a bin atom, as amsmath keeps the class of a single symbol. Any other list becomes one ord
+/// One atom without scripts joins the list around it with the range of the command, `range`, and
+/// that list settles its class, so `\boldsymbol{+}` stays a bin atom, as amsmath keeps the class of
+/// a single symbol. Any other list becomes one ord
 /// atom with `range`, as the group that LaTeX's math alphabets make, so a script after it applies
 /// to all of it and a style change inside it ends with it. Its classes settle as a list that
 /// `closed` says has or has not closed.
@@ -653,7 +657,10 @@ fn splice(items: &mut Vec<Item>, list: MathList, closed: bool, range: Range<usiz
         [Item { kind: ItemKind::Atom(atom), .. }] if !atom.has_scripts()
     );
     if single {
-        items.extend(list.items);
+        items.extend(list.items.into_iter().map(|item| Item {
+            range: range.clone(),
+            ..item
+        }));
         return;
     }
     let mut list = list;
