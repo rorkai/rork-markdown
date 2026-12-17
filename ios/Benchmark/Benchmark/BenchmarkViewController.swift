@@ -21,6 +21,10 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     private var updateTimer: Timer?
     private var followsEnd = false
     private var scrollDirection: CGFloat = 0
+
+    /// When the current fling of `fling-transcript` started and the content offset it started
+    /// from, or `nil` before the next fling starts.
+    private var fling: (start: CFTimeInterval, offset: CGFloat)?
     private var startTime: CFTimeInterval = 0
     private var layoutMilliseconds: Double?
     private var style = LayoutStyle.standard(for: UITraitCollection.current)
@@ -177,6 +181,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         collectionView.layoutIfNeeded()
         followsEnd = scenario.kind.rawValue.hasPrefix("stream")
         scrollDirection = followsEnd ? 0 : 1
+        fling = nil
         selectsLastMessage = scenario.selectsLastMessage
         selectedSurface = nil
         collectionView.contentOffset.y = -collectionView.adjustedContentInset.top
@@ -295,7 +300,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             return earlier() + [Message(BenchmarkDocuments.scriptsReply(), streamingFrom: 0)]
         case .streamTable:
             return earlier() + [Message(BenchmarkDocuments.tableReply(), streamingFrom: 0)]
-        case .scrollTranscript, .scrollTranscriptCold:
+        case .scrollTranscript, .scrollTranscriptCold, .flingTranscript:
             return BenchmarkDocuments.transcript().map(Message.init)
         case .scrollLong:
             return [Message(BenchmarkDocuments.longReply())]
@@ -340,6 +345,13 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             }
             return
         }
+        if scenario.kind == .flingTranscript {
+            moveAlongFling(to: link.targetTimestamp, top: top, bottom: bottom)
+            if elapsed > scenario.seconds + 1 {
+                finish()
+            }
+            return
+        }
         let step = Scenario.scrollSpeed * CGFloat(link.targetTimestamp - link.timestamp)
         var offset = collectionView.contentOffset.y + scrollDirection * step
         if scrollDirection > 0, offset >= bottom, elapsed > 1 {
@@ -349,6 +361,32 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         collectionView.contentOffset.y = min(max(top, offset), bottom)
         if (scrollDirection < 0 && offset <= top) || elapsed > scenario.seconds + 1 {
             finish()
+        }
+    }
+
+    /// Sets the content offset that the current fling reaches at a time, and ends the fling once
+    /// it slows below ``Scenario/flingEndSpeed`` or reaches an end of the content.
+    ///
+    /// A scroll view that decelerates at a rate keeps that share of its speed after each
+    /// millisecond, so a fling that starts at a speed covers the integral of that decay. A fling
+    /// that reaches an end turns the next one around.
+    private func moveAlongFling(to time: CFTimeInterval, top: CGFloat, bottom: CGFloat) {
+        let current = fling ?? (start: time, offset: collectionView.contentOffset.y)
+        fling = current
+        let rate = Double(UIScrollView.DecelerationRate.normal.rawValue)
+        let decay = pow(rate, (time - current.start) * 1_000)
+        let speed = Double(Scenario.flingSpeed) * decay
+        let distance = Double(Scenario.flingSpeed) / 1_000 * (decay - 1) / log(rate)
+        let offset = min(max(top, current.offset + scrollDirection * CGFloat(distance)), bottom)
+        collectionView.contentOffset.y = offset
+        if scrollDirection > 0, offset >= bottom {
+            scrollDirection = -1
+            fling = nil
+        } else if scrollDirection < 0, offset <= top {
+            scrollDirection = 1
+            fling = nil
+        } else if speed < Double(Scenario.flingEndSpeed) {
+            fling = nil
         }
     }
 
