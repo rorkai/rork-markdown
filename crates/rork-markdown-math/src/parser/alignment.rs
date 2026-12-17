@@ -93,7 +93,9 @@ impl Parser<'_> {
         if !self.enter() {
             return;
         }
+        let outer = std::mem::replace(&mut self.environment, name);
         let (rows, rules_after_rows) = self.rows(environment.kind, font);
+        self.environment = outer;
         self.leave();
         let alignment = Alignment {
             kind: environment.kind,

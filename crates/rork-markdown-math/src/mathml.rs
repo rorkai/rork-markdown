@@ -461,14 +461,19 @@ impl Writer<'_> {
     ///
     /// An op atom whose scripts can go above and below, such as `lim`, and a name of another
     /// class, such as `mod`, are an `mo`. Any other op atom is a function name, an `mi` that
-    /// [`Writer::atom`] follows with U+2061 FUNCTION APPLICATION.
+    /// [`Writer::atom`] follows with U+2061 FUNCTION APPLICATION. A name of one letter carries
+    /// `mathvariant="normal"`, because MathML Core sets a lone letter in an `mi` in italic.
     fn operator(&mut self, list: &MathList, atom: &Atom, style: Style, around: Spacing) {
         let Some(name) = list.operator_name() else {
             self.row(list, style);
             return;
         };
         if atom.is_function() {
-            self.push("<mi>");
+            self.push(if name.chars().nth(1).is_some() {
+                "<mi>"
+            } else {
+                "<mi mathvariant=\"normal\">"
+            });
             self.escaped(&name);
             self.push("</mi>");
             return;
@@ -1079,7 +1084,6 @@ fn length(dimension: Dimension) -> String {
         Unit::Mm => (value, "mm"),
         Unit::Dd => (value * DIDOT, "pt"),
         Unit::Cc => (value * 12.0 * DIDOT, "pt"),
-        Unit::Sp => (value / 65_536.0 * POINT, "pt"),
     };
     let rounded = (value * 10_000.0).round() / 10_000.0;
     if rounded == 0.0 {

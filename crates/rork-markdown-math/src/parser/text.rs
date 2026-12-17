@@ -20,7 +20,12 @@ impl Parser<'_> {
                 }
             }
             Some('}' | '$' | '&') | None => {}
-            Some('\\') => self.text_command(&mut text, variant),
+            Some('\\') => {
+                if self.enter() {
+                    self.text_command(&mut text, variant);
+                    self.leave();
+                }
+            }
             Some(character) => {
                 self.bump();
                 append(&mut text, character, variant);

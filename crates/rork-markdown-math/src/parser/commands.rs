@@ -2,7 +2,10 @@
 
 use std::ops::Range;
 
-use super::{CONTROL_SPACE, Font, Parser, Token, misplaced, push, push_atom, settle_classes};
+use super::{
+    CONTROL_SPACE, Font, Parser, Token, misplaced, push, push_atom, push_character,
+    push_control_symbol, push_symbol_command, settle_classes,
+};
 use crate::list::{
     Accent, Atom, BigDelimiter, Delimited, Dimension, Fraction, Item, ItemKind, Limits, MathList,
     Nucleus, Phantom, PhantomDimensions, Position, Radical, Style, Symbol, Tag, Unit,
@@ -194,27 +197,35 @@ impl Parser<'_> {
             }
             "overset" | "underset" | "stackrel" => {
                 let script = self.argument(font);
-                let base = self.argument(font);
+                let mut base = self.spliced_argument(font);
                 let class = if name == "stackrel" {
                     Class::Rel
                 } else {
                     single_class(&base)
                 };
+                settle_classes(&mut base, true);
                 let (superscript, subscript) = if name == "underset" {
                     (None, Some(script))
                 } else {
                     (Some(script), None)
                 };
-                items.push(Item {
+                let range = range.start..self.position;
+                let stack = Item {
                     kind: ItemKind::Atom(Atom {
-                        class,
+                        class: Class::Ord,
                         nucleus: Nucleus::List(base),
                         superscript,
                         subscript,
                         limits: Limits::Limits,
                     }),
-                    range: range.start..self.position,
-                });
+                    range: range.clone(),
+                };
+                push_atom(
+                    items,
+                    class,
+                    Nucleus::List(MathList { items: vec![stack] }),
+                    range,
+                );
             }
             _ => return false,
         }
@@ -230,24 +241,24 @@ impl Parser<'_> {
         font: Font,
     ) -> bool {
         if let Some(variant) = math_alphabet(name) {
-            let list = self.argument(Font {
+            let list = self.spliced_argument(Font {
                 variant: Some(variant),
                 ..font
             });
-            splice(items, list);
+            splice(items, list, range.start..self.position);
             return true;
         }
         if matches!(name, "boldsymbol" | "bm") {
-            let list = self.argument(Font { bold: true, ..font });
-            splice(items, list);
+            let list = self.spliced_argument(Font { bold: true, ..font });
+            splice(items, list, range.start..self.position);
             return true;
         }
         if name == "mathnormal" {
-            let list = self.argument(Font {
+            let list = self.spliced_argument(Font {
                 variant: None,
                 ..font
             });
-            splice(items, list);
+            splice(items, list, range.start..self.position);
             return true;
         }
         if let Some(variant) = text_variant(name) {
@@ -285,6 +296,7 @@ impl Parser<'_> {
             "qquad" => Some(Dimension::em(2)),
             "space" | "nobreakspace" => Some(CONTROL_SPACE),
             "hspace" => {
+                self.skip_spaces();
                 if self.peek() == Some('*') {
                     self.bump();
                 }
@@ -331,6 +343,7 @@ impl Parser<'_> {
         }
         match name {
             "operatorname" => {
+                self.skip_spaces();
                 let limits = if self.peek() == Some('*') {
                     self.bump();
                     Limits::Display
@@ -501,8 +514,8 @@ impl Parser<'_> {
             }
             "textcolor" => {
                 let _ = self.raw_argument();
-                let list = self.argument(font);
-                splice(items, list);
+                let list = self.spliced_argument(font);
+                splice(items, list, range.start..self.position);
             }
             "colorbox" | "fcolorbox" => {
                 let _ = self.raw_argument();
@@ -535,17 +548,22 @@ impl Parser<'_> {
         true
     }
 
-    /// Reads `\not` and crosses out the symbol after it.
+    /// Reads `\not` and crosses out the symbol after it. Only a character or a command that
+    /// stands for one character can follow, so `\not` never reads more than one token ahead.
     fn not(&mut self, items: &mut Vec<Item>, range: &Range<usize>, font: Font) {
         let position = self.position;
         let mut next = Vec::new();
-        if let Some((token, token_range)) = self.token() {
-            match token {
-                Token::Character(_) | Token::Word(_) | Token::ControlSymbol(_) => {
-                    self.item(&mut next, token, token_range, font);
-                }
-                _ => self.position = position,
+        match self.token() {
+            Some((Token::Character(character), token_range)) => {
+                push_character(&mut next, character, token_range, font);
             }
+            Some((Token::Word(name), token_range)) if symbols::command(name).is_some() => {
+                push_symbol_command(&mut next, name, token_range, font);
+            }
+            Some((Token::ControlSymbol(character), token_range)) => {
+                push_control_symbol(&mut next, character, token_range, font);
+            }
+            _ => {}
         }
         if let [
             Item {
@@ -555,10 +573,7 @@ impl Parser<'_> {
         ] = next.as_mut_slice()
             && let Nucleus::Symbol(symbol) = &mut atom.nucleus
         {
-            match negated(symbol.character) {
-                Some(character) => symbol.character = character,
-                None => symbol.negated = true,
-            }
+            negate(symbol);
             next_range.start = range.start;
             items.append(&mut next);
             return;
@@ -570,6 +585,7 @@ impl Parser<'_> {
     /// Reads `\tag` or `\tag*` and its text, which belongs to the formula or to the row of an
     /// alignment.
     fn tag(&mut self, items: &mut Vec<Item>, range: &Range<usize>) {
+        self.skip_spaces();
         let parenthesized = if self.peek() == Some('*') {
             self.bump();
             false
@@ -620,9 +636,20 @@ impl Parser<'_> {
 }
 
 /// Appends the items of `list` to `items`, as a command that only changes their look leaves them
-/// part of the list around it.
-fn splice(items: &mut Vec<Item>, list: MathList) {
-    items.extend(list.items);
+/// part of the list around it, which settles their classes. A list that changes the style becomes
+/// one ord atom with `range` instead, so that the change ends with the argument.
+fn splice(items: &mut Vec<Item>, list: MathList, range: Range<usize>) {
+    if list
+        .items
+        .iter()
+        .any(|item| matches!(item.kind, ItemKind::Style(_)))
+    {
+        let mut list = list;
+        settle_classes(&mut list, true);
+        push_atom(items, Class::Ord, Nucleus::List(list), range);
+    } else {
+        items.extend(list.items);
+    }
 }
 
 /// Appends an atom that shows `character`.
@@ -910,6 +937,15 @@ fn is_delimiter_character(character: char) -> bool {
             | '⟮'
             | '⟯'
     )
+}
+
+/// Crosses out `symbol`, with the single character that Unicode gives it crossed out where there
+/// is one.
+pub(super) fn negate(symbol: &mut Symbol) {
+    match negated(symbol.character) {
+        Some(character) => symbol.character = character,
+        None => symbol.negated = true,
+    }
 }
 
 /// Returns the single character that Unicode gives `character` crossed out, as the canonical

@@ -19,6 +19,9 @@ use crate::{Class, Mode, Variant, symbols};
 /// The space that `\ ` and `~` make, the interword space of Computer Modern at 10 points.
 const CONTROL_SPACE: Dimension = Dimension::new(21_845, Unit::Em);
 
+/// The longest length that TeX accepts, `\maxdimen`, in scaled points.
+const MAX_DIMENSION: i64 = 0x3FFF_FFFF;
+
 /// What a parse produces before it becomes a [`crate::Formula`].
 pub(crate) struct Parsed {
     pub(crate) list: MathList,
@@ -40,6 +43,8 @@ pub(crate) fn parse(source: &str, mode: Mode, open: bool) -> Result<Parsed, Limi
         open,
         tag: None,
         row_tag: RowTag::Outside,
+        context: Context::Top,
+        environment: "",
         error: None,
     };
     let list = parser.top_level();
@@ -201,6 +206,10 @@ struct Parser<'a> {
     tag: Option<Tag>,
     /// The tag of the row of an alignment being read.
     row_tag: RowTag,
+    /// The innermost list being read.
+    context: Context,
+    /// The name of the innermost environment being read, which only its own `\end` closes.
+    environment: &'a str,
     /// The limit that the formula went past, after which the parser reads no more.
     error: Option<LimitError>,
 }
@@ -330,9 +339,23 @@ impl<'a> Parser<'a> {
 
     /// Reads a list that starts with `items`, as [`Parser::list`] does.
     fn list_after(&mut self, items: Vec<Item>, context: Context, font: Font) -> (MathList, End) {
+        let (mut list, end) = self.unsettled_list(items, context, font);
+        settle_classes(&mut list, end != End::Source || !self.open);
+        (list, end)
+    }
+
+    /// Reads a list that starts with `items`, as [`Parser::list_after`] does, but leaves the
+    /// classes of its atoms unsettled.
+    fn unsettled_list(
+        &mut self,
+        items: Vec<Item>,
+        context: Context,
+        font: Font,
+    ) -> (MathList, End) {
+        let outer = std::mem::replace(&mut self.context, context);
         let mut items = items;
         let mut font = font;
-        let mut infix: Option<(usize, Infix, Range<usize>)> = None;
+        let mut numerator: Option<(Vec<Item>, Infix, Range<usize>)> = None;
         let end = loop {
             let Some((token, range)) = self.token() else {
                 break End::Source;
@@ -351,7 +374,12 @@ impl<'a> Parser<'a> {
                         range.start..self.position,
                     );
                 }
-                Token::Word("end") if context == Context::Cell => break End::Environment,
+                Token::Word("end") if context == Context::Cell => {
+                    if self.closes_environment() {
+                        break End::Environment;
+                    }
+                    misplaced(&mut items, range.start..self.position);
+                }
                 Token::ControlSymbol('\\') | Token::Word("cr")
                     if context == Context::Cell
                         || context == Context::Top && self.mode == Mode::Display =>
@@ -364,8 +392,10 @@ impl<'a> Parser<'a> {
                 }
                 Token::Prime => self.primes(&mut items, range, font),
                 Token::Word(name) if Infix::named(name).is_some() => {
-                    match (Infix::named(name), &infix) {
-                        (Some(kind), None) => infix = Some((items.len(), kind, range)),
+                    match (Infix::named(name), &numerator) {
+                        (Some(kind), None) => {
+                            numerator = Some((std::mem::take(&mut items), kind, range));
+                        }
                         _ => misplaced(&mut items, range),
                     }
                 }
@@ -375,21 +405,25 @@ impl<'a> Parser<'a> {
                 token => self.item(&mut items, token, range, font),
             }
         };
+        self.context = outer;
         let closed = end != End::Source || !self.open;
-        let mut list = MathList { items };
-        if let Some((at, kind, range)) = infix {
-            list = infix_fraction(list, at, kind, range, closed);
-        }
-        settle_classes(&mut list, closed);
+        let list = match numerator {
+            Some((numerator, kind, range)) => infix_fraction(numerator, items, kind, range, closed),
+            None => MathList { items },
+        };
         (list, end)
     }
 
     /// Reads one item that `token` starts and appends what it makes to `items`.
     fn item(&mut self, items: &mut Vec<Item>, token: Token<'a>, range: Range<usize>, font: Font) {
         match token {
-            Token::Character(character) => push_character(items, character, range, font),
+            Token::Character(character) => {
+                if character != '\u{338}' || !cross_out_previous(items, &range) {
+                    push_character(items, character, range, font);
+                }
+            }
             Token::Begin => {
-                let list = self.group(font);
+                let list = self.group(font, true);
                 push_atom(
                     items,
                     Class::Ord,
@@ -415,31 +449,66 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Reads a group whose `{` the parser has read, and returns its list.
-    fn group(&mut self, font: Font) -> MathList {
+    /// Returns whether the `\end` that the parser has read closes the environment being read, and
+    /// reads its argument when it does not. An argument that has not fully arrived closes it, so
+    /// an `\end` that is still streaming never shows as an error.
+    fn closes_environment(&mut self) -> bool {
+        let position = self.position;
+        let closes = self.raw_argument().is_none_or(|argument| {
+            self.source.as_bytes().get(argument.end) != Some(&b'}')
+                || self.source.get(argument).unwrap_or_default().trim() == self.environment
+        });
+        if closes {
+            self.position = position;
+        }
+        closes
+    }
+
+    /// Reads a group whose `{` the parser has read, and returns its list, with the classes of its
+    /// atoms settled when `settle` is set.
+    fn group(&mut self, font: Font, settle: bool) -> MathList {
         if !self.enter() {
             return MathList::default();
         }
-        let (list, _) = self.list(Context::Group, font);
+        let (mut list, end) = self.unsettled_list(Vec::new(), Context::Group, font);
         self.leave();
+        if settle {
+            settle_classes(&mut list, end != End::Source || !self.open);
+        }
         list
     }
 
     /// Reads an argument, which is a group or a single token, and returns its list. An argument
     /// that has not arrived is an empty list.
     fn argument(&mut self, font: Font) -> MathList {
+        self.read_argument(font, true)
+    }
+
+    /// Reads an argument as [`Parser::argument`] does, but leaves the classes of its atoms for
+    /// the list around it to settle, for a command whose argument joins that list.
+    fn spliced_argument(&mut self, font: Font) -> MathList {
+        self.read_argument(font, false)
+    }
+
+    /// Reads an argument, and settles the classes of its atoms when `settle` is set.
+    fn read_argument(&mut self, font: Font, settle: bool) -> MathList {
         let position = self.position;
         match self.token() {
-            Some((Token::Begin, _)) => self.group(font),
+            Some((Token::Begin, _)) => self.group(font, settle),
             Some((
                 Token::EndGroup
                 | Token::Tab
                 | Token::Dollar
                 | Token::Superscript
-                | Token::Subscript,
+                | Token::Subscript
+                | Token::ControlSymbol('\\'),
                 _,
             ))
             | None => {
+                self.position = position;
+                MathList::default()
+            }
+            Some((Token::Character(']'), _)) if self.context == Context::Bracket => {
                 self.position = position;
                 MathList::default()
             }
@@ -458,7 +527,9 @@ impl<'a> Parser<'a> {
                 }
                 self.leave();
                 let mut list = MathList { items };
-                settle_classes(&mut list, true);
+                if settle {
+                    settle_classes(&mut list, true);
+                }
                 list
             }
         }
@@ -594,7 +665,8 @@ impl<'a> Parser<'a> {
         self.position = position;
     }
 
-    /// Reads a length such as `3pt` or `-0.5em`, after any spaces.
+    /// Reads a length such as `3pt` or `-0.5em`, after any spaces. A length in scaled points comes
+    /// back in points, whose 1/65,536 parts are scaled points.
     fn dimension(&mut self) -> Option<Dimension> {
         let position = self.position;
         self.skip_spaces();
@@ -624,7 +696,7 @@ impl<'a> Parser<'a> {
                             scale *= 10;
                         }
                     } else {
-                        whole = (whole * 10 + digit).min(16_384);
+                        whole = (whole * 10 + digit).min(MAX_DIMENSION);
                     }
                     digits += 1;
                 }
@@ -634,7 +706,12 @@ impl<'a> Parser<'a> {
             self.bump();
         }
         self.skip_spaces();
-        let unit = self.rest().get(..2).and_then(|name| match name {
+        let Some(name) = self.rest().get(..2).filter(|_| digits > 0) else {
+            self.position = position;
+            return None;
+        };
+        let unit = match name {
+            "sp" => None,
             "em" => Some(Unit::Em),
             "ex" => Some(Unit::Ex),
             "mu" => Some(Unit::Mu),
@@ -646,17 +723,18 @@ impl<'a> Parser<'a> {
             "mm" => Some(Unit::Mm),
             "dd" => Some(Unit::Dd),
             "cc" => Some(Unit::Cc),
-            "sp" => Some(Unit::Sp),
-            _ => None,
-        });
-        let (true, Some(unit)) = (digits > 0, unit) else {
-            self.position = position;
-            return None;
+            _ => {
+                self.position = position;
+                return None;
+            }
         };
         self.position += 2;
-        let scaled = whole * 65_536 + fraction * 65_536 / scale;
+        let scaled = match unit {
+            Some(_) => whole.min(16_384) * 65_536 + fraction * 65_536 / scale,
+            None => whole,
+        };
         let scaled = i32::try_from(if negative { -scaled } else { scaled }).ok()?;
-        Some(Dimension::new(scaled, unit))
+        Some(Dimension::new(scaled, unit.unwrap_or(Unit::Pt)))
     }
 
     /// Reads the text of an argument in braces without parsing it, such as the name of a color or
@@ -738,17 +816,15 @@ impl Infix {
     }
 }
 
-/// Turns a list that holds an infix command at `at` into one inner atom that holds the fraction of
-/// the items before and after it.
+/// Makes the list of one inner atom that holds the fraction of the items before and after an
+/// infix command such as `\over`.
 fn infix_fraction(
-    list: MathList,
-    at: usize,
+    numerator: Vec<Item>,
+    denominator: Vec<Item>,
     kind: Infix,
     command: Range<usize>,
     closed: bool,
 ) -> MathList {
-    let mut numerator = list.items;
-    let denominator = numerator.split_off(at.min(numerator.len()));
     let mut numerator = MathList { items: numerator };
     let mut denominator = MathList { items: denominator };
     settle_classes(&mut numerator, true);
@@ -864,6 +940,28 @@ fn push_control_symbol(items: &mut Vec<Item>, character: char, range: Range<usiz
     push_symbol_command(items, character.encode_utf8(&mut name), range, font);
 }
 
+/// Crosses out the symbol just before U+0338 COMBINING LONG SOLIDUS OVERLAY at `range`, which
+/// joins that symbol's range as `\not` does, and returns `false` when no symbol without scripts
+/// ends where the overlay starts.
+fn cross_out_previous(items: &mut [Item], range: &Range<usize>) -> bool {
+    let Some(Item {
+        kind: ItemKind::Atom(atom),
+        range: previous,
+    }) = items.last_mut()
+    else {
+        return false;
+    };
+    if previous.end != range.start || atom.has_scripts() {
+        return false;
+    }
+    let Nucleus::Symbol(symbol) = &mut atom.nucleus else {
+        return false;
+    };
+    commands::negate(symbol);
+    previous.end = range.end;
+    true
+}
+
 /// Appends the atom that a character typed directly makes.
 fn push_character(items: &mut Vec<Item>, character: char, range: Range<usize>, font: Font) {
     if character == '\u{A0}' {
@@ -871,9 +969,7 @@ fn push_character(items: &mut Vec<Item>, character: char, range: Range<usize>, f
         return;
     }
     match symbols::typed(character) {
-        Some((character, class)) => {
-            push_atom(items, class, Nucleus::Symbol(font.symbol(character)), range);
-        }
+        Some(command) => push_command(items, command, range, font),
         None => misplaced(items, range),
     }
 }
@@ -881,18 +977,23 @@ fn push_character(items: &mut Vec<Item>, character: char, range: Range<usize>, f
 /// Appends the atom of a command that stands for one character, or an undefined command.
 fn push_symbol_command(items: &mut Vec<Item>, name: &str, range: Range<usize>, font: Font) {
     match symbols::command(name) {
-        Some(command) => items.push(Item {
-            kind: ItemKind::Atom(Atom {
-                class: command.class,
-                nucleus: Nucleus::Symbol(font.symbol(command.character)),
-                superscript: None,
-                subscript: None,
-                limits: command.limits,
-            }),
-            range,
-        }),
+        Some(command) => push_command(items, command, range, font),
         None => push_atom(items, Class::Ord, Nucleus::Undefined(range.clone()), range),
     }
+}
+
+/// Appends the atom of a character with the class and limits that `command` gives it.
+fn push_command(items: &mut Vec<Item>, command: symbols::Command, range: Range<usize>, font: Font) {
+    items.push(Item {
+        kind: ItemKind::Atom(Atom {
+            class: command.class,
+            nucleus: Nucleus::Symbol(font.symbol(command.character)),
+            superscript: None,
+            subscript: None,
+            limits: command.limits,
+        }),
+        range,
+    });
 }
 
 /// Appends an item.

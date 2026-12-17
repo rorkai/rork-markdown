@@ -34,17 +34,18 @@ pub(crate) fn command(name: &str) -> Option<Command> {
         })
 }
 
-/// Returns the character and class that a character typed directly in a formula makes, or `None`
-/// for a character that has a meaning of its own in TeX, such as `^` or `{`.
+/// Returns what a character typed directly in a formula makes, or `None` for a character that
+/// has a meaning of its own in TeX, such as `^` or `{`.
 ///
 /// An ASCII character takes the math code that plain TeX gives it, so `-` becomes U+2212 and `*`
-/// becomes U+2217. Another character takes the class of the command that `symbols.txt` marks as
-/// its canonical name, and the class of its Unicode math class only when no command names it.
-pub(crate) fn typed(character: char) -> Option<(char, Class)> {
+/// becomes U+2217. Another character takes the class and limits of the command that `symbols.txt`
+/// marks as its canonical name, and the class of its Unicode math class only when no command names
+/// it.
+pub(crate) fn typed(character: char) -> Option<Command> {
     let class = match character {
         '\\' | '{' | '}' | '^' | '_' | '&' | '#' | '$' | '%' | '~' | '\'' => return None,
-        '-' => return Some(('\u{2212}', Class::Bin)),
-        '*' => return Some(('\u{2217}', Class::Bin)),
+        '-' => return Some(Command::ascii('\u{2212}', Class::Bin)),
+        '*' => return Some(Command::ascii('\u{2217}', Class::Bin)),
         '+' => Class::Bin,
         ':' | '<' | '=' | '>' => Class::Rel,
         '(' | '[' => Class::Open,
@@ -52,22 +53,39 @@ pub(crate) fn typed(character: char) -> Option<(char, Class)> {
         ',' | ';' => Class::Punct,
         _ if character.is_ascii() => Class::Ord,
         _ => {
-            return Some((
+            return Some(canonical(character).unwrap_or_else(|| Command {
                 character,
-                canonical_class(character).unwrap_or_else(|| math_class(character)),
-            ));
+                class: math_class(character),
+                limits: Limits::Display,
+            }));
         }
     };
-    Some((character, class))
+    Some(Command::ascii(character, class))
 }
 
-/// Returns the class of the command that names `character` canonically, if any command names it.
-fn canonical_class(character: char) -> Option<Class> {
+impl Command {
+    /// Returns what a typed ASCII character makes, whose scripts follow the style.
+    const fn ascii(character: char, class: Class) -> Self {
+        Self {
+            character,
+            class,
+            limits: Limits::Display,
+        }
+    }
+}
+
+/// Returns what `character` makes as the command that names it canonically, if any command names
+/// it.
+fn canonical(character: char) -> Option<Command> {
     tables::CHARACTERS
-        .binary_search_by(|&(candidate, _)| candidate.cmp(&character))
+        .binary_search_by(|&(candidate, ..)| candidate.cmp(&character))
         .ok()
         .and_then(|index| tables::CHARACTERS.get(index))
-        .map(|&(_, class)| class)
+        .map(|&(character, class, limits)| Command {
+            character,
+            class,
+            limits,
+        })
 }
 
 /// Returns the class that the Unicode math class of `character` maps to.

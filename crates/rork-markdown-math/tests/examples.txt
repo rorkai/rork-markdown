@@ -71,6 +71,16 @@ bin ∖ 8..17
 ord C 18..19
 ````````````````````````````````
 
+```````````````````````````````` example
+a≠b \not< c
+.
+ord a 0..1
+rel ≠ 1..4
+ord b 4..5
+rel ≮ 6..11
+ord c 12..13
+````````````````````````````````
+
 ## Bin atoms that become ord
 
 A bin atom becomes ord at the start of a list, after a bin, op, rel, open or punct atom, and before a rel, close or punct atom. At the end of a list it becomes ord once the list has closed, so a bin atom at the end of an open formula keeps its class.
@@ -187,6 +197,20 @@ inner delimited ( ) 0..29
   middle | 9..17
   ord − 18..19
   ord b 20..21
+````````````````````````````````
+
+```````````````````````````````` example
+a \overset{n}{\times} b \boldsymbol{+} c
+.
+ord a 0..1
+bin list 2..21
+  ord list limits 2..21
+    ord × 14..20
+    superscript
+      ord n 11..12
+ord b 22..23
+bin + Bold 36..37
+ord c 39..40
 ````````````````````````````````
 
 ## Scripts and primes
@@ -374,6 +398,32 @@ ord fraction 0..9
   denominator
 ````````````````````````````````
 
+```````````````````````````````` example
+a \over _n C_k
+.
+inner fraction 0..14
+  numerator
+    ord a 0..1
+  denominator
+    ord list 8..10
+      subscript
+        ord n 9..10
+    ord C 11..14
+      subscript
+        ord k 13..14
+````````````````````````````````
+
+```````````````````````````````` example
+\sqrt[x^]{y}
+.
+ord radical 0..12
+  degree
+    ord x 6..8
+      superscript
+  radicand
+    ord y 10..11
+````````````````````````````````
+
 ## Operators and limits
 
 Named operators are op atoms whose nucleus is the name in upright letters. `\sin` and its relatives take `\nolimits`, as plain TeX defines them.
@@ -479,6 +529,21 @@ rel list 23..34
   ord z 32..33
 ````````````````````````````````
 
+```````````````````````````````` example display
+∬_S f \int_0^1 g
+.
+op ∬ nolimits 0..5
+  subscript
+    ord S 4..5
+ord f 6..7
+op ∫ nolimits 8..16
+  superscript
+    ord 1 15..16
+  subscript
+    ord 0 13..14
+ord g 17..18
+````````````````````````````````
+
 ## Delimiters
 
 ```````````````````````````````` example
@@ -581,23 +646,26 @@ rel accent → Over stretchy limits 0..26
 ```````````````````````````````` example
 \overset{!}{=} \underset{x}{\lim} \stackrel{def}{=}
 .
-rel list limits 0..14
-  rel = 12..13
-  superscript
-    close ! 9..10
-op list limits 15..33
-  op operator 28..32
-    ord l Normal 28..32
-    ord i Normal 28..32
-    ord m Normal 28..32
-  subscript
-    ord x 25..26
-rel list limits 34..51
-  rel = 49..50
-  superscript
-    ord d 44..45
-    ord e 45..46
-    ord f 46..47
+rel list 0..14
+  ord list limits 0..14
+    rel = 12..13
+    superscript
+      close ! 9..10
+op list 15..33
+  ord list limits 15..33
+    op operator 28..32
+      ord l Normal 28..32
+      ord i Normal 28..32
+      ord m Normal 28..32
+    subscript
+      ord x 25..26
+rel list 34..51
+  ord list limits 34..51
+    rel = 49..50
+    superscript
+      ord d 44..45
+      ord e 45..46
+      ord f 46..47
 ````````````````````````````````
 
 ```````````````````````````````` example
@@ -607,6 +675,18 @@ rel ≠ 0..5
 rel ∉ 6..13
 rel ∦ 14..27
 ord a negated 28..34
+````````````````````````````````
+
+```````````````````````````````` example
+\overset{*}{x}^2
+.
+ord list 0..16
+  ord list limits 0..14
+    ord x 12..13
+    superscript
+      ord ∗ 9..10
+  superscript
+    ord 2 15..16
 ````````````````````````````````
 
 ## Alphabets and text
@@ -714,6 +794,26 @@ space -1em 14..23
 ord c 24..25
 space 9mu 25..34
 ord d 35..36
+````````````````````````````````
+
+```````````````````````````````` example
+a\hspace{65536sp}b
+.
+ord a 0..1
+space 1pt 1..17
+ord b 17..18
+````````````````````````````````
+
+```````````````````````````````` example display
+\mathbf{\scriptstyle x} + \sum_i
+.
+ord list 0..23
+  style script 8..20
+  ord x Bold 21..22
+bin + 24..25
+op ∑ 26..32
+  subscript
+    ord i 31..32
 ````````````````````````````````
 
 ## Alignments
@@ -853,6 +953,46 @@ ord alignment Matrix text 0..23
 ord undefined "\\begin{foo}" 0..11
 ord a 12..13
 misplaced "\\end{foo}" 14..23
+````````````````````````````````
+
+```````````````````````````````` example display
+E = mc^2 \tag *{3}
+.
+ord E 0..1
+rel = 2..3
+ord m 4..5
+ord c 5..8
+  superscript
+    ord 2 7..8
+tag*
+  characters "3" Normal
+````````````````````````````````
+
+```````````````````````````````` example
+\begin{matrix} x \end{foo} & y \end{matrix}
+.
+ord alignment Matrix text 0..43
+  row
+    cell
+      ord x 15..16
+      misplaced "\\end{foo}" 17..26
+    cell
+      ord y 29..30
+````````````````````````````````
+
+```````````````````````````````` example
+\begin{matrix} \frac{x}\\ y \end{matrix}
+.
+ord alignment Matrix text 0..40
+  row
+    cell
+      ord fraction 15..23
+        numerator
+          ord x 21..22
+        denominator
+  row
+    cell
+      ord y 26..27
 ````````````````````````````````
 
 ## Errors
@@ -1012,6 +1152,12 @@ An alignment with a tag is a grid with a column on each side, and the tags sit i
 \foo & x < y
 .
 <math><semantics><mrow><merror><mtext>\foo</mtext></merror><merror><mtext>&amp;</mtext></merror><mi>x</mi><mo form="infix" stretchy="false" lspace="0.2778em" rspace="0.2778em">&lt;</mo><mi>y</mi></mrow><annotation encoding="application/x-tex">\foo &amp; x &lt; y</annotation></semantics></math>
+````````````````````````````````
+
+```````````````````````````````` example mathml
+\operatorname{P}(x)
+.
+<math><semantics><mrow><mi mathvariant="normal">P</mi><mo form="infix" lspace="0" rspace="0">⁡</mo><mo form="prefix" stretchy="false" lspace="0" rspace="0">(</mo><mi>x</mi><mo form="postfix" stretchy="false" lspace="0" rspace="0">)</mo></mrow><annotation encoding="application/x-tex">\operatorname{P}(x)</annotation></semantics></math>
 ````````````````````````````````
 
 ## Accessibility tree

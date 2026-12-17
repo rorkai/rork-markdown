@@ -30,6 +30,10 @@ fn groups_nest_32_deep() {
     assert_eq!(limit(&"\\sqrt".repeat(1_600)), Some(Limit::Nesting));
     assert_eq!(limit(&"\\left(".repeat(1_300)), Some(Limit::Nesting));
     assert_eq!(limit(&"\\begin{matrix}".repeat(580)), Some(Limit::Nesting));
+    assert_eq!(
+        limit(&format!("{}x", "\\text".repeat(1_300))),
+        Some(Limit::Nesting)
+    );
 }
 
 #[test]

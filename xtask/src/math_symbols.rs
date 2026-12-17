@@ -266,3 +266,47 @@ fn unescaped(literal: &str) -> Result<String, String> {
     }
     Ok(text)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::differences;
+
+    const SYMBOLS: &str = "times\tU+00D7\tbin\n";
+
+    #[test]
+    fn a_command_that_every_file_agrees_with_has_no_differences() {
+        let unicode_xml = r#"<character id="U000D7"><latex>\times</latex></character>"#;
+        let katex = r#"defineSymbol(math, main, bin, "×", "\\times", true);"#;
+        assert_eq!(
+            differences(SYMBOLS, unicode_xml, "00D7;B\n", katex),
+            Ok(String::new())
+        );
+    }
+
+    #[test]
+    fn a_different_character_and_class_are_listed_for_each_file() {
+        let unicode_xml = r#"<character id="U02A2F"><latex>\times</latex></character>"#;
+        let katex = r#"defineSymbol(math, main, rel, "⨯", "\\times", true);"#;
+        assert_eq!(
+            differences(SYMBOLS, unicode_xml, "00D7;N\n", katex),
+            Ok("unicode.xml\t\\times\tU+00D7\tU+2A2F\n\
+                MathClass-15.txt\t\\times\tbin\tN\n\
+                symbols.ts\t\\times\tU+00D7\tU+2A2F\n\
+                symbols.ts\t\\times\tbin\trel\n"
+                .to_owned())
+        );
+    }
+
+    #[test]
+    fn a_command_that_no_file_lists_is_missing_from_each() {
+        let unicode_xml = r#"<character id="U02A2F"><latex>\cross</latex></character>"#;
+        let katex = r#"defineSymbol(math, main, bin, "⨯", "\\cross", true);"#;
+        assert_eq!(
+            differences(SYMBOLS, unicode_xml, "2A2F;B\n", katex),
+            Ok("unicode.xml\t\\times\tU+00D7\tmissing\n\
+                MathClass-15.txt\t\\times\tbin\tmissing\n\
+                symbols.ts\t\\times\tU+00D7\tmissing\n"
+                .to_owned())
+        );
+    }
+}

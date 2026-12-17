@@ -377,8 +377,6 @@ pub enum Unit {
     Dd,
     /// The cicero, 12 didot points.
     Cc,
-    /// The scaled point, 1/65,536 point.
-    Sp,
 }
 
 impl Dimension {
@@ -388,16 +386,18 @@ impl Dimension {
         Self { scaled, unit }
     }
 
-    /// Returns a length of a whole number of mu.
+    /// Returns a length of a whole number of mu. A count past 32,767 or below −32,768 gives the
+    /// longest length of that sign.
     #[must_use]
     pub const fn mu(mu: i32) -> Self {
-        Self::new(mu * 65_536, Unit::Mu)
+        Self::new(mu.saturating_mul(65_536), Unit::Mu)
     }
 
-    /// Returns a length of a whole number of em.
+    /// Returns a length of a whole number of em. A count past 32,767 or below −32,768 gives the
+    /// longest length of that sign.
     #[must_use]
     pub const fn em(em: i32) -> Self {
-        Self::new(em * 65_536, Unit::Em)
+        Self::new(em.saturating_mul(65_536), Unit::Em)
     }
 }
 
@@ -554,6 +554,6 @@ impl Symbol {
 
     /// Returns whether the character typed directly would make an atom of a class other than ord.
     pub(crate) fn is_operator_character(self) -> bool {
-        crate::symbols::typed(self.character).is_some_and(|(_, class)| class != Class::Ord)
+        crate::symbols::typed(self.character).is_some_and(|command| command.class != Class::Ord)
     }
 }

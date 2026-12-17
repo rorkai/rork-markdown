@@ -3,9 +3,9 @@
 //!
 //! `symbols.txt` holds one command per line, with its name without the backslash, its code point
 //! as `U+` and hexadecimal digits, its class and optional flags, separated by tabs. The flag
-//! `canonical` marks the command whose class a character typed directly takes, and it is required
-//! exactly when commands of different classes share a character. The flag `nolimits` marks an op
-//! command that puts its scripts to the right in every style, as `\int` does.
+//! `canonical` marks the command whose class and limits a character typed directly takes, and it
+//! is required exactly when commands that differ in either share a character. The flag `nolimits`
+//! marks an op command that puts its scripts to the right in every style, as `\int` does.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -41,7 +41,7 @@ pub(crate) struct Symbol<'a> {
 /// read or the rule that `symbols.txt` breaks.
 pub fn module(symbols: &str, math_classes: &str) -> Result<String, String> {
     let symbols = parse_symbols(symbols)?;
-    let characters = canonical_classes(&symbols)?;
+    let characters = canonical_commands(&symbols)?;
     let ranges = math_class_ranges(math_classes)?;
     let mut module = String::from(
         "//! The tables behind `symbols`, which `make math-tables` writes from `symbols.txt` and the\n\
@@ -57,42 +57,27 @@ pub fn module(symbols: &str, math_classes: &str) -> Result<String, String> {
         symbols.len()
     );
     for symbol in &symbols {
-        let limits = if symbol.no_limits {
-            "NoLimits"
-        } else {
-            "Display"
-        };
-        let fields = [
+        module.push_str(&tuple(&[
             format!("{:?}", symbol.name),
             character_literal(symbol.character),
             format!("Class::{}", symbol.class),
-            format!("Limits::{limits}"),
-        ];
-        let row = fields.join(", ");
-        if row.len() > TUPLE_WIDTH {
-            let _ = writeln!(
-                module,
-                "    (\n        {},\n    ),",
-                fields.join(",\n        ")
-            );
-        } else {
-            let _ = writeln!(module, "    ({row}),");
-        }
+            limits(symbol.no_limits),
+        ]));
     }
     module.push_str("];\n");
     let _ = write!(
         module,
-        "\n/// The class that a character typed directly takes from the command that names it\n\
+        "\n/// The class and limits that a character typed directly takes from the command that names it\n\
          /// canonically, for each character that a command names, in order of the character.\n\
-         pub(super) static CHARACTERS: [(char, Class); {}] = [\n",
+         pub(super) static CHARACTERS: [(char, Class, Limits); {}] = [\n",
         characters.len()
     );
-    for (character, class) in &characters {
-        let _ = writeln!(
-            module,
-            "    ({}, Class::{class}),",
-            character_literal(*character)
-        );
+    for (character, class, no_limits) in &characters {
+        module.push_str(&tuple(&[
+            character_literal(*character),
+            format!("Class::{class}"),
+            limits(*no_limits),
+        ]));
     }
     module.push_str("];\n");
     let _ = write!(
@@ -112,6 +97,21 @@ pub fn module(symbols: &str, math_classes: &str) -> Result<String, String> {
     }
     module.push_str("];\n");
     Ok(module)
+}
+
+/// Returns one row of a table, on one line when rustfmt would keep it there.
+fn tuple(fields: &[String]) -> String {
+    let row = fields.join(", ");
+    if row.len() > TUPLE_WIDTH {
+        format!("    (\n        {},\n    ),\n", fields.join(",\n        "))
+    } else {
+        format!("    ({row}),\n")
+    }
+}
+
+/// Returns the `Limits` variant that a command with or without the flag `nolimits` gets.
+fn limits(no_limits: bool) -> String {
+    format!("Limits::{}", if no_limits { "NoLimits" } else { "Display" })
 }
 
 /// Returns the lines of `symbols.txt` in byte order of the names, which the file must already
@@ -171,9 +171,9 @@ pub(crate) fn parse_symbols(text: &str) -> Result<Vec<Symbol<'_>>, String> {
     Ok(symbols)
 }
 
-/// Returns the class that each character named by a command takes when it is typed directly, in
-/// order of the character.
-fn canonical_classes(symbols: &[Symbol<'_>]) -> Result<Vec<(char, &'static str)>, String> {
+/// Returns the class and whether it has the flag `nolimits` that each character named by a
+/// command takes when it is typed directly, in order of the character.
+fn canonical_commands(symbols: &[Symbol<'_>]) -> Result<Vec<(char, &'static str, bool)>, String> {
     let mut by_character: BTreeMap<char, Vec<&Symbol<'_>>> = BTreeMap::new();
     for symbol in symbols {
         by_character
@@ -181,33 +181,33 @@ fn canonical_classes(symbols: &[Symbol<'_>]) -> Result<Vec<(char, &'static str)>
             .or_default()
             .push(symbol);
     }
-    let mut classes = Vec::with_capacity(by_character.len());
+    let mut commands = Vec::with_capacity(by_character.len());
     for (character, sharing) in by_character {
-        let shared_class = sharing
-            .iter()
-            .all(|symbol| symbol.class == sharing[0].class);
+        let agree = sharing.iter().all(|symbol| {
+            symbol.class == sharing[0].class && symbol.no_limits == sharing[0].no_limits
+        });
         let canonical: Vec<&&Symbol<'_>> =
             sharing.iter().filter(|symbol| symbol.canonical).collect();
-        let class = match (shared_class, canonical.as_slice()) {
-            (true, []) => sharing[0].class,
-            (false, [symbol]) => symbol.class,
+        let symbol = match (agree, canonical.as_slice()) {
+            (true, []) => sharing[0],
+            (false, [symbol]) => symbol,
             (true, [symbol, ..]) => {
                 return Err(format!(
-                    "symbols.txt marks \\{} canonical, but every command for U+{:04X} has the same class.",
+                    "symbols.txt marks \\{} canonical, but every command for U+{:04X} has the same class and limits.",
                     symbol.name,
                     u32::from(character)
                 ));
             }
             (false, _) => {
                 return Err(format!(
-                    "symbols.txt gives U+{:04X} commands of different classes but does not mark exactly one of them canonical.",
+                    "symbols.txt gives U+{:04X} commands of different classes or limits but does not mark exactly one of them canonical.",
                     u32::from(character)
                 ));
             }
         };
-        classes.push((character, class));
+        commands.push((character, symbol.class, symbol.no_limits));
     }
-    Ok(classes)
+    Ok(commands)
 }
 
 /// Returns the ranges of `MathClass-15.txt` whose class maps to a class other than ord, merged
@@ -279,9 +279,27 @@ mod tests {
         assert!(
             written
                 .as_deref()
-                .is_ok_and(|module| module.contains("('\\u{2223}', Class::Rel),")),
+                .is_ok_and(|module| module.contains("('\\u{2223}', Class::Rel, Limits::Display),")),
             "{written:?}"
         );
+    }
+
+    #[test]
+    fn a_shared_operator_takes_the_limits_of_its_canonical_command() {
+        let symbols = "int\tU+222B\top\tnolimits\tcanonical\nintop\tU+222B\top\n";
+        let written = module(symbols, MATH_CLASSES);
+        assert!(
+            written
+                .as_deref()
+                .is_ok_and(|module| module.contains("('\\u{222b}', Class::Op, Limits::NoLimits),")),
+            "{written:?}"
+        );
+    }
+
+    #[test]
+    fn a_shared_operator_whose_limits_differ_without_a_canonical_command_is_rejected() {
+        let symbols = "int\tU+222B\top\tnolimits\nintop\tU+222B\top\n";
+        assert!(module(symbols, MATH_CLASSES).is_err());
     }
 
     #[test]

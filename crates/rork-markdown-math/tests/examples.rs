@@ -398,7 +398,6 @@ fn dimension(dimension: Dimension) -> String {
         Unit::Mm => "mm",
         Unit::Dd => "dd",
         Unit::Cc => "cc",
-        Unit::Sp => "sp",
     };
     let value = f64::from(dimension.scaled) / 65_536.0;
     format!("{}{unit}", (value * 10_000.0).round() / 10_000.0)

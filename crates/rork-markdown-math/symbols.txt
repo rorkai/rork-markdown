@@ -216,7 +216,7 @@ imageof	U+22B7	rel
 imath	U+0131	ord
 in	U+2208	rel
 infty	U+221E	ord
-int	U+222B	op	nolimits
+int	U+222B	op	nolimits	canonical
 intercal	U+22BA	bin
 intop	U+222B	op
 iota	U+03B9	ord
@@ -343,7 +343,7 @@ nwarrow	U+2196	rel
 odot	U+2299	bin
 oiiint	U+2230	op	nolimits
 oiint	U+222F	op	nolimits
-oint	U+222E	op	nolimits
+oint	U+222E	op	nolimits	canonical
 ointop	U+222E	op
 omega	U+03C9	ord
 omicron	U+03BF	ord
