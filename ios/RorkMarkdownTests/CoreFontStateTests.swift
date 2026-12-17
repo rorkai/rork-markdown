@@ -570,6 +570,9 @@ struct FallbackSample: CustomTestStringConvertible, Sendable {
     let text: String
     var bold: Range<Int>? = nil
 
+    /// The PostScript name of the font that the text is set in, or nil for the system font.
+    var font: String? = nil
+
     /// Whether the core shapes the text into the glyph ids of Core Text.
     ///
     /// HarfRust shapes U+FE0E into a blank glyph of its own in a font that lists no sequence for
@@ -607,6 +610,25 @@ struct FallbackSample: CustomTestStringConvertible, Sendable {
         FallbackSample(name: "Arabic", text: "مرحبا بالعالم"),
         FallbackSample(name: "Hebrew", text: "שלום עולם"),
         FallbackSample(name: "Devanagari", text: "नमस्ते"),
+        FallbackSample(name: "a bare heart after an emoji", text: "😀❤"),
+        FallbackSample(name: "a bare sun after an emoji", text: "😀☀"),
+        FallbackSample(name: "a bare heart after a flag", text: "🇯🇵❤"),
+        FallbackSample(name: "Han after Hangul and an emoji", text: "가♨️漢"),
+        FallbackSample(name: "Han after a private use character", text: "\u{E000}你好世界"),
+        FallbackSample(
+            name: "a smiling face in text presentation in Menlo",
+            text: "☺︎",
+            font: "Menlo-Regular",
+            shapesLikeCoreText: false
+        ),
+        FallbackSample(name: "a bare smiling face in Menlo", text: "☺", font: "Menlo-Regular"),
+        FallbackSample(
+            name: "a copyright sign in text presentation",
+            text: "©︎",
+            shapesLikeCoreText: false
+        ),
+        FallbackSample(name: "a digit in text presentation", text: "1︎", shapesLikeCoreText: false),
+        FallbackSample(name: "an arrow in text presentation", text: "↔︎", shapesLikeCoreText: false),
     ]
 }
 
@@ -630,7 +652,9 @@ private func drawTheSame(_ glyphs: [CGGlyph], _ font: CTFont, _ other: CTFont) -
     arguments: FallbackSample.all
 )
 func fallbackPicksTheFontsOfTextKit(sample: FallbackSample) throws {
-    let regular = UIFont.systemFont(ofSize: 17)
+    let regular =
+        try sample.font.map { try #require(UIFont(name: $0, size: 17)) }
+        ?? UIFont.systemFont(ofSize: 17)
     let bold = UIFont.boldSystemFont(ofSize: 17)
     let text = sample.text
     let given = NSMutableAttributedString(string: text, attributes: [.font: regular])

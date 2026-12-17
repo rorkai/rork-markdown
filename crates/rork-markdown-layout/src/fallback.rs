@@ -12,7 +12,18 @@
 //! the cluster that draws, as [`Font::glyph`](crate::font::Font::glyph) reads the map.
 //! Default-ignorable characters, such as variation selectors and joiners, and characters that end
 //! a line need no glyph. A character followed by a variation selector also counts as covered when
-//! the font lists that variation sequence.
+//! the font lists that variation sequence. A last-resort font, whose `head` table says that its
+//! glyphs only stand for ranges of characters, gives no character a glyph here. When the
+//! platform picks such a font for a cluster, the cluster takes it without a look at the cascade
+//! list. Core Text gives the `LastResort` font only when none of its fonts shows the cluster, and
+//! it passes over a font of the list that maps a private-use character, such as STIX Two Math
+//! for U+E000 (iOS 27.2 simulator, 2026-12-17).
+//!
+//! The font of a style run, and the fallback font that a cluster keeps from the cluster before
+//! it, also need a glyph for each variation selector of the cluster, or must list the sequence
+//! that the selector ends. Core Text's font fixing moves ☺︎ from Menlo to Courier New, although
+//! Menlo has a glyph for ☺, and neither font maps U+FE0E or lists the sequence (iOS 27.2
+//! simulator, 2026-12-17).
 //!
 //! A cluster takes emoji presentation when U+FE0F follows its first character, and text
 //! presentation when U+FE0E does. Otherwise it takes emoji presentation when one of its
@@ -31,7 +42,7 @@ use crate::font::Font;
 use crate::shape::FontInstance;
 use crate::typesetter::ends_line;
 
-/// The most fonts of a cascade list that the layout checks for one grapheme cluster.
+/// The most positions of a cascade list that the layout asks about for one grapheme cluster.
 ///
 /// Core Text's cascade list for the system font held 43 fonts on the iOS 27.2 simulator
 /// (2026-12-17), so the limit only stops a provider that never reports the end of the list.
@@ -45,6 +56,11 @@ const CASCADE_LIMIT: usize = 256;
 pub trait FallbackProvider {
     /// Returns the font instances. An instance keeps its index for as long as the provider
     /// lives, and the methods below can add instances after it.
+    ///
+    /// A layout that shares a [`FallbackCache`] can find there an index that a call during
+    /// another layout added. It asks the provider again when this slice does not hold that
+    /// index, so after each call of the methods below the slice holds every instance that was
+    /// added before the call.
     fn fonts(&self) -> &[FontInstance];
 
     /// Returns the index of the font that the platform picks for `cluster` when the font at
@@ -59,7 +75,9 @@ pub trait FallbackProvider {
     /// platform falls back through from the font at `base`, as Core Text's
     /// `CTFontCopyDefaultCascadeListForLanguages` gives the list, or `None` past its end.
     ///
-    /// An index that [`Self::fonts`] does not hold counts as `None`.
+    /// The layout asks about the positions in order from 0 until a font covers the cluster, this
+    /// method returns `None` or it has asked about 256 positions. An index that [`Self::fonts`]
+    /// does not hold counts as `None`.
     fn cascade_font(&mut self, base: u16, language: Option<&str>, position: usize) -> Option<u16>;
 }
 
@@ -141,14 +159,19 @@ impl Fallback<'_> {
     /// Returns the font for `cluster` on its own, when the font at `base` cannot show it, which is
     /// `base` when no font can.
     ///
-    /// That is the provider's font when it covers the whole cluster, and otherwise the first font
-    /// of the cascade list that does. When none does, it is the provider's font, or `base` when
-    /// the provider gave none.
+    /// That is the provider's font when it covers the whole cluster or is a last-resort font, and
+    /// otherwise the first font of the cascade list that covers the cluster. When none does, it
+    /// is the provider's font, or `base` when the provider gave none. A font in the cache that
+    /// the provider's fonts do not hold yet, because a call during another layout added it,
+    /// counts as missing from the cache.
     pub(crate) fn alone(&mut self, base: u16, cluster: &str) -> u16 {
         let Some(cache) = self.cache else {
             return base;
         };
-        if let Some(font) = cache.get(base, self.language, cluster) {
+        if let Some(font) = cache
+            .get(base, self.language, cluster)
+            .filter(|&font| self.holds(font))
+        {
             return font;
         }
         let picked = self
@@ -156,10 +179,16 @@ impl Fallback<'_> {
             .fallback_font(base, self.language, cluster)
             .filter(|&font| self.holds(font));
         let font = match picked {
-            Some(font) if covers(&self.instance(font).font, cluster) => font,
+            Some(font)
+                if covers(&self.instance(font).font, cluster)
+                    || self.instance(font).font.is_last_resort() =>
+            {
+                font
+            }
             _ => self.cascade_font(base, cluster).or(picked).unwrap_or(base),
         };
-        cache.insert(base, self.language, cluster, font)
+        let kept = cache.insert(base, self.language, cluster, font);
+        if self.holds(kept) { kept } else { font }
     }
 
     /// Returns the first font of the cascade list of the font at `base` that covers `cluster`.
@@ -186,25 +215,62 @@ impl Fallback<'_> {
 
 /// Returns whether `font` covers a grapheme cluster, as the module's documentation defines it.
 pub(crate) fn covers(font: &Font, cluster: &str) -> bool {
+    covers_with(font, cluster, false)
+}
+
+/// Returns whether `font` covers a grapheme cluster and has a glyph or a listed sequence for each
+/// of its variation selectors, as the module's documentation asks of a font that a cluster keeps.
+pub(crate) fn covers_with_selectors(font: &Font, cluster: &str) -> bool {
+    covers_with(font, cluster, true)
+}
+
+/// Returns whether `font` covers a grapheme cluster, and when `selectors` is true, whether it
+/// also has a glyph or a listed sequence for each variation selector.
+fn covers_with(font: &Font, cluster: &str, selectors: bool) -> bool {
     let mut characters = cluster.chars().peekable();
+    let mut previous = None;
     while let Some(character) = characters.next() {
-        if covers_character(font, character) {
-            continue;
-        }
-        let listed = characters.peek().is_some_and(|&next| {
-            CodePointSetData::new::<VariationSelector>().contains(next)
-                && font.variation_glyph(character, next).is_some()
-        });
-        if !listed {
+        let covered = if is_variation_selector(character) {
+            maps(font, character)
+                || !selectors
+                || previous.is_some_and(|base| lists(font, base, character))
+        } else {
+            covers_character(font, character)
+                || characters.peek().is_some_and(|&next| {
+                    is_variation_selector(next) && lists(font, character, next)
+                })
+        };
+        if !covered {
             return false;
         }
+        previous = Some(character);
     }
     true
 }
 
 /// Returns whether `font` covers `character` without a variation sequence.
 pub(crate) fn covers_character(font: &Font, character: char) -> bool {
-    font.has_glyph(character) || needs_no_glyph(character)
+    maps(font, character) || needs_no_glyph(character)
+}
+
+/// Returns whether the character map of `font` gives `character` a glyph that shows it.
+fn maps(font: &Font, character: char) -> bool {
+    !font.is_last_resort() && font.has_glyph(character)
+}
+
+/// Returns whether `font` lists the variation sequence of `base` and `selector` with a glyph that
+/// shows it.
+fn lists(font: &Font, base: char, selector: char) -> bool {
+    !font.is_last_resort() && font.variation_glyph(base, selector).is_some()
+}
+
+/// Returns whether `character` has the `Variation_Selector` property.
+///
+/// Every such character lies in one of three blocks of 256 code points, so most characters skip
+/// the property's lookup.
+fn is_variation_selector(character: char) -> bool {
+    matches!(u32::from(character) >> 8, 0x18 | 0xFE | 0xE01)
+        && CodePointSetData::new::<VariationSelector>().contains(character)
 }
 
 /// Returns whether a grapheme cluster takes emoji presentation, as the module's documentation

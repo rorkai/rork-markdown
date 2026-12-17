@@ -292,11 +292,12 @@ typedef bool (*RmdCascadeFontCallback)(void *context,
  * unless the cluster before it has the same run font and took a fallback font that covers this
  * cluster too. It also asks about a cluster whose glyphs, once shaped, hold the missing glyph or
  * do not fit the cluster's presentation. When the font that `fallback_font` gives cannot show the
- * whole cluster, the core asks `cascade_font` for the fonts of the list from position 0 until one
- * can. It keeps the font that it settles on for each run font, language and cluster text for as
- * long as the state holds the provider. It therefore asks about each of them once, unless layouts
- * on several threads look the same one up at the same time. `docs/TextEngine.md` describes the
- * rules.
+ * whole cluster and is not a last-resort font, the core asks `cascade_font` for the fonts of the
+ * list from position 0 until one can, the callback returns false or it has asked about 256
+ * positions. It keeps the font that it
+ * settles on for each run font, language and cluster text for as long as the state holds the
+ * provider. It therefore asks about each of them once, unless layouts on several threads look
+ * the same one up at about the same time. `docs/TextEngine.md` describes the rules.
  */
 typedef struct {
   /**
