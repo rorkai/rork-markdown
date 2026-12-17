@@ -98,7 +98,9 @@ use crate::analysis::{Analysis, Analyzer};
 use crate::display_list::{
     Glyph, Line, LineGroupContents, MAX_GLYPHS, MAX_LINES, Run, WritingDirection,
 };
-use crate::shape::{self, FontInstance, FontMatrix, SegmentProperties, ShapedGlyph};
+use crate::shape::{
+    self, FontInstance, FontMatrix, SegmentProperties, ShapedGlyph, TextBeforeFontRun,
+};
 
 /// A stretch of a paragraph's text that has one font instance and one text style.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -321,7 +323,7 @@ impl Typesetter {
             return Err(Error::InvalidRuns);
         }
         self.find_content_ends(text, length);
-        self.itemize(text, runs, length);
+        self.itemize(text, runs, fonts, length);
         self.shape_items(text, fonts, length)?;
         self.find_endable();
         self.end_widths.clear();
@@ -394,7 +396,7 @@ impl Typesetter {
     /// so that a boundary between them changes no glyphs. Shaping then never joins a mark to the separator before it,
     /// which would put the mark in the separator's cluster although a grapheme cluster ends
     /// after the separator.
-    fn itemize(&mut self, text: &str, runs: &[StyleRun], length: u32) {
+    fn itemize(&mut self, text: &str, runs: &[StyleRun], fonts: &[FontInstance], length: u32) {
         self.items.clear();
         let levels = self.analysis.level_runs();
         let scripts = self.analysis.script_runs();
@@ -410,7 +412,10 @@ impl Typesetter {
             .map(|(index, separator)| offset_of(index + separator.len()))
             .peekable();
         let (mut run, mut level, mut script) = (0, 0, 0);
-        let (mut start, mut style_end) = (0, 0);
+        let (mut start, mut style_end, mut font_end) = (0, 0, 0);
+        let (mut style_start, mut font_start) = (0, 0);
+        let mut font = Default::default();
+        let mut before = TextBeforeFontRun::new();
         while start < length {
             while runs.get(run).is_some_and(|run| run.range.end <= start) {
                 run += 1;
@@ -432,9 +437,25 @@ impl Typesetter {
                 break;
             };
             if style_end <= start {
+                style_start = start;
                 style_end = runs[run..]
                     .iter()
                     .take_while(|next| (next.font, next.style) == (style_run.font, style_run.style))
+                    .last()
+                    .map_or(length, |last| last.range.end);
+            }
+            if font_end <= start {
+                if start > 0 {
+                    before.push_run(
+                        &fonts[usize::from(font)].font,
+                        &text[index(font_start)..index(start)],
+                    );
+                }
+                font_start = start;
+                font = style_run.font;
+                font_end = runs[run..]
+                    .iter()
+                    .take_while(|next| next.font == style_run.font)
                     .last()
                     .map_or(length, |last| last.range.end);
             }
@@ -446,7 +467,10 @@ impl Typesetter {
             self.items.push(Item {
                 range: start..end,
                 font: style_run.font,
+                font_run_start: font_start,
+                font_run_follows_mark: before.ends_with_mark(),
                 style: style_run.style,
+                style_run_start: style_start,
                 level: level_run.level,
                 script: script_run.script,
                 glyphs: 0..0,
@@ -1297,6 +1321,9 @@ impl Typesetter {
                 direction: WritingDirection::LeftToRight,
                 script: *b"Zyyy",
                 language: None,
+                font_run_start: 0,
+                style_run_start: 0,
+                font_run_follows_mark: false,
             };
             let mut glyphs = Vec::new();
             for hyphen in ["\u{2010}", "-"] {
@@ -2006,7 +2033,10 @@ struct EndWidth {
 struct Item {
     range: Range<u32>,
     font: u16,
+    font_run_start: u32,
+    font_run_follows_mark: bool,
     style: u16,
+    style_run_start: u32,
     level: u8,
     script: [u8; 4],
     glyphs: Range<usize>,
@@ -2022,6 +2052,9 @@ impl Item {
             },
             script: self.script,
             language: None,
+            font_run_start: index(self.font_run_start),
+            style_run_start: index(self.style_run_start),
+            font_run_follows_mark: self.font_run_follows_mark,
         }
     }
 }

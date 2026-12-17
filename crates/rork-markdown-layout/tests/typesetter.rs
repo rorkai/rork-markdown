@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use rork_markdown_layout::display_list::{LineGroup, LineGroupContents, WritingDirection};
 use rork_markdown_layout::font::{self, Font, TableData};
-use rork_markdown_layout::shape::{FontInstance, FontMatrix};
+use rork_markdown_layout::shape::{FontInstance, FontMatrix, SegmentProperties, shape};
 use rork_markdown_layout::typesetter::{Error, ParagraphStyle, StyleRun, Typesetter};
 use thread_time::thread_time;
 
@@ -382,6 +382,16 @@ fn raising(glyph: u16, raise: i16) -> Vec<u8> {
 /// Returns a `GDEF` table that classes `glyph` as a base glyph, so that shaping keeps its advance
 /// even when its character is a mark.
 fn base_glyph(glyph: u16) -> Vec<u8> {
+    glyph_class(glyph, 1)
+}
+
+/// Returns a `GDEF` table that classes `glyph` as a mark's glyph.
+fn mark_glyph(glyph: u16) -> Vec<u8> {
+    glyph_class(glyph, 3)
+}
+
+/// Returns a `GDEF` table that gives `glyph` the glyph class `class`.
+fn glyph_class(glyph: u16, class: u16) -> Vec<u8> {
     bytes(&[
         &1_u16.to_be_bytes(),
         &0_u16.to_be_bytes(),
@@ -392,7 +402,7 @@ fn base_glyph(glyph: u16) -> Vec<u8> {
         &1_u16.to_be_bytes(),
         &glyph.to_be_bytes(),
         &1_u16.to_be_bytes(),
-        &1_u16.to_be_bytes(),
+        &class.to_be_bytes(),
     ])
 }
 
@@ -1144,6 +1154,7 @@ fn a_mark_that_starts_a_line_moves_right_until_its_ink_starts_at_the_pen()
         ("\u{341}", 0),
         ("\u{340}", 0),
         ("\u{300}", 0),
+        ("\u{3164}", 500),
     ])
     .outline(1, (-300, -100), (500, 700))
     .outline(3, (-150, 150), (-200, -100))
@@ -1173,6 +1184,21 @@ fn a_mark_that_starts_a_line_moves_right_until_its_ink_starts_at_the_pen()
     assert_eq!(widths("\u{340}a")?, [8.0]);
     assert_eq!(widths("\u{340}\u{200D}a")?, [8.0]);
     assert_eq!(widths("\u{340}\u{FE0E}a")?, [8.0]);
+    assert_eq!(widths("\u{200B}\u{301}a")?, [8.0]);
+    assert_eq!(widths("\u{200B}\u{2060}\u{301}a")?, [8.0]);
+    assert_eq!(widths("a\n\u{200D}\u{301}a")?, [5.0, 8.0]);
+    assert_eq!(widths("\u{202A}\u{301}a")?, [8.0]);
+    assert_eq!(widths("\u{200B}\u{340}a")?, [8.0]);
+    assert_eq!(widths("\u{3164}\u{200B}\u{301}a")?, [10.0]);
+    let after = |count: usize| format!("{}\u{301}a", "\u{200B}".repeat(count));
+    assert_eq!(
+        (widths(&after(255))?, widths(&after(256))?),
+        (vec![8.0], vec![5.0])
+    );
+    assert_eq!(widths("\u{200B}a")?, [5.0]);
+    assert_eq!(widths("a\u{200B}\u{301}a")?, [10.0]);
+    assert_eq!(widths("\u{200F}\u{591}\u{5D0}")?, [7.5]);
+    assert_eq!(widths("\u{200F}\u{301}\u{3164}")?, [8.0]);
     assert_eq!(
         lines("\u{340}\u{301}a")?,
         [(8.0, vec![(15, 2.0), (1, 2.0), (2, 3.0)])]
@@ -1255,6 +1281,241 @@ fn a_leading_mark_whose_cluster_holds_another_character_or_a_missing_glyph_does_
     assert_eq!(
         placements("\u{301}\u{20DD}a", &fonts)?,
         [(5.0, vec![(1, 0.0), (0, 0.0), (3, 0.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_leading_mark_after_a_variation_selector_that_the_font_maps_stays_in_place()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [
+        TestFont::new(&[("\u{301}", 0), ("a", 500), ("\u{FE0E}", 0)])
+            .outline(1, (-300, -100), (500, 700))
+            .instance()?,
+    ];
+    assert_eq!(
+        placements("\u{FE0E}\u{301}a", &fonts)?,
+        [(5.0, vec![(1, 0.0), (2, 0.0)])]
+    );
+    assert_eq!(
+        placements("\u{FE00}\u{301}a", &fonts)?,
+        [(8.0, vec![(1, 3.0), (2, 3.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_leading_mark_moves_by_the_runs_of_its_font_and_style() -> Result<(), Box<dyn std::error::Error>>
+{
+    let font = || {
+        TestFont::new(&[("\u{301}", 0), ("a", 500), ("\u{200B}", 0)])
+            .outline(1, (-300, -100), (500, 700))
+            .instance()
+    };
+    let fonts = [font()?, font()?];
+    let split = |text: &str, at: &str, font: u16, style: u16| {
+        let at = u32::try_from(at.len()).unwrap_or(u32::MAX);
+        let end = u32::try_from(text.len()).unwrap_or(u32::MAX);
+        [
+            StyleRun {
+                range: 0..at,
+                font: 0,
+                style: 0,
+            },
+            StyleRun {
+                range: at..end,
+                font,
+                style,
+            },
+        ]
+    };
+    let text = "a\u{200B}\u{301}a";
+    assert_eq!(
+        placements_in_runs(text, &split(text, "a", 1, 0), &fonts)?,
+        [(13.0, vec![(2, 0.0), (1, 8.0), (2, 8.0)])]
+    );
+    assert_eq!(
+        placements_in_runs(text, &split(text, "a", 0, 1), &fonts)?,
+        [(10.0, vec![(2, 0.0), (1, 7.0), (2, 5.0)])]
+    );
+    for text in ["\u{200B}\u{301}a", "\u{200B}\u{34F}\u{301}a"] {
+        for (font, style) in [(1, 0), (0, 1)] {
+            assert_eq!(
+                placements_in_runs(text, &split(text, "\u{200B}", font, style), &fonts)?,
+                [(5.0, vec![(1, 0.0), (2, 0.0)])]
+            );
+        }
+    }
+    let text = "\u{200B}\u{FE00}\u{301}a";
+    assert_eq!(
+        placements_in_runs(text, &split(text, "\u{200B}", 1, 0), &fonts)?,
+        [(8.0, vec![(1, 3.0), (2, 3.0)])]
+    );
+    let text = "a\u{2028}\u{301}a";
+    assert_eq!(
+        placements_in_runs(text, &split(text, "a\u{2028}", 1, 0), &fonts)?,
+        [(5.0, vec![(2, 0.0)]), (5.0, vec![(1, 0.0), (2, 0.0)])]
+    );
+    let text = "a\n\u{301}a";
+    assert_eq!(
+        placements_in_runs(text, &split(text, "a\n", 1, 0), &fonts)?,
+        [(5.0, vec![(2, 0.0)]), (8.0, vec![(1, 3.0), (2, 3.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_leading_mark_stays_in_place_after_a_mark_glyph_or_a_drawn_joiner()
+-> Result<(), Box<dyn std::error::Error>> {
+    let font = |substitutes: bool| {
+        let font = TestFont::new(&[
+            ("\u{301}", 0),
+            ("a", 500),
+            ("\u{200B}", 0),
+            ("\u{200C}", 0),
+            ("\u{200D}", 0),
+            ("\u{34F}", 0),
+        ])
+        .outline(1, (-300, -100), (500, 700));
+        if substitutes {
+            font.table(*b"GSUB", contextual(2, 2, 2)).instance()
+        } else {
+            font.instance()
+        }
+    };
+    let text = "\u{301}\u{200B}\u{301}a";
+    let runs = [(0..2, 0), (2..8, 1)].map(|(range, font)| StyleRun {
+        range,
+        font,
+        style: 0,
+    });
+    assert_eq!(
+        placements_in_runs(text, &runs, &[font(false)?, font(false)?])?,
+        [(8.0, vec![(1, 3.0), (1, 5.0), (2, 3.0)])]
+    );
+    for (text, acute) in [
+        ("\u{200C}\u{301}a", 2.0),
+        ("\u{200D}\u{301}a", 2.0),
+        ("\u{34F}\u{301}a", 0.0),
+    ] {
+        assert_eq!(
+            placements_in_runs(text, &one_run(text), &[font(false)?])?,
+            [(5.0, vec![(1, acute), (2, 0.0)])]
+        );
+        assert_eq!(
+            placements_in_runs(text, &one_run(text), &[font(true)?])?,
+            [(8.0, vec![(1, 3.0), (2, 3.0)])]
+        );
+    }
+    let text = "\u{200B}\u{301}a";
+    assert_eq!(
+        placements_in_runs(text, &one_run(text), &[font(false)?])?,
+        [(8.0, vec![(1, 3.0), (2, 3.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_mark_that_starts_a_font_run_stays_in_place_after_a_mark_whatever_its_glyph_class()
+-> Result<(), Box<dyn std::error::Error>> {
+    let after = |before: &str, font: TestFont| -> Result<Vec<f32>, Box<dyn std::error::Error>> {
+        let text = format!("{before}\u{200B}\u{301}a");
+        let at = u32::try_from(before.len()).unwrap_or(u32::MAX);
+        let end = u32::try_from(text.len()).unwrap_or(u32::MAX);
+        let runs = [(0..at, 0), (at..end, 1)].map(|(range, font)| StyleRun {
+            range,
+            font,
+            style: 0,
+        });
+        let marks = TestFont::new(&[("\u{301}", 0), ("a", 500), ("\u{200B}", 0)]).outline(
+            1,
+            (-300, -100),
+            (500, 700),
+        );
+        Ok(
+            placements_in_runs(&text, &runs, &[font.instance()?, marks.instance()?])?
+                .into_iter()
+                .map(|(width, _)| width)
+                .collect(),
+        )
+    };
+    let letters = || TestFont::new(&[("a", 500), ("\u{FE0E}\u{F7F}", 500), ("\u{301}\u{200B}", 0)]);
+    let moved = [13.0];
+    assert_eq!(after("a", letters())?, moved);
+    assert_eq!(after("a\u{FE0E}", TestFont::new(&[("a", 500)]))?, moved);
+    assert_eq!(
+        after("a\u{FE0E}", TestFont::new(&[("a", 500), ("\u{FE0E}", 0)]))?,
+        [10.0]
+    );
+    assert_eq!(after("a\u{F7F}", letters())?, [15.0]);
+    assert_eq!(
+        after("a\u{F7F}", letters().table(*b"GDEF", base_glyph(2)))?,
+        [15.0]
+    );
+    assert_eq!(
+        after("a\u{301}", letters().table(*b"GDEF", base_glyph(3)))?,
+        [10.0]
+    );
+    assert_eq!(after("a", letters().table(*b"GDEF", mark_glyph(1)))?, [8.0]);
+    let hidden = "\u{200B}".repeat(255);
+    assert_eq!(after(&format!("\u{301}{hidden}"), letters())?, [5.0]);
+    assert_eq!(after(&hidden, letters())?, [8.0]);
+    assert_eq!(after(&format!("{hidden}\u{200B}"), letters())?, [5.0]);
+    Ok(())
+}
+
+#[test]
+fn a_style_run_that_opens_with_a_hidden_mark_keeps_a_mark_in_place_wherever_shaping_starts()
+-> Result<(), Box<dyn std::error::Error>> {
+    let instance = TestFont::new(&[("\u{301}", 0), ("a", 500), ("\u{200B}", 0)])
+        .outline(1, (-300, -100), (500, 700))
+        .instance()?;
+    let text = "\u{200B}\u{34F}\u{200B}\u{301}a";
+    let width = |style_run_start: usize, start: usize| -> Result<f32, Box<dyn std::error::Error>> {
+        let properties = SegmentProperties {
+            direction: WritingDirection::LeftToRight,
+            script: *b"Latn",
+            language: None,
+            font_run_start: 0,
+            style_run_start,
+            font_run_follows_mark: false,
+        };
+        let mut glyphs = Vec::new();
+        shape(&instance, text, start..text.len(), &properties, &mut glyphs)?;
+        Ok(glyphs.iter().map(|glyph| glyph.x_advance).sum())
+    };
+    assert_eq!(width(0, 0)?, 8.0);
+    assert_eq!(width(5, 5)?, 8.0);
+    for start in [3, 5, 8] {
+        assert_eq!(width(3, start)?, 5.0, "{start}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_leading_mark_moves_when_the_font_replaces_a_mark_after_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let substitution = bytes(&[
+        &2_u16.to_be_bytes(),
+        &8_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &5_u16.to_be_bytes(),
+        &coverage(2),
+    ]);
+    let fonts = [TestFont::new(&[
+        ("\u{301}", 0),
+        ("\u{302}", 0),
+        ("a", 500),
+        ("\u{200D}", 0),
+        ("x", 100),
+    ])
+    .outline(1, (-300, -100), (500, 700))
+    .table(*b"GSUB", lookups(*b"ccmp", 1, &substitution))
+    .table(*b"GDEF", base_glyph(5))
+    .instance()?];
+    assert_eq!(
+        placements("\u{301}\u{302}a", &fonts)?,
+        [(8.0, vec![(1, 3.0), (5, 3.0), (3, 3.0)])]
     );
     Ok(())
 }
@@ -1349,7 +1610,15 @@ type Placement = (f32, Vec<(u16, f32)>);
 
 /// Returns the placement of each line of `text`.
 fn placements(text: &str, fonts: &[FontInstance]) -> Result<Vec<Placement>, Error> {
-    let groups = laid_out(text, &one_run(text), fonts, &ParagraphStyle::default())?;
+    placements_in_runs(text, &one_run(text), fonts)
+}
+
+fn placements_in_runs(
+    text: &str,
+    runs: &[StyleRun],
+    fonts: &[FontInstance],
+) -> Result<Vec<Placement>, Error> {
+    let groups = laid_out(text, runs, fonts, &ParagraphStyle::default())?;
     Ok(groups
         .iter()
         .flat_map(|group| {

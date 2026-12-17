@@ -295,6 +295,19 @@ fn font(cmap: Vec<u8>, extra: Vec<([u8; 4], Vec<u8>)>) -> Result<Font, font::Err
     Font::from_tables(move |tag| tables.get(&tag).cloned())
 }
 
+/// Returns a `GPOS` or `GSUB` table with no scripts, features or lookups, which keeps HarfRust
+/// from positioning marks on its own.
+fn empty_layout() -> Vec<u8> {
+    [
+        0x0001_0000_u32.to_be_bytes().as_slice(),
+        &10_u16.to_be_bytes(),
+        &12_u16.to_be_bytes(),
+        &14_u16.to_be_bytes(),
+        &[0; 6],
+    ]
+    .concat()
+}
+
 fn latin_font() -> Result<Font, font::Error> {
     font(
         character_map(&[(
@@ -319,6 +332,9 @@ fn properties(direction: WritingDirection, script: [u8; 4]) -> SegmentProperties
         direction,
         script,
         language: None,
+        font_run_start: 0,
+        style_run_start: 0,
+        font_run_follows_mark: false,
     }
 }
 
@@ -488,6 +504,45 @@ fn a_mark_that_starts_the_range_is_unsafe_to_concatenate() {
 }
 
 #[test]
+fn a_mark_after_hidden_characters_at_a_line_start_stays_unsafe_wherever_the_range_starts() {
+    let instance = marks().expect("the font has a character map");
+    let flags = |text: &str, last: u32| -> Vec<(bool, bool)> {
+        shaped(&instance, text, 0..text.len())
+            .expect("the text shapes")
+            .iter()
+            .filter(|glyph| glyph.cluster <= last)
+            .map(|glyph| (glyph.unsafe_to_break, glyph.unsafe_to_concat))
+            .collect()
+    };
+    let spaced = FontInstance::with_point_size(
+        font(
+            character_map(&[(
+                (3, 10),
+                format_12(&[(0x0301, 1), (u32::from('a'), 2), (u32::from(' '), 3)]),
+            )]),
+            vec![(*b"GPOS", empty_layout())],
+        )
+        .expect("the font has a character map"),
+        10.0,
+    );
+    let inner: Vec<(u32, bool, bool)> = shaped(&spaced, "a\u{2028}\u{200B}\u{301}a", 0..10)
+        .expect("the text shapes")
+        .iter()
+        .filter(|glyph| (4..=7).contains(&glyph.cluster))
+        .map(|glyph| (glyph.cluster, glyph.unsafe_to_break, glyph.unsafe_to_concat))
+        .collect();
+    assert!(
+        !inner.is_empty()
+            && inner
+                .iter()
+                .all(|&(_, unsafe_to_break, concat)| unsafe_to_break && concat)
+    );
+    let far = format!("{}\u{301}a", "\u{200B}".repeat(256));
+    let concatenation: Vec<bool> = flags(&far, 768).iter().map(|&(_, concat)| concat).collect();
+    assert!(!concatenation.is_empty() && concatenation.iter().all(|&concat| concat));
+}
+
+#[test]
 fn a_right_to_left_mark_that_starts_a_line_is_unsafe_to_concatenate_up_to_visible_text() {
     let instance = marks().expect("the font has a character map");
     let flags = |text: &str| {
@@ -518,6 +573,47 @@ fn a_right_to_left_mark_that_starts_a_line_is_unsafe_to_concatenate_up_to_visibl
         ]
     );
     assert_eq!(flags("\u{301}  "), [(0, true), (2, true), (3, true)]);
+}
+
+#[test]
+fn a_variation_selector_that_starts_a_range_is_unsafe_to_concatenate_up_to_a_mark_after_it() {
+    let selector = FontInstance::with_point_size(
+        font(
+            character_map(&[(
+                (3, 10),
+                format_12(&[
+                    (0x0301, 1),
+                    (u32::from('a'), 2),
+                    (u32::from(' '), 3),
+                    (0xFE0E, 4),
+                ]),
+            )]),
+            Vec::new(),
+        )
+        .expect("the font has a character map"),
+        10.0,
+    );
+    let marks = marks().expect("the font has a character map");
+    for (instance, text) in [
+        (&marks, "\u{FE0F}a"),
+        (&selector, "\u{FE0E}\u{200B}\u{301}a"),
+    ] {
+        let mut glyphs = Vec::new();
+        shape(
+            instance,
+            text,
+            0..text.len(),
+            &properties(WritingDirection::LeftToRight, *b"Latn"),
+            &mut glyphs,
+        )
+        .expect("the text shapes");
+        let last = u32::try_from(text.len() - 1).expect("the text is short");
+        let leading = glyphs.iter().filter(|glyph| glyph.cluster < last);
+        assert!(
+            leading.clone().count() > 0 && leading.into_iter().all(|glyph| glyph.unsafe_to_concat),
+            "{text:?}"
+        );
+    }
 }
 
 #[test]
