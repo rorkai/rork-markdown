@@ -245,13 +245,14 @@ enum PanicChecks {
         var source = systemFontSource()
         var index: UInt16 = 99
         let status = panicking(in: check.export) {
-            rmd_font_state_add_font(state, &source, 17, nil, 0, nil, 0, identity, &index)
+            rmd_font_state_add_font(state, &source, 17, nil, 0, nil, 0, identity, nil, 0, &index)
         }
         check.expect(status, RMD_PANIC)
         check.expect(index == 0, "left the index \(index) in its output")
         var later = systemFontSource()
         check.expect(
-            rmd_font_state_add_font(state, &later, 17, nil, 0, nil, 0, identity, &index) == RMD_OK
+            rmd_font_state_add_font(state, &later, 17, nil, 0, nil, 0, identity, nil, 0, &index)
+                == RMD_OK
                 && index == 0,
             "kept the font it panicked on or refused the next one"
         )
@@ -448,7 +449,8 @@ enum PanicChecks {
         var source = systemFontSource()
         var index: UInt16 = 99
         guard
-            rmd_font_state_add_font(state, &source, 17, nil, 0, nil, 0, identity, &index) == RMD_OK,
+            rmd_font_state_add_font(state, &source, 17, nil, 0, nil, 0, identity, nil, 0, &index)
+                == RMD_OK,
             index == 0
         else {
             _ = rmd_font_state_free(&state)
