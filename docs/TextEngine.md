@@ -16,7 +16,7 @@ Approving this design approves the decisions in the first table and the budgets 
 | [Line breaking and bidi](#line-breaking-and-bidi) | ICU4X's analysis through parley_engine, greedy breaking at the width, and dictionary breaks from the platform. |
 | [Streaming](#streaming) | An append lays out again from the first line it can affect, and every line group before that line is shared. |
 | [Threading](#threading) | The core owns no threads. A job's results commit on the main actor as one value, for each paragraph whose input is still current. |
-| [Drawing on iOS](#drawing-on-ios) | Metal from one shared glyph atlas that Core Text rasterizes, and Core Graphics for previews and snapshots. Text draws into a layer in the scroll content that covers the visible area and a margin of a quarter of its height, and it presents with the transaction. |
+| [Drawing on iOS](#drawing-on-ios) | Metal from one shared glyph atlas that Core Text rasterizes, and Core Graphics for previews and snapshots. A render queue draws text into strips 128 points tall off the main thread, ahead of the scroll, and ordinary layers in the scroll content show them. |
 | [Selection](#selection-hit-testing-and-accessibility) | The system's selection and `UITextInput` stay, on geometry from the core. |
 | [Math](#math) | Formulas lay out in the core as pieces that the line breaker never splits, with the engine's own analysis off inside them, as the requests in Math.md ask. |
 | [Embedding in a host](#embedding-in-a-host) | Documents, a renderer and geometry, which the `Markdown` view is built on. |
@@ -30,7 +30,9 @@ Approving this design approves the decisions in the first table and the budgets 
 | What made TextKit break a Latin sample earlier than the core in a first check | The advance comparison with Core Text's axis values applied | Step 2 |
 | Whether analysis resumes before the change instead of reading the whole open paragraph | The cost of an append at the three paragraph sizes of the streaming budget | Step 2 |
 | How a code card follows its own sideways scroll, by drawing the surface's layer again in every frame or through a small Metal layer of its own while it scrolls | The measurements that [Code blocks](#code-blocks) lists | Step 4 |
-| How the layer redraws a new part of the document without a frame apart from the views, for example into a second layer that it swaps in, and how it covers an animation that moves the content farther than the margin | The five motions with a quarter margin at 0 frames apart on a camera that films every refresh, the main-thread cost of presenting with the transaction, and five alternating pairs of the footprint run | Step 3 |
+| Whether strips stay in step with the views when an animation moves the content farther than the strips drawn ahead | The five motions at 0 frames apart and with no visible strip missing, on a camera that films every refresh | Step 3 |
+| How large the strip cache has to be | Five alternating pairs of the footprint run against the budget, and visible strips missing during the five motions | Step 3 |
+| What the main thread's budget for drawing measures once strips replace `display()` | The main-thread time to build strip content and install strips in a frame with ten visible documents | Step 3 |
 | Whether a new width needs a cache of shaped words | Layout time of the 318 KB reply on all cores | Step 6 |
 
 ## The renderer today
@@ -279,6 +281,14 @@ Freeing a reply drops its display lists, which are a few arrays for each paragra
 Metal draws the text from a glyph atlas, and Core Text rasterizes each glyph, so a glyph looks the way TextKit draws it. The cost of scrolling moves from rasterizing tiles with Core Graphics to encoding a few thousand quads. This section holds every drawing rule that the surface and a host's renderer share.
 
 Drawing display lists into tiles with Core Graphics, as the renderer does today, was the alternative. It keeps rasterization exact, but it keeps the main-thread cost of drawing tiles during fast scrolling.
+
+### Strips
+
+Text draws into strips 128 points tall. A render queue draws each strip off the main thread into a texture backed by an `IOSurface`, and an ordinary layer in the document's view shows that surface as its contents. Core Animation moves the strips in the same transaction as the views beside them, and the main thread never takes a drawable or waits for the GPU. The host asks for the strips of the rows that the scroll is about to bring on screen, from the row positions of its layout, so a row's strips are usually drawn before the row appears. The strip cache is sized from the screen and that lead.
+
+Two other presentations lost on the phone (2026-12-17). Today's layer takes its next drawable and waits for the GPU on the main thread. In its turns over 8.3 ms, those took 3.4 ms and 2.1 ms at the median. With cell heights from the layout and cells placed by frames, the layer still kept 17 to 27 such turns in each run, against 28 to 53 without them. A `CAMetalLayer` that a `CAMetalDisplayLink` drew on a thread of its own reached 0 such turns with those heights. Its drawables reached the screen apart from the transaction that moved the layer, though, so its text stood up to 76 points away from the views beside it and some rows stayed blank. Its runs also peaked at 538 to 654 MB, against 177 to 220 MB for the layer and the strips. Strips reached 0 turns over 8.3 ms in every scroll, fling and reversal once cells took their heights from the layout and placed their views by frames. In a capture of the screen, they were never more than 3.5 pixels from the views beside them, the same as the layer. Without those two changes, a turn where a cell entered still took up to 9.4 ms, mostly in UIKit's self-sizing and the code cards, so a host has to be able to size its cells from the layout. These are two runs of each case, so they are preliminary. [TextEngineMeasurements.md](TextEngineMeasurements.md#presentations-on-the-phone) has the runs.
+
+Every other rule in this document that names a text layer, its drawables, its pool or the main thread's encoding still describes today's layer. The change that replaces the layer with strips behind the same switch rewrites those rules.
 
 ### Frames
 
