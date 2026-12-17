@@ -69,8 +69,11 @@ jobs:
       - name: Build the package and its tests
         env:
           XCODE_XCCONFIG_FILE: ${{ github.workspace }}/ios/CodeQL.xcconfig
-        run: make -o xcframework test-build DESTINATION='generic/platform=iOS Simulator'
+        run: |
+          time make -o xcframework test-build DESTINATION='generic/platform=iOS Simulator' \
+            TEST_BUILD_SETTINGS="-resultBundlePath $RUNNER_TEMP/package.xcresult"
       - name: Build the checker and its tests
+        if: github.event_name != 'pull_request'
         run: xcrun swift build --package-path ios/CheckSwift --build-tests
       - name: Build the example apps
         if: github.event_name != 'pull_request'
@@ -105,3 +108,6 @@ jobs:
                   print(f"- `{name!r}`", file=summary)
           if any(name.startswith("ios/RorkMarkdown/") for name in missing):
               raise SystemExit("CodeQL missed renderer sources.")
+
+      - name: Show build and Swift compilation times
+        run: bash ios/codeql-build-times.sh "$RUNNER_TEMP/package.xcresult"
