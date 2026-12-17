@@ -36,8 +36,8 @@ pub struct FontInstance {
     pub point_size: f32,
     /// The OpenType features that shaping sets apart from its defaults, such as `tnum` for
     /// tabular digits, as `kCTFontFeatureSettingsAttribute` holds them in their OpenType form. A
-    /// later setting of a tag replaces an earlier one. Shaping lays text out horizontally, so as
-    /// Core Text does, it ignores a feature for vertical text only, such as `vert` or `vkna`.
+    /// later setting of a tag replaces an earlier one. As Core Text does in horizontal text,
+    /// shaping ignores `falt` and most features for vertical text only, such as `vert` or `vkna`.
     pub features: Vec<FeatureSetting>,
     /// The matrix that transforms the font's glyphs, as `CTFontGetMatrix` gives it.
     pub matrix: FontMatrix,
@@ -312,7 +312,7 @@ pub fn shape(
             instance
                 .features
                 .iter()
-                .filter(|setting| !VERTICAL_FEATURES.contains(&setting.tag))
+                .filter(|setting| !IGNORED_FEATURES.contains(&setting.tag))
                 .map(|setting| Feature::new(Tag::new(&setting.tag), u32::from(setting.value), ..)),
         )
         .collect();
@@ -357,10 +357,11 @@ pub fn shape(
     appended
 }
 
-/// The features that the OpenType registry defines for vertical text only, which shaping leaves
-/// out because it lays text out horizontally.
-const VERTICAL_FEATURES: [[u8; 4]; 9] = [
-    *b"valt", *b"vchw", *b"vert", *b"vhal", *b"vkna", *b"vkrn", *b"vpal", *b"vrt2", *b"vrtr",
+/// The features that Core Text ignores in horizontal text even when a setting turns them on, which
+/// are `falt` and the features for vertical text only apart from `vchw` and `vrtr`, as the checks
+/// in `docs/TextEngineMeasurements.md` record for the iOS 27.2 simulator on 2026-12-17.
+const IGNORED_FEATURES: [[u8; 4]; 8] = [
+    *b"falt", *b"valt", *b"vert", *b"vhal", *b"vkna", *b"vkrn", *b"vpal", *b"vrt2",
 ];
 
 /// The text that one call to [`shape`] shapes, with what HarfRust needs to know about it.

@@ -55,8 +55,9 @@
 //! reads them, and a negative line gap counts as 0. A font without a readable `hhea` table takes
 //! the values from its `OS/2` table, then from the box around its glyphs, and otherwise rises one
 //! em above the baseline. Each value scales by the magnitude of the d of the font's matrix, as
-//! Core Text scales it. The point size times d is rounded to an `f32` first, so a 15 point font
-//! with a d of 0.9 rounds its metrics from 13.5 points, as Core Text does. A line lower than the paragraph's minimum line height grows to it, and
+//! Core Text scales it. Each value rounds from its exact size, with the point size and d read as
+//! the shortest decimals that round to their `f32` values, so a 15 point font with a d of 0.9
+//! gets the line box of a 13.5 point font. A line lower than the paragraph's minimum line height grows to it, and
 //! the added height lies above the glyphs. TextKit 2 stacks lines this way for most fonts, but it
 //! gives some fonts more height, such as Helvetica and Times, and Core Text scales the metrics and
 //! advances of Apple Color Emoji below 28 points. The layout does neither.
@@ -2684,8 +2685,8 @@ fn line_metrics(runs: &[StyleRun], fonts: &[FontInstance], range: Range<u32>) ->
         let model = instance.font.model();
         let units_per_em = f64::from(model.units_per_em().max(1));
         let (ascender, descender, line_gap) = vertical_metrics(model);
-        let size = f64::from(instance.point_size * instance.matrix.d.abs());
-        let points = |units: f64| units * size / units_per_em;
+        let size = decimal(instance.point_size) * decimal(instance.matrix.d.abs());
+        let points = |units: f64| to_billionths(units * size / units_per_em);
         ascent = ascent.max(narrow(points(ascender).round()));
         below = below.max(narrow(
             points(-descender).round() + points(line_gap).max(0.0),
@@ -2926,6 +2927,30 @@ fn fits_width(advance: f64, width: f32) -> bool {
 )]
 fn narrow(value: f64) -> f32 {
     value as f32
+}
+
+/// Returns the `f64` nearest the shortest decimal that rounds to `value`, or `value` itself when no
+/// decimal with at most 15 digits after the point does.
+///
+/// A host holds a font's size and matrix as `CGFloat`, and the C ABI narrows them to `f32`. The
+/// shortest decimal is the value that the host most likely set, such as 0.9 for a d of 0.9.
+fn decimal(value: f32) -> f64 {
+    let wide = f64::from(value);
+    POWERS_OF_TEN
+        .iter()
+        .map(|scale| (wide * scale).round() / scale)
+        .find(|candidate| narrow(*candidate).to_bits() == value.to_bits())
+        .unwrap_or(wide)
+}
+
+const POWERS_OF_TEN: [f64; 16] = [
+    1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
+];
+
+/// Rounds `points` to a billionth of a point, so that a value that is exactly half a point past a
+/// whole point stays there when floating-point error moved it.
+fn to_billionths(points: f64) -> f64 {
+    (points * 1e9).round() / 1e9
 }
 
 /// Converts a font unit value to `f32`.

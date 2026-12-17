@@ -521,8 +521,14 @@ fn a_feature_setting_applies_a_feature_that_shaping_leaves_off() {
 }
 
 #[test]
-fn a_feature_for_vertical_text_leaves_horizontal_text_as_it_is() {
-    for (tag, expected) in [(*b"vert", 1), (*b"vkna", 1), (*b"ss01", 2)] {
+fn only_the_features_that_core_text_ignores_leave_horizontal_text_as_it_is() {
+    for (tag, expected) in [
+        (*b"vert", 1),
+        (*b"vkna", 1),
+        (*b"falt", 1),
+        (*b"vrtr", 2),
+        (*b"ss01", 2),
+    ] {
         let substituting = font(
             character_map(&[((3, 10), format_12(&[(u32::from('a'), 1)]))]),
             vec![(*b"GSUB", gsub_turning_1_into_2(tag))],
@@ -548,7 +554,7 @@ fn a_feature_for_vertical_text_leaves_horizontal_text_as_it_is() {
         ..FontInstance::with_point_size(positioning, 10.0)
     };
     let glyph = shaped(&instance, "a", 0..1).expect("the text shapes")[0];
-    assert_eq!((glyph.x_advance, glyph.x_offset), (1.0, 0.0));
+    assert_eq!((glyph.x_advance, glyph.x_offset), (4.0, 1.0));
 }
 
 #[test]

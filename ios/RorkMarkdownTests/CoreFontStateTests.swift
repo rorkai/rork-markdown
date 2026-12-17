@@ -353,6 +353,12 @@ struct FeatureSample: CustomTestStringConvertible, Sendable {
         system(.apple(type: kContextualAlternatesType, selector: kContextualAlternatesOffSelector)),
         named(.apple(type: kLetterCaseType, selector: kSmallCapsSelector), "HoeflerText-Regular"),
         hiragino(.openType(tag: "trad", value: 2)),
+        hiragino(
+            .both(
+                .openType(tag: "aalt", value: 1),
+                .apple(type: kCharacterAlternativesType, selector: 2)
+            )
+        ),
         FeatureSample(
             setting: .apple(type: kLigaturesType, selector: kRequiredLigaturesOffSelector),
             fontName: "GeezaPro",

@@ -249,23 +249,24 @@ package final class CoreFontState: Sendable {
         var value: UInt32
     }
 
-    /// The OpenType feature setting that each selector of Apple's font feature registry stands
+    /// The OpenType feature settings that each selector of Apple's font feature registry stands
     /// for.
     ///
     /// The registry at
     /// <https://developer.apple.com/fonts/TrueType-Reference-Manual/RM09/AppendixF.html>
     /// describes each feature type and selector, and pairs the stylistic alternatives with `ss01`
     /// through `ss20`. A character alternative's selector is the number of the alternate, which
-    /// `aalt` takes as its value. Each other selector in the table changed glyphs or positions in
-    /// a font of iOS 27.2, and the core shaped that font with the paired OpenType setting to the
-    /// glyphs and positions that Core Text gave for the selector (iOS 27.2 simulator,
-    /// 2026-12-17).
-    static let openTypeFeatures: [FeatureSelector: OpenTypeFeature] = {
-        var features: [FeatureSelector: OpenTypeFeature] = [:]
+    /// `aalt` takes as its value. The other pairs follow what Core Text did for each selector on
+    /// the iOS 27.2 simulator (2026-12-17). A test font with a substitution under each OpenType
+    /// feature showed which features a selector turns on, and proportional text turns on both
+    /// `pwid` and `pkna` and historical ligatures both `hlig` and `hist`. The selectors that turn
+    /// required ligatures off and old small caps on changed nothing in that font, so their pairs
+    /// follow Geeza Pro and Hoefler Text.
+    static let openTypeFeatures: [FeatureSelector: [OpenTypeFeature]] = {
+        var features: [FeatureSelector: [OpenTypeFeature]] = [:]
         func pair(_ type: Int, _ selector: Int, _ tag: String, _ value: UInt32) {
-            features[FeatureSelector(type: type, selector: selector)] = OpenTypeFeature(
-                tag: tag,
-                value: value
+            features[FeatureSelector(type: type, selector: selector), default: []].append(
+                OpenTypeFeature(tag: tag, value: value)
             )
         }
         pair(kLigaturesType, kRequiredLigaturesOffSelector, "rlig", 0)
@@ -273,6 +274,8 @@ package final class CoreFontState: Sendable {
         pair(kLigaturesType, kCommonLigaturesOffSelector, "liga", 0)
         pair(kLigaturesType, kRareLigaturesOnSelector, "dlig", 1)
         pair(kLigaturesType, kHistoricalLigaturesOnSelector, "hlig", 1)
+        pair(kLigaturesType, kHistoricalLigaturesOnSelector, "hist", 1)
+        pair(kLigaturesType, kContextualLigaturesOffSelector, "clig", 0)
         pair(kNumberSpacingType, kMonospacedNumbersSelector, "tnum", 1)
         pair(kNumberSpacingType, kProportionalNumbersSelector, "pnum", 1)
         pair(kVerticalPositionType, kSuperiorsSelector, "sups", 1)
@@ -282,6 +285,8 @@ package final class CoreFontState: Sendable {
         pair(kFractionsType, kVerticalFractionsSelector, "afrc", 1)
         pair(kFractionsType, kDiagonalFractionsSelector, "frac", 1)
         pair(kTypographicExtrasType, kSlashedZeroOnSelector, "zero", 1)
+        pair(kMathematicalExtrasType, kMathematicalGreekOnSelector, "mgrk", 1)
+        pair(kStyleOptionsType, kTitlingCapsSelector, "titl", 1)
         pair(kNumberCaseType, kLowerCaseNumbersSelector, "onum", 1)
         pair(kNumberCaseType, kUpperCaseNumbersSelector, "lnum", 1)
         pair(kCharacterShapeType, kTraditionalCharactersSelector, "trad", 1)
@@ -290,23 +295,32 @@ package final class CoreFontState: Sendable {
         pair(kCharacterShapeType, kJIS1983CharactersSelector, "jp83", 1)
         pair(kCharacterShapeType, kJIS1990CharactersSelector, "jp90", 1)
         pair(kCharacterShapeType, kExpertCharactersSelector, "expt", 1)
+        pair(kCharacterShapeType, kJIS2004CharactersSelector, "jp04", 1)
+        pair(kCharacterShapeType, kHojoCharactersSelector, "hojo", 1)
         pair(kCharacterShapeType, kNLCCharactersSelector, "nlck", 1)
+        pair(kCharacterShapeType, kTraditionalNamesCharactersSelector, "tnam", 1)
         pair(kTextSpacingType, kProportionalTextSelector, "pwid", 1)
+        pair(kTextSpacingType, kProportionalTextSelector, "pkna", 1)
         pair(kTextSpacingType, kMonospacedTextSelector, "fwid", 1)
         pair(kTextSpacingType, kHalfWidthTextSelector, "hwid", 1)
         pair(kTextSpacingType, kThirdWidthTextSelector, "twid", 1)
         pair(kTextSpacingType, kQuarterWidthTextSelector, "qwid", 1)
         pair(kTextSpacingType, kAltProportionalTextSelector, "palt", 1)
         pair(kTextSpacingType, kAltHalfWidthTextSelector, "halt", 1)
+        pair(kTransliterationType, kHanjaToHangulSelector, "hngl", 1)
         pair(kRubyKanaType, kRubyKanaOnSelector, "ruby", 1)
         pair(kItalicCJKRomanType, kCJKItalicRomanOnSelector, "ital", 1)
         pair(kCaseSensitiveLayoutType, kCaseSensitiveLayoutOnSelector, "case", 1)
         pair(kCaseSensitiveLayoutType, kCaseSensitiveSpacingOnSelector, "cpsp", 1)
         pair(kAlternateKanaType, kAlternateHorizKanaOnSelector, "hkna", 1)
         pair(kContextualAlternatesType, kContextualAlternatesOffSelector, "calt", 0)
+        pair(kContextualAlternatesType, kSwashAlternatesOnSelector, "swsh", 1)
+        pair(kContextualAlternatesType, kContextualSwashAlternatesOnSelector, "cswh", 1)
         pair(kLetterCaseType, kSmallCapsSelector, "smcp", 1)
         pair(kLowerCaseType, kLowerCaseSmallCapsSelector, "smcp", 1)
+        pair(kLowerCaseType, kLowerCasePetiteCapsSelector, "pcap", 1)
         pair(kUpperCaseType, kUpperCaseSmallCapsSelector, "c2sc", 1)
+        pair(kUpperCaseType, kUpperCasePetiteCapsSelector, "c2pc", 1)
         for alternate in 1...255 {
             pair(kCharacterAlternativesType, alternate, "aalt", UInt32(alternate))
         }
@@ -321,23 +335,28 @@ package final class CoreFontState: Sendable {
 
     /// The OpenType features that ``openTypeFeatures`` pairs with a selector that turns a feature
     /// on or off, which are all of its features but `aalt`.
-    static let onOffFeatures = Set(openTypeFeatures.values.map(\.tag)).subtracting(["aalt"])
+    static let onOffFeatures = Set(openTypeFeatures.values.joined().map(\.tag))
+        .subtracting(["aalt"])
 
-    /// Returns the OpenType feature settings of a font, in the order that
+    /// Returns the OpenType feature settings of a font, in the reverse of the order that
     /// `CTFontCopyFeatureSettings` reports them.
+    ///
+    /// That function lists the settings from the one set last, and when two settings in different
+    /// forms set the same feature, Core Text applies the one set last. Reversing the list puts it
+    /// last, where the core lets it win.
     ///
     /// A setting that names an OpenType feature keeps its tag and value, except that a value above
     /// 1 becomes 1 for a feature in ``onOffFeatures``, which Core Text turns on with any value
     /// other than 0. Core Text takes the value of `aalt` or `nalt` as the number of an alternate.
     /// A setting with only a feature type and selector, the form that
     /// `monospacedDigitSystemFont(ofSize:weight:)` and `UIFontDescriptor.FeatureKey.type` give,
-    /// becomes the setting that ``openTypeFeatures`` pairs it with. Any other setting is left
+    /// becomes the settings that ``openTypeFeatures`` pairs it with. Any other setting is left
     /// out. In a font whose `halt` is on, Core Text ignores `palt` and turns kerning off, so the
     /// settings then leave `palt` out and end with `kern` off. These rules follow Core Text on the
     /// iOS 27.2 simulator (2026-12-17).
     static func features(of font: CTFont) -> [RmdFeature] {
         let settings = CTFontCopyFeatureSettings(font) as? [[String: Any]] ?? []
-        var features = settings.compactMap(openTypeFeature)
+        var features = settings.reversed().flatMap(openTypeSettings)
         if let halt = features.last(where: { $0.tag == "halt" }), halt.value != 0 {
             features.removeAll { $0.tag == "palt" }
             features.append(OpenTypeFeature(tag: "kern", value: 0))
@@ -347,22 +366,23 @@ package final class CoreFontState: Sendable {
         }
     }
 
-    /// Returns the OpenType feature setting that one of the settings of
-    /// `CTFontCopyFeatureSettings` stands for, or nil when it stands for none.
-    private static func openTypeFeature(_ setting: [String: Any]) -> OpenTypeFeature? {
+    /// Returns the OpenType feature settings that one of the settings of
+    /// `CTFontCopyFeatureSettings` stands for, which are none when it stands for none.
+    private static func openTypeSettings(_ setting: [String: Any]) -> [OpenTypeFeature] {
         if let tag = setting[kCTFontOpenTypeFeatureTag as String] as? String {
             let number = setting[kCTFontOpenTypeFeatureValue as String] as? NSNumber
-            return number.flatMap { UInt32(exactly: $0.int64Value) }.map { value in
-                let onOff = onOffFeatures.contains(tag)
-                return OpenTypeFeature(tag: tag, value: onOff ? min(value, 1) : value)
+            guard let value = number.flatMap({ UInt32(exactly: $0.int64Value) }) else {
+                return []
             }
+            let onOff = onOffFeatures.contains(tag)
+            return [OpenTypeFeature(tag: tag, value: onOff ? min(value, 1) : value)]
         }
         guard let type = setting[kCTFontFeatureTypeIdentifierKey as String] as? Int,
             let selector = setting[kCTFontFeatureSelectorIdentifierKey as String] as? Int
         else {
-            return nil
+            return []
         }
-        return openTypeFeatures[FeatureSelector(type: type, selector: selector)]
+        return openTypeFeatures[FeatureSelector(type: type, selector: selector)] ?? []
     }
 
     /// Returns an OpenType tag as the number whose bytes, from the most significant, are its
