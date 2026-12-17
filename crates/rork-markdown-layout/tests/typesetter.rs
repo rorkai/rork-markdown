@@ -1751,6 +1751,25 @@ fn a_font_matrix_scales_line_metrics_by_the_size_of_d_and_transforms_ink()
 }
 
 #[test]
+fn a_font_matrix_scales_line_metrics_by_the_size_that_core_text_rounds()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [FontInstance {
+        point_size: 15.0,
+        matrix: FontMatrix {
+            a: 1.0,
+            b: 0.0,
+            c: 0.0,
+            d: 0.9,
+        },
+        ..TestFont::new(&[("a", 500)]).line(1000, 0, 0).instance()?
+    }];
+    let groups = laid_out("a", &one_run("a"), &fonts, &ParagraphStyle::default())?;
+    let line = groups[0].lines[0];
+    assert_eq!((line.baseline, line.height), (14.0, 14.0));
+    Ok(())
+}
+
+#[test]
 fn line_metrics_round_from_their_exact_size_in_points() -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [FontInstance {
         point_size: 18.0,

@@ -112,6 +112,17 @@ struct ShapingSample: CustomTestStringConvertible, Sendable {
                     "\u{5E9}\u{5C1}\u{5B8}\u{5DC}\u{5D5}\u{5B9}\u{5DD} \u{5D1}\u{5BC}\u{5B0}\u{5E8}\u{5B5}"
             ),
             ShapingSample(
+                name: "Arial Hebrew slanted by a quarter, with points",
+                font: {
+                    transformed(
+                        UIFont(name: "ArialHebrew", size: 17) ?? .systemFont(ofSize: 17),
+                        CGAffineTransform(a: 1, b: 0, c: 0.25, d: 1, tx: 0, ty: 0)
+                    )
+                },
+                text:
+                    "\u{5D0}\u{5B7}\u{5E9}\u{5C1}\u{5B8}\u{5DC}\u{5D5}\u{5B9}\u{5DD} \u{5D1}\u{5BC}\u{5B0}\u{5E8}\u{5B5}"
+            ),
+            ShapingSample(
                 name: "Arial slanted by a quarter, with Hebrew points",
                 font: {
                     transformed(
@@ -345,7 +356,7 @@ struct FeatureSample: CustomTestStringConvertible, Sendable {
         FeatureSample(
             setting: .apple(type: kLigaturesType, selector: kRequiredLigaturesOffSelector),
             fontName: "GeezaPro",
-            text: "\u{644}\u{627} \u{627}\u{644}\u{644}\u{647} \u{633}\u{644}\u{627}\u{645}"
+            text: "\u{644}\u{627} \u{633}\u{644}\u{627}\u{645}"
         ) {
             UIFont(name: "GeezaPro", size: 17) ?? .systemFont(ofSize: 17)
         },

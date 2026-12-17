@@ -78,14 +78,13 @@ pub struct FeatureSetting {
 /// typesetter transforms each glyph's ink as `CTFontDrawGlyphs` draws the glyph, and it scales
 /// the font's ascent, descent and line gap by the magnitude of d.
 ///
-/// Shaping cannot see which glyphs `GPOS` attaches, so it takes a mark that `GPOS` moves to be
-/// attached, and a mark that `GPOS` attaches exactly where it would sit unattached keeps its
-/// place scaled by a. In two more cases Core Text places slanted glyphs where shaping does not,
-/// as the checks record. In a font with no `GPOS` table, such as Bodoni 72 or Helvetica Neue, it
-/// keeps each mark's ink where it is in upright text, and it places marks differently in Arial
-/// Hebrew too. In a font that joins letters through cursive attachment, such as Noto Nastaliq
-/// Urdu, it scales every distance within a joined word by a + c, where shaping scales only what
-/// `GPOS` changes.
+/// Shaping cannot see which glyphs the font's `GPOS` or `kerx` table attaches, so it takes a
+/// mark that one of them moves to be attached, and a mark attached exactly where it would sit
+/// unattached keeps its place scaled by a. In two more cases Core Text places slanted glyphs
+/// where shaping does not, as the checks record. In a font with neither table, such as Bodoni 72
+/// or Helvetica Neue, it keeps the center of each mark's ink where it is in upright text. In a
+/// font that joins letters through cursive attachment, such as Noto Nastaliq Urdu, it scales
+/// every distance within a joined word by a + c, where shaping scales only what `GPOS` changes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FontMatrix {
     /// The factor that x contributes to the new x.
@@ -430,11 +429,13 @@ struct Placement {
 
 impl Placement {
     /// Appends the glyphs of `shaped` to `glyphs`, from their positions with every feature and,
-    /// in `unpositioned`, without the font's `GPOS` lookups and with kerning off.
+    /// in `unpositioned`, without what the font's `GPOS` and `kerx` tables add and with kerning
+    /// off.
     ///
     /// As Core Text places glyphs, an advance and an offset along the baseline scale by a, and
-    /// what `GPOS` lookups and kerning add to them scales by a + c. A mark that `GPOS` attaches to
-    /// a base in its cluster keeps its distance from the base's origin scaled by a + c. An offset
+    /// what those tables and kerning add to them scales by a + c. A mark that one of the tables
+    /// attaches to a base in its cluster keeps its distance from the base's origin scaled by
+    /// a + c. An offset
     /// across the baseline scales by d. `unpositioned` is `None` when the matrix does not slant,
     /// or when its glyphs differ, and then every position scales by a.
     ///

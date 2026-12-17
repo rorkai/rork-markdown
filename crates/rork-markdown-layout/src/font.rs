@@ -274,26 +274,37 @@ impl Font {
         &self.model
     }
 
-    /// Returns this font with a `GPOS` table whose features look nothing up, or `None` when the
-    /// font has no `GPOS` table that can be read.
+    /// Returns this font with a `GPOS` table whose features look nothing up and a `kerx` table
+    /// without subtables, or `None` when the font has neither table or one that cannot be read.
     ///
-    /// HarfRust picks how it normalizes text and whether it zeroes the advances of marks by
-    /// whether a font has a `GPOS` table and a `mark` feature, not by what the lookups do. Shaping
-    /// with the returned font therefore gives the same glyphs and advances as shaping with this
-    /// one, apart from what the `GPOS` lookups add.
+    /// HarfRust picks how it normalizes text, whether it zeroes the advances of marks and which
+    /// table positions glyphs by whether a font has these tables and a `mark` feature, not by
+    /// what the lookups and subtables do. Shaping with the returned font therefore gives the same
+    /// glyphs and advances as shaping with this one, apart from what the two tables add.
     pub(crate) fn unpositioned(&self) -> Option<&model::Font> {
         self.unpositioned
             .get_or_init(|| {
                 let default = self
                     .unpositioned_default
                     .get_or_init(|| {
-                        let gpos =
-                            Blob::from(without_lookups(self.tables.get(*b"GPOS")?.as_ref())?);
+                        let gpos = match self.tables.get(*b"GPOS") {
+                            Some(data) => Some(Blob::from(without_lookups(data.as_ref())?)),
+                            None => None,
+                        };
+                        let kerx = match self.tables.get(*b"kerx") {
+                            Some(data) => Some(Blob::from(without_subtables(data.as_ref())?)),
+                            None => None,
+                        };
+                        if gpos.is_none() && kerx.is_none() {
+                            return None;
+                        }
                         let tables = Arc::clone(&self.tables);
                         let table: Arc<dyn Fn(Tag) -> Option<Blob> + Send + Sync> =
                             Arc::new(move |tag| {
                                 if tag == Tag::new(b"GPOS") {
-                                    Some(gpos.clone())
+                                    gpos.clone()
+                                } else if tag == Tag::new(b"kerx") {
+                                    kerx.clone()
                                 } else {
                                     tables.blob(tag)
                                 }
@@ -424,6 +435,14 @@ fn without_lookups(data: &[u8]) -> Option<Vec<u8>> {
             .fill(0);
     }
     Some(copy)
+}
+
+/// Returns the header of the `kerx` table `data` with a subtable count of 0, or `None` when the
+/// table is too short to hold a header.
+fn without_subtables(data: &[u8]) -> Option<Vec<u8>> {
+    let mut header = data.get(..8)?.to_vec();
+    header.get_mut(4..8)?.fill(0);
+    Some(header)
 }
 
 fn glyph_id(glyph: GlyphId) -> Option<u16> {

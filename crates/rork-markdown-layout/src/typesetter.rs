@@ -55,7 +55,8 @@
 //! reads them, and a negative line gap counts as 0. A font without a readable `hhea` table takes
 //! the values from its `OS/2` table, then from the box around its glyphs, and otherwise rises one
 //! em above the baseline. Each value scales by the magnitude of the d of the font's matrix, as
-//! Core Text scales it. A line lower than the paragraph's minimum line height grows to it, and
+//! Core Text scales it. The point size times d is rounded to an `f32` first, so a 15 point font
+//! with a d of 0.9 rounds its metrics from 13.5 points, as Core Text does. A line lower than the paragraph's minimum line height grows to it, and
 //! the added height lies above the glyphs. TextKit 2 stacks lines this way for most fonts, but it
 //! gives some fonts more height, such as Helvetica and Times, and Core Text scales the metrics and
 //! advances of Apple Color Emoji below 28 points. The layout does neither.
@@ -2683,7 +2684,7 @@ fn line_metrics(runs: &[StyleRun], fonts: &[FontInstance], range: Range<u32>) ->
         let model = instance.font.model();
         let units_per_em = f64::from(model.units_per_em().max(1));
         let (ascender, descender, line_gap) = vertical_metrics(model);
-        let size = f64::from(instance.point_size) * f64::from(instance.matrix.d.abs());
+        let size = f64::from(instance.point_size * instance.matrix.d.abs());
         let points = |units: f64| units * size / units_per_em;
         ascent = ascent.max(narrow(points(ascender).round()));
         below = below.max(narrow(
