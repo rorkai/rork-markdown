@@ -342,6 +342,13 @@ struct FeatureSample: CustomTestStringConvertible, Sendable {
         system(.apple(type: kContextualAlternatesType, selector: kContextualAlternatesOffSelector)),
         named(.apple(type: kLetterCaseType, selector: kSmallCapsSelector), "HoeflerText-Regular"),
         hiragino(.openType(tag: "trad", value: 2)),
+        FeatureSample(
+            setting: .apple(type: kLigaturesType, selector: kRequiredLigaturesOffSelector),
+            fontName: "GeezaPro",
+            text: "\u{644}\u{627} \u{627}\u{644}\u{644}\u{647} \u{633}\u{644}\u{627}\u{645}"
+        ) {
+            UIFont(name: "GeezaPro", size: 17) ?? .systemFont(ofSize: 17)
+        },
     ]
 }
 

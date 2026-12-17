@@ -130,7 +130,7 @@ At a scale of 3, `render(in:)` of one surface whose text the Metal layer draws d
 
 ## Checks
 
-These facts were checked before the prototype, and the design relies on them.
+These facts were checked before the prototype, and the design relies on them. A font matrix, as `CTFontGetMatrix` gives it, maps a point (x, y) of a glyph to (a × x + c × y, b × x + d × y). So a widens the glyphs, c slants them and d stretches them vertically.
 
 | Check | Result |
 | --- | --- |

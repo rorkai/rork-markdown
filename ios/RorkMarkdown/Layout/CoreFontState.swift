@@ -100,8 +100,8 @@ package final class CoreFontState: Sendable {
     /// freed.
     ///
     /// - Throws: ``Failure/status(_:)`` if the core cannot take the font. That happens when the
-    ///   font has no `cmap` table, when one of its feature values is above 255, or when the state
-    ///   already holds 65,536 fonts. It also happens when the font's matrix has a value that is not
+    ///   font has no `cmap` table, when one of the feature values that ``features(of:)`` gives is
+    ///   above 255, or when the state already holds 65,536 fonts. It also happens when the font's matrix has a value that is not
     ///   finite, an a that is not positive or a b that is not 0.
     package func add(_ font: CTFont) throws(Failure) -> UInt16 {
         var source = RmdFontSource(
@@ -268,6 +268,7 @@ package final class CoreFontState: Sendable {
                 value: value
             )
         }
+        pair(kLigaturesType, kRequiredLigaturesOffSelector, "rlig", 0)
         pair(kLigaturesType, kCommonLigaturesOnSelector, "liga", 1)
         pair(kLigaturesType, kCommonLigaturesOffSelector, "liga", 0)
         pair(kLigaturesType, kRareLigaturesOnSelector, "dlig", 1)
