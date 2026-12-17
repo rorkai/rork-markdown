@@ -366,12 +366,15 @@ TeX and MathML Core differ, and TeX decides each difference for native layout.
 | Script sizes | Stop at scriptscript, 55% in STIX Two Math | Shrink by 0.71 again past the second level, to 39% at the third |
 | Space between atoms | TeX's table of thin, medium and thick spaces by atom class in chapter 18 of The TeXbook, with the entries that it puts in parentheses dropped in scripts | The operator dictionary's `lspace` and `rspace` |
 | Line breaks in inline math | After a bin or rel atom at the top level, but not before another rel atom and not at the end | None |
+| Italic correction | Added after a character that has no subscript, and a superscript moves right by its character's correction | Never added after a character. The subscript of a large operator in display style moves left by it, and WebKit moves no superscript by it |
+| Baseline drops of scripts | Only for a nucleus that is not a single character, taken from the font at the size of the scripts | For every nucleus, taken in WebKit from the font at the size of the nucleus |
+| Operator characters | Centered on the math axis in every style | Centered only as a large operator in display style |
 
-The web's MathML follows TeX where the difference shows, as [Drawing](#drawing) describes.
+The web's MathML follows TeX in the first three rows, as [Drawing](#drawing) describes. The browser decides the last three, which MathML has no attribute for, so a script or the letter after an italic one can sit a few hundredths of an em apart on the web and on the native platforms. WebKit showed each of the last three on 2026-12-17, as [Tests](#tests) describes.
 
 ### Fonts and glyphs
 
-read-fonts parses the MATH table since version 0.45.0, including constants, italics correction, top accent attachment, math kerning and glyph assemblies, and the engine design already brings it into the layout crate (read-fonts 0.47.0, read 2026-12-15). HarfRust has no math API (HarfRust 0.16.2, read 2026-12-15), so the module picks size variants and builds assemblies itself. It still uses HarfRust for the `ssty`, `dtls` and `flac` features and for the text of `\text`, which shapes with the paragraph's text font and its fallback, so `\text{если}` reads like the text around it. The text of a `\text` is an isolate of its own inside the formula, whose direction comes from its first strong character.
+read-fonts parses the MATH table since version 0.45.0, including constants, italics correction, top accent attachment, math kerning and glyph assemblies, and the engine design already brings it into the layout crate (read-fonts 0.47.0, read 2026-12-15). The module reads no math kerning, because TeX's rules have no step for it and MathML Core's layout of scripts does not read it either (2026-12-17). HarfRust has no math API (HarfRust 0.16.2, read 2026-12-15), so the module picks size variants and builds assemblies itself. It still uses HarfRust for the `ssty`, `dtls` and `flac` features, for the name of an operator such as `\sin`, whose letters shape as one run with the font's `math` script, and for the text of `\text`, which shapes with the paragraph's text font and its fallback, so `\text{если}` reads like the text around it. The text of a `\text` is an isolate of its own inside the formula, whose direction comes from its first strong character.
 
 A Latin letter or a lowercase Greek letter maps to its italic character in the Mathematical Alphanumeric Symbols, and digits and uppercase Greek stay upright, as in TeX. `\mathbb`, `\mathbf` and the other alphabets map to theirs. The holes in that block map to Letterlike Symbols, as Unicode assigns them, such as U+210E for an italic h and U+211D for `\mathbb{R}`. The eight styles of TeX, display, text, script and scriptscript, each normal or cramped, set the size. The script sizes come from the font's `ScriptPercentScaleDown` and `ScriptScriptPercentScaleDown`, which are 70 and 55 percent in STIX Two Math, with `ssty` variants. Each size is a font instance of the math font, which the font provider serves like any other font.
 
@@ -379,7 +382,7 @@ Math sits at the size of its text times the ratio of the text font's x-height to
 
 ### Output
 
-Layout gives a box with a width, a height above the baseline, a depth below it and an italics correction, and the glyphs, rules and strokes inside it.
+Layout gives a box with a width, a height above the baseline and a depth below it, and the glyphs, rules and strokes inside it.
 
 - The glyphs of each font instance and text style form a run whose glyphs have vertical offsets.
 - Fraction bars, the bars of radicals, `\overline`, `\underline`, rules in arrays and the frame of `\boxed` are rectangles of the rule kind.
@@ -541,11 +544,12 @@ Every example also streams in every split into appends and must give the model o
 
 A corpus of formulas written for the repository uses every command of each tier, the letters that map to Letterlike Symbols, and letters that the math font lacks. For each formula, every prefix must parse and lay out without a panic, and the layout of the whole formula while open must equal its layout once closed when nothing was missing, apart from a trailing bin atom and the position of an open display. A generator of TeX tokens fuzzes the math crate and the layout module at each limit and one past it, and checks that a formula past a limit shows as its source and stays so. A shorter prefix can go past a limit that a longer one stays within, because a later character can change what an earlier one means, as `\e` in a subscript is a command and `\end` is not, so the core keeps the formula as its source rather than relying on the crate to stay past the limit. `make fuzz-math` holds the crate's half and runs every night.
 
-Golden tests check layout in three ways.
+Golden tests check layout in two ways.
 
-- The Rust tests lay out the corpus with STIX Two Math build 171, which `make` downloads at its pinned SHA-256, and compare the box of every part that MathML gives an element of its own, such as a token, a fraction, a radical or a script, with committed reference boxes, within one hundredth of an em. A script creates the references from the boxes that Firefox and Chromium give to the matching elements of the math crate's MathML in the same font, and a reviewer checks each difference between the two browsers before it is committed. The MathML follows TeX where the two differ, so a difference beyond the tolerance is a defect on one side.
-- The Rust tests also draw each display list into an image with a rasterizer that only tests use, and compare it with a committed reference that a reviewer checked against both browsers' rendering of the same MathML. This comparison covers what has no element of its own, such as a fraction bar, the parts of an assembly and a diagonal stroke.
-- The iOS pixel tests draw the corpus through the renderer that ships math and compare with references named by simulator and runtime, as [Testing.md](Testing.md#test-categories) requires.
+- The Rust tests lay out a list of formulas with STIX Two Math build 171, which `make` downloads at its pinned SHA-256, and compare each with WebKit's rendering of the math crate's MathML in the same font. They compare the size of every glyph, the distance from each glyph's origin to the next one's, the width of each formula and the ink of each token, the element that holds a glyph's character, within 0.002 em. Each difference beyond that is listed in the test with its size and its reason, so a reviewer reads every new one. The reasons are the last three rows of the table in [Layout](#layout), the `math` script that shapes an operator name without WebKit's Latin kerning, and the thin space character U+2009 that the MathML writes for `\,` in an operator name, which STIX Two Math draws 0.042 em narrower than TeX's thin space. A rule or a stroke has no element of its own, so its test checks it against TeX's rule for it and the boxes that WebKit measured around it.
+- The iOS pixel tests draw the corpus through the renderer that ships math and compare with references named by simulator and runtime, as [Testing.md](Testing.md#test-categories) requires. They hold the only image references.
+
+The references come from the WebKit build of Playwright 1.66.0, build 2405 with WebKit 627.1.10. Gecko's MathML follows TeX most closely, but Playwright's Firefox does not start on macOS 27. Its build 1586 exits with "Could not find profile folder", and build 1490 loads no page without a window. Chromium's boxes of operators leave out their `lspace`, and its boxes of letters differ from their ink, so Chrome for Testing 160 gives no references (2026-12-17).
 
 The geometry tests cover these cases.
 

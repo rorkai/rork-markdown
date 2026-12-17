@@ -77,6 +77,14 @@ MATH_SYMBOLS := crates/rork-markdown-math/symbols.txt
 MATH_TABLES := crates/rork-markdown-math/src/symbols/tables.rs
 MATH_DIFFERENCES := crates/rork-markdown-math/symbol-differences.txt
 MATH_SOURCES := $(UNICODE_XML) $(MATH_CLASSES) $(KATEX_SYMBOLS)
+STIX_TAG := v2.13b171
+MATH_FONT := $(MATH_BUILD)/stixfonts-$(STIX_TAG)/STIXTwoMath-Regular.otf
+MATH_FONT_SHA256 := 3a5f3f26f40d5698b3c62dd085d48d6663696a3f80825aab8b553d5097518e8c
+MATH_FORMULAS := crates/rork-markdown-layout/tests/math/formulas.txt
+MATH_REFERENCES := crates/rork-markdown-layout/tests/math/webkit.txt
+PLAYWRIGHT_VERSION := 1.66.0
+PLAYWRIGHT_BROWSERS := $(MATH_BUILD)/playwright
+WEBKIT := $(PLAYWRIGHT_BROWSERS)/webkit-2405/pw_run.sh
 NOTICES_BUILD := .build/notices
 VERIFY_SPEC = @echo "$(SPEC_SHA256)  $(SPEC)" | shasum -a 256 --check --status || { rm -f "$(SPEC)"; echo "$(SPEC) did not match the pinned CommonMark spec, so it was removed. Run make $@ again to download it." >&2; exit 1; }
 FUZZ_ARGUMENTS ?= --cases 1000
@@ -94,7 +102,7 @@ SIMULATOR ?= $(NEWEST_IPHONE)
 BENCHMARK_ARGUMENTS ?=
 BENCHMARK_CORE_ARGUMENTS ?=
 
-.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures documents check-rust check-spec check-header-import check-panics test-build check-abi-build check-abi check-link-build check-link check-android check xcframework benchmark-build benchmark benchmark-core demo-build demo fuzz fuzz-math miri tables check-tables math-tables check-math-tables math-symbols check-math-symbols notices check-notices
+.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures documents check-rust check-spec check-header-import check-panics test-build check-abi-build check-abi check-link-build check-link check-android check xcframework benchmark-build benchmark benchmark-core demo-build demo fuzz fuzz-math miri tables check-tables math-tables check-math-tables math-symbols check-math-symbols math-font math-references notices check-notices
 
 setup:
 	mise install
@@ -167,7 +175,7 @@ fixtures:
 documents:
 	$(CARGO) run --quiet --locked --package rork-markdown-benchmark --bin documents
 
-check-rust: check-spec check-tables check-math-tables check-math-symbols check-notices
+check-rust: check-spec check-tables check-math-tables check-math-symbols check-notices $(MATH_FONT)
 	$(CARGO) fmt --all --check
 	$(CARGO) clippy --workspace --all-targets --locked -- -D warnings
 	$(CARGO) build -p rork-markdown-math --target wasm32-unknown-unknown --locked
@@ -233,14 +241,23 @@ math-symbols: $(MATH_SOURCES)
 check-math-symbols: $(MATH_SOURCES)
 	@$(XTASK) math-symbols $(MATH_SYMBOLS) $(MATH_SOURCES) --output $(MATH_BUILD)/symbol-differences.txt && { cmp -s $(MATH_BUILD)/symbol-differences.txt $(MATH_DIFFERENCES) || { echo "$(MATH_DIFFERENCES) does not match $(MATH_SYMBOLS) and the files it is compared with. Run make math-symbols, review each changed line and commit the result." >&2; exit 1; }; }
 
+$(MATH_FONT):
+	$(call download,https://raw.githubusercontent.com/stipub/stixfonts/$(STIX_TAG)/fonts/static_otf/STIXTwoMath-Regular.otf,$(MATH_FONT_SHA256))
+
+math-font: $(MATH_FONT)
+
+math-references: $(MATH_FONT)
+	PLAYWRIGHT_BROWSERS_PATH="$(PLAYWRIGHT_BROWSERS)" npx --yes playwright@$(PLAYWRIGHT_VERSION) install webkit
+	$(XTASK) math-references $(MATH_FORMULAS) --font $(MATH_FONT) --output $(MATH_REFERENCES) $(WEBKIT) --headless
+
 notices:
 	$(XTASK) notices NOTICE --output NOTICE
 
 check-notices:
 	@mkdir -p $(NOTICES_BUILD) && $(XTASK) notices NOTICE --output $(NOTICES_BUILD)/NOTICE && { cmp -s $(NOTICES_BUILD)/NOTICE NOTICE || { echo "NOTICE does not match the crates that the C library compiles in. Run make notices and commit the result." >&2; exit 1; }; }
 
-fuzz-math:
-	$(CARGO) run --quiet --locked --profile fuzz --package xtask -- fuzz-math --output $(FUZZ_OUTPUT) $(FUZZ_ARGUMENTS)
+fuzz-math: $(MATH_FONT)
+	$(CARGO) run --quiet --locked --profile fuzz --package xtask -- fuzz-math --font $(MATH_FONT) --output $(FUZZ_OUTPUT) $(FUZZ_ARGUMENTS)
 
 fuzz: $(SPEC)
 	$(VERIFY_SPEC)

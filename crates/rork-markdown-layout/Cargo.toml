@@ -17,6 +17,7 @@ icu_normalizer = { version = "2.4.0", default-features = false, features = ["com
 icu_properties = "2.4.0"
 parley_engine = "0.14.0"
 read-fonts = "0.47.0"
+rork-markdown-math = { path = "../rork-markdown-math" }
 
 [target.'cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))'.dev-dependencies]
 rustix = { version = "1.1.6", features = ["time"] }
