@@ -28,7 +28,7 @@ Approving this design approves the decisions in the first table and the budgets 
 | Shaper on iOS, HarfRust or Core Text, or a split by font | Advances for every sample and size, the pixel matrix, fallback differences, layout time and binary size for each | Step 2 |
 | What made TextKit break a Latin sample earlier than the core in a first check | The advance comparison with Core Text's axis values applied | Step 2 |
 | Whether analysis resumes before the change instead of reading the whole open paragraph | The cost of an append at the three paragraph sizes of the streaming budget | Step 2 |
-| Where a code card draws its text, in a Metal layer of its own or with Core Graphics in tiles | Frame times while a card scrolls sideways and while a reply full of cards scrolls, and the memory of each | Step 3 |
+| Where a code card draws its text, in a Metal layer of its own, with Core Graphics in tiles, or whole in the surface's layer | Frame times while a card scrolls sideways and while a reply full of cards scrolls, the frames in which a card's text falls behind a sideways scroll, and the memory of each | Step 3 |
 | The bound of the color atlas | The largest working set of one frame with emoji at the largest text size | Step 3 |
 | How the layer redraws a new part of the document without a frame apart from the views, for example into a second layer that it swaps in, and how it covers an animation that moves the content farther than the margin | The five motions with a quarter margin at 0 frames apart on a camera that films every refresh, the main-thread cost of presenting with the transaction, and five alternating pairs of the footprint run | Step 3 |
 | Whether a new width needs a cache of shaped words | Layout time of the 318 KB reply on all cores | Step 5 |
@@ -342,7 +342,13 @@ A whole view keeps its tiles when the layer cannot draw it. That happens at a di
 
 ### Code blocks
 
-The text of a code card does not draw into the surface's layer. A card scrolls sideways in its own scroll view, clips its text to its rounded corners and draws its border over the text. One layer for the whole surface can neither sit between a card's background and its border nor scroll sideways with it. The card therefore draws its own text, either into a small Metal layer of its own from the shared atlas, or with the Core Graphics path into tiles inside its scroll view, as it does today. [Open decisions](#open-decisions) lists the choice, which frame times and memory settle.
+A card scrolls sideways in its own scroll view, clips its text to its rounded corners and draws its border over the text. While UIKit views draw the card's background and border, one layer for the whole surface can neither sit between them nor scroll sideways with the card. Three ways to draw a card remain, and [Open decisions](#open-decisions) lists the choice, which frame times and memory settle.
+
+- The card draws its text into a small Metal layer of its own from the shared atlas. That layer needs drawables of its own.
+- The card draws its text with the Core Graphics path into tiles inside its scroll view, as it does today.
+- The surface's layer draws the whole card in its one Metal pass. It draws the card's background, clips to the rounded corners, draws the text moved by the card's sideways offset and draws the border over the text, so the pass sets their order. The card's scroll view stays only for its gestures, and its content offset goes to the renderer. Controls on the card, such as the copy button, stay UIKit views above the layer. The card then needs no drawables and no tiles of its own, and the geometry queries already apply its sideways offset.
+
+The third way has a cost of its own. A vertical scroll moves the layer with the content and draws nothing, but a sideways scroll of a card draws the shared layer again in every frame from the card's content offset. A pinned layer drew that way and often fell a refresh behind under touches, as [Staying in step with UIKit](#staying-in-step-with-uikit) records. Here only the card's text moves, so a late frame would leave the text a refresh behind the finger. Step 3 measures this way against the other two.
 
 ### Shaders
 
@@ -421,7 +427,7 @@ A result commits on the main actor, and `layoutChangeHandler` reports it in the 
 
 `discardContentIfPossible()` drops the display lists of a document far from the visible area and keeps its height, so the host's positions stay stable, as `NSDiscardableContent` drops content that it can build again. The host calls `layout(for:)` before the document scrolls back, as a collection view prefetches its cells. A frame that reaches the document before that job finishes calls `layoutIfNeeded(for:)`.
 
-`attachments` gives the frame of each code card and each of the app's own views, in the document's coordinates, so the host can place them. The library makes the view for a code card, which scrolls sideways and draws its own text, as [Code blocks](#code-blocks) describes. An attachment also reports the card's sideways offset, which the geometry queries apply to the card's text.
+`attachments` gives the frame of each code card and each of the app's own views, in the document's coordinates, so the host can place them. The library makes the view for a code card, which scrolls sideways. Whether that view or the surface's layer draws the card's text is a choice that [Code blocks](#code-blocks) describes. An attachment also reports the card's sideways offset, which the geometry queries apply to the card's text.
 
 ### Drawing
 

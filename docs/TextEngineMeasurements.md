@@ -251,7 +251,7 @@ In this pair the Metal arm ends 53.2 MB above the tiles. The drawables add 34.2 
 
 In this capture, only two of the three drawables existed when each run ended. Each build held two IOSurface regions, 53.9 MB on `main` and 34.2 MB with the smaller layer, which is two drawables of each size. The smaller layer therefore saved 19.7 MB of drawables at the end, not the 28.8 MB that three would take, and the heap and the unattributed memory make up the rest of the 22.1 MB between the two Metal runs. At the peak the gap shrank by 34.7 MB, and this capture does not show what the peak holds.
 
-The Metal arm's Core Animation regions hold one tile of 487 by 478 points at 3x and two of the benchmark's labels (2026-12-17). At 4 bytes a pixel, the tile's contents take 7.99 MB and each label's 0.33 MB, which is more than the 8.2 MB of dirty memory that the regions count. The tile draws the text of a code block, which is 487 points wide and scrolls sideways inside a card as wide as the 370-point view. The text layer does not draw a card's text, because the card scrolls and clips that text itself, as [Code blocks](TextEngine.md#code-blocks) describes.
+The Metal arm's Core Animation regions hold one tile of 487 by 478 points at 3x and two of the benchmark's labels (2026-12-17). At 4 bytes a pixel, the tile's contents take 7.99 MB and each label's 0.33 MB, which is more than the 8.2 MB of dirty memory that the regions count. The tile draws the text of a code block, which is 487 points wide and scrolls sideways inside a card as wide as the 370-point view. The text layer does not draw a card's text today, because the card scrolls and clips that text itself. [Code blocks](TextEngine.md#code-blocks) lists three ways to draw it, and one of them draws the whole card in the text layer.
 
 The graphics ledger holds the same 29.4 MB on both builds, so it does not depend on the layer's size. The tiles arm never creates the renderer and has none of it. A second capture read the ledger after each step of creating the renderer (2026-12-17).
 
@@ -289,11 +289,11 @@ The footprint while the reply scrolls includes this memory, so the bar counts it
 
 The path to the bar is a projection, not a measurement. Step 3 takes TextKit's 29.8 MB of layouts out of the Metal arm, and the memory budget caps the layouts of step 3 at a third of that, 9.9 MB. If they take the whole cap, the 61.7 MB gap of the second run ends at 41.8 MB, 1.8 MB over the bar. That is within the projection's uncertainty, because the cap is a limit and not an estimate. If the run of step 3 misses the bar, these are the options, in the order to try them.
 
-1. A margin only on the side that the scroll moves toward saves about 5.7 MB of drawables and leaves 36.1 MB. It needs no change to the design.
-2. Card text that draws without drawables of its own takes the card's 8.0 MB tile out and leaves 33.8 MB. [Code blocks](TextEngine.md#code-blocks) rules out the surface's layer for it today, so it needs a change to the design.
-3. A Metal layer of the card's own, the other choice that [Code blocks](TextEngine.md#code-blocks) lists, would hold two drawables of the card's visible 370 by 478 points when a run ends. They take about 12 MB, more than the tile, so it does not lower the gap.
+1. The surface's text layer draws the whole code card, the third way that [Code blocks](TextEngine.md#code-blocks) lists. It takes the card's 8.0 MB tile out without drawables of its own and leaves 33.8 MB. A sideways scroll of the card then draws the shared layer again in every frame, and the text has to stay in step with the finger.
+2. A margin only on the side that the scroll moves toward saves about 5.7 MB of drawables and leaves 36.1 MB. It needs no change to the design.
+3. A Metal layer of the card's own, the first way that [Code blocks](TextEngine.md#code-blocks) lists, would hold two drawables of the card's visible 370 by 478 points when a run ends. They take about 12 MB, more than the tile, so it does not lower the gap.
 
-The run of step 3 on the phone decides which of these the bar needs.
+Step 3 measures the three ways of drawing a card against each other, and its run on the phone decides which of these the bar needs.
 
 ## Prototype
 
