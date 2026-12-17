@@ -365,6 +365,53 @@ impl Font {
             })
     }
 
+    /// Returns whether a format 4 symbol subtable gives `character` the glyph of a stand-in that it
+    /// does not list under the code that Core Text reads for `character`, which lies 0xF000 higher
+    /// for a character up to U+00FF and is the stand-in's own code otherwise.
+    ///
+    /// TextKit 2 gives the empty line after a paragraph the line end's font when the paragraph
+    /// holds such a character. Wingdings draws U+2010 with the glyph that its symbol subtable lists
+    /// at 0xF02D for U+002D, and the empty line after U+2010 takes the line end's font, while it
+    /// keeps Wingdings after U+002D itself. U+00A0 keeps the font when the subtable lists the space
+    /// at 0xF020 and loses it when the subtable lists the space only at 0x0020. A stand-in that an
+    /// ordinary subtable lists, such as U+002D for U+2010 in Athelas, keeps the font. All of this
+    /// was observed on macOS 27.0.1 (2026-12-17).
+    pub(crate) fn stands_in_unlisted(&self, character: char) -> bool {
+        let Subtable::Symbol(index) = self.subtable else {
+            return false;
+        };
+        let code = u32::from(character);
+        let listed = if code <= 0xFF {
+            char::from_u32(code | 0xF000)
+        } else {
+            Some(character)
+        };
+        if listed
+            .and_then(|listed| self.mapped_glyph(listed))
+            .is_some()
+        {
+            return false;
+        }
+        let shift = if code <= 0xFF { 0xF000 } else { 0 };
+        stand_ins(character)
+            .iter()
+            .find(|stand_in| self.stand_in_glyph(**stand_in).is_some())
+            .is_some_and(|stand_in| {
+                self.symbol_entry(index, u32::from(*stand_in) | shift)
+                    .is_none()
+            })
+    }
+
+    /// Returns the glyph that the symbol subtable of record `index` lists at `code` itself.
+    fn symbol_entry(&self, index: usize, code: u32) -> Option<GlyphId> {
+        let cmap = self.model.tables().cmap().ok()?;
+        let record = cmap.encoding_records().get(index)?;
+        let subtable = record.subtable(cmap.offset_data()).ok()?;
+        subtable
+            .map_codepoint(code)
+            .filter(|glyph| *glyph != GlyphId::NOTDEF)
+    }
+
     /// Returns the glyph that the character map gives `stand_in` when Core Text draws it in
     /// place of another character, which it reads the way `CTFontGetGlyphsForCharacters` does.
     fn stand_in_glyph(&self, stand_in: char) -> Option<u16> {
@@ -399,14 +446,10 @@ impl Font {
                 truncated_glyph(cmap.offset_data(), record.subtable_offset(), character)?
             }
             Subtable::Symbol(index) => {
-                let cmap = self.model.tables().cmap().ok()?;
-                let record = cmap.encoding_records().get(*index)?;
-                let subtable = record.subtable(cmap.offset_data()).ok()?;
                 let code = u32::from(character);
-                let glyph = subtable
-                    .map_codepoint(code)
-                    .filter(|glyph| *glyph != GlyphId::NOTDEF)
-                    .or_else(|| (code <= 0xFF).then(|| subtable.map_codepoint(code | 0xF000))?)?;
+                let glyph = self.symbol_entry(*index, code).or_else(|| {
+                    (code <= 0xFF).then(|| self.symbol_entry(*index, code | 0xF000))?
+                })?;
                 (glyph, Codes::Narrow)
             }
             Subtable::Macintosh(macintosh) => {
