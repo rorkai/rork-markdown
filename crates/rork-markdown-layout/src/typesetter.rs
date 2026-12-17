@@ -79,8 +79,10 @@
 //!
 //! - The text's last paragraph fits on one line.
 //! - The paragraph holds at most 512 characters before its line end, in one font and text style.
-//! - That font is at least 8 points high after its matrix scales it vertically. A 16-point font
-//!   halved vertically qualifies, and a 7.99-point font does not.
+//! - That font is at least 8 points high after its matrix scales it vertically, with the sign of
+//!   the matrix's d, so a font flipped upside down never qualifies, although its line is as high
+//!   as the unflipped font's. A 16-point font halved vertically qualifies, and a 7.99-point font
+//!   does not.
 //! - The font maps each of those characters, apart from U+00AD and the control characters.
 //! - None of them is a tab, a mark or an unassigned code point.
 //! - None of them lies above U+FFFF.
