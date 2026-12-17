@@ -23,6 +23,7 @@ use icu_properties::props::{
     DefaultIgnorableCodePoint, GeneralCategory, GeneralCategoryGroup, WhiteSpace,
 };
 use icu_properties::{CodePointMapData, CodePointSetData};
+use read_fonts::TableProvider;
 
 use crate::analysis::ends_line;
 use crate::display_list::WritingDirection;
@@ -421,8 +422,7 @@ const VISIBLE_TEXT_REACH: usize = 255;
 /// [`VISIBLE_TEXT_REACH`] characters and before a mandatory line break, with the offset of the last
 /// character read to decide it.
 ///
-/// Visible text is any character other than whitespace, a default ignorable character, a control
-/// character or a mark.
+/// Visible text is any character that [`is_visible`] accepts.
 fn visible_text_follows(text: &str, offset: usize) -> (bool, usize) {
     let mut last = offset;
     let mut characters = text[offset..].char_indices().peekable();
@@ -434,16 +434,21 @@ fn visible_text_follows(text: &str, offset: usize) -> (bool, usize) {
         if ends_line(character, characters.peek().map(|&(_, next)| next)) {
             return (false, last);
         }
-        let category = CodePointMapData::<GeneralCategory>::new().get(character);
-        let invisible = CodePointSetData::new::<WhiteSpace>().contains(character)
-            || CodePointSetData::new::<DefaultIgnorableCodePoint>().contains(character)
-            || category == GeneralCategory::Control
-            || GeneralCategoryGroup::Mark.contains(category);
-        if !invisible {
+        if is_visible(character) {
             return (true, last);
         }
     }
     (false, last)
+}
+
+/// Returns whether `character` is anything other than whitespace, a default ignorable character,
+/// a control character or a mark.
+fn is_visible(character: char) -> bool {
+    let category = CodePointMapData::<GeneralCategory>::new().get(character);
+    !(CodePointSetData::new::<WhiteSpace>().contains(character)
+        || CodePointSetData::new::<DefaultIgnorableCodePoint>().contains(character)
+        || category == GeneralCategory::Control
+        || GeneralCategoryGroup::Mark.contains(category))
 }
 
 /// Moves the glyphs of `cluster`, which are in visual order, right until the ink of the first
@@ -465,7 +470,8 @@ fn visible_text_follows(text: &str, offset: usize) -> (bool, usize) {
 /// when the font's substitutions replaced the mark and the first such glyph left comes from a
 /// later copy.
 /// Nothing moves either when the cluster holds a dotted circle that the script's rules added as a
-/// base for the mark.
+/// base for the mark, or visible text after it, as when shaping a run of right-to-left script in
+/// the other direction put the mark after the next character and merged their clusters.
 fn place_leading_mark(
     instance: &FontInstance,
     cluster: &mut [ShapedGlyph],
@@ -481,7 +487,8 @@ fn place_leading_mark(
     };
     let ink = instance.font.glyph(mark).unwrap_or(id);
     let dotted_circle = instance.font.glyph('\u{25CC}');
-    if cluster.iter().any(|glyph| Some(glyph.id) == dotted_circle) {
+    if cluster.iter().any(|glyph| Some(glyph.id) == dotted_circle) || source.chars().any(is_visible)
+    {
         return;
     }
     let mapped = glyphs
@@ -499,24 +506,14 @@ fn place_leading_mark(
     let Some(index) = found else {
         return;
     };
-    let model = instance.font.model();
-    let metrics = model.glyph_metrics();
-    let scale = instance.point_size / f32::from(model.units_per_em().max(1));
-    let overhang = |glyph: u16| {
-        metrics
-            .extents(GlyphId::from(glyph))
-            .filter(|extents| extents.width > 0.0)
-            .map(|extents| -extents.x_bearing * scale)
-            .filter(|&overhang| overhang > 0.0)
-    };
     let pen: f32 = cluster[..index].iter().map(|glyph| glyph.x_advance).sum();
-    if let Some(drawn) = overhang(id) {
+    if let Some(drawn) = overhang(instance, id) {
         let shift = (drawn - pen - cluster[index].x_offset).max(0.0);
         for glyph in cluster.iter_mut() {
             glyph.x_offset += shift;
         }
     }
-    if let Some(measured) = overhang(ink) {
+    if let Some(measured) = overhang(instance, ink) {
         let after: f32 = cluster[index + 1..]
             .iter()
             .map(|glyph| glyph.x_advance)
@@ -527,25 +524,65 @@ fn place_leading_mark(
     }
 }
 
+/// Returns how far, in points, the ink of `glyph` reaches left of its origin where Core Text draws
+/// it, or `None` when it reaches no further left than the origin.
+///
+/// read-fonts moves a TrueType outline so that it starts at the side bearing in `hmtx`, as
+/// HarfBuzz does, while Core Text draws the outline's points where they are. In Skia on macOS
+/// 27.0.1 (2026-12-17), the side bearing of the acute accent is 901 units left of its origin, and
+/// its outline starts 241 units right of it.
+fn overhang(instance: &FontInstance, glyph: u16) -> Option<f32> {
+    let model = instance.font.model();
+    let id = GlyphId::from(glyph);
+    let extents = model
+        .glyph_metrics()
+        .extents(id)
+        .filter(|extents| extents.width > 0.0)?;
+    let tables = model.tables();
+    let moved = tables
+        .glyf()
+        .ok()
+        .zip(tables.loca(None).ok())
+        .zip(tables.hmtx().ok())
+        .and_then(|((glyf, loca), hmtx)| {
+            let outline = loca.get_glyf(id, &glyf).ok().flatten()?;
+            Some(f32::from(outline.x_min()) - f32::from(hmtx.side_bearing(id)?))
+        })
+        .unwrap_or(0.0);
+    let scale = instance.point_size / f32::from(model.units_per_em().max(1));
+    Some(-(extents.x_bearing + moved) * scale).filter(|&overhang| overhang > 0.0)
+}
+
 /// Returns the glyphs that shaping starts from for each character of `source`, the text of a
 /// cluster at the start of a range.
 ///
 /// HarfRust's normalization keeps a character that the font maps unless a mark follows it or it
 /// belongs to the marks that follow such a character. There it takes the canonical decomposition
 /// whenever the font maps every part of it, so U+0341 before another mark becomes U+0301 even in a
-/// font that maps both.
+/// font that maps both. It keeps every character of such a run as it is when the run holds a
+/// variation selector.
 fn nominal_glyphs(font: &Font, source: &str) -> Vec<Vec<u16>> {
     let is_mark = |character: char| {
         GeneralCategoryGroup::Mark
             .contains(CodePointMapData::<GeneralCategory>::new().get(character))
     };
-    let mut decomposing = false;
-    let mut characters = source.chars().peekable();
-    let mut glyphs = Vec::new();
-    while let Some(character) = characters.next() {
-        decomposing = characters.peek().is_some_and(|&next| is_mark(next))
-            || (decomposing && is_mark(character));
-        glyphs.push(character_glyphs(font, character, decomposing));
+    let characters: Vec<char> = source.chars().collect();
+    let mut glyphs = Vec::with_capacity(characters.len());
+    let mut start = 0;
+    while let Some(rest) = characters.get(start + 1..) {
+        let end = start + 1 + rest.iter().take_while(|&&next| is_mark(next)).count();
+        let run = &characters[start..end];
+        let selected = run.iter().any(
+            |&character| matches!(u32::from(character), 0xFE00..=0xFE0F | 0xE_0100..=0xE_01EF),
+        );
+        for &character in run {
+            glyphs.push(if selected {
+                font.glyph(character).into_iter().collect()
+            } else {
+                character_glyphs(font, character, run.len() > 1)
+            });
+        }
+        start = end;
     }
     glyphs
 }

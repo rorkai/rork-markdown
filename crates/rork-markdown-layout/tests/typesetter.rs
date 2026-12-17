@@ -27,6 +27,7 @@ struct TestFont {
     glyphs: Vec<(&'static str, u16)>,
     line: (i16, i16, i16),
     ink: Vec<Outline>,
+    side_bearings: Vec<(u16, i16)>,
     tables: Vec<([u8; 4], Vec<u8>)>,
 }
 
@@ -36,6 +37,7 @@ impl TestFont {
             glyphs: glyphs.to_vec(),
             line: (800, -200, 0),
             ink: Vec::new(),
+            side_bearings: Vec::new(),
             tables: Vec::new(),
         }
     }
@@ -61,6 +63,13 @@ impl TestFont {
         (lowest, highest): (i16, i16),
     ) -> Self {
         self.ink.push((glyph, (left, right), (lowest, highest)));
+        self
+    }
+
+    /// Gives glyph `glyph` a side bearing of `left` font units in `hmtx`, wherever its outline
+    /// starts.
+    fn side_bearing(mut self, glyph: u16, left: i16) -> Self {
+        self.side_bearings.push((glyph, left));
         self
     }
 
@@ -126,10 +135,17 @@ impl TestFont {
             .zip(0..)
             .flat_map(|(advance, glyph)| {
                 let left = self
-                    .ink
+                    .side_bearings
                     .iter()
-                    .find(|(id, ..)| *id == glyph)
-                    .map_or(0, |(_, (left, _), _)| *left);
+                    .find(|(id, _)| *id == glyph)
+                    .map(|(_, left)| *left)
+                    .or_else(|| {
+                        self.ink
+                            .iter()
+                            .find(|(id, ..)| *id == glyph)
+                            .map(|(_, (left, _), _)| *left)
+                    })
+                    .unwrap_or(0);
                 bytes(&[&advance.to_be_bytes(), &left.to_be_bytes()])
             })
             .collect();
@@ -1159,6 +1175,7 @@ fn a_mark_that_starts_a_line_moves_right_until_its_ink_starts_at_the_pen()
     assert_eq!(widths("\u{341}\u{301}a")?, [5.0]);
     assert_eq!(widths("\u{340}a")?, [8.0]);
     assert_eq!(widths("\u{340}\u{200D}a")?, [8.0]);
+    assert_eq!(widths("\u{340}\u{FE0E}a")?, [8.0]);
     assert_eq!(
         lines("\u{340}\u{301}a")?,
         [(8.0, vec![(15, 2.0), (1, 2.0), (2, 3.0)])]
@@ -1174,6 +1191,46 @@ fn a_mark_that_starts_a_line_moves_right_until_its_ink_starts_at_the_pen()
     assert_eq!(widths("\u{E01}\u{2028}\u{301}a")?, [5.0, 5.0]);
     assert_eq!(widths("\u{5D0}\u{2028}\u{591}")?, [6.0, 0.0]);
     assert_eq!(widths("\u{5D0}\u{2028}\u{591}\u{8}")?, [6.0, 0.0]);
+    Ok(())
+}
+
+#[test]
+fn a_leading_mark_moves_by_where_its_outline_starts_not_by_its_side_bearing()
+-> Result<(), Box<dyn std::error::Error>> {
+    let font = |left: i16, right: i16, side_bearing: i16| {
+        TestFont::new(&[("\u{301}", 0), ("a", 500)])
+            .outline(1, (left, right), (500, 700))
+            .side_bearing(1, side_bearing)
+            .instance()
+    };
+    assert_eq!(
+        placements("\u{301}a", &[font(100, 300, -300)?])?,
+        [(5.0, vec![(1, 0.0), (2, 0.0)])]
+    );
+    assert_eq!(
+        placements("\u{301}a", &[font(-300, -100, 100)?])?,
+        [(8.0, vec![(1, 3.0), (2, 3.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_leading_mark_whose_cluster_took_the_next_character_does_not_move()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[
+        ("\u{301}", 0),
+        ("\u{302}", 0),
+        ("a", 500),
+        ("x", 500),
+        ("b", 500),
+    ])
+    .outline(1, (-300, -100), (500, 700))
+    .table(*b"GSUB", ligature(2, 3, 4))
+    .instance()?];
+    assert_eq!(
+        placements("\u{301}\u{302}ab", &fonts)?,
+        [(10.0, vec![(1, 0.0), (4, 0.0), (5, 5.0)])]
+    );
     Ok(())
 }
 
