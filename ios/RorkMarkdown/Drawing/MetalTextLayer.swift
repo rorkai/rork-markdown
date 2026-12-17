@@ -106,14 +106,36 @@ package enum SharedGlyphRenderer {
 
 /// A layer that draws glyph runs and rectangles with Metal.
 ///
-/// The layer draws in ``display()``, which Core Animation calls at most once in each transaction
-/// and only after ``setContent(_:rectangles:traits:)`` or a new size marks the layer as needing
-/// display. An idle layer draws nothing. Each frame draws all of its content into a new
+/// The layer draws in ``display()``, which Core Animation calls while it commits a transaction
+/// after ``setContent(_:rectangles:traits:)`` or ``setFrame(_:scale:)`` marks the layer as
+/// needing display. An idle layer draws nothing. Each frame draws all of its content into a new
 /// drawable, because a drawable does not keep the pixels of an earlier frame.
 ///
-/// The layer presents each drawable with the Core Animation transaction, so its text reaches the
-/// screen in the same frame as the views beside it. It keeps three drawables, because with two,
-/// waiting for the next drawable blocked the main thread in the drawing prototype.
+/// The layer presents each drawable with the Core Animation transaction, so its text usually
+/// reaches the screen in the same frame as the views beside it. On an iPhone, Core Animation
+/// sometimes showed a drawable one refresh after the other changes of its transaction, even when
+/// its GPU work had finished (2026-12-17). A new frame, new content and the layer's
+/// first appearance take effect in the transaction that presents a drawable for them. If no
+/// drawable is available, the layer keeps its frame and its last drawable until it next draws.
+/// The layer presents at most one drawable in a transaction, because Core Animation keeps the
+/// first and drops the rest. If Core Animation displays the layer again in the same
+/// transaction, the layer draws its new frame and content in the next one.
+///
+/// When a transaction moves or shows the layer, the layer waits until the GPU finishes the
+/// drawable before it presents it. The render server does not wait for that work, and on an
+/// iPhone it showed the earlier drawable at the new frame for one refresh (2026-12-17). The
+/// layers of a transaction wait ``gpuWaitTimeout`` at most in total, and then present their
+/// drawables anyway. A stalled GPU then costs one late frame and does not block the main thread
+/// for longer. The layer renders each drawable in the transaction that presents it. On an
+/// iPhone, a drawable rendered in an earlier transaction and presented later reached the screen
+/// one refresh after its frame, even when its GPU work had finished long before (2026-12-17).
+///
+/// If the layer's size changes and its earlier drawable is still on screen, Core Animation shows
+/// that drawable unscaled at the layer's top left. Core Animation names that corner bottom left,
+/// because its bottom is the edge where y is least.
+///
+/// The layer keeps three drawables, because with two, waiting for the next drawable blocked the
+/// main thread in the drawing prototype.
 ///
 /// A layer that leaves the screen goes back to a small pool with ``addReusableLayer(_:)``, and
 /// ``dequeueReusableLayer(height:)`` takes it out again with its drawables, so a view that
@@ -134,6 +156,19 @@ package final class MetalTextLayer: CAMetalLayer {
 
     /// The number of times the drawables of an existing layer changed size since the app started.
     @MainActor package private(set) static var drawableResizeCount = 0
+
+    /// The longest time that the layers wait for the GPU in one Core Animation transaction, which
+    /// is one refresh at 60 Hz.
+    ///
+    /// The first layer that waits in a transaction starts the time, and every later layer in that
+    /// transaction stops waiting at the same deadline.
+    package static let gpuWaitTimeout = DispatchTimeInterval.microseconds(16_667)
+
+    /// The number of times since the app started that a layer stopped waiting for its command
+    /// buffer to complete, because the transaction's wait reached ``gpuWaitTimeout``.
+    @MainActor package private(set) static var gpuWaitTimeoutCount = 0
+
+    private static let gpuWaitDeadlineKey = "MetalTextLayer GPU wait deadline"
 
     @MainActor private static var reusableLayers: [MetalTextLayer] = []
     private static let reusableLayerLimit = 2
@@ -159,10 +194,12 @@ package final class MetalTextLayer: CAMetalLayer {
         content = Mutex(Content())
         super.init()
         state.layer = self
+        isHidden = true
         device = commandQueue.device
         pixelFormat = .bgra8Unorm
         framebufferOnly = true
         isOpaque = false
+        contentsGravity = .bottomLeft
         maximumDrawableCount = 3
         presentsWithTransaction = true
         needsDisplayOnBoundsChange = false
@@ -189,6 +226,20 @@ package final class MetalTextLayer: CAMetalLayer {
         state?.drawCount ?? 0
     }
 
+    /// The frame that the layer takes when it presents its next drawable, which is ``frame`` if
+    /// no new frame waits.
+    @MainActor package var targetFrame: CGRect {
+        state?.pendingFrame?.frame ?? frame
+    }
+
+    /// Whether a new frame or new content waits for the layer's next drawable.
+    ///
+    /// They keep waiting if the layer got no drawable when it last drew, so a view that sees this
+    /// sets them again in its next layout pass.
+    @MainActor package var waitsForDrawable: Bool {
+        state?.pendingFrame != nil || state?.pendingContent != nil
+    }
+
     /// Returns a layer from the pool, preferring one whose height is `height`, or a new layer.
     ///
     /// A layer of the same height keeps the size of its drawables if its width and scale stay
@@ -213,12 +264,15 @@ package final class MetalTextLayer: CAMetalLayer {
         )
     }
 
-    /// Removes a layer from its superlayer, drops its content and keeps it for
-    /// ``dequeueReusableLayer(height:)`` if the pool has room.
+    /// Removes a layer from its superlayer, drops its content, hides it until it presents a
+    /// drawable again and keeps it for ``dequeueReusableLayer(height:)`` if the pool has room.
     @MainActor
     package static func addReusableLayer(_ layer: MetalTextLayer) {
         layer.removeFromSuperlayer()
         layer.content.withLock { $0 = Content() }
+        layer.state?.pendingFrame = nil
+        layer.state?.pendingContent = nil
+        layer.isHidden = true
         if reusableLayers.count < reusableLayerLimit {
             reusableLayers.append(layer)
         }
@@ -242,8 +296,22 @@ package final class MetalTextLayer: CAMetalLayer {
         (maximumPixelSide / scale).rounded(.down)
     }
 
-    /// Sets the layer's frame and scale, and resizes its drawables if their size in pixels
-    /// changes.
+    /// Returns the time when the layers stop waiting for the GPU in the current transaction.
+    @MainActor
+    private static func gpuWaitDeadline() -> DispatchTime {
+        if let nanoseconds = CATransaction.value(forKey: gpuWaitDeadlineKey) as? UInt64 {
+            return DispatchTime(uptimeNanoseconds: nanoseconds)
+        }
+        let deadline = DispatchTime.now() + gpuWaitTimeout
+        CATransaction.setValue(deadline.uptimeNanoseconds, forKey: gpuWaitDeadlineKey)
+        return deadline
+    }
+
+    /// Sets the frame and scale that the layer takes in the transaction that presents its next
+    /// drawable, and resizes its drawables if their size in pixels changes.
+    ///
+    /// Until that transaction, ``frame`` and ``contentsScale`` keep the values of the drawable on
+    /// screen.
     ///
     /// - Parameters:
     ///   - frame: The frame in the superlayer's coordinates.
@@ -253,11 +321,11 @@ package final class MetalTextLayer: CAMetalLayer {
         guard let state else {
             return
         }
-        if self.frame != frame {
-            self.frame = frame
-        }
-        if contentsScale != scale {
-            contentsScale = scale
+        if frame != self.frame || scale != contentsScale {
+            state.pendingFrame = (frame, scale)
+            setNeedsDisplay()
+        } else {
+            state.pendingFrame = nil
         }
         let size = CGSize(
             width: min((frame.width * scale).rounded(), Self.maximumPixelSide),
@@ -274,7 +342,7 @@ package final class MetalTextLayer: CAMetalLayer {
         setNeedsDisplay()
     }
 
-    /// Sets what the layer draws and marks it as needing display.
+    /// Sets what the layer draws from its next drawable on and marks it as needing display.
     ///
     /// - Parameters:
     ///   - runs: The glyph runs, in points from the layer's top left.
@@ -286,7 +354,7 @@ package final class MetalTextLayer: CAMetalLayer {
         rectangles: [TextRectangle],
         traits: UITraitCollection
     ) {
-        content.withLock { $0 = Content(runs: runs, rectangles: rectangles, traits: traits) }
+        state?.pendingContent = Content(runs: runs, rectangles: rectangles, traits: traits)
         setNeedsDisplay()
     }
 
@@ -308,7 +376,9 @@ package final class MetalTextLayer: CAMetalLayer {
     /// Draws the content into the next drawable and presents it with the transaction.
     ///
     /// The command buffer is scheduled before the drawable presents, as presenting with the
-    /// transaction requires.
+    /// transaction requires. If the transaction moves or shows the layer, the command buffer has
+    /// also completed by then, unless the transaction's wait for the GPU reached
+    /// ``gpuWaitTimeout``.
     ///
     /// Core Animation calls this method while it commits the transaction that marked the layer
     /// as needing display. Only main-actor methods mark it, and the layer lives in a view's layer
@@ -338,6 +408,9 @@ package final class MetalTextLayer: CAMetalLayer {
         let glyphRenderer: GlyphRenderer
         let commandQueue: any MTLCommandQueue
         var pixelSize = CGSize.zero
+        var pendingFrame: (frame: CGRect, scale: CGFloat)?
+        var pendingContent: Content?
+        lazy var presentedKey = "MetalTextLayer \(ObjectIdentifier(self)) presented"
         var drawCount = 0
 
         init(glyphRenderer: GlyphRenderer, commandQueue: any MTLCommandQueue) {
@@ -346,8 +419,16 @@ package final class MetalTextLayer: CAMetalLayer {
         }
 
         func draw() {
-            guard let layer, pixelSize.width > 0, pixelSize.height > 0,
-                let drawable = layer.nextDrawable(),
+            guard let layer, pixelSize.width > 0, pixelSize.height > 0 else {
+                return
+            }
+            guard CATransaction.value(forKey: presentedKey) == nil else {
+                Task { [weak layer] in
+                    layer?.setNeedsDisplay()
+                }
+                return
+            }
+            guard let drawable = layer.nextDrawable(),
                 let commandBuffer = commandQueue.makeCommandBuffer()
             else {
                 return
@@ -360,6 +441,17 @@ package final class MetalTextLayer: CAMetalLayer {
             guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else {
                 return
             }
+            let movesOrShowsLayer = layer.isHidden || pendingFrame != nil
+            if let pendingFrame {
+                layer.frame = pendingFrame.frame
+                layer.contentsScale = pendingFrame.scale
+                self.pendingFrame = nil
+            }
+            if let pendingContent {
+                layer.content.withLock { $0 = pendingContent }
+                self.pendingContent = nil
+            }
+            layer.isHidden = false
             let scale = layer.contentsScale
             let content = layer.content.withLock { $0 }
             content.traits.performAsCurrent {
@@ -377,9 +469,21 @@ package final class MetalTextLayer: CAMetalLayer {
                 )
             }
             encoder.endEncoding()
+            let completion = DispatchSemaphore(value: 0)
+            if movesOrShowsLayer {
+                commandBuffer.addCompletedHandler { @Sendable _ in
+                    completion.signal()
+                }
+            }
             commandBuffer.commit()
+            if movesOrShowsLayer,
+                completion.wait(timeout: MetalTextLayer.gpuWaitDeadline()) == .timedOut
+            {
+                MetalTextLayer.gpuWaitTimeoutCount += 1
+            }
             commandBuffer.waitUntilScheduled()
             drawable.present()
+            CATransaction.setValue(true, forKey: presentedKey)
             drawCount += 1
         }
     }
