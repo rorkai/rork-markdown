@@ -268,11 +268,12 @@ pub type RmdCascadeFontCallback = Option<
 /// asks about a cluster whose glyphs, once shaped, hold the missing glyph or do not fit the
 /// cluster's presentation. When the font that `fallback_font` gives cannot show the whole cluster
 /// and is not a last-resort font, the core asks `cascade_font` for the fonts of the list from
-/// position 0 until one can, the callback returns false or it has asked about 256 positions. It keeps the font that it settles on for each run
-/// font, language and cluster text of at most 64 bytes for as long as the state holds the
-/// provider. It therefore asks about each such cluster once, unless layouts on several threads
-/// look the same one up at about the same time. It asks about a longer cluster each time a layout
-/// needs its font. `docs/TextEngine.md` describes the rules.
+/// position 0 until one can, the callback returns false or it has asked about 256 positions. It
+/// keeps the font that it settles on for each run font, language and cluster text of at most 64
+/// bytes for as long as the state holds the provider. It therefore asks about each such cluster
+/// once, unless layouts on several threads look the same one up at about the same time. It asks
+/// about a longer cluster each time a layout needs its font. `docs/TextEngine.md` describes the
+/// rules.
 #[derive(Debug)]
 #[repr(C)]
 pub struct RmdFallbackProvider {
