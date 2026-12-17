@@ -137,6 +137,36 @@ func textLayerMovesOnlyWithADrawable() async throws {
 }
 
 @MainActor
+@Test("A text layer presents a moved drawable after waiting one refresh for a busy GPU")
+func textLayerPresentsWhileTheGPUIsBusy() async throws {
+    try await loadSharedGlyphRenderer()
+    let text = Array(repeating: LayoutSamples.latin, count: 40).joined(separator: "\n\n")
+    let hosted = try await HostedSurface(text: text, drawsTextWithMetal: true)
+    let layer = try #require(hosted.surface.textLayer)
+    let commandQueue = try #require(SharedGlyphRenderer.renderer?.commandQueue)
+    let busyWork = try await makeBusyWork(on: commandQueue, iterations: 100_000_000)
+    let (busyWorkCompletion, continuation) = AsyncStream<Never>.makeStream()
+    busyWork.addCompletedHandler { @Sendable _ in
+        continuation.finish()
+    }
+    let drawCount = layer.drawCount
+    let timeoutCount = MetalTextLayer.gpuWaitTimeoutCount
+
+    let clock = ContinuousClock()
+    let start = clock.now
+    busyWork.commit()
+    hosted.scrollView.contentOffset.y = 600
+    CATransaction.flush()
+    let wait = clock.now - start
+    #expect(busyWork.status != .completed)
+    #expect(wait < .milliseconds(500))
+    #expect(layer.drawCount == drawCount + 1)
+    #expect(layer.frame.minY == 400)
+    #expect(MetalTextLayer.gpuWaitTimeoutCount == timeoutCount + 1)
+    for await _ in busyWorkCompletion {}
+}
+
+@MainActor
 @Test("A text layer presents once in a transaction and moves again in the next one")
 func textLayerPresentsOncePerTransaction() async throws {
     try await loadSharedGlyphRenderer()
@@ -630,4 +660,37 @@ private func loadSharedGlyphRenderer() async throws {
             continuation.resume()
         }
     }
+}
+
+@MainActor
+private func makeBusyWork(
+    on commandQueue: any MTLCommandQueue,
+    iterations: UInt32
+) async throws -> any MTLCommandBuffer {
+    let source = """
+        #include <metal_stdlib>
+        using namespace metal;
+        kernel void busyWork(device uint *value [[buffer(0)]], constant uint &count [[buffer(1)]]) {
+            uint x = value[0];
+            for (uint i = 0; i < count; i++) {
+                x = x * 1664525u + 1013904223u;
+            }
+            value[0] = x;
+        }
+        """
+    let device = commandQueue.device
+    let library = try await device.makeLibrary(source: source, options: nil)
+    let function = try #require(library.makeFunction(name: "busyWork"))
+    let pipeline = try await device.makeComputePipelineState(function: function)
+    let value = try #require(device.makeBuffer(length: 4, options: .storageModeShared))
+    let commandBuffer = try #require(commandQueue.makeCommandBuffer())
+    let encoder = try #require(commandBuffer.makeComputeCommandEncoder())
+    var count = iterations
+    encoder.setComputePipelineState(pipeline)
+    encoder.setBuffer(value, offset: 0, index: 0)
+    encoder.setBytes(&count, length: MemoryLayout<UInt32>.size, index: 1)
+    let one = MTLSize(width: 1, height: 1, depth: 1)
+    encoder.dispatchThreads(one, threadsPerThreadgroup: one)
+    encoder.endEncoding()
+    return commandBuffer
 }

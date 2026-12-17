@@ -472,15 +472,18 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         var colorLag: ColorLag?
     }
 
-    /// The Metal text layers that a run created and the times their drawables changed size.
+    /// The Metal text layers that a run created, the times their drawables changed size and the
+    /// times a layer presented a drawable before the GPU finished it.
     private struct TextLayers: Encodable {
         var created: Int
         var drawableResizes: Int
+        var gpuWaitTimeouts: Int
 
         /// Takes the counts since the app started.
         @MainActor init() {
             created = MetalTextLayer.creationCount
             drawableResizes = MetalTextLayer.drawableResizeCount
+            gpuWaitTimeouts = MetalTextLayer.gpuWaitTimeoutCount
         }
 
         /// Takes the counts since `start` was taken.
@@ -488,6 +491,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             self.init()
             created -= start.created
             drawableResizes -= start.drawableResizes
+            gpuWaitTimeouts -= start.gpuWaitTimeouts
         }
     }
 

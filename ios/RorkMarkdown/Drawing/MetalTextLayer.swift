@@ -120,10 +120,12 @@ package enum SharedGlyphRenderer {
 ///
 /// When a transaction moves or shows the layer, the layer waits until the GPU finishes the
 /// drawable before it presents it. The render server does not wait for that work, and on an
-/// iPhone it showed the earlier drawable at the new frame for one refresh (2026-12-17). The
-/// layer renders each drawable in the transaction that presents it. On an iPhone, a drawable
-/// rendered in an earlier transaction and presented later reached the screen one refresh after
-/// its frame, even when its GPU work had finished long before (2026-12-17).
+/// iPhone it showed the earlier drawable at the new frame for one refresh (2026-12-17). The layer
+/// waits at most ``gpuWaitTimeout`` and then presents the drawable anyway. A stalled GPU then
+/// costs one late frame and does not block the main thread. The layer renders each drawable in
+/// the transaction that presents it. On an iPhone, a drawable rendered in an earlier transaction
+/// and presented later reached the screen one refresh after its frame, even when its GPU work
+/// had finished long before (2026-12-17).
 ///
 /// If the layer's size changes and its earlier drawable is still on screen, Core Animation shows
 /// that drawable unscaled at the layer's top left. Core Animation names that corner bottom left,
@@ -151,6 +153,14 @@ package final class MetalTextLayer: CAMetalLayer {
 
     /// The number of times the drawables of an existing layer changed size since the app started.
     @MainActor package private(set) static var drawableResizeCount = 0
+
+    /// The longest time that a layer waits for the GPU to finish a drawable before it presents it,
+    /// which is one refresh at 60 Hz.
+    package static let gpuWaitTimeout = DispatchTimeInterval.microseconds(16_667)
+
+    /// The number of times since the app started that a layer presented a drawable before the
+    /// GPU finished it, because the wait for the GPU reached ``gpuWaitTimeout``.
+    @MainActor package private(set) static var gpuWaitTimeoutCount = 0
 
     @MainActor private static var reusableLayers: [MetalTextLayer] = []
     private static let reusableLayerLimit = 2
@@ -348,7 +358,7 @@ package final class MetalTextLayer: CAMetalLayer {
     ///
     /// The command buffer is scheduled before the drawable presents, as presenting with the
     /// transaction requires. If the transaction moves or shows the layer, the command buffer has
-    /// completed by then.
+    /// also completed by then, unless the wait for it reached ``gpuWaitTimeout``.
     ///
     /// Core Animation calls this method while it commits the transaction that marked the layer
     /// as needing display. Only main-actor methods mark it, and the layer lives in a view's layer
@@ -439,12 +449,19 @@ package final class MetalTextLayer: CAMetalLayer {
                 )
             }
             encoder.endEncoding()
-            commandBuffer.commit()
+            let completion = DispatchSemaphore(value: 0)
             if movesOrShowsLayer {
-                commandBuffer.waitUntilCompleted()
-            } else {
-                commandBuffer.waitUntilScheduled()
+                commandBuffer.addCompletedHandler { @Sendable _ in
+                    completion.signal()
+                }
             }
+            commandBuffer.commit()
+            if movesOrShowsLayer,
+                completion.wait(timeout: .now() + MetalTextLayer.gpuWaitTimeout) == .timedOut
+            {
+                MetalTextLayer.gpuWaitTimeoutCount += 1
+            }
+            commandBuffer.waitUntilScheduled()
             drawable.present()
             CATransaction.setValue(true, forKey: presentedKey)
             drawCount += 1
