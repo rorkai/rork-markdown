@@ -274,12 +274,15 @@ impl std::error::Error for Error {}
 /// circle, as they do before a Devanagari vowel sign that follows no consonant, where Core Text
 /// adds one too.
 ///
-/// Instead, as Core Text and TextKit 2 do, a nonspacing or enclosing mark that starts a line moves
-/// right with its cluster until its ink starts at the pen, and the cluster's advance grows by how
-/// far the mark's ink reaches left of the cluster's start, less the advances of the cluster's
-/// glyphs after it. A spacing mark, such as the Tibetan visarga in Kokonor, keeps its advance after
-/// the moved mark instead, so a cluster that holds one grows by the whole reach. An acute accent
-/// before `a` in Arial at 17 points takes 3.15 points, and the line is 12.61 points wide.
+/// Instead, as Core Text and TextKit 2 do, a mark that starts a line moves right with its cluster
+/// until its ink starts at the pen, and the cluster's advance grows by how far the mark's ink
+/// reaches left of the cluster's start, less the advances of the cluster's glyphs after it. A
+/// cluster that holds a spacing mark keeps that mark's advance and grows by the whole reach, both
+/// when the spacing mark is the one that moves and when it follows the moved mark, as the Tibetan
+/// visarga does in Kokonor. An acute accent before `a` in Arial at 17 points takes 3.15 points, and
+/// the line is 12.61 points wide. The spacing mark U+1715 before U+1703 in Noto Sans Tagalog at 17
+/// points moves 5.44 points and keeps its advance of 3.33, so the line is 25.5 points wide on
+/// macOS 27.0.1 (2026-12-17).
 ///
 /// Only a mark that comes first in `range`, after nothing but characters that shaping hides, moves,
 /// and only when it starts a line. It starts a line when at most 255 characters that shaping hides,
@@ -312,7 +315,10 @@ impl std::error::Error for Error {}
 /// keeps the mark in place in both cases. After U+0085, TextKit 2 moves a mark that opens a style
 /// run when the paragraph's direction is natural and the first letters before and after U+0085 run
 /// in opposite directions, as in `a`, U+0085, U+0301 and א with the mark in another color. The
-/// layout keeps the mark in place there.
+/// layout keeps the mark in place there. TextKit 2 also moves a spacing mark with an advance after
+/// characters that shaping hides when its style run starts among them inside its font run, as with
+/// U+1703, U+200B and U+1715 in Noto Sans Tagalog with U+200B and U+1715 in another color, while
+/// the layout keeps it in place as it does a nonspacing mark there.
 ///
 /// A mark that starts a later line of `range` stays in place, and the glyphs from that line's start
 /// to the mark are unsafe to break, so shaping from the line's start places it.
@@ -342,18 +348,23 @@ impl std::error::Error for Error {}
 /// mark whose ink starts at or right of its origin does not move.
 ///
 /// In a range of Thai, Lao, Khmer or one of the nine Indic scripts from Devanagari to Malayalam,
-/// no mark moves whatever its own script, as in Core Text. In a right-to-left range, a mark moves
-/// only when visible text follows it within 255 characters and before the next character that
-/// ends a line, as TextKit 2 leaves a right-to-left line that holds only a mark zero points wide.
-/// That search skips whitespace, control characters, other marks and characters that shaping
-/// hides. It also skips a default-ignorable character that shaping draws when the font does not
-/// map it, such as U+1BCA0 in Arial, which TextKit 2 does not count either. It reads the font of
-/// `range` for that, even for a character after `range` in another font, which `shape` does not
-/// see. TextKit 2 also ends the search at a soft line break, so a mark whose line wraps before the
-/// text after it keeps its overhang in the layout only. A mark that the font's substitutions
-/// replace or that the script's rules give a dotted circle as a base does not move either, and
-/// neither does a mark whose cluster holds visible text or the font's missing glyph, which would
-/// move into the text after it.
+/// no mark moves whatever its own script, as in Core Text. That holds only in a font without a
+/// `morx` table. Core Text and HarfRust shape a font that has one with that table, even when it
+/// also has a `GSUB` table, and there Core Text moves the mark in those scripts too, as it moves
+/// U+0941 in Devanagari MT, U+0E34 in Ayuthaya and U+0C41 in Telugu Sangam MN on macOS 27.0.1
+/// (2026-12-17).
+///
+/// In a right-to-left range, a mark moves only when visible text follows it within 255 characters
+/// and before the next character that ends a line, as TextKit 2 leaves a right-to-left line that
+/// holds only a mark zero points wide. That search skips whitespace, control characters, other
+/// marks and characters that shaping hides. It also skips a default-ignorable character that
+/// shaping draws when the font does not map it, such as U+1BCA0 in Arial, which TextKit 2 does not
+/// count either. It reads the font of `range` for that, even for a character after `range` in
+/// another font, which `shape` does not see. TextKit 2 also ends the search at a soft line break,
+/// so a mark whose line wraps before the text after it keeps its overhang in the layout only. A
+/// mark that the font's substitutions replace or that the script's rules give a dotted circle as a
+/// base does not move either, and neither does a mark whose cluster holds visible text or the
+/// font's missing glyph, which would move into the text after it.
 ///
 /// Core Text decides some cases by the font of the text after the mark, which `shape` does not see.
 /// It moves a mark before Thai text in another font, which the layout keeps in place. After U+2028
@@ -377,13 +388,14 @@ impl std::error::Error for Error {}
 /// places each later mark of the cluster by rules of its own, centering U+0323 under U+0301 but
 /// putting U+0301 after U+0323, while the layout moves those marks with the first.
 ///
-/// The glyphs of `range` up to and including the cluster of a nonspacing or enclosing mark that
-/// starts it, after any characters that shaping hides, are always [unsafe to
+/// The glyphs of `range` up to and including the cluster of a mark that starts it, after any
+/// characters that shaping hides, are always [unsafe to
 /// concatenate](ShapedGlyph::unsafe_to_concat), because the text before the range decides where
 /// they go. So are the glyphs of the characters that shaping hides at the start of `range` when the
 /// first of them is a mark, such as a variation selector or U+034F, because the character before
 /// the range can take a variation selector as its own, and shaping decomposes a character that a
-/// mark follows, as it decomposes U+2126 into U+03A9 before U+034F. When such a mark starts a right-to-left line, so are the glyphs of `range` after it up to
+/// mark follows, as it decomposes U+2126 into U+03A9 before U+034F. When such a mark starts a
+/// right-to-left line, so are the glyphs of `range` after it up to
 /// and including the character that decides whether it moves. When such a mark follows a
 /// character inside `range` that ends a line, after at most 255 characters that shaping hides, the
 /// glyphs whose clusters start from that line's start up to and including the mark's cluster are
@@ -531,7 +543,7 @@ pub fn shape(
         text,
         input.range,
         properties,
-        keeps_leading_marks(script),
+        script,
         glyphs,
         start,
     )
@@ -713,11 +725,13 @@ impl Placement {
     }
 }
 
-/// Whether Core Text keeps a mark that starts a line in place when the mark is shaped with text
-/// of `script` after it.
+/// Whether Core Text keeps a mark that starts a line in place when `font` shapes the mark with
+/// text of `script` after it.
 ///
-/// These are the scripts where Core Text and TextKit 2 were seen to keep such a mark in place.
-fn keeps_leading_marks(script: Script) -> bool {
+/// These are the scripts where Core Text and TextKit 2 were seen to keep such a mark in place, in a
+/// font without a `morx` table. In a font with one, Core Text moves the mark in these scripts too,
+/// as [`shape`] describes.
+fn keeps_leading_marks(font: &Font, script: Script) -> bool {
     matches!(
         script,
         Script::DEVANAGARI
@@ -732,22 +746,23 @@ fn keeps_leading_marks(script: Script) -> bool {
             | Script::THAI
             | Script::LAO
             | Script::KHMER
-    )
+    ) && font.model().tables().morx().is_err()
 }
 
 /// Marks the glyphs of `range` that shaping appended to `glyphs` from `start` as unsafe to
 /// concatenate up to and including the cluster of the mark that starts the range after characters
 /// that [`shaping_hides`], or up to the first other character when the range starts with a mark
 /// that shaping hides, and moves the cluster of the mark that [`leading_mark`] finds as
-/// [`place_leading_mark`] describes when that mark starts a line and `keeps` is not set. In a
-/// right-to-left range, it moves only when [`visible_text_follows`] the mark, and the glyphs up to
-/// the character that decides it are unsafe to concatenate too.
+/// [`place_leading_mark`] describes when that mark starts a line and [`keeps_leading_marks`] does
+/// not hold for the instance's font and `script`. In a right-to-left range, it moves only when
+/// [`visible_text_follows`] the mark, and the glyphs up to the character that decides it are unsafe
+/// to concatenate too.
 fn mark_leading_cluster(
     instance: &FontInstance,
     text: &str,
     range: Range<usize>,
     properties: &SegmentProperties<'_>,
-    keeps: bool,
+    script: Script,
     glyphs: &mut Vec<ShapedGlyph>,
     start: usize,
 ) -> Result<(), Error> {
@@ -807,7 +822,7 @@ fn mark_leading_cluster(
             .count()
     });
     let moves = starts_line
-        && !keeps
+        && !keeps_leading_marks(font, script)
         && match direction {
             WritingDirection::LeftToRight => true,
             WritingDirection::RightToLeft => {
@@ -881,9 +896,9 @@ fn substitutes_glyphs(font: &Font) -> bool {
     tables.gsub().is_ok() || tables.morx().is_ok()
 }
 
-/// Returns the byte offset in `text` of a nonspacing or enclosing mark that follows nothing but
-/// characters that are [`hidden_before_mark`] in `font`, at most [`HIDDEN_REACH`] of them, with
-/// the mark and how many such characters come before it.
+/// Returns the byte offset in `text` of a mark that follows nothing but characters that are
+/// [`hidden_before_mark`] in `font`, at most [`HIDDEN_REACH`] of them, with the mark and how many
+/// such characters come before it.
 fn leading_mark(font: &Font, text: &str) -> Option<(usize, char, usize)> {
     let (hidden, (offset, character)) = text
         .char_indices()
@@ -893,12 +908,9 @@ fn leading_mark(font: &Font, text: &str) -> Option<(usize, char, usize)> {
     is_mark(character).then_some((offset, character, hidden))
 }
 
-/// Returns whether `character` is a nonspacing or enclosing mark.
+/// Returns whether `character` is a mark, which is a nonspacing, an enclosing or a spacing mark.
 fn is_mark(character: char) -> bool {
-    matches!(
-        CodePointMapData::<GeneralCategory>::new().get(character),
-        GeneralCategory::NonspacingMark | GeneralCategory::EnclosingMark
-    )
+    GeneralCategoryGroup::Mark.contains(CodePointMapData::<GeneralCategory>::new().get(character))
 }
 
 /// Marks the glyphs from each line start inside `range` up to and including the cluster of a mark
@@ -1021,8 +1033,7 @@ impl TextBeforeFontRun {
             if !hidden_before_mark(font, character) {
                 *self = Self {
                     hidden: count,
-                    ends_with_mark: GeneralCategoryGroup::Mark
-                        .contains(CodePointMapData::<GeneralCategory>::new().get(character)),
+                    ends_with_mark: is_mark(character),
                 };
                 return;
             }
@@ -1093,8 +1104,8 @@ fn is_visible(font: &Font, character: char) -> bool {
 /// The distance that the glyphs move counts that offset, such as from attaching the glyph to
 /// another mark, and the advances of the glyphs before it. The advance grows only by the part of
 /// that reach that the advances of the cluster's glyphs after it leave, as Core Text and TextKit 2
-/// measure it, unless `source` holds a spacing mark, whose advance Core Text keeps after the moved
-/// mark.
+/// measure it, unless `source` holds a spacing mark, whose advance Core Text keeps, whether it is
+/// the moved mark or comes after it.
 ///
 /// The mark is the character of `source`, the cluster's text, after the first `hidden` ones, which
 /// shaping hides and which are there because shaping folds them into the mark's cluster. Shaping
@@ -1224,10 +1235,6 @@ fn overhang(instance: &FontInstance, glyph: u16) -> Option<f32> {
 /// font that maps both. It keeps every character of such a run as it is when the run holds a
 /// variation selector.
 fn nominal_glyphs(font: &Font, source: &str) -> Vec<Vec<u16>> {
-    let is_mark = |character: char| {
-        GeneralCategoryGroup::Mark
-            .contains(CodePointMapData::<GeneralCategory>::new().get(character))
-    };
     let characters: Vec<char> = source.chars().collect();
     let mut glyphs = Vec::with_capacity(characters.len());
     let mut start = 0;

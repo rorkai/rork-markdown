@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use icu_properties::CodePointMapData;
-use icu_properties::props::GeneralCategory;
+use icu_properties::props::{GeneralCategory, GeneralCategoryGroup};
 
 use read_fonts::tables::math::MathConstant;
 use rork_markdown_math::{
@@ -704,12 +704,10 @@ fn script_style(style: Style) -> Style {
     }
 }
 
-/// Returns whether `character` is a nonspacing or enclosing mark.
+/// Returns whether `character` is a combining mark, which is a nonspacing, an enclosing or a
+/// spacing mark, as shaping moves each of them when it starts the text.
 fn is_combining_mark(character: char) -> bool {
-    matches!(
-        CodePointMapData::<GeneralCategory>::new().get(character),
-        GeneralCategory::NonspacingMark | GeneralCategory::EnclosingMark
-    )
+    GeneralCategoryGroup::Mark.contains(CodePointMapData::<GeneralCategory>::new().get(character))
 }
 
 /// Returns whether an item is a prime without scripts, as `'` makes, crossed out or not, as the

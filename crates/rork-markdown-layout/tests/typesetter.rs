@@ -1605,6 +1605,48 @@ fn a_leading_mark_widens_its_line_by_its_own_overhang_wherever_shaping_puts_it()
     Ok(())
 }
 
+#[test]
+fn a_spacing_mark_that_starts_a_line_moves_and_keeps_its_advance()
+-> Result<(), Box<dyn std::error::Error>> {
+    let font = || {
+        TestFont::new(&[
+            ("\u{1715}", 300),
+            ("\u{1703}", 500),
+            ("\u{93E}", 300),
+            ("\u{915}", 500),
+        ])
+        .outline(1, (-500, -100), (500, 700))
+        .outline(3, (-200, -100), (500, 700))
+    };
+    let without_morx = [font().instance()?];
+    assert_eq!(
+        placements("\u{1715}\u{1703}", &without_morx)?,
+        [(13.0, vec![(1, 5.0), (2, 8.0)])]
+    );
+    let groups = laid_out(
+        "\u{1715}\u{1703}",
+        &one_run("\u{1715}\u{1703}"),
+        &without_morx,
+        &width(10.0),
+    )?;
+    assert_eq!(line_ranges(&groups), [(0, 1), (1, 1)]);
+    assert_eq!(
+        placements("\u{93E}\u{915}", &without_morx)?,
+        [(8.0, vec![(3, 0.0), (4, 3.0)])]
+    );
+    let morx = bytes(&[
+        &2_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &0_u32.to_be_bytes(),
+    ]);
+    let with_morx = [font().table(*b"morx", morx).instance()?];
+    assert_eq!(
+        placements("\u{93E}\u{915}", &with_morx)?,
+        [(10.0, vec![(3, 2.0), (4, 5.0)])]
+    );
+    Ok(())
+}
+
 /// A line's width and the glyphs that it shows with their positions.
 type Placement = (f32, Vec<(u16, f32)>);
 
