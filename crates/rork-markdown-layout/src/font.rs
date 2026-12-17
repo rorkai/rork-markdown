@@ -5,9 +5,10 @@
 //! that the platform draws. It needs no font file and no face index, which a font that an app
 //! registered from data or a face inside a collection does not have.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::hash::{Hash, Hasher};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use read_fonts::model::{self, Blob, Source};
 use read_fonts::tables::bitmap::{BitmapContent, BitmapData};
@@ -15,9 +16,10 @@ use read_fonts::tables::cbdt::Cbdt;
 use read_fonts::tables::cblc::Cblc;
 use read_fonts::tables::cmap::{Cmap, CmapSubtable, MapVariant, PlatformId};
 use read_fonts::tables::colr::{Colr, Paint};
+use read_fonts::tables::gpos::Gpos;
 use read_fonts::tables::sbix::{Sbix, Strike};
 use read_fonts::types::{GlyphId, Tag};
-use read_fonts::{ReadError, TableProvider};
+use read_fonts::{FontData, FontRead, ReadError, TableProvider};
 
 /// The bytes of one font table, which the platform can share without copying them.
 ///
@@ -96,8 +98,43 @@ impl fmt::Debug for TableData {
 /// ```
 #[derive(Clone)]
 pub struct Font {
-    font: model::Font,
+    model: model::Font,
     subtable: Subtable,
+    tables: Arc<TableCache>,
+    /// The font at its default point on the variation axes with no `GPOS` lookups, which its
+    /// variations share so that HarfRust prepares that font's tables once.
+    unpositioned_default: Arc<OnceLock<Option<model::Font>>>,
+    /// The font at its own point on the variation axes with no `GPOS` lookups.
+    unpositioned: Arc<OnceLock<Option<model::Font>>>,
+}
+
+/// The tables that the platform gives a font. Each read-fonts model of the font reads them here,
+/// including the models of its variations and of its copy without `GPOS` lookups, so that the
+/// platform is asked for each table once.
+struct TableCache {
+    table: Box<dyn Fn([u8; 4]) -> Option<TableData> + Send + Sync>,
+    loaded: Mutex<HashMap<[u8; 4], TableSlot>>,
+}
+
+/// The table with one tag, or `None` once the platform has answered that the font has none.
+type TableSlot = Arc<OnceLock<Option<TableData>>>;
+
+impl TableCache {
+    /// Returns the table with `tag`, asking the platform for it the first time.
+    fn get(&self, tag: [u8; 4]) -> Option<TableData> {
+        let slot = Arc::clone(
+            self.loaded
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry(tag)
+                .or_default(),
+        );
+        slot.get_or_init(|| (self.table)(tag)).clone()
+    }
+
+    fn blob(&self, tag: Tag) -> Option<Blob> {
+        self.get(tag.to_be_bytes()).map(|data| Blob::Shared(data.0))
+    }
 }
 
 /// The `cmap` subtable that maps characters, which is the one that Core Text reads.
@@ -129,14 +166,13 @@ impl Font {
     where
         F: Fn([u8; 4]) -> Option<TableData> + Send + Sync + 'static,
     {
-        let table = move |tag: Tag| {
-            if tag == Tag::new(b"DMAP") {
-                None
-            } else {
-                table(tag.to_be_bytes()).map(|data| Blob::Shared(data.0))
-            }
-        };
-        let table: Arc<dyn Fn(Tag) -> Option<Blob> + Send + Sync> = Arc::new(table);
+        let tables = Arc::new(TableCache {
+            table: Box::new(move |tag| if &tag == b"DMAP" { None } else { table(tag) }),
+            loaded: Mutex::default(),
+        });
+        let source = Arc::clone(&tables);
+        let table: Arc<dyn Fn(Tag) -> Option<Blob> + Send + Sync> =
+            Arc::new(move |tag| source.blob(tag));
         let font = model::Font::new(Source::from(table), 0)
             .filter(|font| {
                 font.tables().cmap().is_ok_and(|cmap| {
@@ -148,7 +184,13 @@ impl Font {
             .tables()
             .cmap()
             .map_or(Subtable::Chosen, |cmap| subtable(&cmap));
-        Ok(Self { font, subtable })
+        Ok(Self {
+            model: font,
+            subtable,
+            tables,
+            unpositioned_default: Arc::default(),
+            unpositioned: Arc::default(),
+        })
     }
 
     /// Returns the glyph that the font's character map gives `character`, read the way Core Text
@@ -191,9 +233,9 @@ impl Font {
     /// Returns the glyph that the character map's subtable lists for `character`.
     fn mapped_glyph(&self, character: char) -> Option<u16> {
         let glyph = match self.subtable {
-            Subtable::Chosen => self.font.charmap().map_unicode(character),
+            Subtable::Chosen => self.model.charmap().map_unicode(character),
             Subtable::Direct(index) => {
-                let cmap = self.font.tables().cmap().ok()?;
+                let cmap = self.model.tables().cmap().ok()?;
                 let record = cmap.encoding_records().get(index)?;
                 record
                     .subtable(cmap.offset_data())
@@ -214,19 +256,59 @@ impl Font {
     /// tables.
     #[must_use]
     pub fn with_variation(&self, variation: &[([u8; 4], f32)]) -> Self {
-        let font = self
-            .font
+        let model = self
+            .model
             .instance_builder()
             .variations(variation.iter().map(|(tag, value)| (Tag::new(tag), *value)))
             .build();
         Self {
-            font,
+            model,
             subtable: self.subtable,
+            tables: Arc::clone(&self.tables),
+            unpositioned_default: Arc::clone(&self.unpositioned_default),
+            unpositioned: Arc::default(),
         }
     }
 
     pub(crate) fn model(&self) -> &model::Font {
-        &self.font
+        &self.model
+    }
+
+    /// Returns this font with a `GPOS` table whose features look nothing up, or `None` when the
+    /// font has no `GPOS` table that can be read.
+    ///
+    /// HarfRust picks how it normalizes text and whether it zeroes the advances of marks by
+    /// whether a font has a `GPOS` table and a `mark` feature, not by what the lookups do. Shaping
+    /// with the returned font therefore gives the same glyphs and advances as shaping with this
+    /// one, apart from what the `GPOS` lookups add.
+    pub(crate) fn unpositioned(&self) -> Option<&model::Font> {
+        self.unpositioned
+            .get_or_init(|| {
+                let default = self
+                    .unpositioned_default
+                    .get_or_init(|| {
+                        let gpos =
+                            Blob::from(without_lookups(self.tables.get(*b"GPOS")?.as_ref())?);
+                        let tables = Arc::clone(&self.tables);
+                        let table: Arc<dyn Fn(Tag) -> Option<Blob> + Send + Sync> =
+                            Arc::new(move |tag| {
+                                if tag == Tag::new(b"GPOS") {
+                                    Some(gpos.clone())
+                                } else {
+                                    tables.blob(tag)
+                                }
+                            });
+                        model::Font::new(Source::from(table), 0)
+                    })
+                    .as_ref()?;
+                Some(
+                    default
+                        .instance_builder()
+                        .normalized_coords(self.model.normalized_coords().iter().copied())
+                        .build(),
+                )
+            })
+            .as_ref()
     }
 
     /// Returns the glyph that the font gives the variation sequence of `character` followed by
@@ -238,7 +320,7 @@ impl Font {
     /// above 65,535 counts as none.
     #[must_use]
     pub fn variation_glyph(&self, character: char, selector: char) -> Option<u16> {
-        let (_, sequences) = self.font.tables().cmap().ok()?.uvs_subtable()?;
+        let (_, sequences) = self.model.tables().cmap().ok()?.uvs_subtable()?;
         match sequences.map_variant(character, selector)? {
             MapVariant::UseDefault => self.glyph(character),
             MapVariant::Variant(glyph) => glyph_id(glyph).filter(|glyph| *glyph != 0),
@@ -260,7 +342,7 @@ impl Font {
     pub fn is_color_glyph(&self, glyph: u16) -> bool {
         self.has_bitmap(glyph)
             || self
-                .font
+                .model
                 .tables()
                 .colr()
                 .is_ok_and(|colr| has_colr_layers(&colr, GlyphId::from(glyph)))
@@ -271,7 +353,7 @@ impl Font {
     /// [`Self::is_color_glyph`] counts one.
     pub(crate) fn has_bitmap(&self, glyph: u16) -> bool {
         let id = GlyphId::from(glyph);
-        let tables = self.font.tables();
+        let tables = self.model.tables();
         tables.sbix().is_ok_and(|sbix| has_sbix_image(&sbix, id))
             || tables.cblc().is_ok_and(|cblc| {
                 tables
@@ -283,7 +365,7 @@ impl Font {
     /// Returns whether the font has a document for `glyph` in its `SVG ` table that is not
     /// empty.
     pub(crate) fn has_svg_document(&self, glyph: u16) -> bool {
-        self.font.tables().svg().is_ok_and(|svg| {
+        self.model.tables().svg().is_ok_and(|svg| {
             svg.glyph_data(GlyphId::from(glyph))
                 .is_some_and(|document| !document.is_empty())
         })
@@ -314,6 +396,26 @@ impl fmt::Debug for Font {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.debug_struct("Font").finish_non_exhaustive()
     }
+}
+
+/// Returns a copy of the `GPOS` table `data` in which no feature lists a lookup and no feature
+/// variation applies, or `None` when the table cannot be read.
+fn without_lookups(data: &[u8]) -> Option<Vec<u8>> {
+    let gpos = Gpos::read(FontData::new(data)).ok()?;
+    let mut copy = data.to_vec();
+    copy.get_mut(gpos.feature_variations_offset_byte_range())?
+        .fill(0);
+    if gpos.feature_list_offset().is_null() {
+        return Some(copy);
+    }
+    let list_start = usize::try_from(gpos.feature_list_offset().offset().to_u32()).ok()?;
+    for record in gpos.feature_list().ok()?.feature_records() {
+        let feature =
+            list_start.checked_add(usize::try_from(record.feature_offset().to_u32()).ok()?)?;
+        copy.get_mut(feature.checked_add(2)?..feature.checked_add(4)?)?
+            .fill(0);
+    }
+    Some(copy)
 }
 
 fn glyph_id(glyph: GlyphId) -> Option<u16> {

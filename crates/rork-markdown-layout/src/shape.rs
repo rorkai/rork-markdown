@@ -18,7 +18,6 @@ use harfrust::{
     Buffer, BufferFlags, Direction, Feature, FontFuncs, GlyphId, GlyphInfo, GlyphPosition,
     Language, Script, ShapeOptions, ShaperFont, Tag,
 };
-use read_fonts::TableProvider;
 
 use crate::display_list::WritingDirection;
 use crate::font::Font;
@@ -79,9 +78,9 @@ pub struct FeatureSetting {
 /// typesetter transforms each glyph's ink as `CTFontDrawGlyphs` draws the glyph, and it scales
 /// the font's ascent, descent and line gap by the magnitude of d.
 ///
-/// Core Text moves the marks of a slanted font differently in fonts with a `morx` table, such as
-/// Helvetica Neue and Arial Hebrew, as the checks record, so in such a font a mark can sit apart
-/// from where Core Text puts it.
+/// In a slanted font with no `GPOS` table, such as Bodoni 72 or Helvetica Neue, Core Text keeps
+/// each mark's ink where it is in upright text, and it places marks differently in Arial Hebrew
+/// too, as the checks record. In such a font a mark can sit apart from where Core Text puts it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FontMatrix {
     /// The factor that x contributes to the new x.
@@ -323,11 +322,15 @@ pub fn shape(
     let unpositioned = if matrix.c == 0.0 {
         None
     } else {
-        features.extend(
-            positioning_features(&instance.font)
-                .into_iter()
-                .map(|tag| Feature::new(tag, 0, ..)),
-        );
+        let font = ShaperFont::new(
+            instance
+                .font
+                .unpositioned()
+                .unwrap_or_else(|| instance.font.model()),
+        )
+        .with_font_funcs(Some(&character_map))
+        .with_scale(i32::from(units_per_em) * SUBUNITS);
+        features.push(Feature::new(Tag::new(b"kern"), 0, ..));
         Some(shape_buffer(&font, &input, instance.point_size, &features)?).filter(|unpositioned| {
             unpositioned.glyph_infos().len() == shaped.glyph_infos().len()
                 && unpositioned
@@ -355,36 +358,6 @@ pub fn shape(
 const VERTICAL_FEATURES: [[u8; 4]; 8] = [
     *b"valt", *b"vert", *b"vhal", *b"vkna", *b"vkrn", *b"vpal", *b"vrt2", *b"vrtr",
 ];
-
-/// Returns the tags of the features that only position glyphs, which are `kern` and each feature
-/// of the font's `GPOS` table that its `GSUB` table does not also hold.
-///
-/// Turning off a feature that also substitutes glyphs could change the glyphs of the whole run,
-/// and then no position would be measured without positioning.
-fn positioning_features(font: &Font) -> Vec<Tag> {
-    let tables = font.model().tables();
-    let substituting: Vec<Tag> = tables
-        .gsub()
-        .and_then(|gsub| gsub.feature_list())
-        .map_or_default(|list| {
-            list.feature_records()
-                .iter()
-                .map(|record| Tag::from_be_bytes(record.feature_tag().to_be_bytes()))
-                .collect()
-        });
-    let mut tags = vec![Tag::new(b"kern")];
-    if let Ok(list) = tables.gpos().and_then(|gpos| gpos.feature_list()) {
-        tags.extend(
-            list.feature_records()
-                .iter()
-                .map(|record| Tag::from_be_bytes(record.feature_tag().to_be_bytes()))
-                .filter(|tag| !substituting.contains(tag)),
-        );
-    }
-    tags.sort_unstable();
-    tags.dedup();
-    tags
-}
 
 /// The text that one call to [`shape`] shapes, with what HarfRust needs to know about it.
 struct Input<'a> {
@@ -452,13 +425,13 @@ struct Placement {
 
 impl Placement {
     /// Appends the glyphs of `shaped` to `glyphs`, from their positions with every feature and,
-    /// in `unpositioned`, with the positioning features off.
+    /// in `unpositioned`, without the font's `GPOS` lookups and with kerning off.
     ///
     /// As Core Text places glyphs, an advance and an offset along the baseline scale by a, and
-    /// what positioning features add to them scales by a + c. A mark that they attach to a base
-    /// in its cluster keeps its distance from the base's origin scaled by a + c. An offset across
-    /// the baseline scales by d. `unpositioned` is `None` when the matrix does not slant, or when
-    /// its glyphs differ, and then every position scales by a.
+    /// what `GPOS` lookups and kerning add to them scales by a + c. A mark that `GPOS` attaches to
+    /// a base in its cluster keeps its distance from the base's origin scaled by a + c. An offset
+    /// across the baseline scales by d. `unpositioned` is `None` when the matrix does not slant,
+    /// or when its glyphs differ, and then every position scales by a.
     ///
     /// # Errors
     ///

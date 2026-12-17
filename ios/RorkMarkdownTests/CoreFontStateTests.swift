@@ -102,6 +102,17 @@ struct ShapingSample: CustomTestStringConvertible, Sendable {
                     "\u{5E9}\u{5C1}\u{5B8}\u{5DC}\u{5D5}\u{5B9}\u{5DD} \u{5D1}\u{5BC}\u{5B0}\u{5E8}\u{5B5}"
             ),
             ShapingSample(
+                name: "Arial slanted by a quarter, with Hebrew points",
+                font: {
+                    transformed(
+                        UIFont(name: "ArialMT", size: 17) ?? .systemFont(ofSize: 17),
+                        CGAffineTransform(a: 1, b: 0, c: 0.25, d: 1, tx: 0, ty: 0)
+                    )
+                },
+                text:
+                    "\u{5D0}\u{5B7}\u{5E9}\u{5C1}\u{5B8}\u{5DC}\u{5D5}\u{5B9}\u{5DD} \u{5D1}\u{5BC}\u{5B0}\u{5E8}\u{5B5}"
+            ),
+            ShapingSample(
                 name: "the system font with its ninth stylistic set, slanted by a quarter",
                 font: {
                     let font = UIFont.systemFont(ofSize: 17)
@@ -123,7 +134,7 @@ struct ShapingSample: CustomTestStringConvertible, Sendable {
                         CGAffineTransform(a: 1, b: 0, c: 0.25, d: 1, tx: 0, ty: 0)
                     )
                 },
-                text: "AV 1/x AVATAR Type 3/4"
+                text: "AV 1/x x\u{B2}x\u{B3}a AVATAR Type 3/4"
             ),
             ShapingSample(
                 name: "Hiragino Sans with proportional punctuation, slanted by a quarter",
@@ -319,6 +330,8 @@ struct FeatureSample: CustomTestStringConvertible, Sendable {
         hiragino(.both(.openType(tag: "palt", value: 1), .openType(tag: "halt", value: 1))),
         hiragino(.both(.openType(tag: "halt", value: 1), .openType(tag: "palt", value: 1))),
         system(.apple(type: kContextualAlternatesType, selector: kContextualAlternatesOffSelector)),
+        named(.apple(type: kLetterCaseType, selector: kSmallCapsSelector), "HoeflerText-Regular"),
+        hiragino(.openType(tag: "trad", value: 2)),
     ]
 }
 

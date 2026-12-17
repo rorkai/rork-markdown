@@ -4,6 +4,7 @@
 //! The fonts have 1,000 units to the em, and glyph `n` is `n` × 100 units wide.
 
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use rork_markdown_layout::display_list::WritingDirection;
 use rork_markdown_layout::font::{self, Font, TableData};
@@ -593,6 +594,123 @@ fn a_mark_keeps_its_distance_from_its_base_scaled_by_a_plus_c() {
     let glyphs = shaped(&instance, &text, 0..text.len()).expect("the text shapes");
     let mark = glyphs.last().expect("the text has glyphs");
     assert_eq!(mark.x_offset, alone.x_offset, "after 100,000 glyphs");
+}
+
+#[test]
+fn the_matrix_scales_what_a_feature_that_also_substitutes_adds_by_a_plus_c() {
+    let both = font(
+        character_map(&[(
+            (3, 10),
+            format_12(&[(u32::from('a'), 1), (u32::from('c'), 3)]),
+        )]),
+        vec![
+            (*b"GSUB", gsub_turning_1_into_2(*b"ss01")),
+            (*b"GPOS", gpos_moving_glyphs_1_and_3(*b"ss01")),
+        ],
+    )
+    .expect("the font has a character map");
+    let instance = FontInstance {
+        features: vec![FeatureSetting {
+            tag: *b"ss01",
+            value: 1,
+        }],
+        matrix: FontMatrix {
+            a: 2.0,
+            b: 0.0,
+            c: 0.25,
+            d: 3.0,
+        },
+        ..FontInstance::with_point_size(both, 10.0)
+    };
+    let glyphs = shaped(&instance, "ac", 0..2).expect("the text shapes");
+    let positions: Vec<(u16, f32, f32, f32)> = glyphs
+        .iter()
+        .map(|glyph| (glyph.id, glyph.x_advance, glyph.x_offset, glyph.y_offset))
+        .collect();
+    assert_eq!(positions, [(2, 4.0, 0.0, 0.0), (3, 12.75, 2.25, 6.0)]);
+}
+
+/// HarfRust composes a Hebrew letter and its point into a presentation form only when the font
+/// has no `mark` feature, so the point keeps a glyph of its own here. HarfRust ignores a `GPOS`
+/// table without the `hebr` script in Hebrew text, so the table names that script in place of
+/// `DFLT`.
+#[test]
+fn the_matrix_scales_how_far_a_hebrew_point_moves_by_a_plus_c() {
+    let mut gpos = gpos_moving_glyphs_1_and_3(*b"mark");
+    gpos[12..16].copy_from_slice(b"hebr");
+    let pointed = font(
+        character_map(&[((3, 10), format_12(&[(0x5D0, 1), (0x5B7, 3), (0xFB2E, 2)]))]),
+        vec![(*b"GPOS", gpos), (*b"GDEF", gdef_marking_glyph_3())],
+    )
+    .expect("the font has a character map");
+    let instance = FontInstance {
+        matrix: FontMatrix {
+            a: 2.0,
+            b: 0.0,
+            c: 0.25,
+            d: 3.0,
+        },
+        ..FontInstance::with_point_size(pointed, 10.0)
+    };
+    let mut glyphs = Vec::new();
+    shape(
+        &instance,
+        "\u{5D0}\u{5B7}",
+        0..4,
+        &properties(WritingDirection::RightToLeft, *b"Hebr"),
+        &mut glyphs,
+    )
+    .expect("the text shapes");
+    let positions: Vec<(u16, f32, f32, f32)> = glyphs
+        .iter()
+        .map(|glyph| (glyph.id, glyph.x_advance, glyph.x_offset, glyph.y_offset))
+        .collect();
+    assert_eq!(positions, [(3, 0.0, 2.25, 6.0), (1, 8.75, 2.25, 6.0)]);
+}
+
+#[test]
+fn shaping_a_slanted_font_asks_for_each_table_once() {
+    let tables: HashMap<[u8; 4], TableData> = [
+        (
+            *b"cmap",
+            character_map(&[((3, 10), format_12(&[(u32::from('a'), 1)]))]),
+        ),
+        (*b"head", head()),
+        (*b"hhea", hhea()),
+        (*b"hmtx", hmtx()),
+        (*b"maxp", maxp()),
+        (*b"GPOS", gpos_moving_glyphs_1_and_3(*b"kern")),
+    ]
+    .into_iter()
+    .map(|(tag, data)| (tag, TableData::from_owner(data)))
+    .collect();
+    let asked = Arc::new(Mutex::new(HashMap::<[u8; 4], usize>::new()));
+    let counted = Arc::clone(&asked);
+    let slanted = Font::from_tables(move |tag| {
+        *counted
+            .lock()
+            .expect("no test thread panics")
+            .entry(tag)
+            .or_default() += 1;
+        tables.get(&tag).cloned()
+    })
+    .expect("the font has a character map");
+    for font in [slanted.with_variation(&[]), slanted] {
+        let instance = FontInstance {
+            matrix: FontMatrix {
+                a: 1.0,
+                b: 0.0,
+                c: 0.25,
+                d: 1.0,
+            },
+            ..FontInstance::with_point_size(font, 10.0)
+        };
+        let glyphs = shaped(&instance, "aa", 0..2).expect("the text shapes");
+        assert_eq!(glyphs[0].x_advance, 4.75);
+    }
+    let asked = asked.lock().expect("no test thread panics");
+    assert!(asked.contains_key(b"GPOS"), "{asked:?}");
+    assert!(asked.values().all(|count| *count == 1), "{asked:?}");
 }
 
 #[test]

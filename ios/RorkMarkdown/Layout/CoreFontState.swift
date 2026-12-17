@@ -99,9 +99,10 @@ package final class CoreFontState: Sendable {
     /// the a, b, c and d of the font's `CTFontGetMatrix`. The state retains the font until it is
     /// freed.
     ///
-    /// - Throws: ``Failure/status(_:)`` if the font has no `cmap` table, if its matrix has a value
-    ///   that is not finite, an a that is not positive or a b that is not 0, if one of its feature
-    ///   values is above 255, or if the state already holds 65,536 fonts.
+    /// - Throws: ``Failure/status(_:)`` if the core cannot take the font. That happens when the
+    ///   font has no `cmap` table, when one of its feature values is above 255, or when the state
+    ///   already holds 65,536 fonts. It also happens when the font's matrix has a value that is not
+    ///   finite, an a that is not positive or a b that is not 0.
     package func add(_ font: CTFont) throws(Failure) -> UInt16 {
         var source = RmdFontSource(
             context: Unmanaged.passRetained(font).toOpaque(),
@@ -300,6 +301,7 @@ package final class CoreFontState: Sendable {
         pair(kCaseSensitiveLayoutType, kCaseSensitiveLayoutOnSelector, "case", 1)
         pair(kAlternateKanaType, kAlternateHorizKanaOnSelector, "hkna", 1)
         pair(kContextualAlternatesType, kContextualAlternatesOffSelector, "calt", 0)
+        pair(kLetterCaseType, kSmallCapsSelector, "smcp", 1)
         pair(kLowerCaseType, kLowerCaseSmallCapsSelector, "smcp", 1)
         pair(kUpperCaseType, kUpperCaseSmallCapsSelector, "c2sc", 1)
         for alternate in 1...255 {
@@ -317,12 +319,14 @@ package final class CoreFontState: Sendable {
     /// Returns the OpenType feature settings of a font, in the order that
     /// `CTFontCopyFeatureSettings` reports them.
     ///
-    /// A setting that names an OpenType feature keeps its tag and value. A setting with only a
-    /// feature type and selector, the form that `monospacedDigitSystemFont(ofSize:weight:)` and
-    /// `UIFontDescriptor.FeatureKey.type` give, becomes the setting that ``openTypeFeatures``
-    /// pairs it with. Any other setting is left out. In a font whose `halt` is on, Core Text
-    /// ignores `palt` and turns kerning off, so the settings then leave `palt` out and end with
-    /// `kern` off (iOS 27.2 simulator, 2026-12-17).
+    /// A setting that names an OpenType feature keeps its tag and value. Core Text reads any value
+    /// other than 0 as 1, except the value of `aalt` or `nalt`, which picks an alternate, so such
+    /// a value becomes 1. A setting with only a feature type and selector, the form that
+    /// `monospacedDigitSystemFont(ofSize:weight:)` and `UIFontDescriptor.FeatureKey.type` give,
+    /// becomes the setting that ``openTypeFeatures`` pairs it with. Any other setting is left
+    /// out. In a font whose `halt` is on, Core Text ignores `palt` and turns kerning off, so the
+    /// settings then leave `palt` out and end with `kern` off. Both rules follow Core Text on the
+    /// iOS 27.2 simulator (2026-12-17).
     static func features(of font: CTFont) -> [RmdFeature] {
         let settings = CTFontCopyFeatureSettings(font) as? [[String: Any]] ?? []
         var features = settings.compactMap(openTypeFeature)
@@ -340,8 +344,9 @@ package final class CoreFontState: Sendable {
     private static func openTypeFeature(_ setting: [String: Any]) -> OpenTypeFeature? {
         if let tag = setting[kCTFontOpenTypeFeatureTag as String] as? String {
             let number = setting[kCTFontOpenTypeFeatureValue as String] as? NSNumber
-            return number.flatMap { UInt32(exactly: $0.int64Value) }.map {
-                OpenTypeFeature(tag: tag, value: $0)
+            return number.flatMap { UInt32(exactly: $0.int64Value) }.map { value in
+                let numbered = tag == "aalt" || tag == "nalt"
+                return OpenTypeFeature(tag: tag, value: numbered ? value : min(value, 1))
             }
         }
         guard let type = setting[kCTFontFeatureTypeIdentifierKey as String] as? Int,
