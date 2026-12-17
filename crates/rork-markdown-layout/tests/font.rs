@@ -803,6 +803,8 @@ fn color_artwork_counts_in_the_formats_that_core_text_draws() {
                 (1, *b"jpg ", JPEG_SIGNATURE.to_vec()),
                 (2, *b"tiff", b"MM\0*".to_vec()),
                 (3, *b"tiff", b"II*\0".to_vec()),
+                (8, *b"tiff", b"II+\0".to_vec()),
+                (9, *b"tiff", b"MM\0+".to_vec()),
                 (10, *b"emjc", b"emj1".to_vec()),
                 (11, *b"flip", 10_u16.to_be_bytes().to_vec()),
             ]),
@@ -822,7 +824,22 @@ fn color_artwork_counts_in_the_formats_that_core_text_draws() {
     let color: Vec<u16> = (0..GLYPH_COUNT)
         .filter(|glyph| font.is_color_glyph(*glyph))
         .collect();
-    assert_eq!(color, [1, 2, 3, 4, 5, 6, 7, 10, 11]);
+    assert_eq!(color, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+}
+
+#[test]
+fn a_cbdt_image_counts_whatever_the_other_strikes_hold() {
+    let other_glyph: &[Bitmap] = &[(4, png_image())];
+    let cycle: &[Bitmap] = &[(9, composite_image(&[9]))];
+    let image: &[Bitmap] = &[(9, png_image())];
+    let mut after_other_glyphs = vec![other_glyph; 64];
+    after_other_glyphs.push(image);
+    for strikes in [after_other_glyphs, vec![cycle, image]] {
+        let (cblc, cbdt) = bitmap_strikes(&strikes);
+        let font = font_replacing(vec![(*b"CBLC", cblc), (*b"CBDT", cbdt)])
+            .expect("the font has a character map");
+        assert!(font.is_color_glyph(9));
+    }
 }
 
 #[test]
@@ -830,8 +847,10 @@ fn color_tables_without_artwork_mark_no_glyph() {
     let (cblc, cbdt) = bitmaps(&[(5, png_image())]);
     let (composite_cblc, composite_cbdt) = bitmaps(&[(9, composite_image(&[4]))]);
     let (cycle_cblc, cycle_cbdt) = bitmaps(&[(9, composite_image(&[9]))]);
-    let cycle_then_image: [&[Bitmap]; 2] = [&[(9, composite_image(&[9]))], &[(9, png_image())]];
-    let (strikes_cblc, strikes_cbdt) = bitmap_strikes(&cycle_then_image);
+    let (strikes_cblc, strikes_cbdt) = bitmap_strikes(&[
+        &[(9, composite_image(&[9]))],
+        &[(5, png_image()), (9, composite_image(&[5]))],
+    ]);
     let sbix_entry =
         |kind: &[u8; 4], data: Vec<u8>| (vec![(*b"sbix", sbix(&[(3, *kind, data)]))], 3);
     let cases: Vec<(Tables, u16)> = vec![

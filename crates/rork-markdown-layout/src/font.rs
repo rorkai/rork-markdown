@@ -298,10 +298,10 @@ impl Font {
     /// whose image, layers or document is empty or missing does not count. Artwork that uses other
     /// glyphs' artwork counts when that artwork is there, such as an `sbix` entry that names
     /// another glyph's image, a `CBDT` image built from other glyphs' images, or `COLR` layers
-    /// that paint another color glyph. The `CBDT` table reads at most 64 images for one glyph
-    /// across all of its strikes, and the `COLR` table at most 64 paints, so references that form
-    /// a cycle add no artwork. A color font such as Apple Color Emoji also holds glyphs that are
-    /// not color glyphs.
+    /// that paint another color glyph. For one glyph, the layout follows at most 64 references
+    /// from `CBDT` images to other glyphs' images across all strikes and reads at most 64 `COLR`
+    /// paints, so references that form a cycle add no artwork. A color font such as Apple Color
+    /// Emoji also holds glyphs that are not color glyphs.
     ///
     /// Core Text draws the outline instead of some artwork, so that artwork does not count here
     /// either.
@@ -501,8 +501,9 @@ fn stand_ins(character: char) -> &'static [char] {
     }
 }
 
-/// The most images or paints that the layout reads for one color glyph, which stops it on a font
-/// whose references to other glyphs' artwork form a cycle.
+/// The most references to other glyphs' bitmaps, or the most paints, that the layout follows for
+/// one color glyph, which stops it on a font whose references to other glyphs' artwork form a
+/// cycle.
 const REFERENCE_LIMIT: u8 = 64;
 
 fn has_sbix_image(sbix: &Sbix<'_>, glyph: GlyphId) -> bool {
@@ -532,7 +533,9 @@ fn is_sbix_image(kind: Tag, data: &[u8]) -> bool {
     match &kind.to_be_bytes() {
         b"png " => data.starts_with(&[0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1A, b'\n']),
         b"jpg " => data.starts_with(&[0xFF, 0xD8, 0xFF]),
-        b"tiff" => data.starts_with(b"II*\0") || data.starts_with(b"MM\0*"),
+        b"tiff" => [b"II*\0", b"MM\0*", b"II+\0", b"MM\0+"]
+            .iter()
+            .any(|signature| data.starts_with(*signature)),
         b"emjc" => data.starts_with(b"emj1"),
         _ => false,
     }
@@ -546,33 +549,31 @@ fn has_cbdt_image(cblc: &Cblc<'_>, cbdt: &Cbdt<'_>, glyph: GlyphId) -> bool {
                 .and_then(|location| cbdt.data(&location))
                 .ok()
         };
-        has_pixels(&bitmap, glyph, &mut budget)
+        bitmap(glyph).is_some_and(|image| has_pixels(&bitmap, &image.content, &mut budget))
     })
 }
 
 fn has_pixels<'a>(
     bitmap: &impl Fn(GlyphId) -> Option<BitmapData<'a>>,
-    glyph: GlyphId,
+    content: &BitmapContent<'a>,
     budget: &mut u8,
 ) -> bool {
-    let Some(rest) = budget.checked_sub(1) else {
-        return false;
-    };
-    *budget = rest;
-    match bitmap(glyph).map(|image| image.content) {
-        Some(BitmapContent::Data(_, data)) => !data.is_empty(),
-        Some(BitmapContent::Composite(components)) => {
-            for component in components {
-                if *budget == 0 {
+    match content {
+        BitmapContent::Data(_, data) => !data.is_empty(),
+        BitmapContent::Composite(components) => {
+            for component in *components {
+                let Some(rest) = budget.checked_sub(1) else {
                     return false;
-                }
-                if has_pixels(bitmap, GlyphId::from(component.glyph_id()), budget) {
+                };
+                *budget = rest;
+                if bitmap(GlyphId::from(component.glyph_id()))
+                    .is_some_and(|image| has_pixels(bitmap, &image.content, budget))
+                {
                     return true;
                 }
             }
             false
         }
-        None => false,
     }
 }
 
