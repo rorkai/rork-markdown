@@ -19,7 +19,7 @@ use harfrust::{
     ShaperFont, Tag,
 };
 use icu_properties::CodePointMapData;
-use icu_properties::props::GeneralCategory;
+use icu_properties::props::{GeneralCategory, Script as CharacterScript};
 
 use crate::analysis::ends_line;
 use crate::display_list::WritingDirection;
@@ -145,12 +145,18 @@ impl std::error::Error for Error {}
 /// adds one too.
 ///
 /// Instead, as Core Text and TextKit 2 do, a nonspacing or enclosing mark that starts a line
-/// moves right until its ink starts at the pen, and its cluster's advance grows by as much. A
-/// mark starts a line when it starts `range` and comes at the start of `text` or right after a
-/// character that ends a line, such as a line feed or U+2028. An acute accent before `a` in Arial
-/// at 17 points thus takes 3.15 points, and the line is 12.61 points wide. A mark whose ink starts
-/// at or right of its origin does not move. Neither does a mark after an invisible character such
-/// as a zero-width space at the start of a line, although Core Text moves that one too.
+/// moves right with its cluster until its ink starts at the pen, and the cluster's advance grows
+/// by as much. A mark starts a line when it starts `range` and comes at the start of `text` or
+/// right after a character that ends a line, such as a line feed or U+2028. An acute accent before
+/// `a` in Arial at 17 points thus takes 3.15 points, and the line is 12.61 points wide. The ink
+/// that counts is that of the first mark in the text, even when shaping puts another mark of the
+/// cluster first. A mark whose ink starts at or right of its origin does not move, and neither
+/// does a Thai or Lao mark, as in Core Text. A mark that the font's substitutions replace or that
+/// the script's rules give a dotted circle as a base does not move either. Unlike in Core Text, a
+/// mark after an invisible character such as a zero-width space at the start of a line does not
+/// move. The glyphs of a cluster that starts the range with such a mark are always
+/// [unsafe to concatenate](ShapedGlyph::unsafe_to_concat), because the text before the range
+/// decides where they go.
 ///
 /// Each glyph's cluster counts bytes from the start of `text`, not of `range`. An empty range
 /// appends nothing, and so can a range of characters that HarfRust hides, such as a zero-width
@@ -270,62 +276,119 @@ pub fn shape(
         glyphs.truncate(start);
         return appended;
     }
-    let starts_line = text[..range.start]
+    mark_leading_cluster(
+        instance,
+        text,
+        range.start,
+        properties.direction,
+        glyphs,
+        start,
+    )
+}
+
+/// Marks the glyphs of the cluster at `base`, the start of the range, which shaping appended to
+/// `glyphs` from `start`, as unsafe to concatenate when the range starts with a mark that Core
+/// Text can move, and moves them as [`place_leading_mark`] describes when that mark starts a line.
+fn mark_leading_cluster(
+    instance: &FontInstance,
+    text: &str,
+    base: usize,
+    direction: WritingDirection,
+    glyphs: &mut Vec<ShapedGlyph>,
+    start: usize,
+) -> Result<(), Error> {
+    let Some(mark) = text[base..]
+        .chars()
+        .next()
+        .filter(|&first| is_movable_mark(first))
+    else {
+        return Ok(());
+    };
+    let starts_line = text[..base]
         .chars()
         .next_back()
-        .is_none_or(|before| ends_line(before, shaped.chars().next()));
-    if starts_line && shaped.chars().next().is_some_and(is_mark) {
-        place_leading_mark(instance, &mut glyphs[start..], base, properties.direction);
+        .is_none_or(|before| ends_line(before, Some(mark)));
+    let cluster_start = u32::try_from(base).map_err(|_| Error::InvalidRange)?;
+    let leading = &mut glyphs[start..];
+    let first = leading
+        .iter()
+        .position(|glyph| glyph.cluster == cluster_start);
+    let count = first.map_or(0, |first| {
+        leading[first..]
+            .iter()
+            .take_while(|glyph| glyph.cluster == cluster_start)
+            .count()
+    });
+    let cluster = &mut leading[first.unwrap_or(0)..][..count];
+    for glyph in cluster.iter_mut() {
+        glyph.unsafe_to_concat = true;
+    }
+    if starts_line {
+        place_leading_mark(instance, cluster, mark, direction);
+    }
+    if cluster
+        .iter()
+        .any(|glyph| !(glyph.x_advance.is_finite() && glyph.x_offset.is_finite()))
+    {
+        glyphs.truncate(start);
+        return Err(Error::InvalidPointSize);
     }
     Ok(())
 }
 
-/// Whether `character` is a nonspacing or an enclosing mark, which Core Text moves when it starts
-/// a line.
-fn is_mark(character: char) -> bool {
+/// Whether `character` is a nonspacing or an enclosing mark that Core Text moves when it starts a
+/// line, which it does for every script but Thai and Lao.
+fn is_movable_mark(character: char) -> bool {
     matches!(
         CodePointMapData::<GeneralCategory>::new().get(character),
         GeneralCategory::NonspacingMark | GeneralCategory::EnclosingMark
+    ) && !matches!(
+        CodePointMapData::<CharacterScript>::new().get(character),
+        CharacterScript::Thai | CharacterScript::Lao
     )
 }
 
-/// Moves the glyphs of the cluster at `cluster` right until the ink of its first glyph in logical
-/// order starts at the pen, and adds that distance to the advance of its last glyph in `glyphs`,
-/// which are in visual order.
+/// Moves the glyphs of `cluster`, which are in visual order, right until the ink of the glyph
+/// that the font maps `mark` to starts at the pen, and adds that distance to the advance of the
+/// cluster's last glyph.
+///
+/// Shaping can put the cluster's marks in another order than the text's, so the glyph of `mark`
+/// is looked for in the cluster, and the first one in logical order counts. Nothing moves when the
+/// cluster has no such glyph because the font's substitutions replaced it, or when it holds a
+/// dotted circle that the script's rules added as a base for the mark.
 fn place_leading_mark(
     instance: &FontInstance,
-    glyphs: &mut [ShapedGlyph],
-    cluster: u32,
+    cluster: &mut [ShapedGlyph],
+    mark: char,
     direction: WritingDirection,
 ) {
-    let Some(first) = glyphs.iter().position(|glyph| glyph.cluster == cluster) else {
+    let Some(id) = instance.font.glyph(mark) else {
         return;
     };
-    let count = glyphs[first..]
-        .iter()
-        .take_while(|glyph| glyph.cluster == cluster)
-        .count();
-    let leading = &mut glyphs[first..first + count];
-    let mark = match direction {
-        WritingDirection::LeftToRight => leading.first(),
-        WritingDirection::RightToLeft => leading.last(),
+    let dotted_circle = instance.font.glyph('\u{25CC}');
+    if cluster.iter().any(|glyph| Some(glyph.id) == dotted_circle) {
+        return;
+    }
+    let found = match direction {
+        WritingDirection::LeftToRight => cluster.iter().find(|glyph| glyph.id == id),
+        WritingDirection::RightToLeft => cluster.iter().rev().find(|glyph| glyph.id == id),
     };
-    let Some(mark) = mark.copied() else {
+    let Some(&glyph) = found else {
         return;
     };
     let model = instance.font.model();
-    let Some(extents) = model.glyph_metrics().extents(GlyphId::from(mark.id)) else {
+    let Some(extents) = model.glyph_metrics().extents(GlyphId::from(id)) else {
         return;
     };
     let scale = instance.point_size / f32::from(model.units_per_em().max(1));
-    let overhang = -(mark.x_offset + extents.x_bearing * scale);
-    if extents.width <= 0.0 || overhang <= 0.0 || !overhang.is_finite() {
+    let overhang = -(glyph.x_offset + extents.x_bearing * scale);
+    if extents.width <= 0.0 || overhang <= 0.0 {
         return;
     }
-    for glyph in leading.iter_mut() {
+    for glyph in cluster.iter_mut() {
         glyph.x_offset += overhang;
     }
-    if let Some(last) = leading.last_mut() {
+    if let Some(last) = cluster.last_mut() {
         last.x_advance += overhang;
     }
 }

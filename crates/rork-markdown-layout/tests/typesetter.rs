@@ -1096,9 +1096,14 @@ fn a_mark_that_starts_a_line_moves_right_until_its_ink_starts_at_the_pen()
         ("\u{591}", 0),
         ("\u{5D0}", 600),
         ("\t", 500),
+        ("\u{323}", 0),
+        ("\u{E34}", 0),
+        ("\u{E01}", 500),
     ])
     .outline(1, (-300, -100), (500, 700))
     .outline(3, (-150, 150), (-200, -100))
+    .outline(6, (-500, -400), (-200, -100))
+    .outline(7, (-400, -100), (500, 700))
     .instance()?];
     let lines = |text: &str| {
         laid_out(text, &one_run(text), &fonts, &ParagraphStyle::default()).map(|groups| {
@@ -1128,11 +1133,16 @@ fn a_mark_that_starts_a_line_moves_right_until_its_ink_starts_at_the_pen()
         [(5.0, vec![(2, 0.0)]), (8.0, vec![(1, 3.0), (2, 3.0)])]
     );
     assert_eq!(lines("\u{591}\u{5D0}")?, [(7.5, vec![(4, 0.0), (3, 7.5)])]);
+    assert_eq!(
+        lines("\u{301}\u{323}a")?,
+        [(8.0, vec![(6, 3.0), (1, 3.0), (2, 3.0)])]
+    );
     let widths = |text: &str| {
         lines(text).map(|lines| lines.iter().map(|(width, _)| *width).collect::<Vec<_>>())
     };
     assert_eq!(widths("a\u{301}")?, [5.0]);
     assert_eq!(widths("a\t\u{301}a")?, [15.0]);
+    assert_eq!(widths("\u{E34}\u{E01}")?, [5.0]);
     Ok(())
 }
 
