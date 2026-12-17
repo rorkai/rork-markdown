@@ -1128,6 +1128,7 @@ fn a_mark_that_starts_a_line_moves_right_until_its_ink_starts_at_the_pen()
         ("\u{1780}", 500),
         ("\u{915}", 500),
         ("\u{4E00}", 1000),
+        ("\u{341}", 0),
     ])
     .outline(1, (-300, -100), (500, 700))
     .outline(3, (-150, 150), (-200, -100))
@@ -1150,6 +1151,7 @@ fn a_mark_that_starts_a_line_moves_right_until_its_ink_starts_at_the_pen()
         lines(text).map(|lines| lines.iter().map(|(width, _)| *width).collect::<Vec<_>>())
     };
     assert_eq!(widths("a\u{301}")?, [5.0]);
+    assert_eq!(widths("\u{301}\u{341}a")?, [8.0]);
     assert_eq!(widths("a\t\u{301}a")?, [15.0]);
     assert_eq!(widths("\u{E34}\u{E01}")?, [5.0]);
     assert_eq!(widths("\u{301}\u{E01}")?, [5.0]);
@@ -1174,6 +1176,10 @@ fn a_leading_mark_that_a_ligature_takes_does_not_move() -> Result<(), Box<dyn st
     ];
     assert_eq!(
         placements("\u{301}\u{302}\u{301}a", &fonts)?,
+        [(5.0, vec![(4, 0.0), (1, 0.0), (3, 0.0)])]
+    );
+    assert_eq!(
+        placements("\u{301}\u{302}\u{341}a", &fonts)?,
         [(5.0, vec![(4, 0.0), (1, 0.0), (3, 0.0)])]
     );
     Ok(())

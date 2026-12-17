@@ -18,6 +18,7 @@ use harfrust::{
     Buffer, BufferFlags, Direction, Feature, FontFuncs, GlyphId, Language, Script, ShapeOptions,
     ShaperFont, Tag,
 };
+use icu_normalizer::properties::{CanonicalDecompositionBorrowed, Decomposed};
 use icu_properties::props::{
     DefaultIgnorableCodePoint, GeneralCategory, GeneralCategoryGroup, WhiteSpace,
 };
@@ -454,7 +455,7 @@ fn visible_text_follows(text: &str, offset: usize) -> (bool, usize) {
 /// The mark is the first character of `source`, the cluster's text. Shaping can put the cluster's
 /// marks in another order than the text's, so the glyph of the mark is looked for in the cluster,
 /// and the first one in logical order counts. Nothing moves when the cluster holds a different
-/// number of such glyphs than `source` holds characters that the font maps to it, as when the
+/// number of such glyphs than [`nominal_glyphs`] gives the characters of `source`, as when the
 /// font's substitutions replaced the mark and the first such glyph left comes from a later copy.
 /// Nothing moves either when the cluster holds a dotted circle that the script's rules added as a
 /// base for the mark.
@@ -464,10 +465,12 @@ fn place_leading_mark(
     source: &str,
     direction: WritingDirection,
 ) {
-    let Some(id) = source
+    let Some(&id) = source
         .chars()
         .next()
-        .and_then(|mark| instance.font.glyph(mark))
+        .map(|mark| nominal_glyphs(&instance.font, mark))
+        .as_deref()
+        .and_then(<[u16]>::first)
     else {
         return;
     };
@@ -477,7 +480,8 @@ fn place_leading_mark(
     }
     let mapped = source
         .chars()
-        .filter(|&character| instance.font.glyph(character) == Some(id))
+        .flat_map(|character| nominal_glyphs(&instance.font, character))
+        .filter(|&glyph| glyph == id)
         .count();
     if cluster.iter().filter(|glyph| glyph.id == id).count() != mapped {
         return;
@@ -509,6 +513,31 @@ fn place_leading_mark(
     }
     if let Some(last) = cluster.last_mut() {
         last.x_advance += (overhang - pen - after).max(0.0);
+    }
+}
+
+/// Returns the glyphs that shaping starts from for `character` in a cluster of marks. HarfRust's
+/// normalization takes the canonical decomposition there whenever the font maps every part of it,
+/// even when the font maps `character` too, and keeps `character` otherwise.
+fn nominal_glyphs(font: &Font, character: char) -> Vec<u16> {
+    let decomposed = match CanonicalDecompositionBorrowed::new().decompose(character) {
+        Decomposed::Default => Vec::new(),
+        Decomposed::Singleton(single) => nominal_glyphs(font, single),
+        Decomposed::Expansion(first, second) => match font.glyph(second) {
+            Some(last) => {
+                let mut glyphs = nominal_glyphs(font, first);
+                if !glyphs.is_empty() {
+                    glyphs.push(last);
+                }
+                glyphs
+            }
+            None => Vec::new(),
+        },
+    };
+    if decomposed.is_empty() {
+        font.glyph(character).into_iter().collect()
+    } else {
+        decomposed
     }
 }
 
