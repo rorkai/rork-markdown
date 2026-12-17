@@ -144,7 +144,7 @@ func textLayerPresentsWhileTheGPUIsBusy() async throws {
     let hosted = try await HostedSurface(text: text, drawsTextWithMetal: true)
     let layer = try #require(hosted.surface.textLayer)
     let commandQueue = try #require(SharedGlyphRenderer.renderer?.commandQueue)
-    let busyWork = try await makeBusyWork(on: commandQueue, iterations: 100_000_000)
+    let busyWork = try makeBusyWork(on: commandQueue, fills: 16_000)
     let (busyWorkCompletion, continuation) = AsyncStream<Never>.makeStream()
     busyWork.addCompletedHandler { @Sendable _ in
         continuation.finish()
@@ -159,7 +159,7 @@ func textLayerPresentsWhileTheGPUIsBusy() async throws {
     CATransaction.flush()
     let wait = clock.now - start
     #expect(busyWork.status != .completed)
-    #expect(wait < .milliseconds(500))
+    #expect(wait < .milliseconds(100))
     #expect(layer.drawCount == drawCount + 1)
     #expect(layer.frame.minY == 400)
     #expect(MetalTextLayer.gpuWaitTimeoutCount == timeoutCount + 1)
@@ -665,32 +665,17 @@ private func loadSharedGlyphRenderer() async throws {
 @MainActor
 private func makeBusyWork(
     on commandQueue: any MTLCommandQueue,
-    iterations: UInt32
-) async throws -> any MTLCommandBuffer {
-    let source = """
-        #include <metal_stdlib>
-        using namespace metal;
-        kernel void busyWork(device uint *value [[buffer(0)]], constant uint &count [[buffer(1)]]) {
-            uint x = value[0];
-            for (uint i = 0; i < count; i++) {
-                x = x * 1664525u + 1013904223u;
-            }
-            value[0] = x;
-        }
-        """
-    let device = commandQueue.device
-    let library = try await device.makeLibrary(source: source, options: nil)
-    let function = try #require(library.makeFunction(name: "busyWork"))
-    let pipeline = try await device.makeComputePipelineState(function: function)
-    let value = try #require(device.makeBuffer(length: 4, options: .storageModeShared))
+    fills: Int
+) throws -> any MTLCommandBuffer {
+    let length = 64 << 20
+    let buffer = try #require(
+        commandQueue.device.makeBuffer(length: length, options: .storageModePrivate)
+    )
     let commandBuffer = try #require(commandQueue.makeCommandBuffer())
-    let encoder = try #require(commandBuffer.makeComputeCommandEncoder())
-    var count = iterations
-    encoder.setComputePipelineState(pipeline)
-    encoder.setBuffer(value, offset: 0, index: 0)
-    encoder.setBytes(&count, length: MemoryLayout<UInt32>.size, index: 1)
-    let one = MTLSize(width: 1, height: 1, depth: 1)
-    encoder.dispatchThreads(one, threadsPerThreadgroup: one)
+    let encoder = try #require(commandBuffer.makeBlitCommandEncoder())
+    for index in 0..<fills {
+        encoder.fill(buffer: buffer, range: 0..<length, value: UInt8(truncatingIfNeeded: index))
+    }
     encoder.endEncoding()
     return commandBuffer
 }

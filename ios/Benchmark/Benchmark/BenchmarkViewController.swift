@@ -473,7 +473,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     }
 
     /// The Metal text layers that a run created, the times their drawables changed size and the
-    /// times a layer presented a drawable before the GPU finished it.
+    /// times a layer's wait for the GPU timed out.
     private struct TextLayers: Encodable {
         var created: Int
         var drawableResizes: Int
