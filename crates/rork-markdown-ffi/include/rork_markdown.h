@@ -690,13 +690,14 @@ RmdStatus rmd_font_state_create(RmdFontState **out_state);
  * glyphs. On `RMD_OK`, `*out_index` holds the index that style runs and the display list's runs
  * name the instance by. The state keeps the instance until it is freed.
  *
- * Shaping applies the features after its own defaults. As Core Text does, the matrix scales
- * advances and offsets along the baseline by a, and the part of them that kerning adds by a + c.
- * That part is what turning the `kern` feature off takes away. An offset of y across the
- * baseline moves a glyph by c × y along it and by d × y across it. Each glyph's ink maps through
- * the matrix as Core Text draws the glyph, and the font's ascent, descent and line gap scale by
- * the magnitude of d. Core Text moves some marks of a slanted font elsewhere, differently from
- * font to font.
+ * Shaping applies the features after its own defaults, and it ignores a feature for vertical
+ * text only, such as `vert`, as Core Text does in horizontal text. As Core Text does, the matrix
+ * scales advances and offsets along the baseline by a, and what positioning features such as
+ * `kern` and `palt` add to them by a + c. A mark keeps its distance from its base's origin
+ * scaled by a + c, and an offset across the baseline scales by d. Each glyph's ink maps through
+ * the matrix as `CTFontDrawGlyphs` draws the glyph, which leaves a bitmap as it is, and the
+ * font's ascent, descent and line gap scale by the magnitude of d. Core Text moves the marks of
+ * a slanted font elsewhere in some fonts, such as Helvetica Neue.
  *
  * The call takes ownership of `source->context` as soon as it begins, whatever status it returns,
  * and the core calls `source->release_context` once it no longer needs the context. When the call

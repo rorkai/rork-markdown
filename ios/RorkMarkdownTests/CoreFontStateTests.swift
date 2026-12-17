@@ -70,6 +70,45 @@ struct ShapingSample: CustomTestStringConvertible, Sendable {
                 },
                 text: "\u{133}ssel \u{FB01}ne \u{FB02}ow AVATAR Type 0123456789"
             ),
+            ShapingSample(
+                name: "Times New Roman slanted by a quarter, with marks",
+                font: {
+                    transformed(
+                        UIFont(name: "TimesNewRomanPSMT", size: 17) ?? .systemFont(ofSize: 17),
+                        CGAffineTransform(a: 1, b: 0, c: 0.25, d: 1, tx: 0, ty: 0)
+                    )
+                },
+                text: "q\u{301}Q\u{302}X\u{301}W\u{30C}j\u{323}\u{301} AVATAR"
+            ),
+            ShapingSample(
+                name: "Arial slanted by a quarter, with marks",
+                font: {
+                    transformed(
+                        UIFont(name: "ArialMT", size: 17) ?? .systemFont(ofSize: 17),
+                        CGAffineTransform(a: 1, b: 0, c: 0.25, d: 1, tx: 0, ty: 0)
+                    )
+                },
+                text: "q\u{301}Q\u{302}X\u{301}W\u{30C}j\u{323}\u{301} AVATAR"
+            ),
+            ShapingSample(
+                name: "Hiragino Sans with proportional punctuation, slanted by a quarter",
+                font: {
+                    let font = UIFont(name: "HiraginoSans-W3", size: 17) ?? .systemFont(ofSize: 17)
+                    let descriptor = font.fontDescriptor.addingAttributes([
+                        .featureSettings: [
+                            [
+                                UIFontDescriptor.FeatureKey.type: kTextSpacingType,
+                                UIFontDescriptor.FeatureKey.selector: kAltProportionalTextSelector,
+                            ]
+                        ]
+                    ])
+                    return transformed(
+                        UIFont(descriptor: descriptor, size: 17),
+                        CGAffineTransform(a: 1, b: 0, c: 0.25, d: 1, tx: 0, ty: 0)
+                    )
+                },
+                text: FeatureSample.japanese
+            ),
         ]
 }
 
@@ -86,11 +125,16 @@ struct FeatureSample: CustomTestStringConvertible, Sendable {
 
     let setting: Setting
     let fontName: String
+    var text = Self.latin
     let font: @Sendable () -> CTFont
 
-    static let text =
+    static let latin =
         "Office fifl ffi ffl Th st ct 0123456789 1/2 3/4 a-B (H) [A] {B} @ x2 H2O Q: ¿Ga? ¡R! 7th "
-        + "1st No. -- ... 'q' \"Q\" ?! QRSTJ&"
+        + "1st No. -- ... 'q' \"Q\" ?! QRSTJ& 12:34"
+
+    static let japanese =
+        "\u{3001}A AV\u{3001}A \u{300C}\u{5F15}\u{53F7}\u{300D}\u{3002}\u{3042}\u{30A2}\u{30FC}"
+        + "\u{FF08}\u{FF09}\u{8FBA}\u{9AD8}\u{5D0E}\u{5409}1234"
 
     var testDescription: String {
         switch setting {
@@ -113,6 +157,12 @@ struct FeatureSample: CustomTestStringConvertible, Sendable {
     static func named(_ setting: Setting, _ name: String) -> FeatureSample {
         FeatureSample(setting: setting, fontName: name) {
             UIFont(name: name, size: 17) ?? .systemFont(ofSize: 17)
+        }
+    }
+
+    static func hiragino(_ setting: Setting) -> FeatureSample {
+        FeatureSample(setting: setting, fontName: "HiraginoSans-W3", text: japanese) {
+            UIFont(name: "HiraginoSans-W3", size: 17) ?? .systemFont(ofSize: 17)
         }
     }
 
@@ -190,6 +240,18 @@ struct FeatureSample: CustomTestStringConvertible, Sendable {
         system(.apple(type: kStylisticAlternativesType, selector: kStylisticAltSixOnSelector)),
         system(.apple(type: kStylisticAlternativesType, selector: kStylisticAltSevenOnSelector)),
         system(.openType(tag: "cv01", value: 1)),
+        hiragino(.apple(type: kCharacterShapeType, selector: kTraditionalCharactersSelector)),
+        hiragino(.apple(type: kTextSpacingType, selector: kThirdWidthTextSelector)),
+        hiragino(.apple(type: kTextSpacingType, selector: kQuarterWidthTextSelector)),
+        hiragino(.apple(type: kTextSpacingType, selector: kAltProportionalTextSelector)),
+        hiragino(.apple(type: kTextSpacingType, selector: kAltHalfWidthTextSelector)),
+        hiragino(.openType(tag: "halt", value: 1)),
+        hiragino(.apple(type: kRubyKanaType, selector: kRubyKanaOnSelector)),
+        hiragino(.apple(type: kItalicCJKRomanType, selector: kCJKItalicRomanOnSelector)),
+        hiragino(.apple(type: kAlternateKanaType, selector: kAlternateHorizKanaOnSelector)),
+        hiragino(.apple(type: kCharacterAlternativesType, selector: 1)),
+        hiragino(.apple(type: kCharacterAlternativesType, selector: 2)),
+        system(.apple(type: kContextualAlternatesType, selector: kContextualAlternatesOffSelector)),
     ]
 }
 
@@ -274,10 +336,11 @@ func featureSettingShapesLikeCoreText(sample: FeatureSample) throws {
         [kCTFontFeatureSettingsAttribute: [sample.attribute]] as CFDictionary
     )
     let font = CTFontCreateWithFontDescriptor(descriptor, CTFontGetSize(base), nil)
+    let with = coreTextGlyphs(font, sample.text)
+    let without = coreTextGlyphs(base, sample.text)
     #expect(
-        coreTextGlyphs(font, FeatureSample.text).map(\.id)
-            != coreTextGlyphs(base, FeatureSample.text).map(\.id),
-        "Core Text gives the same glyphs without the setting."
+        with.map(\.id) != without.map(\.id) || with.map(\.x) != without.map(\.x),
+        "Core Text gives the same glyphs and positions without the setting."
     )
-    try expectCoreShapesLikeCoreText(font, FeatureSample.text)
+    try expectCoreShapesLikeCoreText(font, sample.text)
 }

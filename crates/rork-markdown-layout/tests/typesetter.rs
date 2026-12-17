@@ -1856,9 +1856,9 @@ fn a_glyph_drawn_from_a_bitmap_covers_the_ascent_and_descent_of_its_font()
 }
 
 #[test]
-fn a_glyph_drawn_from_a_bitmap_stretches_vertically_no_further_than_the_font_size()
+fn a_glyph_drawn_from_a_bitmap_keeps_its_ink_under_a_font_matrix()
 -> Result<(), Box<dyn std::error::Error>> {
-    for (d, expected) in [(2.0, (16.0, 8.0, 18.5)), (0.5, (4.0, 0.0, 5.25))] {
+    for (d, expected) in [(2.0, (16.0, 8.0, 18.5)), (0.5, (4.0, -4.0, 6.5))] {
         let fonts = [FontInstance {
             matrix: FontMatrix {
                 d,

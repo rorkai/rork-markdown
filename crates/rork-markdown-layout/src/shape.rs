@@ -18,6 +18,7 @@ use harfrust::{
     Buffer, BufferFlags, Direction, Feature, FontFuncs, GlyphId, GlyphInfo, GlyphPosition,
     Language, Script, ShapeOptions, ShaperFont, Tag,
 };
+use read_fonts::TableProvider;
 
 use crate::display_list::WritingDirection;
 use crate::font::Font;
@@ -36,7 +37,8 @@ pub struct FontInstance {
     pub point_size: f32,
     /// The OpenType features that shaping sets apart from its defaults, such as `tnum` for
     /// tabular digits, as `kCTFontFeatureSettingsAttribute` holds them in their OpenType form. A
-    /// later setting of a tag replaces an earlier one.
+    /// later setting of a tag replaces an earlier one. Shaping lays text out horizontally, so as
+    /// Core Text does, it ignores a feature for vertical text only, such as `vert` or `vkna`.
     pub features: Vec<FeatureSetting>,
     /// The matrix that transforms the font's glyphs, as `CTFontGetMatrix` gives it.
     pub matrix: FontMatrix,
@@ -71,15 +73,14 @@ pub struct FeatureSetting {
 ///
 /// Shaping places glyphs with it as Core Text does, as the checks in
 /// `docs/TextEngineMeasurements.md` record for the iOS 27.2 simulator on 2026-12-17. Advances and
-/// offsets along the baseline scale by a, and the part of them that kerning adds scales by a + c.
-/// That part is what turning the `kern` feature off takes away. An offset of y across the
-/// baseline moves the glyph by c × y along it and by d × y across it. The typesetter transforms
-/// each glyph's ink as Core Text draws the glyph, and it scales the font's ascent, descent and
-/// line gap by the magnitude of d.
+/// offsets along the baseline scale by a, and what positioning features such as `kern`, `palt`
+/// and `mark` add to them scales by a + c. A mark that they attach to a base keeps its distance
+/// from the base's origin scaled by a + c, and an offset across the baseline scales by d. The
+/// typesetter transforms each glyph's ink as `CTFontDrawGlyphs` draws the glyph, and it scales
+/// the font's ascent, descent and line gap by the magnitude of d.
 ///
-/// Core Text moves a mark of a slanted font, whose c is not 0, differently from font to font, as
-/// the checks record for macOS 27.0.1. Shaping moves a mark as it moves any other glyph, so in
-/// such a font a mark can sit apart from where Core Text puts it.
+/// Core Text moves a mark of a slanted font differently in some fonts, such as Helvetica Neue,
+/// as the checks record, so in such a font a mark can sit apart from where Core Text puts it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FontMatrix {
     /// The factor that x contributes to the new x.
@@ -307,6 +308,7 @@ pub fn shape(
             instance
                 .features
                 .iter()
+                .filter(|setting| !VERTICAL_FEATURES.contains(&setting.tag))
                 .map(|setting| Feature::new(Tag::new(&setting.tag), u32::from(setting.value), ..)),
         )
         .collect();
@@ -316,40 +318,62 @@ pub fn shape(
         properties,
         script,
     };
-    let kerned = shape_buffer(&font, &input, instance.point_size, &features)?;
-    let unkerned = if matrix.c == 0.0 {
+    let shaped = shape_buffer(&font, &input, instance.point_size, &features)?;
+    let unpositioned = if matrix.c == 0.0 {
         None
     } else {
-        features.push(Feature::new(Tag::new(b"kern"), 0, ..));
-        Some(shape_buffer(&font, &input, instance.point_size, &features)?).filter(|unkerned| {
-            unkerned.glyph_infos().len() == kerned.glyph_infos().len()
-                && unkerned
+        features.extend(
+            positioning_features(&instance.font)
+                .into_iter()
+                .map(|tag| Feature::new(tag, 0, ..)),
+        );
+        Some(shape_buffer(&font, &input, instance.point_size, &features)?).filter(|unpositioned| {
+            unpositioned.glyph_infos().len() == shaped.glyph_infos().len()
+                && unpositioned
                     .glyph_infos()
                     .iter()
-                    .zip(kerned.glyph_infos())
-                    .all(|(plain, kerned)| plain.glyph_id == kerned.glyph_id)
+                    .zip(shaped.glyph_infos())
+                    .all(|(plain, shaped)| plain.glyph_id == shaped.glyph_id)
         })
     };
-
-    let scale = instance.point_size / f32::from(units_per_em);
     let start = glyphs.len();
-    let appended = kerned
-        .glyph_infos()
-        .iter()
-        .zip(kerned.glyph_positions())
-        .enumerate()
-        .try_for_each(|(index, (info, position))| {
-            let plain = unkerned
-                .as_ref()
-                .and_then(|unkerned| unkerned.glyph_positions().get(index))
-                .unwrap_or(position);
-            glyphs.push(shaped_glyph(matrix, scale, info, position, plain)?);
-            Ok(())
-        });
+    let placement = Placement {
+        matrix,
+        scale: instance.point_size / f32::from(units_per_em),
+        direction: properties.direction,
+    };
+    let appended = placement.place(&shaped, unpositioned.as_ref(), glyphs);
     if appended.is_err() {
         glyphs.truncate(start);
     }
     appended
+}
+
+/// The features that the OpenType registry defines for vertical text only, which shaping leaves
+/// out because it lays text out horizontally.
+const VERTICAL_FEATURES: [[u8; 4]; 8] = [
+    *b"valt", *b"vert", *b"vhal", *b"vkna", *b"vkrn", *b"vpal", *b"vrt2", *b"vrtr",
+];
+
+/// Returns the tags of the features that position glyphs without choosing them, which are
+/// `kern` and each feature of the font's `GPOS` table.
+fn positioning_features(font: &Font) -> Vec<Tag> {
+    let mut tags = vec![Tag::new(b"kern")];
+    if let Ok(list) = font
+        .model()
+        .tables()
+        .gpos()
+        .and_then(|gpos| gpos.feature_list())
+    {
+        tags.extend(
+            list.feature_records()
+                .iter()
+                .map(|record| Tag::from_be_bytes(record.feature_tag().to_be_bytes())),
+        );
+    }
+    tags.sort_unstable();
+    tags.dedup();
+    tags
 }
 
 /// The text that one call to [`shape`] shapes, with what HarfRust needs to know about it.
@@ -408,44 +432,107 @@ fn shape_buffer(
     Ok(buffer)
 }
 
-/// Returns a glyph that shaping placed, in points after the font's matrix and at `scale` points
-/// to a font unit, from its position with every feature and its position with kerning off.
-///
-/// The glyph's advance and its offset along the baseline scale by a, and what kerning adds to
-/// them scales by a + c. Its offset across the baseline, y, moves it by c × y along the baseline
-/// and by d × y across it.
-///
-/// # Errors
-///
-/// [`Error::Shaping`] when the glyph's id does not fit in 16 bits, and
-/// [`Error::InvalidPointSize`] when its advance or an offset is not finite.
-fn shaped_glyph(
+/// How [`shape`] turns HarfRust's positions into points after the font's matrix.
+struct Placement {
     matrix: FontMatrix,
+    /// Points to a font unit.
     scale: f32,
-    info: &GlyphInfo,
-    position: &GlyphPosition,
-    unkerned: &GlyphPosition,
-) -> Result<ShapedGlyph, Error> {
-    let advance = points(position.x_advance, scale);
-    let x = points(position.x_offset, scale);
-    let y = points(position.y_offset, scale);
-    let kerning = advance - points(unkerned.x_advance, scale);
-    let x_kerning = x - points(unkerned.x_offset, scale);
-    let x_advance = matrix.a.mul_add(advance, matrix.c * kerning);
-    let x_offset = matrix.a.mul_add(x, matrix.c * (y + x_kerning));
-    let y_offset = matrix.d * y;
-    if !(x_advance.is_finite() && x_offset.is_finite() && y_offset.is_finite()) {
-        return Err(Error::InvalidPointSize);
+    direction: WritingDirection,
+}
+
+impl Placement {
+    /// Appends the glyphs of `shaped` to `glyphs`, from their positions with every feature and,
+    /// in `unpositioned`, with the positioning features off.
+    ///
+    /// As Core Text places glyphs, an advance and an offset along the baseline scale by a, and
+    /// what positioning features add to them scales by a + c. A mark that they attach to a base
+    /// in its cluster keeps its distance from the base's origin scaled by a + c. An offset across
+    /// the baseline scales by d. `unpositioned` is `None` when the matrix does not slant, or when
+    /// its glyphs differ, and then every position scales by a.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Shaping`] when a glyph's id does not fit in 16 bits, and
+    /// [`Error::InvalidPointSize`] when an advance or an offset is not finite. `glyphs` can hold
+    /// some of the glyphs after an error.
+    fn place(
+        &self,
+        shaped: &Buffer,
+        unpositioned: Option<&Buffer>,
+        glyphs: &mut Vec<ShapedGlyph>,
+    ) -> Result<(), Error> {
+        let FontMatrix { a, c, d, .. } = self.matrix;
+        let infos = shaped.glyph_infos();
+        let positions = shaped.glyph_positions();
+        let plain = unpositioned.map_or(positions, Buffer::glyph_positions);
+        let start = glyphs.len();
+        let mut pen = 0.0_f32;
+        let mut origins = Vec::with_capacity(infos.len());
+        for ((info, position), plain) in infos.iter().zip(positions).zip(plain) {
+            let advance = self.points(position.x_advance);
+            let plain_advance = self.points(plain.x_advance);
+            let x = self.points(position.x_offset);
+            let plain_x = self.points(plain.x_offset);
+            origins.push(pen + x);
+            pen += advance;
+            glyphs.push(ShapedGlyph {
+                id: u16::try_from(info.glyph_id).map_err(|_| Error::Shaping)?,
+                cluster: info.cluster,
+                x_advance: a.mul_add(plain_advance, (a + c) * (advance - plain_advance)),
+                x_offset: a.mul_add(plain_x, (a + c) * (x - plain_x)),
+                y_offset: d * self.points(position.y_offset),
+                unsafe_to_break: info.unsafe_to_break(),
+                unsafe_to_concat: info.unsafe_to_concat(),
+            });
+        }
+        let placed = &mut glyphs[start..];
+        let mut pens = Vec::with_capacity(placed.len());
+        let mut pen = 0.0_f32;
+        for glyph in placed.iter() {
+            pens.push(pen);
+            pen += glyph.x_advance;
+        }
+        for index in 0..placed.len() {
+            let moved = positions[index].x_offset != plain[index].x_offset
+                || positions[index].y_offset != plain[index].y_offset;
+            if plain[index].x_advance != 0 || !moved {
+                continue;
+            }
+            if let Some(base) = self.base(infos, plain, index) {
+                let origin = pens[base] + placed[base].x_offset;
+                let distance = origins[index] - origins[base];
+                placed[index].x_offset = (a + c).mul_add(distance, origin) - pens[index];
+            }
+        }
+        let finite = placed.iter().all(|glyph| {
+            glyph.x_advance.is_finite() && glyph.x_offset.is_finite() && glyph.y_offset.is_finite()
+        });
+        if finite {
+            Ok(())
+        } else {
+            Err(Error::InvalidPointSize)
+        }
     }
-    Ok(ShapedGlyph {
-        id: u16::try_from(info.glyph_id).map_err(|_| Error::Shaping)?,
-        cluster: info.cluster,
-        x_advance,
-        x_offset,
-        y_offset,
-        unsafe_to_break: info.unsafe_to_break(),
-        unsafe_to_concat: info.unsafe_to_concat(),
-    })
+
+    /// Returns the index of the glyph that the mark at `index` attaches to, which is the nearest
+    /// glyph in its cluster with an advance, before it in left-to-right text and after it in
+    /// right-to-left text.
+    fn base(&self, infos: &[GlyphInfo], plain: &[GlyphPosition], index: usize) -> Option<usize> {
+        let cluster = infos[index].cluster;
+        let is_base = |&other: &usize| plain[other].x_advance != 0;
+        let in_cluster = |&other: &usize| infos[other].cluster == cluster;
+        match self.direction {
+            WritingDirection::LeftToRight => (0..index).rev().take_while(in_cluster).find(is_base),
+            WritingDirection::RightToLeft => (index + 1..infos.len())
+                .take_while(in_cluster)
+                .find(is_base),
+        }
+    }
+
+    /// Converts a distance in subunits, [`SUBUNITS`] to a font unit, to points.
+    fn points(&self, subunits: i32) -> f32 {
+        points(subunits, self.scale)
+    }
 }
 
 /// The parts of a font unit that HarfRust's positions count, so that the fractional advances of

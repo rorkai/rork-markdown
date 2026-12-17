@@ -61,15 +61,15 @@
 //! advances of Apple Color Emoji below 28 points. The layout does neither.
 //!
 //! The ink of a line covers the outlines and images of its glyphs where the font places them,
-//! taken as the box around each glyph's bounds once the font's matrix transforms them. Core Text
-//! draws a bitmap with the matrix divided by the length of its column `(c, d)` when that length
-//! is above 1, so a bitmap glyph's bounds take that matrix instead. A glyph that its font draws
-//! from an `SVG ` document covers the font's bounding box instead, because the layout does not
-//! measure SVG artwork. A glyph that its font draws from a bitmap also covers the font's ascent
-//! and descent, because Core Text can draw the bitmap elsewhere than the font places it, as it
-//! draws Apple Color Emoji 0.125 em lower. A line whose ink would reach more than 1/64 point
-//! above the bottom of the ink of the lines before it grows by the difference, rounded up to a
-//! whole point, and that height lies above its glyphs, so the ink of two lines does not overlap.
+//! taken as the box around each glyph's bounds once the font's matrix transforms them, except
+//! that a bitmap's bounds stay as they are, because `CTFontDrawGlyphs` draws a bitmap at the
+//! font's size without the matrix. A glyph that its font draws from an `SVG ` document covers the
+//! font's bounding box instead, because the layout does not measure SVG artwork. A glyph that its
+//! font draws from a bitmap also covers the font's ascent and descent, because Core Text can draw
+//! the bitmap elsewhere than the font places it, as it draws Apple Color Emoji 0.125 em lower. A
+//! line whose ink would reach more than 1/64 point above the bottom of the ink of the lines
+//! before it grows by the difference, rounded up to a whole point, and that height lies above
+//! its glyphs, so the ink of two lines does not overlap.
 //!
 //! Every character takes the font of its style run, so a character that the font lacks shapes to
 //! the missing glyph, and a tab advances by the width of its glyph.
@@ -2607,7 +2607,7 @@ fn glyph_info(
             let scale = instance.point_size / f32::from(model.units_per_em().max(1));
             let bitmap = instance.font.has_bitmap(glyph);
             let matrix = if bitmap {
-                bitmap_matrix(instance.matrix)
+                FontMatrix::IDENTITY
             } else {
                 instance.matrix
             };
@@ -2655,20 +2655,6 @@ fn glyph_info(
                 color: instance.font.is_color_glyph(glyph),
             }
         })
-}
-
-/// Returns the matrix that Core Text draws a bitmap glyph with under the font's `matrix`.
-///
-/// Core Text divides the matrix by the length of its column `(c, d)` when that length is above 1,
-/// so a bitmap draws no taller along its vertical axis than at the font's size.
-fn bitmap_matrix(matrix: FontMatrix) -> FontMatrix {
-    let length = matrix.c.hypot(matrix.d).max(1.0);
-    FontMatrix {
-        a: matrix.a / length,
-        b: matrix.b / length,
-        c: matrix.c / length,
-        d: matrix.d / length,
-    }
 }
 
 /// Returns the highest and the lowest y, in points, of the box whose x and y in font units lie in

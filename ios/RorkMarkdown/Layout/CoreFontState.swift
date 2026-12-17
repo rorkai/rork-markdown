@@ -254,9 +254,11 @@ package final class CoreFontState: Sendable {
     /// The registry at
     /// <https://developer.apple.com/fonts/TrueType-Reference-Manual/RM09/AppendixF.html>
     /// describes each feature type and selector, and pairs the stylistic alternatives with `ss01`
-    /// through `ss20`. Each other selector in the table changed glyphs in a font of iOS 27.2, and
-    /// the core shaped that font with the paired OpenType setting to the glyphs and positions that
-    /// Core Text gave for the selector (iOS 27.2 simulator, 2026-12-17).
+    /// through `ss20`. A character alternative's selector is the number of the alternate, which
+    /// `aalt` takes as its value. Each other selector in the table changed glyphs or positions in
+    /// a font of iOS 27.2, and the core shaped that font with the paired OpenType setting to the
+    /// glyphs and positions that Core Text gave for the selector (iOS 27.2 simulator,
+    /// 2026-12-17).
     static let openTypeFeatures: [FeatureSelector: OpenTypeFeature] = {
         var features: [FeatureSelector: OpenTypeFeature] = [:]
         func pair(_ type: Int, _ selector: Int, _ tag: String, _ value: UInt32) {
@@ -280,11 +282,23 @@ package final class CoreFontState: Sendable {
         pair(kTypographicExtrasType, kSlashedZeroOnSelector, "zero", 1)
         pair(kNumberCaseType, kLowerCaseNumbersSelector, "onum", 1)
         pair(kNumberCaseType, kUpperCaseNumbersSelector, "lnum", 1)
+        pair(kCharacterShapeType, kTraditionalCharactersSelector, "trad", 1)
         pair(kTextSpacingType, kMonospacedTextSelector, "fwid", 1)
         pair(kTextSpacingType, kHalfWidthTextSelector, "hwid", 1)
+        pair(kTextSpacingType, kThirdWidthTextSelector, "twid", 1)
+        pair(kTextSpacingType, kQuarterWidthTextSelector, "qwid", 1)
+        pair(kTextSpacingType, kAltProportionalTextSelector, "palt", 1)
+        pair(kTextSpacingType, kAltHalfWidthTextSelector, "halt", 1)
+        pair(kRubyKanaType, kRubyKanaOnSelector, "ruby", 1)
+        pair(kItalicCJKRomanType, kCJKItalicRomanOnSelector, "ital", 1)
         pair(kCaseSensitiveLayoutType, kCaseSensitiveLayoutOnSelector, "case", 1)
+        pair(kAlternateKanaType, kAlternateHorizKanaOnSelector, "hkna", 1)
+        pair(kContextualAlternatesType, kContextualAlternatesOffSelector, "calt", 0)
         pair(kLowerCaseType, kLowerCaseSmallCapsSelector, "smcp", 1)
         pair(kUpperCaseType, kUpperCaseSmallCapsSelector, "c2sc", 1)
+        for alternate in 1...255 {
+            pair(kCharacterAlternativesType, alternate, "aalt", UInt32(alternate))
+        }
         for set in 1...20 {
             let name = set < 10 ? "ss0\(set)" : "ss\(set)"
             let on = kStylisticAltOneOnSelector + 2 * (set - 1)
@@ -300,14 +314,16 @@ package final class CoreFontState: Sendable {
     /// A setting that names an OpenType feature keeps its tag and value. A setting with only a
     /// feature type and selector, the form that `monospacedDigitSystemFont(ofSize:weight:)` and
     /// `UIFontDescriptor.FeatureKey.type` give, becomes the setting that ``openTypeFeatures``
-    /// pairs it with. Any other setting is left out.
+    /// pairs it with. Any other setting is left out. Core Text turns kerning off in a font whose
+    /// `halt` is on, so the settings then end with `kern` off (iOS 27.2 simulator, 2026-12-17).
     static func features(of font: CTFont) -> [RmdFeature] {
         let settings = CTFontCopyFeatureSettings(font) as? [[String: Any]] ?? []
-        return settings.compactMap { setting in
-            guard let feature = openTypeFeature(setting), let tag = tag(feature.tag) else {
-                return nil
-            }
-            return RmdFeature(tag: tag, value: feature.value)
+        let features = settings.compactMap(openTypeFeature)
+        let kerning =
+            features.last { $0.tag == "halt" }?.value == 1
+            ? [OpenTypeFeature(tag: "kern", value: 0)] : []
+        return (features + kerning).compactMap { feature in
+            tag(feature.tag).map { RmdFeature(tag: $0, value: feature.value) }
         }
     }
 

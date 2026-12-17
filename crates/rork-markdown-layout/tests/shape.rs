@@ -245,10 +245,10 @@ fn gdef_marking_glyph_3() -> Vec<u8> {
     ])
 }
 
-/// Returns a `GSUB` table whose `frac` feature turns glyph 1 into glyph 2.
-fn gsub_fractions() -> Vec<u8> {
+/// Returns a `GSUB` table whose `feature` turns glyph 1 into glyph 2.
+fn gsub_turning_1_into_2(feature: [u8; 4]) -> Vec<u8> {
     lookups(
-        *b"frac",
+        feature,
         1,
         &bytes(&[
             &1_u16.to_be_bytes(),
@@ -461,7 +461,7 @@ fn digits_around_a_fraction_slash_keep_their_glyphs() {
             (3, 10),
             format_12(&[(u32::from('1'), 1), (0x2044, 3), (u32::from('2'), 5)]),
         )]),
-        vec![(*b"GSUB", gsub_fractions())],
+        vec![(*b"GSUB", gsub_turning_1_into_2(*b"frac"))],
     )
     .expect("the font has a character map");
     let instance = FontInstance::with_point_size(fractions, 10.0);
@@ -480,7 +480,7 @@ fn a_feature_setting_applies_a_feature_that_shaping_leaves_off() {
             (3, 10),
             format_12(&[(u32::from('1'), 1), (0x2044, 3), (u32::from('2'), 5)]),
         )]),
-        vec![(*b"GSUB", gsub_fractions())],
+        vec![(*b"GSUB", gsub_turning_1_into_2(*b"frac"))],
     )
     .expect("the font has a character map");
     let on = FeatureSetting {
@@ -503,17 +503,25 @@ fn a_feature_setting_applies_a_feature_that_shaping_leaves_off() {
 }
 
 #[test]
-fn the_matrix_slants_kerning_with_its_glyph_and_other_positioning_with_the_baseline() {
-    for (feature, expected) in [
-        (
-            *b"kern",
-            [(8.75, 2.75, 6.0), (4.0, 0.0, 0.0), (0.0, 2.75, 6.0)],
-        ),
-        (
-            *b"mark",
-            [(8.0, 2.5, 6.0), (4.0, 0.0, 0.0), (0.0, 2.5, 6.0)],
-        ),
-    ] {
+fn a_feature_for_vertical_text_leaves_horizontal_text_as_it_is() {
+    for (tag, expected) in [(*b"vert", 1), (*b"vkna", 1), (*b"ss01", 2)] {
+        let substituting = font(
+            character_map(&[((3, 10), format_12(&[(u32::from('a'), 1)]))]),
+            vec![(*b"GSUB", gsub_turning_1_into_2(tag))],
+        )
+        .expect("the font has a character map");
+        let instance = FontInstance {
+            features: vec![FeatureSetting { tag, value: 1 }],
+            ..FontInstance::with_point_size(substituting, 10.0)
+        };
+        let glyph = shaped(&instance, "a", 0..1).expect("the text shapes")[0];
+        assert_eq!(glyph.id, expected, "{tag:?}");
+    }
+}
+
+#[test]
+fn the_matrix_scales_what_positioning_features_add_by_a_plus_c() {
+    for feature in [*b"kern", *b"mark"] {
         let moving = font(
             character_map(&[(
                 (3, 10),
@@ -543,8 +551,39 @@ fn the_matrix_slants_kerning_with_its_glyph_and_other_positioning_with_the_basel
             .iter()
             .map(|glyph| (glyph.x_advance, glyph.x_offset, glyph.y_offset))
             .collect();
-        assert_eq!(positions, expected, "{feature:?}");
+        assert_eq!(
+            positions,
+            [(8.75, 2.25, 6.0), (4.0, 0.0, 0.0), (0.0, 2.25, 6.0)],
+            "{feature:?}"
+        );
     }
+}
+
+#[test]
+fn a_mark_keeps_its_distance_from_its_base_scaled_by_a_plus_c() {
+    let marked = font(
+        character_map(&[((3, 10), format_12(&[(u32::from('a'), 1), (0x301, 3)]))]),
+        vec![
+            (*b"GPOS", gpos_moving_glyphs_1_and_3(*b"mark")),
+            (*b"GDEF", gdef_marking_glyph_3()),
+        ],
+    )
+    .expect("the font has a character map");
+    let instance = FontInstance {
+        matrix: FontMatrix {
+            a: 2.0,
+            b: 0.0,
+            c: 0.25,
+            d: 3.0,
+        },
+        ..FontInstance::with_point_size(marked, 10.0)
+    };
+    let positions: Vec<(f32, f32, f32)> = shaped(&instance, "a\u{301}", 0..3)
+        .expect("the text shapes")
+        .iter()
+        .map(|glyph| (glyph.x_advance, glyph.x_offset, glyph.y_offset))
+        .collect();
+    assert_eq!(positions, [(8.75, 2.25, 6.0), (0.0, 2.5, 6.0)]);
 }
 
 #[test]
@@ -568,7 +607,7 @@ fn the_matrix_scales_tracking_like_the_advance_it_adds_to() {
     let glyph = shaped(&instance, "a", 0..1).expect("the text shapes")[0];
     assert_eq!(
         (glyph.x_advance, glyph.x_offset, glyph.y_offset),
-        (13.0, 5.0, 4.0)
+        (13.0, 3.0, 4.0)
     );
 }
 
