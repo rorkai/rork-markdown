@@ -449,15 +449,16 @@ fn svg(glyph: u16, document: &[u8]) -> Vec<u8> {
     ])
 }
 
-/// Returns an `sbix` table with one strike that holds a PNG image for `glyph`, in a font with
-/// `glyph_count` glyphs.
-fn sbix(glyph: u16, glyph_count: u16) -> Vec<u8> {
-    let image = bytes(&[
-        &0_i16.to_be_bytes(),
-        &0_i16.to_be_bytes(),
-        b"png ",
-        b"\x89PNG\r\n\x1a\n",
-    ]);
+/// A PNG image of one green pixel.
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\
+    \0\0\0\x0dIHDR\0\0\0\x01\0\0\0\x01\x08\x02\0\0\0\x90\x77\x53\xde\
+    \0\0\0\x0cIDAT\x78\xda\x63\x60\x38\xc1\0\0\x01\x94\0\xc9\x7f\xe5\x4e\x47\
+    \0\0\0\0IEND\xae\x42\x60\x82";
+
+/// Returns an `sbix` table with one strike that holds `png` as the PNG image of `glyph`, in a font
+/// with `glyph_count` glyphs.
+fn sbix(glyph: u16, glyph_count: u16, png: &[u8]) -> Vec<u8> {
+    let image = bytes(&[&0_i16.to_be_bytes(), &0_i16.to_be_bytes(), b"png ", png]);
     let data_start = 4 + 4 * (u32::from(glyph_count) + 1);
     let image_length = u32::try_from(image.len()).unwrap_or(0);
     let offsets: Vec<u8> = (0..=glyph_count)
@@ -2744,7 +2745,7 @@ fn a_glyph_drawn_from_a_bitmap_covers_the_ascent_and_descent_of_its_font()
     let fonts = [TestFont::new(&[("a", 500)])
         .line(800, -250, 0)
         .ink(1, 0, 800)
-        .table(*b"sbix", sbix(1, 2))
+        .table(*b"sbix", sbix(1, 2, PNG))
         .instance()?];
     let groups = laid_out("a", &one_run("a"), &fonts, &ParagraphStyle::default())?;
     let line = groups[0].lines[0];
@@ -2767,7 +2768,7 @@ fn a_glyph_drawn_from_a_bitmap_keeps_its_ink_under_a_font_matrix()
             ..TestFont::new(&[("a", 500)])
                 .line(800, -250, 0)
                 .ink(1, 0, 800)
-                .table(*b"sbix", sbix(1, 2))
+                .table(*b"sbix", sbix(1, 2, PNG))
                 .instance()?
         }];
         let groups = laid_out("a", &one_run("a"), &fonts, &ParagraphStyle::default())?;
@@ -2778,6 +2779,77 @@ fn a_glyph_drawn_from_a_bitmap_keeps_its_ink_under_a_font_matrix()
             "{d}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn a_glyph_whose_image_core_text_cannot_draw_takes_the_ink_of_its_outline()
+-> Result<(), Box<dyn std::error::Error>> {
+    let font = || {
+        TestFont::new(&[("a", 500)])
+            .line(800, -250, 0)
+            .ink(1, -600, 1100)
+    };
+    let header_only = &PNG[..33];
+    let laid_out_in = |font: TestFont| -> Result<_, Box<dyn std::error::Error>> {
+        let groups = laid_out(
+            "a",
+            &one_run("a"),
+            &[font.instance()?],
+            &ParagraphStyle::default(),
+        )?;
+        let line = groups[0].lines[0];
+        Ok((line.baseline, line.ink_top, line.ink_bottom))
+    };
+    assert_eq!(
+        laid_out_in(font().table(*b"sbix", sbix(1, 2, header_only)))?,
+        laid_out_in(font())?
+    );
+    Ok(())
+}
+
+#[test]
+fn a_mark_whose_image_core_text_cannot_draw_sits_where_its_outline_puts_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let font = || {
+        TestFont::new(&[("a", 500), ("b", 500), ("\u{301}", 0)])
+            .ink(1, 0, 500)
+            .ink(3, 500, 1100)
+    };
+    let text = "b\na\u{301}";
+    let header_only = &PNG[..33];
+    let lines = |font: TestFont| -> Result<Vec<_>, Box<dyn std::error::Error>> {
+        let groups = laid_out(
+            text,
+            &one_run(text),
+            &[font.instance()?],
+            &ParagraphStyle::default(),
+        )?;
+        Ok(groups
+            .iter()
+            .flat_map(|group| group.lines.iter())
+            .map(|line| (line.baseline, line.ink_top, line.ink_bottom))
+            .collect())
+    };
+    assert_eq!(
+        lines(font().table(*b"sbix", sbix(3, 4, header_only)))?,
+        lines(font())?
+    );
+    Ok(())
+}
+
+#[test]
+fn a_leading_mark_whose_image_core_text_cannot_draw_moves_by_its_outline()
+-> Result<(), Box<dyn std::error::Error>> {
+    let font = || TestFont::new(&[("\u{301}", 0), ("a", 500)]).outline(1, (-300, -100), (500, 700));
+    let header_only = &PNG[..33];
+    assert_eq!(
+        placements(
+            "\u{301}a",
+            &[font().table(*b"sbix", sbix(1, 3, header_only)).instance()?]
+        )?,
+        placements("\u{301}a", &[font().instance()?])?
+    );
     Ok(())
 }
 

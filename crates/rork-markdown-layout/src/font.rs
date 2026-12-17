@@ -8,8 +8,11 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+use read_fonts::model::glyph::{GlyphSource, GlyphSourceOrder};
+use read_fonts::model::metrics::GlyphExtents;
 use read_fonts::model::{self, Blob, Source};
 use read_fonts::tables::bitmap::{BitmapContent, BitmapData};
 use read_fonts::tables::cbdt::Cbdt;
@@ -25,6 +28,7 @@ use read_fonts::types::{GlyphId, Offset32, Tag};
 use read_fonts::{FontData, FontRead, ReadError, TableProvider};
 
 mod encodings;
+mod images;
 
 /// The bytes of one font table, which the platform can share without copying them.
 ///
@@ -111,6 +115,14 @@ pub struct Font {
     unpositioned_default: Arc<OnceLock<Option<model::Font>>>,
     /// The font at its own point on the variation axes with no `GPOS` lookups.
     unpositioned: Arc<OnceLock<Option<model::Font>>>,
+    /// What [`Self::has_bitmap`] has found for each glyph so far, which its variations share, or
+    /// `None` for a font without an `sbix` or `CBLC` table.
+    bitmaps: Arc<OnceLock<Option<Box<[AtomicU8]>>>>,
+    /// Whether each `sbix` image that [`Self::has_bitmap`] has read counts, by the offset and
+    /// length of the image in the table, which its variations share. Any number of glyphs and
+    /// strikes can lead to one image, through `dupe` and `flip` entries or offsets that repeat,
+    /// and the font reads its header once for all of them.
+    images: Arc<Mutex<HashMap<(usize, usize), bool>>>,
 }
 
 /// The tables that the platform gives a font. Each read-fonts model of the font reads them here,
@@ -247,6 +259,8 @@ impl Font {
             tables,
             unpositioned_default: Arc::default(),
             unpositioned: Arc::default(),
+            bitmaps: Arc::default(),
+            images: Arc::default(),
         })
     }
 
@@ -480,6 +494,8 @@ impl Font {
             tables: Arc::clone(&self.tables),
             unpositioned_default: Arc::clone(&self.unpositioned_default),
             unpositioned: Arc::default(),
+            bitmaps: Arc::clone(&self.bitmaps),
+            images: Arc::clone(&self.images),
         }
     }
 
@@ -596,11 +612,42 @@ impl Font {
     /// either.
     ///
     /// - An `sbix` image counts only in the PNG, JPEG or TIFF format, tagged `png `, `jpg ` or
-    ///   `tiff`, or in the format tagged `emjc`, and only when its data starts with that format's
-    ///   signature, which is `emj1` for `emjc`. The layout does not decode the image, so an image
-    ///   that is damaged after its signature still counts, where Core Text draws the outline.
-    ///   Apple Color Emoji on iOS stores its images as `emjc`, although Core Text on macOS drew
-    ///   the outline for such an image in another font.
+    ///   `tiff`, or in the format tagged `emjc`, and only when its header is whole. Core Text
+    ///   draws the outline whenever it cannot create an image from the data, which it decides
+    ///   from the header without decoding the image. The layout checks these parts of the
+    ///   header.
+    ///   - A PNG image starts with an `IHDR` chunk, which only Apple's `CgBI` and `iDOT` chunks
+    ///     and a `cICP` chunk of 4 bytes may come before. The `IHDR` chunk has a correct CRC, a
+    ///     size that is not 0 and values that the PNG specification allows. Every chunk before
+    ///     the first `IDAT` chunk, which the image needs, is whole. A critical chunk among them
+    ///     is a `CgBI` chunk of 4 bytes or a single `PLTE` chunk, with a correct CRC, and an
+    ///     image in indexed color needs the `PLTE` chunk.
+    ///   - A JPEG image holds whole marker segments up to the header of its first scan. Every
+    ///     marker there has a length that covers its own two bytes, and only fill bytes lie
+    ///     between segments. Every frame header for Huffman coding, marked `SOF0` to `SOF3`,
+    ///     gives a width, a height and at least one component. A frame header for arithmetic
+    ///     coding, marked `SOF9` or `SOF10`, may lack them, and Core Text then reads past it.
+    ///     The first scan comes after at least one frame header of either kind that gives
+    ///     them. A restart interval segment, marked `DRI`, holds 2 bytes. JPEG images from most
+    ///     encoders start with a JFIF segment, marked `APP0`, and Core Text reads them more
+    ///     loosely from that marker on. It skips other bytes between segments, reads a shorter
+    ///     length as an empty segment and reads a repeated start of image marker without a
+    ///     length. When the bytes after the length of the first `APP0` segment start with
+    ///     `JFIF`, that length covers the 14 bytes of a JFIF header.
+    ///   - A TIFF image holds its whole first image file directory, up to the offset of the
+    ///     next one, and that directory gives a width and a height as single integers above 0.
+    ///     A 64-bit integer that does not fit in the directory lies within the data. When the
+    ///     directory repeats a tag, its first entry gives the value.
+    ///   - An `emjc` image starts with `emj1`. Apple Color Emoji on iOS stores its images in
+    ///     this format, although Core Text on macOS drew the outline for such an image in
+    ///     another font.
+    ///
+    ///   So an image whose data is damaged after its header still counts, and Core Text draws
+    ///   what it can decode of it. Core Text also refuses some headers that pass here, such as a
+    ///   JPEG image without a table that its scan uses, a TIFF image that repeats its width with
+    ///   another value, or an image whose size is far larger than its data. It draws a few that
+    ///   fail here, such as a PNG image with an `fdAT` chunk of an animation before its `IHDR`
+    ///   chunk.
     /// - A `COLR` gradient counts only when the header of its color line can be read. A color line
     ///   without stops still counts, and Core Text draws nothing for it.
     /// - A `COLR` transform counts only when its whole matrix can be read.
@@ -621,15 +668,72 @@ impl Font {
 
     /// Returns whether the font has an image for `glyph` in its `sbix` or `CBDT` table, as
     /// [`Self::is_color_glyph`] counts one.
+    ///
+    /// The font keeps the answer for each glyph once it has read the glyph's image, because
+    /// checking the header of an image costs time in proportion to the header, and the layout
+    /// asks about a glyph many times.
     pub(crate) fn has_bitmap(&self, glyph: u16) -> bool {
+        let found = self.bitmaps.get_or_init(|| {
+            let tables = self.model.tables();
+            (tables.sbix().is_ok() || tables.cblc().is_ok()).then(|| {
+                (0..=u16::MAX)
+                    .take(usize::try_from(self.model.num_glyphs()).unwrap_or(usize::MAX))
+                    .map(|_| AtomicU8::new(UNREAD))
+                    .collect()
+            })
+        });
+        let Some(found) = found else {
+            return false;
+        };
+        let Some(state) = found.get(usize::from(glyph)) else {
+            return self.reads_bitmap(glyph);
+        };
+        match state.load(Ordering::Relaxed) {
+            UNREAD => {
+                let has_bitmap = self.reads_bitmap(glyph);
+                let read = if has_bitmap {
+                    WITH_BITMAP
+                } else {
+                    WITHOUT_BITMAP
+                };
+                state.store(read, Ordering::Relaxed);
+                has_bitmap
+            }
+            read => read == WITH_BITMAP,
+        }
+    }
+
+    fn reads_bitmap(&self, glyph: u16) -> bool {
         let id = GlyphId::from(glyph);
         let tables = self.model.tables();
-        tables.sbix().is_ok_and(|sbix| has_sbix_image(&sbix, id))
+        tables
+            .sbix()
+            .is_ok_and(|sbix| has_sbix_image(&sbix, id, &self.images))
             || tables.cblc().is_ok_and(|cblc| {
                 tables
                     .cbdt()
                     .is_ok_and(|cbdt| has_cbdt_image(&cblc, &cbdt, id))
             })
+    }
+
+    /// Returns the sources that measure `glyph`, which leave out its image unless
+    /// [`Self::has_bitmap`] counts it, because Core Text draws the outline of a glyph whose image
+    /// it cannot create.
+    pub(crate) fn extents_sources(&self, glyph: u16) -> GlyphSourceOrder {
+        if self.has_bitmap(glyph) {
+            GlyphSourceOrder::DEFAULT
+        } else {
+            SOURCES_WITHOUT_BITMAPS
+        }
+    }
+
+    /// Returns the extents of `glyph` in font units, from the sources that
+    /// [`Self::extents_sources`] gives.
+    pub(crate) fn extents(&self, glyph: u16) -> Option<GlyphExtents<f32>> {
+        self.model
+            .glyph_metrics()
+            .with_extents_source_order(self.extents_sources(glyph))
+            .extents(GlyphId::from(glyph))
     }
 
     /// Returns whether the font has a document for `glyph` in its `SVG ` table that is not
@@ -1223,17 +1327,50 @@ fn stand_ins(character: char) -> &'static [char] {
 /// cycle.
 const REFERENCE_LIMIT: u8 = 64;
 
-fn has_sbix_image(sbix: &Sbix<'_>, glyph: GlyphId) -> bool {
+/// A glyph in [`Font::bitmaps`] whose image the font has not read yet.
+const UNREAD: u8 = 0;
+
+/// A glyph in [`Font::bitmaps`] without an image that [`Font::has_bitmap`] counts.
+const WITHOUT_BITMAP: u8 = 1;
+
+/// A glyph in [`Font::bitmaps`] with an image that [`Font::has_bitmap`] counts.
+const WITH_BITMAP: u8 = 2;
+
+/// The sources of [`GlyphSourceOrder::DEFAULT`] other than the `sbix` and `CBDT` images.
+const SOURCES_WITHOUT_BITMAPS: GlyphSourceOrder = GlyphSourceOrder::new(&[
+    GlyphSource::Colr,
+    GlyphSource::Varc,
+    GlyphSource::Glyf,
+    GlyphSource::Cff2,
+    GlyphSource::Cff,
+    GlyphSource::Type1,
+]);
+
+fn has_sbix_image(
+    sbix: &Sbix<'_>,
+    glyph: GlyphId,
+    images: &Mutex<HashMap<(usize, usize), bool>>,
+) -> bool {
     let names_glyph = |kind: Tag| kind == Tag::new(b"dupe") || kind == Tag::new(b"flip");
+    let table = sbix.offset_data().as_bytes().as_ptr().addr();
+    let is_image = |(kind, data): (Tag, &[u8])| {
+        let offset = data.as_ptr().addr().wrapping_sub(table);
+        *images
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry((offset, data.len()))
+            .or_insert_with(|| is_sbix_image(kind, data))
+    };
     sbix.strikes().iter().any(|strike| {
-        strike.is_ok_and(|strike| match sbix_entry(&strike, glyph) {
-            Some((kind, data)) if names_glyph(kind) => data
-                .get(..2)
-                .and_then(|id| <[u8; 2]>::try_from(id).ok())
-                .and_then(|id| sbix_entry(&strike, GlyphId::from(u16::from_be_bytes(id))))
-                .is_some_and(|(kind, data)| is_sbix_image(kind, data)),
-            Some((kind, data)) => is_sbix_image(kind, data),
-            None => false,
+        strike.is_ok_and(|strike| {
+            let image = match sbix_entry(&strike, glyph) {
+                Some((kind, data)) if names_glyph(kind) => data
+                    .get(..2)
+                    .and_then(|id| <[u8; 2]>::try_from(id).ok())
+                    .and_then(|id| sbix_entry(&strike, GlyphId::from(u16::from_be_bytes(id)))),
+                entry => entry,
+            };
+            image.is_some_and(is_image)
         })
     })
 }
@@ -1244,15 +1381,13 @@ fn sbix_entry<'a>(strike: &Strike<'a>, glyph: GlyphId) -> Option<(Tag, &'a [u8])
     (!data.is_empty()).then(|| (entry.graphic_type(), data))
 }
 
-/// Returns whether an `sbix` entry holds an image in a format that Core Text draws, judged by its
-/// graphic type and the signature at the start of its data.
+/// Returns whether an `sbix` entry holds an image that Core Text draws, judged by its graphic
+/// type and the header of its data.
 fn is_sbix_image(kind: Tag, data: &[u8]) -> bool {
     match &kind.to_be_bytes() {
-        b"png " => data.starts_with(&[0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1A, b'\n']),
-        b"jpg " => data.starts_with(&[0xFF, 0xD8, 0xFF]),
-        b"tiff" => [b"II*\0", b"MM\0*", b"II+\0", b"MM\0+"]
-            .iter()
-            .any(|signature| data.starts_with(*signature)),
+        b"png " => images::is_png(data),
+        b"jpg " => images::is_jpeg(data),
+        b"tiff" => images::is_tiff(data),
         b"emjc" => data.starts_with(b"emj1"),
         _ => false,
     }
