@@ -568,7 +568,7 @@ Math arrives in six steps. Each is one or more pull requests, each can be verifi
 5. The web, once the web build exists.
 6. Android, once its renderer exists.
 
-Step 4 waits for the VoiceOver check and the measurement of `100$` in [Open decisions](#open-decisions). It also waits for task boxes in the display list, because a task item that holds a formula has to draw with Metal, as [TextEngine.md](TextEngine.md#blocks-that-keep-their-tiles) explains.
+Step 4 waits for the VoiceOver check and the measurement of `100$` in [Open decisions](#open-decisions).
 
 ## Alternatives
 
