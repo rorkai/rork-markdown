@@ -9,7 +9,9 @@
 //! on the iOS 26.5 and 27.2 simulators (2026-12-17), as `docs/TextEngineMeasurements.md` records.
 //!
 //! A font covers a grapheme cluster when its character map gives a glyph to every character of
-//! the cluster that draws, as [`Font::glyph`](crate::font::Font::glyph) reads the map.
+//! the cluster that draws, as [`Font::glyph`](crate::font::Font::glyph) reads the map, and the
+//! font's character set holds each of them when
+//! [`Font::with_character_set`](crate::font::Font::with_character_set) limits it to one.
 //! Default-ignorable characters, such as variation selectors and joiners, and characters that end
 //! a line need no glyph. A character followed by a variation selector also counts as covered when
 //! the font lists that variation sequence. A last-resort font, whose `head` table says that its
@@ -287,15 +289,17 @@ pub(crate) fn covers_character(font: &Font, character: char) -> bool {
     maps(font, character) || needs_no_glyph(character)
 }
 
-/// Returns whether the character map of `font` gives `character` a glyph that shows it.
+/// Returns whether `font` gives `character` a glyph that shows it.
 fn maps(font: &Font, character: char) -> bool {
-    !font.is_last_resort() && font.has_glyph(character)
+    !font.is_last_resort() && font.shows(character)
 }
 
 /// Returns whether `font` lists the variation sequence of `base` and `selector` with a glyph that
 /// shows it.
 fn lists(font: &Font, base: char, selector: char) -> bool {
-    !font.is_last_resort() && font.variation_glyph(base, selector).is_some()
+    !font.is_last_resort()
+        && font.in_character_set(base)
+        && font.variation_glyph(base, selector).is_some()
 }
 
 /// Returns whether `character` has the `Variation_Selector` property.

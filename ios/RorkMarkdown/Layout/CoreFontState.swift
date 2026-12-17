@@ -294,6 +294,7 @@ package final class CoreFontState: Sendable {
         .sorted { $0.tag < $1.tag }
         let features = Self.features(of: font)
         let matrix = CTFontGetMatrix(font)
+        let characterSet = Self.characterSet(of: font)
         var index: UInt16 = 0
         let status = rmd_font_state_add_font(
             state,
@@ -309,12 +310,67 @@ package final class CoreFontState: Sendable {
                 c: Float(matrix.c),
                 d: Float(matrix.d)
             ),
+            characterSet,
+            characterSet.count,
             &index
         )
         guard status == RMD_OK else {
             throw .status(status)
         }
         return index
+    }
+
+    /// Returns the ranges of the code points that Core Text limits a font to, or no ranges when
+    /// the font's descriptor holds no character set and the font's character map alone decides.
+    ///
+    /// The fonts that Core Text picks for fallback hold such a set. On the iOS 27.2 simulator, the
+    /// font that it picks for 漢 maps ㊗ to a glyph but leaves ㊗ out of its set, so Core Text takes
+    /// ㊗ from another font (2026-12-17).
+    private static func characterSet(of font: CTFont) -> [RmdCodePointRange] {
+        let descriptor = CTFontCopyFontDescriptor(font)
+        guard CTFontDescriptorCopyAttribute(descriptor, kCTFontCharacterSetAttribute) != nil,
+            let bitmap = CFCharacterSetCreateBitmapRepresentation(nil, CTFontCopyCharacterSet(font))
+        else {
+            return []
+        }
+        let bytes = [UInt8](bitmap as Data)
+        let planeLength = 8192
+        var ranges: [RmdCodePointRange] = []
+        var first: UInt32?
+        func mark(_ codePoint: UInt32, isMember: Bool) {
+            if isMember, first == nil {
+                first = codePoint
+            } else if !isMember, let start = first {
+                ranges.append(RmdCodePointRange(first: start, last: codePoint - 1))
+                first = nil
+            }
+        }
+        var offset = 0
+        var plane: UInt32 = 0
+        while offset + planeLength <= bytes.count {
+            let base = plane << 16
+            for index in 0..<planeLength {
+                let codePoint = base + UInt32(index) * 8
+                switch bytes[offset + index] {
+                case 0:
+                    mark(codePoint, isMember: false)
+                case 0xFF:
+                    mark(codePoint, isMember: true)
+                case let byte:
+                    for bit in 0..<8 {
+                        mark(codePoint + UInt32(bit), isMember: byte & 1 << bit != 0)
+                    }
+                }
+            }
+            mark(base + 0x10000, isMember: false)
+            offset += planeLength
+            guard offset < bytes.count else {
+                break
+            }
+            plane = UInt32(bytes[offset])
+            offset += 1
+        }
+        return ranges
     }
 
     /// Lays out a paragraph and returns the line groups of its display list, from the top.

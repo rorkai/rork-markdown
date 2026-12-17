@@ -381,6 +381,8 @@ fn add_instance(
             features.as_ptr(),
             features.len(),
             matrix,
+            ptr::null(),
+            0,
             Some(&mut index),
         )
     };
@@ -573,9 +575,14 @@ fn a_font_that_cannot_be_added_releases_its_context_before_the_call_returns() {
         tag: u32::from_be_bytes(*b"tnum"),
         value: 1,
     }];
-    for (variations, features) in [
-        (ptr::null(), feature.as_ptr()),
-        (variation.as_ptr(), ptr::null()),
+    let character_set = [RmdCodePointRange {
+        first: 0x61,
+        last: 0x7A,
+    }];
+    for (variations, features, character_set) in [
+        (ptr::null(), feature.as_ptr(), character_set.as_ptr()),
+        (variation.as_ptr(), ptr::null(), character_set.as_ptr()),
+        (variation.as_ptr(), feature.as_ptr(), ptr::null()),
     ] {
         let mut index = MaybeUninit::new(u16::MAX);
         // SAFETY: Each list is null or holds one readable value, and the call rejects the null
@@ -590,6 +597,8 @@ fn a_font_that_cannot_be_added_releases_its_context_before_the_call_returns() {
                 features,
                 1,
                 IDENTITY,
+                character_set,
+                1,
                 Some(&mut index),
             )
         };
@@ -607,6 +616,8 @@ fn a_font_that_cannot_be_added_releases_its_context_before_the_call_returns() {
             ptr::null(),
             0,
             IDENTITY,
+            ptr::null(),
+            0,
             None,
         )
     };
@@ -948,6 +959,46 @@ fn a_cluster_that_the_picked_font_cannot_show_takes_a_font_that_the_cascade_list
     assert_eq!(status, RMD_OK);
     assert_eq!(run_fonts(display_list), [0, 2]);
     assert_eq!(provider.calls(), 2);
+}
+
+#[test]
+fn a_character_that_a_font_maps_outside_its_character_set_takes_a_fallback_font() {
+    let _exclusive = exclusive();
+    let latin = TestSource::new(tables());
+    let fonts = Fonts::new();
+    let first_half = [RmdCodePointRange {
+        first: 0x61,
+        last: 0x6D,
+    }];
+    let mut index = MaybeUninit::new(u16::MAX);
+    // SAFETY: `first_half` holds one readable value, and the source's callbacks keep the promises
+    // of `RmdFontSource`.
+    let status = unsafe {
+        rmd_font_state_add_font(
+            fonts.state(),
+            Some(&latin.source()),
+            10.0,
+            ptr::null(),
+            0,
+            ptr::null(),
+            0,
+            IDENTITY,
+            first_half.as_ptr(),
+            first_half.len(),
+            Some(&mut index),
+        )
+    };
+    // SAFETY: `rmd_font_state_add_font` writes its output before anything else.
+    assert_eq!((status, unsafe { index.assume_init() }), (RMD_OK, 0));
+    let provider = TestProvider::adding(fonts.state, Some(tables()), None);
+    assert_eq!(
+        set_provider(fonts.state(), Some(&provider.provider())),
+        RMD_OK
+    );
+    let (status, display_list) = fonts.lay_out("az", &[run(0..2, 0, 0)]);
+    assert_eq!(status, RMD_OK);
+    assert_eq!(run_fonts(display_list), [0, 1]);
+    assert_eq!(provider.calls(), 1);
 }
 
 #[test]

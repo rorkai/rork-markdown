@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 2u
+#define RMD_ABI_VERSION 3u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -228,6 +228,21 @@ typedef struct {
    */
   float d;
 } RmdFontMatrix;
+
+/**
+ * The Unicode code points from `first` to `last`, both included. A range whose last code point
+ * lies below its first holds none.
+ */
+typedef struct {
+  /**
+   * The first code point of the range.
+   */
+  uint32_t first;
+  /**
+   * The last code point of the range.
+   */
+  uint32_t last;
+} RmdCodePointRange;
 
 /**
  * Picks a font for one grapheme cluster, as `CTFontCreateForStringWithLanguage` does.
@@ -701,6 +716,13 @@ RmdStatus rmd_font_state_create(RmdFontState **out_state);
  * glyphs. On `RMD_OK`, `*out_index` holds the index that style runs and the display list's runs
  * name the instance by. The state keeps the instance until it is freed.
  *
+ * `character_set` points to `character_set_count` ranges of the code points that the platform
+ * limits the font to, as Core Text limits a font whose descriptor holds a character set to the
+ * characters that `CTFontCopyCharacterSet` reports. Fallback then takes a character outside them
+ * from another font, although the font's character map gives it a glyph, while shaping still
+ * reads the map. The ranges can come in any order and overlap. A count of 0 leaves the character
+ * map alone to decide.
+ *
  * Shaping applies the features after its own defaults. As Core Text does in horizontal text, it
  * ignores `falt` and most features for vertical text only, such as `vert`. As Core Text does,
  * the matrix scales advances and offsets along the baseline by a, and what positioning features
@@ -713,13 +735,13 @@ RmdStatus rmd_font_state_create(RmdFontState **out_state);
  *
  * The call takes ownership of `source->context` as soon as it begins, whatever status it returns,
  * and the core calls `source->release_context` once it no longer needs the context. When the call
- * fails, that happens before it returns. The call borrows `state`, `source`, `variations` and
- * `features` only while it runs. It returns `RMD_INVALID_ARGUMENT` when `state`, `source`,
- * `source->copy_table` or `out_index` is null, when `variations` or `features` is null with a
- * count that is not 0, when a feature's value is above 255, when `matrix` has a value that is
- * not finite, an a that is not positive or a b that is not 0, when the source gives no `cmap`
- * table or one whose list of subtables is cut short, and when the state already holds 65,536
- * fonts. A point size that is negative or not finite fails each layout that uses the font with
+ * fails, that happens before it returns. The call borrows each pointer it takes only while it
+ * runs. It returns `RMD_INVALID_ARGUMENT` when `state`, `source`, `source->copy_table` or
+ * `out_index` is null, when `variations`, `features` or `character_set` is null with a count
+ * that is not 0, when a feature's value is above 255, when `matrix` has a value that is not
+ * finite, an a that is not positive or a b that is not 0, when the source gives no `cmap` table
+ * or one whose list of subtables is cut short, and when the state already holds 65,536 fonts. A
+ * point size that is negative or not finite fails each layout that uses the font with
  * `RMD_LAYOUT_FAILED`. A panic leaves `*out_index` at 0, and the core still releases the context
  * once it no longer needs it.
  *
@@ -731,9 +753,10 @@ RmdStatus rmd_font_state_create(RmdFontState **out_state);
  * `variation_count` readable values unless `variation_count` is 0, and `features` points to
  * `feature_count` readable values unless `feature_count` is 0. The source, the variations and
  * the features stay unchanged until the call returns, also while the source's callbacks run.
- * `out_index` is null or points to aligned storage for a `uint16_t`, which may be uninitialized
- * and which nothing else reads or writes until the call returns, the source's callbacks
- * included.
+ * `character_set` is null or points to `character_set_count` readable values unless
+ * `character_set_count` is 0, and they stay unchanged until the call returns. `out_index` is null
+ * or points to aligned storage for a `uint16_t`, which may be uninitialized and which nothing
+ * else reads or writes until the call returns, the source's callbacks included.
  */
 RmdStatus rmd_font_state_add_font(const RmdFontState *state,
                                   const RmdFontSource *source,
@@ -743,6 +766,8 @@ RmdStatus rmd_font_state_add_font(const RmdFontState *state,
                                   const RmdFeature *features,
                                   size_t feature_count,
                                   RmdFontMatrix matrix,
+                                  const RmdCodePointRange *character_set,
+                                  size_t character_set_count,
                                   uint16_t *out_index);
 
 /**

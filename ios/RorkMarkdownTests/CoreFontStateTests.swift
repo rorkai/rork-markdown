@@ -627,6 +627,7 @@ struct FallbackSample: CustomTestStringConvertible, Sendable {
         ),
         FallbackSample(name: "Han after Hangul and an emoji", text: "가♨️漢"),
         FallbackSample(name: "Han after a private use character", text: "\u{E000}你好世界"),
+        FallbackSample(name: "a circled ideograph after Han", text: "漢㊗"),
         FallbackSample(
             name: "a smiling face in text presentation in Menlo",
             text: "☺︎",

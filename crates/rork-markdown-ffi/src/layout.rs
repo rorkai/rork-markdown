@@ -152,6 +152,17 @@ pub struct RmdVariation {
     pub value: f32,
 }
 
+/// The Unicode code points from `first` to `last`, both included. A range whose last code point
+/// lies below its first holds none.
+#[derive(Debug)]
+#[repr(C)]
+pub struct RmdCodePointRange {
+    /// The first code point of the range.
+    pub first: u32,
+    /// The last code point of the range.
+    pub last: u32,
+}
+
 /// The setting of one OpenType feature of a font, such as tabular figures.
 #[derive(Debug)]
 #[repr(C)]
@@ -358,6 +369,13 @@ pub unsafe extern "C" fn rmd_font_state_create(
 /// glyphs. On `RMD_OK`, `*out_index` holds the index that style runs and the display list's runs
 /// name the instance by. The state keeps the instance until it is freed.
 ///
+/// `character_set` points to `character_set_count` ranges of the code points that the platform
+/// limits the font to, as Core Text limits a font whose descriptor holds a character set to the
+/// characters that `CTFontCopyCharacterSet` reports. Fallback then takes a character outside them
+/// from another font, although the font's character map gives it a glyph, while shaping still
+/// reads the map. The ranges can come in any order and overlap. A count of 0 leaves the character
+/// map alone to decide.
+///
 /// Shaping applies the features after its own defaults. As Core Text does in horizontal text, it
 /// ignores `falt` and most features for vertical text only, such as `vert`. As Core Text does,
 /// the matrix scales advances and offsets along the baseline by a, and what positioning features
@@ -370,13 +388,13 @@ pub unsafe extern "C" fn rmd_font_state_create(
 ///
 /// The call takes ownership of `source->context` as soon as it begins, whatever status it returns,
 /// and the core calls `source->release_context` once it no longer needs the context. When the call
-/// fails, that happens before it returns. The call borrows `state`, `source`, `variations` and
-/// `features` only while it runs. It returns `RMD_INVALID_ARGUMENT` when `state`, `source`,
-/// `source->copy_table` or `out_index` is null, when `variations` or `features` is null with a
-/// count that is not 0, when a feature's value is above 255, when `matrix` has a value that is
-/// not finite, an a that is not positive or a b that is not 0, when the source gives no `cmap`
-/// table or one whose list of subtables is cut short, and when the state already holds 65,536
-/// fonts. A point size that is negative or not finite fails each layout that uses the font with
+/// fails, that happens before it returns. The call borrows each pointer it takes only while it
+/// runs. It returns `RMD_INVALID_ARGUMENT` when `state`, `source`, `source->copy_table` or
+/// `out_index` is null, when `variations`, `features` or `character_set` is null with a count
+/// that is not 0, when a feature's value is above 255, when `matrix` has a value that is not
+/// finite, an a that is not positive or a b that is not 0, when the source gives no `cmap` table
+/// or one whose list of subtables is cut short, and when the state already holds 65,536 fonts. A
+/// point size that is negative or not finite fails each layout that uses the font with
 /// `RMD_LAYOUT_FAILED`. A panic leaves `*out_index` at 0, and the core still releases the context
 /// once it no longer needs it.
 ///
@@ -388,9 +406,10 @@ pub unsafe extern "C" fn rmd_font_state_create(
 /// `variation_count` readable values unless `variation_count` is 0, and `features` points to
 /// `feature_count` readable values unless `feature_count` is 0. The source, the variations and
 /// the features stay unchanged until the call returns, also while the source's callbacks run.
-/// `out_index` is null or points to aligned storage for a `uint16_t`, which may be uninitialized
-/// and which nothing else reads or writes until the call returns, the source's callbacks
-/// included.
+/// `character_set` is null or points to `character_set_count` readable values unless
+/// `character_set_count` is 0, and they stay unchanged until the call returns. `out_index` is null
+/// or points to aligned storage for a `uint16_t`, which may be uninitialized and which nothing
+/// else reads or writes until the call returns, the source's callbacks included.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_font_state_add_font(
     state: Option<&RmdFontState>,
@@ -401,6 +420,8 @@ pub unsafe extern "C" fn rmd_font_state_add_font(
     features: *const RmdFeature,
     feature_count: usize,
     matrix: RmdFontMatrix,
+    character_set: *const RmdCodePointRange,
+    character_set_count: usize,
     out_index: Option<&mut MaybeUninit<u16>>,
 ) -> RmdStatus {
     guarded(RMD_PANIC, || {
@@ -417,6 +438,10 @@ pub unsafe extern "C" fn rmd_font_state_add_font(
         // SAFETY: The caller guarantees that `features` points to `feature_count` readable values
         // unless `feature_count` is 0, and `values` checks the null pointer.
         let features = unsafe { values(features, feature_count) };
+        // SAFETY: The caller guarantees that `character_set` points to `character_set_count`
+        // readable values unless `character_set_count` is 0, and `values` checks the null
+        // pointer.
+        let character_set = unsafe { values(character_set, character_set_count) };
         let matrix = FontMatrix {
             a: matrix.a,
             b: matrix.b,
@@ -435,8 +460,8 @@ pub unsafe extern "C" fn rmd_font_state_add_font(
                 })
                 .collect()
         });
-        let (Some(variations), Some(features), true) =
-            (variations, features, matrix.is_supported())
+        let (Some(variations), Some(features), Some(character_set), true) =
+            (variations, features, character_set, matrix.is_supported())
         else {
             return RMD_INVALID_ARGUMENT;
         };
@@ -449,8 +474,16 @@ pub unsafe extern "C" fn rmd_font_state_add_font(
             .iter()
             .map(|variation| (variation.tag.to_be_bytes(), variation.value))
             .collect();
+        let mut font = font.with_variation(&axes);
+        if !character_set.is_empty() {
+            let ranges: Vec<_> = character_set
+                .iter()
+                .map(|range| range.first..=range.last)
+                .collect();
+            font = font.with_character_set(&ranges);
+        }
         let instance = FontInstance {
-            font: font.with_variation(&axes),
+            font,
             point_size,
             features,
             matrix,

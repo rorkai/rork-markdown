@@ -2883,6 +2883,23 @@ fn layout_with_fallback_takes_time_linear_in_the_length_of_the_text_whose_fonts_
 }
 
 #[test]
+fn a_cluster_does_not_keep_a_font_whose_character_set_leaves_it_out()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut limited = TestFont::new(&[("漢㊗", 1000)]).instance()?;
+    limited.font = limited
+        .font
+        .with_character_set(&[0x20..=0x7E, 0x4E00..=0x9FFF]);
+    let fonts = vec![
+        TestFont::new(&[("a", 500)]).instance()?,
+        limited,
+        TestFont::new(&[("㊗", 1000)]).instance()?,
+    ];
+    let mut provider = Provider::new(fonts, &[("漢", 1), ("㊗", 2)], &[]);
+    assert_eq!(provider.runs("漢㊗", &[(6, 0)])?, [(1, 0, 1), (2, 1, 1)]);
+    Ok(())
+}
+
+#[test]
 fn a_last_resort_font_shows_only_the_cluster_that_the_provider_picked_it_for()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = vec![
