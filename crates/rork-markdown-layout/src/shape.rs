@@ -6,6 +6,10 @@
 //! a character before that lookup, as it splits the Thai vowel U+0E33 into U+0E4D and U+0E32, so
 //! a character that the font maps can still shape to glyph 0, the missing glyph.
 //!
+//! HarfRust adds a dotted circle, U+25CC, as the base of a mark or vowel sign that has none, such
+//! as a vowel sign that starts the text. Core Text adds it only in a font with a `GSUB` table, so
+//! shaping adds it only there too.
+//!
 //! Every behavior of HarfRust, HarfBuzz, Core Text and TextKit 2 that this module describes is
 //! that of HarfRust 0.16.2, the HarfBuzz code that it ports, and Core Text and TextKit 2 on macOS
 //! 27.0.1, observed from 2026-12-16 to 2026-12-17, apart from the placement under a font matrix,
@@ -471,11 +475,17 @@ pub fn shape(
                 .map(|setting| Feature::new(Tag::new(&setting.tag), u32::from(setting.value), ..)),
         )
         .collect();
+    let flags = if instance.font.model().tables().gsub().is_ok() {
+        BufferFlags::PRODUCE_UNSAFE_TO_CONCAT
+    } else {
+        BufferFlags::PRODUCE_UNSAFE_TO_CONCAT | BufferFlags::DO_NOT_INSERT_DOTTED_CIRCLE
+    };
     let input = Input {
         text,
         range,
         properties,
         script,
+        flags,
     };
     let shaped = shape_buffer(&font, &input, instance.point_size, &features)?;
     let unpositioned = if matrix.c == 0.0 {
@@ -540,6 +550,7 @@ struct Input<'a> {
     range: Range<usize>,
     properties: &'a SegmentProperties<'a>,
     script: Script,
+    flags: BufferFlags,
 }
 
 /// Shapes `input` with `font` at `point_size` points and with `features`, and returns the buffer
@@ -560,6 +571,7 @@ fn shape_buffer(
         range,
         properties,
         script,
+        flags,
     } = input;
     let base = u32::try_from(range.start).map_err(|_| Error::InvalidRange)?;
     let mut buffer = Buffer::new();
@@ -579,7 +591,7 @@ fn shape_buffer(
             .language
             .and_then(|tag| Language::from_str(tag).ok()),
     );
-    buffer.set_flags(BufferFlags::PRODUCE_UNSAFE_TO_CONCAT);
+    buffer.set_flags(*flags);
     let options = ShapeOptions::new()
         .point_size(Some(point_size))
         .features(features);
