@@ -228,28 +228,28 @@ The second run also broke its footprint at the end into parts. The drawables are
 | TextKit layouts of the 318 KB reply | 29.8 MB | 29.8 MB |
 | The rest of the process | 26.8 MB | 53.6 MB |
 
-The rest of the Metal arm is 26.8 MB larger. This table counts three drawables. In the single run that [Where the Metal arm's memory goes](#where-the-metal-arms-memory-goes) describes, only two existed when the scroll ended, and the GPU driver held 29.4 MB that this table puts in the rest. The smaller layer saved 28.8 MB of drawables in this table, but the gap shrank by 21.9 MB at the end. In that run, the two drawables that existed explain most of the difference.
+The rest of the Metal arm is 26.8 MB larger. This table counts three drawables. In the single run that [Where the Metal arm's memory goes](#where-the-metal-arms-memory-goes) describes, only two drawable surfaces were mapped when the scroll ended, and the GPU driver held 29.4 MB that this table puts in the rest. The smaller layer saved 28.8 MB of drawables in this table, but the gap shrank by 21.9 MB at the end. In that run, the two mapped surfaces explain most of the difference.
 
 Why `main`'s tiles ended at 80.6 MB, while the prototype's tile mode at a042c03 ended at 116.6 to 117.1 MB, is not known. Pairs of the two builds would show it.
 
 ### Where the Metal arm's memory goes
 
-A capture on the same phone split the footprint by kind of memory (iOS 27.0.1, 2026-12-16). At the end of each run, the benchmark walked its virtual memory regions with `vm_region_recurse_64`, the data that VM Tracker shows, and added up the dirty and compressed memory of each region tag. It also read the kernel's graphics ledger from `TASK_VM_INFO`, which counts GPU memory that the process owns without mapping it. The capture ran each arm once with the layer of 370 by 1,311 points, and the Metal arm once more on `main` at 2b84d66. It explains the gap rather than measuring it, so one run of each is enough.
+A capture on the same phone split the footprint by kind of memory (iOS 27.0.1, 2026-12-16). At the end of each run, the benchmark walked its virtual memory regions with `vm_region_recurse_64`, the data that VM Tracker shows, and added up the dirty and compressed memory of each region tag. It also read the kernel's graphics ledger from `TASK_VM_INFO`, which counts the GPU memory that the process owns, whether it maps it or not ([xnu's `vm_map.c`](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/vm/vm_map.c), read 2026-12-17). The capture ran each arm once with the layer of 370 by 1,311 points, and the Metal arm once more on `main` at 2b84d66. It explains the gap rather than measuring it, so one run of each is enough.
 
 | Part | Tiles | Metal | Metal on `main` |
 | --- | --- | --- | --- |
 | Footprint at the end | 81.3 MB | 134.5 MB | 156.6 MB |
 | Malloc, which holds the TextKit layouts | 53.5 MB | 53.8 MB | 54.4 MB |
 | IOSurface regions, which are the drawables | 0 MB | 34.2 MB | 53.9 MB |
-| Graphics ledger, GPU memory that the process does not map | 0 MB | 29.4 MB | 29.4 MB |
+| Graphics ledger, GPU memory that the process owns | 0 MB | 29.4 MB | 29.4 MB |
 | IOAccelerator regions, the buffers that Metal maps | 0 MB | 4.1 MB | 4.1 MB |
 | Core Animation regions, the tiles' backing stores | 23.8 MB | 8.2 MB | 8.2 MB |
 | Other regions | 2.7 MB | 2.9 MB | 2.8 MB |
 | Not attributed | 1.3 MB | 1.9 MB | 3.8 MB |
 
-In this pair the Metal arm ends 53.2 MB above the tiles. The drawables add 34.2 MB, the graphics ledger 29.4 MB and Metal's mapped buffers 4.1 MB. The tiles that the layer replaces give back 15.6 MB of backing stores, and the heap grows by 0.3 MB.
+In this pair the Metal arm ends 53.2 MB above the tiles. The drawables add 34.2 MB, the graphics ledger 29.4 MB and Metal's mapped buffers 4.1 MB. The ledger can hold those mapped buffers too, so the table may count up to 4.1 MB twice, and at least 25.3 MB of the ledger is memory that the process does not map. The tiles that the layer replaces give back 15.6 MB of backing stores, and the heap grows by 0.3 MB.
 
-In this capture, only two of the three drawables existed when each run ended. Each build held two IOSurface regions, 53.9 MB on `main` and 34.2 MB with the smaller layer, which is two drawables of each size. The smaller layer therefore saved 19.7 MB of drawables at the end, not the 28.8 MB that three would take, and the heap and the unattributed memory make up the rest of the 22.1 MB between the two Metal runs. At the peak the gap shrank by 34.7 MB, and this capture does not show what the peak holds.
+In this capture, each build had two IOSurface regions of a drawable's size mapped when its run ended, 53.9 MB on `main` and 34.2 MB with the smaller layer. The walk does not show whether a third drawable existed unmapped. The two surfaces of the smaller layer took 19.7 MB less at the end, not the 28.8 MB that three drawables would save, and the heap and the unattributed memory make up the rest of the 22.1 MB between the two Metal runs. At the peak the gap shrank by 34.7 MB, and this capture does not show what the peak holds.
 
 The Metal arm's Core Animation regions hold one tile of 487 by 478 points at 3x and two of the benchmark's labels (2026-12-17). At 4 bytes a pixel, the tile's contents take 7.99 MB and each label's 0.33 MB, which is more than the 8.2 MB of dirty memory that the regions count. The tile draws the text of a code block, which is 487 points wide and scrolls sideways inside a card as wide as the 370-point view. The text layer does not draw a card's text today, because the card scrolls and clips that text itself. With step 3 the text layer draws the whole card, as [Code blocks](TextEngine.md#code-blocks) describes.
 
@@ -290,7 +290,7 @@ The footprint while the reply scrolls includes this memory, so the bar counts it
 The path to the bar is a projection, not a measurement. Step 3 takes TextKit's 29.8 MB of layouts out of the Metal arm, and the memory budget caps the layouts of step 3 at a third of that, 9.9 MB. If they take the whole cap, the 61.7 MB gap of the second run ends at 41.8 MB, 1.8 MB over the bar. That is within the projection's uncertainty, because the cap is a limit and not an estimate. Two changes lower it, in this order.
 
 1. Code cards draw with Metal in the surface's text layer, as [Code blocks](TextEngine.md#code-blocks) describes. At rest and while the reply scrolls vertically, that takes the card's 8.0 MB tile out without drawables of its own and leaves 33.8 MB. How a card follows its own sideways scroll stays open for step 3, by drawing the shared layer again in every frame or through a small Metal layer of its own while it scrolls.
-2. A margin only on the side that the scroll moves toward saves a sixth of the drawables. That is about 5.7 MB with the two drawables that the capture found at the end, or 8.3 MB if all three exist. It leaves 36.1 or 33.5 MB, and 28.1 or 25.5 MB together with the first. It also changes when the layer draws again, because with no margin behind the scroll, the layer has to draw again whenever the scroll reverses.
+2. A margin only on the side that the scroll moves toward saves a sixth of the drawables. That is about 5.7 MB with the two drawable surfaces that the capture found mapped at the end, or 8.3 MB if all three hold memory. It leaves 36.1 or 33.5 MB, and 28.1 or 25.5 MB together with the first. It also changes when the layer draws again, because with no margin behind the scroll, the layer has to draw again whenever the scroll reverses.
 
 The run of step 3 on the phone decides whether the bar needs the second.
 

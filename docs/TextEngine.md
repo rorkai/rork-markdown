@@ -342,7 +342,15 @@ A whole view keeps its tiles when the layer cannot draw it. That happens at a di
 
 ### Code blocks
 
-Code cards draw with Metal, and their text no longer draws with Core Graphics in tiles. A card scrolls sideways in its own scroll view, clips its text to its rounded corners and draws its border over the text. The surface's layer draws the whole card in its one Metal pass. It draws the card's background, clips to the rounded corners, draws the text moved by the card's sideways offset and draws the border over the text, so the pass sets their order. The card's scroll view stays only for its gestures, and its content offset goes to the renderer. Controls on the card, such as the copy button, stay UIKit views above the layer. At rest and while the reply scrolls vertically, the card needs no drawables and no tiles of its own, and the geometry queries already apply its sideways offset. The card's frame, which is as wide as the view, decides whether the layer draws it and how wide the drawables are. Its text can be wider, but the card's rounded clip cuts it, so the rule for ink past a side of the view does not apply to it.
+Code cards draw with Metal, and the Core Graphics tile path for their text goes. A card scrolls sideways in its own scroll view, clips its text to its rounded corners and draws its border over the text. The surface's layer draws the whole card in its one Metal pass, in this order.
+
+1. The card's background.
+2. The card's text, moved by the card's sideways offset and clipped to the rounded corners.
+3. The card's border, over the text.
+
+The card's scroll view stays only for its gestures, and its content offset goes to the renderer. Controls on the card, such as the copy button, stay UIKit views above the layer. At rest and while the reply scrolls vertically, the card needs no drawables and no tiles of its own, and the geometry queries already apply its sideways offset.
+
+The card's frame, which is as wide as the view, decides whether the layer draws it and how wide the drawables are. Its text can be wider, but the rounded clip cuts it, so the rule for ink past a side of the view does not apply to it. The layer looks up and encodes only the glyphs within the clip at the card's current offset, as the tiles today draw only the code columns near the visible part, so an unwrapped line costs what its visible part costs. Until the layer draws everything that a card can hold, a card's text follows the rules in [Blocks that keep their tiles](#blocks-that-keep-their-tiles) like any other block, so a card with an emoji keeps its tiles until then.
 
 A vertical scroll moves the layer with the content, and the layer draws again only when the visible area comes near the edge of its margin. How a card follows its own sideways scroll stays open, and [Open decisions](#open-decisions) lists it. Dragging a card changes neither the layout nor the visible area, so a host that owns the layer also has to learn of the new offset and draw again, and how the document tells it belongs to the same decision.
 
