@@ -40,7 +40,7 @@
 use std::fmt;
 use std::ops::Range;
 
-use icu_properties::props::{BidiClass, LineBreak, Script};
+use icu_properties::props::{BidiClass, GeneralCategory, LineBreak, Script};
 use icu_properties::{CodePointMapData, PropertyNamesShort, PropertyNamesShortBorrowed};
 use parley_engine::{AnalysisDataSources, AnalysisOptions, BaseDirection};
 
@@ -348,6 +348,7 @@ impl Analyzer {
             });
         }
         let line_breaks = CodePointMapData::<LineBreak>::new();
+        let categories = CodePointMapData::<GeneralCategory>::new();
         let script_names = PropertyNamesShort::<Script>::new();
         let levels = self.analysis.bidi_levels();
         let mut mandatory_at = None;
@@ -366,11 +367,12 @@ impl Analyzer {
             let hangul = info.is_some_and(|info| info.script == Script::Hangul);
             let class = line_breaks.get(character);
             let complex_context = class == LineBreak::ComplexContext;
+            let resolved = resolved_class(class, categories.get(character));
             if start > 0 {
                 let kept_together =
                     after_hangul_cluster && hangul || after_complex_context && complex_context;
                 let wraps = grapheme_start
-                    && (after_tab && breaks_after_tab(character, class)
+                    && (after_tab && breaks_after_tab(character, resolved)
                         || !kept_together
                             && info.is_some_and(|info| info.is_soft_wrap_opportunity()));
                 let mandatory = mandatory_at == Some(offset);
@@ -382,7 +384,7 @@ impl Analyzer {
                 after_hangul_cluster = hangul;
             }
             after_complex_context = complex_context;
-            after_tab = character == '\t' || after_tab && class == LineBreak::CombiningMark;
+            after_tab = character == '\t' || after_tab && resolved == LineBreak::CombiningMark;
             let next = characters.peek().map(|&(_, next)| next);
             if ends_line(character, next) {
                 mandatory_at = Some(end);
@@ -588,6 +590,21 @@ fn break_opportunity(
         mandatory,
         before_tab,
     })
+}
+
+/// Returns `class` as UAX #14 resolves it for a character of general category `category`, which
+/// turns a character of the class Complex Context into a Combining Mark when it is a nonspacing
+/// or spacing mark, such as the Thai vowel sign U+0E34.
+fn resolved_class(class: LineBreak, category: GeneralCategory) -> LineBreak {
+    let mark = matches!(
+        category,
+        GeneralCategory::NonspacingMark | GeneralCategory::SpacingMark
+    );
+    if class == LineBreak::ComplexContext && mark {
+        LineBreak::CombiningMark
+    } else {
+        class
+    }
 }
 
 /// Returns whether a line can break between a tab and `character` after it, whose class is

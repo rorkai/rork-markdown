@@ -1891,6 +1891,10 @@ fn a_line_breaks_before_a_tab_only_when_its_stop_does_not_fit_and_after_it_as_ua
     assert_eq!(ranges("abc\t))", 35.0)?, [(0, 5), (5, 1)]);
     assert_eq!(ranges("a\t\u{2060}b", 30.0)?, [(0, 3), (3, 1)]);
     assert_eq!(ranges("a\t.bcdefgh", 39.5)?, [(0, 3), (3, 6), (9, 1)]);
+    let fonts = [TestFont::new(&[("ab", 600), ("\u{E34}", 0)]).instance()?];
+    let text = "a\t\u{E34}b";
+    let groups = laid_out(text, &one_run(text), &fonts, &width(30.0))?;
+    assert_eq!(line_ranges(&groups), [(0, 3), (3, 1)]);
     let fonts = [TestFont::new(&[("ab \u{2010}\u{30FC}", 600)]).instance()?];
     let ranges = |text: &str| {
         laid_out(text, &one_run(text), &fonts, &self::width(30.0))
