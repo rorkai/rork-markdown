@@ -760,23 +760,10 @@ impl Typesetter {
                 TabPen::Unplaced(tab) => (tab, false),
             });
         }
-        let hanging = match self.hanging_tabs(text, start, mandatory_end) {
-            Some(hanging) if tabs <= usize::from(TAB_STOPS) => {
-                let LineEnd { end, content_end } = mandatory_end;
-                let plain = self.measure(text, fonts, start, end, content_end)?.width;
-                let pen = self.tab_pen(
-                    text,
-                    fonts,
-                    start,
-                    mandatory_end,
-                    plain,
-                    style.width,
-                    Glyphs::Measured,
-                )?;
-                let first_tab = hanging + offset_of(text[index(hanging)..].find('\t').unwrap_or(0));
-                matches!(pen, TabPen::Hanging(_)).then_some(first_tab)
-            }
-            _ => None,
+        let hanging = if tabs <= usize::from(TAB_STOPS) {
+            self.hanging_skip(text, fonts, start, mandatory_end, style.width)?
+        } else {
+            None
         };
         self.candidates.clear();
         let mut word = None;
@@ -819,6 +806,42 @@ impl Typesetter {
         }
         let hyphenated = self.hyphen_fits(text, fonts, start, end, style.width)?;
         Ok((end, hyphenated))
+    }
+
+    /// Returns the offset past which the search for the end of the line from `start` goes straight
+    /// to `mandatory_end`, because the tabs and whitespace before it hang, or `None` when they do
+    /// not. When the line fits `width` with them hanging, nothing inside them ends the line
+    /// further, so the search skips from where they start. Otherwise it skips from their first
+    /// tab, as a line can still end in the whitespace before it.
+    fn hanging_skip(
+        &mut self,
+        text: &str,
+        fonts: &[FontInstance],
+        start: u32,
+        mandatory_end: LineEnd,
+        width: f32,
+    ) -> Result<Option<u32>, Error> {
+        let Some(hanging) = self.hanging_tabs(text, start, mandatory_end) else {
+            return Ok(None);
+        };
+        let LineEnd { end, content_end } = mandatory_end;
+        let plain = self.measure(text, fonts, start, end, content_end)?.width;
+        let pen = self.tab_pen(
+            text,
+            fonts,
+            start,
+            mandatory_end,
+            plain,
+            width,
+            Glyphs::Measured,
+        )?;
+        Ok(match pen {
+            TabPen::Hanging(pen) if pen.abs() <= f64::from(width) => Some(hanging),
+            TabPen::Hanging(_) => {
+                Some(hanging + offset_of(text[index(hanging)..].find('\t').unwrap_or(0)))
+            }
+            TabPen::Placed(_) | TabPen::Unplaced(_) => None,
+        })
     }
 
     /// Returns whether the line from `start` ends at the break opportunity at `index` before a
