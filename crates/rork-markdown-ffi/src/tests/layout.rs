@@ -567,7 +567,7 @@ fn a_font_that_cannot_be_added_releases_its_context_before_the_call_returns() {
 }
 
 #[test]
-fn a_matrix_that_is_not_finite_or_runs_text_backward_is_rejected() {
+fn a_matrix_or_a_feature_value_that_shaping_does_not_support_is_rejected() {
     let _exclusive = exclusive();
     let source = TestSource::new(tables());
     let fonts = Fonts::new();
@@ -605,16 +605,33 @@ fn a_matrix_that_is_not_finite_or_runs_text_backward_is_rejected() {
             ));
         }
     }
-    for a in [0.0, -1.0] {
-        let backward = RmdFontMatrix { a, ..IDENTITY };
+    for matrix in [
+        RmdFontMatrix { a: 0.0, ..IDENTITY },
+        RmdFontMatrix {
+            a: -1.0,
+            ..IDENTITY
+        },
+        RmdFontMatrix { b: 0.5, ..IDENTITY },
+    ] {
         check(add_instance(
             fonts.state(),
             Some(&source.source()),
             &[],
             &[],
-            backward,
+            matrix,
         ));
     }
+    let alternate = RmdFeature {
+        tag: u32::from_be_bytes(*b"salt"),
+        value: 256,
+    };
+    check(add_instance(
+        fonts.state(),
+        Some(&source.source()),
+        &[],
+        &[alternate],
+        IDENTITY,
+    ));
 }
 
 #[test]

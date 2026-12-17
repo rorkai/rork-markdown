@@ -45,7 +45,7 @@ pub struct FontInstance {
 impl FontInstance {
     /// Returns the font at `point_size` points, with no feature settings and the identity matrix.
     #[must_use]
-    pub const fn new(font: Font, point_size: f32) -> Self {
+    pub const fn with_point_size(font: Font, point_size: f32) -> Self {
         Self {
             font,
             point_size,
@@ -61,25 +61,25 @@ pub struct FeatureSetting {
     /// The feature's tag, such as `*b"tnum"`.
     pub tag: [u8; 4],
     /// The feature's value, which is 0 for off and 1 for on. For a feature with alternates, such
-    /// as `salt`, it is the number of the alternate, from 1.
-    pub value: u32,
+    /// as `salt`, it is the number of the alternate, from 1. HarfRust keeps eight bits of a
+    /// feature's value, so the alternates past the 255th cannot be chosen.
+    pub value: u8,
 }
 
 /// The matrix that transforms a font's glyphs, which maps a point (x, y) of a glyph to
 /// (a × x + c × y, b × x + d × y), as `CGAffineTransform` does.
 ///
 /// Shaping places glyphs with it as Core Text does, as the checks in
-/// `docs/TextEngineMeasurements.md` record for macOS 27.0.1 and the iOS 27.2 simulator on
-/// 2026-12-17. The
-/// advance that a glyph has in its font, with the font's tracking, scales by a. What kerning and
-/// other positioning features add to an advance scales by a + c, and so does the distance that
-/// they move a glyph along the baseline. The baseline stays level whatever b is. A glyph's ink is
-/// the box around its transformed bounds, and the ascent, descent and line gap of the font scale
-/// by the magnitude of d.
+/// `docs/TextEngineMeasurements.md` record for the iOS 27.2 simulator on 2026-12-17. Advances and
+/// offsets along the baseline scale by a, and the part of them that kerning adds scales by a + c.
+/// That part is what turning the `kern` feature off takes away. An offset of y across the
+/// baseline moves the glyph by c × y along it and by d × y across it. The typesetter transforms
+/// each glyph's ink as Core Text draws the glyph, and it scales the font's ascent, descent and
+/// line gap by the magnitude of d.
 ///
-/// Core Text moves a mark of a slanted font, whose c is not 0, differently from font to font.
-/// Shaping maps a mark's offset (x, y) to (a × x + c × y, b × x + d × y), so in such a font a mark
-/// can sit apart from where Core Text puts it.
+/// Core Text moves a mark of a slanted font, whose c is not 0, differently from font to font, as
+/// the checks record for macOS 27.0.1. Shaping moves a mark as it moves any other glyph, so in
+/// such a font a mark can sit apart from where Core Text puts it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FontMatrix {
     /// The factor that x contributes to the new x.
@@ -105,6 +105,21 @@ impl FontMatrix {
     #[must_use]
     pub fn apply(&self, x: f32, y: f32) -> (f32, f32) {
         (self.a.mul_add(x, self.c * y), self.b.mul_add(x, self.d * y))
+    }
+
+    /// Returns whether shaping supports the matrix, which needs every value to be finite, a to be
+    /// positive and b to be 0.
+    ///
+    /// A matrix whose a is not positive would run text backward or stack its glyphs. One whose b
+    /// is not 0 tilts each glyph while Core Text keeps the baseline level, and Core Text then
+    /// moves a mark by where it sits along its base, which shaping does not report.
+    #[must_use]
+    pub fn is_supported(&self) -> bool {
+        [self.a, self.c, self.d]
+            .iter()
+            .all(|value| value.is_finite())
+            && self.a > 0.0
+            && self.b == 0.0
     }
 }
 
@@ -164,8 +179,7 @@ pub enum Error {
     /// The point size is negative or not finite, or it scales a glyph's position past the
     /// largest `f32`.
     InvalidPointSize,
-    /// A value of the matrix is not finite, or its a is not positive, which would run the text
-    /// backward or stack its glyphs.
+    /// The matrix is one that [`FontMatrix::is_supported`] rejects.
     InvalidMatrix,
     /// HarfRust could not shape the text with this font, such as when the font's lookups nest
     /// deeper or run longer than HarfRust allows, or give a glyph an id above 65,535, which the
@@ -183,7 +197,7 @@ impl fmt::Display for Error {
             Self::InvalidPointSize => {
                 "the point size is negative or not finite, or too large for finite glyph positions"
             }
-            Self::InvalidMatrix => "a value of the matrix is not finite, or its a is not positive",
+            Self::InvalidMatrix => "shaping does not support the font's matrix",
             Self::Shaping => "the text could not be shaped with this font",
         })
     }
@@ -232,7 +246,7 @@ impl std::error::Error for Error {}
 /// Returns [`Error::InvalidRange`] when `range` does not lie inside `text` on character
 /// boundaries or `text` is 4 GiB or longer, and [`Error::InvalidPointSize`] when the point size is
 /// negative or not finite, or so large that a glyph's position is not finite. Returns
-/// [`Error::InvalidMatrix`] when a value of the matrix is not finite or its a is not positive, and
+/// [`Error::InvalidMatrix`] when shaping does not support the font's matrix, and
 /// [`Error::Shaping`] when HarfRust cannot shape the text with the font, such as when the font's
 /// lookups go past HarfRust's limits. `glyphs` is unchanged after an error.
 ///
@@ -248,7 +262,7 @@ impl std::error::Error for Error {}
 ///
 /// let cmap = TableData::from_owner(vec![0_u8, 0, 0, 0]);
 /// let font = Font::from_tables(move |tag| (&tag == b"cmap").then(|| cmap.clone()))?;
-/// let instance = FontInstance::new(font, 20.0);
+/// let instance = FontInstance::with_point_size(font, 20.0);
 /// let properties = SegmentProperties {
 ///     direction: WritingDirection::LeftToRight,
 ///     script: *b"Latn",
@@ -268,16 +282,12 @@ pub fn shape(
     glyphs: &mut Vec<ShapedGlyph>,
 ) -> Result<(), Error> {
     let shaped = text.get(range.clone()).ok_or(Error::InvalidRange)?;
-    let base = u32::try_from(range.start).map_err(|_| Error::InvalidRange)?;
     u32::try_from(text.len()).map_err(|_| Error::InvalidRange)?;
     if !instance.point_size.is_finite() || instance.point_size < 0.0 {
         return Err(Error::InvalidPointSize);
     }
     let matrix = instance.matrix;
-    let is_finite = [matrix.a, matrix.b, matrix.c, matrix.d]
-        .iter()
-        .all(|value| value.is_finite());
-    if !is_finite || matrix.a <= 0.0 {
+    if !matrix.is_supported() {
         return Err(Error::InvalidMatrix);
     }
     let script = Script::from_iso15924_tag(Tag::new(&properties.script)).unwrap_or(Script::UNKNOWN);
@@ -285,8 +295,93 @@ pub fn shape(
         return Ok(());
     }
 
+    let character_map = CharacterMap(&instance.font);
+    let units_per_em = instance.font.model().units_per_em().max(1);
+    let font = ShaperFont::new(instance.font.model())
+        .with_font_funcs(Some(&character_map))
+        .with_scale(i32::from(units_per_em) * SUBUNITS);
+    let mut features: Vec<Feature> = [b"frac", b"numr", b"dnom"]
+        .map(|tag| Feature::new(Tag::new(tag), 0, ..))
+        .into_iter()
+        .chain(
+            instance
+                .features
+                .iter()
+                .map(|setting| Feature::new(Tag::new(&setting.tag), u32::from(setting.value), ..)),
+        )
+        .collect();
+    let input = Input {
+        text,
+        range,
+        properties,
+        script,
+    };
+    let kerned = shape_buffer(&font, &input, instance.point_size, &features)?;
+    let unkerned = if matrix.c == 0.0 {
+        None
+    } else {
+        features.push(Feature::new(Tag::new(b"kern"), 0, ..));
+        Some(shape_buffer(&font, &input, instance.point_size, &features)?).filter(|unkerned| {
+            unkerned.glyph_infos().len() == kerned.glyph_infos().len()
+                && unkerned
+                    .glyph_infos()
+                    .iter()
+                    .zip(kerned.glyph_infos())
+                    .all(|(plain, kerned)| plain.glyph_id == kerned.glyph_id)
+        })
+    };
+
+    let scale = instance.point_size / f32::from(units_per_em);
+    let start = glyphs.len();
+    let appended = kerned
+        .glyph_infos()
+        .iter()
+        .zip(kerned.glyph_positions())
+        .enumerate()
+        .try_for_each(|(index, (info, position))| {
+            let plain = unkerned
+                .as_ref()
+                .and_then(|unkerned| unkerned.glyph_positions().get(index))
+                .unwrap_or(position);
+            glyphs.push(shaped_glyph(matrix, scale, info, position, plain)?);
+            Ok(())
+        });
+    if appended.is_err() {
+        glyphs.truncate(start);
+    }
+    appended
+}
+
+/// The text that one call to [`shape`] shapes, with what HarfRust needs to know about it.
+struct Input<'a> {
+    text: &'a str,
+    range: Range<usize>,
+    properties: &'a SegmentProperties<'a>,
+    script: Script,
+}
+
+/// Shapes `input` with `font` at `point_size` points and with `features`, and returns the buffer
+/// that holds the glyphs.
+///
+/// # Errors
+///
+/// [`Error::InvalidRange`] when an offset in the text does not fit in 32 bits, and
+/// [`Error::Shaping`] when HarfRust cannot shape the text.
+fn shape_buffer(
+    font: &ShaperFont<'_, '_>,
+    input: &Input<'_>,
+    point_size: f32,
+    features: &[Feature],
+) -> Result<Buffer, Error> {
+    let Input {
+        text,
+        range,
+        properties,
+        script,
+    } = input;
+    let base = u32::try_from(range.start).map_err(|_| Error::InvalidRange)?;
     let mut buffer = Buffer::new();
-    for (offset, character) in shaped.char_indices() {
+    for (offset, character) in text[range.clone()].char_indices() {
         let offset = u32::try_from(offset).map_err(|_| Error::InvalidRange)?;
         buffer.push(u32::from(character), base + offset);
     }
@@ -296,108 +391,49 @@ pub fn shape(
         WritingDirection::LeftToRight => Direction::LeftToRight,
         WritingDirection::RightToLeft => Direction::RightToLeft,
     });
-    buffer.set_script(Some(script));
+    buffer.set_script(Some(*script));
     buffer.set_language(
         properties
             .language
             .and_then(|tag| Language::from_str(tag).ok()),
     );
     buffer.set_flags(BufferFlags::PRODUCE_UNSAFE_TO_CONCAT);
-
-    let character_map = CharacterMap(&instance.font);
-    let units_per_em = instance.font.model().units_per_em().max(1);
-    let font = ShaperFont::new(instance.font.model())
-        .with_font_funcs(Some(&character_map))
-        .with_scale(i32::from(units_per_em) * SUBUNITS);
-    let defaults = [b"frac", b"numr", b"dnom"].map(|tag| Feature::new(Tag::new(tag), 0, ..));
-    let combined: Vec<Feature>;
-    let features: &[Feature] = if instance.features.is_empty() {
-        &defaults
-    } else {
-        combined = defaults
-            .into_iter()
-            .chain(
-                instance
-                    .features
-                    .iter()
-                    .map(|setting| Feature::new(Tag::new(&setting.tag), setting.value, ..)),
-            )
-            .collect();
-        &combined
-    };
     let options = ShapeOptions::new()
-        .point_size(Some(instance.point_size))
+        .point_size(Some(point_size))
         .features(features);
-    harfrust::shape(&font, &mut buffer, options).map_err(|_| Error::Shaping)?;
+    harfrust::shape(font, &mut buffer, options).map_err(|_| Error::Shaping)?;
     if !buffer.allocation_successful() {
         return Err(Error::Shaping);
     }
-
-    let scale = instance.point_size / f32::from(units_per_em);
-    let tracking = if matrix.c == 0.0 {
-        0.0
-    } else {
-        instance.font.tracking(instance.point_size) * scale
-    };
-    let infos = buffer.glyph_infos();
-    let backward = properties.direction == WritingDirection::RightToLeft;
-    let start = glyphs.len();
-    let appended = infos
-        .iter()
-        .zip(buffer.glyph_positions())
-        .enumerate()
-        .try_for_each(|(index, (info, position))| {
-            let neighbor = if backward {
-                infos.get(index + 1)
-            } else {
-                index
-                    .checked_sub(1)
-                    .and_then(|previous| infos.get(previous))
-            };
-            let starts_cluster = neighbor.is_none_or(|other| other.cluster != info.cluster);
-            let tracking = if starts_cluster { tracking } else { 0.0 };
-            glyphs.push(shaped_glyph(
-                &font, matrix, scale, tracking, info, position,
-            )?);
-            Ok(())
-        });
-    if appended.is_err() {
-        glyphs.truncate(start);
-    }
-    appended
+    Ok(buffer)
 }
 
-/// Returns a glyph that shaping placed, in points after the font's matrix, at `scale` points to a
-/// font unit and with `tracking` points of the font's tracking in its advance.
+/// Returns a glyph that shaping placed, in points after the font's matrix and at `scale` points
+/// to a font unit, from its position with every feature and its position with kerning off.
 ///
-/// The glyph's advance in its font matters only to a slanted matrix, whose c is not 0, so
-/// shaping looks that advance up only then.
+/// The glyph's advance and its offset along the baseline scale by a, and what kerning adds to
+/// them scales by a + c. Its offset across the baseline, y, moves it by c × y along the baseline
+/// and by d × y across it.
 ///
 /// # Errors
 ///
 /// [`Error::Shaping`] when the glyph's id does not fit in 16 bits, and
 /// [`Error::InvalidPointSize`] when its advance or an offset is not finite.
 fn shaped_glyph(
-    font: &ShaperFont<'_, '_>,
     matrix: FontMatrix,
     scale: f32,
-    tracking: f32,
     info: &GlyphInfo,
     position: &GlyphPosition,
+    unkerned: &GlyphPosition,
 ) -> Result<ShapedGlyph, Error> {
     let advance = points(position.x_advance, scale);
-    let nominal = if matrix.c == 0.0 {
-        advance
-    } else {
-        points(font.glyph_h_advance(GlyphId::new(info.glyph_id)), scale) + tracking
-    };
-    let (x_advance, x_offset, y_offset) = place(
-        matrix,
-        nominal,
-        advance,
-        points(position.x_offset, scale),
-        points(position.y_offset, scale),
-    );
+    let x = points(position.x_offset, scale);
+    let y = points(position.y_offset, scale);
+    let kerning = advance - points(unkerned.x_advance, scale);
+    let x_kerning = x - points(unkerned.x_offset, scale);
+    let x_advance = matrix.a.mul_add(advance, matrix.c * kerning);
+    let x_offset = matrix.a.mul_add(x, matrix.c * (y + x_kerning));
+    let y_offset = matrix.d * y;
     if !(x_advance.is_finite() && x_offset.is_finite() && y_offset.is_finite()) {
         return Err(Error::InvalidPointSize);
     }
@@ -410,28 +446,6 @@ fn shaped_glyph(
         unsafe_to_break: info.unsafe_to_break(),
         unsafe_to_concat: info.unsafe_to_concat(),
     })
-}
-
-/// Returns the advance and the offsets in points that `matrix` gives a glyph, as Core Text places
-/// it, from the glyph's advance in its font with the font's tracking, `nominal`, and the advance
-/// and offsets that shaping gave it.
-///
-/// The nominal advance scales by a, and what kerning and other positioning features add to it
-/// scales by a + c. A glyph with an advance moves (a + c) × x + c × y right and d × y up from
-/// its pen position. HarfRust splits the kerning of a pair from a `kern` table between the
-/// advances of both glyphs and the offset of the second, so these rules move the second glyph by
-/// a + c times the whole kerning, as Core Text does. A glyph that shaping leaves without an
-/// advance, such as a mark, keeps none, and its offset maps through the matrix.
-fn place(matrix: FontMatrix, nominal: f32, advance: f32, x: f32, y: f32) -> (f32, f32, f32) {
-    if advance == 0.0 {
-        let (x, y) = matrix.apply(x, y);
-        return (0.0, x, y);
-    }
-    (
-        matrix.a.mul_add(advance, matrix.c * (advance - nominal)),
-        matrix.a.mul_add(x, matrix.c * (x + y)),
-        matrix.d * y,
-    )
 }
 
 /// The parts of a font unit that HarfRust's positions count, so that the fractional advances of

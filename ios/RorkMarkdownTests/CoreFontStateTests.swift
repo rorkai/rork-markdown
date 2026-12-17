@@ -60,6 +60,16 @@ struct ShapingSample: CustomTestStringConvertible, Sendable {
                 },
                 text: "AVATAR Type: quick brown foxes jump over lazy dogs."
             ),
+            ShapingSample(
+                name: "the system font slanted by a quarter, with ligature characters",
+                font: {
+                    transformed(
+                        UIFont.systemFont(ofSize: 17),
+                        CGAffineTransform(a: 1, b: 0, c: 0.25, d: 1, tx: 0, ty: 0)
+                    )
+                },
+                text: "\u{133}ssel \u{FB01}ne \u{FB02}ow AVATAR Type 0123456789"
+            ),
         ]
 }
 

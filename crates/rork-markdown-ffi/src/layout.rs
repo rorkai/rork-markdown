@@ -160,7 +160,7 @@ pub struct RmdFeature {
     pub tag: u32,
     /// The feature's value, which `kCTFontOpenTypeFeatureValue` holds. It is 0 for off and 1 for
     /// on. For a feature with alternates, such as `salt`, it is the number of the alternate, from
-    /// 1.
+    /// 1 to 255.
     pub value: u32,
 }
 
@@ -168,7 +168,9 @@ pub struct RmdFeature {
 /// `CTFontGetMatrix` gives.
 ///
 /// It maps a point (x, y) of a glyph to (a × x + c × y, b × x + d × y), as `CGAffineTransform`
-/// does. The identity matrix has a and d at 1 and b and c at 0.
+/// does. The identity matrix has a and d at 1 and b and c at 0. The core lays out a matrix only
+/// when its a is positive and its b is 0, which keeps the baseline level, as a synthetic oblique
+/// does.
 #[derive(Debug)]
 #[repr(C)]
 pub struct RmdFontMatrix {
@@ -344,23 +346,25 @@ pub unsafe extern "C" fn rmd_font_state_create(
 /// glyphs. On `RMD_OK`, `*out_index` holds the index that style runs and the display list's runs
 /// name the instance by. The state keeps the instance until it is freed.
 ///
-/// Shaping applies the features after its own defaults. As Core Text does, the matrix scales the
-/// advance that a glyph has in its font, with the font's tracking, by a, and what kerning adds to
-/// the advance or to the glyph's offset along the baseline by a + c. The baseline stays level. A
-/// mark's offset and each glyph's ink map through the matrix, and the font's ascent, descent and
-/// line gap scale by the magnitude of d. Core Text moves some marks of a slanted font elsewhere,
-/// differently from font to font.
+/// Shaping applies the features after its own defaults. As Core Text does, the matrix scales
+/// advances and offsets along the baseline by a, and the part of them that kerning adds by a + c.
+/// That part is what turning the `kern` feature off takes away. An offset of y across the
+/// baseline moves a glyph by c × y along it and by d × y across it. Each glyph's ink maps through
+/// the matrix as Core Text draws the glyph, and the font's ascent, descent and line gap scale by
+/// the magnitude of d. Core Text moves some marks of a slanted font elsewhere, differently from
+/// font to font.
 ///
 /// The call takes ownership of `source->context` as soon as it begins, whatever status it returns,
 /// and the core calls `source->release_context` once it no longer needs the context. When the call
 /// fails, that happens before it returns. The call borrows `state`, `source`, `variations` and
 /// `features` only while it runs. It returns `RMD_INVALID_ARGUMENT` when `state`, `source`,
 /// `source->copy_table` or `out_index` is null, when `variations` or `features` is null with a
-/// count that is not 0, when a value of `matrix` is not finite or its a is not positive, when the
-/// source gives no `cmap` table or one whose list of subtables is cut short, and when the state
-/// already holds 65,536 fonts. A point size that is negative or not finite fails each layout that
-/// uses the font with `RMD_LAYOUT_FAILED`. A panic leaves `*out_index` at 0, and the core still
-/// releases the context once it no longer needs it.
+/// count that is not 0, when a feature's value is above 255, when `matrix` has a value that is
+/// not finite, an a that is not positive or a b that is not 0, when the source gives no `cmap`
+/// table or one whose list of subtables is cut short, and when the state already holds 65,536
+/// fonts. A point size that is negative or not finite fails each layout that uses the font with
+/// `RMD_LAYOUT_FAILED`. A panic leaves `*out_index` at 0, and the core still releases the context
+/// once it no longer needs it.
 ///
 /// # Safety
 ///
@@ -399,11 +403,26 @@ pub unsafe extern "C" fn rmd_font_state_add_font(
         // SAFETY: The caller guarantees that `features` points to `feature_count` readable values
         // unless `feature_count` is 0, and `values` checks the null pointer.
         let features = unsafe { values(features, feature_count) };
-        let is_finite = [matrix.a, matrix.b, matrix.c, matrix.d]
-            .iter()
-            .all(|value| value.is_finite());
+        let matrix = FontMatrix {
+            a: matrix.a,
+            b: matrix.b,
+            c: matrix.c,
+            d: matrix.d,
+        };
+        let features: Option<Vec<FeatureSetting>> = features.and_then(|features| {
+            features
+                .iter()
+                .map(|feature| {
+                    let value = u8::try_from(feature.value).ok()?;
+                    Some(FeatureSetting {
+                        tag: feature.tag.to_be_bytes(),
+                        value,
+                    })
+                })
+                .collect()
+        });
         let (Some(variations), Some(features), true) =
-            (variations, features, is_finite && matrix.a > 0.0)
+            (variations, features, matrix.is_supported())
         else {
             return RMD_INVALID_ARGUMENT;
         };
@@ -419,19 +438,8 @@ pub unsafe extern "C" fn rmd_font_state_add_font(
         let instance = FontInstance {
             font: font.with_variation(&axes),
             point_size,
-            features: features
-                .iter()
-                .map(|feature| FeatureSetting {
-                    tag: feature.tag.to_be_bytes(),
-                    value: feature.value,
-                })
-                .collect(),
-            matrix: FontMatrix {
-                a: matrix.a,
-                b: matrix.b,
-                c: matrix.c,
-                d: matrix.d,
-            },
+            features,
+            matrix,
         };
         let mut fonts = state.fonts.lock().unwrap_or_else(PoisonError::into_inner);
         let Ok(index) = u16::try_from(fonts.len()) else {

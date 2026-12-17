@@ -208,11 +208,11 @@ fn gsub_past_16_bit_glyphs() -> Vec<u8> {
     )
 }
 
-/// Returns a `GPOS` table whose `kern` feature draws glyphs 1 and 3 100 units to the right of
-/// their pen positions and 200 units above them, and widens their advances by 300 units.
-fn gpos_moving_glyphs_1_and_3() -> Vec<u8> {
+/// Returns a `GPOS` table whose `feature` draws glyphs 1 and 3 100 units to the right of their pen
+/// positions and 200 units above them, and widens their advances by 300 units.
+fn gpos_moving_glyphs_1_and_3(feature: [u8; 4]) -> Vec<u8> {
     lookups(
-        *b"kern",
+        feature,
         1,
         &bytes(&[
             &1_u16.to_be_bytes(),
@@ -322,7 +322,8 @@ fn shaped(
 
 #[test]
 fn glyphs_count_bytes_of_the_paragraph_and_advance_in_points() {
-    let instance = FontInstance::new(latin_font().expect("the font has a character map"), 20.0);
+    let instance =
+        FontInstance::with_point_size(latin_font().expect("the font has a character map"), 20.0);
     let glyphs = shaped(&instance, "añb c", 1..4).expect("the text shapes");
     let summary: Vec<(u16, u32, f32)> = glyphs
         .iter()
@@ -333,7 +334,8 @@ fn glyphs_count_bytes_of_the_paragraph_and_advance_in_points() {
 
 #[test]
 fn right_to_left_glyphs_come_in_visual_order() {
-    let instance = FontInstance::new(latin_font().expect("the font has a character map"), 10.0);
+    let instance =
+        FontInstance::with_point_size(latin_font().expect("the font has a character map"), 10.0);
     let mut glyphs = Vec::new();
     shape(
         &instance,
@@ -368,7 +370,7 @@ fn the_text_around_the_range_joins_arabic_letters() {
         Vec::new(),
     )
     .expect("the font has a character map");
-    let instance = FontInstance::new(arabic, 10.0);
+    let instance = FontInstance::with_point_size(arabic, 10.0);
     let ids = |range| {
         let mut glyphs = Vec::new();
         shape(
@@ -396,7 +398,7 @@ fn shaping_maps_characters_as_the_font_does() {
     )
     .expect("the font has a character map");
     assert_eq!(symbol.glyph('A'), None);
-    let instance = FontInstance::new(symbol, 10.0);
+    let instance = FontInstance::with_point_size(symbol, 10.0);
     let ids: Vec<u16> = shaped(&instance, "A\u{F041}", 0..4)
         .expect("the text shapes")
         .iter()
@@ -413,7 +415,7 @@ fn the_point_size_picks_the_tracking() {
     )
     .expect("the font has a character map");
     let advance = |point_size: f32| {
-        let instance = FontInstance::new(tracked.clone(), point_size);
+        let instance = FontInstance::with_point_size(tracked.clone(), point_size);
         shaped(&instance, "a", 0..1).map(|glyphs| glyphs[0].x_advance)
     };
     assert_eq!(advance(10.0), Ok(1.0));
@@ -429,7 +431,7 @@ fn lookups_past_harfrust_limits_fail_to_shape() {
         vec![(*b"GSUB", gsub_calling_itself())],
     )
     .expect("the font has a character map");
-    let instance = FontInstance::new(looping, 10.0);
+    let instance = FontInstance::with_point_size(looping, 10.0);
     assert_eq!(shaped(&instance, "a", 0..1), Err(Error::Shaping));
 }
 
@@ -443,7 +445,7 @@ fn a_combining_accent_that_starts_the_paragraph_gets_no_dotted_circle() {
         Vec::new(),
     )
     .expect("the font has a character map");
-    let instance = FontInstance::new(marks, 10.0);
+    let instance = FontInstance::with_point_size(marks, 10.0);
     let ids: Vec<u16> = shaped(&instance, "\u{301}a", 0..3)
         .expect("the text shapes")
         .iter()
@@ -462,7 +464,7 @@ fn digits_around_a_fraction_slash_keep_their_glyphs() {
         vec![(*b"GSUB", gsub_fractions())],
     )
     .expect("the font has a character map");
-    let instance = FontInstance::new(fractions, 10.0);
+    let instance = FontInstance::with_point_size(fractions, 10.0);
     let ids: Vec<u16> = shaped(&instance, "1\u{2044}2", 0..5)
         .expect("the text shapes")
         .iter()
@@ -489,7 +491,7 @@ fn a_feature_setting_applies_a_feature_that_shaping_leaves_off() {
     for (features, expected) in [(vec![on], [2, 3, 5]), (vec![on, off], [1, 3, 5])] {
         let instance = FontInstance {
             features,
-            ..FontInstance::new(fractions.clone(), 10.0)
+            ..FontInstance::with_point_size(fractions.clone(), 10.0)
         };
         let ids: Vec<u16> = shaped(&instance, "1\u{2044}2", 0..5)
             .expect("the text shapes")
@@ -501,40 +503,48 @@ fn a_feature_setting_applies_a_feature_that_shaping_leaves_off() {
 }
 
 #[test]
-fn the_matrix_scales_advances_and_their_kerning_and_transforms_offsets() {
-    let moving = font(
-        character_map(&[(
-            (3, 10),
-            format_12(&[
-                (u32::from('a'), 1),
-                (u32::from('b'), 2),
-                (u32::from('c'), 3),
-            ]),
-        )]),
-        vec![
-            (*b"GPOS", gpos_moving_glyphs_1_and_3()),
-            (*b"GDEF", gdef_marking_glyph_3()),
-        ],
-    )
-    .expect("the font has a character map");
-    let instance = FontInstance {
-        matrix: FontMatrix {
-            a: 2.0,
-            b: 0.5,
-            c: 0.25,
-            d: 3.0,
-        },
-        ..FontInstance::new(moving, 10.0)
-    };
-    let positions: Vec<(f32, f32, f32)> = shaped(&instance, "abc", 0..3)
-        .expect("the text shapes")
-        .iter()
-        .map(|glyph| (glyph.x_advance, glyph.x_offset, glyph.y_offset))
-        .collect();
-    assert_eq!(
-        positions,
-        [(8.75, 2.75, 6.0), (4.0, 0.0, 0.0), (0.0, 2.5, 6.5)]
-    );
+fn the_matrix_slants_kerning_with_its_glyph_and_other_positioning_with_the_baseline() {
+    for (feature, expected) in [
+        (
+            *b"kern",
+            [(8.75, 2.75, 6.0), (4.0, 0.0, 0.0), (0.0, 2.75, 6.0)],
+        ),
+        (
+            *b"mark",
+            [(8.0, 2.5, 6.0), (4.0, 0.0, 0.0), (0.0, 2.5, 6.0)],
+        ),
+    ] {
+        let moving = font(
+            character_map(&[(
+                (3, 10),
+                format_12(&[
+                    (u32::from('a'), 1),
+                    (u32::from('b'), 2),
+                    (u32::from('c'), 3),
+                ]),
+            )]),
+            vec![
+                (*b"GPOS", gpos_moving_glyphs_1_and_3(feature)),
+                (*b"GDEF", gdef_marking_glyph_3()),
+            ],
+        )
+        .expect("the font has a character map");
+        let instance = FontInstance {
+            matrix: FontMatrix {
+                a: 2.0,
+                b: 0.0,
+                c: 0.25,
+                d: 3.0,
+            },
+            ..FontInstance::with_point_size(moving, 10.0)
+        };
+        let positions: Vec<(f32, f32, f32)> = shaped(&instance, "abc", 0..3)
+            .expect("the text shapes")
+            .iter()
+            .map(|glyph| (glyph.x_advance, glyph.x_offset, glyph.y_offset))
+            .collect();
+        assert_eq!(positions, expected, "{feature:?}");
+    }
 }
 
 #[test]
@@ -544,7 +554,7 @@ fn the_matrix_scales_tracking_like_the_advance_it_adds_to() {
         vec![
             (*b"STAT", stat()),
             (*b"trak", trak()),
-            (*b"GPOS", gpos_moving_glyphs_1_and_3()),
+            (*b"GPOS", gpos_moving_glyphs_1_and_3(*b"kern")),
         ],
     )
     .expect("the font has a character map");
@@ -553,7 +563,7 @@ fn the_matrix_scales_tracking_like_the_advance_it_adds_to() {
             c: 0.5,
             ..FontMatrix::IDENTITY
         },
-        ..FontInstance::new(tracked, 20.0)
+        ..FontInstance::with_point_size(tracked, 20.0)
     };
     let glyph = shaped(&instance, "a", 0..1).expect("the text shapes")[0];
     assert_eq!(
@@ -563,7 +573,7 @@ fn the_matrix_scales_tracking_like_the_advance_it_adds_to() {
 }
 
 #[test]
-fn a_matrix_that_runs_text_backward_or_is_not_finite_is_rejected() {
+fn a_matrix_that_shaping_does_not_support_is_rejected() {
     let latin = latin_font().expect("the font has a character map");
     let mut glyphs = vec![ShapedGlyph::default()];
     for matrix in [
@@ -579,10 +589,14 @@ fn a_matrix_that_runs_text_backward_or_is_not_finite_is_rejected() {
             d: f32::NAN,
             ..FontMatrix::IDENTITY
         },
+        FontMatrix {
+            b: 0.5,
+            ..FontMatrix::IDENTITY
+        },
     ] {
         let instance = FontInstance {
             matrix,
-            ..FontInstance::new(latin.clone(), 10.0)
+            ..FontInstance::with_point_size(latin.clone(), 10.0)
         };
         let result = shape(
             &instance,
@@ -606,7 +620,7 @@ fn a_glyph_id_past_16_bits_fails_to_shape() {
         vec![(*b"GSUB", gsub_past_16_bit_glyphs())],
     )
     .expect("the font has a character map");
-    let instance = FontInstance::new(substituting, 10.0);
+    let instance = FontInstance::with_point_size(substituting, 10.0);
     let mut glyphs = vec![ShapedGlyph::default()];
     let result = shape(
         &instance,
@@ -632,7 +646,7 @@ fn a_point_size_without_finite_positions_is_rejected() {
     let latin = properties(WritingDirection::LeftToRight, *b"Latn");
     let mut glyphs = vec![ShapedGlyph::default()];
     for point_size in [f32::NAN, f32::INFINITY, -1.0, f32::MAX] {
-        let instance = FontInstance::new(wide.clone(), point_size);
+        let instance = FontInstance::with_point_size(wide.clone(), point_size);
         let result = shape(&instance, "ab", 0..2, &latin, &mut glyphs);
         assert_eq!(result, Err(Error::InvalidPointSize), "{point_size}");
     }
@@ -641,7 +655,8 @@ fn a_point_size_without_finite_positions_is_rejected() {
 
 #[test]
 fn a_range_off_character_boundaries_is_rejected() {
-    let instance = FontInstance::new(latin_font().expect("the font has a character map"), 10.0);
+    let instance =
+        FontInstance::with_point_size(latin_font().expect("the font has a character map"), 10.0);
     let latin = properties(WritingDirection::LeftToRight, *b"Latn");
     let mut glyphs = vec![ShapedGlyph::default()];
     for range in [2..3, 0..9] {

@@ -99,8 +99,9 @@ package final class CoreFontState: Sendable {
     /// the a, b, c and d of the font's `CTFontGetMatrix`. The state retains the font until it is
     /// freed.
     ///
-    /// - Throws: ``Failure/status(_:)`` if the font has no `cmap` table, or if the state already
-    ///   holds 65,536 fonts.
+    /// - Throws: ``Failure/status(_:)`` if the font has no `cmap` table, if its matrix has a value
+    ///   that is not finite, an a that is not positive or a b that is not 0, if one of its feature
+    ///   values is above 255, or if the state already holds 65,536 fonts.
     package func add(_ font: CTFont) throws(Failure) -> UInt16 {
         var source = RmdFontSource(
             context: Unmanaged.passRetained(font).toOpaque(),

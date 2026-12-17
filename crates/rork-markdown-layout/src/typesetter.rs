@@ -61,14 +61,15 @@
 //! advances of Apple Color Emoji below 28 points. The layout does neither.
 //!
 //! The ink of a line covers the outlines and images of its glyphs where the font places them,
-//! taken as the box around each glyph's bounds once the font's matrix transforms them. A glyph
-//! that its font draws from an `SVG ` document covers the font's bounding box instead,
-//! because the layout does not measure SVG artwork. A glyph that its font draws from a bitmap also
-//! covers the font's ascent and descent, because Core Text can draw the bitmap elsewhere than the
-//! font places it, as it draws Apple Color Emoji 0.125 em lower. A line whose ink would reach
-//! more than 1/64 point above the bottom of the ink of the lines before it grows by the
-//! difference, rounded up to a whole point, and that height lies above its glyphs, so the ink of
-//! two lines does not overlap.
+//! taken as the box around each glyph's bounds once the font's matrix transforms them. Core Text
+//! draws a bitmap with the matrix divided by the length of its column `(c, d)` when that length
+//! is above 1, so a bitmap glyph's bounds take that matrix instead. A glyph that its font draws
+//! from an `SVG ` document covers the font's bounding box instead, because the layout does not
+//! measure SVG artwork. A glyph that its font draws from a bitmap also covers the font's ascent
+//! and descent, because Core Text can draw the bitmap elsewhere than the font places it, as it
+//! draws Apple Color Emoji 0.125 em lower. A line whose ink would reach more than 1/64 point
+//! above the bottom of the ink of the lines before it grows by the difference, rounded up to a
+//! whole point, and that height lies above its glyphs, so the ink of two lines does not overlap.
 //!
 //! Every character takes the font of its style run, so a character that the font lacks shapes to
 //! the missing glyph, and a tab advances by the width of its glyph.
@@ -150,7 +151,7 @@ pub enum Error {
     /// the layout is not finite, which a large point size, minimum line height or line spacing
     /// can cause.
     InvalidPointSize,
-    /// A font instance's matrix has a value that is not finite, or an a that is not positive.
+    /// A font instance's matrix is one that [`FontMatrix::is_supported`] rejects.
     InvalidMatrix,
     /// HarfRust could not shape the text with one of the fonts, as for
     /// [`shape::Error::Shaping`].
@@ -172,9 +173,7 @@ impl fmt::Display for Error {
             Self::InvalidPointSize => {
                 "a point size is negative or not finite, or a position in the layout is not finite"
             }
-            Self::InvalidMatrix => {
-                "a font's matrix has a value that is not finite, or an a that is not positive"
-            }
+            Self::InvalidMatrix => "shaping does not support one of the fonts' matrices",
             Self::Shaping => "the text could not be shaped with one of the fonts",
         })
     }
@@ -196,7 +195,7 @@ impl std::error::Error for Error {}
 ///
 /// let cmap = TableData::from_owner(vec![0_u8, 0, 0, 0]);
 /// let font = Font::from_tables(move |tag| (&tag == b"cmap").then(|| cmap.clone()))?;
-/// let fonts = [FontInstance::new(font, 10.0)];
+/// let fonts = [FontInstance::with_point_size(font, 10.0)];
 /// let runs = [StyleRun { range: 0..5, font: 0, style: 0 }];
 /// let style = ParagraphStyle { width: 12.0, ..ParagraphStyle::default() };
 /// let mut line_groups = Vec::new();
@@ -274,8 +273,8 @@ impl Typesetter {
     /// `runs` leave a gap, split a grapheme cluster or name a missing font, and
     /// [`Error::InvalidStyle`] when `style` holds a width, height or spacing that cannot be laid
     /// out. Returns [`Error::InvalidPointSize`] when a point size is negative or not finite, or
-    /// a position or an advance in the layout is not finite, [`Error::InvalidMatrix`] when a
-    /// font's matrix has a value that is not finite or an a that is not positive, and
+    /// a position or an advance in the layout is not finite, [`Error::InvalidMatrix`] when
+    /// shaping does not support a font's matrix, and
     /// [`Error::Shaping`] when a font instance cannot shape the text, as [`shape::shape`]
     /// describes. `line_groups` is empty after an error.
     pub fn lay_out(
@@ -2606,6 +2605,12 @@ fn glyph_info(
         .or_insert_with(|| {
             let model = instance.font.model();
             let scale = instance.point_size / f32::from(model.units_per_em().max(1));
+            let bitmap = instance.font.has_bitmap(glyph);
+            let matrix = if bitmap {
+                bitmap_matrix(instance.matrix)
+            } else {
+                instance.matrix
+            };
             let extents = if instance.font.has_svg_document(glyph) {
                 None
             } else {
@@ -2614,7 +2619,7 @@ fn glyph_info(
             let ink = match extents {
                 Some(extents) if extents.width > 0.0 || extents.height > 0.0 => {
                     Some(transformed_height(
-                        instance.matrix,
+                        matrix,
                         [extents.x_bearing, extents.x_bearing + extents.width],
                         [extents.y_bearing - extents.height, extents.y_bearing],
                         scale,
@@ -2624,17 +2629,17 @@ fn glyph_info(
                 None => {
                     let bounds = model.metrics().bounds;
                     Some(transformed_height(
-                        instance.matrix,
+                        matrix,
                         [font_units(bounds.x_min), font_units(bounds.x_max)],
                         [font_units(bounds.y_min), font_units(bounds.y_max)],
                         scale,
                     ))
                 }
             };
-            let ink = if instance.font.has_bitmap(glyph) {
+            let ink = if bitmap {
                 let (ascender, descender, _) = vertical_metrics(model);
                 let (ascent, descent) = transformed_height(
-                    instance.matrix,
+                    matrix,
                     [0.0, 0.0],
                     [narrow(descender), narrow(ascender)],
                     scale,
@@ -2650,6 +2655,20 @@ fn glyph_info(
                 color: instance.font.is_color_glyph(glyph),
             }
         })
+}
+
+/// Returns the matrix that Core Text draws a bitmap glyph with under the font's `matrix`.
+///
+/// Core Text divides the matrix by the length of its column `(c, d)` when that length is above 1,
+/// so a bitmap draws no taller along its vertical axis than at the font's size.
+fn bitmap_matrix(matrix: FontMatrix) -> FontMatrix {
+    let length = matrix.c.hypot(matrix.d).max(1.0);
+    FontMatrix {
+        a: matrix.a / length,
+        b: matrix.b / length,
+        c: matrix.c / length,
+        d: matrix.d / length,
+    }
 }
 
 /// Returns the highest and the lowest y, in points, of the box whose x and y in font units lie in

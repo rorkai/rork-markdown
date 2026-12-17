@@ -125,7 +125,7 @@ impl TestFont {
         .collect();
         tables.shrink_to_fit();
         let font = Font::from_tables(move |tag| tables.get(&tag).cloned())?;
-        Ok(FontInstance::new(font, 10.0))
+        Ok(FontInstance::with_point_size(font, 10.0))
     }
 
     /// Returns `glyf` and `loca` tables in which each glyph that [`Self::ink`] names is a line
@@ -1735,8 +1735,8 @@ fn a_font_matrix_scales_line_metrics_by_the_size_of_d_and_transforms_ink()
     let fonts = [FontInstance {
         matrix: FontMatrix {
             a: 1.0,
-            b: 0.5,
-            c: 0.0,
+            b: 0.0,
+            c: 0.5,
             d: -2.0,
         },
         ..TestFont::new(&[("a", 500)]).ink(1, -100, 500).instance()?
@@ -1745,7 +1745,7 @@ fn a_font_matrix_scales_line_metrics_by_the_size_of_d_and_transforms_ink()
     let line = groups[0].lines[0];
     assert_eq!(
         (line.height, line.baseline, line.ink_top, line.ink_bottom),
-        (20.0, 16.0, 13.5, 26.0)
+        (20.0, 16.0, 14.0, 26.0)
     );
     Ok(())
 }
@@ -1852,6 +1852,32 @@ fn a_glyph_drawn_from_a_bitmap_covers_the_ascent_and_descent_of_its_font()
         (line.baseline, line.ink_top, line.ink_bottom),
         (8.0, 0.0, 10.5)
     );
+    Ok(())
+}
+
+#[test]
+fn a_glyph_drawn_from_a_bitmap_stretches_vertically_no_further_than_the_font_size()
+-> Result<(), Box<dyn std::error::Error>> {
+    for (d, expected) in [(2.0, (16.0, 8.0, 18.5)), (0.5, (4.0, 0.0, 5.25))] {
+        let fonts = [FontInstance {
+            matrix: FontMatrix {
+                d,
+                ..FontMatrix::IDENTITY
+            },
+            ..TestFont::new(&[("a", 500)])
+                .line(800, -250, 0)
+                .ink(1, 0, 800)
+                .table(*b"sbix", sbix(1, 2))
+                .instance()?
+        }];
+        let groups = laid_out("a", &one_run("a"), &fonts, &ParagraphStyle::default())?;
+        let line = groups[0].lines[0];
+        assert_eq!(
+            (line.baseline, line.ink_top, line.ink_bottom),
+            expected,
+            "{d}"
+        );
+    }
     Ok(())
 }
 
