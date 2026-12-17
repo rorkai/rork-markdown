@@ -267,12 +267,32 @@ pub struct Alignment {
     pub rules_after_rows: usize,
 }
 
+impl Alignment {
+    /// Returns how many vertical rules follow the column at `column` of an `array`.
+    ///
+    /// LaTeX's preamble puts the rules between two columns and those after the last column into
+    /// the template of the column before them, so a row draws them only when it has a cell in
+    /// that column.
+    #[must_use]
+    pub fn rules_after(&self, column: usize) -> usize {
+        let next = column.saturating_add(1);
+        match self.columns.get(next) {
+            Some(next) => next.rules_before,
+            None if next == self.columns.len() => self.rules_after_columns,
+            None => 0,
+        }
+    }
+}
+
 /// The family of environments that an alignment belongs to.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum AlignmentKind {
-    /// Centered columns, as in `matrix`, `pmatrix` and `smallmatrix`.
+    /// Centered columns, as in `matrix` and `pmatrix`.
     #[default]
     Matrix,
+    /// Centered columns of cells in script style, closer together than a matrix's, as in
+    /// `smallmatrix`.
+    SmallMatrix,
     /// The columns that an `array` declares.
     Array,
     /// Two columns aligned to the left, as in `cases`.
