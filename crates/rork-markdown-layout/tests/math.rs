@@ -2,13 +2,18 @@
 //! WebKit draws the math crate's MathML of them in the same font, which `tests/math/webkit.txt`
 //! records and `make math-references` measures.
 //!
-//! The comparison covers the size of each glyph, the distance from each glyph's origin to the
-//! next one's, the width of each formula and the ink of each token, the element of MathML that
-//! holds the glyph's character. Comparing each origin with the one before it keeps one difference
-//! in a single entry rather than moving every glyph after it. Every difference beyond 0.002 em
-//! has to be a line of `tests/math/differences.txt`, which gives its size and a [`Reason`] where
-//! TeX's rules, which the module follows, and MathML Core's as WebKit applies them place the glyph
-//! differently.
+//! The comparison covers these measurements.
+//!
+//! - The width of each formula.
+//! - The size of each glyph.
+//! - The horizontal step from each glyph's origin to the next one's, which keeps one difference
+//!   in a single entry rather than moving every glyph after it.
+//! - The top and bottom of the ink of each token, the element of MathML that holds a glyph's
+//!   character.
+//!
+//! Every difference beyond 0.002 em has to be a line of `tests/math/differences.txt`, which gives
+//! its size and a [`Reason`] where TeX's rules, which the module follows, and MathML Core's as
+//! WebKit applies them place the glyph differently.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;

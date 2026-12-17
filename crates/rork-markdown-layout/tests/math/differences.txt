@@ -76,3 +76,6 @@ ${f}^2$	y of glyph 1	+0.1210	character drops
 ${{f}}^2$	width	+0.0200	italic correction
 ${{f}}^2$	x of glyph 1	+0.0200	italic correction
 ${{f}}^2$	y of glyph 1	+0.1210	character drops
+$\not V^2$	width	+0.1000	italic correction
+$\not V^2$	x of glyph 2	+0.0997	italic correction
+$\not V^2$	y of glyph 2	+0.0880	character drops

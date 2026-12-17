@@ -122,6 +122,8 @@ struct ShapedText {
     width: f64,
     height: f64,
     depth: f64,
+    /// The italic correction of the last glyph that moves the pen, so a combining mark such as
+    /// the slash of `\not` leaves its base's correction.
     italic_correction: f64,
 }
 
@@ -605,7 +607,8 @@ impl Typesetter<'_> {
             });
             pen += f64::from(shaped.x_advance);
         }
-        let italic_correction = self.shaped.last().map_or(0.0, |shaped| {
+        let advancing = self.shaped.iter().rfind(|shaped| shaped.x_advance != 0.0);
+        let italic_correction = advancing.map_or(0.0, |shaped| {
             self.font
                 .points(self.font.italic_correction(shaped.id), points)
         });
