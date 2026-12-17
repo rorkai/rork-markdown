@@ -340,6 +340,7 @@ private func drawRGBA(
             ),
             scale: InkCanvas.scale,
             commandBuffer: commandBuffer,
+            turn: 1,
             renderCommandEncoder: encoder
         )
     }

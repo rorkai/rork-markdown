@@ -14,6 +14,7 @@ package enum SharedGlyphRenderer {
         (glyphRenderer: GlyphRenderer, commandQueue: any MTLCommandQueue)?
 
     private static var waitingCalls: [@MainActor () -> Void] = []
+    private static var applicationObservers: [any NSObjectProtocol] = []
     private static var isLoading = false
     private static var isUnavailable = false
 
@@ -75,7 +76,28 @@ package enum SharedGlyphRenderer {
         else {
             return nil
         }
+        evictAtlasOnLowMemoryAndBackground(atlas)
         return (glyphRenderer, commandQueue)
+    }
+
+    /// Evicts the atlas down to its budgets when the system warns that memory is low and when
+    /// the app moves to the background.
+    private static func evictAtlasOnLowMemoryAndBackground(_ atlas: GlyphAtlas) {
+        for name in [
+            UIApplication.didReceiveMemoryWarningNotification,
+            UIApplication.didEnterBackgroundNotification,
+        ] {
+            let observer = NotificationCenter.default.addObserver(
+                forName: name,
+                object: nil,
+                queue: .main
+            ) { _ in
+                MainActor.assumeIsolated {
+                    atlas.evictToBudget()
+                }
+            }
+            applicationObservers.append(observer)
+        }
     }
 }
 
@@ -190,11 +212,8 @@ package final class MetalTextLayer: CAMetalLayer {
 
     /// Removes a layer from its superlayer, drops its content and keeps it for
     /// ``dequeueReusableLayer(height:)`` if the pool has room.
-    ///
-    /// The shared atlas stops counting the layer's drawables in its color budget.
     @MainActor
     package static func addReusableLayer(_ layer: MetalTextLayer) {
-        layer.state?.noteDrawablesRemoved()
         layer.removeFromSuperlayer()
         layer.content.withLock { $0 = Content() }
         if reusableLayers.count < reusableLayerLimit {
@@ -223,8 +242,6 @@ package final class MetalTextLayer: CAMetalLayer {
     /// Sets the layer's frame and scale, and resizes its drawables if their size in pixels
     /// changes.
     ///
-    /// The shared atlas counts the size of the layer's drawables in its color budget.
-    ///
     /// - Parameters:
     ///   - frame: The frame in the superlayer's coordinates.
     ///   - scale: The number of pixels in a point, which must be a whole number.
@@ -243,7 +260,6 @@ package final class MetalTextLayer: CAMetalLayer {
             width: min((frame.width * scale).rounded(), Self.maximumPixelSide),
             height: min((frame.height * scale).rounded(), Self.maximumPixelSide)
         )
-        state.noteDrawableSize(size)
         guard size != state.pixelSize else {
             return
         }
@@ -326,30 +342,6 @@ package final class MetalTextLayer: CAMetalLayer {
             self.commandQueue = commandQueue
         }
 
-        isolated deinit {
-            noteDrawablesRemoved()
-        }
-
-        /// Tells the shared atlas the size of the layer's drawables, so its color budget covers
-        /// the glyphs of every layer on screen.
-        func noteDrawableSize(_ size: CGSize) {
-            guard let width = Int(exactly: size.width), let height = Int(exactly: size.height)
-            else {
-                noteDrawablesRemoved()
-                return
-            }
-            glyphRenderer.atlas.noteDrawableSize(
-                width: width,
-                height: height,
-                of: ObjectIdentifier(self)
-            )
-        }
-
-        /// Tells the shared atlas that the layer no longer draws.
-        func noteDrawablesRemoved() {
-            glyphRenderer.atlas.noteDrawablesRemoved(of: ObjectIdentifier(self))
-        }
-
         func draw() {
             guard let layer, pixelSize.width > 0, pixelSize.height > 0,
                 let drawable = layer.nextDrawable(),
@@ -377,6 +369,7 @@ package final class MetalTextLayer: CAMetalLayer {
                     ),
                     scale: scale,
                     commandBuffer: commandBuffer,
+                    turn: SpareTimeQueue.main.currentTurn,
                     renderCommandEncoder: encoder
                 )
             }

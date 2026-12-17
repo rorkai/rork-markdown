@@ -8,61 +8,61 @@ import UIKit
 @Test("A page stays in the atlas until every frame that sampled it completes")
 func pagesStayWhileFramesSampleThem() throws {
     let atlas = try TestAtlas(pageBudget: 1)
-    let first = atlas.atlas.beginFrame()
+    let first = atlas.beginFrameInNextTurn()
     let early = try atlas.entries(for: "abcdefghijklmnopqrstuvwxyz", in: first)
     #expect(atlas.atlas.grayAllocatedSize > atlas.pageBytes)
     try atlas.expectPixels(of: early, in: first)
-    let second = atlas.atlas.beginFrame()
+    atlas.drawEmptyFrames(GlyphAtlas.unusedFrameLimit)
     #expect(atlas.atlas.evictionCount == 0)
     try atlas.expectPixels(of: early, in: first)
     first.noteCompleted()
-    second.noteCompleted()
-    let third = atlas.atlas.beginFrame()
+    let later = atlas.beginFrameInNextTurn()
     #expect(atlas.atlas.evictionCount > 0)
     #expect(atlas.atlas.grayAllocatedSize <= atlas.pageBytes)
-    let again = try atlas.entries(for: "abcdefghijklmnopqrstuvwxyz", in: third)
-    try atlas.expectPixels(of: again, in: third)
+    let again = try atlas.entries(for: "abcdefghijklmnopqrstuvwxyz", in: later)
+    try atlas.expectPixels(of: again, in: later)
 }
 
 @MainActor
 @Test("A frame that completes early does not release a page that an older frame still samples")
 func outOfOrderCompletionKeepsOlderFramesPages() throws {
     let atlas = try TestAtlas(pageBudget: 1)
-    let older = atlas.atlas.beginFrame()
+    let older = atlas.beginFrameInNextTurn()
     let sampled = try atlas.entries(for: "abcdefghijklmnopqrstuvwxyz", in: older)
-    let newer = atlas.atlas.beginFrame()
-    newer.noteCompleted()
-    _ = atlas.atlas.beginFrame()
+    atlas.beginFrameInNextTurn().noteCompleted()
+    atlas.drawEmptyFrames(GlyphAtlas.unusedFrameLimit)
     #expect(atlas.atlas.evictionCount == 0)
     try atlas.expectPixels(of: sampled, in: older)
 }
 
 @MainActor
-@Test("A page that a newer frame sampled stays when an older frame samples it afterwards")
+@Test("A page that a newer frame drew from stays when an older frame draws from it afterwards")
 func olderFramesKeepNewerFramesPages() throws {
     let atlas = try TestAtlas(pageBudget: 0)
-    let older = atlas.atlas.beginFrame()
-    let newer = atlas.atlas.beginFrame()
+    let older = atlas.beginFrameInNextTurn()
+    let newer = atlas.beginFrameInNextTurn()
     let sampled = try atlas.entries(for: "a", in: newer)
     _ = try atlas.entries(for: "a", in: older)
     older.noteCompleted()
-    _ = atlas.atlas.beginFrame()
+    newer.noteCompleted()
+    atlas.drawEmptyFrames(GlyphAtlas.unusedFrameLimit - 1)
     #expect(atlas.atlas.evictionCount == 0)
-    try atlas.expectPixels(of: sampled, in: newer)
+    let page = try #require(sampled.first?.1.page)
+    #expect(atlas.atlas.texture(forPage: page, in: newer) != nil)
 }
 
 @MainActor
-@Test("Eviction keeps the pages that frames sampled most recently")
+@Test("Eviction keeps the pages that frames drew from most recently")
 func evictionKeepsRecentPages() throws {
     let atlas = try TestAtlas(pageBudget: 1)
-    let first = atlas.atlas.beginFrame()
+    let first = atlas.beginFrameInNextTurn()
     let early = try atlas.entries(for: "abcdefghijklmnopqrstuvwxyz", in: first)
     let pages = Set(early.compactMap(\.1.page))
-    let second = atlas.atlas.beginFrame()
+    let second = atlas.beginFrameInNextTurn()
     let recent = try atlas.entries(for: "a", in: second)
     first.noteCompleted()
     second.noteCompleted()
-    _ = atlas.atlas.beginFrame()
+    atlas.drawEmptyFrames(GlyphAtlas.unusedFrameLimit - 1)
     #expect(pages.count > 1)
     #expect(atlas.atlas.evictionCount == pages.count - 1)
     let page = try #require(recent.first?.1.page)
@@ -74,37 +74,61 @@ func evictionKeepsRecentPages() throws {
 @Test("A frame that draws reused vertices keeps the pages they sample recent")
 func reusedVerticesKeepTheirPagesRecent() throws {
     let atlas = try TestAtlas(pageBudget: 1)
-    let first = atlas.atlas.beginFrame()
+    let first = atlas.beginFrameInNextTurn()
     let early = try atlas.entries(for: "abcdefghijklmnopqrstuvwxyz", in: first)
     let pages = Set(early.compactMap(\.1.page))
-    let second = atlas.atlas.beginFrame()
+    let second = atlas.beginFrameInNextTurn()
     let last = try #require(atlas.entries(for: "z", in: second).first?.1.page)
-    let third = atlas.atlas.beginFrame()
+    let third = atlas.beginFrameInNextTurn()
     for page in pages where page != last {
         #expect(atlas.atlas.texture(forPage: page, in: third) != nil)
     }
     first.noteCompleted()
     second.noteCompleted()
     third.noteCompleted()
-    let fourth = atlas.atlas.beginFrame()
+    atlas.drawEmptyFrames(GlyphAtlas.unusedFrameLimit - 1)
+    let fourth = atlas.beginFrameInNextTurn()
     #expect(pages.count > 1)
-    #expect(atlas.atlas.evictionCount == pages.count - 1)
+    #expect(atlas.atlas.evictionCount == 1)
     #expect(atlas.atlas.texture(forPage: last, in: fourth) == nil)
+    for page in pages where page != last {
+        #expect(atlas.atlas.texture(forPage: page, in: fourth) != nil)
+    }
 }
 
 @MainActor
 @Test("A frame still in flight does not keep pages that only completed frames sampled")
 func completedFramesReleaseTheirOwnPages() throws {
     let atlas = try TestAtlas(pageBudget: 1)
-    _ = atlas.atlas.beginFrame()
-    let frame = atlas.atlas.beginFrame()
+    _ = atlas.beginFrameInNextTurn()
+    let frame = atlas.beginFrameInNextTurn()
     let sampled = try atlas.entries(for: "abcdefghijklmnopqrstuvwxyz", in: frame)
     let pages = Set(sampled.compactMap(\.1.page))
     frame.noteCompleted()
-    _ = atlas.atlas.beginFrame()
+    atlas.drawEmptyFrames(GlyphAtlas.unusedFrameLimit)
     #expect(pages.count > 1)
     #expect(atlas.atlas.evictionCount == pages.count - 1)
     #expect(atlas.atlas.grayAllocatedSize <= atlas.pageBytes)
+}
+
+@MainActor
+@Test("Low memory evicts down to the budget, except pages that a frame in flight samples")
+func lowMemoryEvictsRecentPages() throws {
+    let atlas = try TestAtlas(pageBudget: 0)
+    let completed = atlas.beginFrameInNextTurn()
+    let pages = Set(
+        try atlas.entries(for: "abcdefghijklmnopqrstuvwxyz", in: completed).compactMap(\.1.page)
+    )
+    completed.noteCompleted()
+    let inFlight = atlas.atlas.beginFrame(turn: atlas.turn)
+    let pinned = try #require(atlas.entries(for: "z", in: inFlight).first?.1.page)
+    atlas.atlas.evictToBudget()
+    #expect(pages.count > 1)
+    #expect(atlas.atlas.evictionCount == pages.count - 1)
+    #expect(atlas.atlas.texture(forPage: pinned, in: inFlight) != nil)
+    inFlight.noteCompleted()
+    atlas.atlas.evictToBudget()
+    #expect(atlas.atlas.grayAllocatedSize == 0)
 }
 
 @MainActor
@@ -117,7 +141,7 @@ func commandBuffersKeepTheAtlasAlive() throws {
     do {
         let atlas = try TestAtlas(pageBudget: 1)
         released = atlas.atlas
-        _ = atlas.atlas.beginFrame(commandBuffer: commandBuffer)
+        _ = atlas.atlas.beginFrame(commandBuffer: commandBuffer, turn: 1)
     }
     #expect(released != nil)
     commandBuffer.commit()
@@ -176,112 +200,153 @@ func releasedAtlasesReturnTheirGlyphsToPrefetching() throws {
 }
 
 @MainActor
-@Test("Two layers that share the atlas keep the color pages that both of their frames sample")
-func colorBudgetCoversEveryLayer() throws {
-    let device = try #require(MTLCreateSystemDefaultDevice())
-    let queue = try #require(device.makeCommandQueue())
-    let fontInstances = FontInstances()
-    let font = try #require(UIFont(name: "AppleColorEmoji", size: 12))
-    let identifier = fontInstances.identifier(for: font)
-    func keys(_ text: String) -> [GlyphKey] {
-        text.map { character in
-            let units = Array(String(character).utf16)
-            var glyphs = [CGGlyph](repeating: 0, count: units.count)
-            CTFontGetGlyphsForCharacters(font as CTFont, units, &glyphs, units.count)
-            return GlyphKey(fontInstance: identifier, glyph: glyphs[0], scale: 2)
-        }
+@Test("Two layers that draw in the same turns keep the color pages of both")
+func layersDrawingInOneTurnKeepTheirPages() throws {
+    let atlas = try TestAtlas(pageBudget: 0, colorBudgetOf: TestAtlas.upperEmoji)
+    for _ in 0...GlyphAtlas.unusedFrameLimit {
+        let first = atlas.beginFrameInNextTurn()
+        _ = try atlas.emojiEntries(for: TestAtlas.upperEmoji, in: first)
+        first.noteCompleted()
+        let second = atlas.atlas.beginFrame(turn: atlas.turn)
+        _ = try atlas.emojiEntries(for: TestAtlas.lowerEmoji, in: second)
+        second.noteCompleted()
     }
-    let upper = keys("😀😁😂😃😄😅😆😇😈😉😊😋😌😍😎😏")
-    let lower = keys("🐶🐱🐭🐹🐰🦊🐻🐼🐨🐯🦁🐮🐷🐸🐵🐔")
-    let layers = [NSObject(), NSObject(), NSObject()]
-    let firstLayer = ObjectIdentifier(layers[0])
-    let secondLayer = ObjectIdentifier(layers[1])
-    let thirdLayer = ObjectIdentifier(layers[2])
-    let pageSide = 64
-    let pageBytes = pageSide * pageSide * 4
-    func wholePages(_ bytes: Int) -> Int {
-        (bytes + pageBytes - 1) / pageBytes * pageBytes
-    }
-    func makeAtlas() -> GlyphAtlas {
-        GlyphAtlas(
-            device: device,
-            cache: GlyphBitmapCache(fontInstances: fontInstances, totalCostLimit: 1 << 20),
-            grayBudget: 0,
-            colorBudget: 0,
-            pageSide: pageSide
-        )
-    }
-    func draw(_ keys: [GlyphKey], in atlas: GlyphAtlas) throws {
-        let commandBuffer = try #require(queue.makeCommandBuffer())
-        let frame = atlas.beginFrame(commandBuffer: commandBuffer)
-        for key in keys {
-            _ = try #require(atlas.entry(for: key, in: frame))
-        }
-        let completed = DispatchSemaphore(value: 0)
-        commandBuffer.addCompletedHandler { _ in completed.signal() }
-        commandBuffer.commit()
-        completed.wait()
-    }
-    let sizing = makeAtlas()
-    sizing.noteDrawableSize(width: 1 << 20, height: 1, of: firstLayer)
-    try draw(upper, in: sizing)
-    let upperBytes = sizing.colorAllocatedSize
-    try draw(lower, in: sizing)
-    let bothBytes = sizing.colorAllocatedSize
-    #expect(upperBytes < bothBytes)
-    let pixelsPerLayer = (bothBytes + 7) / 8
-
-    let shared = makeAtlas()
-    shared.noteDrawableSize(width: 1, height: 1, of: firstLayer)
-    shared.noteDrawableSize(width: pixelsPerLayer, height: 1, of: firstLayer)
-    shared.noteDrawableSize(width: pixelsPerLayer, height: 1, of: secondLayer)
-    try draw(upper, in: shared)
-    #expect(shared.colorBudget == wholePages(10 * pixelsPerLayer))
-    try draw(lower, in: shared)
-    try draw(upper, in: shared)
-    #expect(shared.evictionCount == 0)
-
-    let largestOnly = makeAtlas()
-    largestOnly.noteDrawableSize(width: pixelsPerLayer, height: 1, of: firstLayer)
-    try draw(upper, in: largestOnly)
-    try draw(lower, in: largestOnly)
-    try draw(upper, in: largestOnly)
-    #expect(largestOnly.evictionCount > 0)
-
-    shared.noteDrawableSize(width: 2 * pixelsPerLayer, height: 1, of: firstLayer)
-    shared.noteDrawablesRemoved(of: secondLayer)
-    shared.noteDrawableSize(width: pixelsPerLayer, height: 1, of: thirdLayer)
-    shared.noteDrawablesRemoved(of: thirdLayer)
-    try draw([], in: shared)
-    #expect(shared.colorBudget == wholePages(10 * pixelsPerLayer))
+    #expect(atlas.atlas.colorAllocatedSize > atlas.colorBudget)
+    #expect(atlas.atlas.evictionCount == 0)
 }
 
 @MainActor
-private struct TestAtlas {
+@Test("A frame that needs more color pages than the budget keeps every page it draws from")
+func framesOverTheBudgetKeepTheirPages() throws {
+    let atlas = try TestAtlas(pageBudget: 0, colorBudgetOf: TestAtlas.upperEmoji)
+    for _ in 0...GlyphAtlas.unusedFrameLimit {
+        let frame = atlas.beginFrameInNextTurn()
+        _ = try atlas.emojiEntries(for: TestAtlas.upperEmoji + TestAtlas.lowerEmoji, in: frame)
+        frame.noteCompleted()
+    }
+    #expect(atlas.atlas.colorAllocatedSize > atlas.colorBudget)
+    #expect(atlas.atlas.evictionCount == 0)
+}
+
+@MainActor
+@Test("Color pages that only measurement samples go back to the budget after the unused limit")
+func unusedColorPagesGoBackToTheBudget() throws {
+    let atlas = try TestAtlas(pageBudget: 0, colorBudgetOf: TestAtlas.upperEmoji)
+    let first = atlas.beginFrameInNextTurn()
+    let upperPages = Set(
+        try atlas.emojiEntries(for: TestAtlas.upperEmoji, in: first).compactMap(\.1.page)
+    )
+    first.noteCompleted()
+    let second = atlas.atlas.beginFrame(turn: atlas.turn)
+    _ = try atlas.emojiEntries(for: TestAtlas.lowerEmoji, in: second)
+    second.noteCompleted()
+    #expect(atlas.atlas.colorAllocatedSize > atlas.colorBudget)
+    for frameCount in 2...(GlyphAtlas.unusedFrameLimit + 1) {
+        let frame = atlas.beginFrameInNextTurn()
+        let isUnused = frameCount > GlyphAtlas.unusedFrameLimit
+        #expect((atlas.atlas.evictionCount > 0) == isUnused)
+        #expect((atlas.atlas.colorAllocatedSize <= atlas.colorBudget) == isUnused)
+        for page in upperPages {
+            #expect(atlas.atlas.texture(forPage: page, in: frame) != nil)
+        }
+        frame.noteCompleted()
+        let measurement = atlas.atlas.beginFrame()
+        _ = try atlas.emojiEntries(for: TestAtlas.lowerEmoji, in: measurement)
+        measurement.noteCompleted()
+    }
+}
+
+@MainActor
+private final class TestAtlas {
+    static let upperEmoji = "😀😁😂😃😄😅😆😇😈😉😊😋😌😍😎😏"
+    static let lowerEmoji = "🐶🐱🐭🐹🐰🦊🐻🐼🐨🐯🦁🐮🐷🐸🐵🐔"
+
     let atlas: GlyphAtlas
     let cache: GlyphBitmapCache
     let fontInstances: FontInstances
     let font = UIFont.systemFont(ofSize: 17)
+    let emojiFont: UIFont
     let scale = 2
     let pageSide = 96
+    let colorBudget: Int
+
+    /// The main run loop turn of the latest frame that ``beginFrameInNextTurn()`` started.
+    private(set) var turn: UInt64 = 0
 
     var pageBytes: Int {
         pageSide * pageSide
     }
 
-    init(pageBudget: Int, sharingCacheWith other: TestAtlas? = nil) throws {
+    /// Creates an atlas with a gray budget of whole pages and a color budget of exactly the
+    /// color pages that one frame of `colorBudgetText` fills in an atlas of its own.
+    init(
+        pageBudget: Int,
+        colorBudgetOf colorBudgetText: String? = nil,
+        sharingCacheWith other: TestAtlas? = nil
+    ) throws {
         let device = try #require(MTLCreateSystemDefaultDevice())
         fontInstances = other?.fontInstances ?? FontInstances()
         cache =
             other?.cache
             ?? GlyphBitmapCache(fontInstances: fontInstances, totalCostLimit: 1 << 20)
+        emojiFont = try #require(UIFont(name: "AppleColorEmoji", size: 12))
+        var colorBudget = 0
+        if let colorBudgetText {
+            let sizing = GlyphAtlas(
+                device: device,
+                cache: GlyphBitmapCache(fontInstances: fontInstances, totalCostLimit: 1 << 20),
+                pageSide: pageSide
+            )
+            let frame = sizing.beginFrame(turn: 1)
+            for key in Self.keys(for: colorBudgetText, in: emojiFont, fontInstances, scale) {
+                _ = try #require(sizing.entry(for: key, in: frame))
+            }
+            colorBudget = sizing.colorAllocatedSize
+        }
+        self.colorBudget = colorBudget
         atlas = GlyphAtlas(
             device: device,
             cache: cache,
             grayBudget: pageBudget * pageSide * pageSide,
-            colorBudget: 0,
+            colorBudget: colorBudget,
             pageSide: pageSide
         )
+    }
+
+    /// Starts a frame that draws in the turn after the latest one.
+    func beginFrameInNextTurn() -> GlyphAtlasFrame {
+        turn += 1
+        return atlas.beginFrame(turn: turn)
+    }
+
+    /// Starts and completes frames that sample nothing, each in a turn of its own.
+    func drawEmptyFrames(_ count: Int) {
+        for _ in 0..<count {
+            beginFrameInNextTurn().noteCompleted()
+        }
+    }
+
+    func emojiEntries(for text: String, in frame: GlyphAtlasFrame) throws -> [(
+        GlyphKey, GlyphAtlas.Entry
+    )] {
+        try Self.keys(for: text, in: emojiFont, fontInstances, scale).map { key in
+            (key, try #require(atlas.entry(for: key, in: frame)))
+        }
+    }
+
+    private static func keys(
+        for text: String,
+        in font: UIFont,
+        _ fontInstances: FontInstances,
+        _ scale: Int
+    ) -> [GlyphKey] {
+        let identifier = fontInstances.identifier(for: font)
+        return text.map { character in
+            let units = Array(String(character).utf16)
+            var glyphs = [CGGlyph](repeating: 0, count: units.count)
+            CTFontGetGlyphsForCharacters(font as CTFont, units, &glyphs, units.count)
+            return GlyphKey(fontInstance: identifier, glyph: glyphs[0], scale: UInt8(scale))
+        }
     }
 
     func entries(for text: String, in frame: GlyphAtlasFrame) throws -> [(

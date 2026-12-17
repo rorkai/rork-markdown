@@ -19,8 +19,8 @@ These budgets are set before the prototype runs, so that the numbers judge the d
 | Text against a UIKit view beside it | 0 frames apart |
 | Time to the first text of a reply, end to end | No later than today's renderer |
 | Font setup, as the first layout after launch minus the same layout repeated | At most 2 ms |
-| Gray atlas | At most 4 MB, in pages of 512 by 512 pixels, and above it only while frames in flight pin pages |
-| Color atlas | At most the larger of 8 MB and a quarter more than the bytes of one drawable of every layer that draws with the atlas, rounded up to whole pages of 512 by 512 pixels, and above it only while frames in flight pin pages. The [measurement](#color-atlas) sets the quarter. |
+| Gray atlas | 4 MB, in pages of 512 by 512 pixels. The atlas stays above it only with pages that a frame drew from in the last 120 rendered frames or that a frame in flight samples. |
+| Color atlas | 8 MB, in pages of 512 by 512 pixels, above which the gray atlas's rule applies. The [measurement](#atlas-page-age) sets the age. |
 | Layout of a reply on one core | No slower than TextKit |
 
 ### Streaming sizes
@@ -314,9 +314,24 @@ A test on the iOS 27.2 simulator laid out replies at the largest accessibility t
 | The same with a space after each emoji | 118 glyphs, 10.6 MB in 15 pages | 154 glyphs, 13.8 MB in 20 pages | 502 glyphs, 20.7 MB in 31 pages |
 | A list with an emoji in each item, and after each list a paragraph with a family, flags, skin tones and keycaps | 15 glyphs, 1.3 MB in 2 pages | 16 glyphs, 1.3 MB in 2 pages | 25 glyphs, 1.0 MB in 2 pages |
 
-Every glyph in the first two replies is a distinct emoji, so a reply that repeats emoji or puts words between them needs fewer pages. The densest stretch needed 1.14 to 1.19 times the bytes of the drawable in color pages. With the color bound a quarter above the drawable and rounded up to whole pages, at 21 MB, 26 MB and 40 MB, no frame evicted a page. With the fixed bound of 8 MB that `main` had, each later frame of the densest reply evicted 11 to 29 pages and rasterized their glyphs again.
+Every glyph in the first two replies is a distinct emoji, so a reply that repeats emoji or puts words between them needs fewer pages. A dense frame at the largest text size therefore needs 19 to 37 color pages, two to five times the color budget. With the fixed bound of 8 MB that `main` had, each later frame of the densest reply evicted 11 to 29 pages and rasterized their glyphs again. The atlas now keeps every page that frames keep drawing from, so no frame evicted a page.
 
-The pages hold more than the bitmaps. The atlas fills each page in rows, and a bitmap goes into a row that is at most a third taller than the bitmap. Space stays empty above shorter bitmaps, at the end of each row and below the last row that fits. In the first two replies that left 29 to 33 percent of the pages' area empty, which is why 13.3 MB of bitmaps needed 19 pages. The count also depends on the order in which glyphs arrive. The renderer places them in the order of the text, so the counts above come out the same in every run. An earlier version of the test placed them in the random order of a Swift set instead, and two of its runs differed by a page. That variation comes from the random order alone, so it does not eat into the two to three pages that each bound holds above these counts.
+The pages hold more than the bitmaps. The atlas fills each page in rows, and a bitmap goes into a row that is at most a third taller than the bitmap. Space stays empty above shorter bitmaps, at the end of each row and below the last row that fits. In the first two replies that left 29 to 33 percent of the pages' area empty, which is why 13.3 MB of bitmaps needed 19 pages. The renderer places glyphs in the order of the text, so the counts above come out the same in every run.
+
+## Atlas page age
+
+A build of the benchmark app logged, for each page that a frame drew from, how many rendered frames had passed since a frame last drew from it, on the iOS 26.1 simulator (2026-12-17). It ran the five motions that [Staying in step with UIKit](TextEngine.md#staying-in-step-with-uikit) lists, the benchmark's scrolls and two of its streamed replies. A last run scrolled down and back up through 40 paragraphs of 108 distinct emoji each. On `main`, a block that holds an emoji keeps its tiles, so for that run only, the build let such blocks draw from runs.
+
+| Run | Rendered frames | Pages drawn from again | Longest gap in rendered frames |
+| --- | --- | --- | --- |
+| The five motions | 89 | 150 | 8 |
+| Scroll through the conversation | 288 | 490 | 25 |
+| Scroll through the 318 KB reply | 265 | 593 | 50 |
+| The 318 KB reply streamed | 245 | 573 | 29 |
+| Japanese and Burmese streamed | 176 | 351 | 156 |
+| The emoji reply scrolled | 76 | 1,201 | 6 |
+
+A page in use came back within 50 rendered frames in every run. The one longer gap was a single page among 351 that the Japanese and Burmese stream returned to after 156 frames. The atlas waits 120 rendered frames, more than twice the longest gap of a page in use. That is one second when every refresh at 120 Hz draws. In the drag on the phone the layer drew 39 times in 2 seconds, so a page lasts about 6 seconds of dragging. The emoji reply held 19 MB of color pages and evicted none. A memory warning brought it to 8.0 MB, and so did a move to the background in another run.
 
 ## Prototype
 
