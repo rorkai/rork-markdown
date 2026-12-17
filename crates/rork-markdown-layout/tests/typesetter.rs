@@ -2067,6 +2067,8 @@ fn tabs_at_the_end_of_a_line_hang_only_between_line_ends() -> Result<(), Box<dyn
     };
     assert_eq!(ranges("a\t\u{2007}")?, [(0, 3)]);
     assert_eq!(ranges("a\u{202F}\t")?, [(0, 3)]);
+    assert_eq!(ranges("a\t\u{34F}")?, [(0, 3)]);
+    assert_eq!(ranges("a\t\u{FE0E}")?, [(0, 3)]);
     let fonts = [TestFont::new(&[("a", 600), (" ", 278), ("-\u{2010}", 600)]).instance()?];
     let text = format!("\ta{}\t", "\u{2061}\u{AD}".repeat(17));
     let groups = laid_out(&text, &one_run(&text), &fonts, &width(36.0))?;

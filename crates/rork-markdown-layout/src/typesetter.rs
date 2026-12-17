@@ -4159,9 +4159,15 @@ fn vertical_metrics(model: &model::Font) -> (f64, f64, f64) {
 
 /// Whether `character` can stand among the tabs and whitespace at the end of a line's content
 /// that hang or move the pen no further than the width together, as in TextKit 2. Besides a tab
-/// and the characters that hang, these are the figure space and the narrow no-break space.
+/// and the characters that hang, these are the figure space, the narrow no-break space, and the
+/// nonspacing marks that shaping hides because they are default ignorable code points, such as
+/// U+034F and the variation selectors.
 fn is_tab_whitespace(character: char) -> bool {
-    matches!(character, '\t' | '\u{2007}' | '\u{202F}') || hangs(character)
+    matches!(character, '\t' | '\u{2007}' | '\u{202F}')
+        || hangs(character)
+        || CodePointMapData::<GeneralCategory>::new().get(character)
+            == GeneralCategory::NonspacingMark
+            && CodePointSetData::new::<DefaultIgnorableCodePoint>().contains(character)
 }
 
 /// Whether a character hangs past the end of a line when only such characters follow it.
