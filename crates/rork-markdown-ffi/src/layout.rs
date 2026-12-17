@@ -618,7 +618,7 @@ impl Source {
             owner: table.owner,
             source: Arc::clone(self),
         };
-        (!table.bytes.is_null()).then(|| Arc::new(table) as TableData)
+        (!table.bytes.is_null()).then(|| TableData::from_owner(table))
     }
 
     /// Releases `pointer` through `release` unless either is null.
