@@ -11,8 +11,9 @@ package import UIKit
 ///
 /// The state is the core's fallback provider. For a grapheme cluster that the font of its run
 /// cannot show, the core asks for the font that `CTFontCreateForStringWithLanguage` picks, and
-/// for the fonts of the run font's `CTFontCopyDefaultCascadeListForLanguages`. The state adds
-/// each font that it gives the core, unless it holds an equal font already.
+/// for the fonts of the run font's cascade list. That list holds the fonts of the run font's
+/// `kCTFontCascadeListAttribute`, then those of `CTFontCopyDefaultCascadeListForLanguages`. The
+/// state adds each font that it gives the core, unless it holds an equal font already.
 package final class CoreFontState: Sendable {
     /// A call that the core refused or that failed inside the core.
     package enum Failure: Error, Equatable {
@@ -245,15 +246,24 @@ package final class CoreFontState: Sendable {
     /// Returns the index of the font at `position` of the cascade list of the font at `base`, with
     /// that font's size and matrix.
     ///
-    /// The fonts of the list have no matrix of their own, and `CTFontCreateForStringWithLanguage`
-    /// gives its font the matrix of the font it starts from (iOS 27.2 simulator, 2026-12-17).
+    /// The list starts with the fonts that the font's descriptor holds under
+    /// `kCTFontCascadeListAttribute`, which `CTFontCopyDefaultCascadeListForLanguages` leaves out,
+    /// and goes on with that function's list. TextKit gives 中 followed by U+0301 in Helvetica Neue
+    /// whose descriptor lists PingFang SC and Hiragino Mincho W6 the second of them, where the
+    /// default list would give Hiragino Sans. The fonts of the list have no matrix of their own,
+    /// and `CTFontCreateForStringWithLanguage` gives its font the matrix of the font it starts from
+    /// (iOS 27.2 simulator, 2026-12-17).
     private func cascadeFont(at position: Int, base: UInt16, language: String?) -> UInt16? {
         guard let font = font(at: base) else {
             return nil
         }
         let languages = language.map { [$0] as CFArray }
-        let list = CTFontCopyDefaultCascadeListForLanguages(font, languages) as? [CTFontDescriptor]
-        guard let list, list.indices.contains(position) else {
+        let descriptor = CTFontCopyFontDescriptor(font)
+        let own = CTFontDescriptorCopyAttribute(descriptor, kCTFontCascadeListAttribute)
+        let defaults = CTFontCopyDefaultCascadeListForLanguages(font, languages)
+        let list =
+            (own as? [CTFontDescriptor] ?? []) + (defaults as? [CTFontDescriptor] ?? [])
+        guard list.indices.contains(position) else {
             return nil
         }
         var matrix = CTFontGetMatrix(font)

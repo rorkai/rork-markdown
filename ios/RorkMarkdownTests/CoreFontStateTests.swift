@@ -577,6 +577,10 @@ struct FallbackSample: CustomTestStringConvertible, Sendable {
     /// holds no character set.
     var characterSet: String? = nil
 
+    /// The PostScript names of the fonts that the descriptor of the font lists as its cascade
+    /// list, or nil for a descriptor that lists none.
+    var cascade: [String]? = nil
+
     /// Whether the core shapes the text into the glyph ids of Core Text.
     ///
     /// HarfRust shapes U+FE0E into a blank glyph of its own in a font that lists no sequence for
@@ -642,6 +646,12 @@ struct FallbackSample: CustomTestStringConvertible, Sendable {
         ),
         FallbackSample(name: "a bare smiling face in Menlo", text: "☺", font: "Menlo-Regular"),
         FallbackSample(
+            name: "Han with a combining acute accent in a font with its own cascade list",
+            text: "中\u{301}",
+            font: "HelveticaNeue",
+            cascade: ["PingFangSC-Regular", "HiraMinProN-W6"]
+        ),
+        FallbackSample(
             name: "a gear in text presentation after a playing card",
             text: "🂡⚙︎",
             shapesLikeCoreText: false
@@ -696,13 +706,22 @@ func fallbackPicksTheFontsOfTextKit(sample: FallbackSample) throws {
     let named =
         try sample.font.map { try #require(UIFont(name: $0, size: 17)) }
         ?? UIFont.systemFont(ofSize: 17)
+    let cascaded =
+        sample.cascade.map { names in
+            UIFont(
+                descriptor: named.fontDescriptor.addingAttributes([
+                    .cascadeList: names.map { UIFontDescriptor(name: $0, size: 17) }
+                ]),
+                size: 17
+            )
+        } ?? named
     let regular =
         sample.characterSet.map { characters in
             let limit = [
                 UIFontDescriptor.AttributeName.characterSet: CharacterSet(charactersIn: characters)
             ]
-            return UIFont(descriptor: named.fontDescriptor.addingAttributes(limit), size: 17)
-        } ?? named
+            return UIFont(descriptor: cascaded.fontDescriptor.addingAttributes(limit), size: 17)
+        } ?? cascaded
     let bold = UIFont.boldSystemFont(ofSize: 17)
     let text = sample.text
     let given = NSMutableAttributedString(string: text, attributes: [.font: regular])

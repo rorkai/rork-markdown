@@ -96,8 +96,9 @@ pub trait FallbackProvider {
     fn fallback_font(&mut self, base: u16, language: Option<&str>, cluster: &str) -> Option<u16>;
 
     /// Returns the index of the font at `position`, counting from 0, of the font list that the
-    /// platform falls back through from the font at `base`, as Core Text's
-    /// `CTFontCopyDefaultCascadeListForLanguages` gives the list, or `None` past its end.
+    /// platform falls back through from the font at `base`, or `None` past its end. On iOS the list
+    /// starts with the fonts of the base font's `kCTFontCascadeListAttribute` and goes on with
+    /// those of `CTFontCopyDefaultCascadeListForLanguages`.
     ///
     /// The layout asks about the positions in order from 0 until a font covers the cluster, this
     /// method returns `None` or it has asked about 256 positions. It passes over a position whose

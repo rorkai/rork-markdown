@@ -268,8 +268,10 @@ typedef bool (*RmdFallbackFontCallback)(void *context,
                                         uint16_t *out_font);
 
 /**
- * Gives one font of a base font's cascade list, as `CTFontCopyDefaultCascadeListForLanguages`
- * gives the list.
+ * Gives one font of a base font's cascade list, the fonts that Core Text falls back through.
+ *
+ * On iOS the list starts with the fonts of the base font's `kCTFontCascadeListAttribute` and goes
+ * on with those of `CTFontCopyDefaultCascadeListForLanguages`, which leaves the attribute out.
  *
  * `base_font` and `language` are as in `RmdFallbackFontCallback`, and `position` counts the
  * fonts of the list from 0. `out_font` points to a `uint16_t` of the core that it has set to 0.
