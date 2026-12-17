@@ -179,6 +179,7 @@ func releasedAtlasesReturnTheirGlyphsToPrefetching() throws {
 @Test("Two layers that share the atlas keep the color pages that both of their frames sample")
 func colorBudgetCoversEveryLayer() throws {
     let device = try #require(MTLCreateSystemDefaultDevice())
+    let queue = try #require(device.makeCommandQueue())
     let fontInstances = FontInstances()
     let font = try #require(UIFont(name: "AppleColorEmoji", size: 12))
     let identifier = fontInstances.identifier(for: font)
@@ -196,21 +197,30 @@ func colorBudgetCoversEveryLayer() throws {
     let firstLayer = ObjectIdentifier(layers[0])
     let secondLayer = ObjectIdentifier(layers[1])
     let thirdLayer = ObjectIdentifier(layers[2])
+    let pageSide = 64
+    let pageBytes = pageSide * pageSide * 4
+    func wholePages(_ bytes: Int) -> Int {
+        (bytes + pageBytes - 1) / pageBytes * pageBytes
+    }
     func makeAtlas() -> GlyphAtlas {
         GlyphAtlas(
             device: device,
             cache: GlyphBitmapCache(fontInstances: fontInstances, totalCostLimit: 1 << 20),
             grayBudget: 0,
             colorBudget: 0,
-            pageSide: 64
+            pageSide: pageSide
         )
     }
     func draw(_ keys: [GlyphKey], in atlas: GlyphAtlas) throws {
-        let frame = atlas.beginFrame()
+        let commandBuffer = try #require(queue.makeCommandBuffer())
+        let frame = atlas.beginFrame(commandBuffer: commandBuffer)
         for key in keys {
             _ = try #require(atlas.entry(for: key, in: frame))
         }
-        frame.noteCompleted()
+        let completed = DispatchSemaphore(value: 0)
+        commandBuffer.addCompletedHandler { _ in completed.signal() }
+        commandBuffer.commit()
+        completed.wait()
     }
     let sizing = makeAtlas()
     sizing.noteDrawableSize(width: 1 << 20, height: 1, of: firstLayer)
@@ -225,8 +235,8 @@ func colorBudgetCoversEveryLayer() throws {
     shared.noteDrawableSize(width: 1, height: 1, of: firstLayer)
     shared.noteDrawableSize(width: pixelsPerLayer, height: 1, of: firstLayer)
     shared.noteDrawableSize(width: pixelsPerLayer, height: 1, of: secondLayer)
-    #expect(shared.colorBudget == 10 * pixelsPerLayer)
     try draw(upper, in: shared)
+    #expect(shared.colorBudget == wholePages(10 * pixelsPerLayer))
     try draw(lower, in: shared)
     try draw(upper, in: shared)
     #expect(shared.evictionCount == 0)
@@ -238,9 +248,12 @@ func colorBudgetCoversEveryLayer() throws {
     try draw(upper, in: largestOnly)
     #expect(largestOnly.evictionCount > 0)
 
+    shared.noteDrawableSize(width: 2 * pixelsPerLayer, height: 1, of: firstLayer)
     shared.noteDrawablesRemoved(of: secondLayer)
     shared.noteDrawableSize(width: pixelsPerLayer, height: 1, of: thirdLayer)
-    #expect(shared.colorBudget == 10 * pixelsPerLayer)
+    shared.noteDrawablesRemoved(of: thirdLayer)
+    try draw([], in: shared)
+    #expect(shared.colorBudget == wholePages(10 * pixelsPerLayer))
 }
 
 @MainActor

@@ -72,10 +72,11 @@ package final class GlyphAtlas {
     private let cache: GlyphBitmapCache
     private let grayBudget: Int
 
-    /// The bytes that color pages keep after a frame starts.
+    /// The bytes that color pages keep after a frame starts, a whole number of color pages.
     ///
-    /// It starts at the value passed to the initializer, and ``noteDrawableSize(width:height:of:)``
-    /// raises it. It never shrinks.
+    /// It starts at the value passed to the initializer, and ``beginFrame(commandBuffer:)``
+    /// raises it from the sizes that ``noteDrawableSize(width:height:of:)`` records. It never
+    /// shrinks.
     package private(set) var colorBudget: Int
 
     /// The pixels of one drawable of each layer that draws with the atlas, by the layer's identity.
@@ -99,21 +100,23 @@ package final class GlyphAtlas {
     ///   - cache: The cache that hands over glyph bitmaps and learns which glyphs left the atlas,
     ///     including every glyph the atlas still holds when it is released.
     ///   - grayBudget: The bytes that gray pages keep after a frame starts.
-    ///   - colorBudget: The bytes that color pages keep after a frame starts, until
-    ///     ``noteDrawableSize(width:height:of:)`` raises it.
+    ///   - colorBudget: The fewest bytes that color pages keep after a frame starts, rounded up
+    ///     to whole color pages. The drawables that ``noteDrawableSize(width:height:of:)``
+    ///     records can raise it, and a few color glyphs of heading size fill a page well before
+    ///     their bytes do.
     ///   - pageSide: The width and height of a page in pixels. A glyph wider or taller than that
     ///     gets a page of exactly its own width and height.
     package init(
         device: any MTLDevice,
         cache: GlyphBitmapCache,
         grayBudget: Int = 4 << 20,
-        colorBudget: Int = 0,
+        colorBudget: Int = 8 << 20,
         pageSide: Int = 512
     ) {
         self.device = device
         self.cache = cache
         self.grayBudget = grayBudget
-        self.colorBudget = colorBudget
+        self.colorBudget = Self.wholePages(of: colorBudget, pageSide: pageSide)
         self.pageSide = pageSide
     }
 
@@ -121,15 +124,16 @@ package final class GlyphAtlas {
         cache.noteEvicted(entries.keys)
     }
 
-    /// Records the size of a layer's drawables, and raises the color budget to a quarter more
-    /// than the bytes of one drawable of every layer that the atlas records, if it is lower.
+    /// Records the size of a layer's drawables, which the color budget counts from the next
+    /// ``beginFrame(commandBuffer:)`` on.
     ///
     /// Layers that share the atlas draw in frames of their own, so the glyphs of all of them are
     /// the pages that their next frames sample again. A drawable full of distinct emoji at the
     /// largest text size needed 1.1 to 1.2 times its bytes in color pages, counted at 4 bytes a
-    /// pixel as the pages store them. The budget therefore counts 5 bytes for each pixel. It
+    /// pixel as the pages store them. A frame start therefore raises the budget to 5 bytes for
+    /// each pixel of one drawable of every recorded layer, rounded up to whole pages. The budget
     /// follows the drawables rather than the screen, so it also fits Split View, Stage Manager
-    /// and an external display. It never shrinks, and pages stay until a frame start evicts them.
+    /// and an external display.
     ///
     /// - Parameters:
     ///   - width: The drawable's width in pixels.
@@ -143,19 +147,11 @@ package final class GlyphAtlas {
             return
         }
         drawablePixels[layer] = pixels
-        var total = 0
-        for value in drawablePixels.values {
-            let (sum, overflow) = total.addingReportingOverflow(value)
-            total = overflow ? Int.max : sum
-        }
-        let (budget, budgetOverflow) = total.multipliedReportingOverflow(by: 5)
-        colorBudget = max(colorBudget, budgetOverflow ? Int.max : budget)
     }
 
     /// Forgets the drawables of a layer that no longer draws with the atlas.
     ///
-    /// The color budget stays as it is, and the next ``noteDrawableSize(width:height:of:)``
-    /// counts the layer no longer.
+    /// The color budget stays as it is, and later frame starts no longer count the layer.
     ///
     /// - Parameter layer: The identity that the layer's sizes were recorded with.
     package func noteDrawablesRemoved(of layer: ObjectIdentifier) {
@@ -168,10 +164,16 @@ package final class GlyphAtlas {
     /// the GPU completes the buffer. A buffer made with
     /// `makeCommandBufferWithUnretainedReferences()` therefore never samples a released texture.
     ///
+    /// Before it evicts, the frame start raises the color budget from the drawable sizes that
+    /// ``noteDrawableSize(width:height:of:)`` recorded. Drawing starts after layout, so a layer
+    /// that grows before another leaves in the same layout pass does not raise the budget to a
+    /// sum that no frame draws.
+    ///
     /// - Parameter commandBuffer: The command buffer that the frame's drawing goes into. Commit
     ///   it, or the pages that the frame samples stay in the atlas for good.
     /// - Returns: The frame to pass to ``entry(for:in:)``.
     package func beginFrame(commandBuffer: any MTLCommandBuffer) -> GlyphAtlasFrame {
+        raiseColorBudget()
         let frame = beginFrame()
         commandBuffer.addCompletedHandler { [self] _ in
             withExtendedLifetime(self) {
@@ -200,6 +202,29 @@ package final class GlyphAtlas {
         nextFrame += 1
         framesInFlight.insert(nextFrame)
         return GlyphAtlasFrame(serial: nextFrame, completions: completions)
+    }
+
+    private func raiseColorBudget() {
+        var pixels = 0
+        for value in drawablePixels.values {
+            let (sum, overflow) = pixels.addingReportingOverflow(value)
+            pixels = overflow ? Int.max : sum
+        }
+        let (bytes, overflow) = pixels.multipliedReportingOverflow(by: 5)
+        colorBudget = max(
+            colorBudget,
+            Self.wholePages(of: overflow ? Int.max : bytes, pageSide: pageSide)
+        )
+    }
+
+    private static func wholePages(of bytes: Int, pageSide: Int) -> Int {
+        let pageBytes = pageSide * pageSide * 4
+        guard bytes > 0, pageBytes > 0 else {
+            return max(0, bytes)
+        }
+        let pages = bytes / pageBytes + (bytes % pageBytes == 0 ? 0 : 1)
+        let (rounded, overflow) = pages.multipliedReportingOverflow(by: pageBytes)
+        return overflow ? Int.max : rounded
     }
 
     /// Returns where a glyph lies in the atlas, and copies its bitmap in if the atlas lacks it.
