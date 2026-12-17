@@ -754,9 +754,9 @@ fn mark_leading_cluster(
         .find(|&(_, character)| !shaping_hides(character))
     {
         Some((offset, character)) if is_mark(character) => offset + character.len_utf8(),
+        None => shaped.len(),
         _ if !starts_with_mark => 0,
         Some((offset, _)) => offset,
-        None => shaped.len(),
     };
     let prefix_end = u32::try_from(base + prefix_end).map_err(|_| Error::InvalidRange)?;
     for glyph in &mut glyphs[start..] {
@@ -876,14 +876,15 @@ fn substitutes_glyphs(font: &Font) -> bool {
 
 /// Returns the byte offset in `text` of a nonspacing or enclosing mark that follows nothing but
 /// characters that are [`hidden_before_mark`] in `font`, at most [`HIDDEN_REACH`] of them, with
-/// the mark and how many such characters come before it.
+/// the mark and how many such characters come before it. A mark that [`shaping_hides`], such as a
+/// variation selector that the font maps, ends the search and is no such mark.
 fn leading_mark(font: &Font, text: &str) -> Option<(usize, char, usize)> {
     let (hidden, (offset, character)) = text
         .char_indices()
         .take(HIDDEN_REACH + 1)
         .enumerate()
         .find(|&(_, (_, character))| !hidden_before_mark(font, character))?;
-    is_mark(character).then_some((offset, character, hidden))
+    (is_mark(character) && !shaping_hides(character)).then_some((offset, character, hidden))
 }
 
 /// Returns whether `character` is a nonspacing or enclosing mark.

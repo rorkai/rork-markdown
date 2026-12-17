@@ -659,6 +659,65 @@ fn a_hidden_mark_that_starts_a_range_is_unsafe_to_concatenate_up_to_the_text_aft
 }
 
 #[test]
+fn a_range_of_hidden_characters_before_a_mark_is_unsafe_to_concatenate() {
+    let instance = FontInstance::with_point_size(
+        font(
+            character_map(&[(
+                (3, 10),
+                format_12(&[(0x0301, 1), (u32::from('a'), 2), (u32::from(' '), 3)]),
+            )]),
+            Vec::new(),
+        )
+        .expect("the font has a character map"),
+        10.0,
+    );
+    let text = "\u{200B}\u{200B}\u{200B}\u{301}a";
+    let mut glyphs = Vec::new();
+    shape(
+        &instance,
+        text,
+        0..6,
+        &properties(WritingDirection::LeftToRight, *b"Latn"),
+        &mut glyphs,
+    )
+    .expect("the text shapes");
+    assert_eq!(glyphs.len(), 2);
+    assert!(glyphs.iter().all(|glyph| glyph.unsafe_to_concat));
+}
+
+#[test]
+fn a_selector_that_the_font_maps_is_no_leading_mark_in_right_to_left_text() {
+    let instance = FontInstance::with_point_size(
+        font(
+            character_map(&[(
+                (3, 10),
+                format_12(&[(0x05D0, 1), (u32::from(' '), 2), (0xFE0E, 3)]),
+            )]),
+            Vec::new(),
+        )
+        .expect("the font has a character map"),
+        10.0,
+    );
+    let text = "\u{200B}\u{FE0E}  \u{5D0}";
+    let mut glyphs = Vec::new();
+    shape(
+        &instance,
+        text,
+        0..text.len(),
+        &properties(WritingDirection::RightToLeft, *b"Hebr"),
+        &mut glyphs,
+    )
+    .expect("the text shapes");
+    let after_selector = glyphs.iter().filter(|glyph| glyph.cluster >= 6);
+    assert_eq!(after_selector.clone().count(), 3);
+    assert!(
+        after_selector
+            .into_iter()
+            .all(|glyph| !glyph.unsafe_to_concat)
+    );
+}
+
+#[test]
 fn a_hidden_character_that_starts_a_range_before_a_letter_stays_safe_to_concatenate() {
     let instance = FontInstance::with_point_size(
         font(
