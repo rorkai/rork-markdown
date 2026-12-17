@@ -22,8 +22,8 @@ const RULE_THICKNESS: f64 = 0.04;
 /// LaTeX's `\doublerulesep`, the distance from one rule to the next of a pair, 2 points.
 const DOUBLE_RULE_SPACE: f64 = 0.2;
 
-/// The height and depth of the strut in each row of an `array` and of amsmath's alignments of
-/// lines, 0.7 and 0.3 of a 12 point `\baselineskip`.
+/// The height and depth of the strut in each row of an `array`, of amsmath's alignments of lines
+/// and of mathtools' cases, 0.7 and 0.3 of a 12 point `\baselineskip`.
 const STRUT: (f64, f64) = (0.84, 0.36);
 
 /// The `\arraystretch` of amsmath's `cases`, which makes its strut taller and deeper.
@@ -33,7 +33,7 @@ const CASES_STRETCH: f64 = 1.2;
 /// 10 points.
 const PAIR_SPACE: f64 = 1.0;
 
-/// The `\quad` between the two columns of `cases`.
+/// The `\quad` between the two columns of `cases` and of mathtools' cases.
 const QUAD: f64 = 1.0;
 
 /// amsmath's `\thickspace` in text, the space between the columns of `smallmatrix`.
@@ -57,16 +57,19 @@ impl LineSpacing {
     /// Returns the spacing of the rows of an alignment of `kind`, in points of `em`.
     ///
     /// LaTeX's `array` sets `\baselineskip` and `\lineskip` to zero, so its rows touch. amsmath
-    /// spreads its alignments of lines by `\jot`, 3 points, which makes their `\baselineskip`
-    /// 15 points, their `\lineskip` 4 and their `\lineskiplimit` 3. `smallmatrix` sets a
-    /// `\baselineskip` of 6 points and a `\lineskip` and `\lineskiplimit` of 1.5.
+    /// spreads its alignments of lines by `\jot`, 3 points, as mathtools spreads its cases, which
+    /// makes their `\baselineskip` 15 points, their `\lineskip` 4 and their `\lineskiplimit` 3.
+    /// `smallmatrix` sets a `\baselineskip` of 6 points and a `\lineskip` and `\lineskiplimit` of
+    /// 1.5.
     fn of(kind: AlignmentKind, em: f64) -> Self {
         let (baseline_skip, line_skip, line_skip_limit) = match kind {
             AlignmentKind::Matrix | AlignmentKind::Array | AlignmentKind::Cases => (0.0, 0.0, 0.0),
             AlignmentKind::SmallMatrix => (0.6, 0.15, 0.15),
-            AlignmentKind::Aligned | AlignmentKind::AlignedAt | AlignmentKind::Gathered => {
-                (1.5, 0.4, 0.3)
-            }
+            AlignmentKind::Aligned
+            | AlignmentKind::AlignedAt
+            | AlignmentKind::Gathered
+            | AlignmentKind::Equation
+            | AlignmentKind::MathtoolsCases => (1.5, 0.4, 0.3),
         };
         Self {
             baseline_skip: baseline_skip * em,
@@ -351,29 +354,33 @@ fn strut(kind: AlignmentKind) -> (f64, f64) {
         | AlignmentKind::Array
         | AlignmentKind::Aligned
         | AlignmentKind::AlignedAt
-        | AlignmentKind::Gathered => STRUT,
+        | AlignmentKind::Gathered
+        | AlignmentKind::Equation
+        | AlignmentKind::MathtoolsCases => STRUT,
     }
 }
 
 /// Returns the space in ems before and after the cells of a column.
 ///
-/// An `array` puts `\arraycolsep` on each side of every column, and a matrix drops it at the
-/// outer edges, as amsmath's negative `\arraycolsep` around the matrix does. `smallmatrix` puts
+/// An `array` puts `\arraycolsep` on each side of every column, and a matrix drops it at the outer
+/// edges, as amsmath's negative `\arraycolsep` around the matrix does. `smallmatrix` puts
 /// `\thickspace` before each column but the first. `cases` puts a quad after its first column,
-/// whose template holds it, so the quad stays when no row has a second cell.
-/// `aligned` puts `\minalignsep` before each pair of columns but the first, because amsmath
+/// whose template holds it, so the quad stays when no row has a second cell. mathtools' cases put
+/// the quad at the start of the second column's template instead, so it comes only with a second
+/// column. `aligned` puts `\minalignsep` before each pair of columns but the first, because amsmath
 /// takes the space after the last pair back, and `alignedat` puts nothing between its pairs.
 fn column_spaces(kind: AlignmentKind, column: usize, columns: usize) -> (f64, f64) {
     let first = column == 0;
     let last = column + 1 == columns;
     let inner = |edge: bool, space: f64| if edge { 0.0 } else { space };
     match kind {
-        AlignmentKind::Matrix | AlignmentKind::Gathered => {
+        AlignmentKind::Matrix | AlignmentKind::Gathered | AlignmentKind::Equation => {
             (inner(first, COLUMN_SPACE), inner(last, COLUMN_SPACE))
         }
         AlignmentKind::SmallMatrix => (inner(first, THICK_SPACE), 0.0),
         AlignmentKind::Array => (COLUMN_SPACE, COLUMN_SPACE),
         AlignmentKind::Cases => (0.0, if first { QUAD } else { 0.0 }),
+        AlignmentKind::MathtoolsCases => (if column == 1 { QUAD } else { 0.0 }, 0.0),
         AlignmentKind::Aligned if column.is_multiple_of(2) => (inner(first, PAIR_SPACE), 0.0),
         AlignmentKind::Aligned | AlignmentKind::AlignedAt => (0.0, 0.0),
     }
@@ -382,9 +389,10 @@ fn column_spaces(kind: AlignmentKind, column: usize, columns: usize) -> (f64, f6
 /// Returns how the cells of a column align.
 fn column_alignment(alignment: &Alignment, column: usize) -> ColumnAlignment {
     match alignment.kind {
-        AlignmentKind::Matrix | AlignmentKind::SmallMatrix | AlignmentKind::Gathered => {
-            ColumnAlignment::Center
-        }
+        AlignmentKind::Matrix
+        | AlignmentKind::SmallMatrix
+        | AlignmentKind::Gathered
+        | AlignmentKind::Equation => ColumnAlignment::Center,
         AlignmentKind::Array => alignment
             .columns
             .get(column)
@@ -392,8 +400,9 @@ fn column_alignment(alignment: &Alignment, column: usize) -> ColumnAlignment {
         AlignmentKind::Aligned | AlignmentKind::AlignedAt if column.is_multiple_of(2) => {
             ColumnAlignment::Right
         }
-        AlignmentKind::Cases | AlignmentKind::Aligned | AlignmentKind::AlignedAt => {
-            ColumnAlignment::Left
-        }
+        AlignmentKind::Cases
+        | AlignmentKind::MathtoolsCases
+        | AlignmentKind::Aligned
+        | AlignmentKind::AlignedAt => ColumnAlignment::Left,
     }
 }

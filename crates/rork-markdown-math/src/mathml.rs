@@ -1198,12 +1198,16 @@ fn strut(kind: AlignmentKind, below_row: bool) -> Option<&'static str> {
 }
 
 /// Returns the space below a row of an alignment that another row follows with no horizontal
-/// rule between them, which is amsmath's `\jot` in the alignments of lines and the `\lineskip`
-/// of `smallmatrix`, 3 and 1.5 points. The rows of an array touch, as LaTeX stacks them, and TeX puts
-/// no glue next to a rule.
+/// rule between them, which is amsmath's `\jot` in the alignments of lines and mathtools' cases
+/// and the `\lineskip` of `smallmatrix`, 3 and 1.5 points. The rows of an array touch, as LaTeX
+/// stacks them, and TeX puts no glue next to a rule.
 fn row_gap(kind: AlignmentKind) -> &'static str {
     match kind {
-        AlignmentKind::Aligned | AlignmentKind::AlignedAt | AlignmentKind::Gathered => "0.3em",
+        AlignmentKind::Aligned
+        | AlignmentKind::AlignedAt
+        | AlignmentKind::Gathered
+        | AlignmentKind::Equation
+        | AlignmentKind::MathtoolsCases => "0.3em",
         AlignmentKind::SmallMatrix => "0.15em",
         AlignmentKind::Matrix | AlignmentKind::Array | AlignmentKind::Cases => "0",
     }
@@ -1216,8 +1220,10 @@ fn row_gap(kind: AlignmentKind) -> &'static str {
 /// column, and a vertical rule sits on the middle of the space between two columns and takes no
 /// width, so the padding beside a rule leaves out half of its border. A matrix drops the space at
 /// the outer edges, `smallmatrix` puts amsmath's `\thickspace` between its columns, and `cases`
-/// puts a quad after its first column, whose template holds it. An `aligned` alignment puts 1em before each pair of
-/// columns after the first, and `alignedat` puts nothing between its pairs.
+/// puts a quad after its first column, whose template holds it. mathtools' cases put the quad at
+/// the start of the second column instead, so cases without a second column have none. An `aligned`
+/// alignment puts 1em before each pair of columns after the first, and `alignedat` puts nothing
+/// between its pairs.
 ///
 /// A rule is a border of the cell whose template LaTeX's preamble puts it in, which is the
 /// first cell for the rules before the first column and the cell before the rules otherwise,
@@ -1232,7 +1238,7 @@ fn cell_style(alignment: &Alignment, column: usize, columns: usize, cells: usize
         .map_or(0, |column| column.rules_before);
     let beside_rule = |rules: usize| if rules > 0 { "0.48em" } else { "0.5em" };
     let (align, left, right) = match alignment.kind {
-        AlignmentKind::Matrix | AlignmentKind::Gathered => (
+        AlignmentKind::Matrix | AlignmentKind::Gathered | AlignmentKind::Equation => (
             ColumnAlignment::Center,
             outer(first, "0.5em"),
             outer(last, "0.5em"),
@@ -1251,6 +1257,11 @@ fn cell_style(alignment: &Alignment, column: usize, columns: usize, cells: usize
             beside_rule(alignment.rules_after(column)),
         ),
         AlignmentKind::Cases => (ColumnAlignment::Left, "0", if first { "1em" } else { "0" }),
+        AlignmentKind::MathtoolsCases => (
+            ColumnAlignment::Left,
+            if column == 1 { "1em" } else { "0" },
+            "0",
+        ),
         AlignmentKind::Aligned if column.is_multiple_of(2) => {
             (ColumnAlignment::Right, outer(first, "1em"), "0")
         }
