@@ -1652,7 +1652,8 @@ impl Typesetter {
             .get(runs.partition_point(|run| run.range.end <= last_start))
             .and_then(|run| fonts.get(usize::from(run.font)));
         fits && font.is_some_and(|instance| {
-            instance.point_size * instance.matrix.d >= EMPTY_LINE_FONT_MINIMUM_SIZE
+            decimal(instance.point_size) * decimal(instance.matrix.d)
+                >= f64::from(EMPTY_LINE_FONT_MINIMUM_SIZE)
         }) && paragraphs
             .get(index_of_last)
             .is_some_and(|paragraph| paragraph.range.start == last_start)

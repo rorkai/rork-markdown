@@ -1680,7 +1680,7 @@ fn the_empty_line_takes_the_font_before_the_line_end_only_from_8_points_high()
         let lines = heights(point_size, d)?;
         assert_eq!(lines[1], lines[0], "{point_size} {d}");
     }
-    for (point_size, d) in [(7.99, 1.0), (16.0, 0.49), (32.0, 0.24)] {
+    for (point_size, d) in [(7.99, 1.0), (8.0008, 0.9999), (16.0, 0.49), (32.0, 0.24)] {
         assert_eq!(heights(point_size, d)?[1], 20.0, "{point_size} {d}");
     }
     Ok(())
