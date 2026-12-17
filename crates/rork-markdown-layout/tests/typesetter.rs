@@ -4,9 +4,11 @@
 //! The fonts have 1,000 units to the em and are laid out at 10 points, so 100 units are a point.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use rork_markdown_layout::display_list::{LineGroup, LineGroupContents, WritingDirection};
+use rork_markdown_layout::fallback::{FallbackCache, FallbackProvider};
 use rork_markdown_layout::font::{self, Font, TableData};
 use rork_markdown_layout::shape::{FontInstance, FontMatrix, SegmentProperties, shape};
 use rork_markdown_layout::typesetter::{Error, ParagraphStyle, StyleRun, Typesetter};
@@ -29,6 +31,7 @@ struct TestFont {
     ink: Vec<Outline>,
     side_bearings: Vec<(u16, i16)>,
     tables: Vec<([u8; 4], Vec<u8>)>,
+    flags: u16,
 }
 
 impl TestFont {
@@ -39,7 +42,14 @@ impl TestFont {
             ink: Vec::new(),
             side_bearings: Vec::new(),
             tables: Vec::new(),
+            flags: 0,
         }
+    }
+
+    /// Sets the flag of the `head` table that marks a last-resort font.
+    fn last_resort(mut self) -> Self {
+        self.flags = 0x4000;
+        self
     }
 
     /// Sets the ascender, descender and line gap of the `hhea` table.
@@ -120,6 +130,7 @@ impl TestFont {
         let mut head = vec![0_u8; 54];
         head[..4].copy_from_slice(&0x0001_0000_u32.to_be_bytes());
         head[12..16].copy_from_slice(&0x5F0F_3CF5_u32.to_be_bytes());
+        head[16..18].copy_from_slice(&self.flags.to_be_bytes());
         head[18..20].copy_from_slice(&1000_u16.to_be_bytes());
         head[38..40].copy_from_slice(&descender.to_be_bytes());
         head[42..44].copy_from_slice(&ascender.to_be_bytes());
@@ -494,7 +505,7 @@ fn one_run(text: &str) -> Vec<StyleRun> {
     }]
 }
 
-fn width(width: f32) -> ParagraphStyle {
+fn width(width: f32) -> ParagraphStyle<'static> {
     ParagraphStyle {
         width,
         ..ParagraphStyle::default()
@@ -3020,5 +3031,602 @@ fn whitespace_after_a_soft_hyphen_that_draws_nothing_hangs_on_its_line()
     let text = "a\u{AD}\u{A0}";
     let groups = laid_out(text, &one_run(text), &fonts, &width(8.0))?;
     assert_eq!(line_ranges(&groups), [(0, 3)]);
+    Ok(())
+}
+
+/// A glyph run's font and text, as its start and length in UTF-16 code units.
+type GlyphRun = (u16, u32, u16);
+
+/// A fallback provider that picks the font listed for each grapheme cluster and gives a fixed
+/// cascade list, and records the clusters it was asked about.
+struct Provider {
+    fonts: Vec<FontInstance>,
+    /// Fonts that join `fonts` when the provider refreshes them, as those that a call during
+    /// another layout added join a provider that took its fonts earlier.
+    late: Vec<FontInstance>,
+    /// A cache and another provider that lays the cluster out with it when this provider is first
+    /// asked about one, before this provider answers.
+    racing: Option<(Arc<FallbackCache>, Box<Provider>)>,
+    picks: Vec<(&'static str, u16)>,
+    cascade: Vec<u16>,
+    asked: Vec<(u16, Option<String>, String)>,
+    cascade_calls: usize,
+}
+
+impl Provider {
+    fn new(fonts: Vec<FontInstance>, picks: &[(&'static str, u16)], cascade: &[u16]) -> Self {
+        Self {
+            fonts,
+            late: Vec::new(),
+            racing: None,
+            picks: picks.to_vec(),
+            cascade: cascade.to_vec(),
+            asked: Vec::new(),
+            cascade_calls: 0,
+        }
+    }
+
+    /// Lays out `text` in runs of `(length in bytes, base font)` with a fresh cache, and returns
+    /// its glyph runs.
+    fn runs(
+        &mut self,
+        text: &str,
+        runs: &[(u32, u16)],
+    ) -> Result<Vec<GlyphRun>, Box<dyn std::error::Error>> {
+        self.runs_with(
+            text,
+            runs,
+            &FallbackCache::new(),
+            &ParagraphStyle::default(),
+        )
+    }
+
+    fn runs_with(
+        &mut self,
+        text: &str,
+        runs: &[(u32, u16)],
+        cache: &FallbackCache,
+        style: &ParagraphStyle,
+    ) -> Result<Vec<GlyphRun>, Box<dyn std::error::Error>> {
+        let mut start = 0;
+        let runs: Vec<StyleRun> = runs
+            .iter()
+            .map(|&(length, font)| {
+                start += length;
+                StyleRun {
+                    range: start - length..start,
+                    font,
+                    style: 0,
+                }
+            })
+            .collect();
+        let mut groups = Vec::new();
+        Typesetter::new().lay_out_with_fallback(text, &runs, self, cache, style, &mut groups)?;
+        Ok(groups
+            .iter()
+            .flat_map(|group| &group.runs)
+            .map(|run| (run.font, run.text_start, run.text_length))
+            .collect())
+    }
+}
+
+impl FallbackProvider for Provider {
+    fn fonts(&self) -> &[FontInstance] {
+        &self.fonts
+    }
+
+    fn refresh_fonts(&mut self) {
+        self.fonts.append(&mut self.late);
+    }
+
+    fn fallback_font(&mut self, base: u16, language: Option<&str>, cluster: &str) -> Option<u16> {
+        if let Some((cache, mut other)) = self.racing.take() {
+            let length = u32::try_from(cluster.len()).unwrap_or(u32::MAX);
+            let style = ParagraphStyle::default();
+            assert!(
+                other
+                    .runs_with(cluster, &[(length, base)], &cache, &style)
+                    .is_ok()
+            );
+        }
+        self.asked
+            .push((base, language.map(str::to_owned), cluster.to_owned()));
+        self.picks
+            .iter()
+            .find(|(picked, _)| *picked == cluster)
+            .map(|&(_, font)| font)
+    }
+
+    fn cascade_font(&mut self, _: u16, _: Option<&str>, position: usize) -> Option<u16> {
+        self.cascade_calls += 1;
+        self.cascade.get(position).copied()
+    }
+}
+
+/// Returns a base font for "ab " and its bold, with a font for 가 and 漢 and one for 漢 and 字,
+/// whose line rises 14 points above the baseline.
+fn fallback_fonts() -> Result<Vec<FontInstance>, font::Error> {
+    Ok(vec![
+        TestFont::new(&[("ab", 500), (" ", 500)]).instance()?,
+        TestFont::new(&[("가", 1000), ("漢", 1000)]).instance()?,
+        TestFont::new(&[("漢字", 1000)])
+            .line(1400, -200, 0)
+            .instance()?,
+        TestFont::new(&[("ab", 600), (" ", 600)]).instance()?,
+    ])
+}
+
+#[test]
+fn a_cluster_keeps_the_fallback_font_before_it_only_when_that_font_covers_it_and_the_runs_share_a_font()
+-> Result<(), Box<dyn std::error::Error>> {
+    let picks = [("가", 1), ("漢", 2), ("字", 2)];
+    let mut provider = Provider::new(fallback_fonts()?, &picks, &[]);
+    assert_eq!(provider.runs("a 漢字", &[(8, 0)])?, [(0, 0, 2), (2, 2, 2)]);
+    assert_eq!(provider.runs("가漢", &[(6, 0)])?, [(1, 0, 1), (1, 1, 1)]);
+    assert_eq!(
+        provider.runs("가漢", &[(3, 0), (3, 3)])?,
+        [(1, 0, 1), (2, 1, 1)]
+    );
+    let asked: Vec<_> = provider
+        .asked
+        .iter()
+        .map(|(base, _, cluster)| (*base, cluster.as_str()))
+        .collect();
+    assert_eq!(asked, [(0, "漢"), (0, "가"), (0, "가"), (3, "漢")]);
+    Ok(())
+}
+
+#[test]
+fn a_line_box_takes_the_metrics_of_the_fallback_fonts_on_its_line()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut provider = Provider::new(fallback_fonts()?, &[("漢", 2)], &[]);
+    let runs = [StyleRun {
+        range: 0..6,
+        font: 0,
+        style: 0,
+    }];
+    let mut groups = Vec::new();
+    Typesetter::new().lay_out_with_fallback(
+        "ab\n漢",
+        &runs,
+        &mut provider,
+        &FallbackCache::new(),
+        &ParagraphStyle::default(),
+        &mut groups,
+    )?;
+    let boxes: Vec<_> = groups[0]
+        .lines
+        .iter()
+        .map(|line| (line.height, line.baseline))
+        .collect();
+    assert_eq!(boxes, [(10.0, 8.0), (16.0, 24.0)]);
+    Ok(())
+}
+
+#[test]
+fn a_font_that_covers_only_the_start_of_a_cluster_gives_way_to_the_first_cascade_font_that_covers_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = vec![
+        TestFont::new(&[("a", 500)]).instance()?,
+        TestFont::new(&[("中", 1000)]).instance()?,
+        TestFont::new(&[("\u{301}", 0)]).instance()?,
+        TestFont::new(&[("中", 1000), ("\u{301}", 0)]).instance()?,
+    ];
+    let mut provider = Provider::new(fonts, &[("中\u{301}", 1)], &[2, 9, 3, 1]);
+    assert_eq!(provider.runs("中\u{301}", &[(5, 0)])?, [(3, 0, 2)]);
+    assert_eq!(provider.cascade_calls, 3);
+    provider.cascade = vec![2];
+    assert_eq!(provider.runs("中\u{301}", &[(5, 0)])?, [(1, 0, 2)]);
+    Ok(())
+}
+
+#[test]
+fn a_cluster_that_no_font_can_show_keeps_the_missing_glyph_of_its_run_font()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut provider = Provider::new(fallback_fonts()?, &[], &[]);
+    let runs = [StyleRun {
+        range: 0..4,
+        font: 0,
+        style: 0,
+    }];
+    let mut groups = Vec::new();
+    Typesetter::new().lay_out_with_fallback(
+        "a字",
+        &runs,
+        &mut provider,
+        &FallbackCache::new(),
+        &ParagraphStyle::default(),
+        &mut groups,
+    )?;
+    assert_eq!(line_glyphs(&groups), [[1, 0]]);
+    assert_eq!(groups[0].runs[0].font, 0);
+    Ok(())
+}
+
+#[test]
+fn the_font_for_a_cluster_on_its_own_is_cached_for_its_run_font_and_language()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut provider = Provider::new(fallback_fonts()?, &[("漢", 2)], &[]);
+    let cache = FallbackCache::new();
+    let japanese = ParagraphStyle {
+        language: Some("ja"),
+        ..ParagraphStyle::default()
+    };
+    for style in [&japanese, &japanese, &ParagraphStyle::default()] {
+        assert_eq!(
+            provider.runs_with("a漢", &[(4, 0)], &cache, style)?,
+            [(0, 0, 1), (2, 1, 1)]
+        );
+    }
+    provider.runs_with("a漢", &[(1, 0), (3, 3)], &cache, &japanese)?;
+    assert_eq!(
+        provider.asked,
+        [
+            (0, Some("ja".to_owned()), "漢".to_owned()),
+            (0, None, "漢".to_owned()),
+            (3, Some("ja".to_owned()), "漢".to_owned()),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_cached_font_that_the_provider_does_not_hold_yet_is_taken_once_it_refreshes_its_fonts()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = || -> Result<Vec<FontInstance>, font::Error> {
+        Ok(vec![
+            TestFont::new(&[("a", 500)]).instance()?,
+            TestFont::new(&[("Ω", 600)]).instance()?,
+        ])
+    };
+    let cache = FallbackCache::new();
+    let style = ParagraphStyle::default();
+    let mut first = Provider::new(fonts()?, &[("Ω", 1)], &[]);
+    assert_eq!(
+        first.runs_with("aΩ", &[(3, 0)], &cache, &style)?,
+        [(0, 0, 1), (1, 1, 1)]
+    );
+    let mut lagging = Provider::new(fonts()?, &[("Ω", 1)], &[]);
+    lagging.late = lagging.fonts.split_off(1);
+    assert_eq!(
+        lagging.runs_with("aΩ", &[(3, 0)], &cache, &style)?,
+        [(0, 0, 1), (1, 1, 1)]
+    );
+    assert_eq!(lagging.asked.len(), 0);
+    Ok(())
+}
+
+#[test]
+fn a_layout_takes_the_font_that_another_layout_kept_first_for_the_same_cluster()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = || -> Result<Vec<FontInstance>, font::Error> {
+        Ok(vec![
+            TestFont::new(&[("a", 500)]).instance()?,
+            TestFont::new(&[("Ω", 600)]).instance()?,
+            TestFont::new(&[("Ω", 700)]).instance()?,
+        ])
+    };
+    let cache = Arc::new(FallbackCache::new());
+    let mut provider = Provider::new(fonts()?, &[("Ω", 1)], &[]);
+    provider.late = provider.fonts.split_off(2);
+    let other = Provider::new(fonts()?, &[("Ω", 2)], &[]);
+    provider.racing = Some((Arc::clone(&cache), Box::new(other)));
+    assert_eq!(
+        provider.runs_with("aΩ", &[(3, 0)], &cache, &ParagraphStyle::default())?,
+        [(0, 0, 1), (2, 1, 1)]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_cluster_keeps_the_fallback_font_before_it_unless_that_cluster_ends_with_a_variation_selector()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = vec![
+        TestFont::new(&[("a", 500)]).instance()?,
+        TestFont::new(&[("😀❤✉", 1000)])
+            .table(*b"COLR", color_layers(1))
+            .instance()?,
+        TestFont::new(&[("❤✉", 800)]).instance()?,
+    ];
+    let picks = [
+        ("😀", 1),
+        ("❤\u{FE0F}", 1),
+        ("❤", 2),
+        ("✉\u{FE0E}", 2),
+        ("✉", 1),
+    ];
+    let mut provider = Provider::new(fonts, &picks, &[]);
+    assert_eq!(provider.runs("😀❤", &[(7, 0)])?, [(1, 0, 3)]);
+    assert_eq!(
+        provider.runs("❤\u{FE0F}❤", &[(9, 0)])?,
+        [(1, 0, 2), (2, 2, 1)]
+    );
+    assert_eq!(
+        provider.runs("✉\u{FE0E}✉", &[(9, 0)])?,
+        [(2, 0, 2), (1, 2, 1)]
+    );
+    Ok(())
+}
+
+#[test]
+fn an_emoji_sequence_with_u_fe0f_after_a_later_character_asks_for_emoji_presentation()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = vec![
+        TestFont::new(&[("a🏋♀\u{FE0F}", 500)]).instance()?,
+        TestFont::new(&[("🏋♀", 1000)])
+            .table(*b"COLR", color_layers(1))
+            .instance()?,
+    ];
+    let mut provider = Provider::new(fonts, &[("🏋\u{200D}♀\u{FE0F}", 1)], &[]);
+    assert_eq!(
+        provider.runs("🏋\u{200D}♀\u{FE0F}", &[(13, 0)])?,
+        [(1, 0, 5)]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_cluster_that_keeps_a_refit_font_and_then_shapes_to_the_missing_glyph_takes_its_own_font()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = vec![
+        TestFont::new(&[("a😀", 500)]).instance()?,
+        TestFont::new(&[("😀กำ", 1000)])
+            .table(*b"COLR", color_layers(1))
+            .instance()?,
+        TestFont::new(&[("กำ\u{E4D}\u{E32}", 600)]).instance()?,
+    ];
+    let mut provider = Provider::new(fonts, &[("😀", 1), ("กำ", 2)], &[]);
+    assert_eq!(provider.runs("😀กำ", &[(10, 0)])?, [(1, 0, 2), (2, 2, 2)]);
+    Ok(())
+}
+
+#[test]
+fn a_cluster_longer_than_64_bytes_is_looked_up_each_time_instead_of_cached()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = || -> Result<Vec<FontInstance>, font::Error> {
+        Ok(vec![
+            TestFont::new(&[("a", 500)]).instance()?,
+            TestFont::new(&[("a\u{301}", 500)]).instance()?,
+        ])
+    };
+    let cache = FallbackCache::new();
+    let style = ParagraphStyle::default();
+    for (marks, asked) in [(31, 1), (32, 2)] {
+        let text = format!("a{}", "\u{301}".repeat(marks));
+        let length = u32::try_from(text.len())?;
+        let mut provider = Provider::new(fonts()?, &[], &[1]);
+        for _ in 0..2 {
+            provider.runs_with(&text, &[(length, 0)], &cache, &style)?;
+        }
+        assert_eq!(provider.asked.len(), asked, "{marks} marks");
+    }
+    Ok(())
+}
+
+#[test]
+fn layout_with_fallback_takes_time_linear_in_the_length_of_the_text_whose_fonts_it_fixes()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = || -> Result<Vec<FontInstance>, font::Error> {
+        Ok(vec![
+            TestFont::new(&[("😀", 500)]).instance()?,
+            TestFont::new(&[("😎😀", 1000), ("x😁", 500)])
+                .table(*b"COLR", color_layers(1))
+                .instance()?,
+            TestFont::new(&[("😁", 1000), ("y😎", 500)])
+                .table(*b"COLR", color_layers(1))
+                .instance()?,
+            TestFont::new(&[("😁😎", 1000), ("xy", 500)])
+                .table(*b"COLR", color_layers(1))
+                .instance()?,
+        ])
+    };
+    let picks = [("😀", 1), ("😎", 1), ("😁", 2), ("x", 3), ("y", 3)];
+    let style = ParagraphStyle::default();
+    let lay_out = |provider: &mut Provider,
+                   cache: &FallbackCache,
+                   text: &str|
+     -> Result<Duration, Box<dyn std::error::Error>> {
+        let length = u32::try_from(text.len())?;
+        let start = thread_time();
+        provider.runs_with(text, &[(length, 0)], cache, &style)?;
+        Ok(thread_time().saturating_sub(start))
+    };
+    let text = |count: usize| format!("😀{}", "x😁y😎".repeat(count));
+    let (small_text, large_text) = (text(50), text(500));
+    let (small_cache, large_cache) = (FallbackCache::new(), FallbackCache::new());
+    let mut small_provider = Provider::new(fonts()?, &picks, &[]);
+    let mut large_provider = Provider::new(fonts()?, &picks, &[]);
+    let (mut small, mut large) = (Duration::MAX, Duration::MAX);
+    for _ in 0..3 {
+        small = small.min(lay_out(&mut small_provider, &small_cache, &small_text)?);
+        large = large.min(lay_out(&mut large_provider, &large_cache, &large_text)?);
+    }
+    assert!(
+        large < small * 30,
+        "50 took {small:?} and 500 took {large:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_cluster_whose_first_character_its_run_font_shows_does_not_keep_the_fallback_font_before_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = vec![
+        TestFont::new(&[("e", 500)]).instance()?,
+        TestFont::new(&[("あe\u{332}", 1000)]).instance()?,
+        TestFont::new(&[("e\u{332}", 600)]).instance()?,
+    ];
+    let mut provider = Provider::new(fonts, &[("あ", 1), ("e\u{332}", 2)], &[]);
+    assert_eq!(
+        provider.runs("あe\u{332}", &[(6, 0)])?,
+        [(1, 0, 1), (2, 1, 2)]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_run_font_whose_point_size_cannot_be_laid_out_fails_the_layout_whatever_font_the_text_takes()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = vec![
+        FontInstance {
+            point_size: f32::NAN,
+            ..TestFont::new(&[("a", 500)]).instance()?
+        },
+        TestFont::new(&[("漢", 1000)]).instance()?,
+    ];
+    let mut provider = Provider::new(fonts, &[("漢", 1)], &[]);
+    let runs = [StyleRun {
+        range: 0..3,
+        font: 0,
+        style: 0,
+    }];
+    let laid_out = Typesetter::new().lay_out_with_fallback(
+        "漢",
+        &runs,
+        &mut provider,
+        &FallbackCache::new(),
+        &ParagraphStyle::default(),
+        &mut Vec::new(),
+    );
+    assert_eq!(laid_out, Err(Error::InvalidPointSize));
+    Ok(())
+}
+
+#[test]
+fn a_last_resort_run_font_lets_a_cluster_keep_the_fallback_font_before_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = vec![
+        TestFont::new(&[("가漢", 1000)]).last_resort().instance()?,
+        TestFont::new(&[("가漢", 1000)]).instance()?,
+        TestFont::new(&[("漢", 1000)]).instance()?,
+    ];
+    let mut provider = Provider::new(fonts, &[("가", 1), ("漢", 2)], &[]);
+    assert_eq!(provider.runs("가漢", &[(6, 0)])?, [(1, 0, 1), (1, 1, 1)]);
+    Ok(())
+}
+
+#[test]
+fn a_cluster_does_not_keep_a_font_whose_character_set_leaves_it_out()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut limited = TestFont::new(&[("漢㊗", 1000)]).instance()?;
+    limited.font = limited
+        .font
+        .with_character_set(&[0x20..=0x7E, 0x4E00..=0x9FFF]);
+    let fonts = vec![
+        TestFont::new(&[("a", 500)]).instance()?,
+        limited,
+        TestFont::new(&[("㊗", 1000)]).instance()?,
+    ];
+    let mut provider = Provider::new(fonts, &[("漢", 1), ("㊗", 2)], &[]);
+    assert_eq!(provider.runs("漢㊗", &[(6, 0)])?, [(1, 0, 1), (2, 1, 1)]);
+    Ok(())
+}
+
+#[test]
+fn a_last_resort_font_shows_only_the_cluster_that_the_provider_picked_it_for()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = vec![
+        TestFont::new(&[("a", 500)]).instance()?,
+        TestFont::new(&[("\u{E000}你", 1000)])
+            .last_resort()
+            .instance()?,
+        TestFont::new(&[("你", 1000)]).instance()?,
+        TestFont::new(&[("\u{E000}", 500)]).instance()?,
+    ];
+    let mut provider = Provider::new(fonts, &[("\u{E000}", 1), ("你", 2)], &[3]);
+    assert_eq!(
+        provider.runs("\u{E000}你", &[(6, 0)])?,
+        [(1, 0, 1), (2, 1, 1)]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_run_font_without_a_glyph_for_a_variation_selector_gives_way_to_the_font_for_the_cluster()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = vec![
+        TestFont::new(&[("a☺", 500)]).instance()?,
+        TestFont::new(&[("☺", 600)]).instance()?,
+    ];
+    let mut provider = Provider::new(fonts, &[("☺\u{FE0E}", 1)], &[]);
+    assert_eq!(provider.runs("☺", &[(3, 0)])?, [(0, 0, 1)]);
+    assert_eq!(provider.runs("☺\u{FE0E}", &[(6, 0)])?, [(1, 0, 2)]);
+    Ok(())
+}
+
+#[test]
+fn a_cluster_with_a_variation_selector_does_not_keep_the_fallback_font_before_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = vec![
+        TestFont::new(&[("a", 500)]).instance()?,
+        TestFont::new(&[("🂡⚙\u{FE0E}", 1000)]).instance()?,
+        TestFont::new(&[("⚙", 600)]).instance()?,
+    ];
+    let mut provider = Provider::new(fonts, &[("🂡", 1), ("⚙\u{FE0E}", 2)], &[]);
+    assert_eq!(
+        provider.runs("🂡⚙\u{FE0E}", &[(10, 0)])?,
+        [(1, 0, 2), (2, 2, 2)]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_cluster_that_kept_the_font_before_it_takes_its_font_again_when_that_cluster_is_refit()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = vec![
+        TestFont::new(&[("a", 500)]).instance()?,
+        TestFont::new(&[("가", 1000), ("😀", 1000), ("漢", 1000)]).instance()?,
+        TestFont::new(&[("😀", 1000)])
+            .table(*b"COLR", color_layers(1))
+            .instance()?,
+        TestFont::new(&[("漢", 1000)]).instance()?,
+    ];
+    let picks = [("가", 1), ("😀", 2), ("漢", 3)];
+    let mut provider = Provider::new(fonts, &picks, &[]);
+    assert_eq!(
+        provider.runs("가😀漢", &[(10, 0)])?,
+        [(1, 0, 1), (2, 1, 2), (3, 3, 1)]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_grapheme_cluster_that_shaping_splits_fits_its_presentation_by_all_its_glyphs()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = vec![
+        TestFont::new(&[("😀", 1000), (" ", 250)])
+            .table(*b"COLR", color_layers(1))
+            .instance()?,
+        TestFont::new(&[("😀", 900)])
+            .table(*b"COLR", color_layers(1))
+            .instance()?,
+    ];
+    let mut provider = Provider::new(fonts, &[("😀\u{200C}", 1)], &[]);
+    assert_eq!(
+        provider.runs("😀\u{200C}", &[(7, 0)])?,
+        [(0, 0, 3), (0, 0, 3)]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_cluster_that_shapes_to_glyphs_of_the_wrong_presentation_takes_the_font_for_it_on_its_own()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = vec![
+        TestFont::new(&[("1", 500), ("\u{20E3}", 0)]).instance()?,
+        TestFont::new(&[("1\u{20E3}", 1000), ("❤", 1000)])
+            .table(*b"sbix", sbix(1, 3))
+            .table(*b"COLR", color_layers(2))
+            .instance()?,
+        TestFont::new(&[("❤", 800)]).instance()?,
+    ];
+    let picks = [("1\u{FE0F}\u{20E3}", 1), ("❤\u{FE0F}", 1), ("❤\u{FE0E}", 2)];
+    let mut provider = Provider::new(fonts, &picks, &[]);
+    assert_eq!(provider.runs("1\u{FE0F}\u{20E3}", &[(7, 0)])?, [(1, 0, 3)]);
+    assert_eq!(provider.runs("1\u{20E3}", &[(4, 0)])?, [(0, 0, 2)]);
+    assert_eq!(
+        provider.runs("❤\u{FE0F}❤\u{FE0E}", &[(12, 0)])?,
+        [(1, 0, 2), (2, 2, 2)]
+    );
     Ok(())
 }

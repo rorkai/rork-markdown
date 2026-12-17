@@ -12,6 +12,7 @@ use std::ptr;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use rork_markdown_layout::display_list::WritingDirection;
+use rork_markdown_layout::fallback::{FallbackCache, FallbackProvider};
 use rork_markdown_layout::font::{Font, TableData};
 use rork_markdown_layout::shape::{FeatureSetting, FontInstance, FontMatrix};
 use rork_markdown_layout::typesetter::{self, ParagraphStyle, StyleRun, Typesetter};
@@ -35,7 +36,7 @@ use crate::{
 pub struct RmdFontState {
     fonts: Mutex<Arc<Vec<FontInstance>>>,
     typesetters: Mutex<Vec<Typesetter>>,
-    fallback_provider: Mutex<Option<Arc<FallbackProvider>>>,
+    fallback_provider: Mutex<Option<Arc<Provider>>>,
 }
 
 /// The longest paragraph, in bytes of UTF-8, whose typesetter goes back to the pool.
@@ -151,6 +152,17 @@ pub struct RmdVariation {
     pub value: f32,
 }
 
+/// The Unicode code points from `first` to `last`, both included. A range whose last code point
+/// lies below its first holds none.
+#[derive(Debug)]
+#[repr(C)]
+pub struct RmdCodePointRange {
+    /// The first code point of the range.
+    pub first: u32,
+    /// The last code point of the range.
+    pub last: u32,
+}
+
 /// The setting of one OpenType feature of a font, such as tabular figures.
 #[derive(Debug)]
 #[repr(C)]
@@ -189,7 +201,8 @@ pub struct RmdFontMatrix {
 /// The font may show only the start of the cluster, such as a Chinese font that shows 中 but not
 /// a combining acute accent after it, and the core works out from the font's tables how much it
 /// covers.
-/// `base_font` is the index of the run's font, which cannot show the cluster. `language` holds
+/// `base_font` is the index of the run's font, which lacks a glyph for the cluster or draws it in
+/// the wrong presentation, such as the keycap 1️⃣ in outline glyphs. `language` holds
 /// the paragraph's language as `RmdParagraphStyle` gives it, and is null with a length of 0 when
 /// the language is not known. `cluster` holds the cluster's UTF-8, which is never empty. Neither
 /// ends with a null byte. `out_font` points to a `uint16_t` of the core that it has set to 0. The
@@ -208,15 +221,17 @@ pub type RmdFallbackFontCallback = Option<
     ) -> bool,
 >;
 
-/// Gives one font of a base font's cascade list, as `CTFontCopyDefaultCascadeListForLanguages`
-/// gives the list.
+/// Gives one font of a base font's cascade list, the fonts that Core Text falls back through.
+///
+/// On iOS the list starts with the fonts of the base font's `kCTFontCascadeListAttribute` and goes
+/// on with those of `CTFontCopyDefaultCascadeListForLanguages`, which leaves the attribute out.
 ///
 /// `base_font` and `language` are as in `RmdFallbackFontCallback`, and `position` counts the
 /// fonts of the list from 0. `out_font` points to a `uint16_t` of the core that it has set to 0.
 /// The callback writes the index of the font at that position, which belongs to the same state,
-/// and returns true, or returns false when the list holds fewer fonts. The core treats an index
-/// that the state does not hold as no font. The language and `out_font` are valid only during the
-/// call.
+/// and returns true, or returns false when the list holds fewer fonts. The core passes over a
+/// position whose index the state does not hold, and asks about the next one. The language and
+/// `out_font` are valid only during the call.
 pub type RmdCascadeFontCallback = Option<
     unsafe extern "C" fn(
         context: *mut c_void,
@@ -245,8 +260,19 @@ pub type RmdCascadeFontCallback = Option<
 /// function of the core on the state. The core never passes it a null context, so a null context
 /// is never released, and `release_context` may be null when there is nothing to release.
 ///
-/// This version of the core never calls `fallback_font` or `cascade_font`. A later version calls
-/// them for text that a run's font cannot show.
+/// The core asks `fallback_font` about a grapheme cluster that the font of its run cannot show.
+/// It does not ask when the cluster keeps the fallback font of the cluster before it. That needs
+/// the cluster to hold no variation selector and the run font to have no glyph for its first
+/// character. It also needs the cluster before it to have the same run font, to not end with a
+/// variation selector and to have taken a fallback font that covers this cluster too. It also
+/// asks about a cluster whose glyphs, once shaped, hold the missing glyph or do not fit the
+/// cluster's presentation. When the font that `fallback_font` gives cannot show the whole cluster
+/// and is not a last-resort font, the core asks `cascade_font` for the fonts of the list from
+/// position 0 until one can, the callback returns false or it has asked about 256 positions. It keeps the font that it settles on for each run
+/// font, language and cluster text of at most 64 bytes for as long as the state holds the
+/// provider. It therefore asks about each such cluster once, unless layouts on several threads
+/// look the same one up at about the same time. It asks about a longer cluster each time a layout
+/// needs its font. `docs/TextEngine.md` describes the rules.
 #[derive(Debug)]
 #[repr(C)]
 pub struct RmdFallbackProvider {
@@ -288,8 +314,9 @@ pub struct RmdParagraphStyle {
     /// The paragraph's language as a BCP 47 tag in UTF-8, such as `en` or `zh-Hans`, without a
     /// null byte at the end. It is null with a length of 0 when the language is not known.
     ///
-    /// This version of the core checks that the tag is UTF-8 but does not use it yet. A later
-    /// version shapes the text with it and gives it to the fallback provider.
+    /// The core gives it to the fallback provider and keeps the provider's answers for each
+    /// language apart. This version of the core does not shape the text with it, and a later
+    /// version does.
     pub language: *const u8,
     /// The length of `language` in bytes.
     pub language_len: usize,
@@ -346,6 +373,13 @@ pub unsafe extern "C" fn rmd_font_state_create(
 /// glyphs. On `RMD_OK`, `*out_index` holds the index that style runs and the display list's runs
 /// name the instance by. The state keeps the instance until it is freed.
 ///
+/// `character_set` points to `character_set_count` ranges of the code points that the platform
+/// limits the font to, as Core Text limits a font whose descriptor holds a character set to the
+/// characters that `CTFontCopyCharacterSet` reports. Fallback then takes a character outside them
+/// from another font, although the font's character map gives it a glyph, while shaping still
+/// reads the map. The ranges can come in any order and overlap. A count of 0 leaves the character
+/// map alone to decide, so an empty set is one range that holds no code point.
+///
 /// Shaping applies the features after its own defaults. As Core Text does in horizontal text, it
 /// ignores `falt` and most features for vertical text only, such as `vert`. As Core Text does,
 /// the matrix scales advances and offsets along the baseline by a, and what positioning features
@@ -358,13 +392,13 @@ pub unsafe extern "C" fn rmd_font_state_create(
 ///
 /// The call takes ownership of `source->context` as soon as it begins, whatever status it returns,
 /// and the core calls `source->release_context` once it no longer needs the context. When the call
-/// fails, that happens before it returns. The call borrows `state`, `source`, `variations` and
-/// `features` only while it runs. It returns `RMD_INVALID_ARGUMENT` when `state`, `source`,
-/// `source->copy_table` or `out_index` is null, when `variations` or `features` is null with a
-/// count that is not 0, when a feature's value is above 255, when `matrix` has a value that is
-/// not finite, an a that is not positive or a b that is not 0, when the source gives no `cmap`
-/// table or one whose list of subtables is cut short, and when the state already holds 65,536
-/// fonts. A point size that is negative or not finite fails each layout that uses the font with
+/// fails, that happens before it returns. The call borrows each pointer it takes only while it
+/// runs. It returns `RMD_INVALID_ARGUMENT` when `state`, `source`, `source->copy_table` or
+/// `out_index` is null, when `variations`, `features` or `character_set` is null with a count
+/// that is not 0, when a feature's value is above 255, when `matrix` has a value that is not
+/// finite, an a that is not positive or a b that is not 0, when the source gives no `cmap` table
+/// or one whose list of subtables is cut short, and when the state already holds 65,536 fonts. A
+/// point size that is negative or not finite fails each layout that uses the font with
 /// `RMD_LAYOUT_FAILED`. A panic leaves `*out_index` at 0, and the core still releases the context
 /// once it no longer needs it.
 ///
@@ -376,9 +410,10 @@ pub unsafe extern "C" fn rmd_font_state_create(
 /// `variation_count` readable values unless `variation_count` is 0, and `features` points to
 /// `feature_count` readable values unless `feature_count` is 0. The source, the variations and
 /// the features stay unchanged until the call returns, also while the source's callbacks run.
-/// `out_index` is null or points to aligned storage for a `uint16_t`, which may be uninitialized
-/// and which nothing else reads or writes until the call returns, the source's callbacks
-/// included.
+/// `character_set` is null or points to `character_set_count` readable values unless
+/// `character_set_count` is 0, and they stay unchanged until the call returns. `out_index` is null
+/// or points to aligned storage for a `uint16_t`, which may be uninitialized and which nothing
+/// else reads or writes until the call returns, the source's callbacks included.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_font_state_add_font(
     state: Option<&RmdFontState>,
@@ -389,6 +424,8 @@ pub unsafe extern "C" fn rmd_font_state_add_font(
     features: *const RmdFeature,
     feature_count: usize,
     matrix: RmdFontMatrix,
+    character_set: *const RmdCodePointRange,
+    character_set_count: usize,
     out_index: Option<&mut MaybeUninit<u16>>,
 ) -> RmdStatus {
     guarded(RMD_PANIC, || {
@@ -405,6 +442,10 @@ pub unsafe extern "C" fn rmd_font_state_add_font(
         // SAFETY: The caller guarantees that `features` points to `feature_count` readable values
         // unless `feature_count` is 0, and `values` checks the null pointer.
         let features = unsafe { values(features, feature_count) };
+        // SAFETY: The caller guarantees that `character_set` points to `character_set_count`
+        // readable values unless `character_set_count` is 0, and `values` checks the null
+        // pointer.
+        let character_set = unsafe { values(character_set, character_set_count) };
         let matrix = FontMatrix {
             a: matrix.a,
             b: matrix.b,
@@ -423,8 +464,8 @@ pub unsafe extern "C" fn rmd_font_state_add_font(
                 })
                 .collect()
         });
-        let (Some(variations), Some(features), true) =
-            (variations, features, matrix.is_supported())
+        let (Some(variations), Some(features), Some(character_set), true) =
+            (variations, features, character_set, matrix.is_supported())
         else {
             return RMD_INVALID_ARGUMENT;
         };
@@ -437,8 +478,16 @@ pub unsafe extern "C" fn rmd_font_state_add_font(
             .iter()
             .map(|variation| (variation.tag.to_be_bytes(), variation.value))
             .collect();
+        let mut font = font.with_variation(&axes);
+        if !character_set.is_empty() {
+            let ranges: Vec<_> = character_set
+                .iter()
+                .map(|range| range.first..=range.last)
+                .collect();
+            font = font.with_character_set(&ranges);
+        }
         let instance = FontInstance {
-            font: font.with_variation(&axes),
+            font,
             point_size,
             features,
             matrix,
@@ -459,10 +508,11 @@ pub unsafe extern "C" fn rmd_font_state_add_font(
 /// The call takes ownership of `provider->context` as soon as it begins, whatever status it
 /// returns, and the core calls `provider->release_context` once it no longer needs the context.
 /// When the call fails, that happens before it returns. The earlier provider's context is released
-/// once no layout uses it any longer, which is during the call when no layout is running. The call
-/// borrows `state` and `provider` only while it runs. It returns `RMD_INVALID_ARGUMENT` when
-/// `state` is null. A panic leaves the earlier provider in place, and the core still releases the
-/// new context once it no longer needs it.
+/// once no layout uses it any longer, which is during the call when no layout is running. The
+/// fonts that the earlier provider picked stay in the state, but layouts no longer use its
+/// answers. The call borrows `state` and `provider` only while it runs. It returns
+/// `RMD_INVALID_ARGUMENT` when `state` is null. A panic leaves the earlier provider in place, and
+/// the core still releases the new context once it no longer needs it.
 ///
 /// # Safety
 ///
@@ -478,7 +528,7 @@ pub unsafe extern "C" fn rmd_font_state_set_fallback_provider(
     guarded(RMD_PANIC, || {
         // SAFETY: The caller guarantees that the provider's callbacks keep the promises that
         // `RmdFallbackProvider` describes, and the call owns its context from here on.
-        let provider = provider.map(|provider| unsafe { FallbackProvider::adopt(provider) });
+        let provider = provider.map(|provider| unsafe { Provider::adopt(provider) });
         let Some(state) = state else {
             return RMD_INVALID_ARGUMENT;
         };
@@ -541,7 +591,9 @@ pub unsafe extern "C" fn rmd_font_state_free(state: Option<&mut *mut RmdFontStat
 ///
 /// On `RMD_OK`, `*out_display_list` holds a display list that the caller owns and frees with
 /// `rmd_display_list_free`. The call borrows `state`, `text`, `runs` and `style` only while it
-/// runs, and it keeps no pointer to them. It may call the sources of the fonts that the runs name.
+/// runs, and it keeps no pointer to them. It may call the state's fallback provider, and the
+/// sources of the fonts that the runs name or that the provider picks. The display list's glyph
+/// runs name the fonts that their text took, which `RmdFallbackProvider` describes.
 ///
 /// The call returns `RMD_INVALID_ARGUMENT` when `state`, `style` or `out_display_list` is null,
 /// when `text` or `runs` is null with a nonzero count, and when the text is not UTF-8 or is 4 GiB
@@ -562,7 +614,7 @@ pub unsafe extern "C" fn rmd_font_state_free(state: Option<&mut *mut RmdFontStat
 /// unless `run_count` is 0. `style` is null or points to a readable style whose `language` points
 /// to `language_len` readable bytes unless `language_len` is 0. The text, the runs, the style and
 /// its language stay unchanged until the call returns, also while the callbacks of a font source
-/// run.
+/// or of the fallback provider run.
 /// `out_display_list` is null or points to aligned storage for a pointer, which may be
 /// uninitialized and which nothing else reads or writes until the call returns, the callbacks
 /// included.
@@ -598,7 +650,8 @@ pub unsafe extern "C" fn rmd_display_list_create(
             RMD_WRITING_DIRECTION_NATURAL => Some(None),
             _ => None,
         };
-        let (Some(text), Some(runs), Some(direction), Some(_)) = (text, runs, direction, language)
+        let (Some(text), Some(runs), Some(direction), Some(language)) =
+            (text, runs, direction, language)
         else {
             return RMD_INVALID_ARGUMENT;
         };
@@ -616,6 +669,7 @@ pub unsafe extern "C" fn rmd_display_list_create(
             direction,
             minimum_line_height: style.minimum_line_height,
             line_spacing: style.line_spacing,
+            language: Some(language).filter(|language| !language.is_empty()),
         };
         match state.lay_out(text, &runs, &style) {
             Ok(display_list) => {
@@ -745,7 +799,31 @@ impl RmdFontState {
             .pop()
             .unwrap_or_default();
         let mut contents = Vec::new();
-        let laid_out = typesetter.lay_out(text, runs, &fonts, style, &mut contents);
+        let provider = self
+            .fallback_provider
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .filter(|provider| provider.fallback_font.is_some() || provider.cascade_font.is_some());
+        let laid_out = match &provider {
+            Some(provider) => {
+                let mut fonts = ProviderFonts {
+                    state: self,
+                    provider,
+                    fonts,
+                };
+                let answers = &provider.answers;
+                typesetter.lay_out_with_fallback(
+                    text,
+                    runs,
+                    &mut fonts,
+                    answers,
+                    style,
+                    &mut contents,
+                )
+            }
+            None => typesetter.lay_out(text, runs, &fonts, style, &mut contents),
+        };
         self.give_back(typesetter, text.len());
         laid_out.map_err(|error| match error {
             typesetter::Error::TextTooLong
@@ -864,55 +942,129 @@ impl Drop for Source {
     }
 }
 
-/// A host's fallback provider, which owns its context and releases it when it is dropped.
+/// A host's fallback provider, which owns its context and releases it when it is dropped, with
+/// the fonts that layouts settled on from its answers.
 ///
 /// The state holds it in an [`Arc`], so a layout that clones the `Arc` keeps the context alive
 /// after the state replaces the provider, and the context is released after the last clone goes.
 #[derive(Debug)]
-struct FallbackProvider {
+struct Provider {
     context: *mut c_void,
-    #[expect(
-        dead_code,
-        reason = "layout calls the provider in a later version of the core"
-    )]
     fallback_font: RmdFallbackFontCallback,
-    #[expect(
-        dead_code,
-        reason = "layout calls the provider in a later version of the core"
-    )]
     cascade_font: RmdCascadeFontCallback,
     release_context: RmdReleaseCallback,
+    answers: FallbackCache,
 }
 
 // SAFETY: `rmd_font_state_set_fallback_provider` requires the provider's callbacks to work from
 // any thread and at the same time on several threads, and its context to stay valid until
 // `release_context`.
-unsafe impl Send for FallbackProvider {}
+unsafe impl Send for Provider {}
 
 // SAFETY: As above. The core never writes through the context, it only passes it to the callbacks.
-unsafe impl Sync for FallbackProvider {}
+unsafe impl Sync for Provider {}
 
-impl FallbackProvider {
+impl Provider {
     /// Takes ownership of a provider's context.
     ///
     /// # Safety
     ///
     /// The provider's callbacks keep the promises that `RmdFallbackProvider` describes, and
     /// nothing else releases its context.
-    const unsafe fn adopt(provider: &RmdFallbackProvider) -> Self {
+    unsafe fn adopt(provider: &RmdFallbackProvider) -> Self {
         Self {
             context: provider.context,
             fallback_font: provider.fallback_font,
             cascade_font: provider.cascade_font,
             release_context: provider.release_context,
+            answers: FallbackCache::new(),
         }
     }
 }
 
-impl Drop for FallbackProvider {
+impl Drop for Provider {
     fn drop(&mut self) {
         // SAFETY: The provider owns its context, and this is the only place that releases it.
         unsafe { Source::release(self.release_context, self.context) };
+    }
+}
+
+/// The fonts of one layout with a host's fallback provider.
+///
+/// The provider's callbacks can add fonts to the state, so the layout takes the state's fonts
+/// again after each call, and it holds no lock and no reference into the state while one runs.
+struct ProviderFonts<'a> {
+    state: &'a RmdFontState,
+    provider: &'a Provider,
+    fonts: Arc<Vec<FontInstance>>,
+}
+
+impl ProviderFonts<'_> {
+    /// Returns the font that a callback wrote to `font` when it returned true, after taking the
+    /// state's fonts again.
+    fn answer(&mut self, found: bool, font: u16) -> Option<u16> {
+        self.refresh_fonts();
+        found.then_some(font)
+    }
+}
+
+impl FallbackProvider for ProviderFonts<'_> {
+    fn fonts(&self) -> &[FontInstance] {
+        &self.fonts
+    }
+
+    fn refresh_fonts(&mut self) {
+        self.fonts = Arc::clone(
+            &self
+                .state
+                .fonts
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+    }
+
+    fn fallback_font(&mut self, base: u16, language: Option<&str>, cluster: &str) -> Option<u16> {
+        let callback = self.provider.fallback_font?;
+        let (language, language_len) = language.map_or((ptr::null(), 0), |language| {
+            (language.as_ptr(), language.len())
+        });
+        let mut font = 0;
+        // SAFETY: `rmd_font_state_set_fallback_provider` requires the callback to keep the
+        // promises of `RmdFallbackFontCallback`, and the context stays valid while the provider
+        // lives. The language and the cluster are readable UTF-8 of the lengths given, and `font`
+        // is a `u16` set to 0, all valid until the call returns. No lock of the state is held.
+        let found = unsafe {
+            callback(
+                self.provider.context,
+                base,
+                language,
+                language_len,
+                cluster.as_ptr(),
+                cluster.len(),
+                &raw mut font,
+            )
+        };
+        self.answer(found, font)
+    }
+
+    fn cascade_font(&mut self, base: u16, language: Option<&str>, position: usize) -> Option<u16> {
+        let callback = self.provider.cascade_font?;
+        let (language, language_len) = language.map_or((ptr::null(), 0), |language| {
+            (language.as_ptr(), language.len())
+        });
+        let mut font = 0;
+        // SAFETY: As in `fallback_font`, for the promises of `RmdCascadeFontCallback`.
+        let found = unsafe {
+            callback(
+                self.provider.context,
+                base,
+                language,
+                language_len,
+                position,
+                &raw mut font,
+            )
+        };
+        self.answer(found, font)
     }
 }
 
