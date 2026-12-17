@@ -33,6 +33,11 @@
 //! on its own where ☀︎ takes Hiragino, and it keeps 漢 after a bare ☀ in Hiragino (macOS 27.0.1,
 //! 2026-12-17).
 //!
+//! Nor does a cluster keep that font when the font of its style run has a glyph for the cluster's
+//! first character. In Georgia, which has no glyph for U+0332, font fixing gives e followed by
+//! U+0332 after あ Times New Roman, although the font that あ takes covers both (iOS 27.2
+//! simulator, 2026-12-17).
+//!
 //! A cluster asks for text presentation when U+FE0E follows its first character. Otherwise it asks
 //! for emoji presentation when it holds U+FE0F or a character with the `Emoji_Presentation`
 //! property, such as 😀 or a regional indicator. A font fits emoji presentation when shaping gives

@@ -640,6 +640,11 @@ struct FallbackSample: CustomTestStringConvertible, Sendable {
         ),
         FallbackSample(name: "a bare smiling face in Menlo", text: "☺", font: "Menlo-Regular"),
         FallbackSample(
+            name: "a letter with a combining low line after kana in Georgia",
+            text: "あe\u{332}",
+            font: "Georgia"
+        ),
+        FallbackSample(
             name: "a letter in Menlo with an empty character set",
             text: "e",
             font: "Menlo-Regular",

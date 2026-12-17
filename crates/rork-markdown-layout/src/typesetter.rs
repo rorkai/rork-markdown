@@ -383,17 +383,24 @@ impl Typesetter {
     /// font fixing gives them, and the [`fallback`](crate::fallback) module defines when a font
     /// covers a cluster or fits its presentation, and what more a font that a cluster keeps
     /// needs. A cluster keeps the font of its run when that font covers it. Otherwise it keeps the
-    /// font of the cluster before it, when both clusters have the same font in their runs, and the
-    /// earlier cluster does not end with a variation selector and took a fallback font that covers
-    /// this one. Otherwise it takes the font for it on its own, which `cache` keeps for the
-    /// run's font, `style.language` and the cluster's text. That font is the first of these that
-    /// exists, and the provider picks a font only once.
+    /// font of the cluster before it when all of these hold.
+    ///
+    /// - Both clusters have the same font in their runs.
+    /// - The run's font has no glyph for the cluster's first character.
+    /// - The earlier cluster does not end with a variation selector.
+    /// - The earlier cluster took a fallback font that covers this one.
+    ///
+    /// Otherwise the cluster takes the font for it on its own, which `cache` keeps for the run's
+    /// font, `style.language` and the cluster's text, unless the cluster is longer than 64 bytes.
+    /// That font is the first of these that exists, and finding it asks the provider once, so a
+    /// cluster that `cache` does not keep asks it again each time the layout needs its font.
     ///
     /// 1. The font that the provider picks, when it covers the whole cluster or is a last-resort
     ///    font.
     /// 2. The first font that covers the cluster among the first 256 of the run font's cascade
     ///    list.
-    /// 3. The font that the provider picked, although it does not cover the whole cluster.
+    /// 3. The font that the provider picked in the first step, although it does not cover the
+    ///    whole cluster.
     /// 4. The run's font.
     ///
     /// After shaping, a cluster whose glyphs hold the missing glyph, glyph 0, or do not fit its
@@ -603,12 +610,15 @@ impl Typesetter {
                 }
                 let end = self.next_grapheme_boundary(start, run.range.end);
                 let cluster = &text[bytes(&(start..end))];
-                let font = if covers_with_selectors(&fallback.instance(run.font).font, cluster) {
+                let base_font = &fallback.instance(run.font).font;
+                let font = if covers_with_selectors(base_font, cluster) {
                     run.font
                 } else {
+                    let shows_first = cluster.chars().next().is_some_and(|c| base_font.shows(c));
                     match previous {
                         Some((base, font))
                             if base == run.font
+                                && !shows_first
                                 && !ends_with_selector(text, start)
                                 && covers_with_selectors(
                                     &fallback.instance(font).font,

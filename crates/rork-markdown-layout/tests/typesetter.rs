@@ -3103,6 +3103,22 @@ fn layout_with_fallback_takes_time_linear_in_the_length_of_the_text_whose_fonts_
 }
 
 #[test]
+fn a_cluster_whose_first_character_its_run_font_shows_does_not_keep_the_fallback_font_before_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = vec![
+        TestFont::new(&[("e", 500)]).instance()?,
+        TestFont::new(&[("あe\u{332}", 1000)]).instance()?,
+        TestFont::new(&[("e\u{332}", 600)]).instance()?,
+    ];
+    let mut provider = Provider::new(fonts, &[("あ", 1), ("e\u{332}", 2)], &[]);
+    assert_eq!(
+        provider.runs("あe\u{332}", &[(6, 0)])?,
+        [(1, 0, 1), (2, 1, 2)]
+    );
+    Ok(())
+}
+
+#[test]
 fn a_cluster_does_not_keep_a_font_whose_character_set_leaves_it_out()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut limited = TestFont::new(&[("漢㊗", 1000)]).instance()?;
