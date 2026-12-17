@@ -23,7 +23,8 @@ enum PanicChecks {
         [abiVersion(), create()]
             + parserCalls.map { poisoningCall(named: $0.name, $0.call) }
             + [bufferBytes(), bufferFree(), lastError(), free()]
-            + [fontStateCreate(), fontStateAddFont(), displayListCreate()]
+            + [fontStateCreate(), fontStateAddFont(), fontStateSetFallbackProvider()]
+            + [displayListCreate()]
             + [displayListLineGroupCount(), displayListLineGroupBytes(), displayListFree()]
             + [fontStateFree()]
     }
@@ -35,6 +36,8 @@ enum PanicChecks {
     private static let paragraph: [UInt8] = Array("Hello, world".utf8)
 
     private static var unwritten: OpaquePointer? { OpaquePointer(bitPattern: 0x10) }
+
+    private static let identity = RmdFontMatrix(a: 1, b: 0, c: 0, d: 1)
 
     private static var parserCalls: [(name: String, call: ParserCall)] {
         [
@@ -242,13 +245,14 @@ enum PanicChecks {
         var source = systemFontSource()
         var index: UInt16 = 99
         let status = panicking(in: check.export) {
-            rmd_font_state_add_font(state, &source, 17, nil, 0, &index)
+            rmd_font_state_add_font(state, &source, 17, nil, 0, nil, 0, identity, &index)
         }
         check.expect(status, RMD_PANIC)
         check.expect(index == 0, "left the index \(index) in its output")
         var later = systemFontSource()
         check.expect(
-            rmd_font_state_add_font(state, &later, 17, nil, 0, &index) == RMD_OK && index == 0,
+            rmd_font_state_add_font(state, &later, 17, nil, 0, nil, 0, identity, &index) == RMD_OK
+                && index == 0,
             "kept the font it panicked on or refused the next one"
         )
         var displayList: OpaquePointer?
@@ -260,6 +264,50 @@ enum PanicChecks {
         check.expect(
             rmd_font_state_free(&state) == RMD_OK,
             "left a font state that rmd_font_state_free refused"
+        )
+        return check.result
+    }
+
+    private static func fontStateSetFallbackProvider() -> PanicCheck {
+        var check = Expectations(export: "rmd_font_state_set_fallback_provider")
+        var state = fontState()
+        guard state != nil else {
+            return check.failing("could not add a font before the check")
+        }
+        let releases = UnsafeMutablePointer<Int>.allocate(capacity: 2)
+        releases.initialize(repeating: 0, count: 2)
+        defer { releases.deallocate() }
+        func provider(_ index: Int) -> RmdFallbackProvider {
+            RmdFallbackProvider(
+                context: UnsafeMutableRawPointer(releases + index),
+                fallback_font: nil,
+                cascade_font: nil,
+                release_context: { context in
+                    context?.assumingMemoryBound(to: Int.self).pointee += 1
+                }
+            )
+        }
+        var earlier = provider(0)
+        guard rmd_font_state_set_fallback_provider(state, &earlier) == RMD_OK else {
+            _ = rmd_font_state_free(&state)
+            return check.failing("rmd_font_state_set_fallback_provider failed before the check")
+        }
+        var replacement = provider(1)
+        let status = panicking(in: check.export) {
+            rmd_font_state_set_fallback_provider(state, &replacement)
+        }
+        check.expect(status, RMD_PANIC)
+        check.expect(releases[1] == 1, "released the provider it panicked on \(releases[1]) times")
+        check.expect(releases[0] == 0, "released the provider it had before the panic")
+        var displayList: OpaquePointer?
+        check.expect(
+            layOut(state, into: &displayList) == RMD_OK,
+            "left a font state that could not lay out"
+        )
+        _ = rmd_display_list_free(&displayList)
+        check.expect(
+            rmd_font_state_free(&state) == RMD_OK && releases[0] == 1,
+            "did not release the earlier provider once with the font state"
         )
         return check.result
     }
@@ -318,7 +366,7 @@ enum PanicChecks {
         check.expect(bytes == nil && length == 0, "left \(length) bytes in its outputs")
         check.expect(
             rmd_display_list_line_group_bytes(displayList, 0, &bytes, &length) == RMD_OK
-                && bytes != nil && length >= 48,
+                && bytes != nil && length >= 56,
             "left a line group that could not be read once the panic was over"
         )
         _ = rmd_display_list_free(&displayList)
@@ -399,7 +447,9 @@ enum PanicChecks {
         }
         var source = systemFontSource()
         var index: UInt16 = 99
-        guard rmd_font_state_add_font(state, &source, 17, nil, 0, &index) == RMD_OK, index == 0
+        guard
+            rmd_font_state_add_font(state, &source, 17, nil, 0, nil, 0, identity, &index) == RMD_OK,
+            index == 0
         else {
             _ = rmd_font_state_free(&state)
             return nil
@@ -425,7 +475,9 @@ enum PanicChecks {
             width: 200,
             direction: RMD_WRITING_DIRECTION_NATURAL,
             minimum_line_height: 0,
-            line_spacing: 0
+            line_spacing: 0,
+            language: nil,
+            language_len: 0
         )
         return rmd_display_list_create(
             state,

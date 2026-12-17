@@ -2,7 +2,7 @@ rork-markdown
 https://github.com/rorkai/rork-markdown
 
 rork-markdown is available under the Apache License 2.0, which LICENSE holds.
-It includes data adapted from the first two projects below. Its C library
+It includes data adapted from the first three projects below. Its C library
 compiles in the Rust standard library and the Rust crates at the end of this
 file, among them HarfRust, which carries code and data from HarfBuzz. Each is
 under its own license, which this file gives.
@@ -56,6 +56,16 @@ Except as contained in this notice, the name of a copyright holder shall
 not be used in advertising or otherwise to promote the sale, use or other
 dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
+
+------------------------------------------------------------------------------
+
+Unicode math character classes, revision 15
+https://www.unicode.org/Public/math/revision-15/MathClass-15.txt
+
+crates/rork-markdown-math/src/symbols/tables.rs holds the characters that
+MathClass-15.txt gives the classes B, V, R, O, C, P and L, with those classes,
+rewritten as a Rust array by xtask/src/math_tables.rs. The file is under the
+Unicode License V3 that the entry above holds.
 
 ------------------------------------------------------------------------------
 

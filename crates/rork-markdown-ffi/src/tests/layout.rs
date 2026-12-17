@@ -15,6 +15,16 @@ const STYLE: RmdParagraphStyle = RmdParagraphStyle {
     direction: RMD_WRITING_DIRECTION_NATURAL,
     minimum_line_height: 0.0,
     line_spacing: 0.0,
+    language: ptr::null(),
+    language_len: 0,
+};
+
+/// The matrix that leaves a font's glyphs as they are.
+const IDENTITY: RmdFontMatrix = RmdFontMatrix {
+    a: 1.0,
+    b: 0.0,
+    c: 0.0,
+    d: 1.0,
 };
 
 /// Returns the tables of a font with 1,000 units to the em, in which the space and each lowercase
@@ -198,15 +208,108 @@ impl Drop for Fonts {
     }
 }
 
-/// Calls `rmd_font_state_add_font` at 10 points with an output that holds a stale index.
+/// The host side of a fallback provider, which counts how often the core calls it and releases
+/// its context.
+///
+/// The core gets the provider as an `Arc` pointer, so Miri reports a context that the core never
+/// releases as a leak.
+struct TestProvider {
+    calls: AtomicUsize,
+    contexts_released: AtomicUsize,
+}
+
+impl TestProvider {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            calls: AtomicUsize::new(0),
+            contexts_released: AtomicUsize::new(0),
+        })
+    }
+
+    /// Returns a provider whose context is a new strong count of `self`.
+    fn provider(self: &Arc<Self>) -> RmdFallbackProvider {
+        RmdFallbackProvider {
+            context: Arc::into_raw(Arc::clone(self)).cast_mut().cast(),
+            fallback_font: Some(fallback_font),
+            cascade_font: Some(cascade_font),
+            release_context: Some(release_provider),
+        }
+    }
+
+    /// Returns how many contexts the core has released, after checking that it never called the
+    /// provider.
+    fn contexts_released(&self) -> usize {
+        assert_eq!(self.calls.load(Ordering::SeqCst), 0);
+        self.contexts_released.load(Ordering::SeqCst)
+    }
+}
+
+/// Counts a call of the provider, which this version of the core never makes.
+unsafe extern "C" fn fallback_font(
+    context: *mut c_void,
+    _base_font: u16,
+    _language: *const u8,
+    _language_len: usize,
+    _cluster: *const u8,
+    _cluster_len: usize,
+    _out_font: *mut u16,
+) -> bool {
+    // SAFETY: The context is a strong count of a `TestProvider` that the core holds until it
+    // calls `release_context`.
+    let provider = unsafe { &*context.cast_const().cast::<TestProvider>() };
+    provider.calls.fetch_add(1, Ordering::SeqCst);
+    false
+}
+
+/// Counts a call of the provider, which this version of the core never makes.
+unsafe extern "C" fn cascade_font(
+    context: *mut c_void,
+    _base_font: u16,
+    _language: *const u8,
+    _language_len: usize,
+    _position: usize,
+    _out_font: *mut u16,
+) -> bool {
+    // SAFETY: As in `fallback_font`.
+    let provider = unsafe { &*context.cast_const().cast::<TestProvider>() };
+    provider.calls.fetch_add(1, Ordering::SeqCst);
+    false
+}
+
+unsafe extern "C" fn release_provider(context: *mut c_void) {
+    // SAFETY: The context is the strong count that `TestProvider::provider` gave, which the core
+    // releases once.
+    let provider = unsafe { Arc::from_raw(context.cast_const().cast::<TestProvider>()) };
+    provider.contexts_released.fetch_add(1, Ordering::SeqCst);
+}
+
+/// Calls `rmd_font_state_set_fallback_provider`.
+fn set_provider(state: Option<&RmdFontState>, provider: Option<&RmdFallbackProvider>) -> RmdStatus {
+    // SAFETY: The provider's callbacks keep the promises of `RmdFallbackProvider`.
+    unsafe { rmd_font_state_set_fallback_provider(state, provider) }
+}
+
+/// Calls `rmd_font_state_add_font` at 10 points, without features and with the identity matrix,
+/// with an output that holds a stale index.
 fn add(
     state: Option<&RmdFontState>,
     source: Option<&RmdFontSource>,
     variations: &[RmdVariation],
 ) -> (RmdStatus, u16) {
+    add_instance(state, source, variations, &[], IDENTITY)
+}
+
+/// Calls `rmd_font_state_add_font` at 10 points with an output that holds a stale index.
+fn add_instance(
+    state: Option<&RmdFontState>,
+    source: Option<&RmdFontSource>,
+    variations: &[RmdVariation],
+    features: &[RmdFeature],
+    matrix: RmdFontMatrix,
+) -> (RmdStatus, u16) {
     let mut index = MaybeUninit::new(u16::MAX);
-    // SAFETY: `variations` holds `variations.len()` readable values, and the source's callbacks
-    // keep the promises of `RmdFontSource`.
+    // SAFETY: `variations` and `features` hold as many readable values as their lengths say, and
+    // the source's callbacks keep the promises of `RmdFontSource`.
     let status = unsafe {
         rmd_font_state_add_font(
             state,
@@ -214,6 +317,9 @@ fn add(
             10.0,
             variations.as_ptr(),
             variations.len(),
+            features.as_ptr(),
+            features.len(),
+            matrix,
             Some(&mut index),
         )
     };
@@ -398,20 +504,65 @@ fn a_font_that_cannot_be_added_releases_its_context_before_the_call_returns() {
         ..source.source()
     };
     check(fonts.add(&without_copy, &[]));
-    let mut index = MaybeUninit::new(u16::MAX);
-    // SAFETY: The count lets the null variations stand for no values.
-    let status = unsafe {
-        rmd_font_state_add_font(
-            fonts.state(),
-            Some(&source.source()),
-            10.0,
-            ptr::null(),
-            1,
-            Some(&mut index),
-        )
-    };
-    // SAFETY: `rmd_font_state_add_font` writes its output before anything else.
-    check((status, unsafe { index.assume_init() }));
+    let variation = [RmdVariation {
+        tag: u32::from_be_bytes(*b"wght"),
+        value: 700.0,
+    }];
+    let feature = [RmdFeature {
+        tag: u32::from_be_bytes(*b"tnum"),
+        value: 1,
+    }];
+    for (variations, features) in [
+        (ptr::null(), feature.as_ptr()),
+        (variation.as_ptr(), ptr::null()),
+    ] {
+        let mut index = MaybeUninit::new(u16::MAX);
+        // SAFETY: Each list is null or holds one readable value, and the call rejects the null
+        // one without reading it.
+        let status = unsafe {
+            rmd_font_state_add_font(
+                fonts.state(),
+                Some(&source.source()),
+                10.0,
+                variations,
+                1,
+                features,
+                1,
+                IDENTITY,
+                Some(&mut index),
+            )
+        };
+        // SAFETY: `rmd_font_state_add_font` writes its output before anything else.
+        check((status, unsafe { index.assume_init() }));
+    }
+    for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        for matrix in [
+            RmdFontMatrix {
+                a: value,
+                ..IDENTITY
+            },
+            RmdFontMatrix {
+                b: value,
+                ..IDENTITY
+            },
+            RmdFontMatrix {
+                c: value,
+                ..IDENTITY
+            },
+            RmdFontMatrix {
+                d: value,
+                ..IDENTITY
+            },
+        ] {
+            check(add_instance(
+                fonts.state(),
+                Some(&source.source()),
+                &[],
+                &[],
+                matrix,
+            ));
+        }
+    }
     // SAFETY: The source's callbacks keep the promises of `RmdFontSource`.
     let status = unsafe {
         rmd_font_state_add_font(
@@ -420,6 +571,9 @@ fn a_font_that_cannot_be_added_releases_its_context_before_the_call_returns() {
             10.0,
             ptr::null(),
             0,
+            ptr::null(),
+            0,
+            IDENTITY,
             None,
         )
     };
@@ -470,6 +624,16 @@ fn a_layout_with_an_invalid_argument_returns_no_display_list() {
         },
         RmdParagraphStyle {
             line_spacing: -1.0,
+            ..STYLE
+        },
+        RmdParagraphStyle {
+            language: ptr::null(),
+            language_len: 2,
+            ..STYLE
+        },
+        RmdParagraphStyle {
+            language: b"\xFFen".as_ptr(),
+            language_len: 3,
             ..STYLE
         },
     ] {
@@ -560,6 +724,96 @@ fn the_other_layout_exports_reject_a_null_argument_and_empty_their_outputs() {
     assert_eq!(status, RMD_OK);
 }
 
+#[test]
+fn a_fallback_provider_is_released_once_when_it_is_replaced_cleared_or_freed() {
+    let _exclusive = exclusive();
+    let source = TestSource::new(tables());
+    let providers = [
+        TestProvider::new(),
+        TestProvider::new(),
+        TestProvider::new(),
+    ];
+    let released = || {
+        providers
+            .each_ref()
+            .map(|provider| provider.contexts_released())
+    };
+    let fonts = Fonts::new();
+    assert_eq!(fonts.add(&source.source(), &[]), (RMD_OK, 0));
+    assert_eq!(
+        set_provider(fonts.state(), Some(&providers[0].provider())),
+        RMD_OK
+    );
+    let (status, display_list) = fonts.lay_out("abc", &[run(0..3, 0, 0)]);
+    assert_eq!(status, RMD_OK);
+    take_line_groups(display_list);
+    assert_eq!(released(), [0, 0, 0]);
+    assert_eq!(
+        set_provider(fonts.state(), Some(&providers[1].provider())),
+        RMD_OK
+    );
+    assert_eq!(released(), [1, 0, 0]);
+    assert_eq!(set_provider(fonts.state(), None), RMD_OK);
+    assert_eq!(released(), [1, 1, 0]);
+    assert_eq!(
+        set_provider(fonts.state(), Some(&providers[2].provider())),
+        RMD_OK
+    );
+    let without_context = RmdFallbackProvider {
+        context: ptr::null_mut(),
+        fallback_font: None,
+        cascade_font: None,
+        release_context: Some(release_provider),
+    };
+    assert_eq!(set_provider(fonts.state(), Some(&without_context)), RMD_OK);
+    assert_eq!(released(), [1, 1, 1]);
+    assert_eq!(
+        set_provider(fonts.state(), Some(&providers[0].provider())),
+        RMD_OK
+    );
+    drop(fonts);
+    assert_eq!(released(), [2, 1, 1]);
+
+    assert_eq!(
+        set_provider(None, Some(&providers[1].provider())),
+        RMD_INVALID_ARGUMENT
+    );
+    assert_eq!(released(), [2, 2, 1]);
+    assert_eq!(set_provider(None, None), RMD_INVALID_ARGUMENT);
+}
+
+#[test]
+fn a_font_with_features_and_a_matrix_lays_out_a_paragraph_with_a_language() {
+    let _exclusive = exclusive();
+    let source = TestSource::new(tables());
+    let fonts = Fonts::new();
+    let features = [RmdFeature {
+        tag: u32::from_be_bytes(*b"tnum"),
+        value: 1,
+    }];
+    let slanted = RmdFontMatrix {
+        c: 0.25,
+        ..IDENTITY
+    };
+    let added = add_instance(
+        fonts.state(),
+        Some(&source.source()),
+        &[],
+        &features,
+        slanted,
+    );
+    assert_eq!(added, (RMD_OK, 0));
+    let language = "zh-Hans";
+    let style = RmdParagraphStyle {
+        language: language.as_ptr(),
+        language_len: language.len(),
+        ..STYLE
+    };
+    let (status, display_list) = create(fonts.state(), b"abc", &[run(0..3, 0, 0)], Some(&style));
+    assert_eq!(status, RMD_OK);
+    assert_eq!(take_line_groups(display_list).len(), 1);
+}
+
 #[cfg(feature = "panic-injection")]
 #[test]
 fn an_injected_panic_in_a_layout_export_empties_its_outputs_and_frees_what_it_interrupts() {
@@ -615,6 +869,19 @@ fn an_injected_panic_in_a_layout_export_empties_its_outputs_and_frees_what_it_in
     });
     assert_eq!((status, display_list), (RMD_PANIC, ptr::null_mut()));
 
+    let provider = TestProvider::new();
+    let replacement = TestProvider::new();
+    assert_eq!(
+        set_provider(fonts.state(), Some(&provider.provider())),
+        RMD_OK
+    );
+    let status = inject(Function::FontStateSetFallbackProvider, || {
+        set_provider(fonts.state(), Some(&replacement.provider()))
+    });
+    assert_eq!(status, RMD_PANIC);
+    assert_eq!(replacement.contexts_released(), 1);
+    assert_eq!(provider.contexts_released(), 0);
+
     let mut state = mem::replace(&mut fonts.state, ptr::null_mut());
     // SAFETY: The state came from `rmd_font_state_create`, and nothing else frees it.
     let status = inject(Function::FontStateFree, || unsafe {
@@ -622,4 +889,5 @@ fn an_injected_panic_in_a_layout_export_empties_its_outputs_and_frees_what_it_in
     });
     assert_eq!((status, state), (RMD_PANIC, ptr::null_mut()));
     assert_eq!(source.contexts_released(), 2);
+    assert_eq!(provider.contexts_released(), 1);
 }

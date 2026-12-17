@@ -11,8 +11,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use rork_markdown_layout::display_list::{
-    Glyph, HEADER_LENGTH, LINE_LENGTH, Line, LineGroup, LineGroupContents, RUN_LENGTH, Rectangle,
-    RectangleKind, Run, WritingDirection,
+    FORMULA_PIECE_LENGTH, FormulaPiece, GLYPH_LENGTH, Glyph, HEADER_LENGTH, LINE_LENGTH, Line,
+    LineGroup, LineGroupContents, RECTANGLE_LENGTH, RUN_LENGTH, Rectangle, RectangleKind, Run,
+    STROKE_LENGTH, Stroke, VERTICAL_OFFSET_LENGTH, WritingDirection,
 };
 
 const WRITE_VARIABLE: &str = "RORK_MARKDOWN_WRITE_FIXTURES";
@@ -48,6 +49,8 @@ fn line(
         text_length: text.1 - text.0,
         first_run: runs.0,
         run_count: runs.1 - runs.0,
+        first_formula_piece: 0,
+        formula_piece_count: 0,
         direction: WritingDirection::LeftToRight,
     }
 }
@@ -67,6 +70,28 @@ fn run(font: u16, text: (u16, u16), x: f32, advance: f32, glyphs: (u32, u32)) ->
         glyph_count: glyphs.1 - glyphs.0,
         first_vertical_offset: 0,
     }
+}
+
+fn rectangle(
+    kind: RectangleKind,
+    color: u16,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+) -> Rectangle {
+    Rectangle {
+        kind,
+        color,
+        x,
+        y,
+        width,
+        height,
+    }
+}
+
+fn math_glyph(id: u16, x: f32) -> Glyph {
+    Glyph { id, cluster: 0, x }
 }
 
 fn spaced_glyphs(first_id: u16, count: u16, advance: f32) -> Vec<Glyph> {
@@ -232,15 +257,6 @@ fn color_and_outline_glyphs() -> LineGroupContents {
 }
 
 fn decorations() -> LineGroupContents {
-    let rectangle =
-        |kind: RectangleKind, color: u16, x: f32, y: f32, width: f32, height: f32| Rectangle {
-            kind,
-            color,
-            x,
-            y,
-            width,
-            height,
-        };
     LineGroupContents {
         rectangles: vec![
             rectangle(RectangleKind::Background, 4, 67.5, 2.0, 31.5, 18.0),
@@ -306,6 +322,200 @@ fn empty_line() -> LineGroupContents {
     }
 }
 
+fn task_boxes() -> LineGroupContents {
+    let mut glyphs = spaced_glyphs(10, 4, 7.5);
+    glyphs.extend(spaced_glyphs(20, 5, 7.5));
+    LineGroupContents {
+        lines: vec![
+            line(0.0, 22.0, 17.0, (0.0, 30.0), (0, 4), (0, 1)),
+            line(22.0, 22.0, 39.0, (0.0, 37.5), (4, 9), (1, 2)),
+        ],
+        runs: vec![
+            run(0, (0, 4), 0.0, 30.0, (0, 4)),
+            run(0, (4, 9), 0.0, 37.5, (4, 9)),
+        ],
+        glyphs,
+        rectangles: vec![
+            rectangle(RectangleKind::UncheckedTaskBox, 0, -22.0, 5.0, 14.0, 14.0),
+            rectangle(RectangleKind::CheckedTaskBox, 0, -22.0, 27.0, 14.0, 14.0),
+        ],
+        ..LineGroupContents::default()
+    }
+}
+
+/// The paragraph that `Let $\frac12+\cancel{x}$ be` renders, with U+2066 and U+2069 in place of
+/// the dollar signs, whose formula breaks after the `+`.
+///
+/// The formula's numerator and denominator are runs that overlap, its fraction bar is a rule and
+/// the line through its `x` is a stroke. The paragraph's source starts at offset 120 in the
+/// reply, so the formula's `$` lies at 124.
+fn formula_pieces() -> LineGroupContents {
+    let mut glyphs = spaced_glyphs(40, 4, 7.5);
+    glyphs.extend([
+        math_glyph(20, 0.0),
+        math_glyph(21, 0.0),
+        math_glyph(22, 0.0),
+        math_glyph(23, 0.0),
+    ]);
+    glyphs.extend(spaced_glyphs(50, 3, 7.5));
+    let piece = |text: (u32, u32), edges: (f32, f32), height: f32, depth: f32| FormulaPiece {
+        formula_id: 124,
+        formula_text_start: 4,
+        formula_text_length: 20,
+        text_start: text.0,
+        text_length: text.1 - text.0,
+        left: edges.0,
+        right: edges.1,
+        height,
+        depth,
+        ..FormulaPiece::default()
+    };
+    LineGroupContents {
+        lines: vec![
+            Line {
+                formula_piece_count: 1,
+                ..line(0.0, 30.0, 20.0, (0.0, 49.0), (0, 13), (0, 4))
+            },
+            Line {
+                first_formula_piece: 1,
+                formula_piece_count: 1,
+                ..line(30.0, 26.0, 48.0, (0.0, 32.5), (13, 27), (4, 6))
+            },
+        ],
+        runs: vec![
+            run(0, (0, 4), 0.0, 30.0, (0, 4)),
+            Run {
+                has_vertical_offsets: true,
+                ..run(4, (10, 11), 32.0, 6.0, (4, 5))
+            },
+            Run {
+                has_vertical_offsets: true,
+                first_vertical_offset: 1,
+                ..run(4, (11, 12), 32.0, 6.0, (5, 6))
+            },
+            run(4, (12, 13), 40.0, 9.0, (6, 7)),
+            run(4, (21, 22), 1.5, 7.0, (7, 8)),
+            run(0, (24, 27), 10.0, 22.5, (8, 11)),
+        ],
+        glyphs,
+        vertical_offsets: vec![-6.0, 5.0],
+        rectangles: vec![rectangle(RectangleKind::Rule, 0, 31.5, 16.5, 7.0, 0.5)],
+        strokes: vec![Stroke {
+            color: 0,
+            start_x: 1.5,
+            start_y: 51.5,
+            end_x: 8.5,
+            end_y: 41.0,
+            thickness: 0.75,
+        }],
+        formula_pieces: vec![
+            FormulaPiece {
+                first_run: 1,
+                run_count: 3,
+                rectangle_count: 1,
+                ..piece((4, 13), (30.0, 49.0), 12.0, 8.0)
+            },
+            FormulaPiece {
+                first_run: 4,
+                run_count: 1,
+                first_rectangle: 1,
+                stroke_count: 1,
+                ..piece((13, 24), (0.0, 10.0), 9.0, 4.0)
+            },
+        ],
+        ..LineGroupContents::default()
+    }
+}
+
+/// The paragraph that `$\boxed{\quad}$` renders, whose one piece draws only the four rules of
+/// its frame.
+fn formula_without_glyphs() -> LineGroupContents {
+    LineGroupContents {
+        lines: vec![Line {
+            ink_top: 3.0,
+            ink_bottom: 19.0,
+            formula_piece_count: 1,
+            ..line(0.0, 22.0, 16.0, (0.0, 20.0), (0, 15), (0, 0))
+        }],
+        rectangles: vec![
+            rectangle(RectangleKind::Rule, 0, 1.0, 3.0, 18.0, 0.5),
+            rectangle(RectangleKind::Rule, 0, 1.0, 18.5, 18.0, 0.5),
+            rectangle(RectangleKind::Rule, 0, 1.0, 3.0, 0.5, 16.0),
+            rectangle(RectangleKind::Rule, 0, 18.5, 3.0, 0.5, 16.0),
+        ],
+        formula_pieces: vec![FormulaPiece {
+            formula_id: 0,
+            formula_text_length: 15,
+            text_length: 15,
+            right: 20.0,
+            height: 13.0,
+            depth: 3.0,
+            rectangle_count: 4,
+            ..FormulaPiece::default()
+        }],
+        ..LineGroupContents::default()
+    }
+}
+
+/// A display formula 420 points wide on a line 300 points wide, which scrolls sideways.
+fn scrolling_formula() -> LineGroupContents {
+    LineGroupContents {
+        lines: vec![Line {
+            formula_piece_count: 1,
+            ..line(0.0, 30.0, 20.0, (0.0, 300.0), (0, 56), (0, 1))
+        }],
+        runs: vec![run(4, (0, 56), 0.0, 420.0, (0, 56))],
+        glyphs: spaced_glyphs(100, 56, 7.5),
+        formula_pieces: vec![FormulaPiece {
+            formula_id: 31,
+            formula_text_length: 56,
+            text_length: 56,
+            right: 420.0,
+            height: 12.0,
+            depth: 6.0,
+            run_count: 1,
+            scrolls: true,
+            ..FormulaPiece::default()
+        }],
+        ..LineGroupContents::default()
+    }
+}
+
+/// A piece whose line continues into the next line group, so each group repeats its entry with the
+/// runs that lie in that group.
+fn continued_formula() -> Vec<LineGroupContents> {
+    let piece = FormulaPiece {
+        formula_id: 8,
+        formula_text_length: 9,
+        text_length: 9,
+        right: 60.0,
+        height: 10.0,
+        depth: 4.0,
+        run_count: 1,
+        ..FormulaPiece::default()
+    };
+    let line = Line {
+        formula_piece_count: 1,
+        ..line(0.0, 22.0, 17.0, (0.0, 60.0), (0, 9), (0, 1))
+    };
+    let first = LineGroupContents {
+        continues_into_next: true,
+        lines: vec![line],
+        runs: vec![run(4, (1, 5), 0.0, 30.0, (0, 4))],
+        glyphs: spaced_glyphs(80, 4, 7.5),
+        formula_pieces: vec![piece],
+        ..LineGroupContents::default()
+    };
+    let second = LineGroupContents {
+        continues_from_previous: true,
+        continues_into_next: false,
+        runs: vec![run(4, (5, 8), 30.0, 22.5, (0, 3))],
+        glyphs: spaced_glyphs(84, 3, 7.5),
+        ..first.clone()
+    };
+    vec![first, second]
+}
+
 fn put_u32(bytes: &mut [u8], at: usize, value: u32) {
     bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
 }
@@ -318,15 +528,52 @@ fn run_at(contents: &LineGroupContents, index: usize) -> usize {
     line_at(contents.lines.len()) + index * RUN_LENGTH
 }
 
+/// A piece whose depth lies below the negative of its height, on a baseline so far down that
+/// both edges of its box round to the same float.
+fn inverted_box() -> Outcome<Vec<u8>> {
+    let top = 16_777_216.0;
+    let contents = LineGroupContents {
+        lines: vec![Line {
+            formula_piece_count: 1,
+            ..line(top, 32.0, top + 16.0, (0.0, 20.0), (0, 3), (0, 0))
+        }],
+        formula_pieces: vec![FormulaPiece {
+            formula_text_length: 3,
+            text_length: 3,
+            right: 20.0,
+            height: 3.0,
+            depth: 1.0,
+            ..FormulaPiece::default()
+        }],
+        ..LineGroupContents::default()
+    };
+    let mut group = contents.to_bytes()?;
+    put_u32(
+        &mut group,
+        formula_piece_at(&contents, 0) + 32,
+        (-5.0_f32).to_bits(),
+    );
+    Ok(group)
+}
+
+fn formula_piece_at(contents: &LineGroupContents, index: usize) -> usize {
+    run_at(contents, contents.runs.len())
+        + contents.glyphs.len() * GLYPH_LENGTH
+        + contents.vertical_offsets.len() * VERTICAL_OFFSET_LENGTH
+        + contents.rectangles.len() * RECTANGLE_LENGTH
+        + contents.strokes.len() * STROKE_LENGTH
+        + index * FORMULA_PIECE_LENGTH
+}
+
 fn newer_minor_version() -> Outcome<Vec<u8>> {
     let mut group = one_line().to_bytes()?;
     group.splice(HEADER_LENGTH..HEADER_LENGTH, [0xAB; 4]);
     group[6] = 1;
-    put_u32(&mut group, 8, 52);
+    put_u32(&mut group, 8, 60);
     let length = u32::try_from(group.len())?;
     put_u32(&mut group, 12, length);
-    group[36] |= 1 << 5;
-    group[52 + 45] = 7;
+    group[44] |= 1 << 5;
+    group[60 + 53] = 7;
     Ok(group)
 }
 
@@ -352,21 +599,38 @@ fn rejections() -> Outcome<Vec<Vec<u8>>> {
     put_u32(&mut too_many_lines, 12, length);
     let longer = u32::try_from(valid.len() + 4)?;
     let glyphs_at = run_at(&styles, styles.runs.len());
+    let formula = formula_pieces();
+    let formula_valid = formula.to_bytes()?;
+    let formula_changed = |change: &dyn Fn(&mut Vec<u8>)| {
+        let mut group = formula_valid.clone();
+        change(&mut group);
+        group
+    };
+    let first_piece_at = formula_piece_at(&formula, 0);
+    let second_piece_at = formula_piece_at(&formula, 1);
+    let stroke_at = first_piece_at - STROKE_LENGTH;
     Ok(vec![
         valid[..40].to_vec(),
         changed(&|group| group[0] = b'X'),
         changed(&|group| group[4] = 2),
-        changed(&|group| put_u32(group, 8, 50)),
+        changed(&|group| put_u32(group, 8, 52)),
         changed(&|group| put_u32(group, 12, longer)),
         too_many_lines,
         changed(&|group| put_u32(group, line_at(0) + 8, f32::NAN.to_bits())),
         changed(&|group| put_u32(group, line_at(0) + 36, 1)),
+        formula_changed(&|group| put_u32(group, line_at(0) + 48, 2)),
         changed(&|group| put_u32(group, line_at(1) + 28, 0)),
         changed(&|group| put_u32(group, run_at(&styles, 0) + 24, 0)),
         wrong_offset,
         changed(&|group| group[run_at(&styles, 1) + 4] = 127),
         changed(&|group| group[glyphs_at + 2] = 5),
-        changed(&|group| put_u32(group, 44, 30.0_f32.to_bits())),
+        formula_changed(&|group| put_u32(group, second_piece_at + 36, 3)),
+        formula_changed(&|group| put_u32(group, first_piece_at + 44, 1)),
+        formula_changed(&|group| put_u32(group, first_piece_at + 12, 3)),
+        changed(&|group| put_u32(group, 52, 30.0_f32.to_bits())),
+        formula_changed(&|group| put_u32(group, first_piece_at + 28, 30.0_f32.to_bits())),
+        formula_changed(&|group| put_u32(group, stroke_at + 16, 70.0_f32.to_bits())),
+        inverted_box()?,
     ])
 }
 
@@ -379,6 +643,11 @@ fn valid_cases() -> Vec<(&'static str, Vec<LineGroupContents>)> {
         ("color-glyphs", vec![color_glyphs()]),
         ("color-and-outline-glyphs", vec![color_and_outline_glyphs()]),
         ("decorations", vec![decorations()]),
+        ("task-boxes", vec![task_boxes()]),
+        ("formula-pieces", vec![formula_pieces()]),
+        ("formula-without-glyphs", vec![formula_without_glyphs()]),
+        ("scrolling-formula", vec![scrolling_formula()]),
+        ("continued-formula", continued_formula()),
         ("continued-line", continued_line()),
         ("empty-line", vec![empty_line()]),
         ("highest-bidi-level", vec![highest_bidi_level()]),
@@ -411,6 +680,8 @@ fn kind_name(kind: RectangleKind) -> String {
         RectangleKind::Underline => "underline".to_owned(),
         RectangleKind::Strikethrough => "strikethrough".to_owned(),
         RectangleKind::Rule => "rule".to_owned(),
+        RectangleKind::UncheckedTaskBox => "unchecked-task-box".to_owned(),
+        RectangleKind::CheckedTaskBox => "checked-task-box".to_owned(),
         RectangleKind::Other(byte) => format!("unknown-{byte}"),
     }
 }
@@ -418,13 +689,15 @@ fn kind_name(kind: RectangleKind) -> String {
 fn describe(transcript: &mut String, group: &LineGroup<'_>) {
     let _ = write!(
         transcript,
-        "group version=1.{} lines={} runs={} glyphs={} offsets={} rectangles={} top={} bottom={}",
+        "group version=1.{} lines={} runs={} glyphs={} offsets={} rectangles={} strokes={} pieces={} top={} bottom={}",
         group.minor_version(),
         group.line_count(),
         group.run_count(),
         group.glyph_count(),
         group.vertical_offset_count(),
         group.rectangle_count(),
+        group.stroke_count(),
+        group.formula_piece_count(),
         group.top(),
         group.bottom(),
     );
@@ -454,33 +727,10 @@ fn describe(transcript: &mut String, group: &LineGroup<'_>) {
             u64::from(line.text_start) + u64::from(line.text_length),
         );
         for run in group.runs_of(&line) {
-            let _ = write!(
-                transcript,
-                "  run font={} style={} level={} text={}..{} x={} advance={}",
-                run.font,
-                run.style,
-                run.bidi_level,
-                run.text_start,
-                u64::from(run.text_start) + u64::from(run.text_length),
-                run.x,
-                run.advance,
-            );
-            if run.has_color_glyphs {
-                transcript.push_str(" color");
-            }
-            transcript.push('\n');
-            let mut offsets = group.vertical_offsets_of(&run);
-            for glyph in group.glyphs_of(&run) {
-                let _ = write!(
-                    transcript,
-                    "    glyph {} cluster={} x={}",
-                    glyph.id, glyph.cluster, glyph.x
-                );
-                if let Some(offset) = offsets.next() {
-                    let _ = write!(transcript, " y={offset}");
-                }
-                transcript.push('\n');
-            }
+            describe_run(transcript, group, &run);
+        }
+        for piece in group.formula_pieces_of(&line) {
+            describe_piece(transcript, &piece);
         }
     }
     for rectangle in group.rectangles() {
@@ -495,6 +745,74 @@ fn describe(transcript: &mut String, group: &LineGroup<'_>) {
             rectangle.height,
         );
     }
+    for stroke in group.strokes() {
+        let _ = writeln!(
+            transcript,
+            "stroke color={} start={},{} end={},{} thickness={}",
+            stroke.color,
+            stroke.start_x,
+            stroke.start_y,
+            stroke.end_x,
+            stroke.end_y,
+            stroke.thickness,
+        );
+    }
+}
+
+fn describe_run(transcript: &mut String, group: &LineGroup<'_>, run: &Run) {
+    let _ = write!(
+        transcript,
+        "  run font={} style={} level={} text={}..{} x={} advance={}",
+        run.font,
+        run.style,
+        run.bidi_level,
+        run.text_start,
+        u64::from(run.text_start) + u64::from(run.text_length),
+        run.x,
+        run.advance,
+    );
+    if run.has_color_glyphs {
+        transcript.push_str(" color");
+    }
+    transcript.push('\n');
+    let mut offsets = group.vertical_offsets_of(run);
+    for glyph in group.glyphs_of(run) {
+        let _ = write!(
+            transcript,
+            "    glyph {} cluster={} x={}",
+            glyph.id, glyph.cluster, glyph.x
+        );
+        if let Some(offset) = offsets.next() {
+            let _ = write!(transcript, " y={offset}");
+        }
+        transcript.push('\n');
+    }
+}
+
+fn describe_piece(transcript: &mut String, piece: &FormulaPiece) {
+    let _ = write!(
+        transcript,
+        "  piece formula={} formula-text={}..{} text={}..{} edges={}..{} height={} depth={} runs={}..{} rectangles={}..{} strokes={}..{}",
+        piece.formula_id,
+        piece.formula_text_start,
+        u64::from(piece.formula_text_start) + u64::from(piece.formula_text_length),
+        piece.text_start,
+        u64::from(piece.text_start) + u64::from(piece.text_length),
+        piece.left,
+        piece.right,
+        piece.height,
+        piece.depth,
+        piece.first_run,
+        u64::from(piece.first_run) + u64::from(piece.run_count),
+        piece.first_rectangle,
+        u64::from(piece.first_rectangle) + u64::from(piece.rectangle_count),
+        piece.first_stroke,
+        u64::from(piece.first_stroke) + u64::from(piece.stroke_count),
+    );
+    if piece.scrolls {
+        transcript.push_str(" scrolls");
+    }
+    transcript.push('\n');
 }
 
 fn transcript(groups: &[(String, Vec<u8>)]) -> String {
@@ -611,6 +929,28 @@ fn every_valid_case_reads_back_as_it_was_written() {
 }
 
 #[test]
+fn the_writer_gives_every_task_box_the_color_role_zero() {
+    let mut contents = task_boxes();
+    contents.rectangles[0].color = 21;
+    contents.rectangles[1].color = 47;
+    contents.rectangles.push(rectangle(
+        RectangleKind::Other(6),
+        9,
+        -22.0,
+        27.0,
+        14.0,
+        14.0,
+    ));
+    let bytes = contents.to_bytes().expect("the task boxes can be written");
+    let group = LineGroup::new(&bytes).expect("a written line group reads back");
+    let colors: Vec<u16> = group
+        .rectangles()
+        .map(|rectangle| rectangle.color)
+        .collect();
+    assert_eq!(colors, [0, 0, 0]);
+}
+
+#[test]
 fn every_rejected_line_group_fails_the_check_it_was_built_for() {
     let names: Vec<String> = rejections()
         .expect("every rejected line group can be built")
@@ -631,11 +971,18 @@ fn every_rejected_line_group_fails_the_check_it_was_built_for() {
             "limit",
             "float",
             "line-runs",
+            "line-pieces",
             "line-text",
             "run-glyphs",
             "run-offsets",
             "run-text",
             "cluster",
+            "piece-runs",
+            "piece-decorations",
+            "piece-text",
+            "bounds",
+            "bounds",
+            "bounds",
             "bounds",
         ]
     );

@@ -145,13 +145,25 @@ Both programs split a document into the same appends. Halfway through, the host 
 
 ## CI on iOS
 
-CI runs the tests and the simulator checks on iOS 26.5 and 27.2, each on a GitHub-hosted runner with three virtual cores. The job builds the core once, then the documentation, the tests and every app and program the checks use, and boots the simulator only after that. A simulator that boots for the first time keeps those cores busy for about 15 minutes. On iOS 27.2 the load average stayed between 300 and 570, and a build of the core took 353 s right after the boot against 39 s before it. On iOS 26.5 the same build took 123 s against 25 s (2026-12-15). Each later step names the build it relies on with `make -o`, so no step builds the core again.
+For each of iOS 26.5 and 27.2, CI runs Tests and Integration on separate GitHub-hosted runners. The Tests job builds the test bundle and the benchmark and demo apps. Integration builds the documentation and the programs for the C ABI and link checks. Both jobs look for an xcframework built with the same Xcode and inputs. On a cold cache each builds its own copy, and Tests saves it for later runs.
+
+Run `make test CI_TESTS=1` to use the same test settings locally. CI keeps debug assertions and optimizes the Swift code so that scanning every pixel of a drawing is cheap. It runs the cases serially. In two iOS 26.5 failures on 2026-12-16, Swift Testing started hundreds of cases before Xcode processed the event that starts the run. Xcode reported a preparation timeout while tests were already running.
+
+Each job finishes building before it boots its simulator. The runners had three virtual cores on 2026-12-15. A simulator that boots for the first time keeps those cores busy for about 15 minutes. On iOS 27.2 the load average stayed between 300 and 570, and a build of the core took 353 s right after the boot against 39 s before it. On iOS 26.5 the same build took 123 s against 25 s (2026-12-15). Each later step names the build it relies on with `make -o`, so no step builds the core again.
 
 ## Panics
 
 Each export of the C ABI catches a panic inside itself and leaves a defined state behind. A panic in a call that takes a parser poisons that parser, an export never leaves an output set after a panic, and `rmd_buffer_free` and `rmd_parser_free` clear the caller's pointer before anything can panic. `make check-panics` proves this on a Release build of the FFI crate in `crates/rork-markdown-ffi`, with the core behind it. It links the crate into the Swift program in `ios/PanicChecks`, makes each export panic once, and prints one line per export with every promise the export broke.
 
 The FFI crate's `panic-injection` feature makes an export panic while the `RMD_INJECT_PANIC` environment variable holds its name, such as `rmd_parser_append`. The program sets the variable right before one call and removes it right after. A build without the feature holds no injection code, so a size measured without it is the size an app ships.
+
+## The math crate
+
+The math crate's tests read three kinds of input. `tests/examples.txt` holds formulas in the format of the CommonMark spec, each with its math list, MathML, accessibility tree or spoken form, so a reviewer checks every output by eye. Each line of `tests/corpus.txt` holds one formula, and together they use every command of `symbols.txt`. The corpus tests read every prefix of each formula open, check that each command and each typed character makes its atom, and check that each operator gets the space of its class. `tests/limits.rs` checks each limit at its bound and one past it.
+
+`make math-symbols` writes `symbol-differences.txt`, which lists every place where `symbols.txt` differs from the W3C's `unicode.xml`, Unicode's `MathClass-15.txt` and KaTeX's `symbols.ts`, at the versions that the Makefile pins. `make check-math-symbols`, which `make check-rust` runs, fails when the committed list no longer matches, so a reviewer reads each line that a change adds, as [Math.md](Math.md#commands-and-atom-classes) describes. `make check-rust` also builds the crate for `wasm32-unknown-unknown`, which the web build needs.
+
+The MathML is proven in a browser. A change to the writer renders `tests/corpus.txt` in Chrome next to KaTeX's HTML, and its pull request shows the pages that changed.
 
 ## Fuzzing
 
@@ -172,7 +184,9 @@ A case cuts each reply into chunks of random sizes, so a chunk may end inside a 
 
 A failing case shrinks while it keeps failing, as steps and bytes are deleted and chunks merged. The fuzzer prints the shrunk steps and writes them to `.build/fuzz`. `make fuzz` runs 1,000 cases from a seed that it takes from the clock and prints. `FUZZ_ARGUMENTS="--seed 7 --seconds 600"` repeats a seed and runs for a time instead, and `FUZZ_ARGUMENTS="--seed 7 --case 12"` runs one case again. The `fuzz` profile in `Cargo.toml` builds the parser with optimizations, debug assertions and overflow checks.
 
-The fuzzer is a generator of its own in the `xtask` crate, because the libfuzzer-sys crate builds libFuzzer from C++ sources with `cc` (libfuzzer-sys 0.4.13, 2026-12-12), and the crates take no build dependency on C. The Nightly workflow fuzzes for 30 minutes every night with the run's ID as the seed, and it uploads a failing case as an artifact. A pull request that changes the workflow runs it too.
+`make fuzz-math` reads seeded random TeX with the math crate. A case is one formula, inline or display, built from TeX's tokens, the crate's commands and environments, malformed commands and other scripts, and some cases repeat a part up to a limit and one past it. The crate reads the formula closed and open and a series of its prefixes open, and writes everything it writes for each one. A case fails on a panic, or when the formula read open and read closed disagree on whether it is within the limits. It takes the same `FUZZ_ARGUMENTS` and writes a failing case to `.build/fuzz`.
+
+The fuzzer is a generator of its own in the `xtask` crate, because the libfuzzer-sys crate builds libFuzzer from C++ sources with `cc` (libfuzzer-sys 0.4.13, 2026-12-12), and the crates take no build dependency on C. The Nightly workflow fuzzes the core for 30 minutes and the math crate for 5 every night with the run's ID as the seed, and it uploads a failing case as an artifact. A pull request that changes the workflow runs it too.
 
 ## Miri
 

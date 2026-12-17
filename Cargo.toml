@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/rork-markdown-benchmark", "crates/rork-markdown-core", "crates/rork-markdown-ffi", "crates/rork-markdown-layout", "crates/rork-markdown-neighbor", "crates/rork-markdown-oracle", "xtask"]
+members = ["crates/rork-markdown-benchmark", "crates/rork-markdown-core", "crates/rork-markdown-ffi", "crates/rork-markdown-layout", "crates/rork-markdown-math", "crates/rork-markdown-neighbor", "crates/rork-markdown-oracle", "xtask"]
 
 [workspace.package]
 version = "0.1.0"
@@ -11,6 +11,7 @@ repository = "https://github.com/rorkai/rork-markdown"
 publish = false
 
 [workspace.lints.rust]
+missing_debug_implementations = "deny"
 missing_docs = "deny"
 unsafe_op_in_unsafe_fn = "deny"
 

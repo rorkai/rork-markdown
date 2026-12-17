@@ -66,26 +66,67 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
         release_context: release
     )
     let variations = [RmdVariation(tag: 0x7767_6874, value: 700)]
-    let runs = [RmdStyleRun(start: 0, end: UInt32(text.count), font: 0, style: 0)]
-    var style = RmdParagraphStyle(
-        width: .infinity,
-        direction: RMD_WRITING_DIRECTION_NATURAL,
-        minimum_line_height: 0,
-        line_spacing: 0
+    let features = [RmdFeature(tag: 0x746E_756D, value: 1)]
+    let matrix = RmdFontMatrix(a: 1, b: 0, c: 0.25, d: 1)
+    let fallbackFont: RmdFallbackFontCallback = { _, baseFont, _, _, _, _, font in
+        font?.pointee = baseFont
+        return false
+    }
+    let cascadeFont: RmdCascadeFontCallback = { _, baseFont, _, _, position, font in
+        font?.pointee = baseFont &+ UInt16(truncatingIfNeeded: position)
+        return false
+    }
+    var provider = RmdFallbackProvider(
+        context: context,
+        fallback_font: fallbackFont,
+        cascade_font: cascadeFont,
+        release_context: release
     )
-    var state: OpaquePointer?
-    var index: UInt16 = 0
-    var displayList: OpaquePointer?
-    var count: Int = 0
-    var bytes: UnsafePointer<UInt8>?
-    var length: Int = 0
-    return [
-        rmd_font_state_create(&state),
-        rmd_font_state_add_font(state, &source, 17, variations, variations.count, &index),
-        rmd_display_list_create(state, text, text.count, runs, runs.count, &style, &displayList),
-        rmd_display_list_line_group_count(displayList, &count),
-        rmd_display_list_line_group_bytes(displayList, 0, &bytes, &length),
-        rmd_display_list_free(&displayList),
-        rmd_font_state_free(&state),
-    ]
+    let runs = [RmdStyleRun(start: 0, end: UInt32(text.count), font: 0, style: 0)]
+    let language: [UInt8] = Array("en".utf8)
+    let languageLength: Int = language.count
+    return language.withUnsafeBufferPointer { language in
+        var style = RmdParagraphStyle(
+            width: .infinity,
+            direction: RMD_WRITING_DIRECTION_NATURAL,
+            minimum_line_height: 0,
+            line_spacing: 0,
+            language: language.baseAddress,
+            language_len: languageLength
+        )
+        var state: OpaquePointer?
+        var index: UInt16 = 0
+        var displayList: OpaquePointer?
+        var count: Int = 0
+        var bytes: UnsafePointer<UInt8>?
+        var length: Int = 0
+        return [
+            rmd_font_state_create(&state),
+            rmd_font_state_add_font(
+                state,
+                &source,
+                17,
+                variations,
+                variations.count,
+                features,
+                features.count,
+                matrix,
+                &index
+            ),
+            rmd_font_state_set_fallback_provider(state, &provider),
+            rmd_display_list_create(
+                state,
+                text,
+                text.count,
+                runs,
+                runs.count,
+                &style,
+                &displayList
+            ),
+            rmd_display_list_line_group_count(displayList, &count),
+            rmd_display_list_line_group_bytes(displayList, 0, &bytes, &length),
+            rmd_display_list_free(&displayList),
+            rmd_font_state_free(&state),
+        ]
+    }
 }

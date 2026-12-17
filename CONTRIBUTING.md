@@ -37,7 +37,7 @@ Clone the repository, read `mise.toml`, and run `make setup` once. It installs t
 | `make check-panics` | Makes each export of a Release build of the FFI crate panic once and checks what the export leaves behind, as [Testing.md](docs/Testing.md#panics) describes. |
 | `make check-abi` | Builds its programs with `make check-abi-build`, then streams the shared documents through the C ABI into the Swift decoder on a simulator and fails if its transcript differs from the Rust one, as [Testing.md](docs/Testing.md#the-c-abi) describes. |
 | `make check-link` | Builds an app that links the core next to a second Rust library and checks that each library keeps its own Rust runtime, which `make check-link-build` does alone, then runs the app on a simulator, as [Testing.md](docs/Testing.md#the-xcframework) describes. |
-| `make check` | Runs `lint`, `check-rust`, `check-header-import`, `check-panics`, `check-android`, `test-check-swift`, `test`, `check-abi`, `check-link` and `docs`. CI runs the same steps and also checks the pull request's title, description and commits. |
+| `make check` | Runs `lint`, `check-rust`, `check-header-import`, `check-panics`, `check-android`, `test-check-swift`, `test`, `check-abi`, `check-link` and `docs`. CI selects checks by path and also checks the pull request's title, description and commits. |
 
 The Makefile runs Swift through `xcrun`. A standalone toolchain earlier on `PATH`, such as one installed by swiftly, fails to build against Xcode's SDK (2026-12-09).
 
@@ -100,7 +100,11 @@ cargo xtask pull-request --title "<title>" --body-file <file>
 
 ## Review
 
-CI runs on every pull request and every push to `main`. Before a pull request is ready, Codex reviews the branch locally against the [review guidelines](AGENTS.md#review-guidelines) in `AGENTS.md`, as the [pull-request](.agents/skills/pull-request/SKILL.md) skill describes. Every finding gets a fix or a reason, in one or two sentences, and so does every comment a person leaves on the pull request. Fix findings in new commits and push them. Once review starts, never amend, rebase or force-push the branch, so that reviewers can see what changed since they last looked.
+CI lints every pull request and every push to `main`. It selects platform checks from the entire pull request or the changes in the push. A change under `docs/` needs no simulator. A change to the Rust core runs the Rust and iOS checks, and a change to the shared patch fixtures runs the Android checks too. An unfamiliar path runs every check.
+
+Both required iOS checks report the result of the whole matrix. When iOS checks apply, look at the Tests and Integration jobs for each version to see which step failed. When they do not apply, both required checks confirm that CI skipped the matrix.
+
+Before a pull request is ready, Codex reviews the branch locally against the [review guidelines](AGENTS.md#review-guidelines) in `AGENTS.md`, as the [pull-request](.agents/skills/pull-request/SKILL.md) skill describes. Every finding gets a fix or a reason, in one or two sentences, and so does every comment a person leaves on the pull request. Fix findings in new commits and push them. Once review starts, never amend, rebase or force-push the branch, so that reviewers can see what changed since they last looked.
 
 Once a pull request goes to final review, its scope is frozen. Only its own CI failures, review findings on its own change and merge conflicts go into it. A better idea or an adjacent bug becomes a separate pull request that lands after it.
 

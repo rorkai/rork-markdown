@@ -14,6 +14,7 @@ package enum SharedGlyphRenderer {
         (glyphRenderer: GlyphRenderer, commandQueue: any MTLCommandQueue)?
 
     private static var waitingCalls: [@MainActor () -> Void] = []
+    private static var applicationObservers: [any NSObjectProtocol] = []
     private static var isLoading = false
     private static var isUnavailable = false
 
@@ -75,7 +76,28 @@ package enum SharedGlyphRenderer {
         else {
             return nil
         }
+        evictAtlasOnLowMemoryAndBackground(atlas)
         return (glyphRenderer, commandQueue)
+    }
+
+    /// Evicts the atlas down to its budgets when the system warns that memory is low and when
+    /// the app moves to the background.
+    private static func evictAtlasOnLowMemoryAndBackground(_ atlas: GlyphAtlas) {
+        for name in [
+            UIApplication.didReceiveMemoryWarningNotification,
+            UIApplication.didEnterBackgroundNotification,
+        ] {
+            let observer = NotificationCenter.default.addObserver(
+                forName: name,
+                object: nil,
+                queue: .main
+            ) { _ in
+                MainActor.assumeIsolated {
+                    atlas.evictToBudget()
+                }
+            }
+            applicationObservers.append(observer)
+        }
     }
 }
 
@@ -347,6 +369,7 @@ package final class MetalTextLayer: CAMetalLayer {
                     ),
                     scale: scale,
                     commandBuffer: commandBuffer,
+                    turn: SpareTimeQueue.main.currentTurn,
                     renderCommandEncoder: encoder
                 )
             }

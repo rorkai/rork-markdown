@@ -4,7 +4,6 @@
 //! The fonts have 1,000 units to the em, and glyph `n` is `n` × 100 units wide.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use rork_markdown_layout::display_list::WritingDirection;
 use rork_markdown_layout::font::{self, Font, TableData};
@@ -233,7 +232,7 @@ fn font(cmap: Vec<u8>, extra: Vec<([u8; 4], Vec<u8>)>) -> Result<Font, font::Err
     ]
     .into_iter()
     .chain(extra)
-    .map(|(tag, data)| (tag, Arc::new(data) as TableData))
+    .map(|(tag, data)| (tag, TableData::from_owner(data)))
     .collect();
     tables.shrink_to_fit();
     Font::from_tables(move |tag| tables.get(&tag).cloned())

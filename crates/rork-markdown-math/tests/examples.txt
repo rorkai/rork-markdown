@@ -1,0 +1,1566 @@
+# Math list examples
+
+Each example shows what the math crate makes of the TeX of one formula, as `docs/Math.md` describes. The words after `example` choose how the TeX is read and what the example shows. `display` reads a display formula and `open` a formula that is still streaming. `mathml`, `expression` and `spoken` show the MathML, the accessibility tree or the spoken form, and an example without them shows the math list. `tests/examples.rs` reads this file.
+
+A math list shows one item per line, with its class, its nucleus and the range of its source in bytes. The parts of an item, such as a numerator or a superscript, follow it on indented lines.
+
+## Atoms and classes
+
+Every character and command gets the atom class that TeX gives it. ASCII characters take plain TeX's math codes, so `-` is U+2212 and `*` is U+2217, both bin, `:` is rel, and `!` and `?` are close.
+
+```````````````````````````````` example
+a + b
+.
+ord a 0..1
+bin + 2..3
+ord b 4..5
+````````````````````````````````
+
+```````````````````````````````` example
+x - y * z / w : v ! u ? t , s ; r . q | p
+.
+ord x 0..1
+bin − 2..3
+ord y 4..5
+bin ∗ 6..7
+ord z 8..9
+ord / 10..11
+ord w 12..13
+rel : 14..15
+ord v 16..17
+close ! 18..19
+ord u 20..21
+close ? 22..23
+ord t 24..25
+punct , 26..27
+ord s 28..29
+punct ; 30..31
+ord r 32..33
+ord . 34..35
+ord q 36..37
+ord | 38..39
+ord p 40..41
+````````````````````````````````
+
+```````````````````````````````` example
+\alpha \leq \beta \to \infty
+.
+ord α 0..6
+rel ≤ 7..11
+ord β 12..17
+rel → 18..21
+ord ∞ 22..28
+````````````````````````````````
+
+```````````````````````````````` example
+≤ ∣ \mid \vert
+.
+rel ≤ 0..3
+rel ∣ 4..7
+rel ∣ 8..12
+ord | 13..18
+````````````````````````````````
+
+```````````````````````````````` example
+A \in B \setminus C
+.
+ord A 0..1
+rel ∈ 2..5
+ord B 6..7
+bin ∖ 8..17
+ord C 18..19
+````````````````````````````````
+
+```````````````````````````````` example
+a≠b \not< c
+.
+ord a 0..1
+rel ≠ 1..4
+ord b 4..5
+rel ≮ 6..11
+ord c 12..13
+````````````````````````````````
+
+```````````````````````````````` example
+a\not{\in}B \frac≠ 2
+.
+ord a 0..1
+rel ∉ 1..10
+ord B 10..11
+ord fraction 12..22
+  numerator
+    rel ≠ 17..20
+  denominator
+    ord 2 21..22
+````````````````````````````````
+
+```````````````````````````````` example
+a\in̸ B \sqrt[\not]{x}
+.
+ord a 0..1
+rel ∉ 1..6
+ord B 7..8
+ord radical 9..23
+  degree
+    rel ⧸ 15..19
+  radicand
+    ord x 21..22
+````````````````````````````````
+
+## Bin atoms that become ord
+
+A bin atom becomes ord at the start of a list, after a bin, op, rel, open or punct atom, and before a rel, close or punct atom. At the end of a list it becomes ord once the list has closed, so a bin atom at the end of an open formula keeps its class.
+
+```````````````````````````````` example
+-x
+.
+ord − 0..1
+ord x 1..2
+````````````````````````````````
+
+```````````````````````````````` example
+a + - b
+.
+ord a 0..1
+bin + 2..3
+ord − 4..5
+ord b 6..7
+````````````````````````````````
+
+```````````````````````````````` example
+\sum + x
+.
+op ∑ 0..4
+ord + 5..6
+ord x 7..8
+````````````````````````````````
+
+```````````````````````````````` example
+a = - b
+.
+ord a 0..1
+rel = 2..3
+ord − 4..5
+ord b 6..7
+````````````````````````````````
+
+```````````````````````````````` example
+( - a )
+.
+open ( 0..1
+ord − 2..3
+ord a 4..5
+close ) 6..7
+````````````````````````````````
+
+```````````````````````````````` example
+a , - b
+.
+ord a 0..1
+punct , 2..3
+ord − 4..5
+ord b 6..7
+````````````````````````````````
+
+```````````````````````````````` example
+a + = b
+.
+ord a 0..1
+ord + 2..3
+rel = 4..5
+ord b 6..7
+````````````````````````````````
+
+```````````````````````````````` example
+a + ) b
+.
+ord a 0..1
+ord + 2..3
+close ) 4..5
+ord b 6..7
+````````````````````````````````
+
+```````````````````````````````` example
+a + , b
+.
+ord a 0..1
+ord + 2..3
+punct , 4..5
+ord b 6..7
+````````````````````````````````
+
+```````````````````````````````` example
+a +
+.
+ord a 0..1
+ord + 2..3
+````````````````````````````````
+
+```````````````````````````````` example open
+a +
+.
+ord a 0..1
+bin + 2..3
+````````````````````````````````
+
+```````````````````````````````` example open
+{a +} + {b +
+.
+ord list 0..5
+  ord a 1..2
+  ord + 3..4
+bin + 6..7
+ord list 8..12
+  ord b 9..10
+  bin + 11..12
+````````````````````````````````
+
+```````````````````````````````` example
+\left( a \middle| - b \right)
+.
+inner delimited ( ) 0..29
+  ord a 7..8
+  middle | 9..17
+  ord − 18..19
+  ord b 20..21
+````````````````````````````````
+
+```````````````````````````````` example
+a \overset{n}{\times} b \boldsymbol{+} c
+.
+ord a 0..1
+bin list 2..21
+  bin list limits 2..21
+    ord × 14..20
+    superscript
+      ord n 11..12
+ord b 22..23
+bin + Bold 24..38
+ord c 39..40
+````````````````````````````````
+
+```````````````````````````````` example open
+\overset{t}{a+
+.
+ord list 0..14
+  ord list limits 0..14
+    ord a 12..13
+    bin + 13..14
+    superscript
+      ord t 9..10
+````````````````````````````````
+
+## Scripts and primes
+
+```````````````````````````````` example
+x^2_i
+.
+ord x 0..5
+  superscript
+    ord 2 2..3
+  subscript
+    ord i 4..5
+````````````````````````````````
+
+```````````````````````````````` example
+x_{i,j}^{2k}
+.
+ord x 0..12
+  superscript
+    ord 2 9..10
+    ord k 10..11
+  subscript
+    ord i 3..4
+    punct , 4..5
+    ord j 5..6
+````````````````````````````````
+
+```````````````````````````````` example
+^2 x
+.
+ord list 0..2
+  superscript
+    ord 2 1..2
+ord x 3..4
+````````````````````````````````
+
+```````````````````````````````` example
+f'' + g'^2
+.
+ord f 0..3
+  superscript
+    ord ″ 1..3
+bin + 4..5
+ord g 6..10
+  superscript
+    ord ′ 7..8
+    ord 2 9..10
+````````````````````````````````
+
+```````````````````````````````` example
+x^
+.
+ord x 0..2
+  superscript
+````````````````````````````````
+
+```````````````````````````````` example open
+x^{2
+.
+ord x 0..4
+  superscript
+    ord 2 3..4
+````````````````````````````````
+
+```````````````````````````````` example
+x^1^2
+.
+ord x 0..3
+  superscript
+    ord 1 2..3
+ord list 3..5
+  superscript
+    ord 2 4..5
+````````````````````````````````
+
+```````````````````````````````` example open
+f'^{a+
+.
+ord f 0..6
+  superscript
+    ord ′ 1..2
+    ord a 4..5
+    bin + 5..6
+````````````````````````````````
+
+## Fractions and roots
+
+```````````````````````````````` example
+\frac{a}{b}
+.
+ord fraction 0..11
+  numerator
+    ord a 6..7
+  denominator
+    ord b 9..10
+````````````````````````````````
+
+```````````````````````````````` example
+\frac12
+.
+ord fraction 0..7
+  numerator
+    ord 1 5..6
+  denominator
+    ord 2 6..7
+````````````````````````````````
+
+```````````````````````````````` example
+\dfrac{a}{b} \tfrac{c}{d} \cfrac{e}{f}
+.
+ord fraction display 0..12
+  numerator
+    ord a 7..8
+  denominator
+    ord b 10..11
+ord fraction text 13..25
+  numerator
+    ord c 20..21
+  denominator
+    ord d 23..24
+ord fraction display 26..38
+  numerator
+    ord e 33..34
+  denominator
+    ord f 36..37
+````````````````````````````````
+
+```````````````````````````````` example
+\binom{n}{k}
+.
+ord fraction thickness=0em ( ) 0..12
+  numerator
+    ord n 7..8
+  denominator
+    ord k 10..11
+````````````````````````````````
+
+```````````````````````````````` example
+\genfrac{[}{]}{1pt}{0}{a}{b}
+.
+ord fraction thickness=1pt [ ] display 0..28
+  numerator
+    ord a 23..24
+  denominator
+    ord b 26..27
+````````````````````````````````
+
+```````````````````````````````` example
+a \over b
+.
+inner fraction 0..9
+  numerator
+    ord a 0..1
+  denominator
+    ord b 8..9
+````````````````````````````````
+
+```````````````````````````````` example
+{n \choose k} + {x \atop y}
+.
+ord list 0..13
+  inner fraction thickness=0em ( ) 1..12
+    numerator
+      ord n 1..2
+    denominator
+      ord k 11..12
+bin + 14..15
+ord list 16..27
+  inner fraction thickness=0em 17..26
+    numerator
+      ord x 17..18
+    denominator
+      ord y 25..26
+````````````````````````````````
+
+```````````````````````````````` example
+\sqrt{2} \sqrt[3]{x}
+.
+ord radical 0..8
+  radicand
+    ord 2 6..7
+ord radical 9..20
+  degree
+    ord 3 15..16
+  radicand
+    ord x 18..19
+````````````````````````````````
+
+```````````````````````````````` example open
+\frac{a}{
+.
+ord fraction 0..9
+  numerator
+    ord a 6..7
+  denominator
+````````````````````````````````
+
+```````````````````````````````` example
+a \over _n C_k
+.
+inner fraction 0..14
+  numerator
+    ord a 0..1
+  denominator
+    ord list 8..10
+      subscript
+        ord n 9..10
+    ord C 11..14
+      subscript
+        ord k 13..14
+````````````````````````````````
+
+```````````````````````````````` example
+\sqrt[x^]{y}
+.
+ord radical 0..12
+  degree
+    ord x 6..8
+      superscript
+  radicand
+    ord y 10..11
+````````````````````````````````
+
+```````````````````````````````` example
+\genfrac(){0pt}{}{n}{k} \genfrac(){0pt}0{n}{k}
+.
+ord fraction thickness=0pt ( ) 0..23
+  numerator
+    ord n 18..19
+  denominator
+    ord k 21..22
+ord fraction thickness=0pt ( ) display 24..46
+  numerator
+    ord n 41..42
+  denominator
+    ord k 44..45
+````````````````````````````````
+
+## Operators and limits
+
+Named operators are op atoms whose nucleus is the name in upright letters. `\sin` and its relatives take `\nolimits`, as plain TeX defines them.
+
+```````````````````````````````` example
+\sin x
+.
+op operator nolimits 0..4
+  ord s Normal 0..4
+  ord i Normal 0..4
+  ord n Normal 0..4
+ord x 5..6
+````````````````````````````````
+
+```````````````````````````````` example
+\lim_{n \to \infty} a_n
+.
+op operator 0..19
+  ord l Normal 0..4
+  ord i Normal 0..4
+  ord m Normal 0..4
+  subscript
+    ord n 6..7
+    rel → 8..11
+    ord ∞ 12..18
+ord a 20..23
+  subscript
+    ord n 22..23
+````````````````````````````````
+
+```````````````````````````````` example
+\sum\limits_i \int\nolimits_0^1 \lim\displaylimits_x
+.
+op ∑ limits 0..13
+  subscript
+    ord i 12..13
+op ∫ nolimits 14..31
+  superscript
+    ord 1 30..31
+  subscript
+    ord 0 28..29
+op operator 32..52
+  ord l Normal 32..36
+  ord i Normal 32..36
+  ord m Normal 32..36
+  subscript
+    ord x 51..52
+````````````````````````````````
+
+```````````````````````````````` example
+\operatorname{rank} A + \operatorname*{arg\,max}_x f
+.
+op operator nolimits 0..19
+  ord r Normal 14..15
+  ord a Normal 15..16
+  ord n Normal 16..17
+  ord k Normal 17..18
+ord A 20..21
+bin + 22..23
+op operator 24..50
+  ord a Normal 39..40
+  ord r Normal 40..41
+  ord g Normal 41..42
+  space 3mu 42..44
+  ord m Normal 44..45
+  ord a Normal 45..46
+  ord x Normal 46..47
+  subscript
+    ord x 49..50
+ord f 51..52
+````````````````````````````````
+
+```````````````````````````````` example
+a \bmod b + a \pmod{n}
+.
+ord a 0..1
+bin operator 2..7
+  ord m Normal 2..7
+  ord o Normal 2..7
+  ord d Normal 2..7
+ord b 8..9
+bin + 10..11
+ord a 12..13
+space 8mu 14..19
+open ( 14..19
+ord operator 14..19
+  ord m Normal 14..19
+  ord o Normal 14..19
+  ord d Normal 14..19
+space 6mu 14..19
+ord n 20..21
+close ) 19..22
+````````````````````````````````
+
+```````````````````````````````` example
+\mathop{x} \mathbin{y} \mathrel{z}
+.
+op list 0..10
+  ord x 8..9
+ord list 11..22
+  ord y 20..21
+rel list 23..34
+  ord z 32..33
+````````````````````````````````
+
+```````````````````````````````` example display
+∬_S f \int_0^1 g
+.
+op ∬ nolimits 0..5
+  subscript
+    ord S 4..5
+ord f 6..7
+op ∫ nolimits 8..16
+  superscript
+    ord 1 15..16
+  subscript
+    ord 0 13..14
+ord g 17..18
+````````````````````````````````
+
+## Delimiters
+
+```````````````````````````````` example
+\left( x \right)
+.
+inner delimited ( ) 0..16
+  ord x 7..8
+````````````````````````````````
+
+```````````````````````````````` example
+\left. x \right|
+.
+inner delimited . | 0..16
+  ord x 7..8
+````````````````````````````````
+
+```````````````````````````````` example open
+\left( x
+.
+inner delimited ( . 0..8
+  ord x 7..8
+````````````````````````````````
+
+```````````````````````````````` example
+\left( x
+.
+inner delimited ( . 0..8
+  ord x 7..8
+````````````````````````````````
+
+```````````````````````````````` example
+\bigl( x \bigr) \Bigm| \bigg/
+.
+open big1 ( 0..6
+ord x 7..8
+close big1 ) 9..15
+rel big2 | 16..22
+ord big3 / 23..29
+````````````````````````````````
+
+```````````````````````````````` example
+\left\langle x \right\rangle
+.
+inner delimited ⟨ ⟩ 0..28
+  ord x 13..14
+````````````````````````````````
+
+## Accents and stacking
+
+```````````````````````````````` example
+\hat{x} \widehat{xy}
+.
+ord accent ^ Over 0..7
+  ord x 5..6
+ord accent ̂ Over stretchy 8..20
+  ord x 17..18
+  ord y 18..19
+````````````````````````````````
+
+```````````````````````````````` example
+\overline{a} \underline{b}
+.
+ord overline 0..12
+  ord a 10..11
+ord underline 13..26
+  ord b 24..25
+````````````````````````````````
+
+```````````````````````````````` example
+\overbrace{a}^{2} \underbrace{b}_{3}
+.
+op accent ⏞ Over stretchy limits 0..17
+  ord a 11..12
+  superscript
+    ord 2 15..16
+op accent ⏟ Under stretchy limits 18..36
+  ord b 30..31
+  subscript
+    ord 3 34..35
+````````````````````````````````
+
+```````````````````````````````` example
+\xrightarrow[below]{above}
+.
+rel list 0..26
+  rel accent → Over stretchy limits 0..26
+    superscript
+      ord a 20..21
+      ord b 21..22
+      ord o 22..23
+      ord v 23..24
+      ord e 24..25
+    subscript
+      ord b 13..14
+      ord e 14..15
+      ord l 15..16
+      ord o 16..17
+      ord w 17..18
+````````````````````````````````
+
+```````````````````````````````` example
+\overset{!}{=} \underset{x}{\lim} \stackrel{def}{=}
+.
+rel list 0..14
+  rel list limits 0..14
+    rel = 12..13
+    superscript
+      close ! 9..10
+op list 15..33
+  op list limits 15..33
+    op operator 28..32
+      ord l Normal 28..32
+      ord i Normal 28..32
+      ord m Normal 28..32
+    subscript
+      ord x 25..26
+rel list 34..51
+  rel list limits 34..51
+    rel = 49..50
+    superscript
+      ord d 44..45
+      ord e 45..46
+      ord f 46..47
+````````````````````````````````
+
+```````````````````````````````` example
+\not= \not\in \not\parallel \not a
+.
+rel ≠ 0..5
+rel ∉ 6..13
+rel ∦ 14..27
+ord a negated 28..34
+````````````````````````````````
+
+```````````````````````````````` example
+\overset{*}{x}^2
+.
+ord list 0..16
+  ord list limits 0..14
+    ord x 12..13
+    superscript
+      ord ∗ 9..10
+  superscript
+    ord 2 15..16
+````````````````````````````````
+
+```````````````````````````````` example
+A\xrightarrow{f}_i B
+.
+ord A 0..1
+rel list 1..18
+  rel accent → Over stretchy limits 1..16
+    superscript
+      ord f 14..15
+  subscript
+    ord i 17..18
+ord B 19..20
+````````````````````````````````
+
+## Alphabets and text
+
+```````````````````````````````` example
+\mathbf{x1} \mathbb{R} \mathcal{L} \boldsymbol{\alpha} \mathbf{\Gamma} \mathrm{\alpha} {\mit\Gamma}
+.
+ord list 0..11
+  ord x Bold 8..9
+  ord 1 Bold 9..10
+ord R DoubleStruck 12..22
+ord L Script 23..34
+ord α BoldItalic 35..54
+ord Γ Bold 55..70
+ord α 71..86
+ord list 87..99
+  ord Γ Italic 92..98
+````````````````````````````````
+
+```````````````````````````````` example
+\mathrm{d}x \Gamma \varGamma
+.
+ord d Normal 0..10
+ord x 10..11
+ord Γ 12..18
+ord 𝛤 19..28
+````````````````````````````````
+
+```````````````````````````````` example
+{\bf a} b
+.
+ord list 0..7
+  ord a Bold 5..6
+ord b 8..9
+````````````````````````````````
+
+```````````````````````````````` example
+\text{if } x > 0
+.
+ord text 0..10
+  characters "if " Normal
+ord x 11..12
+rel > 13..14
+ord 0 15..16
+````````````````````````````````
+
+```````````````````````````````` example
+\text{a $x^2$ b}
+.
+ord text 0..16
+  characters "a " Normal
+  math
+    ord x 9..12
+      superscript
+        ord 2 11..12
+  characters " b" Normal
+````````````````````````````````
+
+```````````````````````````````` example
+\textbf{bold \textit{both}}
+.
+ord text 0..27
+  characters "bold " Bold
+  characters "both" BoldItalic
+````````````````````````````````
+
+```````````````````````````````` example
+\text{a\quad b\ \$}
+.
+ord text 0..19
+  characters "a\u{2003}b $" Normal
+````````````````````````````````
+
+```````````````````````````````` example
+\boldsymbol{A+B}^2 \boldsymbol{a^2}^n
+.
+ord list 0..18
+  ord A BoldItalic 12..13
+  bin + Bold 13..14
+  ord B BoldItalic 14..15
+  superscript
+    ord 2 17..18
+ord list 19..37
+  ord a BoldItalic 31..34
+    superscript
+      ord 2 Bold 33..34
+  superscript
+    ord n 36..37
+````````````````````````````````
+
+```````````````````````````````` example
+\mathbf{x}^2
+.
+ord x Bold 0..12
+  superscript
+    ord 2 11..12
+````````````````````````````````
+
+## Styles and spaces
+
+```````````````````````````````` example
+\displaystyle a \scriptstyle b
+.
+style display 0..13
+ord a 14..15
+style script 16..28
+ord b 29..30
+````````````````````````````````
+
+```````````````````````````````` example
+a\,b\;c\!d\quad e
+.
+ord a 0..1
+space 3mu 1..3
+ord b 3..4
+space 5mu 4..6
+ord c 6..7
+space -3mu 7..9
+ord d 9..10
+space 1em 10..15
+ord e 16..17
+````````````````````````````````
+
+```````````````````````````````` example
+a\hspace{2pt}b\kern-1em c\mkern9mu d
+.
+ord a 0..1
+space 2pt 1..13
+ord b 13..14
+space -1em 14..23
+ord c 24..25
+space 9mu 25..34
+ord d 35..36
+````````````````````````````````
+
+```````````````````````````````` example
+a\hspace{65536sp}b
+.
+ord a 0..1
+space 1pt 1..17
+ord b 17..18
+````````````````````````````````
+
+```````````````````````````````` example display
+\mathbf{\scriptstyle x} + \sum_i
+.
+ord list 0..23
+  style script 8..20
+  ord x Bold 21..22
+bin + 24..25
+op ∑ 26..32
+  subscript
+    ord i 31..32
+````````````````````````````````
+
+## Alignments
+
+```````````````````````````````` example
+\begin{matrix} a & b \\ c & d \end{matrix}
+.
+ord alignment Matrix text 0..42
+  row
+    cell
+      ord a 15..16
+    cell
+      ord b 19..20
+  row
+    cell
+      ord c 24..25
+    cell
+      ord d 28..29
+````````````````````````````````
+
+```````````````````````````````` example
+\begin{pmatrix} 1 \\ 2 \end{pmatrix}
+.
+inner delimited ( ) 0..36
+  ord alignment Matrix text 0..36
+    row
+      cell
+        ord 1 16..17
+    row
+      cell
+        ord 2 21..22
+````````````````````````````````
+
+```````````````````````````````` example
+\begin{cases} a & b \\ c \end{cases}
+.
+inner delimited { . 0..36
+  ord alignment Cases text 0..36
+    row
+      cell
+        ord a 14..15
+      cell
+        ord b 18..19
+    row
+      cell
+        ord c 23..24
+````````````````````````````````
+
+```````````````````````````````` example
+\begin{array}{l|r} \hline a & b \\ \hline \end{array}
+.
+ord alignment Array text Left |Right 0..53
+  row rules=1
+    cell
+      ord a 26..27
+    cell
+      ord b 30..31
+  rules=1
+````````````````````````````````
+
+```````````````````````````````` example display
+\begin{aligned} a &= b \\ &= c \tag{1} \end{aligned}
+.
+ord alignment Aligned display 0..52
+  row
+    cell
+      ord a 16..17
+    cell
+      ord list 19..19
+      rel = 19..20
+      ord b 21..22
+  row
+    cell
+    cell
+      ord list 27..27
+      rel = 27..28
+      ord c 29..30
+    tag
+      characters "1" Normal
+````````````````````````````````
+
+```````````````````````````````` example display
+a = b \\ c = d
+.
+ord alignment Gathered display 0..14
+  row
+    cell
+      ord a 0..1
+      rel = 2..3
+      ord b 4..5
+  row
+    cell
+      ord c 9..10
+      rel = 11..12
+      ord d 13..14
+````````````````````````````````
+
+```````````````````````````````` example display
+E = mc^2 \tag{3}
+.
+ord E 0..1
+rel = 2..3
+ord m 4..5
+ord c 5..8
+  superscript
+    ord 2 7..8
+tag
+  characters "3" Normal
+````````````````````````````````
+
+```````````````````````````````` example
+E = mc^2 \tag{3}
+.
+ord E 0..1
+rel = 2..3
+ord m 4..5
+ord c 5..8
+  superscript
+    ord 2 7..8
+misplaced "\\tag{3}" 9..16
+````````````````````````````````
+
+```````````````````````````````` example open
+\begin{matrix} a & b \\
+.
+ord alignment Matrix text 0..23
+  row
+    cell
+      ord a 15..16
+    cell
+      ord b 19..20
+````````````````````````````````
+
+```````````````````````````````` example
+\begin{foo} a \end{foo}
+.
+ord undefined "\\begin{foo}" 0..11
+ord a 12..13
+misplaced "\\end{foo}" 14..23
+````````````````````````````````
+
+```````````````````````````````` example display
+E = mc^2 \tag *{3}
+.
+ord E 0..1
+rel = 2..3
+ord m 4..5
+ord c 5..8
+  superscript
+    ord 2 7..8
+tag*
+  characters "3" Normal
+````````````````````````````````
+
+```````````````````````````````` example
+\begin{matrix} x \end{foo} & y \end{matrix}
+.
+ord alignment Matrix text 0..43
+  row
+    cell
+      ord x 15..16
+      misplaced "\\end{foo}" 17..26
+    cell
+      ord y 29..30
+````````````````````````````````
+
+```````````````````````````````` example
+\begin{matrix} \frac{x}\\ y \end{matrix}
+.
+ord alignment Matrix text 0..40
+  row
+    cell
+      ord fraction 15..23
+        numerator
+          ord x 21..22
+        denominator
+  row
+    cell
+      ord y 26..27
+````````````````````````````````
+
+```````````````````````````````` example display
+a \tag{1} \tag{2}
+.
+ord a 0..1
+misplaced "\\tag{2}" 10..17
+tag
+  characters "1" Normal
+````````````````````````````````
+
+```````````````````````````````` example
+\begin{matrix} a & \text\\ c & d \end{matrix}
+.
+ord alignment Matrix text 0..45
+  row
+    cell
+      ord a 15..16
+    cell
+      ord text 19..24
+  row
+    cell
+      ord c 27..28
+    cell
+      ord d 31..32
+````````````````````````````````
+
+```````````````````````````````` example
+\begin{matrix} a \end & b \end{matrix}
+.
+ord alignment Matrix text 0..38
+  row
+    cell
+      ord a 15..16
+      misplaced "\\end" 17..21
+    cell
+      ord b 24..25
+````````````````````````````````
+
+## Errors
+
+An undefined command stays as an ord atom whose nucleus shows its source. A token that cannot stand where it is becomes a misplaced item, and a group or environment that never closes closes at the end without a mark.
+
+```````````````````````````````` example
+\foo + x
+.
+ord undefined "\\foo" 0..4
+bin + 5..6
+ord x 7..8
+````````````````````````````````
+
+```````````````````````````````` example
+a } b & c \right) d
+.
+ord a 0..1
+misplaced "}" 2..3
+ord b 4..5
+misplaced "&" 6..7
+ord c 8..9
+misplaced "\\right)" 10..17
+ord d 18..19
+````````````````````````````````
+
+```````````````````````````````` example
+{a + {b
+.
+ord list 0..7
+  ord a 1..2
+  bin + 3..4
+  ord list 5..7
+    ord b 6..7
+````````````````````````````````
+
+```````````````````````````````` example
+\end{matrix} \hline
+.
+misplaced "\\end{matrix}" 0..12
+misplaced "\\hline" 13..19
+````````````````````````````````
+
+## MathML
+
+The MathML gives each `mo` its form and the spacing that TeX's table gives it, and an `mspace` carries the space between two atoms that are not operators.
+
+```````````````````````````````` example mathml
+a + b
+.
+<math><semantics><mrow><mi>a</mi><mo form="infix" stretchy="false" lspace="0.2222em" rspace="0.2222em">+</mo><mi>b</mi></mrow><annotation encoding="application/x-tex">a + b</annotation></semantics></math>
+````````````````````````````````
+
+```````````````````````````````` example mathml
+-x
+.
+<math><semantics><mrow><mo form="prefix" stretchy="false" lspace="0" rspace="0">−</mo><mi>x</mi></mrow><annotation encoding="application/x-tex">-x</annotation></semantics></math>
+````````````````````````````````
+
+```````````````````````````````` example mathml
+\sin x
+.
+<math><semantics><mrow><mi>sin</mi><mo form="infix" lspace="0" rspace="0.1667em">⁡</mo><mi>x</mi></mrow><annotation encoding="application/x-tex">\sin x</annotation></semantics></math>
+````````````````````````````````
+
+```````````````````````````````` example mathml
+\sum_{i=1}^n i
+.
+<math><semantics><mrow><msubsup><mo form="prefix" stretchy="false" largeop="true" movablelimits="false" lspace="0" rspace="0">∑</mo><mrow><mi>i</mi><mo form="infix" stretchy="false" lspace="0" rspace="0">=</mo><mn>1</mn></mrow><mi>n</mi></msubsup><mspace width="0.1667em"/><mi>i</mi></mrow><annotation encoding="application/x-tex">\sum_{i=1}^n i</annotation></semantics></math>
+````````````````````````````````
+
+```````````````````````````````` example mathml display
+\sum_{i=1}^n i
+.
+<math display="block"><semantics><mrow><munderover><mo form="prefix" stretchy="false" largeop="true" movablelimits="false" lspace="0" rspace="0">∑</mo><mrow><mi>i</mi><mo form="infix" stretchy="false" lspace="0" rspace="0">=</mo><mn>1</mn></mrow><mi>n</mi></munderover><mspace width="0.1667em"/><mi>i</mi></mrow><annotation encoding="application/x-tex">\sum_{i=1}^n i</annotation></semantics></math>
+````````````````````````````````
+
+```````````````````````````````` example mathml
+\left( \frac{a}{b} \right)
+.
+<math><semantics><mrow><mo form="prefix" fence="true" stretchy="true" symmetric="true" lspace="0" rspace="0">(</mo><mfrac><mi>a</mi><mi>b</mi></mfrac><mo form="postfix" fence="true" stretchy="true" symmetric="true" lspace="0" rspace="0">)</mo></mrow><annotation encoding="application/x-tex">\left( \frac{a}{b} \right)</annotation></semantics></math>
+````````````````````````````````
+
+```````````````````````````````` example mathml
+\binom{n}{k}
+.
+<math><semantics><mrow><mo form="prefix" fence="true" stretchy="true" symmetric="true" lspace="0" rspace="0">(</mo><mfrac linethickness="0"><mi>n</mi><mi>k</mi></mfrac><mo form="postfix" fence="true" stretchy="true" symmetric="true" lspace="0" rspace="0">)</mo></mrow><annotation encoding="application/x-tex">\binom{n}{k}</annotation></semantics></math>
+````````````````````````````````
+
+```````````````````````````````` example mathml
+\sqrt[3]{x}
+.
+<math><semantics><mroot><mi>x</mi><mn>3</mn></mroot><annotation encoding="application/x-tex">\sqrt[3]{x}</annotation></semantics></math>
+````````````````````````````````
+
+```````````````````````````````` example mathml
+x^{y^{z^w}}
+.
+<math><semantics><msup><mi>x</mi><msup><mi>y</mi><msup><mi>z</mi><mrow scriptlevel="2"><mi>w</mi></mrow></msup></msup></msup><annotation encoding="application/x-tex">x^{y^{z^w}}</annotation></semantics></math>
+````````````````````````````````
+
+```````````````````````````````` example mathml
+3.14 + x_{10}
+.
+<math><semantics><mrow><mn>3.14</mn><mo form="infix" stretchy="false" lspace="0.2222em" rspace="0.2222em">+</mo><msub><mi>x</mi><mn>10</mn></msub></mrow><annotation encoding="application/x-tex">3.14 + x_{10}</annotation></semantics></math>
+````````````````````````````````
+
+```````````````````````````````` example mathml
+\Gamma \mathrm{d} \mathbf{x} \not= y
+.
+<math><semantics><mrow><mi mathvariant="normal">Γ</mi><mi mathvariant="normal">d</mi><mi>𝐱</mi><mo form="infix" stretchy="false" lspace="0.2778em" rspace="0.2778em">≠</mo><mi>y</mi></mrow><annotation encoding="application/x-tex">\Gamma \mathrm{d} \mathbf{x} \not= y</annotation></semantics></math>
+````````````````````````````````
+
+```````````````````````````````` example mathml
+\text{ if } x
+.
+<math><semantics><mrow><mtext> if </mtext><mi>x</mi></mrow><annotation encoding="application/x-tex">\text{ if } x</annotation></semantics></math>
+````````````````````````````````
+
+```````````````````````````````` example mathml display
+E = mc^2 \tag{1}
+.
+<math display="block" style="display:block;width:100%"><semantics style="display:block;width:100%"><mtable displaystyle="true" style="width:100%"><mtr><mtd style="padding:0;width:50%"></mtd><mtd style="padding:0"><mrow><mi>E</mi><mo form="infix" stretchy="false" lspace="0.2778em" rspace="0.2778em">=</mo><mi>m</mi><msup><mi>c</mi><mn>2</mn></msup></mrow></mtd><mtd style="padding:0 0 0 0.5em;width:50%;text-align:right;text-align:-webkit-right"><mrow style="text-align:left"><mrow><mtext>(</mtext><mtext>1</mtext><mtext>)</mtext></mrow></mrow></mtd></mtr></mtable><annotation encoding="application/x-tex">E = mc^2 \tag{1}</annotation></semantics></math>
+````````````````````````````````
+
+A prime stays on the baseline after its base, because the prime characters already sit high, and only what follows the primes in the superscript is a script.
+
+```````````````````````````````` example mathml
+f'(x) + g''^2_1
+.
+<math><semantics><mrow><mrow><mi>f</mi><mi>′</mi></mrow><mo form="prefix" stretchy="false" lspace="0" rspace="0">(</mo><mi>x</mi><mo form="postfix" stretchy="false" lspace="0" rspace="0">)</mo><mo form="infix" stretchy="false" lspace="0.2222em" rspace="0.2222em">+</mo><msubsup><mrow><mi>g</mi><mi>″</mi></mrow><mn>1</mn><mn>2</mn></msubsup></mrow><annotation encoding="application/x-tex">f'(x) + g''^2_1</annotation></semantics></math>
+````````````````````````````````
+
+The second cell of each pair in `aligned` starts with an empty `mrow`, as amsmath's `{}` does, so a relation there keeps its thick space.
+
+```````````````````````````````` example mathml display
+\begin{aligned} a &= b \\ &= c \end{aligned}
+.
+<math display="block"><semantics><mtable displaystyle="true"><mtr><mtd style="text-align:right;padding-left:0;padding-right:0"><mi>a</mi></mtd><mtd style="text-align:left;padding-left:0;padding-right:0"><mrow><mrow></mrow><mo form="infix" stretchy="false" lspace="0.2778em" rspace="0.2778em">=</mo><mi>b</mi></mrow></mtd></mtr><mtr><mtd style="text-align:right;padding-left:0;padding-right:0"><mrow></mrow></mtd><mtd style="text-align:left;padding-left:0;padding-right:0"><mrow><mrow></mrow><mo form="infix" stretchy="false" lspace="0.2778em" rspace="0.2778em">=</mo><mi>c</mi></mrow></mtd></mtr></mtable><annotation encoding="application/x-tex">\begin{aligned} a &amp;= b \\ &amp;= c \end{aligned}</annotation></semantics></math>
+````````````````````````````````
+
+An alignment with a tag is a table as wide as the display, with an empty cell before each row and the tag in a cell after it, so the rows stay centered and the tags sit at the right edge.
+
+```````````````````````````````` example mathml display
+\begin{align} a &= b \tag{1} \\ c &= d \end{align}
+.
+<math display="block" style="display:block;width:100%"><semantics style="display:block;width:100%"><mtable displaystyle="true" style="width:100%"><mtr><mtd style="padding:0;width:50%"></mtd><mtd style="text-align:right;padding-left:0;padding-right:0"><mi>a</mi></mtd><mtd style="text-align:left;padding-left:0;padding-right:0"><mrow><mrow></mrow><mo form="infix" stretchy="false" lspace="0.2778em" rspace="0.2778em">=</mo><mi>b</mi></mrow></mtd><mtd style="padding:0 0 0 0.5em;width:50%;text-align:right;text-align:-webkit-right"><mrow style="text-align:left"><mrow><mtext>(</mtext><mtext>1</mtext><mtext>)</mtext></mrow></mrow></mtd></mtr><mtr><mtd style="padding:0;width:50%"></mtd><mtd style="text-align:right;padding-left:0;padding-right:0"><mi>c</mi></mtd><mtd style="text-align:left;padding-left:0;padding-right:0"><mrow><mrow></mrow><mo form="infix" stretchy="false" lspace="0.2778em" rspace="0.2778em">=</mo><mi>d</mi></mrow></mtd><mtd style="padding:0 0 0 0.5em;width:50%;text-align:right;text-align:-webkit-right"><mrow style="text-align:left"></mrow></mtd></mtr></mtable><annotation encoding="application/x-tex">\begin{align} a &amp;= b \tag{1} \\ c &amp;= d \end{align}</annotation></semantics></math>
+````````````````````````````````
+
+`\overline` draws a border over its base and hides its `mo`, as Temml does in Chrome and WebKit, because WebKit leaves a gap of about half an em between the `mo` and the base (Chrome 159 and WebKit 22625, 2026-12-17).
+
+```````````````````````````````` example mathml
+\overline{AB}
+.
+<math><semantics><mover accent="true" style="padding-top:0.1em;border-top:0.065em solid"><mrow><mi>A</mi><mi>B</mi></mrow><mo form="postfix" stretchy="true" lspace="0" rspace="0" style="display:none">‾</mo></mover><annotation encoding="application/x-tex">\overline{AB}</annotation></semantics></math>
+````````````````````````````````
+
+```````````````````````````````` example mathml
+\begin{array}{c|c} a & b \\ \hline c & d \end{array}
+.
+<math><semantics><mtable displaystyle="false"><mtr><mtd style="text-align:center;padding-left:0.5em;padding-right:0.5em"><mi>a</mi></mtd><mtd style="text-align:center;padding-left:0.5em;padding-right:0.5em;border-left:0.04em solid"><mi>b</mi></mtd></mtr><mtr><mtd style="text-align:center;padding-left:0.5em;padding-right:0.5em;border-top:0.04em solid"><mi>c</mi></mtd><mtd style="text-align:center;padding-left:0.5em;padding-right:0.5em;border-left:0.04em solid;border-top:0.04em solid"><mi>d</mi></mtd></mtr></mtable><annotation encoding="application/x-tex">\begin{array}{c|c} a &amp; b \\ \hline c &amp; d \end{array}</annotation></semantics></math>
+````````````````````````````````
+
+```````````````````````````````` example mathml
+\foo & x < y
+.
+<math><semantics><mrow><merror><mtext>\foo</mtext></merror><merror><mtext>&amp;</mtext></merror><mi>x</mi><mo form="infix" stretchy="false" lspace="0.2778em" rspace="0.2778em">&lt;</mo><mi>y</mi></mrow><annotation encoding="application/x-tex">\foo &amp; x &lt; y</annotation></semantics></math>
+````````````````````````````````
+
+```````````````````````````````` example mathml
+\operatorname{P}(x)
+.
+<math><semantics><mrow><mi mathvariant="normal">P</mi><mo form="infix" lspace="0" rspace="0">⁡</mo><mo form="prefix" stretchy="false" lspace="0" rspace="0">(</mo><mi>x</mi><mo form="postfix" stretchy="false" lspace="0" rspace="0">)</mo></mrow><annotation encoding="application/x-tex">\operatorname{P}(x)</annotation></semantics></math>
+````````````````````````````````
+
+```````````````````````````````` example mathml
+\operatorname{a\!b}
+.
+<math><semantics><mrow><mrow><mi mathvariant="normal">a</mi><mspace style="margin-left:-0.1667em"/><mi mathvariant="normal">b</mi></mrow><mo form="infix" lspace="0" rspace="0">⁡</mo></mrow><annotation encoding="application/x-tex">\operatorname{a\!b}</annotation></semantics></math>
+````````````````````````````````
+
+```````````````````````````````` example mathml display
+\text{ratio $\frac12$} x^{\boxed{y}}
+.
+<math display="block"><semantics><mrow><mrow><mtext>ratio </mtext><mrow displaystyle="false"><mfrac><mn>1</mn><mn>2</mn></mfrac></mrow></mrow><msup><mi>x</mi><mrow displaystyle="true" scriptlevel="0" style="border:0.04em solid;padding:0.3em"><mi>y</mi></mrow></msup></mrow><annotation encoding="application/x-tex">\text{ratio $\frac12$} x^{\boxed{y}}</annotation></semantics></math>
+````````````````````````````````
+
+```````````````````````````````` example mathml
+a \mathrel{x} b
+.
+<math><semantics><mrow><mi>a</mi><mo form="infix" stretchy="false" lspace="0.2778em" rspace="0.2778em">𝑥</mo><mi>b</mi></mrow><annotation encoding="application/x-tex">a \mathrel{x} b</annotation></semantics></math>
+````````````````````````````````
+
+## Accessibility tree
+
+```````````````````````````````` example expression
+\frac{a}{b} + \sqrt{x}
+.
+row
+  fraction
+    identifier "a"
+    identifier "b"
+  operator "+"
+  root
+    index
+      number "2"
+    radicand
+      identifier "x"
+````````````````````````````````
+
+```````````````````````````````` example expression
+x_i^2 + y^2
+.
+row
+  subsuperscript
+    base
+      identifier "x"
+    subscript
+      identifier "i"
+    superscript
+      number "2"
+  operator "+"
+  subsuperscript
+    base
+      identifier "y"
+    subscript
+      row
+    superscript
+      number "2"
+````````````````````````````````
+
+```````````````````````````````` example expression
+\sum_{i=1}^n i
+.
+row
+  underover
+    base
+      operator "∑"
+    under
+      row
+        identifier "i"
+        operator "="
+        number "1"
+    over
+      identifier "n"
+  identifier "i"
+````````````````````````````````
+
+```````````````````````````````` example expression
+\binom{n}{k}
+.
+row
+  fenced "(" ")"
+    table
+      row
+        cell
+          identifier "n"
+      row
+        cell
+          identifier "k"
+````````````````````````````````
+
+```````````````````````````````` example expression
+\left( x \right) \sqrt[3]{y}
+.
+row
+  fenced "(" ")"
+    identifier "x"
+  root
+    index
+      number "3"
+    radicand
+      identifier "y"
+````````````````````````````````
+
+```````````````````````````````` example expression
+\begin{pmatrix} 1 & 2 \end{pmatrix}
+.
+row
+  fenced "(" ")"
+    table
+      row
+        cell
+          number "1"
+        cell
+          number "2"
+````````````````````````````````
+
+```````````````````````````````` example expression
+\sin x + \hat{y} + 12.5 + \foo
+.
+row
+  identifier "sin"
+  identifier "x"
+  operator "+"
+  underover
+    base
+      identifier "y"
+    under
+      row
+    over
+      operator "^"
+  operator "+"
+  number "12.5"
+  operator "+"
+  text "\\foo"
+````````````````````````````````
+
+```````````````````````````````` example expression
+.5^2
+.
+row
+  subsuperscript
+    base
+      number ".5"
+    subscript
+      row
+    superscript
+      number "2"
+````````````````````````````````
+
+## Spoken form
+
+```````````````````````````````` example spoken
+\frac{a}{b}
+.
+StartFraction
+Symbol('a')
+Over
+Symbol('b')
+EndFraction
+````````````````````````````````
+
+```````````````````````````````` example spoken
+x^2 + y_i
+.
+Symbol('x')
+Superscript
+Number("2")
+Baseline
+Symbol('+')
+Symbol('y')
+Subscript
+Symbol('i')
+Baseline
+````````````````````````````````
+
+```````````````````````````````` example spoken
+f'(x)
+.
+Symbol('f')
+Symbol('′')
+Symbol('(')
+Symbol('x')
+Symbol(')')
+````````````````````````````````
+
+```````````````````````````````` example spoken
+\sqrt[3]{x}
+.
+RootIndex
+Number("3")
+StartRoot
+Symbol('x')
+EndRoot
+````````````````````````````````
+
+```````````````````````````````` example spoken
+\binom{n}{k}
+.
+StartBinomial
+Symbol('n')
+Choose
+Symbol('k')
+EndBinomial
+````````````````````````````````
+
+```````````````````````````````` example spoken
+\sum_{i=1}^n \hat{x}
+.
+Symbol('∑')
+Underscript
+Symbol('i')
+Symbol('=')
+Number("1")
+Overscript
+Symbol('n')
+Endscripts
+ModifyingAbove
+Symbol('x')
+With
+Symbol('^')
+````````````````````````````````
+
+```````````````````````````````` example spoken
+\begin{pmatrix} a & b \end{pmatrix}
+.
+Symbol('(')
+StartMatrix { rows: 1, columns: 2 }
+Row(1)
+Column(1)
+Symbol('a')
+Column(2)
+Symbol('b')
+EndMatrix
+Symbol(')')
+````````````````````````````````
+
+```````````````````````````````` example spoken
+\begin{cases} 1 & x \\ 0 \end{cases}
+.
+Symbol('{')
+StartLayout
+Row(1)
+Number("1")
+Symbol('x')
+Row(2)
+Number("0")
+EndLayout
+````````````````````````````````
+
+```````````````````````````````` example spoken
+a \neq \not\in \not a \sin \text{if}
+.
+Symbol('a')
+Symbol('≠')
+Symbol('∉')
+Not
+Symbol('a')
+Name("sin")
+Text("if")
+````````````````````````````````

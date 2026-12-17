@@ -204,14 +204,12 @@ impl std::error::Error for Error {}
 /// em, because the font has no widths.
 ///
 /// ```
-/// use std::sync::Arc;
-///
 /// use rork_markdown_layout::display_list::WritingDirection;
 /// use rork_markdown_layout::font::{Font, TableData};
 /// use rork_markdown_layout::shape::{FontInstance, SegmentProperties, shape};
 ///
-/// let cmap: TableData = Arc::new(vec![0_u8, 0, 0, 0]);
-/// let font = Font::from_tables(move |tag| (&tag == b"cmap").then(|| Arc::clone(&cmap)))?;
+/// let cmap = TableData::from_owner(vec![0_u8, 0, 0, 0]);
+/// let font = Font::from_tables(move |tag| (&tag == b"cmap").then(|| cmap.clone()))?;
 /// let instance = FontInstance { font, point_size: 20.0 };
 /// let properties = SegmentProperties {
 ///     direction: WritingDirection::LeftToRight,

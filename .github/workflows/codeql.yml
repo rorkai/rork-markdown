@@ -1,0 +1,113 @@
+name: CodeQL analysis
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 5 * * 2"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeql-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  actions:
+    name: Scan workflows
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      security-events: write
+    outputs:
+      swift: ${{ steps.paths.outputs.swift }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Select checks from the merge diff
+        if: github.event_name == 'pull_request'
+        id: paths
+        run: bash .github/select-checks.sh
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: actions
+      - name: Analyze workflows
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:actions
+
+  swift:
+    name: Scan Swift
+    needs: actions
+    if: "(success() || failure()) && (github.event_name != 'pull_request' || needs.actions.outputs.swift != 'false')"
+    runs-on: macos-26
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      security-events: write
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare the xcframework
+        uses: ./.github/actions/xcframework
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: swift
+          build-mode: manual
+          db-location: ${{ runner.temp }}/databases
+      - name: Build the package and its tests
+        env:
+          XCODE_XCCONFIG_FILE: ${{ github.workspace }}/ios/CodeQL.xcconfig
+        run: |
+          time make -o xcframework test-build DESTINATION='generic/platform=iOS Simulator' \
+            TEST_BUILD_SETTINGS="-resultBundlePath $RUNNER_TEMP/package.xcresult"
+      - name: Build the checker and its tests
+        if: github.event_name != 'pull_request'
+        run: xcrun swift build --package-path ios/CheckSwift --build-tests
+      - name: Build the example apps
+        if: github.event_name != 'pull_request'
+        env:
+          XCODE_XCCONFIG_FILE: ${{ github.workspace }}/ios/CodeQL.xcconfig
+        run: make -o xcframework benchmark-build demo-build
+      - name: Analyze Swift
+        id: analysis
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:swift
+      - name: Report the Swift files in the database
+        if: "(success() || failure()) && steps.analysis.outcome != 'skipped'"
+        shell: python3 {0}
+        run: |
+          import os
+          import subprocess
+          import zipfile
+          from pathlib import Path
+
+          tracked = set(subprocess.check_output(["git", "ls-files", "-z", "*.swift"]).decode().split("\0")[:-1])
+          root = str(Path.cwd()).lstrip("/") + "/"
+          with zipfile.ZipFile(Path(os.environ["RUNNER_TEMP"]) / "databases/swift/src.zip") as archive:
+              sources = {name.removeprefix(root) for name in archive.namelist() if name.startswith(root)}
+          missing = sorted(tracked - sources)
+          report = f"The CodeQL database contains {len(tracked & sources)} of {len(tracked)} tracked Swift files."
+          print(report)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              print(report, file=summary)
+              for name in missing:
+                  print(f"Missing {name!r}")
+                  print(f"- `{name!r}`", file=summary)
+          if any(name.startswith("ios/RorkMarkdown/") for name in missing):
+              raise SystemExit("CodeQL missed renderer sources.")
+
+      - name: Show build and Swift compilation times
+        run: bash ios/codeql-build-times.sh "$RUNNER_TEMP/package.xcresult"

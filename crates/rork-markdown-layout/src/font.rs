@@ -6,6 +6,7 @@
 //! registered from data or a face inside a collection does not have.
 
 use std::fmt;
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use read_fonts::model::{self, Blob, Source};
@@ -19,7 +20,61 @@ use read_fonts::types::{GlyphId, Tag};
 use read_fonts::{ReadError, TableProvider};
 
 /// The bytes of one font table, which the platform can share without copying them.
-pub type TableData = Arc<dyn AsRef<[u8]> + Send + Sync>;
+///
+/// Cloning table data is cheap, and clones share the bytes. Two values are equal when their bytes
+/// are equal.
+///
+/// # Examples
+///
+/// ```
+/// use rork_markdown_layout::font::TableData;
+///
+/// let cmap = TableData::from_owner(vec![0_u8, 0, 0, 0]);
+/// assert_eq!(cmap.as_ref(), [0, 0, 0, 0]);
+/// ```
+#[derive(Clone)]
+pub struct TableData(Arc<dyn AsRef<[u8]> + Send + Sync>);
+
+impl TableData {
+    /// Creates table data that reads its bytes from `owner` and keeps `owner` until the last clone
+    /// is dropped.
+    ///
+    /// `owner` gives the same bytes every time it is read, because a font reads its tables again
+    /// whenever it needs them, and equality and hashing read the bytes too.
+    #[must_use]
+    pub fn from_owner(owner: impl AsRef<[u8]> + Send + Sync + 'static) -> Self {
+        Self(Arc::new(owner))
+    }
+}
+
+impl AsRef<[u8]> for TableData {
+    fn as_ref(&self) -> &[u8] {
+        (*self.0).as_ref()
+    }
+}
+
+impl PartialEq for TableData {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_ref() == other.as_ref()
+    }
+}
+
+impl Eq for TableData {}
+
+impl Hash for TableData {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.as_ref().hash(state);
+    }
+}
+
+impl fmt::Debug for TableData {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("TableData")
+            .field("len", &self.as_ref().len())
+            .finish()
+    }
+}
 
 /// A font that the layout reads through tables that the platform gives by tag.
 ///
@@ -31,12 +86,10 @@ pub type TableData = Arc<dyn AsRef<[u8]> + Send + Sync>;
 /// has only a character map, and that map has no subtables.
 ///
 /// ```
-/// use std::sync::Arc;
-///
 /// use rork_markdown_layout::font::{Font, TableData};
 ///
-/// let cmap: TableData = Arc::new(vec![0_u8, 0, 0, 0]);
-/// let font = Font::from_tables(move |tag| (&tag == b"cmap").then(|| Arc::clone(&cmap)))?;
+/// let cmap = TableData::from_owner(vec![0_u8, 0, 0, 0]);
+/// let font = Font::from_tables(move |tag| (&tag == b"cmap").then(|| cmap.clone()))?;
 /// assert_eq!(font.glyph('A'), None);
 /// assert!(!font.is_color_glyph(1));
 /// # Ok::<(), rork_markdown_layout::font::Error>(())
@@ -80,7 +133,7 @@ impl Font {
             if tag == Tag::new(b"DMAP") {
                 None
             } else {
-                table(tag.to_be_bytes()).map(Blob::Shared)
+                table(tag.to_be_bytes()).map(|data| Blob::Shared(data.0))
             }
         };
         let table: Arc<dyn Fn(Tag) -> Option<Blob> + Send + Sync> = Arc::new(table);

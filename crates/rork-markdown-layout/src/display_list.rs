@@ -22,10 +22,10 @@ pub const MAJOR_VERSION: u16 = 1;
 pub const MINOR_VERSION: u16 = 0;
 
 /// The length of the header that this crate writes, in bytes.
-pub const HEADER_LENGTH: usize = 48;
+pub const HEADER_LENGTH: usize = 56;
 
 /// The length of a line's entry, in bytes.
-pub const LINE_LENGTH: usize = 48;
+pub const LINE_LENGTH: usize = 56;
 
 /// The length of a run's entry, in bytes.
 pub const RUN_LENGTH: usize = 32;
@@ -38,6 +38,12 @@ pub const VERTICAL_OFFSET_LENGTH: usize = 4;
 
 /// The length of a rectangle's entry, in bytes.
 pub const RECTANGLE_LENGTH: usize = 20;
+
+/// The length of a stroke's entry, in bytes.
+pub const STROKE_LENGTH: usize = 24;
+
+/// The length of a formula piece's entry, in bytes.
+pub const FORMULA_PIECE_LENGTH: usize = 64;
 
 /// The most lines that a line group holds.
 pub const MAX_LINES: usize = 32;
@@ -71,14 +77,17 @@ pub struct Line {
     pub height: f32,
     /// The baseline, on which the glyphs of the line's runs sit.
     pub baseline: f32,
-    /// The top of what the line's glyphs cover, which can lie above the line box.
+    /// The top of what the line's glyphs and the boxes of its formula pieces cover, which can lie
+    /// above the line box.
     pub ink_top: f32,
-    /// The bottom of what the line's glyphs cover, which can lie below the line box, and at or
-    /// below the ink's top.
+    /// The bottom of what the line's glyphs and the boxes of its formula pieces cover, which can
+    /// lie below the line box, and at or below the ink's top.
     pub ink_bottom: f32,
-    /// The left edge of the line's content, leaving out whitespace at the line's logical end.
+    /// The left edge of the line's content, leaving out whitespace at the line's logical end and
+    /// holding every formula piece that does not scroll.
     pub left: f32,
-    /// The right edge of the line's content, leaving out whitespace at the line's logical end.
+    /// The right edge of the line's content, leaving out whitespace at the line's logical end and
+    /// holding every formula piece that does not scroll.
     pub right: f32,
     /// The start of the line's text range.
     pub text_start: u32,
@@ -86,8 +95,13 @@ pub struct Line {
     pub text_length: u32,
     /// The index of the line's first run in the line group.
     pub first_run: u32,
-    /// The number of the line's runs, which follow one another in visual order.
+    /// The number of the line's runs, which follow one another in visual order, apart from the
+    /// runs inside a formula piece.
     pub run_count: u32,
+    /// The index of the line's first formula piece in the line group.
+    pub first_formula_piece: u32,
+    /// The number of the line's formula pieces, which follow one another in visual order.
+    pub formula_piece_count: u32,
     /// The paragraph's direction.
     pub direction: WritingDirection,
 }
@@ -108,9 +122,10 @@ pub struct Run {
     ///
     /// A glyph is a color glyph when the font has an image for it in its `sbix` or `CBDT` table,
     /// color layers for it in its `COLR` table, or a document for it in its `SVG ` table. A `COLR`
-    /// layer that asks for the foreground color takes the color of the run's text style. Color belongs to each glyph rather than to
-    /// the font, because a color font such as Apple Color Emoji also holds outline glyphs, so a
-    /// run holds only color glyphs or only outline glyphs.
+    /// layer that asks for the foreground color takes the color of the run's text style, and so
+    /// does `currentColor` in an `SVG ` document that sets no `color` of its own. Color belongs to
+    /// each glyph rather than to the font, because a color font such as Apple Color Emoji also
+    /// holds outline glyphs, so a run holds only color glyphs or only outline glyphs.
     pub has_color_glyphs: bool,
     /// The start of the run's text range.
     pub text_start: u32,
@@ -122,7 +137,8 @@ pub struct Run {
     pub advance: f32,
     /// The index of the run's first glyph in the line group.
     pub first_glyph: u32,
-    /// The number of the run's glyphs, at least 1, which follow one another in visual order.
+    /// The number of the run's glyphs, at least 1, which follow one another in visual order unless
+    /// the run lies inside a formula piece.
     pub glyph_count: u32,
     /// The index of the run's first vertical offset, or 0 when the run has none.
     pub first_vertical_offset: u32,
@@ -150,11 +166,17 @@ pub enum RectangleKind {
     Underline,
     /// A strikethrough, which draws after the glyphs.
     Strikethrough,
-    /// A rule, which draws after the glyphs, such as the rule beside a quote.
+    /// A rule, which draws after the glyphs, such as the rule beside a quote or a fraction bar.
     Rule,
+    /// The box of an unchecked task list item, which a renderer draws in the platform's style for
+    /// one and not in the rectangle's color role.
+    UncheckedTaskBox,
+    /// The box of a checked task list item, which a renderer draws in the platform's style for one
+    /// and not in the rectangle's color role.
+    CheckedTaskBox,
     /// A kind that a newer minor version defines, which a renderer skips.
     ///
-    /// Reading never gives a byte from 1 to 4 here, because those name the kinds above.
+    /// Reading never gives a byte from 1 to 6 here, because those name the kinds above.
     Other(u8),
 }
 
@@ -165,6 +187,8 @@ impl From<u8> for RectangleKind {
             2 => Self::Underline,
             3 => Self::Strikethrough,
             4 => Self::Rule,
+            5 => Self::UncheckedTaskBox,
+            6 => Self::CheckedTaskBox,
             other => Self::Other(other),
         }
     }
@@ -177,6 +201,8 @@ impl From<RectangleKind> for u8 {
             RectangleKind::Underline => 2,
             RectangleKind::Strikethrough => 3,
             RectangleKind::Rule => 4,
+            RectangleKind::UncheckedTaskBox => 5,
+            RectangleKind::CheckedTaskBox => 6,
             RectangleKind::Other(byte) => byte,
         }
     }
@@ -199,10 +225,76 @@ pub struct Rectangle {
     pub height: f32,
 }
 
+/// A straight line that a rectangle cannot draw, such as the diagonal line that cancels a term in
+/// a formula.
+///
+/// The line is centered on the segment between its end points and ends square at each of them.
+/// A renderer draws strokes after every rectangle.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Stroke {
+    /// The index of the color role in the theme.
+    pub color: u16,
+    /// The x of the start.
+    pub start_x: f32,
+    /// The y of the start.
+    pub start_y: f32,
+    /// The x of the end.
+    pub end_x: f32,
+    /// The y of the end.
+    pub end_y: f32,
+    /// The thickness, at least 0.
+    pub thickness: f32,
+}
+
+/// The part of a formula that lies on one line, between two places where the line may break.
+///
+/// A display formula is one piece on a line of its own. The piece's box, not its glyphs, gives the
+/// formula's caret positions and hit area, and its runs and their glyphs may overlap and come in
+/// any order.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FormulaPiece {
+    /// The formula's identity, which is the offset of its opening delimiter in the reply's source,
+    /// in UTF-16 code units.
+    pub formula_id: u32,
+    /// The start of the formula's text range.
+    pub formula_text_start: u32,
+    /// The length of the formula's text range, in UTF-16 code units.
+    pub formula_text_length: u32,
+    /// The start of the piece's text range, which lies inside the formula's and the line's.
+    pub text_start: u32,
+    /// The length of the piece's text range, in UTF-16 code units, at least 1.
+    pub text_length: u32,
+    /// The left edge of the piece's box, at or left of its right edge.
+    pub left: f32,
+    /// The right edge of the piece's box.
+    pub right: f32,
+    /// The height of the piece's box above the line's baseline.
+    pub height: f32,
+    /// The depth of the piece's box below the line's baseline, which can be negative but not below
+    /// the negative of the height.
+    pub depth: f32,
+    /// The index of the piece's first run in the line group.
+    pub first_run: u32,
+    /// The number of the piece's runs, which lie inside its line's runs.
+    pub run_count: u32,
+    /// The index of the piece's first rectangle in the line group.
+    pub first_rectangle: u32,
+    /// The number of the piece's rectangles.
+    pub rectangle_count: u32,
+    /// The index of the piece's first stroke in the line group.
+    pub first_stroke: u32,
+    /// The number of the piece's strokes.
+    pub stroke_count: u32,
+    /// Whether the piece is wider than its line and scrolls sideways in a view of its own, where
+    /// a renderer draws its runs, rectangles and strokes.
+    pub scrolls: bool,
+}
+
 /// Everything a line group holds, as values.
 ///
 /// [`LineGroup::to_contents`] reads one, and [`LineGroupContents::to_bytes`] writes one. The
-/// indices in lines and runs refer to the arrays of the same value, as the format's arrays do.
+/// indices in lines, runs and formula pieces refer to the arrays of the same value, as the
+/// format's arrays do.
 ///
 /// # Examples
 ///
@@ -256,10 +348,14 @@ pub struct LineGroupContents {
     pub vertical_offsets: Vec<f32>,
     /// The rectangles, in the order a renderer draws each kind.
     pub rectangles: Vec<Rectangle>,
+    /// The strokes, in the order a renderer draws them.
+    pub strokes: Vec<Stroke>,
+    /// The formula pieces of every line, line after line.
+    pub formula_pieces: Vec<FormulaPiece>,
 }
 
 impl LineGroupContents {
-    /// Returns contents with no lines and no rectangles, which write a line group that draws
+    /// Returns contents with no lines, rectangles or strokes, which write a line group that draws
     /// nothing.
     #[must_use]
     pub fn new() -> Self {

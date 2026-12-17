@@ -220,14 +220,14 @@ fn entities(text: &str) -> Result<Vec<(String, String)>, String> {
 }
 
 /// Returns each line that holds data, numbered from 1, with its comment removed.
-fn data_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
+pub(crate) fn data_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
     text.lines().enumerate().filter_map(|(index, line)| {
         let data = line.split_once('#').map_or(line, |(data, _)| data).trim();
         (!data.is_empty()).then_some((index + 1, data))
     })
 }
 
-fn code_point(hex: &str) -> Option<u32> {
+pub(crate) fn code_point(hex: &str) -> Option<u32> {
     u32::from_str_radix(hex.trim(), 16).ok()
 }
 
@@ -258,7 +258,7 @@ fn write_ranges(module: &mut String, name: &str, documentation: &str, ranges: &[
     module.push_str("];\n");
 }
 
-fn character_literal(character: char) -> String {
+pub(crate) fn character_literal(character: char) -> String {
     format!("'\\u{{{:x}}}'", u32::from(character))
 }
 
