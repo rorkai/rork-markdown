@@ -1311,6 +1311,15 @@ fn a_leading_mark_widens_its_line_by_its_own_overhang_wherever_shaping_puts_it()
         placements("\u{31B}\u{31B}a", &after_a_spacing_mark)?,
         [(8.0, vec![(3, 2.0), (3, 3.0), (2, 3.0)])]
     );
+    let before_a_visarga = [
+        TestFont::new(&[("\u{F72}", 0), ("\u{F7F}", 300), ("\u{F40}", 500)])
+            .outline(1, (-400, -100), (500, 700))
+            .instance()?,
+    ];
+    assert_eq!(
+        placements("\u{F72}\u{F7F}\u{F40}", &before_a_visarga)?,
+        [(12.0, vec![(1, 4.0), (2, 4.0), (3, 7.0)])]
+    );
     Ok(())
 }
 

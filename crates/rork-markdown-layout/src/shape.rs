@@ -151,7 +151,8 @@ impl std::error::Error for Error {}
 /// Instead, as Core Text and TextKit 2 do, a nonspacing or enclosing mark that starts a line
 /// moves right with its cluster until its ink starts at the pen, and the cluster's advance grows
 /// by how far the mark's ink reaches left of the cluster's start, less the advances of the
-/// cluster's glyphs after it. A mark starts a line when it starts `range` and comes at the start of
+/// cluster's glyphs after it. A spacing mark, such as the Tibetan visarga in Kokonor, keeps its
+/// advance after the moved mark instead, so a cluster that holds one grows by the whole reach. A mark starts a line when it starts `range` and comes at the start of
 /// `text` or right after a character that ends a line, such as a line feed or U+2028. An acute
 /// accent before `a` in Arial at 17 points thus takes 3.15 points, and the line is 12.61 points
 /// wide. The ink that counts is that of the first mark in the text, even when shaping puts another
@@ -169,7 +170,7 @@ impl std::error::Error for Error {}
 /// a soft line break, so a mark whose line wraps before the text after it keeps its overhang in
 /// the layout only. A mark that the font's substitutions replace or that the script's rules give
 /// a dotted circle as a base does not move either, and neither does a mark whose cluster holds
-/// visible text or a character that the font lacks, which would move into the text after it.
+/// visible text or the font's missing glyph, which would move into the text after it.
 ///
 /// Core Text decides some cases by the fonts around the mark, which `shape` does not see. It moves
 /// a mark before Thai text in another font and keeps a mark in place right after U+2028 when the
@@ -465,7 +466,8 @@ fn is_visible(character: char) -> bool {
 /// The distance that the glyphs move counts that offset, such as from attaching the glyph to
 /// another mark, and the advances of the glyphs before it. The advance grows only by the part of
 /// that reach that the advances of the cluster's glyphs after it leave, as Core Text and TextKit 2
-/// measure it.
+/// measure it, unless `source` holds a spacing mark, whose advance Core Text keeps after the moved
+/// mark.
 ///
 /// The mark is the first character of `source`, the cluster's text. Shaping can put the cluster's
 /// marks in another order than the text's, so the glyph of the mark is looked for in the cluster,
@@ -524,10 +526,18 @@ fn place_leading_mark(
         }
     }
     if let Some(measured) = overhang(instance, ink) {
-        let after: f32 = cluster[index + 1..]
-            .iter()
-            .map(|glyph| glyph.x_advance)
-            .sum();
+        let spacing = source.chars().any(|character| {
+            CodePointMapData::<GeneralCategory>::new().get(character)
+                == GeneralCategory::SpacingMark
+        });
+        let after: f32 = if spacing {
+            0.0
+        } else {
+            cluster[index + 1..]
+                .iter()
+                .map(|glyph| glyph.x_advance)
+                .sum()
+        };
         if let Some(last) = cluster.last_mut() {
             last.x_advance += (measured - pen - after).max(0.0);
         }
