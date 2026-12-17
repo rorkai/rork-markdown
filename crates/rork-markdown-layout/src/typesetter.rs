@@ -2699,10 +2699,12 @@ const TAB_STOPS: u8 = 12;
 /// points but not one of 30.0038.
 const FIT_TOLERANCE: f64 = 0.001;
 
-/// How far in points a pen can fall short of a tab stop and still count as having reached it,
-/// which covers the rounding of the glyph advances that moved it there, far below any gap that
-/// a glyph leaves.
-const TAB_TOLERANCE: f64 = 1.0 / 1024.0;
+/// How far in points a pen has to fall short of a tab stop for a tab to move it there, as in
+/// TextKit 2, where `AN` in Trebuchet MS ends 1/1024 point before the first stop at 22.8 points
+/// and the tab after it moves on to the second stop, while a pen 0.001 point short moves to the
+/// first, as observed on macOS 27.0.1 (2026-12-17). That also covers the rounding of the glyph
+/// advances that moved the pen, far below any gap that a glyph leaves.
+const TAB_TOLERANCE: f64 = 0.001;
 
 /// How much less than the room up to a tab stop the text after a right-to-left tab can advance
 /// and still fill that room exactly, which covers the rounding of its glyph advances. TextKit 2
@@ -3513,12 +3515,12 @@ fn joined_tab(text: &str, range: Range<u32>, glyphs: &[ShapedGlyph]) -> Option<u
 /// paragraph's direction, when the text after it, up to the next tab or the end of the line,
 /// advances by `following`, or `None` when no tab stop lies past `pen`.
 ///
-/// The tab moves the pen to the first of TextKit's default tab stops past it, and a pen within
-/// [`TAB_TOLERANCE`] of a stop has reached it. In a right-to-left paragraph, TextKit 2 instead
-/// ends the text after the tab at that stop when it fits between `pen` and the stop with room
-/// to spare, and starts it at the stop when it fills that space exactly.
+/// The tab moves the pen to the first of TextKit's default tab stops at least [`TAB_TOLERANCE`]
+/// past it. In a right-to-left paragraph, TextKit 2 instead ends the text after the tab at that
+/// stop when it fits between `pen` and the stop with room to spare, and starts it at the stop when
+/// it fills that space exactly.
 fn tab_advance(pen: f64, following: f64, right_to_left: bool) -> Option<f64> {
-    let stop = (((pen + TAB_TOLERANCE) / TAB_INTERVAL).floor() + 1.0).max(1.0) * TAB_INTERVAL;
+    let stop = ((pen + TAB_TOLERANCE) / TAB_INTERVAL).ceil().max(1.0) * TAB_INTERVAL;
     if stop > TAB_INTERVAL * f64::from(TAB_STOPS) {
         return None;
     }

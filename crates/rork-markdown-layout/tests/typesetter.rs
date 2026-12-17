@@ -2014,6 +2014,15 @@ fn a_pen_that_rounding_leaves_short_of_a_tab_stop_moves_past_it()
     let fonts = [TestFont::new(&[("a", 560), ("b", 500)]).instance()?];
     let placed = placements("aaaaa\tb", &fonts)?;
     assert_eq!(placed[0].1.last(), Some(&(2, 56.0)));
+    for (point_size, stop) in [(27.99901, 56.0), (27.9989, 28.0)] {
+        let fonts = [FontInstance {
+            point_size,
+            ..TestFont::new(&[("a", 1_000), ("b", 500)]).instance()?
+        }];
+        let placed = placements("a\tb", &fonts)?;
+        let pen = placed[0].1.last().map(|glyph| glyph.1);
+        assert_eq!(pen, Some(stop), "{point_size}");
+    }
     Ok(())
 }
 
