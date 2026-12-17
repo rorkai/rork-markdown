@@ -683,12 +683,14 @@ package final class MarkdownSurfaceView: UIView {
     /// The layer covers the part of the reply within a quarter of the visible height above and
     /// below the visible area. Its height is that part's height rounded up to a multiple of
     /// ``MetalTextLayer/heightStep``, so a view that grows with its reply resizes its drawables
-    /// once for each step. If the reply fills the visible area of a scroll view and is at least as
-    /// tall as the visible area and both quarters, the layer takes that full height instead. While
-    /// the reader scrolls inside a long reply, the layer therefore keeps its height, and only one
-    /// reply at a time takes the full height. The height is at most what a drawable can hold. The
-    /// layer spans the view's width, and it reaches ``textLayerHorizontalMargin`` past a side if
-    /// the ink that it draws crosses that side.
+    /// once for each step. In a scroll view, if the reply is at least as tall as the visible area
+    /// and both quarters, the layer is also at most that full height. Inside a long reply the
+    /// layer therefore takes the full height and keeps it while the reader scrolls. Where the
+    /// visible area and the quarters run past an end of the reply, the layer covers only the
+    /// reply's part. The height is at most what a drawable can hold. The layer spans the view's
+    /// width, and it reaches ``textLayerHorizontalMargin`` past a side if the ink that it draws
+    /// crosses that side. In a scroll view the layer draws all of its height. Outside one, where
+    /// nothing clips the layer, it draws only the reply's part.
     ///
     /// The layer keeps what it drew, and its height, while the visible area, grown by a sixteenth
     /// of its height, stays inside the part of the reply that it covers and its units have the
@@ -720,15 +722,12 @@ package final class MarkdownSurfaceView: UIView {
         let top = (grown.minY * scale).rounded(.down) / scale
         let bottom = (grown.maxY * scale).rounded(.up) / scale
         let fullHeight = ((visible.height + 2 * verticalMargin) * scale).rounded(.up) / scale
-        let fillsScrollView =
-            scrollView != nil && reply.height >= fullHeight
-            && Self.round(visible.minY, scale: scale) >= 0
-            && Self.round(visible.maxY, scale: scale) <= (reply.height * scale).rounded(.up) / scale
         let horizontalMargin = Self.textLayerHorizontalMargin
         let maximumSide = MetalTextLayer.maximumSide(scale: scale)
         let height = min(
-            fillsScrollView ? fullHeight : MetalTextLayer.height(covering: bottom - top),
-            maximumSide
+            MetalTextLayer.height(covering: bottom - top),
+            maximumSide,
+            scrollView != nil && reply.height >= fullHeight ? fullHeight : maximumSide
         )
         guard bottom - top <= maximumSide, bounds.width + 2 * horizontalMargin <= maximumSide else {
             releaseTextLayer()
@@ -747,12 +746,15 @@ package final class MarkdownSurfaceView: UIView {
                 return true
             }
         }
-        let area = CGRect(
-            x: bounds.minX,
-            y: top,
-            width: bounds.width,
-            height: min(top + height, reply.height) - top
-        )
+        let area =
+            scrollView == nil
+            ? grownArea
+            : CGRect(
+                x: bounds.minX,
+                y: top,
+                width: bounds.width,
+                height: min(top + height, reply.height) - top
+            )
         let units = drawnUnits(in: area, of: reply, scale: scale)
         var unitRuns: [UInt64: UnitRuns] = [:]
         var inkMinX = bounds.minX

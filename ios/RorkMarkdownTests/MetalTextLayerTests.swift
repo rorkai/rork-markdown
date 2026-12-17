@@ -37,7 +37,7 @@ func surfaceDrawsPlainUnitsWithMetal() async throws {
 
 @MainActor
 @Test(
-    "A text layer keeps its height while it scrolls to the end of a reply, draws again near the edge of its area and goes back to the pool off screen"
+    "A text layer covers its reply's part at the ends of the reply, keeps its height while it scrolls inside, draws again near the edge of its area and goes back to the pool off screen"
 )
 func textLayerFollowsTheVisibleArea() async throws {
     try await loadSharedGlyphRenderer()
@@ -46,26 +46,33 @@ func textLayerFollowsTheVisibleArea() async throws {
     let layer = try #require(hosted.surface.textLayer)
     CATransaction.flush()
     let drawCount = layer.drawCount
-    let resizeCount = MetalTextLayer.drawableResizeCount
     let height = hosted.document.layout.height
     #expect(layer.frame.minY == 0)
-    #expect(layer.frame.height == 1_200)
+    #expect(layer.frame.height == 1_024)
 
-    hosted.scrollView.contentOffset.y = 300
+    hosted.scrollView.contentOffset.y = 100
     CATransaction.flush()
     #expect(layer.drawCount == drawCount)
 
-    hosted.scrollView.contentOffset.y = 400
+    hosted.scrollView.contentOffset.y = 200
     CATransaction.flush()
     #expect(layer.drawCount == drawCount + 1)
-    #expect(layer.frame.minY == 200)
+    #expect(layer.frame.minY == 0)
+    #expect(layer.frame.height == 1_200)
+
+    let resizeCount = MetalTextLayer.drawableResizeCount
+    hosted.scrollView.contentOffset.y = 600
+    CATransaction.flush()
+    #expect(layer.drawCount == drawCount + 2)
+    #expect(layer.frame.minY == 400)
+    #expect(layer.frame.height == 1_200)
+    #expect(MetalTextLayer.drawableResizeCount == resizeCount)
 
     hosted.scrollView.contentOffset.y = height - 800
     CATransaction.flush()
-    #expect(layer.drawCount == drawCount + 2)
-    #expect(layer.frame.height == 1_200)
+    #expect(layer.drawCount == drawCount + 3)
+    #expect(layer.frame.height == 1_024)
     #expect(abs(layer.frame.minY - (height - 1_000)) < 1)
-    #expect(MetalTextLayer.drawableResizeCount == resizeCount)
 
     let created = MetalTextLayer.creationCount
     hosted.surface.removeFromSuperview()
@@ -84,6 +91,7 @@ func textLayerFollowsTheVisibleArea() async throws {
         (800.0, 400.0, [768.0, 768.0]),
         (320.0, 160.0, [256.0, 256.0]),
         (800.0, 600.0, [1_024.0, 512.0]),
+        (800.0, 800.0, [1_024.0, 256.0]),
     ]
 )
 func repliesSharingTheScreenTakeTheirPart(
@@ -323,6 +331,40 @@ func textLayerNeedsTextWithinTheMargins() async throws {
     scrollView.contentOffset.y = textTop - 10
     surface.layoutIfNeeded()
     #expect(surface.textLayer == nil)
+}
+
+@MainActor
+@Test("A text layer outside a scroll view draws no paragraph that lies past its view's margin")
+func textLayerOutsideAScrollViewDrawsOnlyNearItsView() async throws {
+    try await loadSharedGlyphRenderer()
+    let window = try makeWindow()
+    window.isHidden = false
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    let text = Array(repeating: LayoutSamples.latin, count: 6).joined(separator: "\n\n")
+    document.update(text: text, isComplete: true)
+    await document.layout.laidOut()
+    let surface = MarkdownSurfaceView(
+        frame: CGRect(x: 0, y: 0, width: window.bounds.width, height: 40)
+    )
+    surface.drawsTextWithMetal = true
+    window.addSubview(surface)
+    surface.reply = document.layout
+    surface.layoutIfNeeded()
+    let reply = document.layout
+    let units = reply.units(in: CGRect(x: 0, y: 0, width: 1, height: reply.height))
+    let secondTop = try #require(units.dropFirst().first).top
+    let layer = try #require(surface.textLayer)
+    try #require(layer.frame.minY == 0)
+    try #require(secondTop > surface.bounds.height * 1.25 && secondTop + 20 < layer.frame.maxY)
+    let rendering = BoundedRendering(of: layer)
+    let width = Int(layer.bounds.width.rounded(.up)) + 2 * BoundedRendering.margin
+    let firstRow = BoundedRendering.margin + Int(secondTop.rounded(.up))
+    let lastRow = BoundedRendering.margin + Int(layer.bounds.height)
+    let inkPastTheMargin = (firstRow..<lastRow).reduce(0) { count, row in
+        count + (0..<width).count { rendering.pixels[(row * width + $0) * 4 + 3] > 0 }
+    }
+    #expect(rendering.ink > 0)
+    #expect(inkPastTheMargin == 0)
 }
 
 @MainActor
