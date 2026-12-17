@@ -18,8 +18,10 @@ use harfrust::{
     Buffer, BufferFlags, Direction, Feature, FontFuncs, GlyphId, Language, Script, ShapeOptions,
     ShaperFont, Tag,
 };
-use icu_properties::CodePointMapData;
-use icu_properties::props::{GeneralCategory, Script as UnicodeScript};
+use icu_properties::props::{
+    DefaultIgnorableCodePoint, GeneralCategory, GeneralCategoryGroup, WhiteSpace,
+};
+use icu_properties::{CodePointMapData, CodePointSetData};
 
 use crate::analysis::ends_line;
 use crate::display_list::WritingDirection;
@@ -155,20 +157,27 @@ impl std::error::Error for Error {}
 /// not widen it. A mark whose ink starts at or right of its origin does not move.
 ///
 /// In a range of Thai, Lao, Khmer or one of the nine Indic scripts from Devanagari to Malayalam,
-/// no mark moves whatever its own script, as in Core Text. A mark that takes its script from the
-/// text around it, such as an acute accent, still moves when the range holds nothing after its
-/// cluster, as when the next character takes another font. In a right-to-left range that holds
-/// nothing after the mark's cluster, the mark does not move, as TextKit 2 leaves a right-to-left
-/// line that holds only a mark zero points wide. A mark that the font's substitutions replace or
-/// that the script's rules give a dotted circle as a base does not move either. Unlike in Core
-/// Text, a mark after an invisible character such as a zero-width space at the start of a line
-/// does not move, and a mark right after U+2028 moves even when the font changes there.
+/// no mark moves whatever its own script, as in Core Text. In a right-to-left range, a mark moves
+/// only when a character other than whitespace, an invisible character or another mark follows it
+/// within 255 characters and before the next character that ends a line, as TextKit 2 leaves a
+/// right-to-left line that holds only a mark zero points wide. TextKit 2 also ends that search at a soft line break, so a mark
+/// whose line wraps before the text after it keeps its overhang in the layout only. A mark that
+/// the font's substitutions replace or that the script's rules give a dotted circle as a base does
+/// not move either.
+///
+/// Core Text decides some cases by the fonts around the mark, which `shape` does not see. It moves
+/// a mark before Thai text in another font and keeps a mark in place right after U+2028 when the
+/// font changes there, and the layout does the opposite in both cases. It keeps a Hebrew mark in
+/// place after Arabic text and U+2028 in Tahoma but moves it in Arial, where the layout moves it
+/// in both. Core Text also places each later mark of the cluster by rules of its own, centering
+/// U+0323 under U+0301 but putting U+0301 after U+0323, while the layout moves those marks with
+/// the first. Unlike in Core Text, a mark after an invisible character such as a zero-width space
+/// at the start of a line does not move.
 ///
 /// The glyphs of a cluster that starts the range with a nonspacing or enclosing mark are always
-/// [unsafe to concatenate](ShapedGlyph::unsafe_to_concat), because the text around the range
-/// decides where they go. When that mark starts a line, the glyphs of the next cluster are
-/// [unsafe to break](ShapedGlyph::unsafe_to_break) and unsafe to concatenate too, because whether
-/// the mark moves can depend on that cluster.
+/// [unsafe to concatenate](ShapedGlyph::unsafe_to_concat), because the text before the range
+/// decides where they go. When such a mark starts a right-to-left line, so are the glyphs of
+/// `range` after it up to and including the character that decides whether it moves.
 ///
 /// Each glyph's cluster counts bytes from the start of `text`, not of `range`. An empty range
 /// appends nothing, and so can a range of characters that HarfRust hides, such as a zero-width
@@ -323,12 +332,9 @@ fn keeps_leading_marks(script: Script) -> bool {
 
 /// Marks the glyphs of the cluster at the start of `range`, which shaping appended to `glyphs`
 /// from `start`, as unsafe to concatenate when the range starts with a mark, and moves them as
-/// [`place_leading_mark`] describes when that mark starts a line.
-///
-/// Whether the mark moves can depend on whether the range holds another cluster. When it holds
-/// none, the mark moves only in a left-to-right range and, when `keeps` is set, only if it takes
-/// its script from the text around it. When it holds another, the mark moves only when `keeps` is
-/// not set, and the next cluster becomes unsafe to break and to concatenate.
+/// [`place_leading_mark`] describes when that mark starts a line and `keeps` is not set. In a
+/// right-to-left range, they move only when [`visible_text_follows`] the mark, and the glyphs up
+/// to the character that decides it are unsafe to concatenate too.
 fn mark_leading_cluster(
     instance: &FontInstance,
     text: &str,
@@ -353,20 +359,12 @@ fn mark_leading_cluster(
         .is_none_or(|before| ends_line(before, Some(mark)));
     let cluster_start = u32::try_from(base).map_err(|_| Error::InvalidRange)?;
     let leading = &mut glyphs[start..];
-    let next = leading
+    let end = leading
         .iter()
         .map(|glyph| glyph.cluster)
         .filter(|&cluster| cluster > cluster_start)
-        .min();
-    if starts_line {
-        for glyph in leading
-            .iter_mut()
-            .filter(|glyph| Some(glyph.cluster) == next)
-        {
-            glyph.unsafe_to_break = true;
-            glyph.unsafe_to_concat = true;
-        }
-    }
+        .min()
+        .map_or(range.end, |next| next as usize);
     let first = leading
         .iter()
         .position(|glyph| glyph.cluster == cluster_start);
@@ -376,23 +374,26 @@ fn mark_leading_cluster(
             .take_while(|glyph| glyph.cluster == cluster_start)
             .count()
     });
+    let moves = starts_line
+        && !keeps
+        && match direction {
+            WritingDirection::LeftToRight => true,
+            WritingDirection::RightToLeft => {
+                let (follows, decided_by) = visible_text_follows(text, base + mark.len_utf8());
+                let decided_by = u32::try_from(decided_by).unwrap_or(u32::MAX);
+                for glyph in leading.iter_mut() {
+                    if glyph.cluster <= decided_by {
+                        glyph.unsafe_to_concat = true;
+                    }
+                }
+                follows
+            }
+        };
     let cluster = &mut leading[first.unwrap_or(0)..][..count];
     for glyph in cluster.iter_mut() {
         glyph.unsafe_to_concat = true;
     }
-    let moves = match next {
-        None => {
-            direction == WritingDirection::LeftToRight
-                && (!keeps
-                    || matches!(
-                        CodePointMapData::<UnicodeScript>::new().get(mark),
-                        UnicodeScript::Inherited | UnicodeScript::Common
-                    ))
-        }
-        Some(_) => !keeps,
-    };
-    if starts_line && moves {
-        let end = next.map_or(range.end, |next| next as usize);
+    if moves {
         place_leading_mark(instance, cluster, &text[base..end], direction);
     }
     if cluster
@@ -403,6 +404,36 @@ fn mark_leading_cluster(
         return Err(Error::InvalidPointSize);
     }
     Ok(())
+}
+
+/// How many characters after a mark that starts a right-to-left line [`visible_text_follows`]
+/// reads at most, so that shaping a range costs no more than its own length.
+const VISIBLE_TEXT_REACH: usize = 255;
+
+/// Returns whether a character other than whitespace, a default ignorable character, a control
+/// character or a mark follows byte `offset` of `text` within [`VISIBLE_TEXT_REACH`] characters and before a
+/// mandatory line break, with the offset of the last character read to decide it.
+fn visible_text_follows(text: &str, offset: usize) -> (bool, usize) {
+    let mut last = offset;
+    let mut characters = text[offset..].char_indices().peekable();
+    for _ in 0..VISIBLE_TEXT_REACH {
+        let Some((index, character)) = characters.next() else {
+            break;
+        };
+        last = offset + index;
+        if ends_line(character, characters.peek().map(|&(_, next)| next)) {
+            return (false, last);
+        }
+        let category = CodePointMapData::<GeneralCategory>::new().get(character);
+        let invisible = CodePointSetData::new::<WhiteSpace>().contains(character)
+            || CodePointSetData::new::<DefaultIgnorableCodePoint>().contains(character)
+            || category == GeneralCategory::Control
+            || GeneralCategoryGroup::Mark.contains(category);
+        if !invisible {
+            return (true, last);
+        }
+    }
+    (false, last)
 }
 
 /// Moves the glyphs of `cluster`, which are in visual order, right until the ink of the glyph

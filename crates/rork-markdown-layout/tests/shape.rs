@@ -451,14 +451,36 @@ fn a_mark_that_starts_the_range_is_unsafe_to_concatenate() {
 }
 
 #[test]
-fn the_cluster_after_a_mark_that_starts_a_line_is_unsafe_to_break() {
+fn a_right_to_left_mark_that_starts_a_line_is_unsafe_to_concatenate_up_to_visible_text() {
     let instance = marks().expect("the font has a character map");
-    let flags: Vec<(bool, bool)> = shaped(&instance, "a\n\u{301}a", 2..5)
-        .expect("the text shapes")
-        .iter()
-        .map(|glyph| (glyph.unsafe_to_break, glyph.unsafe_to_concat))
-        .collect();
-    assert_eq!(flags, [(false, true), (true, true)]);
+    let flags = |text: &str| {
+        let mut glyphs = Vec::new();
+        shape(
+            &instance,
+            text,
+            0..text.len(),
+            &properties(WritingDirection::RightToLeft, *b"Hebr"),
+            &mut glyphs,
+        )
+        .expect("the text shapes");
+        glyphs.sort_by_key(|glyph| glyph.cluster);
+        glyphs
+            .iter()
+            .map(|glyph| (glyph.cluster, glyph.unsafe_to_concat))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        flags("\u{301}  a a"),
+        [
+            (0, true),
+            (2, true),
+            (3, true),
+            (4, true),
+            (5, false),
+            (6, false)
+        ]
+    );
+    assert_eq!(flags("\u{301}  "), [(0, true), (2, true), (3, true)]);
 }
 
 #[test]

@@ -945,6 +945,10 @@ fn layout_takes_time_linear_in_the_length_of_grapheme_clusters()
     assert_linear(&substituted, 80.0, 4_000, |count| {
         format!("z{}", "a".repeat(count))
     })?;
+    let tabbed = [TestFont::new(&[("\u{5D0}\t", 500), ("\u{591}", 0)]).instance()?];
+    assert_linear(&tabbed, 1.0e6, 1_000, |count| {
+        format!("\u{5D0}{}", "\t\u{591}".repeat(count))
+    })?;
     Ok(())
 }
 
@@ -1149,7 +1153,10 @@ fn a_mark_that_starts_a_line_moves_right_until_its_ink_starts_at_the_pen()
     assert_eq!(widths("\u{301}\u{915}")?, [5.0]);
     assert_eq!(widths("\u{301}\u{4E00}")?, [13.0]);
     assert_eq!(widths("\u{E34}a")?, [5.0]);
+    assert_eq!(widths("\u{301}\u{E34}a")?, [5.0]);
+    assert_eq!(widths("\u{E01}\u{2028}\u{301}a")?, [5.0, 5.0]);
     assert_eq!(widths("\u{5D0}\u{2028}\u{591}")?, [6.0, 0.0]);
+    assert_eq!(widths("\u{5D0}\u{2028}\u{591}\u{8}")?, [6.0, 0.0]);
     Ok(())
 }
 
@@ -1169,13 +1176,11 @@ fn a_leading_mark_that_a_ligature_takes_does_not_move() -> Result<(), Box<dyn st
 }
 
 #[test]
-fn a_leading_mark_moves_before_thai_in_another_font() -> Result<(), Box<dyn std::error::Error>> {
-    let fonts = [
-        TestFont::new(&[("\u{301}", 0)])
-            .outline(1, (-300, -100), (500, 700))
-            .instance()?,
-        TestFont::new(&[("\u{E01}", 500)]).instance()?,
-    ];
+fn a_right_to_left_leading_mark_moves_whatever_the_styles_after_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("\u{591}", 0), ("\u{5D0}", 600)])
+        .outline(1, (-150, 150), (-200, -100))
+        .instance()?];
     let runs = [
         StyleRun {
             range: 0..2,
@@ -1183,17 +1188,17 @@ fn a_leading_mark_moves_before_thai_in_another_font() -> Result<(), Box<dyn std:
             style: 0,
         },
         StyleRun {
-            range: 2..5,
-            font: 1,
-            style: 0,
+            range: 2..4,
+            font: 0,
+            style: 1,
         },
     ];
-    let groups = laid_out("\u{301}\u{E01}", &runs, &fonts, &ParagraphStyle::default())?;
+    let groups = laid_out("\u{591}\u{5D0}", &runs, &fonts, &ParagraphStyle::default())?;
     let widths: Vec<f32> = groups
         .iter()
         .flat_map(|group| group.lines.iter().map(|line| line.right - line.left))
         .collect();
-    assert_eq!(widths, [8.0]);
+    assert_eq!(widths, [7.5]);
     Ok(())
 }
 
