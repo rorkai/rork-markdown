@@ -54,17 +54,16 @@
 //! whole point, and its line gap. Each value comes from the font's `hhea` table, where Core Text
 //! reads them, and a negative line gap counts as 0. A font without a readable `hhea` table takes
 //! the values from its `OS/2` table, then from the box around its glyphs, and otherwise rises one
-//! em above the baseline. Each value in points is u × ((s / e) × |d|), computed in `f64` with
-//! that grouping as Core Text computes it, where u is the value in font units, s the point size, e
-//! the units per em and d the d of the font's matrix. The point size and d are first read as the
-//! shortest decimals that round to their `f32` values. TextKit 2 rounds the result, so an ascender of 750
-//! units in a font of 1,000 units per em rounds to 13 at 18 points, because the product falls
-//! just below 13.5.
-//! A line lower than the paragraph's minimum line height grows to it, and the added height lies
-//! above the glyphs. TextKit 2 stacks lines this way for most fonts, but it gives some fonts more
-//! height, such as Helvetica and Times. Core Text also scales the metrics and advances of Apple
-//! Color Emoji below 28 points, and from 28 points it sizes that font 0.0001 point larger, so an
-//! ascent of 28.5 points rounds up. The layout does none of this.
+//! em above the baseline. Each value in points is u × ((s / e) × |d|), computed in `f64` with that
+//! grouping as Core Text computes it, where u is the value in font units, s the point size, e the
+//! units per em and d the d of the font's matrix. The point size and d are first read as the
+//! shortest decimals that round to their `f32` values. TextKit 2 rounds the result, so an ascender
+//! of 750 units in a font of 1,000 units per em rounds to 13 at 18 points, because the product
+//! falls just below 13.5. A line lower than the paragraph's minimum line height grows to it, and
+//! the added height lies above the glyphs. TextKit 2 stacks lines this way for most fonts, but it
+//! gives some fonts more height, such as Helvetica and Times. Core Text also scales the metrics and
+//! advances of Apple Color Emoji below 28 points, and from 28 points it sizes that font 0.0001
+//! point larger, so an ascent of 28.5 points rounds up. The layout does none of this.
 //!
 //! The ink of a line covers the outlines and images of its glyphs where the font places them,
 //! taken as the box around each glyph's bounds once the font's matrix transforms them, except
@@ -81,7 +80,9 @@
 //! the missing glyph, and a tab advances by the width of its glyph.
 //!
 //! Every behavior of TextKit and Core Text that this module describes is that of macOS 27.0.1,
-//! observed on 2026-12-16.
+//! observed on 2026-12-16, except the behaviors under a font matrix, the grouping and rounding of
+//! line metrics and the size of Apple Color Emoji from 28 points. `docs/TextEngineMeasurements.md`
+//! records those for macOS 27.0.1 and the iOS 27.2 simulator on 2026-12-17.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
