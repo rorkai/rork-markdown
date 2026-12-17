@@ -221,8 +221,8 @@ package final class MetalTextLayer: CAMetalLayer {
     ///
     /// The copy never draws with Metal. It keeps the content that the layer last drew, so
     /// ``render(in:)`` of the copy draws that text. If new content waits for the layer's next
-    /// drawable, ``render(in:)`` of the layer draws that content instead, unless a new frame
-    /// waits too and the layer has a transform or flipped geometry.
+    /// drawable, ``render(in:)`` of the layer draws that content instead, unless the layer also
+    /// waits to move and has a transform or flipped geometry.
     package override init(layer: Any) {
         state = nil
         let content = (layer as? MetalTextLayer)?.drawing.withLock { $0.content }
@@ -426,15 +426,15 @@ package final class MetalTextLayer: CAMetalLayer {
     /// it, and a context that covers only the layer's bounds can miss the text.
     ///
     /// If the layer has a transform or flipped geometry, where its content lands after setting
-    /// ``frame`` depends on them. So while a new frame waits, the method draws the content that
-    /// the layer last drew, at the bounds.
+    /// ``frame`` depends on them. So while a frame other than ``frame`` waits, the method draws
+    /// the content that the layer last drew, at the bounds.
     package override func render(in ctx: CGContext) {
         let drawing = drawing.withLock { $0 }
         var content = drawing.pendingContent ?? drawing.content
         var area = bounds
-        if let pendingFrame = drawing.pendingFrame?.frame {
+        let frame = frame
+        if let pendingFrame = drawing.pendingFrame?.frame, pendingFrame != frame {
             if CATransform3DIsIdentity(transform), !isGeometryFlipped {
-                let frame = frame
                 area.origin.x += pendingFrame.minX - frame.minX
                 area.origin.y += pendingFrame.minY - frame.minY
                 area.size = pendingFrame.size

@@ -702,13 +702,18 @@ func textLayerSnapshotWhileAFrameWaits(
     ]
     for (index, nextFrame) in frames.enumerated() {
         let shownPixels = snapshot()
-        let scale = layer.contentsScale + (index == 0 ? 1 : 0)
-        layer.setFrame(nextFrame(layer.frame), scale: scale)
+        let movesLayer = index > 0
+        if !movesLayer {
+            hosted.document.update(text: text + " It grew.", isComplete: true)
+            hosted.surface.layoutIfNeeded()
+        }
+        layer.setFrame(nextFrame(layer.frame), scale: layer.contentsScale + (movesLayer ? 0 : 1))
         #expect(layer.waitsForDrawable)
         let waitingPixels = snapshot()
         CATransaction.flush()
         #expect(!layer.waitsForDrawable)
-        #expect(waitingPixels == (isTransformed ? shownPixels : snapshot()))
+        let matches = waitingPixels == (isTransformed && movesLayer ? shownPixels : snapshot())
+        #expect(matches)
     }
 }
 
