@@ -175,7 +175,9 @@ impl Analysis {
     /// Whether a mark that UAX #14 keeps with the tab before it starts at `offset`, as U+17B6
     /// after a tab does. A grapheme cluster starts there, but Core Text holds the mark in the
     /// tab's cluster, and TextKit 2 never ends a line before it, even where the tab and the mark
-    /// overflow the line together.
+    /// overflow the line together. A directional mark such as U+200F also takes the tab's class
+    /// by UAX #14, but it is a format character rather than a mark, and Core Text gives it a
+    /// cluster of its own.
     pub(crate) fn keeps_with_tab(&self, offset: u32) -> bool {
         has_bit(&self.tab_marks, offset)
     }
@@ -417,7 +419,7 @@ impl Analyzer {
             }
 
             if grapheme_start {
-                analysis.mark_grapheme_boundary(offset, with_tab);
+                analysis.mark_grapheme_boundary(offset, with_tab && is_mark(character));
                 cluster_start = offset;
                 cluster_has_script = false;
             }
@@ -616,6 +618,16 @@ fn break_opportunity(
         mandatory,
         before_tab,
     })
+}
+
+/// Returns whether `character` is a nonspacing, spacing or enclosing mark.
+fn is_mark(character: char) -> bool {
+    matches!(
+        CodePointMapData::<GeneralCategory>::new().get(character),
+        GeneralCategory::NonspacingMark
+            | GeneralCategory::SpacingMark
+            | GeneralCategory::EnclosingMark
+    )
 }
 
 /// Returns `class`, the class of `character`, as UAX #14 resolves it, which turns a character of
