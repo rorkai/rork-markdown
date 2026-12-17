@@ -359,18 +359,33 @@ package final class CoreFontState: Sendable {
     /// `monospacedDigitSystemFont(ofSize:weight:)` and `UIFontDescriptor.FeatureKey.type` give,
     /// becomes the settings that ``openTypeFeatures`` pairs it with. Any other setting is left
     /// out. In a font whose `halt` is on, Core Text ignores `palt` and turns kerning off, so the
-    /// settings then leave `palt` out and end with `kern` off. These rules follow Core Text on the
-    /// iOS 27.2 simulator (2026-12-17).
+    /// settings then leave `palt` out and end with `kern` off. Before iOS 27, Core Text turns
+    /// kerning off for any setting that it reports with the text spacing type, such as `palt` or
+    /// `pwid`, so the settings end with `kern` off then too. These rules follow Core Text on the
+    /// iOS 27.2 simulator, and the rule before iOS 27 follows the iOS 26.1 and 26.5 simulators
+    /// (2026-12-17).
     static func features(of font: CTFont) -> [RmdFeature] {
         let settings = CTFontCopyFeatureSettings(font) as? [[String: Any]] ?? []
         var features = settings.reversed().flatMap(openTypeSettings)
         if let halt = features.last(where: { $0.tag == "halt" }), halt.value != 0 {
             features.removeAll { $0.tag == "palt" }
             features.append(OpenTypeFeature(tag: "kern", value: 0))
+        } else if spacingTurnsKerningOff,
+            settings.contains(where: {
+                $0[kCTFontFeatureTypeIdentifierKey as String] as? Int == kTextSpacingType
+            })
+        {
+            features.append(OpenTypeFeature(tag: "kern", value: 0))
         }
         return features.compactMap { feature in
             tag(feature.tag).map { RmdFeature(tag: $0, value: feature.value) }
         }
+    }
+
+    /// Whether Core Text turns kerning off in a font with any setting of the text spacing type, as
+    /// it does before iOS 27.
+    private static var spacingTurnsKerningOff: Bool {
+        if #available(iOS 27, *) { false } else { true }
     }
 
     /// Returns the OpenType feature settings that one of the settings of
