@@ -2210,6 +2210,8 @@ impl LineBox {
             text_length: text.end - text.start,
             first_run: index_of(runs.start),
             run_count: index_of(runs.len()),
+            first_formula_piece: 0,
+            formula_piece_count: 0,
             direction: self.direction,
         }
     }

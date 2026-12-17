@@ -43,7 +43,8 @@ private func describe(_ group: LineGroup) -> String {
     var text =
         "group version=\(LineGroup.majorVersion).\(group.minorVersion) lines=\(group.lineCount)"
         + " runs=\(group.runCount) glyphs=\(group.glyphCount) offsets=\(group.verticalOffsetCount)"
-        + " rectangles=\(group.rectangleCount) top=\(decimal(group.top)) bottom=\(decimal(group.bottom))"
+        + " rectangles=\(group.rectangleCount) strokes=\(group.strokeCount)"
+        + " pieces=\(group.formulaPieceCount) top=\(decimal(group.top)) bottom=\(decimal(group.bottom))"
     if group.continuesFromPrevious {
         text += " continues-from-previous"
     }
@@ -76,6 +77,19 @@ private func describe(_ group: LineGroup) -> String {
                 text += "\n"
             }
         }
+        for index in line.formulaPieceIndices {
+            let piece = group.formulaPiece(at: index)
+            text +=
+                "  piece formula=\(piece.formulaID)"
+                + " formula-text=\(piece.formulaTextRange.lowerBound)..\(piece.formulaTextRange.upperBound)"
+                + " text=\(piece.textRange.lowerBound)..\(piece.textRange.upperBound)"
+                + " edges=\(decimal(piece.left))..\(decimal(piece.right))"
+                + " height=\(decimal(piece.height)) depth=\(decimal(piece.depth))"
+                + " runs=\(piece.runIndices.lowerBound)..\(piece.runIndices.upperBound)"
+                + " rectangles=\(piece.rectangleIndices.lowerBound)..\(piece.rectangleIndices.upperBound)"
+                + " strokes=\(piece.strokeIndices.lowerBound)..\(piece.strokeIndices.upperBound)"
+                + (piece.scrolls ? " scrolls" : "") + "\n"
+        }
     }
     for rectangle in group.rectangles {
         let kind =
@@ -84,6 +98,8 @@ private func describe(_ group: LineGroup) -> String {
             case .underline: "underline"
             case .strikethrough: "strikethrough"
             case .rule: "rule"
+            case .uncheckedTaskBox: "unchecked-task-box"
+            case .checkedTaskBox: "checked-task-box"
             case .unknown(let byte): "unknown-\(byte)"
             }
         let frame = rectangle.frame
@@ -91,6 +107,13 @@ private func describe(_ group: LineGroup) -> String {
             "rectangle \(kind) color=\(rectangle.colorRole) x=\(decimal(Float(frame.origin.x)))"
             + " y=\(decimal(Float(frame.origin.y))) width=\(decimal(Float(frame.size.width)))"
             + " height=\(decimal(Float(frame.size.height)))\n"
+    }
+    for stroke in group.strokes {
+        text +=
+            "stroke color=\(stroke.colorRole)"
+            + " start=\(decimal(Float(stroke.start.x))),\(decimal(Float(stroke.start.y)))"
+            + " end=\(decimal(Float(stroke.end.x))),\(decimal(Float(stroke.end.y)))"
+            + " thickness=\(decimal(Float(stroke.thickness)))\n"
     }
     return text
 }

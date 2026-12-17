@@ -1,15 +1,17 @@
 use std::fmt;
 
 use super::{
-    GLYPH_LENGTH, Glyph, HEADER_LENGTH, LINE_LENGTH, Line, LineGroupContents, MAGIC, MAJOR_VERSION,
-    MAX_BIDI_LEVEL, MAX_GLYPHS, MAX_LINES, RECTANGLE_LENGTH, RUN_LENGTH, Rectangle, RectangleKind,
-    Run, VERTICAL_OFFSET_LENGTH, WritingDirection,
+    FORMULA_PIECE_LENGTH, FormulaPiece, GLYPH_LENGTH, Glyph, HEADER_LENGTH, LINE_LENGTH, Line,
+    LineGroupContents, MAGIC, MAJOR_VERSION, MAX_BIDI_LEVEL, MAX_GLYPHS, MAX_LINES,
+    RECTANGLE_LENGTH, RUN_LENGTH, Rectangle, RectangleKind, Run, STROKE_LENGTH, Stroke,
+    VERTICAL_OFFSET_LENGTH, WritingDirection,
 };
 
 const FLAG_CONTINUES_FROM_PREVIOUS: u32 = 1;
 const FLAG_CONTINUES_INTO_NEXT: u32 = 1 << 1;
 const RUN_FLAG_VERTICAL_OFFSETS: u8 = 1;
 const RUN_FLAG_COLOR_GLYPHS: u8 = 1 << 1;
+const PIECE_FLAG_SCROLLS: u8 = 1;
 
 /// The check of `docs/DisplayList.md` that a line group fails.
 ///
@@ -34,6 +36,8 @@ pub enum Error {
     Float,
     /// The lines do not cover the runs in order.
     LineRuns,
+    /// The lines do not cover the formula pieces in order.
+    LinePieces,
     /// A line's text range starts before the previous line's ends, or its direction is unknown.
     LineText,
     /// A run has no glyph, or the runs do not cover the glyphs in order.
@@ -44,8 +48,20 @@ pub enum Error {
     RunText,
     /// A glyph's cluster starts at or after the end of its run's text range.
     Cluster,
-    /// The header's top and bottom do not contain every line and rectangle, a line's height is
-    /// negative or its ink ends above where it starts, or a rectangle has a negative size.
+    /// A formula piece's runs lie outside its line's runs or start before the end of the previous
+    /// piece's runs.
+    PieceRuns,
+    /// A formula piece's rectangles or strokes lie outside their arrays or start before the end of
+    /// the previous piece's.
+    PieceDecorations,
+    /// A formula piece's text range is empty or lies outside its formula's or its line's, or one
+    /// of its runs has a text range outside the piece's.
+    PieceText,
+    /// The header's top and bottom do not contain every line, rectangle and stroke, or a size is
+    /// negative, or a formula piece's box is inverted or reaches outside its line.
+    ///
+    /// A size is a line's height, the height of its ink, a rectangle's width or height, or a
+    /// stroke's thickness.
     Bounds,
 }
 
@@ -62,11 +78,15 @@ impl Error {
             Self::Limit => "limit",
             Self::Float => "float",
             Self::LineRuns => "line-runs",
+            Self::LinePieces => "line-pieces",
             Self::LineText => "line-text",
             Self::RunGlyphs => "run-glyphs",
             Self::RunOffsets => "run-offsets",
             Self::RunText => "run-text",
             Self::Cluster => "cluster",
+            Self::PieceRuns => "piece-runs",
+            Self::PieceDecorations => "piece-decorations",
+            Self::PieceText => "piece-text",
             Self::Bounds => "bounds",
         }
     }
@@ -118,11 +138,15 @@ pub struct LineGroup<'a> {
     glyph_count: usize,
     vertical_offset_count: usize,
     rectangle_count: usize,
+    stroke_count: usize,
+    formula_piece_count: usize,
     lines_at: usize,
     runs_at: usize,
     glyphs_at: usize,
     vertical_offsets_at: usize,
     rectangles_at: usize,
+    strokes_at: usize,
+    formula_pieces_at: usize,
 }
 
 impl<'a> LineGroup<'a> {
@@ -154,15 +178,35 @@ impl<'a> LineGroup<'a> {
         let glyph_count = u32_at(bytes, 24) as usize;
         let vertical_offset_count = u32_at(bytes, 28) as usize;
         let rectangle_count = u32_at(bytes, 32) as usize;
+        let stroke_count = u32_at(bytes, 36) as usize;
+        let formula_piece_count = u32_at(bytes, 40) as usize;
         let lines_at = header_length;
         let runs_at = array_end(lines_at, line_count, LINE_LENGTH);
         let glyphs_at = runs_at.and_then(|at| array_end(at, run_count, RUN_LENGTH));
         let vertical_offsets_at = glyphs_at.and_then(|at| array_end(at, glyph_count, GLYPH_LENGTH));
         let rectangles_at = vertical_offsets_at
             .and_then(|at| array_end(at, vertical_offset_count, VERTICAL_OFFSET_LENGTH));
-        let end = rectangles_at.and_then(|at| array_end(at, rectangle_count, RECTANGLE_LENGTH));
-        let (Some(runs_at), Some(glyphs_at), Some(vertical_offsets_at), Some(rectangles_at)) =
-            (runs_at, glyphs_at, vertical_offsets_at, rectangles_at)
+        let strokes_at =
+            rectangles_at.and_then(|at| array_end(at, rectangle_count, RECTANGLE_LENGTH));
+        let formula_pieces_at =
+            strokes_at.and_then(|at| array_end(at, stroke_count, STROKE_LENGTH));
+        let end = formula_pieces_at
+            .and_then(|at| array_end(at, formula_piece_count, FORMULA_PIECE_LENGTH));
+        let (
+            Some(runs_at),
+            Some(glyphs_at),
+            Some(vertical_offsets_at),
+            Some(rectangles_at),
+            Some(strokes_at),
+            Some(formula_pieces_at),
+        ) = (
+            runs_at,
+            glyphs_at,
+            vertical_offsets_at,
+            rectangles_at,
+            strokes_at,
+            formula_pieces_at,
+        )
         else {
             return Err(Error::Length);
         };
@@ -175,27 +219,35 @@ impl<'a> LineGroup<'a> {
         let group = Self {
             bytes,
             minor_version: u16_at(bytes, 6),
-            flags: u32_at(bytes, 36),
-            top: f32_at(bytes, 40),
-            bottom: f32_at(bytes, 44),
+            flags: u32_at(bytes, 44),
+            top: f32_at(bytes, 48),
+            bottom: f32_at(bytes, 52),
             line_count,
             run_count,
             glyph_count,
             vertical_offset_count,
             rectangle_count,
+            stroke_count,
+            formula_piece_count,
             lines_at,
             runs_at,
             glyphs_at,
             vertical_offsets_at,
             rectangles_at,
+            strokes_at,
+            formula_pieces_at,
         };
         group.check_floats()?;
         group.check_line_runs()?;
+        group.check_line_pieces()?;
         group.check_line_text()?;
         group.check_run_glyphs()?;
         group.check_run_offsets()?;
         group.check_run_text()?;
         group.check_clusters()?;
+        group.check_piece_runs()?;
+        group.check_piece_decorations()?;
+        group.check_piece_text()?;
         group.check_bounds()?;
         Ok(group)
     }
@@ -225,14 +277,14 @@ impl<'a> LineGroup<'a> {
     }
 
     /// Returns the top of the line group, which lies at or above the top of every line's box and
-    /// ink and of every rectangle.
+    /// ink, every rectangle and every stroke.
     #[must_use]
     pub fn top(&self) -> f32 {
         self.top
     }
 
     /// Returns the bottom of the line group, which lies at or below the bottom of every line's box
-    /// and ink and of every rectangle.
+    /// and ink, every rectangle and every stroke.
     #[must_use]
     pub fn bottom(&self) -> f32 {
         self.bottom
@@ -268,6 +320,18 @@ impl<'a> LineGroup<'a> {
         self.rectangle_count
     }
 
+    /// Returns the number of strokes.
+    #[must_use]
+    pub fn stroke_count(&self) -> usize {
+        self.stroke_count
+    }
+
+    /// Returns the number of formula pieces.
+    #[must_use]
+    pub fn formula_piece_count(&self) -> usize {
+        self.formula_piece_count
+    }
+
     /// Returns the line at an index, or `None` past the last line.
     #[must_use]
     pub fn line(&self, index: usize) -> Option<Line> {
@@ -298,12 +362,25 @@ impl<'a> LineGroup<'a> {
         (index < self.rectangle_count).then(|| self.decode_rectangle(index))
     }
 
+    /// Returns the stroke at an index, or `None` past the last stroke.
+    #[must_use]
+    pub fn stroke(&self, index: usize) -> Option<Stroke> {
+        (index < self.stroke_count).then(|| self.decode_stroke(index))
+    }
+
+    /// Returns the formula piece at an index, or `None` past the last piece.
+    #[must_use]
+    pub fn formula_piece(&self, index: usize) -> Option<FormulaPiece> {
+        (index < self.formula_piece_count).then(|| self.decode_formula_piece(index))
+    }
+
     /// Returns the lines in the order they are stored, which a writer keeps from top to bottom.
     pub fn lines(&self) -> impl Iterator<Item = Line> + '_ {
         (0..self.line_count).map(|index| self.decode_line(index))
     }
 
-    /// Returns a line's runs in visual order.
+    /// Returns a line's runs in visual order, apart from the runs inside a formula piece, which
+    /// come in the order the writer chose.
     ///
     /// The line comes from this line group. For any other line, the iterator stops at the last
     /// run of this line group.
@@ -312,7 +389,7 @@ impl<'a> LineGroup<'a> {
         indices.map(|index| self.decode_run(index))
     }
 
-    /// Returns a run's glyphs in visual order.
+    /// Returns a run's glyphs in visual order, unless the run lies inside a formula piece.
     ///
     /// The run comes from this line group. For any other run, the iterator stops at the last
     /// glyph of this line group.
@@ -340,6 +417,25 @@ impl<'a> LineGroup<'a> {
         (0..self.rectangle_count).map(|index| self.decode_rectangle(index))
     }
 
+    /// Returns the strokes in the order of their array.
+    pub fn strokes(&self) -> impl Iterator<Item = Stroke> + '_ {
+        (0..self.stroke_count).map(|index| self.decode_stroke(index))
+    }
+
+    /// Returns a line's formula pieces in visual order.
+    ///
+    /// The line comes from this line group. For any other line, the iterator stops at the last
+    /// piece of this line group. A piece's runs, rectangles and strokes are ranges of indices that
+    /// [`LineGroup::run`], [`LineGroup::rectangle`] and [`LineGroup::stroke`] read.
+    pub fn formula_pieces_of(&self, line: &Line) -> impl Iterator<Item = FormulaPiece> + '_ {
+        let indices = bounded(
+            line.first_formula_piece,
+            line.formula_piece_count,
+            self.formula_piece_count,
+        );
+        indices.map(|index| self.decode_formula_piece(index))
+    }
+
     /// Returns what the line group holds that this version of the format defines, as values.
     ///
     /// Header bytes, flag bits and reserved bytes that a newer minor version adds are left out, so
@@ -360,6 +456,10 @@ impl<'a> LineGroup<'a> {
                 .map(|index| self.decode_vertical_offset(index))
                 .collect(),
             rectangles: self.rectangles().collect(),
+            strokes: self.strokes().collect(),
+            formula_pieces: (0..self.formula_piece_count)
+                .map(|index| self.decode_formula_piece(index))
+                .collect(),
         }
     }
 
@@ -378,7 +478,9 @@ impl<'a> LineGroup<'a> {
             text_length: u32_at(bytes, at + 32),
             first_run: u32_at(bytes, at + 36),
             run_count: u32_at(bytes, at + 40),
-            direction: if u8_at(bytes, at + 44) == 1 {
+            first_formula_piece: u32_at(bytes, at + 44),
+            formula_piece_count: u32_at(bytes, at + 48),
+            direction: if u8_at(bytes, at + 52) == 1 {
                 WritingDirection::RightToLeft
             } else {
                 WritingDirection::LeftToRight
@@ -440,6 +542,42 @@ impl<'a> LineGroup<'a> {
         }
     }
 
+    fn decode_stroke(&self, index: usize) -> Stroke {
+        let at = self.strokes_at + index * STROKE_LENGTH;
+        let bytes = self.bytes;
+        Stroke {
+            color: u16_at(bytes, at),
+            start_x: f32_at(bytes, at + 4),
+            start_y: f32_at(bytes, at + 8),
+            end_x: f32_at(bytes, at + 12),
+            end_y: f32_at(bytes, at + 16),
+            thickness: f32_at(bytes, at + 20),
+        }
+    }
+
+    fn decode_formula_piece(&self, index: usize) -> FormulaPiece {
+        let at = self.formula_pieces_at + index * FORMULA_PIECE_LENGTH;
+        let bytes = self.bytes;
+        FormulaPiece {
+            formula_id: u32_at(bytes, at),
+            formula_text_start: u32_at(bytes, at + 4),
+            formula_text_length: u32_at(bytes, at + 8),
+            text_start: u32_at(bytes, at + 12),
+            text_length: u32_at(bytes, at + 16),
+            left: f32_at(bytes, at + 20),
+            right: f32_at(bytes, at + 24),
+            height: f32_at(bytes, at + 28),
+            depth: f32_at(bytes, at + 32),
+            first_run: u32_at(bytes, at + 36),
+            run_count: u32_at(bytes, at + 40),
+            first_rectangle: u32_at(bytes, at + 44),
+            rectangle_count: u32_at(bytes, at + 48),
+            first_stroke: u32_at(bytes, at + 52),
+            stroke_count: u32_at(bytes, at + 56),
+            scrolls: u8_at(bytes, at + 60) & PIECE_FLAG_SCROLLS != 0,
+        }
+    }
+
     fn check_floats(&self) -> Result<(), Error> {
         let header = [self.top, self.bottom];
         let lines = self.lines().flat_map(|line| {
@@ -463,13 +601,28 @@ impl<'a> LineGroup<'a> {
         let rectangles = self
             .rectangles()
             .flat_map(|rectangle| [rectangle.x, rectangle.y, rectangle.width, rectangle.height]);
+        let strokes = self.strokes().flat_map(|stroke| {
+            [
+                stroke.start_x,
+                stroke.start_y,
+                stroke.end_x,
+                stroke.end_y,
+                stroke.thickness,
+            ]
+        });
+        let pieces = (0..self.formula_piece_count).flat_map(|index| {
+            let piece = self.decode_formula_piece(index);
+            [piece.left, piece.right, piece.height, piece.depth]
+        });
         let mut floats = header
             .into_iter()
             .chain(lines)
             .chain(runs)
             .chain(glyphs)
             .chain(offsets)
-            .chain(rectangles);
+            .chain(rectangles)
+            .chain(strokes)
+            .chain(pieces);
         if floats.all(f32::is_finite) {
             Ok(())
         } else {
@@ -494,11 +647,28 @@ impl<'a> LineGroup<'a> {
         }
     }
 
+    fn check_line_pieces(&self) -> Result<(), Error> {
+        let mut next = 0;
+        for line in self.lines() {
+            let first = line.first_formula_piece as usize;
+            let end = first.checked_add(line.formula_piece_count as usize);
+            if first != next || end.is_none_or(|end| end > self.formula_piece_count) {
+                return Err(Error::LinePieces);
+            }
+            next = end.unwrap_or(next);
+        }
+        if next == self.formula_piece_count {
+            Ok(())
+        } else {
+            Err(Error::LinePieces)
+        }
+    }
+
     fn check_line_text(&self) -> Result<(), Error> {
         let mut previous_end = 0;
         for index in 0..self.line_count {
             let line = self.decode_line(index);
-            let direction = u8_at(self.bytes, self.lines_at + index * LINE_LENGTH + 44);
+            let direction = u8_at(self.bytes, self.lines_at + index * LINE_LENGTH + 52);
             let start = u64::from(line.text_start);
             if direction > 1 || start < previous_end {
                 return Err(Error::LineText);
@@ -580,6 +750,77 @@ impl<'a> LineGroup<'a> {
         Ok(())
     }
 
+    fn check_piece_runs(&self) -> Result<(), Error> {
+        let mut previous_end = 0;
+        for line in self.lines() {
+            let line_start = line.first_run as usize;
+            let line_end = line_start + line.run_count as usize;
+            for piece in self.formula_pieces_of(&line) {
+                let after = previous_end.max(line_start);
+                let Some(end) = span_after(piece.first_run, piece.run_count, after, line_end)
+                else {
+                    return Err(Error::PieceRuns);
+                };
+                previous_end = end;
+            }
+        }
+        Ok(())
+    }
+
+    fn check_piece_decorations(&self) -> Result<(), Error> {
+        let mut rectangles_end = 0;
+        let mut strokes_end = 0;
+        for index in 0..self.formula_piece_count {
+            let piece = self.decode_formula_piece(index);
+            let rectangles = span_after(
+                piece.first_rectangle,
+                piece.rectangle_count,
+                rectangles_end,
+                self.rectangle_count,
+            );
+            let strokes = span_after(
+                piece.first_stroke,
+                piece.stroke_count,
+                strokes_end,
+                self.stroke_count,
+            );
+            let (Some(rectangles), Some(strokes)) = (rectangles, strokes) else {
+                return Err(Error::PieceDecorations);
+            };
+            rectangles_end = rectangles;
+            strokes_end = strokes;
+        }
+        Ok(())
+    }
+
+    fn check_piece_text(&self) -> Result<(), Error> {
+        for line in self.lines() {
+            let line_start = u64::from(line.text_start);
+            let line_end = line_start + u64::from(line.text_length);
+            for piece in self.formula_pieces_of(&line) {
+                let start = u64::from(piece.text_start);
+                let end = start + u64::from(piece.text_length);
+                let formula_start = u64::from(piece.formula_text_start);
+                let formula_end = formula_start + u64::from(piece.formula_text_length);
+                let runs = bounded(piece.first_run, piece.run_count, self.run_count);
+                let runs_inside = runs.map(|index| self.decode_run(index)).all(|run| {
+                    let run_start = u64::from(run.text_start);
+                    run_start >= start && run_start + u64::from(run.text_length) <= end
+                });
+                if piece.text_length == 0
+                    || start < formula_start
+                    || end > formula_end
+                    || start < line_start
+                    || end > line_end
+                    || !runs_inside
+                {
+                    return Err(Error::PieceText);
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn check_bounds(&self) -> Result<(), Error> {
         let lines = self.lines().map(|line| {
             (
@@ -595,10 +836,31 @@ impl<'a> LineGroup<'a> {
                 rectangle.width >= 0.0 && rectangle.height >= 0.0,
             )
         });
-        if lines
+        let strokes = self.strokes().map(|stroke| {
+            let half = stroke.thickness / 2.0;
+            (
+                stroke.start_y.min(stroke.end_y) - half,
+                stroke.start_y.max(stroke.end_y) + half,
+                stroke.thickness >= 0.0,
+            )
+        });
+        let contained = lines
             .chain(rectangles)
-            .all(|(top, bottom, sized)| sized && top >= self.top && bottom <= self.bottom)
-        {
+            .chain(strokes)
+            .all(|(top, bottom, sized)| sized && top >= self.top && bottom <= self.bottom);
+        let pieces_fit = self.lines().all(|line| {
+            self.formula_pieces_of(&line).all(|piece| {
+                let top = line.baseline - piece.height;
+                let bottom = line.baseline + piece.depth;
+                let inside_edges = piece.left >= line.left && piece.right <= line.right;
+                piece.left <= piece.right
+                    && -piece.height <= piece.depth
+                    && top >= line.ink_top
+                    && bottom <= line.ink_bottom
+                    && (piece.scrolls || inside_edges)
+            })
+        });
+        if contained && pieces_fit {
             Ok(())
         } else {
             Err(Error::Bounds)
@@ -619,6 +881,14 @@ fn bounded(first: u32, count: u32, total: usize) -> std::ops::Range<usize> {
     let first = (first as usize).min(total);
     let end = (first.saturating_add(count as usize)).min(total);
     first..end
+}
+
+/// Returns the end of the range that starts at `first` and holds `count` entries, when it starts
+/// at or after `after` and ends at or before `end`.
+fn span_after(first: u32, count: u32, after: usize, end: usize) -> Option<usize> {
+    let first = first as usize;
+    let span_end = first.checked_add(count as usize)?;
+    (first >= after && span_end <= end).then_some(span_end)
 }
 
 fn array_end(start: usize, count: usize, length: usize) -> Option<usize> {
