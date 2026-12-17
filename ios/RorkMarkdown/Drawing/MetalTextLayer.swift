@@ -192,6 +192,10 @@ package final class MetalTextLayer: CAMetalLayer {
     /// The lock lets ``render(in:)`` read them on the thread that renders the layer tree.
     private let content: Mutex<Content>
 
+    /// The content and the area in the layer's coordinates that ``render(in:)`` draws instead of
+    /// ``content``, while a draw from ``displayIfNeeded()`` waits for a later commit.
+    private let snapshot = Mutex<(content: Content, area: CGRect)?>(nil)
+
     /// Creates a layer that draws with a renderer and sends its frames to a command queue.
     ///
     /// - Parameters:
@@ -305,6 +309,7 @@ package final class MetalTextLayer: CAMetalLayer {
     package static func addReusableLayer(_ layer: MetalTextLayer) {
         layer.removeFromSuperlayer()
         layer.content.withLock { $0 = Content() }
+        layer.snapshot.withLock { $0 = nil }
         layer.state?.pendingFrame = nil
         layer.state?.pendingContent = nil
         layer.isHidden = true
@@ -415,12 +420,15 @@ package final class MetalTextLayer: CAMetalLayer {
     ///
     /// Core Animation cannot read a Metal layer's drawables when it renders a layer tree into a
     /// context, so without this method a snapshot through `render(in:)` would hold none of the
-    /// text. The drawing clips to the layer's bounds, as the drawable does.
+    /// text. The drawing clips to the layer's bounds, as the drawable does. If a draw from
+    /// ``displayIfNeeded()`` waits for a later commit, the method draws the content and frame
+    /// that wait instead.
     package override func render(in ctx: CGContext) {
-        let content = content.withLock { $0 }
+        let (content, area) = snapshot.withLock { $0 } ?? (content.withLock { $0 }, bounds)
         ctx.saveGState()
         defer { ctx.restoreGState() }
-        ctx.clip(to: bounds)
+        ctx.clip(to: area)
+        ctx.translateBy(x: area.minX, y: area.minY)
         content.traits.performAsCurrent {
             GlyphRenderer.draw(content.runs, rectangles: content.rectangles, in: ctx)
         }
@@ -449,17 +457,24 @@ package final class MetalTextLayer: CAMetalLayer {
     /// A caller can call this method inside a transaction of its own, such as before it renders
     /// a snapshot. The mark of a drawable presented there is gone when that transaction commits,
     /// and a second drawable could then present in the same commit, which Core Animation drops.
-    /// Core Animation calls ``display()`` itself while it commits. In a scroll and a stream in
-    /// the benchmark app on the simulator, it displayed the layer 92 times and never called this
-    /// method (2026-12-17).
+    /// If the layer cannot present again yet, ``render(in:)`` still draws the new content and
+    /// frame. Core Animation calls ``display()`` itself while it commits. In a scroll and a
+    /// stream in the benchmark app on the simulator, it displayed the layer 92 times and never
+    /// called this method (2026-12-17).
+    ///
+    /// If the layer needs display, call this method on the main thread, as ``display()``
+    /// requires.
     package override func displayIfNeeded() {
-        let state = state
+        guard let state, needsDisplay() else {
+            super.displayIfNeeded()
+            return
+        }
         MainActor.assumeIsolated {
-            state?.drawsOutsideCommit = true
+            state.drawsOutsideCommit = true
         }
         super.displayIfNeeded()
         MainActor.assumeIsolated {
-            state?.drawsOutsideCommit = false
+            state.drawsOutsideCommit = false
         }
     }
 
@@ -524,18 +539,17 @@ package final class MetalTextLayer: CAMetalLayer {
             guard let layer, pixelSize.width > 0, pixelSize.height > 0 else {
                 return
             }
-            if presentedOutsideCommit {
-                if !drawsOutsideCommit {
+            if presentedOutsideCommit || presentedInTransaction {
+                if drawsOutsideCommit {
+                    keepSnapshotCurrent()
+                } else if presentedOutsideCommit {
                     presentedOutsideCommit = false
+                    CATransaction.setValue(true, forKey: presentedKey)
                 }
-                Task { [weak layer] in
-                    layer?.setNeedsDisplay()
-                }
-                return
-            }
-            guard !presentedInTransaction else {
-                Task { [weak layer] in
-                    layer?.setNeedsDisplay()
+                if pendingFrame != nil || pendingContent != nil {
+                    Task { [weak layer] in
+                        layer?.setNeedsDisplay()
+                    }
                 }
                 return
             }
@@ -562,6 +576,7 @@ package final class MetalTextLayer: CAMetalLayer {
                 layer.content.withLock { $0 = pendingContent }
                 self.pendingContent = nil
             }
+            layer.snapshot.withLock { $0 = nil }
             layer.isHidden = false
             let scale = layer.contentsScale
             let content = layer.content.withLock { $0 }
@@ -598,6 +613,24 @@ package final class MetalTextLayer: CAMetalLayer {
             presentedOutsideCommit = drawsOutsideCommit
             presentsContent = true
             drawCount += 1
+        }
+
+        /// Gives ``render(in:)`` the content and frame that wait for the layer's next drawable.
+        ///
+        /// The area is the waiting frame in the coordinates of the layer at its current frame.
+        func keepSnapshotCurrent() {
+            guard let layer else {
+                return
+            }
+            let frame = pendingFrame?.frame ?? layer.frame
+            let content = pendingContent ?? layer.content.withLock { $0 }
+            let area = CGRect(
+                x: frame.minX - layer.frame.minX,
+                y: frame.minY - layer.frame.minY,
+                width: frame.width,
+                height: frame.height
+            )
+            layer.snapshot.withLock { $0 = (content, area) }
         }
 
         /// Marks a layer that went into the pool with content to clear in a later turn of the main

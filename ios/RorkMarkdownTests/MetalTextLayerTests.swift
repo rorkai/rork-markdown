@@ -215,11 +215,13 @@ func textLayerDrawsOnceWhenDisplayedInANestedTransaction() async throws {
     hosted.scrollView.contentOffset.y = 1_200
     hosted.surface.layoutIfNeeded()
     let target = layer.targetFrame
-    CATransaction.flush()
+    layer.display()
+    layer.display()
     #expect(layer.drawCount == drawCount + 1)
     #expect(layer.frame.minY == 400)
     #expect(layer.waitsForDrawable)
 
+    CATransaction.flush()
     await Task.yield()
     CATransaction.flush()
     #expect(layer.drawCount == drawCount + 2)
@@ -227,7 +229,7 @@ func textLayerDrawsOnceWhenDisplayedInANestedTransaction() async throws {
 }
 
 @MainActor
-@Test("A text layer that a caller displays before a snapshot renders its new text into it")
+@Test("A text layer that a caller displays before each snapshot renders its newest text into it")
 func textLayerDisplayedBeforeASnapshotRendersItsNewText() async throws {
     try await loadSharedGlyphRenderer()
     let text = "A paragraph that wraps onto a second line, because it is longer than the view."
@@ -237,8 +239,24 @@ func textLayerDisplayedBeforeASnapshotRendersItsNewText() async throws {
 
     hosted.document.update(text: text + " It grew.", isComplete: true)
     hosted.surface.layoutIfNeeded()
+    CATransaction.begin()
     layer.displayIfNeeded()
-    #expect(hosted.renderedPixels() != pixels)
+    CATransaction.commit()
+    let grownPixels = hosted.renderedPixels()
+    #expect(grownPixels != pixels)
+
+    hosted.document.update(text: text + " It grew again.", isComplete: true)
+    hosted.surface.layoutIfNeeded()
+    CATransaction.begin()
+    layer.displayIfNeeded()
+    CATransaction.commit()
+    let grownAgainPixels = hosted.renderedPixels()
+    #expect(grownAgainPixels != grownPixels)
+
+    CATransaction.flush()
+    await Task.yield()
+    CATransaction.flush()
+    #expect(hosted.renderedPixels() == grownAgainPixels)
 }
 
 @MainActor
