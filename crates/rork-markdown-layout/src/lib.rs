@@ -5,7 +5,8 @@
 //! specifies, with a reader that checks a line group and a writer that builds one.
 //! The [`analysis`] module finds where the lines of a paragraph can break and the bidi level and
 //! script of each character. The [`font`] module reads the tables of the fonts that the platform
-//! chooses, and the [`shape`] module shapes text with them through HarfRust. The [`typesetter`]
+//! chooses, and the [`shape`] module shapes text with them through HarfRust. The [`fallback`]
+//! module gives text that a font cannot show a font that the platform picks. The [`typesetter`]
 //! module puts these together, breaking a paragraph into lines at a width and writing the lines as
 //! line groups.
 //!
@@ -29,6 +30,7 @@
 
 pub mod analysis;
 pub mod display_list;
+pub mod fallback;
 pub mod font;
 pub mod shape;
 pub mod typesetter;

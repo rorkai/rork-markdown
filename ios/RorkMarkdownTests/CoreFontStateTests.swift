@@ -562,3 +562,138 @@ func lineBoxRoundsCoreTextMetrics(name: String, size: CGFloat, d: CGFloat) throw
     #expect(CGFloat(line.baseline - line.top) == ascent)
     #expect(abs(CGFloat(line.height) - height) < 0.001)
 }
+
+/// Text in the system font at 17 points that needs fonts the system font lacks, with an optional
+/// range of UTF-16 code units in the bold system font.
+struct FallbackSample: CustomTestStringConvertible, Sendable {
+    let name: String
+    let text: String
+    var bold: Range<Int>? = nil
+
+    /// Whether the core shapes the text into the glyph ids of Core Text.
+    ///
+    /// HarfRust shapes U+FE0E into a blank glyph of its own in a font that lists no sequence for
+    /// it, where Core Text draws no glyph for it.
+    var shapesLikeCoreText = true
+
+    var testDescription: String { name }
+
+    static let all: [FallbackSample] = [
+        FallbackSample(name: "Han after a space", text: "abc 漢字"),
+        FallbackSample(name: "Han after Hangul", text: "한국어漢字"),
+        FallbackSample(name: "an ideographic comma after Hangul", text: "한국어、"),
+        FallbackSample(name: "Han, then Hangul, then Han", text: "漢字한국어漢字"),
+        FallbackSample(name: "Han with a combining acute accent", text: "中\u{301}"),
+        FallbackSample(name: "Han with its second character bold", text: "漢字", bold: 1..<2),
+        FallbackSample(name: "a heart in emoji presentation", text: "❤️"),
+        FallbackSample(name: "a heart in text presentation", text: "❤︎", shapesLikeCoreText: false),
+        FallbackSample(
+            name: "hearts in emoji, then text presentation",
+            text: "❤️❤︎",
+            shapesLikeCoreText: false
+        ),
+        FallbackSample(
+            name: "hearts in text, then emoji presentation",
+            text: "❤︎❤️",
+            shapesLikeCoreText: false
+        ),
+        FallbackSample(name: "a bare heart after a heart in emoji presentation", text: "❤️❤"),
+        FallbackSample(name: "a keycap", text: "1️⃣"),
+        FallbackSample(name: "a flag", text: "🇯🇵"),
+        FallbackSample(name: "a lone regional indicator", text: "🇯"),
+        FallbackSample(name: "an emoji between Latin letters", text: "a😀b"),
+        FallbackSample(name: "Thai", text: "สวัสดีครับ"),
+        FallbackSample(name: "Burmese", text: "မြန်မာစာ"),
+        FallbackSample(name: "Arabic", text: "مرحبا بالعالم"),
+        FallbackSample(name: "Hebrew", text: "שלום עולם"),
+        FallbackSample(name: "Devanagari", text: "नमस्ते"),
+    ]
+}
+
+/// Returns whether two fonts draw each of `glyphs` with the same outline and advance, which holds
+/// for every font that equals itself and can hold for two fonts with different names.
+private func drawTheSame(_ glyphs: [CGGlyph], _ font: CTFont, _ other: CTFont) -> Bool {
+    let advances = { (font: CTFont) in
+        var advances = [CGSize](repeating: .zero, count: glyphs.count)
+        CTFontGetAdvancesForGlyphs(font, .horizontal, glyphs, &advances, glyphs.count)
+        return advances
+    }
+    return advances(font) == advances(other)
+        && glyphs.allSatisfy { glyph in
+            CTFontCreatePathForGlyph(font, glyph, nil)
+                == CTFontCreatePathForGlyph(other, glyph, nil)
+        }
+}
+
+@Test(
+    "Fallback gives each grapheme cluster a font that draws it as TextKit's font fixing does",
+    arguments: FallbackSample.all
+)
+func fallbackPicksTheFontsOfTextKit(sample: FallbackSample) throws {
+    let regular = UIFont.systemFont(ofSize: 17)
+    let bold = UIFont.boldSystemFont(ofSize: 17)
+    let text = sample.text
+    let given = NSMutableAttributedString(string: text, attributes: [.font: regular])
+    if let range = sample.bold {
+        given.addAttribute(.font, value: bold, range: NSRange(range))
+    }
+    let fixed = NSMutableAttributedString(attributedString: given)
+    fixed.fixAttributes(in: NSRange(location: 0, length: fixed.length))
+
+    let state = try CoreFontState()
+    let instances = [try state.add(regular), try state.add(bold)]
+    var runs: [CoreFontState.StyleRun] = []
+    let whole = NSRange(location: 0, length: given.length)
+    given.enumerateAttribute(.font, in: whole) { value, range, _ in
+        let utf8 = { (offset: Int) in
+            text.utf8.distance(
+                from: text.startIndex,
+                to: String.Index(utf16Offset: offset, in: text)
+            )
+        }
+        runs.append(
+            CoreFontState.StyleRun(
+                range: utf8(range.lowerBound)..<utf8(range.upperBound),
+                fontInstance: instances[value as? UIFont == bold ? 1 : 0],
+                textStyle: 0
+            )
+        )
+    }
+    let lineGroups = try state.displayList(
+        for: text,
+        runs: runs,
+        style: CoreFontState.ParagraphStyle(width: .infinity)
+    )
+    var core: [CGGlyph] = []
+    for group in lineGroups {
+        for line in group.lines {
+            for runIndex in line.runIndices {
+                let run = group.run(at: runIndex)
+                let font = try #require(state.font(at: run.fontInstance))
+                let glyphs = run.glyphIndices.map { group.glyph(at: $0).id }
+                for offset in run.textRange {
+                    let attribute = fixed.attribute(.font, at: offset, effectiveRange: nil)
+                    let expected = try #require(attribute as? UIFont)
+                    #expect(
+                        drawTheSame(glyphs, font, expected),
+                        """
+                        UTF-16 offset \(offset) takes \(CTFontCopyPostScriptName(font)), where \
+                        TextKit gives \(expected.fontName).
+                        """
+                    )
+                }
+                core += glyphs
+            }
+        }
+    }
+    let line = CTLineCreateWithAttributedString(fixed)
+    let coreText = (CTLineGetGlyphRuns(line) as? [CTRun] ?? []).flatMap { run in
+        let count = CTRunGetGlyphCount(run)
+        var glyphs = [CGGlyph](repeating: 0, count: count)
+        CTRunGetGlyphs(run, CFRange(location: 0, length: count), &glyphs)
+        return glyphs
+    }
+    if sample.shapesLikeCoreText {
+        #expect(core == coreText)
+    }
+}

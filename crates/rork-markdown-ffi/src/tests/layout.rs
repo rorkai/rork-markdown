@@ -3,8 +3,9 @@
 
 use std::ffi::c_void;
 use std::ops::Range;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
 
+use rork_markdown_layout::display_list::{HEADER_LENGTH, LINE_LENGTH, RUN_LENGTH};
 use rork_markdown_layout::typesetter::Typesetter;
 
 use super::*;
@@ -30,6 +31,13 @@ const IDENTITY: RmdFontMatrix = RmdFontMatrix {
 /// Returns the tables of a font with 1,000 units to the em, in which the space and each lowercase
 /// Latin letter have a glyph of their own that is 500 units wide.
 fn tables() -> Vec<([u8; 4], Vec<u8>)> {
+    tables_mapping(&[[0x20, 0x20, 1], [0x61, 0x7A, 2]])
+}
+
+/// Returns the tables of a font with 1,000 units to the em and 28 glyphs that are 500 units
+/// wide, whose character map holds `groups` of a first character, a last character and the glyph
+/// of the first.
+fn tables_mapping(groups: &[[u32; 3]]) -> Vec<([u8; 4], Vec<u8>)> {
     const GLYPHS: u16 = 28;
     let mut cmap = Vec::new();
     for value in [0_u16, 1, 3, 10] {
@@ -39,10 +47,10 @@ fn tables() -> Vec<([u8; 4], Vec<u8>)> {
     for value in [12_u16, 0] {
         cmap.extend(value.to_be_bytes());
     }
-    let groups = [[0x20, 0x20, 1], [0x61, 0x7A, 2]];
-    for value in [16 + 12 * 2, 0, 2]
+    let count = u32::try_from(groups.len()).unwrap_or(0);
+    for value in [16 + 12 * count, 0, count]
         .into_iter()
-        .chain(groups.into_iter().flatten())
+        .chain(groups.iter().flatten().copied())
     {
         cmap.extend(u32::to_be_bytes(value));
     }
@@ -211,18 +219,39 @@ impl Drop for Fonts {
 /// The host side of a fallback provider, which counts how often the core calls it and releases
 /// its context.
 ///
-/// The core gets the provider as an `Arc` pointer, so Miri reports a context that the core never
+/// When it has fonts to give, each callback adds a font with the tables it holds to the state
+/// that the provider serves, from inside the layout that called it, and gives the new index. The
+/// core gets the provider as an `Arc` pointer, so Miri reports a context that the core never
 /// releases as a leak.
 struct TestProvider {
     calls: AtomicUsize,
     contexts_released: AtomicUsize,
+    state: AtomicPtr<RmdFontState>,
+    picked: Option<Vec<([u8; 4], Vec<u8>)>>,
+    cascade: Option<Vec<([u8; 4], Vec<u8>)>>,
+    added: Mutex<Vec<Arc<TestSource>>>,
 }
 
 impl TestProvider {
     fn new() -> Arc<Self> {
+        Self::adding(ptr::null_mut(), None, None)
+    }
+
+    /// Returns a provider whose `fallback_font` adds a font with the tables `picked` to `state`
+    /// and gives it, and whose `cascade_font` gives a list that holds only a font with the tables
+    /// `cascade`, which it adds the same way.
+    fn adding(
+        state: *mut RmdFontState,
+        picked: Option<Vec<([u8; 4], Vec<u8>)>>,
+        cascade: Option<Vec<([u8; 4], Vec<u8>)>>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             calls: AtomicUsize::new(0),
             contexts_released: AtomicUsize::new(0),
+            state: AtomicPtr::new(state),
+            picked,
+            cascade,
+            added: Mutex::new(Vec::new()),
         })
     }
 
@@ -236,15 +265,47 @@ impl TestProvider {
         }
     }
 
-    /// Returns how many contexts the core has released, after checking that it never called the
-    /// provider.
+    fn calls(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+
     fn contexts_released(&self) -> usize {
-        assert_eq!(self.calls.load(Ordering::SeqCst), 0);
         self.contexts_released.load(Ordering::SeqCst)
+    }
+
+    /// Returns how many contexts the core released of each font that the provider added.
+    fn added_contexts_released(&self) -> Vec<usize> {
+        self.added
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|source| source.contexts_released())
+            .collect()
+    }
+
+    /// Adds a font with `tables` to the state that the provider serves and writes its index to
+    /// `out_font`, after counting the call.
+    fn give(&self, tables: Option<&Vec<([u8; 4], Vec<u8>)>>, out_font: *mut u16) -> bool {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        // SAFETY: The test that sets the state frees it only after its last layout returns, and
+        // the core calls the provider only during a layout.
+        let state = unsafe { self.state.load(Ordering::SeqCst).as_ref() };
+        let Some(tables) = tables else {
+            return false;
+        };
+        let source = TestSource::new(tables.clone());
+        let (status, index) = add(state, Some(&source.source()), &[]);
+        self.added
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(source);
+        assert_eq!(status, RMD_OK);
+        // SAFETY: The core passes a valid `uint16_t` for the answer.
+        unsafe { out_font.write(index) };
+        true
     }
 }
 
-/// Counts a call of the provider, which this version of the core never makes.
 unsafe extern "C" fn fallback_font(
     context: *mut c_void,
     _base_font: u16,
@@ -252,28 +313,28 @@ unsafe extern "C" fn fallback_font(
     _language_len: usize,
     _cluster: *const u8,
     _cluster_len: usize,
-    _out_font: *mut u16,
+    out_font: *mut u16,
 ) -> bool {
     // SAFETY: The context is a strong count of a `TestProvider` that the core holds until it
     // calls `release_context`.
     let provider = unsafe { &*context.cast_const().cast::<TestProvider>() };
-    provider.calls.fetch_add(1, Ordering::SeqCst);
-    false
+    provider.give(provider.picked.as_ref(), out_font)
 }
 
-/// Counts a call of the provider, which this version of the core never makes.
 unsafe extern "C" fn cascade_font(
     context: *mut c_void,
     _base_font: u16,
     _language: *const u8,
     _language_len: usize,
-    _position: usize,
-    _out_font: *mut u16,
+    position: usize,
+    out_font: *mut u16,
 ) -> bool {
     // SAFETY: As in `fallback_font`.
     let provider = unsafe { &*context.cast_const().cast::<TestProvider>() };
-    provider.calls.fetch_add(1, Ordering::SeqCst);
-    false
+    provider.give(
+        provider.cascade.as_ref().filter(|_| position == 0),
+        out_font,
+    )
 }
 
 unsafe extern "C" fn release_provider(context: *mut c_void) {
@@ -774,6 +835,7 @@ fn a_fallback_provider_is_released_once_when_it_is_replaced_cleared_or_freed() {
         TestProvider::new(),
     ];
     let released = || {
+        assert!(providers.iter().all(|provider| provider.calls() == 0));
         providers
             .each_ref()
             .map(|provider| provider.contexts_released())
@@ -820,6 +882,72 @@ fn a_fallback_provider_is_released_once_when_it_is_replaced_cleared_or_freed() {
     );
     assert_eq!(released(), [2, 2, 1]);
     assert_eq!(set_provider(None, None), RMD_INVALID_ARGUMENT);
+}
+
+/// Returns the font of each glyph run of a display list's only line group, which holds one line.
+fn run_fonts(display_list: *mut RmdDisplayList) -> Vec<u32> {
+    let line_groups = take_line_groups(display_list);
+    let line_group = &line_groups[0];
+    assert_eq!(field(line_group, 16), 1);
+    (0..field(line_group, 20) as usize)
+        .map(|run| field(line_group, HEADER_LENGTH + LINE_LENGTH + RUN_LENGTH * run) & 0xFFFF)
+        .collect()
+}
+
+#[test]
+fn a_fallback_provider_can_add_the_font_it_picks_while_the_layout_that_asks_waits() {
+    let _exclusive = exclusive();
+    let latin = TestSource::new(tables());
+    let greek = tables_mapping(&[[0x3A9, 0x3A9, 1]]);
+    let fonts = Fonts::new();
+    assert_eq!(fonts.add(&latin.source(), &[]), (RMD_OK, 0));
+    let provider = TestProvider::adding(fonts.state, Some(greek), None);
+    assert_eq!(
+        set_provider(fonts.state(), Some(&provider.provider())),
+        RMD_OK
+    );
+    let lay_out = || {
+        let (status, display_list) = fonts.lay_out("aΩa", &[run(0..4, 0, 0)]);
+        assert_eq!(status, RMD_OK);
+        run_fonts(display_list)
+    };
+    let laid_out: Vec<Vec<u32>> = thread::scope(|scope| {
+        let threads: Vec<_> = (0..2).map(|_| scope.spawn(lay_out)).collect();
+        threads
+            .into_iter()
+            .map(|thread| thread.join().unwrap())
+            .collect()
+    });
+    let calls = provider.calls();
+    assert!((1..=2).contains(&calls));
+    assert!(laid_out.windows(2).all(|pair| pair[0] == pair[1]));
+    let picked = laid_out[0][1];
+    assert_eq!(laid_out[0], [0, picked, 0]);
+    assert!((1..=2).contains(&picked));
+    assert_eq!(lay_out(), [0, picked, 0]);
+    assert_eq!(provider.calls(), calls);
+    drop(fonts);
+    assert_eq!(provider.contexts_released(), 1);
+    assert_eq!(provider.added_contexts_released(), vec![1; calls]);
+    assert_eq!(latin.contexts_released(), 1);
+}
+
+#[test]
+fn a_cluster_that_the_picked_font_cannot_show_takes_a_font_that_the_cascade_list_adds() {
+    let _exclusive = exclusive();
+    let latin = TestSource::new(tables());
+    let greek = tables_mapping(&[[0x3A9, 0x3A9, 1]]);
+    let fonts = Fonts::new();
+    assert_eq!(fonts.add(&latin.source(), &[]), (RMD_OK, 0));
+    let provider = TestProvider::adding(fonts.state, Some(tables()), Some(greek));
+    assert_eq!(
+        set_provider(fonts.state(), Some(&provider.provider())),
+        RMD_OK
+    );
+    let (status, display_list) = fonts.lay_out("aΩ", &[run(0..3, 0, 0)]);
+    assert_eq!(status, RMD_OK);
+    assert_eq!(run_fonts(display_list), [0, 2]);
+    assert_eq!(provider.calls(), 2);
 }
 
 #[test]

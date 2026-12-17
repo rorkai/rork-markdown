@@ -107,6 +107,12 @@ pub struct Font {
     unpositioned_default: Arc<OnceLock<Option<model::Font>>>,
     /// The font at its own point on the variation axes with no `GPOS` lookups.
     unpositioned: Arc<OnceLock<Option<model::Font>>>,
+    /// The ASCII characters that [`Self::glyph`] gives a glyph, one bit each, read once because
+    /// fallback asks about every character of a paragraph.
+    ascii: u128,
+    /// Whether the font has a table that [`Self::is_color_glyph`] reads, which its variations
+    /// share.
+    color_tables: Arc<OnceLock<bool>>,
 }
 
 /// The tables that the platform gives a font. Each read-fonts model of the font reads them here,
@@ -199,13 +205,27 @@ impl Font {
             .tables()
             .cmap()
             .map_or(Subtable::Unread, |cmap| subtable(&cmap));
-        Ok(Self {
+        let mut font = Self {
             model: font,
             subtable,
             tables,
             unpositioned_default: Arc::default(),
             unpositioned: Arc::default(),
-        })
+            ascii: 0,
+            color_tables: Arc::default(),
+        };
+        font.ascii = (0..128_u8)
+            .filter(|&byte| font.glyph(char::from(byte)).is_some())
+            .fold(0, |ascii, byte| ascii | 1 << byte);
+        Ok(font)
+    }
+
+    /// Returns whether [`Self::glyph`] gives `character` a glyph.
+    pub(crate) fn has_glyph(&self, character: char) -> bool {
+        match u8::try_from(character) {
+            Ok(byte) if byte < 128 => self.ascii & 1 << byte != 0,
+            _ => self.glyph(character).is_some(),
+        }
     }
 
     /// Returns the glyph that the font's character map gives `character`, read the way Core Text
@@ -337,6 +357,8 @@ impl Font {
             tables: Arc::clone(&self.tables),
             unpositioned_default: Arc::clone(&self.unpositioned_default),
             unpositioned: Arc::default(),
+            ascii: self.ascii,
+            color_tables: Arc::clone(&self.color_tables),
         }
     }
 
@@ -446,6 +468,18 @@ impl Font {
                 .colr()
                 .is_ok_and(|colr| has_colr_layers(&colr, GlyphId::from(glyph)))
             || self.has_svg_document(glyph)
+    }
+
+    /// Returns whether the font has a table that can make a glyph a color glyph, so that
+    /// [`Self::is_color_glyph`] is false for every glyph when it has none.
+    pub(crate) fn has_color_tables(&self) -> bool {
+        *self.color_tables.get_or_init(|| {
+            let tables = self.model.tables();
+            tables.sbix().is_ok()
+                || tables.cbdt().is_ok()
+                || tables.colr().is_ok()
+                || tables.svg().is_ok()
+        })
     }
 
     /// Returns whether the font has an image for `glyph` in its `sbix` or `CBDT` table, as

@@ -235,7 +235,8 @@ typedef struct {
  * The font may show only the start of the cluster, such as a Chinese font that shows 中 but not
  * a combining acute accent after it, and the core works out from the font's tables how much it
  * covers.
- * `base_font` is the index of the run's font, which cannot show the cluster. `language` holds
+ * `base_font` is the index of the run's font, which lacks a glyph for the cluster or draws it in
+ * the wrong presentation, such as the keycap 1️⃣ in outline glyphs. `language` holds
  * the paragraph's language as `RmdParagraphStyle` gives it, and is null with a length of 0 when
  * the language is not known. `cluster` holds the cluster's UTF-8, which is never empty. Neither
  * ends with a null byte. `out_font` points to a `uint16_t` of the core that it has set to 0. The
@@ -287,8 +288,15 @@ typedef bool (*RmdCascadeFontCallback)(void *context,
  * function of the core on the state. The core never passes it a null context, so a null context
  * is never released, and `release_context` may be null when there is nothing to release.
  *
- * This version of the core never calls `fallback_font` or `cascade_font`. A later version calls
- * them for text that a run's font cannot show.
+ * The core asks `fallback_font` about a grapheme cluster that the font of its run cannot show,
+ * unless the cluster before it has the same run font and took a fallback font that covers this
+ * cluster too. It also asks about a cluster whose glyphs, once shaped, hold the missing glyph or
+ * do not fit the cluster's presentation. When the font that `fallback_font` gives cannot show the
+ * whole cluster, the core asks `cascade_font` for the fonts of the list from position 0 until one
+ * can. It keeps the font that it settles on for each run font, language and cluster text for as
+ * long as the state holds the provider. It therefore asks about each of them once, unless layouts
+ * on several threads look the same one up at the same time. `docs/TextEngine.md` describes the
+ * rules.
  */
 typedef struct {
   /**
@@ -361,8 +369,9 @@ typedef struct {
    * The paragraph's language as a BCP 47 tag in UTF-8, such as `en` or `zh-Hans`, without a
    * null byte at the end. It is null with a length of 0 when the language is not known.
    *
-   * This version of the core checks that the tag is UTF-8 but does not use it yet. A later
-   * version shapes the text with it and gives it to the fallback provider.
+   * The core gives it to the fallback provider and keeps the provider's answers for each
+   * language apart. This version of the core does not shape the text with it, and a later
+   * version does.
    */
   const uint8_t *language;
   /**
@@ -741,10 +750,11 @@ RmdStatus rmd_font_state_add_font(const RmdFontState *state,
  * The call takes ownership of `provider->context` as soon as it begins, whatever status it
  * returns, and the core calls `provider->release_context` once it no longer needs the context.
  * When the call fails, that happens before it returns. The earlier provider's context is released
- * once no layout uses it any longer, which is during the call when no layout is running. The call
- * borrows `state` and `provider` only while it runs. It returns `RMD_INVALID_ARGUMENT` when
- * `state` is null. A panic leaves the earlier provider in place, and the core still releases the
- * new context once it no longer needs it.
+ * once no layout uses it any longer, which is during the call when no layout is running. The
+ * fonts that the earlier provider picked stay in the state, but layouts no longer use its
+ * answers. The call borrows `state` and `provider` only while it runs. It returns
+ * `RMD_INVALID_ARGUMENT` when `state` is null. A panic leaves the earlier provider in place, and
+ * the core still releases the new context once it no longer needs it.
  *
  * # Safety
  *
@@ -788,7 +798,9 @@ RmdStatus rmd_font_state_free(RmdFontState **state);
  *
  * On `RMD_OK`, `*out_display_list` holds a display list that the caller owns and frees with
  * `rmd_display_list_free`. The call borrows `state`, `text`, `runs` and `style` only while it
- * runs, and it keeps no pointer to them. It may call the sources of the fonts that the runs name.
+ * runs, and it keeps no pointer to them. It may call the state's fallback provider, and the
+ * sources of the fonts that the runs name or that the provider picks. The display list's glyph
+ * runs name the fonts that their text took, which `RmdFallbackProvider` describes.
  *
  * The call returns `RMD_INVALID_ARGUMENT` when `state`, `style` or `out_display_list` is null,
  * when `text` or `runs` is null with a nonzero count, and when the text is not UTF-8 or is 4 GiB
@@ -809,7 +821,7 @@ RmdStatus rmd_font_state_free(RmdFontState **state);
  * unless `run_count` is 0. `style` is null or points to a readable style whose `language` points
  * to `language_len` readable bytes unless `language_len` is 0. The text, the runs, the style and
  * its language stay unchanged until the call returns, also while the callbacks of a font source
- * run.
+ * or of the fallback provider run.
  * `out_display_list` is null or points to aligned storage for a pointer, which may be
  * uninitialized and which nothing else reads or writes until the call returns, the callbacks
  * included.
