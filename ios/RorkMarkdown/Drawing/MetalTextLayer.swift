@@ -94,10 +94,10 @@ package enum SharedGlyphRenderer {
 /// ``dequeueReusableLayer(height:)`` takes it out again with its drawables, so a view that
 /// comes on screen rarely creates a layer.
 package final class MetalTextLayer: CAMetalLayer {
-    /// The step in points that a layer's height rounds up to.
+    /// The step in points that ``height(covering:)`` rounds a height up to.
     ///
-    /// A layer's drawables then keep their size while the area that it covers grows or shrinks
-    /// a little, such as at the ends of a document.
+    /// A layer whose height is rounded keeps the size of its drawables while the area that it
+    /// covers grows a little, such as a short document that streams in.
     package static let heightStep: CGFloat = 256
 
     /// The longest side in pixels of a drawable, which is the largest texture that Metal creates
@@ -201,14 +201,12 @@ package final class MetalTextLayer: CAMetalLayer {
 
     /// Returns the height of a layer that covers an area of the given height.
     ///
-    /// - Parameters:
-    ///   - height: The height in points of the area.
-    ///   - scale: The number of pixels in a point.
-    /// - Returns: `height` rounded up to a multiple of ``heightStep``, and at most
-    ///   ``maximumSide(scale:)``.
-    package static func height(covering height: CGFloat, scale: CGFloat) -> CGFloat {
-        let stepped = (height / heightStep).rounded(.up) * heightStep
-        return min(stepped, maximumSide(scale: scale))
+    /// Compare the result with ``maximumSide(scale:)`` before you give a layer that height.
+    ///
+    /// - Parameter height: The height in points of the area.
+    /// - Returns: `height` rounded up to a multiple of ``heightStep``.
+    package static func height(covering height: CGFloat) -> CGFloat {
+        (height / heightStep).rounded(.up) * heightStep
     }
 
     /// Returns the largest width or height that a layer can draw at a scale.
