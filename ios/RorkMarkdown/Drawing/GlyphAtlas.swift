@@ -98,7 +98,7 @@ package final class GlyphAtlas {
         device: any MTLDevice,
         cache: GlyphBitmapCache,
         grayBudget: Int = 4 << 20,
-        colorBudget: Int = 8 << 20,
+        colorBudget: Int = 18 << 20,
         pageSide: Int = 512
     ) {
         self.device = device

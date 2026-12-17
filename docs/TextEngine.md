@@ -30,7 +30,6 @@ Approving this design approves the decisions in the first table and the budgets 
 | What made TextKit break a Latin sample earlier than the core in a first check | The advance comparison with Core Text's axis values applied | Step 2 |
 | Whether analysis resumes before the change instead of reading the whole open paragraph | The cost of an append at the three paragraph sizes of the streaming budget | Step 2 |
 | How a code card follows its own sideways scroll, by drawing the surface's layer again in every frame or through a small Metal layer of its own while it scrolls | The measurements that [Code blocks](#code-blocks) lists | The code card step after step 3 |
-| The bound of the color atlas | The largest working set of one frame with emoji at the largest text size | Step 3 |
 | How the layer redraws a new part of the document without a frame apart from the views, for example into a second layer that it swaps in, and how it covers an animation that moves the content farther than the margin | The five motions with a quarter margin at 0 frames apart on a camera that films every refresh, the main-thread cost of presenting with the transaction, and five alternating pairs of the footprint run | Step 3 |
 | Whether a new width needs a cache of shaped words | Layout time of the 318 KB reply on all cores | Step 5 |
 
@@ -297,7 +296,7 @@ Every layer on a device shares one atlas, whose glyph keys include the screen sc
 
 Each page has a generation, which rises when the page is evicted. A batch of vertices records the generation of every page it samples, and a frame builds again any batch whose page has a newer generation. A document that returns with an unchanged layout after another document reused its pages therefore draws the right glyphs.
 
-A frame that needs more than the bound grows the atlas past it, and a later frame start evicts back down once the frames that used the extra pages complete. The atlas therefore exceeds its bound only while frames in flight pin the extra pages. Eviction is by page, never by resetting the atlas, which in the drawing prototype made the main thread's render many times slower. The gray bound is 4 MB. The color bound comes from a measurement of the largest working set of one frame with emoji at the largest text size, and it is open until then.
+A frame that needs more than the bound grows the atlas past it, and a later frame start evicts back down once the frames that used the extra pages complete. The atlas therefore exceeds its bound only while frames in flight pin the extra pages. Eviction is by page, never by resetting the atlas, which in the drawing prototype made the main thread's render many times slower. The gray bound is 4 MB and the color bound is 18 MB. At the largest text size, the color glyphs within one layer's height took 13 pages on an iPhone 17 Pro and 18 on a 13-inch iPad Pro, as the [measurements](TextEngineMeasurements.md#color-atlas) record. One bound for every device is simpler than one that scales with the screen's pixels. Pages are allocated only when a glyph needs one, so text without emoji takes none of the color bound.
 
 ### Staying in step with UIKit
 

@@ -20,7 +20,7 @@ These budgets are set before the prototype runs, so that the numbers judge the d
 | Time to the first text of a reply, end to end | No later than today's renderer |
 | Font setup, as the first layout after launch minus the same layout repeated | At most 2 ms |
 | Gray atlas | At most 4 MB, in pages of 512 by 512 pixels, and above it only while frames in flight pin pages |
-| Color atlas | Set before step 3 from the largest working set of one frame with emoji at the largest text size |
+| Color atlas | At most 18 MB, in pages of 512 by 512 pixels, and above it only while frames in flight pin pages. The [measurement](#color-atlas) sets it. |
 | Layout of a reply on one core | No slower than TextKit |
 
 ### Streaming sizes
@@ -293,6 +293,19 @@ The path to the bar is a projection, not a measurement. Step 3 takes TextKit's 2
 2. A margin only on the side that the scroll moves toward saves a sixth of the drawables. That is about 5.7 MB with the two drawable surfaces that the capture found mapped at the end, or 8.3 MB if all three hold memory. It leaves 36.1 or 33.5 MB, and 28.1 or 25.5 MB together with the first. It also changes when the layer draws again, because with no margin behind the scroll, the layer has to draw again whenever the scroll reverses.
 
 The phone runs of step 3 and of the code card step decide whether the bar needs the second.
+
+## Color atlas
+
+A test on the iOS 27.2 simulator laid out replies at the largest accessibility text size, where body text is 53 points, and looked for the stretch of each reply with the most distinct color glyphs (2026-12-17). The stretch was as tall as the layer on each device, which covers the visible area and a quarter of its height above and below. It reached 1.5 times the body size further at each end, so that glyphs on lines cut by an edge counted. The test rasterized each glyph of that stretch once at the device's scale and placed the bitmaps into an empty atlas, whose color pages take 1 MB each.
+
+| Reply | iPhone 17 Pro, 370 by 1,311 points at 3x | iPhone 17 Pro Max, 408 by 1,434 points at 3x | 13-inch iPad Pro, 1,000 by 2,064 points at 2x |
+| --- | --- | --- | --- |
+| Each emoji with emoji presentation from U+1F300 to U+1FAFF once, ten to a paragraph | 100 glyphs, 9.8 MB of bitmaps in 13 pages | 114 glyphs, 11.0 MB in 14 pages | 260 glyphs, 11.3 MB in 18 pages |
+| A list with an emoji in each item, and after each list a paragraph with a family, flags, skin tones and keycaps | 14 glyphs, 1.3 MB in 2 pages | 15 glyphs, 1.4 MB in 2 pages | 28 glyphs, 1.2 MB in 2 pages |
+
+The first reply ran with and without spaces between the emoji, and the table gives the larger result. Every glyph in that stretch is a distinct emoji, so a reply that repeats emoji or puts words between them needs fewer pages.
+
+The pages hold more than the bitmaps. The atlas fills each page in rows, and a bitmap goes into a row that is at most a third taller than the bitmap. Space stays empty above shorter bitmaps, at the end of each row and below the last row that fits. In the first reply that left 22 to 37 percent of the pages' area empty, which is why 9.8 MB of bitmaps needed 13 MB of pages. The color bound of 18 MB holds the largest of these stretches on all three devices.
 
 ## Prototype
 
