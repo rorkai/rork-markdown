@@ -79,19 +79,24 @@ jobs:
           category: /language:swift
       - name: Report the Swift files in the database
         if: "(success() || failure()) && steps.analysis.outcome != 'skipped'"
-        shell: bash
+        shell: python3 {0}
         run: |
-          git ls-files '*.swift' | LC_ALL=C sort > "$RUNNER_TEMP/tracked"
-          unzip -Z1 "$RUNNER_TEMP/databases/swift/src.zip" |
-            awk -v root="${PWD#/}/" 'index($0, root) == 1 { print substr($0, length(root) + 1) }' |
-            LC_ALL=C sort -u > "$RUNNER_TEMP/sources"
-          LC_ALL=C comm -23 "$RUNNER_TEMP/tracked" "$RUNNER_TEMP/sources" > "$RUNNER_TEMP/missing"
-          total=$(wc -l < "$RUNNER_TEMP/tracked")
-          missing=$(wc -l < "$RUNNER_TEMP/missing")
-          {
-            echo "The CodeQL database contains $((total - missing)) of $((total)) tracked Swift files."
-            sed 's/^/- /' "$RUNNER_TEMP/missing"
-          } | tee -a "$GITHUB_STEP_SUMMARY"
-          if grep -q '^ios/RorkMarkdown/' "$RUNNER_TEMP/missing"; then
-            exit 1
-          fi
+          import os
+          import subprocess
+          import zipfile
+          from pathlib import Path
+
+          tracked = set(subprocess.check_output(["git", "ls-files", "-z", "*.swift"]).decode().split("\0")[:-1])
+          root = str(Path.cwd()).lstrip("/") + "/"
+          with zipfile.ZipFile(Path(os.environ["RUNNER_TEMP"]) / "databases/swift/src.zip") as archive:
+              sources = {name.removeprefix(root) for name in archive.namelist() if name.startswith(root)}
+          missing = sorted(tracked - sources)
+          report = f"The CodeQL database contains {len(tracked & sources)} of {len(tracked)} tracked Swift files."
+          print(report)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              print(report, file=summary)
+              for name in missing:
+                  print(f"Missing {name!r}")
+                  print(f"- `{name!r}`", file=summary)
+          if any(name.startswith("ios/RorkMarkdown/") for name in missing):
+              raise SystemExit("CodeQL missed renderer sources.")
