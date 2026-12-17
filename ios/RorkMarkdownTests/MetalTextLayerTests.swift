@@ -662,9 +662,13 @@ func textLayerCopiesRenderTheLayersText() async throws {
 @MainActor
 @Test(
     "A text layer's snapshot while a new frame waits matches the commit, or the screen if transformed",
-    arguments: [(1.0, 0.0), (0.5, 0.0), (1.0, 0.5)]
+    arguments: [(1.0, 0.0, false), (0.5, 0.0, false), (1.0, 0.5, false), (1.0, 0.0, true)]
 )
-func textLayerSnapshotWhileAFrameWaits(scale: CGFloat, shear: CGFloat) async throws {
+func textLayerSnapshotWhileAFrameWaits(
+    scale: CGFloat,
+    shear: CGFloat,
+    isGeometryFlipped: Bool
+) async throws {
     try await loadSharedGlyphRenderer()
     let text = "A paragraph that wraps onto a second line, because it is longer than the view."
     let hosted = try await HostedSurface(text: text, drawsTextWithMetal: true)
@@ -678,14 +682,18 @@ func textLayerSnapshotWhileAFrameWaits(scale: CGFloat, shear: CGFloat) async thr
             CGAffineTransform(translationX: corner.x - movedCorner.x, y: corner.y - movedCorner.y)
         )
     )
+    layer.isGeometryFlipped = isGeometryFlipped
     hosted.surface.layer.sublayerTransform = CATransform3DMakeTranslation(10, 0, 0)
     defer {
         layer.transform = CATransform3DIdentity
+        layer.isGeometryFlipped = false
         hosted.surface.layer.sublayerTransform = CATransform3DIdentity
     }
-    let isTransformed = !CATransform3DIsIdentity(layer.transform)
-    let pixels = hosted.renderedPixels()
-    #expect(stride(from: 3, to: pixels.count, by: 4).count { pixels[$0] > 0 } > 1_000)
+    let isTransformed = !CATransform3DIsIdentity(layer.transform) || isGeometryFlipped
+    func snapshot() -> [UInt8] {
+        BoundedRendering(of: hosted.surface.layer).pixels
+    }
+    #expect(BoundedRendering(of: hosted.surface.layer).ink > 1_000)
 
     let frames: [(CGRect) -> CGRect] = [
         { $0 },
@@ -693,14 +701,19 @@ func textLayerSnapshotWhileAFrameWaits(scale: CGFloat, shear: CGFloat) async thr
         { CGRect(x: $0.minX, y: $0.minY, width: $0.width * 0.6, height: $0.height - 64) },
     ]
     for (index, nextFrame) in frames.enumerated() {
-        let shownPixels = hosted.renderedPixels()
-        let scale = layer.contentsScale + (index == 0 ? 1 : 0)
-        layer.setFrame(nextFrame(layer.frame), scale: scale)
+        let shownPixels = snapshot()
+        let movesLayer = index > 0
+        if !movesLayer {
+            hosted.document.update(text: text + " It grew.", isComplete: true)
+            hosted.surface.layoutIfNeeded()
+        }
+        layer.setFrame(nextFrame(layer.frame), scale: layer.contentsScale + (movesLayer ? 0 : 1))
         #expect(layer.waitsForDrawable)
-        let waitingPixels = hosted.renderedPixels()
+        let waitingPixels = snapshot()
         CATransaction.flush()
         #expect(!layer.waitsForDrawable)
-        #expect(waitingPixels == (isTransformed ? shownPixels : hosted.renderedPixels()))
+        let matches = waitingPixels == (isTransformed && movesLayer ? shownPixels : snapshot())
+        #expect(matches)
     }
 }
 
