@@ -10,6 +10,10 @@ DERIVED_DATA := .build/xcode
 WARNINGS_AS_ERRORS := SWIFT_TREAT_WARNINGS_AS_ERRORS=YES
 NEWEST_IPHONE = $(shell xcrun simctl list devices available iPhone | grep -Eo '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}' | tail -1)
 DESTINATION ?= platform=iOS Simulator,id=$(NEWEST_IPHONE)
+ifeq ($(CI_TESTS),1)
+TEST_BUILD_SETTINGS := SWIFT_OPTIMIZATION_LEVEL=-O SWIFT_COMPILATION_MODE=wholemodule 'OTHER_SWIFT_FLAGS=$$(inherited) -assert-config Debug'
+TEST_OPTIONS := -parallel-testing-enabled NO
+endif
 TEST_RESULTS ?=
 ROOT ?= .
 REVISIONS ?= origin/main..HEAD
@@ -110,10 +114,10 @@ build: xcframework
 	xcodebuild build -quiet -scheme $(SCHEME) -destination 'generic/platform=iOS Simulator' -derivedDataPath $(DERIVED_DATA) $(WARNINGS_AS_ERRORS)
 
 test-build: xcframework
-	xcodebuild build-for-testing -quiet -scheme $(SCHEME) -destination '$(DESTINATION)' -derivedDataPath $(DERIVED_DATA) $(WARNINGS_AS_ERRORS)
+	xcodebuild build-for-testing -quiet -scheme $(SCHEME) -destination '$(DESTINATION)' -derivedDataPath $(DERIVED_DATA) $(WARNINGS_AS_ERRORS) $(TEST_BUILD_SETTINGS)
 
 test: test-build
-	xcodebuild test-without-building -quiet -scheme $(SCHEME) -destination '$(DESTINATION)' -derivedDataPath $(DERIVED_DATA) $(if $(TEST_RESULTS),-resultBundlePath '$(TEST_RESULTS)')
+	xcodebuild test-without-building $(TEST_OPTIONS) -quiet -scheme $(SCHEME) -destination '$(DESTINATION)' -derivedDataPath $(DERIVED_DATA) $(if $(TEST_RESULTS),-resultBundlePath '$(TEST_RESULTS)')
 
 benchmark-build: xcframework
 	xcodebuild build -quiet -project $(BENCHMARK_PROJECT) -scheme RorkMarkdownBenchmark -configuration Release -destination 'generic/platform=iOS Simulator' -derivedDataPath $(BENCHMARK_DATA)

@@ -145,7 +145,9 @@ Both programs split a document into the same appends. Halfway through, the host 
 
 ## CI on iOS
 
-For each of iOS 26.5 and 27.2, CI runs Tests and Integration on separate GitHub-hosted runners. Tests builds the test bundle. Integration builds the documentation, the benchmark and demo apps, and the programs for the C ABI and link checks. Both jobs look for an xcframework built with the same Xcode and inputs. On a cold cache each builds its own copy, and Tests saves it for later runs.
+For each of iOS 26.5 and 27.2, CI runs Tests and Integration on separate GitHub-hosted runners. The Tests job builds the test bundle and the benchmark and demo apps. Integration builds the documentation and the programs for the C ABI and link checks. Both jobs look for an xcframework built with the same Xcode and inputs. On a cold cache each builds its own copy, and Tests saves it for later runs.
+
+Run `make test CI_TESTS=1` to use the same test settings locally. CI keeps debug assertions and optimizes the Swift code so that scanning every pixel of a drawing is cheap. It runs the cases serially. In two iOS 26.5 failures on 2026-12-16, Swift Testing started hundreds of cases before Xcode processed the event that starts the run. Xcode reported a preparation timeout while tests were already running.
 
 Each job finishes building before it boots its simulator. The runners had three virtual cores on 2026-12-15. A simulator that boots for the first time keeps those cores busy for about 15 minutes. On iOS 27.2 the load average stayed between 300 and 570, and a build of the core took 353 s right after the boot against 39 s before it. On iOS 26.5 the same build took 123 s against 25 s (2026-12-15). Each later step names the build it relies on with `make -o`, so no step builds the core again.
 
