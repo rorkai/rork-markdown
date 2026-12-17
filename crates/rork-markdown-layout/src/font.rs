@@ -431,16 +431,16 @@ impl Font {
     /// default form gets the glyph that [`Font::glyph`] gives `character`, apart from the symbol
     /// subtable case below. As there, a glyph above 65,535 counts as none.
     ///
-    /// Before a selector from U+FE00 to U+FE0F or from U+E0100 to U+E01EF, a character up to
-    /// U+00FF can take the entry under its own code in a symbol subtable. A sequence listed as the
-    /// default form takes that entry before the one 0xF000 higher, as
+    /// Before a selector from U+FE00 to U+FE0F or from U+E0100 to U+E01EF, a character up to U+00FF
+    /// can take the entry under its own code in a symbol subtable in format 4. A sequence listed as
+    /// the default form takes that entry before the one 0xF000 higher, as
     /// `CTFontGetGlyphsForCharacters` does on macOS 27.0.1 (2026-12-17), while a Core Text line
-    /// there draws the entry 0xF000 higher in a font without color glyphs. A sequence that the
-    /// font does not list takes the entry under its own code only when the subtable lists nothing
-    /// 0xF000 higher, as a Core Text line does. Core Text draws some sequences with U+FE0F in
-    /// Apple Color Emoji and some in a color glyph of the symbol font, which this method leaves
-    /// out. None of the five fonts with a symbol subtable that macOS 27.0.1 installs lists
-    /// variation sequences or has color glyphs.
+    /// there draws the entry 0xF000 higher in a font without color glyphs. A sequence that the font
+    /// does not list takes the entry under its own code only when the subtable lists nothing 0xF000
+    /// higher, as a Core Text line does. Core Text draws some sequences with U+FE0F in Apple Color
+    /// Emoji and some in a color glyph of the symbol font, which this method leaves out. None of
+    /// the five fonts with a symbol subtable that macOS 27.0.1 installs lists variation sequences
+    /// or has color glyphs.
     #[must_use]
     pub fn variation_glyph(&self, character: char, selector: char) -> Option<u16> {
         let cmap = self.model.tables().cmap().ok()?;
