@@ -847,8 +847,8 @@ impl Typesetter {
     /// Returns whether the line from `start` ends at the break opportunity at `index` before a
     /// tab whose stop fits `width` after the line, together with the marks that stay with the tab,
     /// as [`Analysis::keeps_with_tab`] tells, where TextKit 2 does not end a line unless UAX #14
-    /// lets it. The text is `length` long. A line whose measured width is not exact is checked
-    /// again with its own glyphs, as [`Self::fits_by_own_glyphs`] checks it.
+    /// lets it. The text is `length` long. The marks are looked for only once the tab fits, which
+    /// it does for at most one line before it.
     fn ends_before_fitting_tab(
         &mut self,
         text: &str,
@@ -863,10 +863,28 @@ impl Typesetter {
         if !opportunity.before_tab || width == f32::INFINITY {
             return Ok(false);
         }
-        let mut content_end = opportunity.offset + 1;
-        if self.analysis.keeps_with_tab(content_end) {
-            content_end = self.next_grapheme_boundary(content_end, length);
+        let tab_end = opportunity.offset + 1;
+        if !self.fits_through(text, fonts, start, tab_end, width)? {
+            return Ok(false);
         }
+        if !self.analysis.keeps_with_tab(tab_end) {
+            return Ok(true);
+        }
+        let marks_end = self.next_grapheme_boundary(tab_end, length);
+        self.fits_through(text, fonts, start, marks_end, width)
+    }
+
+    /// Returns whether the content of the line from `start` to `content_end` fits `width`. A line
+    /// whose measured width is not exact is checked again with its own glyphs, as
+    /// [`Self::fits_by_own_glyphs`] checks it.
+    fn fits_through(
+        &mut self,
+        text: &str,
+        fonts: &[FontInstance],
+        start: u32,
+        content_end: u32,
+        width: f32,
+    ) -> Result<bool, Error> {
         let through = LineEnd {
             end: content_end,
             content_end,
