@@ -55,7 +55,7 @@ pub fn run(
     let references = parse_references(&crate::read_text(references)?)?;
     let mut rows = String::new();
     let mut top = 0.0;
-    let mut width = LABEL_WIDTH;
+    let mut width = f64::from(LABEL_WIDTH);
     for line in formulas.lines().filter(|line| !line.is_empty()) {
         let formula = formula(line)?;
         let layout = font
@@ -159,7 +159,7 @@ fn row(
     line: &str,
     layout: &FormulaLayout,
     reference: Option<&Reference>,
-) -> Result<(String, f32, f32), String> {
+) -> Result<(String, f32, f64), String> {
     let above = reference
         .into_iter()
         .flat_map(|reference| reference.inks.iter().map(|ink| -ink.0 * EM))
@@ -189,6 +189,7 @@ fn row(
             LABEL_WIDTH + layout.width.max(0.0),
     )
     .map_err(|error| error.to_string())?;
+    let mut width = f64::from(LABEL_WIDTH + layout.width);
     for glyph in &layout.glyphs {
         let mut sink = SvgSink::with_precision(1);
         let Some(outline) = font.model.outline_glyphs().get(GlyphId::from(glyph.id)) else {
@@ -209,12 +210,15 @@ fn row(
                 -scale,
         )
         .map_err(|error| error.to_string())?;
+        if let Some(extents) = font.model.glyph_metrics().extents(GlyphId::from(glyph.id)) {
+            let right = f64::from(extents.x_bearing + extents.width) * scale;
+            width = width.max(f64::from(LABEL_WIDTH + glyph.x) + right);
+        }
     }
-    let mut width = LABEL_WIDTH + layout.width;
     if let Some(reference) = reference {
         for (x, ink) in reference.origins.iter().zip(&reference.inks) {
             let x = LABEL_WIDTH + x * EM;
-            width = width.max(x);
+            width = width.max(f64::from(x));
             write!(
         row,
                     "<rect x=\"{}\" y=\"{}\" width=\"1.5\" height=\"{}\" fill=\"#ff0000\" fill-opacity=\"0.6\"/>",
@@ -225,5 +229,5 @@ fn row(
             .map_err(|error| error.to_string())?;
         }
     }
-    Ok((row, baseline + below + PADDING, width + PADDING))
+    Ok((row, baseline + below + PADDING, width + f64::from(PADDING)))
 }

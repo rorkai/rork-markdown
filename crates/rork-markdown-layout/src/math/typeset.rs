@@ -359,9 +359,10 @@ impl Typesetter<'_> {
     /// math axis, as rule 13 of Appendix G asks. Rule 13 turns it into a box that is no longer a
     /// character, so its scripts shift by the baseline drops.
     ///
-    /// A combining mark that shapes to one glyph sits at its origin in a box of its own advance,
-    /// as `XeTeX`'s `char_box` makes it. Shaping alone would move the mark right until its ink
-    /// starts at the pen, as Core Text does at the start of a line.
+    /// A combining mark that shaping moves sits at its origin in a box of its own advance instead,
+    /// as `XeTeX`'s `char_box` makes it. Shaping moves a mark that starts the text right until its
+    /// ink starts at the pen, as Core Text does at the start of a line, and it leaves a mark
+    /// without ink, such as U+034F, in place with no advance.
     fn symbol(
         &mut self,
         symbol: Symbol,
@@ -376,6 +377,7 @@ impl Typesetter<'_> {
         }
         let mut character = self.text(&text, &[(0, source)], style.size(), false)?;
         if let [placed] = character.glyphs.as_slice()
+            && placed.x != 0.0
             && is_combining_mark(symbol.styled_character())
         {
             let glyph = placed.glyph.id;
