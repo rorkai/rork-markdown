@@ -25,7 +25,6 @@ use icu_properties::props::{
 };
 use icu_properties::{CodePointMapData, CodePointSetData};
 use read_fonts::TableProvider;
-use read_fonts::model::metrics::Scale as _;
 
 use crate::analysis::ends_line;
 use crate::display_list::WritingDirection;
@@ -1308,15 +1307,12 @@ impl FontFuncs for CharacterMap<'_> {
     }
 
     fn glyph_extents(&self, font: &ShaperFont<'_, '_>, glyph: GlyphId) -> Option<GlyphExtents> {
-        let scale = font.scale();
-        let sources = self
-            .0
-            .extents_sources(u16::try_from(glyph.to_u32()).ok()?, scale.ppem());
+        let sources = self.0.extents_sources(u16::try_from(glyph.to_u32()).ok()?);
         let extents = self
             .0
             .model()
             .glyph_metrics()
-            .scaled(scale)
+            .scaled(font.scale())
             .with_extents_source_order(sources)
             .extents(glyph)?;
         Some(GlyphExtents {
