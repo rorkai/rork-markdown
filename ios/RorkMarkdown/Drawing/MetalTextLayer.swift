@@ -121,8 +121,10 @@ package enum SharedGlyphRenderer {
 /// first and drops the rest. If Core Animation displays the layer again in the same
 /// transaction, the layer draws its new frame and content in the next one. The layer marks each
 /// present in the transaction, and a value that a nested transaction stores is gone when that
-/// transaction commits. So the layer draws only when Core Animation commits the root
-/// transaction, and ``displayIfNeeded()`` leaves it marked as needing display.
+/// transaction commits. A caller can draw the layer inside such a transaction with
+/// ``displayIfNeeded()``, and the layer cannot tell when that drawable commits. So the next
+/// time Core Animation displays the layer in a commit, the layer draws in the commit after it
+/// instead, and until then the layer does not go into the pool.
 ///
 /// When a transaction moves or shows the layer, the layer waits until the GPU finishes the
 /// drawable before it presents it. The render server does not wait for that work, and on an
@@ -296,7 +298,9 @@ package final class MetalTextLayer: CAMetalLayer {
     /// then leaves the layer blank for that refresh, rather than showing the text of the view that
     /// used the layer before. On an iPhone, a drawable that a hidden or detached layer presented
     /// became the layer's content although its presented handler reported that it was never
-    /// shown (2026-12-17). If the layer gets no drawable for the clear, it leaves the pool.
+    /// shown (2026-12-17). If the layer gets no drawable for the clear, it leaves the pool. A layer
+    /// that drew from ``displayIfNeeded()`` and that Core Animation has not displayed in a commit
+    /// since stays out of the pool, because its clear could present in the commit of that draw.
     @MainActor
     package static func addReusableLayer(_ layer: MetalTextLayer) {
         layer.removeFromSuperlayer()
@@ -304,7 +308,9 @@ package final class MetalTextLayer: CAMetalLayer {
         layer.state?.pendingFrame = nil
         layer.state?.pendingContent = nil
         layer.isHidden = true
-        guard reusableLayers.count < reusableLayerLimit else {
+        guard reusableLayers.count < reusableLayerLimit,
+            layer.state?.presentedOutsideCommit == false
+        else {
             return
         }
         reusableLayers.append(layer)
@@ -437,15 +443,25 @@ package final class MetalTextLayer: CAMetalLayer {
         }
     }
 
-    /// Leaves the layer marked as needing display, so that it draws when Core Animation commits
-    /// the root transaction.
+    /// Draws now if the layer needs display, and keeps the next draw in a commit and the pool
+    /// away from that commit.
     ///
-    /// A caller can call this method inside a transaction of its own. A drawable presented there
-    /// would lose its mark when that transaction commits, and a second drawable could then
-    /// present in the same commit. Core Animation calls ``display()`` itself while it commits.
-    /// In a scroll and a stream in the benchmark app on the simulator, it displayed the layer
-    /// 92 times and never called this method (2026-12-17).
-    package override func displayIfNeeded() {}
+    /// A caller can call this method inside a transaction of its own, such as before it renders
+    /// a snapshot. The mark of a drawable presented there is gone when that transaction commits,
+    /// and a second drawable could then present in the same commit, which Core Animation drops.
+    /// Core Animation calls ``display()`` itself while it commits. In a scroll and a stream in
+    /// the benchmark app on the simulator, it displayed the layer 92 times and never called this
+    /// method (2026-12-17).
+    package override func displayIfNeeded() {
+        let state = state
+        MainActor.assumeIsolated {
+            state?.drawsOutsideCommit = true
+        }
+        super.displayIfNeeded()
+        MainActor.assumeIsolated {
+            state?.drawsOutsideCommit = false
+        }
+    }
 
     /// Returns no action for any change, so the layer never animates its frame or contents.
     package override func action(forKey event: String) -> (any CAAction)? {
@@ -487,6 +503,13 @@ package final class MetalTextLayer: CAMetalLayer {
                 && (clearCommandBuffer.map { $0.status == .completed } ?? true)
         }
 
+        /// Whether ``draw()`` runs because a caller called ``displayIfNeeded()``.
+        var drawsOutsideCommit = false
+
+        /// Whether the layer presented a drawable from ``displayIfNeeded()`` and Core Animation has
+        /// not displayed the layer in a commit since.
+        var presentedOutsideCommit = false
+
         /// Whether the layer presented a drawable in the current transaction.
         var presentedInTransaction: Bool {
             CATransaction.value(forKey: presentedKey) != nil
@@ -499,6 +522,15 @@ package final class MetalTextLayer: CAMetalLayer {
 
         func draw() {
             guard let layer, pixelSize.width > 0, pixelSize.height > 0 else {
+                return
+            }
+            if presentedOutsideCommit {
+                if !drawsOutsideCommit {
+                    presentedOutsideCommit = false
+                }
+                Task { [weak layer] in
+                    layer?.setNeedsDisplay()
+                }
                 return
             }
             guard !presentedInTransaction else {
@@ -563,6 +595,7 @@ package final class MetalTextLayer: CAMetalLayer {
             commandBuffer.waitUntilScheduled()
             drawable.present()
             CATransaction.setValue(true, forKey: presentedKey)
+            presentedOutsideCommit = drawsOutsideCommit
             presentsContent = true
             drawCount += 1
         }

@@ -217,7 +217,28 @@ func textLayerDrawsOnceWhenDisplayedInANestedTransaction() async throws {
     let target = layer.targetFrame
     CATransaction.flush()
     #expect(layer.drawCount == drawCount + 1)
+    #expect(layer.frame.minY == 400)
+    #expect(layer.waitsForDrawable)
+
+    await Task.yield()
+    CATransaction.flush()
+    #expect(layer.drawCount == drawCount + 2)
     #expect(layer.frame == target)
+}
+
+@MainActor
+@Test("A text layer that a caller displays before a snapshot renders its new text into it")
+func textLayerDisplayedBeforeASnapshotRendersItsNewText() async throws {
+    try await loadSharedGlyphRenderer()
+    let text = "A paragraph that wraps onto a second line, because it is longer than the view."
+    let hosted = try await HostedSurface(text: text, drawsTextWithMetal: true)
+    let layer = try #require(hosted.surface.textLayer)
+    let pixels = hosted.renderedPixels()
+
+    hosted.document.update(text: text + " It grew.", isComplete: true)
+    hosted.surface.layoutIfNeeded()
+    layer.displayIfNeeded()
+    #expect(hosted.renderedPixels() != pixels)
 }
 
 @MainActor
