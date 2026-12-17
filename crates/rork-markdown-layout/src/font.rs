@@ -365,14 +365,16 @@ impl Font {
             })
     }
 
-    /// Returns whether [`Font::glyph`] finds the glyph of `character` through a stand-in that a
-    /// symbol subtable lists only 0xF000 higher than the stand-in's own code.
+    /// Returns whether [`Font::glyph`] finds the glyph of `character` through a stand-in other than
+    /// the space that a symbol subtable lists only 0xF000 higher than the stand-in's own code.
     ///
     /// TextKit 2 gives the empty line after a paragraph the line end's font when the paragraph
     /// holds such a character. Wingdings draws U+2010 with the glyph that its symbol subtable lists
     /// at 0xF02D for U+002D, and the empty line after U+2010 takes the line end's font, while it
     /// keeps Wingdings after U+002D itself. A stand-in that an ordinary subtable lists, such as
-    /// U+002D for U+2010 in Athelas, keeps the font, as observed on macOS 27.0.1 (2026-12-17).
+    /// U+002D for U+2010 in Athelas, keeps the font, and so does U+00A0 drawn with the glyph of the
+    /// space at 0xF020 in a symbol subtable that lists nothing at 0xF0A0, as observed on macOS
+    /// 27.0.1 (2026-12-17).
     pub(crate) fn stands_in_through_symbol_codes(&self, character: char) -> bool {
         let Subtable::Symbol(index) = self.subtable else {
             return false;
@@ -391,7 +393,9 @@ impl Font {
         stand_ins(character)
             .iter()
             .find(|stand_in| self.stand_in_glyph(**stand_in).is_some())
-            .is_some_and(|stand_in| self.symbol_entry(index, u32::from(*stand_in)).is_none())
+            .is_some_and(|stand_in| {
+                *stand_in != ' ' && self.symbol_entry(index, u32::from(*stand_in)).is_none()
+            })
     }
 
     /// Returns the glyph that the symbol subtable of record `index` lists at `code` itself.

@@ -85,7 +85,8 @@
 //!   does not.
 //! - The font maps each of those characters, apart from U+00AD and the control characters, or a
 //!   stand-in for it, unless a symbol subtable lists the stand-in only 0xF000 higher, as Wingdings
-//!   lists the U+002D that it draws for U+2010.
+//!   lists the U+002D that it draws for U+2010. The space counts there too, as a stand-in for
+//!   U+00A0.
 //! - None of them is a tab, a mark or an unassigned code point.
 //! - None of them lies above U+FFFF.
 //! - None of them lies from U+0590 to U+1CFF or from U+A4D0 to U+ABFF unless it is punctuation or

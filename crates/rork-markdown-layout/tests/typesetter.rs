@@ -1699,7 +1699,7 @@ fn the_empty_line_keeps_no_font_whose_symbol_subtable_lists_a_stand_in_only_0xf0
 -> Result<(), Box<dyn std::error::Error>> {
     let heights = |character: char| -> Result<Vec<f32>, Box<dyn std::error::Error>> {
         let symbols = TestFont::new(&[("a", 500)])
-            .table(*b"cmap", symbol_character_map(&[(0xF02D, 1)]))
+            .table(*b"cmap", symbol_character_map(&[(0xF020, 1), (0xF02D, 1)]))
             .instance()?;
         let text = format!("{character}\n");
         let split = u32::try_from(character.len_utf8())?;
@@ -1711,8 +1711,10 @@ fn the_empty_line_keeps_no_font_whose_symbol_subtable_lists_a_stand_in_only_0xf0
         let lines = line_boxes_with(symbols, &text, &runs, &width(30.0))?;
         Ok(lines.iter().map(|line| line.1).collect())
     };
-    let own = heights('-')?;
-    assert_eq!(own[1], own[0]);
+    for kept in ['-', '\u{A0}'] {
+        let lines = heights(kept)?;
+        assert_eq!(lines[1], lines[0], "{kept:?}");
+    }
     for stand_in in ['\u{2010}', '\u{2011}'] {
         assert_eq!(heights(stand_in)?[1], 20.0, "{stand_in:?}");
     }
