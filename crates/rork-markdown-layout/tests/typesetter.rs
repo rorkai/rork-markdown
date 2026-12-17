@@ -570,19 +570,51 @@ fn line_glyphs(groups: &[LineGroupContents]) -> Vec<Vec<u16>> {
 }
 
 #[test]
-fn a_symbol_font_reads_latin_1_by_its_own_code_from_the_first_variation_selector_on()
+fn a_symbol_font_reads_latin_1_by_its_own_code_after_a_variation_selector_in_its_run()
 -> Result<(), Box<dyn std::error::Error>> {
-    let fonts = [TestFont::new(&[("A", 500), ("\u{A9}", 600)])
-        .table(*b"cmap", symbol_character_map(&[(0x41, 1), (0xA9, 2)]))
-        .instance()?];
-    let glyphs = |text: &str| -> Result<Vec<Vec<u16>>, Error> {
-        let groups = laid_out(text, &one_run(text), &fonts, &ParagraphStyle::default())?;
-        Ok(line_glyphs(&groups))
+    let font = TestFont::new(&[("A", 500), ("\u{A9}", 600), ("C", 700)])
+        .table(
+            *b"cmap",
+            symbol_character_map(&[(0x41, 1), (0xA9, 2), (0xF043, 3)]),
+        )
+        .table(*b"GPOS", kerning(2, 1, -100))
+        .instance()?;
+    let larger = FontInstance {
+        point_size: 20.0,
+        ..font.clone()
     };
-    assert_eq!(glyphs("A")?, [vec![0]]);
-    assert_eq!(glyphs("A\u{A9}\u{FE0E}A")?, [vec![0, 2, 1]]);
-    assert_eq!(glyphs("\u{A9}\u{FE0E}\u{2028}A")?, [vec![2], vec![1]]);
-    assert_eq!(glyphs("\u{A9}\u{FE0E}\nA")?, [vec![2], vec![0]]);
+    let fonts = [font, larger];
+    let lines = |text: &str, split: Option<u32>| -> Result<Vec<(Vec<u16>, f32)>, Error> {
+        let length = u32::try_from(text.len()).unwrap_or(u32::MAX);
+        let split = split.unwrap_or(length);
+        let runs: Vec<StyleRun> = [(0..split, 0), (split..length, 1)]
+            .into_iter()
+            .filter(|(range, _)| !range.is_empty())
+            .map(|(range, font)| StyleRun {
+                range,
+                font,
+                style: 0,
+            })
+            .collect();
+        let groups = laid_out(text, &runs, &fonts, &ParagraphStyle::default())?;
+        let widths = groups
+            .iter()
+            .flat_map(|group| &group.lines)
+            .map(|line| line.right - line.left);
+        Ok(line_glyphs(&groups).into_iter().zip(widths).collect())
+    };
+    let glyphs = |text: &str, split: Option<u32>| -> Result<Vec<Vec<u16>>, Error> {
+        Ok(lines(text, split)?
+            .into_iter()
+            .map(|(ids, _)| ids)
+            .collect())
+    };
+    assert_eq!(glyphs("A", None)?, [vec![0]]);
+    assert_eq!(glyphs("A\u{A9}\u{FE0E}A", None)?, [vec![0, 2, 1]]);
+    assert_eq!(glyphs("\u{A9}\u{FE0E}\u{2028}A", None)?, [vec![2], vec![1]]);
+    assert_eq!(glyphs("\u{A9}\u{FE0E}\nA", None)?, [vec![2], vec![0]]);
+    assert_eq!(glyphs("\u{A9}\u{FE0E}A", Some(5))?, [vec![2, 0]]);
+    assert_eq!(lines("C\u{A9}\u{FE0E}A", None)?, [(vec![3, 2, 1], 17.0)]);
     Ok(())
 }
 

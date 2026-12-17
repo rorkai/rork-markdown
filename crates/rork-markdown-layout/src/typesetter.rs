@@ -88,6 +88,7 @@ use crate::analysis::{Analysis, Analyzer};
 use crate::display_list::{
     Glyph, Line, LineGroupContents, MAX_GLYPHS, MAX_LINES, Run, WritingDirection,
 };
+use crate::font::is_variation_selector;
 use crate::shape::{self, FontInstance, SegmentProperties, ShapedGlyph};
 
 /// A stretch of a paragraph's text that has one font instance and one text style.
@@ -206,8 +207,6 @@ pub struct Typesetter {
     analysis: Analysis,
     content_ends: Vec<u32>,
     items: Vec<Item>,
-    selector_fonts: Vec<Option<FontInstance>>,
-    after_selectors: Vec<Range<u32>>,
     glyphs: Vec<ShapedGlyph>,
     boundaries: Vec<Boundary>,
     endable: Vec<usize>,
@@ -309,8 +308,8 @@ impl Typesetter {
             return Err(Error::InvalidRuns);
         }
         self.find_content_ends(text, length);
-        self.find_after_selectors(text, fonts);
         self.itemize(text, runs, length);
+        self.find_selectors(text, fonts);
         self.shape_items(text, fonts, length)?;
         self.find_endable();
         self.end_widths.clear();
@@ -377,48 +376,34 @@ impl Typesetter {
         self.content_ends.push(content_end);
     }
 
-    /// Records the font that each font in `fonts` becomes after a variation selector, as
-    /// [`Font::after_variation_selector`](crate::font::Font::after_variation_selector) describes,
-    /// and, when any font changes there, the text from the grapheme cluster of each TextKit 2
-    /// paragraph's first variation selector to the paragraph's end.
-    fn find_after_selectors(&mut self, text: &str, fonts: &[FontInstance]) {
-        self.selector_fonts.clear();
-        self.selector_fonts.extend(fonts.iter().map(|instance| {
-            instance
-                .font
-                .after_variation_selector()
-                .map(|font| FontInstance {
-                    font,
-                    point_size: instance.point_size,
-                })
-        }));
-        self.after_selectors.clear();
-        if self.selector_fonts.iter().all(Option::is_none) {
+    /// Records where each item's first variation selector lies and which items come after one in
+    /// their TextKit 2 paragraph, in text of the same font instance, when a font reads a symbol
+    /// subtable, where that changes the glyphs, as [`shape::shape`] describes.
+    fn find_selectors(&mut self, text: &str, fonts: &[FontInstance]) {
+        if !fonts
+            .iter()
+            .any(|instance| instance.font.has_symbol_subtable())
+        {
             return;
         }
-        let mut first = None;
-        for (index, character) in text.char_indices() {
-            if first.is_none()
-                && matches!(character, '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}')
-            {
-                let mut start = index;
-                for (before, _) in text[..index].char_indices().rev() {
-                    if self.analysis.is_grapheme_boundary(offset_of(start)) {
-                        break;
-                    }
-                    start = before;
-                }
-                first = Some(offset_of(start));
+        let mut seen = false;
+        let mut previous_font = None;
+        for item in &mut self.items {
+            let range = bytes(&item.range);
+            let starts_paragraph = text[..range.start]
+                .chars()
+                .next_back()
+                .is_none_or(|before| matches!(before, '\n' | '\r' | '\u{2029}'));
+            if starts_paragraph || previous_font != Some(item.font) {
+                seen = false;
             }
-            if matches!(character, '\n' | '\r' | '\u{2029}')
-                && let Some(start) = first.take()
-            {
-                self.after_selectors
-                    .push(start..offset_of(index + character.len_utf8()));
-            }
-        }
-        if let Some(start) = first {
-            self.after_selectors.push(start..offset_of(text.len()));
+            item.after_selector = seen;
+            item.first_selector = text[range]
+                .char_indices()
+                .find(|&(_, character)| is_variation_selector(character))
+                .map_or(u32::MAX, |(index, _)| item.range.start + offset_of(index));
+            seen |= item.first_selector != u32::MAX;
+            previous_font = Some(item.font);
         }
     }
 
@@ -427,10 +412,7 @@ impl Typesetter {
     /// of UAX #9, such as a tab. Adjacent style runs with the same font and style count as one,
     /// so that a boundary between them changes no glyphs. Shaping then never joins a mark to the separator before it,
     /// which would put the mark in the separator's cluster although a grapheme cluster ends
-    /// after the separator. An item in a font that reads characters differently after a
-    /// variation selector also ends before the character where that starts, and the items after
-    /// it in the paragraph shape in the font that
-    /// [`Font::after_variation_selector`](crate::font::Font::after_variation_selector) gives.
+    /// after the separator.
     fn itemize(&mut self, text: &str, runs: &[StyleRun], length: u32) {
         self.items.clear();
         let levels = self.analysis.level_runs();
@@ -446,7 +428,6 @@ impl Typesetter {
             .match_indices(['\t', '\u{0B}', '\u{1C}', '\u{1D}', '\u{1E}', '\u{1F}'])
             .map(|(index, separator)| offset_of(index + separator.len()))
             .peekable();
-        let mut after_selectors = self.after_selectors.iter().peekable();
         let (mut run, mut level, mut script) = (0, 0, 0);
         let (mut start, mut style_end) = (0, 0);
         while start < length {
@@ -464,10 +445,6 @@ impl Typesetter {
             }
             while mandatory.next_if(|&offset| offset <= start).is_some() {}
             while separators.next_if(|&offset| offset <= start).is_some() {}
-            while after_selectors
-                .next_if(|range| range.end <= start)
-                .is_some()
-            {}
             let (Some(style_run), Some(level_run), Some(script_run)) =
                 (runs.get(run), levels.get(level), scripts.get(script))
             else {
@@ -480,25 +457,16 @@ impl Typesetter {
                     .last()
                     .map_or(length, |last| last.range.end);
             }
-            let changes = self
-                .selector_fonts
-                .get(usize::from(style_run.font))
-                .is_some_and(Option::is_some);
-            let (after_selector, selector_end) = match after_selectors.peek() {
-                Some(range) if changes && range.start <= start => (true, range.end),
-                Some(range) if changes => (false, range.start),
-                _ => (false, length),
-            };
             let end = style_end
                 .min(level_run.range.end)
                 .min(script_run.range.end)
                 .min(mandatory.peek().copied().unwrap_or(length))
-                .min(separators.peek().copied().unwrap_or(length))
-                .min(selector_end);
+                .min(separators.peek().copied().unwrap_or(length));
             self.items.push(Item {
                 range: start..end,
                 font: style_run.font,
-                after_selector,
+                after_selector: false,
+                first_selector: u32::MAX,
                 style: style_run.style,
                 level: level_run.level,
                 script: script_run.script,
@@ -525,10 +493,10 @@ impl Typesetter {
             let start = self.glyphs.len();
             let shaped_end = line_break_start(text, &item.range);
             shape::shape(
-                item.instance(fonts, &self.selector_fonts),
+                &fonts[usize::from(item.font)],
                 text,
                 bytes(&(item.range.start..shaped_end)),
-                &item.properties(),
+                &item.properties(item.range.start),
                 &mut self.glyphs,
             )
             .map_err(shaping_error)?;
@@ -1153,7 +1121,7 @@ impl Typesetter {
             shape_alone(
                 &self.items,
                 text,
-                (fonts, &self.selector_fonts),
+                fonts,
                 start..beyond,
                 &mut self.window_glyphs,
             )?;
@@ -1197,13 +1165,7 @@ impl Typesetter {
         range: Range<u32>,
         content_end: u32,
     ) -> Result<f64, Error> {
-        shape_alone(
-            &self.items,
-            text,
-            (fonts, &self.selector_fonts),
-            range,
-            &mut self.edge_glyphs,
-        )?;
+        shape_alone(&self.items, text, fonts, range, &mut self.edge_glyphs)?;
         Ok(content_width(&self.edge_glyphs, content_end))
     }
 
@@ -1356,6 +1318,7 @@ impl Typesetter {
                 direction: WritingDirection::LeftToRight,
                 script: *b"Zyyy",
                 language: None,
+                after_variation_selector: false,
             };
             let mut glyphs = Vec::new();
             for hyphen in ["\u{2010}", "-"] {
@@ -1440,10 +1403,10 @@ impl Typesetter {
             let glyphs = if reshape {
                 let first_glyph = self.reshaped.len();
                 shape::shape(
-                    item.instance(fonts, &self.selector_fonts),
+                    &fonts[usize::from(item.font)],
                     text,
                     bytes(&(start..line_break_start(text, &(start..end)))),
-                    &item.properties(),
+                    &item.properties(start),
                     &mut self.reshaped,
                 )
                 .map_err(shaping_error)?;
@@ -2065,7 +2028,11 @@ struct EndWidth {
 struct Item {
     range: Range<u32>,
     font: u16,
+    /// Whether a variation selector comes before the item in its TextKit 2 paragraph, in text of
+    /// the same font instance.
     after_selector: bool,
+    /// The offset of the item's first variation selector, or `u32::MAX` when it holds none.
+    first_selector: u32,
     style: u16,
     level: u8,
     script: [u8; 4],
@@ -2073,22 +2040,8 @@ struct Item {
 }
 
 impl Item {
-    /// Returns the font instance that shapes the item, which is its font in `fonts`, or the one
-    /// in `selector_fonts` when the item comes after a variation selector.
-    fn instance<'a>(
-        &self,
-        fonts: &'a [FontInstance],
-        selector_fonts: &'a [Option<FontInstance>],
-    ) -> &'a FontInstance {
-        let font = usize::from(self.font);
-        selector_fonts
-            .get(font)
-            .and_then(Option::as_ref)
-            .filter(|_| self.after_selector)
-            .unwrap_or(&fonts[font])
-    }
-
-    fn properties(&self) -> SegmentProperties<'static> {
+    /// Returns the segment properties of the item's text from `start` on.
+    fn properties(&self, start: u32) -> SegmentProperties<'static> {
         SegmentProperties {
             direction: if is_right_to_left(self.level) {
                 WritingDirection::RightToLeft
@@ -2097,6 +2050,7 @@ impl Item {
             },
             script: self.script,
             language: None,
+            after_variation_selector: self.after_selector || self.first_selector < start,
         }
     }
 }
@@ -2640,14 +2594,12 @@ fn group_clusters(
     }
 }
 
-/// Shapes `range` on its own into `glyphs`, replacing what they held, with the font instance and
-/// properties of the item in `items` that holds it, and leaves out the characters at its end that
-/// end a line. `fonts` holds the font instances and the ones they become after a variation
-/// selector.
+/// Shapes `range` on its own into `glyphs`, replacing what they held, with the properties of the
+/// item in `items` that holds it, and leaves out the characters at its end that end a line.
 fn shape_alone(
     items: &[Item],
     text: &str,
-    fonts: (&[FontInstance], &[Option<FontInstance>]),
+    fonts: &[FontInstance],
     range: Range<u32>,
     glyphs: &mut Vec<ShapedGlyph>,
 ) -> Result<(), Error> {
@@ -2656,10 +2608,10 @@ fn shape_alone(
         return Ok(());
     };
     shape::shape(
-        item.instance(fonts.0, fonts.1),
+        &fonts[usize::from(item.font)],
         text,
         bytes(&(range.start..line_break_start(text, &range))),
-        &item.properties(),
+        &item.properties(range.start),
         glyphs,
     )
     .map_err(shaping_error)
