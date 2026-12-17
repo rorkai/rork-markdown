@@ -11,6 +11,7 @@ mod conventional_commit;
 mod finding;
 mod fuzz;
 mod markdown;
+mod notices;
 mod prose;
 mod pull_request;
 mod repository;
@@ -23,6 +24,7 @@ mod test_support;
 mod text;
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::{env, fs};
 
@@ -59,6 +61,10 @@ Commands:
                             Character Database and from the HTML Standard's entities.json to the
                             file that --output names, as make tables does after it downloads the
                             pinned data.
+  notices <notice>          Write the notice file to the file that --output names, keeping the
+                            part of <notice> that is written by hand and adding the license
+                            files of every crate that the C library compiles in, as make
+                            notices does.
 
 Options:
   --root <directory>        Read file contents from this directory instead of the working
@@ -146,6 +152,7 @@ fn run(arguments: &Arguments) -> Result<u8, String> {
             Ok(check_spec(&read_text(commonmark)?, &read_text(gfm)?))
         }
         "tables" => write_tables(arguments),
+        "notices" => write_notices(arguments),
         "fuzz" => fuzz::run(&arguments.options, paths),
         _ => Err(USAGE.to_owned()),
     }
@@ -295,6 +302,31 @@ fn write_tables(arguments: &Arguments) -> Result<u8, String> {
         grapheme_breaks: &read_text(grapheme_breaks)?,
     })?;
     fs::write(output, module).map_err(|error| format!("{output} cannot be written: {error}"))?;
+    Ok(0)
+}
+
+fn write_notices(arguments: &Arguments) -> Result<u8, String> {
+    let ([current], Some(output)) = (
+        arguments.positional.as_slice(),
+        arguments.options.get("--output"),
+    ) else {
+        return Err(USAGE.to_owned());
+    };
+    let cargo = env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
+    let workspace = env::current_dir()
+        .and_then(fs::canonicalize)
+        .map_err(|error| format!("The current directory cannot be read: {error}"))?;
+    let cargo_home = env::var_os("CARGO_HOME")
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".cargo")))
+        .ok_or("Neither CARGO_HOME nor HOME is set, so Cargo's registry cannot be found.")?;
+    let notice = notices::notice(
+        &read_text(current)?,
+        &cargo,
+        &workspace,
+        &cargo_home.join("registry").join("src"),
+    )?;
+    fs::write(output, notice).map_err(|error| format!("{output} cannot be written: {error}"))?;
     Ok(0)
 }
 

@@ -1,4 +1,5 @@
 import CRorkMarkdown
+import CoreText
 import Darwin
 
 /// What one export did when it panicked, compared with what the export promises for a panic.
@@ -22,11 +23,16 @@ enum PanicChecks {
         [abiVersion(), create()]
             + parserCalls.map { poisoningCall(named: $0.name, $0.call) }
             + [bufferBytes(), bufferFree(), lastError(), free()]
+            + [fontStateCreate(), fontStateAddFont(), displayListCreate()]
+            + [displayListLineGroupCount(), displayListLineGroupBytes(), displayListFree()]
+            + [fontStateFree()]
     }
 
     private typealias ParserCall = (OpaquePointer?, inout OpaquePointer?) -> RmdStatus
 
     private static let text: [UInt8] = Array("Hello, *world*".utf8)
+
+    private static let paragraph: [UInt8] = Array("Hello, world".utf8)
 
     private static var unwritten: OpaquePointer? { OpaquePointer(bitPattern: 0x10) }
 
@@ -213,6 +219,225 @@ enum PanicChecks {
         return check.result
     }
 
+    private static func fontStateCreate() -> PanicCheck {
+        var check = Expectations(export: "rmd_font_state_create")
+        var state = unwritten
+        let status = panicking(in: check.export) { rmd_font_state_create(&state) }
+        check.expect(status, RMD_PANIC)
+        check.expect(state == nil, "left a font state in its output")
+        check.expect(rmd_font_state_create(&state) == RMD_OK, "failed once the panic was over")
+        check.expect(
+            rmd_font_state_free(&state) == RMD_OK,
+            "made a font state that rmd_font_state_free refused"
+        )
+        return check.result
+    }
+
+    private static func fontStateAddFont() -> PanicCheck {
+        var check = Expectations(export: "rmd_font_state_add_font")
+        var state: OpaquePointer?
+        guard rmd_font_state_create(&state) == RMD_OK else {
+            return check.failing("rmd_font_state_create failed before the check")
+        }
+        var source = systemFontSource()
+        var index: UInt16 = 99
+        let status = panicking(in: check.export) {
+            rmd_font_state_add_font(state, &source, 17, nil, 0, &index)
+        }
+        check.expect(status, RMD_PANIC)
+        check.expect(index == 0, "left the index \(index) in its output")
+        var later = systemFontSource()
+        check.expect(
+            rmd_font_state_add_font(state, &later, 17, nil, 0, &index) == RMD_OK && index == 0,
+            "kept the font it panicked on or refused the next one"
+        )
+        var displayList: OpaquePointer?
+        check.expect(
+            layOut(state, into: &displayList) == RMD_OK,
+            "left a font state that could not lay out"
+        )
+        _ = rmd_display_list_free(&displayList)
+        check.expect(
+            rmd_font_state_free(&state) == RMD_OK,
+            "left a font state that rmd_font_state_free refused"
+        )
+        return check.result
+    }
+
+    private static func displayListCreate() -> PanicCheck {
+        var check = Expectations(export: "rmd_display_list_create")
+        var state = fontState()
+        guard state != nil else {
+            return check.failing("could not add a font before the check")
+        }
+        var displayList = unwritten
+        let status = panicking(in: check.export) { layOut(state, into: &displayList) }
+        check.expect(status, RMD_PANIC)
+        check.expect(displayList == nil, "left a display list in its output")
+        check.expect(
+            layOut(state, into: &displayList) == RMD_OK && displayList != nil,
+            "left a font state that could not lay out"
+        )
+        _ = rmd_display_list_free(&displayList)
+        _ = rmd_font_state_free(&state)
+        return check.result
+    }
+
+    private static func displayListLineGroupCount() -> PanicCheck {
+        var check = Expectations(export: "rmd_display_list_line_group_count")
+        var displayList = laidOutDisplayList()
+        guard displayList != nil else {
+            return check.failing("could not lay out a paragraph before the check")
+        }
+        var count = 99
+        let status = panicking(in: check.export) {
+            rmd_display_list_line_group_count(displayList, &count)
+        }
+        check.expect(status, RMD_PANIC)
+        check.expect(count == 0, "left the count \(count) in its output")
+        check.expect(
+            rmd_display_list_line_group_count(displayList, &count) == RMD_OK && count == 1,
+            "counted \(count) line groups once the panic was over"
+        )
+        _ = rmd_display_list_free(&displayList)
+        return check.result
+    }
+
+    private static func displayListLineGroupBytes() -> PanicCheck {
+        var check = Expectations(export: "rmd_display_list_line_group_bytes")
+        var displayList = laidOutDisplayList()
+        guard displayList != nil else {
+            return check.failing("could not lay out a paragraph before the check")
+        }
+        var bytes = UnsafePointer<UInt8>(bitPattern: 0x10)
+        var length = 99
+        let status = panicking(in: check.export) {
+            rmd_display_list_line_group_bytes(displayList, 0, &bytes, &length)
+        }
+        check.expect(status, RMD_PANIC)
+        check.expect(bytes == nil && length == 0, "left \(length) bytes in its outputs")
+        check.expect(
+            rmd_display_list_line_group_bytes(displayList, 0, &bytes, &length) == RMD_OK
+                && bytes != nil && length >= 48,
+            "left a line group that could not be read once the panic was over"
+        )
+        _ = rmd_display_list_free(&displayList)
+        return check.result
+    }
+
+    private static func displayListFree() -> PanicCheck {
+        var check = Expectations(export: "rmd_display_list_free")
+        var displayList = laidOutDisplayList()
+        guard displayList != nil else {
+            return check.failing("could not lay out a paragraph before the check")
+        }
+        let status = panicking(in: check.export) { rmd_display_list_free(&displayList) }
+        check.expect(status, RMD_PANIC)
+        check.expect(displayList == nil, "left the caller's display list pointer set")
+        check.expect(rmd_display_list_free(&displayList) == RMD_OK, "failed on a cleared pointer")
+        return check.result
+    }
+
+    private static func fontStateFree() -> PanicCheck {
+        var check = Expectations(export: "rmd_font_state_free")
+        var state = fontState()
+        var displayList: OpaquePointer?
+        guard state != nil, layOut(state, into: &displayList) == RMD_OK else {
+            return check.failing("could not lay out a paragraph before the check")
+        }
+        let status = panicking(in: check.export) { rmd_font_state_free(&state) }
+        check.expect(status, RMD_PANIC)
+        check.expect(state == nil, "left the caller's font state pointer set")
+        check.expect(rmd_font_state_free(&state) == RMD_OK, "failed on a cleared pointer")
+        var count = 0
+        check.expect(
+            rmd_display_list_line_group_count(displayList, &count) == RMD_OK && count == 1,
+            "left a display list from the freed font state that could not be read"
+        )
+        _ = rmd_display_list_free(&displayList)
+        return check.result
+    }
+
+    /// Returns a source that reads the tables of the system font through `CTFontCopyTable`, and
+    /// whose context is a retained `CTFont`.
+    private static func systemFontSource() -> RmdFontSource {
+        let font = CTFontCreateUIFontForLanguage(.system, 17, nil)
+        return RmdFontSource(
+            context: font.map { Unmanaged.passRetained($0).toOpaque() },
+            copy_table: { context, tag, table in
+                guard let context, let table else {
+                    return
+                }
+                let font = Unmanaged<CTFont>.fromOpaque(context).takeUnretainedValue()
+                guard let data = CTFontCopyTable(font, tag, []) else {
+                    return
+                }
+                table.pointee = RmdFontTable(
+                    bytes: CFDataGetBytePtr(data),
+                    len: CFDataGetLength(data),
+                    owner: Unmanaged.passRetained(data).toOpaque()
+                )
+            },
+            release_table: { owner in
+                if let owner {
+                    Unmanaged<CFData>.fromOpaque(owner).release()
+                }
+            },
+            release_context: { context in
+                if let context {
+                    Unmanaged<CTFont>.fromOpaque(context).release()
+                }
+            }
+        )
+    }
+
+    /// Returns a font state that holds the system font at index 0, or nil when either call fails.
+    private static func fontState() -> OpaquePointer? {
+        var state: OpaquePointer?
+        guard rmd_font_state_create(&state) == RMD_OK else {
+            return nil
+        }
+        var source = systemFontSource()
+        var index: UInt16 = 99
+        guard rmd_font_state_add_font(state, &source, 17, nil, 0, &index) == RMD_OK, index == 0
+        else {
+            _ = rmd_font_state_free(&state)
+            return nil
+        }
+        return state
+    }
+
+    /// Returns the display list of the paragraph, laid out with a font state that is freed
+    /// before the call returns.
+    private static func laidOutDisplayList() -> OpaquePointer? {
+        var state = fontState()
+        defer { _ = rmd_font_state_free(&state) }
+        var displayList: OpaquePointer?
+        return layOut(state, into: &displayList) == RMD_OK ? displayList : nil
+    }
+
+    private static func layOut(
+        _ state: OpaquePointer?,
+        into displayList: inout OpaquePointer?
+    ) -> RmdStatus {
+        let runs = [RmdStyleRun(start: 0, end: UInt32(paragraph.count), font: 0, style: 0)]
+        var style = RmdParagraphStyle(
+            width: 200,
+            direction: RMD_WRITING_DIRECTION_NATURAL,
+            minimum_line_height: 0,
+            line_spacing: 0
+        )
+        return rmd_display_list_create(
+            state,
+            paragraph,
+            paragraph.count,
+            runs,
+            runs.count,
+            &style,
+            &displayList
+        )
+    }
+
     private static func panicking<Result>(in export: String, _ body: () -> Result) -> Result {
         setenv(variable, export, 1)
         defer { unsetenv(variable) }
@@ -271,6 +496,7 @@ func describe(_ status: RmdStatus) -> String {
     case RMD_POISONED: "RMD_POISONED"
     case RMD_PANIC: "RMD_PANIC"
     case RMD_UNSUPPORTED: "RMD_UNSUPPORTED"
+    case RMD_LAYOUT_FAILED: "RMD_LAYOUT_FAILED"
     default: "status \(status)"
     }
 }

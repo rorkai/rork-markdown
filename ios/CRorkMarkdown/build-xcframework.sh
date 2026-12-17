@@ -59,4 +59,5 @@ xcodebuild -create-xcframework \
     -library "$build/slices/simulator/librork_markdown.a" -headers "$build/headers" \
     -library "$build/slices/catalyst/librork_markdown.a" -headers "$build/headers" \
     -output "$build/CRorkMarkdown.xcframework" > /dev/null
+cp LICENSE NOTICE "$build/CRorkMarkdown.xcframework/"
 echo "Built $build/CRorkMarkdown.xcframework. Each of its libraries exports only the $count functions of the C API."

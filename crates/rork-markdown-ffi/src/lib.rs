@@ -4,27 +4,35 @@
 //! applies the patches that the parser returns. Every patch and every export comes back in a
 //! buffer that owns its bytes until the host frees it.
 //!
-//! Every symbol starts with the prefix rmd. A function that acts on a parser or a buffer is named
-//! `rmd_parser_<verb>` or `rmd_buffer_<verb>`. `rmd_parser_create` creates a parser, and
-//! `rmd_parser_free` and `rmd_buffer_free` free the two kinds of object that a host owns.
+//! A host lays out each paragraph into a display list, with the fonts that it adds to a font
+//! state, and draws the display list's line groups, whose bytes `docs/DisplayList.md` specifies.
 //!
-//! An export borrows its pointer inputs only while it runs and keeps no pointer to them. The two
-//! free functions are the exception, because they take ownership of the object that their
-//! argument points to. A parser or a buffer that a call returns with `RMD_OK` belongs to the
-//! host, and the call's documentation names the function that frees it. The bytes that
-//! `rmd_buffer_bytes` returns stay the buffer's, and they are valid until the host frees it.
+//! Every symbol starts with the prefix rmd. A function that acts on an object is named
+//! `rmd_<object>_<verb>`, such as `rmd_parser_append`. A host creates a parser, a font state or a
+//! display list with its `_create` function, and frees it, like the buffers that a parser returns,
+//! with its `_free` function.
+//!
+//! An export borrows its pointer inputs only while it runs and keeps no pointer to them. The free
+//! functions are the exception, because they take ownership of the object that their argument
+//! points to, and so is `rmd_font_state_add_font`, which takes ownership of its source's context.
+//! An object that a call returns with `RMD_OK` belongs to the host, and the call's documentation
+//! names the function that frees it. The bytes that `rmd_buffer_bytes` and
+//! `rmd_display_list_line_group_bytes` return stay their object's, and they are valid until the
+//! host frees it.
 //!
 //! Every export except `rmd_abi_version` returns a status code. Before an export does anything
 //! else, it sets each output pointer and length to null or zero, so an output the call did not
-//! produce is always empty. `rmd_buffer_free` and `rmd_parser_free` take the address of the
-//! caller's pointer instead, and they set that pointer to null. The byte array that a caller
-//! passes to `rmd_parser_last_error` is written only when the whole message fits.
+//! produce is always empty. A free function takes the address of the caller's pointer instead,
+//! and it sets that pointer to null. The byte array that a caller passes to
+//! `rmd_parser_last_error` is written only when the whole message fits.
 //!
 //! A parser allows one buffer out at a time, so a call that would return a second one returns
 //! `RMD_BUSY` until the host frees the first. Each export catches a panic inside itself and
 //! returns `RMD_PANIC` with empty outputs, so a panic never unwinds into the caller. A panic in a
 //! call that takes a parser poisons that parser. A parser is not thread-safe. The host calls it
-//! from one thread at a time.
+//! from one thread at a time. Every call that takes a font state or a display list, except its
+//! free function, may run on several threads at once. A panic leaves either one usable, because a
+//! layout that panics drops the scratch memory it used.
 //!
 //! `rmd_parser_export` checks its arguments and returns `RMD_UNSUPPORTED`, because the core cannot
 //! export yet.
@@ -32,9 +40,9 @@
 //! With the `panic-injection` feature, an export panics while the `RMD_INJECT_PANIC` environment
 //! variable holds its name, such as `rmd_parser_append`. The panic comes where the export's own
 //! work begins, after it has cleared its outputs and checked its arguments. `rmd_parser_create`
-//! panics after it allocates the parser, and `rmd_buffer_free` and `rmd_parser_free` panic after
-//! they have taken the caller's pointer and before they drop what it pointed to. A build without
-//! the feature holds no injection code.
+//! and `rmd_font_state_create` panic after they allocate their object, and each free function
+//! panics after it has taken the caller's pointer and before it drops what it pointed to. A build
+//! without the feature holds no injection code.
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -48,6 +56,16 @@ use rork_markdown_core::{MathDelimiters, Parser};
 
 #[cfg(feature = "panic-injection")]
 mod injection;
+mod layout;
+
+pub use layout::{
+    RMD_WRITING_DIRECTION_LEFT_TO_RIGHT, RMD_WRITING_DIRECTION_NATURAL,
+    RMD_WRITING_DIRECTION_RIGHT_TO_LEFT, RmdCopyTableCallback, RmdDisplayList, RmdFontSource,
+    RmdFontState, RmdFontTable, RmdParagraphStyle, RmdReleaseCallback, RmdStyleRun, RmdVariation,
+    RmdWritingDirection, rmd_display_list_create, rmd_display_list_free,
+    rmd_display_list_line_group_bytes, rmd_display_list_line_group_count, rmd_font_state_add_font,
+    rmd_font_state_create, rmd_font_state_free,
+};
 
 #[cfg(feature = "panic-injection")]
 use injection::panic_if_selected;
@@ -84,6 +102,9 @@ pub const RMD_PANIC: RmdStatus = 6_u32;
 /// This build does not implement the export or the option. The parser is unchanged, and the call's
 /// output pointers and lengths are empty.
 pub const RMD_UNSUPPORTED: RmdStatus = 7_u32;
+
+/// The layout could not shape the text or place its glyphs, and the call's outputs are empty.
+pub const RMD_LAYOUT_FAILED: RmdStatus = 8_u32;
 
 /// The version of this C ABI, which `rmd_abi_version` returns.
 ///
@@ -180,6 +201,13 @@ enum Function {
     BufferFree,
     LastError,
     Free,
+    FontStateCreate,
+    FontStateAddFont,
+    FontStateFree,
+    DisplayListCreate,
+    DisplayListLineGroupCount,
+    DisplayListLineGroupBytes,
+    DisplayListFree,
 }
 
 /// Returns the version of this C ABI.
@@ -756,6 +784,13 @@ impl Function {
             Self::BufferFree => "rmd_buffer_free",
             Self::LastError => "rmd_parser_last_error",
             Self::Free => "rmd_parser_free",
+            Self::FontStateCreate => "rmd_font_state_create",
+            Self::FontStateAddFont => "rmd_font_state_add_font",
+            Self::FontStateFree => "rmd_font_state_free",
+            Self::DisplayListCreate => "rmd_display_list_create",
+            Self::DisplayListLineGroupCount => "rmd_display_list_line_group_count",
+            Self::DisplayListLineGroupBytes => "rmd_display_list_line_group_bytes",
+            Self::DisplayListFree => "rmd_display_list_free",
         }
     }
 }

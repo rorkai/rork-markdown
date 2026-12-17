@@ -60,6 +60,7 @@ ENTITIES := .build/tables/html-build-$(ENTITIES_COMMIT)/entities.json
 ENTITIES_SHA256 := d741d877ac77c4194c4ad526b5b4a19aef8dfe411ab840a466891cdbb9f362e6
 TABLE_DATA := $(CATEGORIES) $(CASE_FOLDING) $(ENTITIES) $(GRAPHEME_BREAKS)
 TABLES := crates/rork-markdown-core/src/characters/tables.rs
+NOTICES_BUILD := .build/notices
 VERIFY_SPEC = @echo "$(SPEC_SHA256)  $(SPEC)" | shasum -a 256 --check --status || { rm -f "$(SPEC)"; echo "$(SPEC) did not match the pinned CommonMark spec, so it was removed. Run make $@ again to download it." >&2; exit 1; }
 FUZZ_ARGUMENTS ?= --cases 1000
 FUZZ_OUTPUT := .build/fuzz
@@ -76,7 +77,7 @@ SIMULATOR ?= $(NEWEST_IPHONE)
 BENCHMARK_ARGUMENTS ?=
 BENCHMARK_CORE_ARGUMENTS ?=
 
-.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures documents check-rust check-spec check-header-import check-panics test-build check-abi-build check-abi check-link-build check-link check-android check xcframework benchmark-build benchmark benchmark-core demo-build demo fuzz miri tables check-tables
+.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures documents check-rust check-spec check-header-import check-panics test-build check-abi-build check-abi check-link-build check-link check-android check xcframework benchmark-build benchmark benchmark-core demo-build demo fuzz miri tables check-tables notices check-notices
 
 setup:
 	mise install
@@ -149,7 +150,7 @@ fixtures:
 documents:
 	$(CARGO) run --quiet --locked --package rork-markdown-benchmark --bin documents
 
-check-rust: check-spec check-tables
+check-rust: check-spec check-tables check-notices
 	$(CARGO) fmt --all --check
 	$(CARGO) clippy --workspace --all-targets --locked -- -D warnings
 	$(CARGO) clippy -p $(FFI_CRATE) --all-targets --locked --features panic-injection -- -D warnings
@@ -192,6 +193,12 @@ tables: $(TABLE_DATA)
 
 check-tables: $(TABLE_DATA)
 	@generated=$$(mktemp) && trap 'rm -f "$$generated"' EXIT && $(XTASK) tables $(TABLE_DATA) --output "$$generated" && cmp -s "$$generated" $(TABLES) || { echo "$(TABLES) does not match its generator. Run make tables and commit the result." >&2; exit 1; }
+
+notices:
+	$(XTASK) notices NOTICE --output NOTICE
+
+check-notices:
+	@mkdir -p $(NOTICES_BUILD) && $(XTASK) notices NOTICE --output $(NOTICES_BUILD)/NOTICE && { cmp -s $(NOTICES_BUILD)/NOTICE NOTICE || { echo "NOTICE does not match the crates that the C library compiles in. Run make notices and commit the result." >&2; exit 1; }; }
 
 fuzz: $(SPEC)
 	$(VERIFY_SPEC)
