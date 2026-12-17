@@ -262,7 +262,6 @@ fn properties(direction: WritingDirection, script: [u8; 4]) -> SegmentProperties
         direction,
         script,
         language: None,
-        after_variation_selector: false,
     }
 }
 
@@ -481,31 +480,6 @@ fn a_right_to_left_mark_that_starts_a_line_is_unsafe_to_concatenate_up_to_visibl
         ]
     );
     assert_eq!(flags("\u{301}  "), [(0, true), (2, true), (3, true)]);
-}
-
-#[test]
-fn a_symbol_font_reads_latin_1_by_its_own_code_after_a_variation_selector() {
-    let font = font(character_map(&[((3, 0), format_4(0xA9, 2))]), Vec::new())
-        .expect("the font has a character map");
-    let instance = FontInstance {
-        font,
-        point_size: 10.0,
-    };
-    let ids = |text: &str, after_variation_selector: bool| {
-        let properties = SegmentProperties {
-            after_variation_selector,
-            ..properties(WritingDirection::LeftToRight, *b"Zyyy")
-        };
-        let mut glyphs = Vec::new();
-        shape(&instance, text, 0..text.len(), &properties, &mut glyphs).expect("the text shapes");
-        glyphs.iter().map(|glyph| glyph.id).collect::<Vec<_>>()
-    };
-    assert_eq!(
-        (ids("\u{A9}", false), ids("\u{A9}", true)),
-        (vec![0], vec![2])
-    );
-    assert_eq!(ids("\u{A9}\u{FE0E}\u{A9}", false), [2, 2]);
-    assert_eq!(ids("\u{A9}\u{A9}\u{FE0F}\u{A9}", false), [0, 0, 2]);
 }
 
 #[test]

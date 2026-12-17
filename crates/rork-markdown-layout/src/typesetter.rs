@@ -88,7 +88,6 @@ use crate::analysis::{Analysis, Analyzer};
 use crate::display_list::{
     Glyph, Line, LineGroupContents, MAX_GLYPHS, MAX_LINES, Run, WritingDirection,
 };
-use crate::font::is_variation_selector;
 use crate::shape::{self, FontInstance, SegmentProperties, ShapedGlyph};
 
 /// A stretch of a paragraph's text that has one font instance and one text style.
@@ -309,7 +308,6 @@ impl Typesetter {
         }
         self.find_content_ends(text, length);
         self.itemize(text, runs, length);
-        self.find_selectors(text, fonts);
         self.shape_items(text, fonts, length)?;
         self.find_endable();
         self.end_widths.clear();
@@ -376,37 +374,6 @@ impl Typesetter {
         self.content_ends.push(content_end);
     }
 
-    /// Records where each item's first variation selector lies and which items come after one in
-    /// their TextKit 2 paragraph, in text of the same font instance, when a font reads a symbol
-    /// subtable, where that changes the glyphs, as [`shape::shape`] describes.
-    fn find_selectors(&mut self, text: &str, fonts: &[FontInstance]) {
-        if !fonts
-            .iter()
-            .any(|instance| instance.font.has_symbol_subtable())
-        {
-            return;
-        }
-        let mut seen = false;
-        let mut previous_font = None;
-        for item in &mut self.items {
-            let range = bytes(&item.range);
-            let starts_paragraph = text[..range.start]
-                .chars()
-                .next_back()
-                .is_none_or(|before| matches!(before, '\n' | '\r' | '\u{2029}'));
-            if starts_paragraph || previous_font != Some(item.font) {
-                seen = false;
-            }
-            item.after_selector = seen;
-            item.first_selector = text[range]
-                .char_indices()
-                .find(|&(_, character)| is_variation_selector(character))
-                .map_or(u32::MAX, |(index, _)| item.range.start + offset_of(index));
-            seen |= item.first_selector != u32::MAX;
-            previous_font = Some(item.font);
-        }
-    }
-
     /// Splits the text into items, each with one style run, one level run and one script run,
     /// and ends an item at every mandatory break and after every segment or paragraph separator
     /// of UAX #9, such as a tab. Adjacent style runs with the same font and style count as one,
@@ -465,8 +432,6 @@ impl Typesetter {
             self.items.push(Item {
                 range: start..end,
                 font: style_run.font,
-                after_selector: false,
-                first_selector: u32::MAX,
                 style: style_run.style,
                 level: level_run.level,
                 script: script_run.script,
@@ -496,7 +461,7 @@ impl Typesetter {
                 &fonts[usize::from(item.font)],
                 text,
                 bytes(&(item.range.start..shaped_end)),
-                &item.properties(item.range.start),
+                &item.properties(),
                 &mut self.glyphs,
             )
             .map_err(shaping_error)?;
@@ -1318,7 +1283,6 @@ impl Typesetter {
                 direction: WritingDirection::LeftToRight,
                 script: *b"Zyyy",
                 language: None,
-                after_variation_selector: false,
             };
             let mut glyphs = Vec::new();
             for hyphen in ["\u{2010}", "-"] {
@@ -1406,7 +1370,7 @@ impl Typesetter {
                     &fonts[usize::from(item.font)],
                     text,
                     bytes(&(start..line_break_start(text, &(start..end)))),
-                    &item.properties(start),
+                    &item.properties(),
                     &mut self.reshaped,
                 )
                 .map_err(shaping_error)?;
@@ -2028,11 +1992,6 @@ struct EndWidth {
 struct Item {
     range: Range<u32>,
     font: u16,
-    /// Whether a variation selector comes before the item in its TextKit 2 paragraph, in text of
-    /// the same font instance.
-    after_selector: bool,
-    /// The offset of the item's first variation selector, or `u32::MAX` when it holds none.
-    first_selector: u32,
     style: u16,
     level: u8,
     script: [u8; 4],
@@ -2040,8 +1999,7 @@ struct Item {
 }
 
 impl Item {
-    /// Returns the segment properties of the item's text from `start` on.
-    fn properties(&self, start: u32) -> SegmentProperties<'static> {
+    fn properties(&self) -> SegmentProperties<'static> {
         SegmentProperties {
             direction: if is_right_to_left(self.level) {
                 WritingDirection::RightToLeft
@@ -2050,7 +2008,6 @@ impl Item {
             },
             script: self.script,
             language: None,
-            after_variation_selector: self.after_selector || self.first_selector < start,
         }
     }
 }
@@ -2611,7 +2568,7 @@ fn shape_alone(
         &fonts[usize::from(item.font)],
         text,
         bytes(&(range.start..line_break_start(text, &range))),
-        &item.properties(range.start),
+        &item.properties(),
         glyphs,
     )
     .map_err(shaping_error)

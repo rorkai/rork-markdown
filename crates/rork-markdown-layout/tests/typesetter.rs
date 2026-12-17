@@ -468,36 +468,6 @@ fn sbix(glyph: u16, glyph_count: u16) -> Vec<u8> {
     ])
 }
 
-/// Returns a `cmap` table whose one subtable, a Windows symbol subtable in format 4, maps each
-/// character of `entries` to its glyph.
-fn symbol_character_map(entries: &[(u16, u16)]) -> Vec<u8> {
-    let segments: Vec<(u16, u16)> = entries.iter().copied().chain([(0xFFFF, 0)]).collect();
-    let count = u16::try_from(segments.len()).unwrap_or(0);
-    let column = |value: &dyn Fn(u16, u16) -> u16| -> Vec<u8> {
-        segments
-            .iter()
-            .flat_map(|&(character, glyph)| value(character, glyph).to_be_bytes())
-            .collect()
-    };
-    bytes(&[
-        &0_u16.to_be_bytes(),
-        &1_u16.to_be_bytes(),
-        &3_u16.to_be_bytes(),
-        &0_u16.to_be_bytes(),
-        &12_u32.to_be_bytes(),
-        &4_u16.to_be_bytes(),
-        &(16 + 8 * count).to_be_bytes(),
-        &0_u16.to_be_bytes(),
-        &(2 * count).to_be_bytes(),
-        &[0; 6],
-        &column(&|character, _| character),
-        &0_u16.to_be_bytes(),
-        &column(&|character, _| character),
-        &column(&|character, glyph| glyph.wrapping_sub(character)),
-        &column(&|_, _| 0),
-    ])
-}
-
 /// A font with 5-point letters, digits and spaces, and Hebrew letters.
 fn latin_and_hebrew() -> Result<FontInstance, font::Error> {
     TestFont::new(&[
@@ -567,55 +537,6 @@ fn line_glyphs(groups: &[LineGroupContents]) -> Vec<Vec<u16>> {
             })
         })
         .collect()
-}
-
-#[test]
-fn a_symbol_font_reads_latin_1_by_its_own_code_after_a_variation_selector_in_its_run()
--> Result<(), Box<dyn std::error::Error>> {
-    let font = TestFont::new(&[("A", 500), ("\u{A9}", 600), ("C", 700)])
-        .table(
-            *b"cmap",
-            symbol_character_map(&[(0x41, 1), (0xA9, 2), (0xF043, 3)]),
-        )
-        .table(*b"GPOS", kerning(2, 1, -100))
-        .instance()?;
-    let larger = FontInstance {
-        point_size: 20.0,
-        ..font.clone()
-    };
-    let fonts = [font, larger];
-    let lines = |text: &str, split: Option<u32>| -> Result<Vec<(Vec<u16>, f32)>, Error> {
-        let length = u32::try_from(text.len()).unwrap_or(u32::MAX);
-        let split = split.unwrap_or(length);
-        let runs: Vec<StyleRun> = [(0..split, 0), (split..length, 1)]
-            .into_iter()
-            .filter(|(range, _)| !range.is_empty())
-            .map(|(range, font)| StyleRun {
-                range,
-                font,
-                style: 0,
-            })
-            .collect();
-        let groups = laid_out(text, &runs, &fonts, &ParagraphStyle::default())?;
-        let widths = groups
-            .iter()
-            .flat_map(|group| &group.lines)
-            .map(|line| line.right - line.left);
-        Ok(line_glyphs(&groups).into_iter().zip(widths).collect())
-    };
-    let glyphs = |text: &str, split: Option<u32>| -> Result<Vec<Vec<u16>>, Error> {
-        Ok(lines(text, split)?
-            .into_iter()
-            .map(|(ids, _)| ids)
-            .collect())
-    };
-    assert_eq!(glyphs("A", None)?, [vec![0]]);
-    assert_eq!(glyphs("A\u{A9}\u{FE0E}A", None)?, [vec![0, 2, 1]]);
-    assert_eq!(glyphs("\u{A9}\u{FE0E}\u{2028}A", None)?, [vec![2], vec![1]]);
-    assert_eq!(glyphs("\u{A9}\u{FE0E}\nA", None)?, [vec![2], vec![0]]);
-    assert_eq!(glyphs("\u{A9}\u{FE0E}A", Some(5))?, [vec![2, 0]]);
-    assert_eq!(lines("C\u{A9}\u{FE0E}A", None)?, [(vec![3, 2, 1], 17.0)]);
-    Ok(())
 }
 
 #[test]

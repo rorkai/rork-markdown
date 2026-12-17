@@ -27,7 +27,7 @@ use read_fonts::TableProvider;
 
 use crate::analysis::ends_line;
 use crate::display_list::WritingDirection;
-use crate::font::{Font, is_variation_selector};
+use crate::font::Font;
 
 /// A font at one point size, which shaping uses with the font's default features.
 ///
@@ -44,7 +44,7 @@ pub struct FontInstance {
 }
 
 /// The direction, script and language of the text that one call shapes, which HarfRust calls the
-/// segment properties, and whether a variation selector comes before it.
+/// segment properties.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SegmentProperties<'a> {
     /// The direction of the text, which is the direction of its bidi level.
@@ -56,9 +56,6 @@ pub struct SegmentProperties<'a> {
     /// The language as a BCP 47 tag, such as `"en"` or `"zh-Hans"`, or `None` when it is not
     /// known.
     pub language: Option<&'a str>,
-    /// Whether a variation selector comes before the text in its TextKit 2 paragraph, in text of
-    /// the same font instance, which changes how a symbol subtable reads, as [`shape`] describes.
-    pub after_variation_selector: bool,
 }
 
 /// A glyph that shaping placed.
@@ -199,19 +196,6 @@ impl std::error::Error for Error {}
 /// decides where they go. When such a mark starts a right-to-left line, so are the glyphs of
 /// `range` after it up to and including the character that decides whether it moves.
 ///
-/// A symbol subtable gives a character up to U+00FF only the glyph that it lists 0xF000 higher, as
-/// [`Font::glyph`] describes, until a variation selector from U+FE00 to U+FE0F or from U+E0100 to
-/// U+E01EF comes in the text. From the character before it on, a character that the subtable does
-/// not list there gets the glyph listed under its own code, until the TextKit 2 paragraph or the
-/// text of that font instance ends. A paragraph ends after a line feed, a carriage return or
-/// U+2029. Shaping reads characters that way when `properties` says that a selector came before
-/// `range`, and otherwise from the first selector in `range` on, together with the characters
-/// before it back to the last one that this changes, which Core Text draws in another font. The
-/// base of the selector takes the glyph that [`Font::variation_glyph`] gives it, and counts as
-/// changed only when that is none. Shaping the characters before that point on their own thus
-/// keeps every pair of glyphs that Core Text shapes together. Every rule here follows TextKit 2
-/// on macOS 27.0.1, observed on 2026-12-17.
-///
 /// Each glyph's cluster counts bytes from the start of `text`, not of `range`. An empty range
 /// appends nothing, and so can a range of characters that HarfRust hides, such as a zero-width
 /// non-joiner in a font without a space glyph.
@@ -241,7 +225,6 @@ impl std::error::Error for Error {}
 ///     direction: WritingDirection::LeftToRight,
 ///     script: *b"Latn",
 ///     language: Some("en"),
-///     after_variation_selector: false,
 /// };
 /// let mut glyphs = Vec::new();
 /// shape(&instance, "an apple", 3..8, &properties, &mut glyphs)?;
@@ -257,89 +240,16 @@ pub fn shape(
     glyphs: &mut Vec<ShapedGlyph>,
 ) -> Result<(), Error> {
     let shaped = text.get(range.clone()).ok_or(Error::InvalidRange)?;
+    let base = u32::try_from(range.start).map_err(|_| Error::InvalidRange)?;
     u32::try_from(text.len()).map_err(|_| Error::InvalidRange)?;
     if !instance.point_size.is_finite() || instance.point_size < 0.0 {
         return Err(Error::InvalidPointSize);
     }
+    let script = Script::from_iso15924_tag(Tag::new(&properties.script)).unwrap_or(Script::UNKNOWN);
     if shaped.is_empty() {
         return Ok(());
     }
-    match own_codes_from(&instance.font, shaped, properties.after_variation_selector) {
-        Some(split) if split > 0 && split < shaped.len() => {
-            let start = glyphs.len();
-            let middle = range.start + split;
-            let first = shape_run(
-                instance,
-                text,
-                range.start..middle,
-                properties,
-                false,
-                glyphs,
-            );
-            let shaped = first.and_then(|()| {
-                shape_run(instance, text, middle..range.end, properties, true, glyphs)
-            });
-            if shaped.is_err() {
-                glyphs.truncate(start);
-            }
-            shaped
-        }
-        from => shape_run(instance, text, range, properties, from == Some(0), glyphs),
-    }
-}
 
-/// Returns the byte of `shaped` from which a symbol subtable reads the glyph listed under a
-/// character's own code, as [`shape`] describes, or `None` when shaping reads `shaped` as
-/// [`Font::glyph`] does. A changed character takes the marks and joiners after it along.
-fn own_codes_from(font: &Font, shaped: &str, after_variation_selector: bool) -> Option<usize> {
-    if !font.has_symbol_subtable() {
-        return None;
-    }
-    if after_variation_selector {
-        return Some(0);
-    }
-    let (index, selector) = shaped
-        .char_indices()
-        .find(|&(_, character)| is_variation_selector(character))?;
-    let read_alone = match shaped[..index].char_indices().next_back() {
-        Some((base, character)) if font.variation_glyph(character, selector).is_some() => base,
-        _ => index,
-    };
-    let differs = |character: char| {
-        u32::from(character) <= 0xFF
-            && font.glyph(character) != font.glyph_after_variation_selector(character)
-    };
-    let changed = shaped[..read_alone]
-        .char_indices()
-        .rfind(|&(_, character)| differs(character));
-    Some(changed.map_or(0, |(index, character)| {
-        let end = index + character.len_utf8();
-        let extending: usize = shaped[end..]
-            .chars()
-            .take_while(|&next| {
-                next == '\u{200D}'
-                    || GeneralCategoryGroup::Mark
-                        .contains(CodePointMapData::<GeneralCategory>::new().get(next))
-            })
-            .map(char::len_utf8)
-            .sum();
-        end + extending
-    }))
-}
-
-/// Shapes `range` of `text` as [`shape`] does, reading the glyph listed under a character's own
-/// code in a symbol subtable when `own_codes` is set.
-fn shape_run(
-    instance: &FontInstance,
-    text: &str,
-    range: Range<usize>,
-    properties: &SegmentProperties<'_>,
-    own_codes: bool,
-    glyphs: &mut Vec<ShapedGlyph>,
-) -> Result<(), Error> {
-    let shaped = &text[range.clone()];
-    let base = u32::try_from(range.start).map_err(|_| Error::InvalidRange)?;
-    let script = Script::from_iso15924_tag(Tag::new(&properties.script)).unwrap_or(Script::UNKNOWN);
     let mut buffer = Buffer::new();
     for (offset, character) in shaped.char_indices() {
         let offset = u32::try_from(offset).map_err(|_| Error::InvalidRange)?;
@@ -359,10 +269,7 @@ fn shape_run(
     );
     buffer.set_flags(BufferFlags::PRODUCE_UNSAFE_TO_CONCAT);
 
-    let character_map = CharacterMap {
-        font: &instance.font,
-        own_codes,
-    };
+    let character_map = CharacterMap(&instance.font);
     let units_per_em = instance.font.model().units_per_em().max(1);
     let font = ShaperFont::new(instance.font.model())
         .with_font_funcs(Some(&character_map))
@@ -742,21 +649,12 @@ fn points(subunits: i32, scale: f32) -> f32 {
     subunits as f32 / SUBUNITS as f32 * scale
 }
 
-/// The character map that shaping reads, which is the one that [`Font::glyph`] reads, read as
-/// after a variation selector when `own_codes` is set.
-struct CharacterMap<'a> {
-    font: &'a Font,
-    own_codes: bool,
-}
+/// The character map that shaping reads, which is the one that [`Font::glyph`] reads.
+struct CharacterMap<'a>(&'a Font);
 
 impl FontFuncs for CharacterMap<'_> {
     fn nominal_glyph(&self, _: &ShaperFont<'_, '_>, character: u32) -> Option<GlyphId> {
-        let character = char::from_u32(character)?;
-        let glyph = if self.own_codes {
-            self.font.glyph_after_variation_selector(character)
-        } else {
-            self.font.glyph(character)
-        }?;
+        let glyph = self.0.glyph(char::from_u32(character)?)?;
         Some(GlyphId::from(glyph))
     }
 
@@ -767,7 +665,7 @@ impl FontFuncs for CharacterMap<'_> {
         selector: u32,
     ) -> Option<GlyphId> {
         let glyph = self
-            .font
+            .0
             .variation_glyph(char::from_u32(character)?, char::from_u32(selector)?)?;
         Some(GlyphId::from(glyph))
     }

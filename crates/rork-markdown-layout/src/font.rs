@@ -198,8 +198,12 @@ impl Font {
     /// the key of the character's high byte selects, with the subheader's delta added even to an
     /// entry of 0. A symbol subtable in format 4 gives a character from U+0000 to U+00FF the glyph
     /// that it lists 0xF000 higher and not the one it lists for the character itself, as a Core
-    /// Text line draws it before any variation selector, though `CTFontGetGlyphsForCharacters`
-    /// reads the character's own entry first. A stand-in from the table below reads its own entry first.
+    /// Text line draws it, though `CTFontGetGlyphsForCharacters` reads the character's own entry
+    /// first. A stand-in from the table below reads its own entry first. After a variation selector,
+    /// a Core Text line reads the character's own entry when the subtable lists none 0xF000 higher,
+    /// until a character found 0xF000 higher, the end of the paragraph or a change of font, which
+    /// this method leaves out. No font on macOS 27.0.1 lists such entries apart from the space and
+    /// control characters in Hoefler Text Ornaments.
     ///
     /// Core Text reads all Macintosh subtables together. It first tries the first of the Chinese,
     /// Japanese or Korean ones, or else the last Roman one, or else the first of the others, and
@@ -245,40 +249,14 @@ impl Font {
     /// 2026-12-17.
     #[must_use]
     pub fn glyph(&self, character: char) -> Option<u16> {
-        self.read_glyph(character, false)
-    }
-
-    /// Returns the glyph that a TextKit 2 line draws for `character` after a variation selector,
-    /// as [`shape`](crate::shape::shape) describes, which differs from [`Font::glyph`] only in a
-    /// symbol subtable.
-    pub(crate) fn glyph_after_variation_selector(&self, character: char) -> Option<u16> {
-        self.read_glyph(character, true)
-    }
-
-    /// Returns whether the font reads a symbol subtable, where [`Font::glyph`] and
-    /// [`Font::glyph_after_variation_selector`] can differ.
-    pub(crate) fn has_symbol_subtable(&self) -> bool {
-        matches!(self.subtable, Subtable::Symbol(_))
-    }
-
-    /// Returns the glyph that [`Font::glyph`] gives `character`, reading the entry under the own
-    /// code of a character up to U+00FF in a symbol subtable after its alias when `own_codes` is
-    /// set.
-    fn read_glyph(&self, character: char, own_codes: bool) -> Option<u16> {
-        let code = u32::from(character);
-        let symbol = matches!(self.subtable, Subtable::Symbol(_)) && code <= 0xFF;
-        let listed = if symbol {
-            char::from_u32(code | 0xF000)
-        } else {
-            Some(character)
+        let listed = match self.subtable {
+            Subtable::Symbol(_) if u32::from(character) <= 0xFF => {
+                char::from_u32(u32::from(character) | 0xF000)
+            }
+            _ => Some(character),
         };
         listed
             .and_then(|listed| self.mapped_glyph(listed))
-            .or_else(|| {
-                (symbol && own_codes)
-                    .then(|| self.mapped_glyph(character))
-                    .flatten()
-            })
             .or_else(|| {
                 stand_ins(character)
                     .iter()
@@ -354,39 +332,46 @@ impl Font {
     }
 
     /// Returns the glyph that the font gives the variation sequence of `character` followed by
-    /// `selector`, or `None` when the font does not list the sequence and shaping should draw
-    /// `character` as it draws it alone.
+    /// `selector`, or `None` when the font does not list the sequence.
     ///
     /// A font lists its variation sequences in a format 14 or format 15 subtable of its
     /// character map. When it has both, the format 15 subtable answers. A sequence listed as the
     /// default form gets the glyph that [`Font::glyph`] gives `character`. As there, a glyph
-    /// above 65,535 counts as none. In a symbol subtable, a character before a selector from
-    /// U+FE00 to U+FE0F or from U+E0100 to U+E01EF reads the entry under its own code when the
-    /// subtable lists none 0xF000 higher, as a character after one does, which
-    /// [`shape`](crate::shape::shape) describes. This method gives that glyph even for a sequence
-    /// that the font does not list, apart from one with U+FE0F, which Core Text draws in another
-    /// font whenever the font does not list it.
+    /// above 65,535 counts as none.
+    ///
+    /// Before a selector from U+FE00 to U+FE0F or from U+E0100 to U+E01EF, a Core Text line also
+    /// draws a character up to U+00FF that a symbol subtable lists only under its own code, which
+    /// [`Font::glyph`] leaves out, so this method gives that glyph too, even for a sequence that
+    /// the font does not list. Before U+FE0F, it does so only when the font lists some sequence
+    /// with U+FE0F, as Core Text otherwise draws the character in Apple Color Emoji.
     #[must_use]
     pub fn variation_glyph(&self, character: char, selector: char) -> Option<u16> {
         let cmap = self.font.tables().cmap().ok()?;
-        let listed = cmap
-            .uvs_subtable()
-            .and_then(|(_, sequences)| sequences.map_variant(character, selector));
-        let own_codes = is_variation_selector(selector);
-        match listed {
-            Some(MapVariant::Variant(glyph)) => glyph_id(glyph).filter(|glyph| *glyph != 0),
-            Some(MapVariant::UseDefault) => self.read_glyph(character, own_codes),
-            None if own_codes
-                && selector != '\u{FE0F}'
-                && self.has_symbol_subtable()
-                && u32::from(character) <= 0xFF =>
-            {
-                Some(self.read_glyph(character, true))
-                    .filter(|glyph| *glyph != self.glyph(character))
-                    .flatten()
+        let sequences = cmap.uvs_subtable().map(|(_, sequences)| sequences);
+        let own_code = match sequences
+            .as_ref()
+            .and_then(|sequences| sequences.map_variant(character, selector))
+        {
+            Some(MapVariant::Variant(glyph)) => {
+                return glyph_id(glyph).filter(|glyph| *glyph != 0);
             }
-            None => None,
-        }
+            Some(MapVariant::UseDefault) => true,
+            None if self.glyph(character).is_some() => return None,
+            None if selector == '\u{FE0F}' => sequences.is_some_and(|sequences| {
+                sequences
+                    .var_selector()
+                    .iter()
+                    .any(|record| record.var_selector().to_u32() == 0xFE0F)
+            }),
+            None => matches!(selector, '\u{FE00}'..='\u{FE0E}' | '\u{E0100}'..='\u{E01EF}'),
+        };
+        self.glyph(character).or_else(|| {
+            (own_code
+                && matches!(self.subtable, Subtable::Symbol(_))
+                && u32::from(character) <= 0xFF)
+                .then(|| self.mapped_glyph(character))
+                .flatten()
+        })
     }
 
     /// Returns whether `glyph` is a color glyph, which a renderer draws in its own colors.
@@ -828,13 +813,6 @@ fn subheader_entry(subtable: &Cmap2<'_>, offset: usize, low: u8) -> Option<(u16,
         .checked_add(usize::from(range_offset & !1))?
         .checked_add(usize::from(entry) * 2)?;
     Some((data.read_at::<u16>(position).ok()?, delta))
-}
-
-/// Returns whether `character` is a variation selector from U+FE00 to U+FE0F or from U+E0100 to
-/// U+E01EF, after which a symbol subtable reads differently, as [`shape`](crate::shape::shape)
-/// describes.
-pub(crate) fn is_variation_selector(character: char) -> bool {
-    matches!(character, '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}')
 }
 
 /// Returns the characters whose glyphs Core Text draws for `character` when the font has no

@@ -639,6 +639,15 @@ fn a_symbol_subtable_gives_latin_1_its_own_entry_before_a_variation_selector() {
     ]))
     .expect("the font has a character map");
     assert_eq!(listed.variation_glyph('A', '\u{FE0F}'), Some(2));
+    let other = |selector: u32| {
+        font_with_character_map(character_map(&[
+            ((0, 5), format_14_default(0x42, selector)),
+            ((3, 0), format_4_entries(&entries)),
+        ]))
+        .expect("the font has a character map")
+        .variation_glyph('A', '\u{FE0F}')
+    };
+    assert_eq!((other(0xFE0F), other(0xFE0E)), (Some(2), None));
 }
 
 #[test]
