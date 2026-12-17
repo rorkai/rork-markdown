@@ -237,6 +237,33 @@ The margin makes the layers larger. At the end of a 15-second scroll through the
 
 The pinned layer and the quarter margin stay within 40 MB of this base, and the half margin does not. Against `main`, the quarter margin misses the bar.
 
+## Presentations on the phone
+
+A prototype drew the same prepared glyph runs in three presentations, with the same scripted motion on the phone (2026-12-17). The layer is today's `CAMetalLayer`, which draws in `display()` and presents with the transaction. Strips are 128-point textures backed by `IOSurface`, which a render queue draws ahead of the scroll and ordinary layers show as their contents. The thread presentation drew a `CAMetalLayer` from a `CAMetalDisplayLink` on a thread of its own. With fixed heights, the benchmark's collection view took each cell's height from its reply's layout instead of sizing the cell, and the cell placed its surface with frames instead of Auto Layout. The runs used [#148](https://github.com/rorkai/rork-markdown/pull/148)'s head a4f3746, which merged into `main` as 1d7fdd3. The reversal flings through short rows and two long replies and turns back whenever its speed falls below 3,000 points a second. Each cell gives two runs of 20 seconds in rotated order, and every run drew 2,395 to 2,399 frames.
+
+| Presentation | Fixed heights | Turns over 8.3 ms in scroll-transcript | In fling-transcript | In the reversal | Longest turn | Peak footprint |
+| --- | --- | --- | --- | --- | --- | --- |
+| TextKit | No | 3, 4 | 3, 4 | 0, 0 | 10.0 ms | 61 to 74 MB |
+| TextKit | Yes | 0, 1 | 0, 0 | 0, 0 | 8.5 ms | 61 to 74 MB |
+| Layer | No | 46, 53 | 32, 30 | 28, 31 | 16.4 ms | 178 to 207 MB |
+| Layer | Yes | 18, 18 | 17, 17 | 26, 27 | 13.5 ms | 177 to 199 MB |
+| Strips | No | 3, 3 | 2, 1 | 0, 0 | 9.4 ms | 194 to 220 MB |
+| Strips | Yes | 0, 0 | 0, 0 | 0, 0 | 7.2 ms | 185 to 215 MB |
+| Thread | No | 3, 0 | 1, 0 | 0, 0 | 9.3 ms | 541 to 644 MB |
+| Thread | Yes | 0, 0 | 0, 0 | 0, 0 | 7.1 ms | 538 to 654 MB |
+
+With fixed heights, all 123 turns of the layer over 8.3 ms drew the layer. Taking the next drawable took 3.4 ms of such a turn at the median, and the wait for the GPU took 2.1 ms. Without fixed heights, all 27 turns over 8.3 ms of the strips, the thread and TextKit had a cell entering. The collection view layout took 3.7 ms of such a turn at the median, with 7 to 14 self-sizing passes, and code cards took up to 2.7 ms. With fixed heights, the collection view layout of a turn over 8.3 ms took 0.3 ms at the median and 2.2 ms at most. The footprint is the process's physical footprint, sampled every 10th frame. The strips held a cache of up to 96 MB, a size the prototype picked without measuring, so every Metal presentation here misses the footprint budget.
+
+A capture of the phone's screen over USB counted the frames apart with the markers of [Staying in step with UIKit](#staying-in-step-with-uikit), with fixed heights.
+
+| Presentation | Frames apart in fling-transcript | Frames blank in fling-transcript | Frames apart in the reversal | Frames blank in the reversal |
+| --- | --- | --- | --- | --- |
+| Layer | 0 | 0 | 7 | 3 |
+| Strips | 0 | 0 | 5 | 1 |
+| Thread | 52 | 29 | 162 | 87 |
+
+The layer's and the strips' frames apart were 2 to 3.5 pixels off. The layer presents with the transaction and showed the same offsets, so they are the capture's noise. Each of their blank frames that was checked by eye showed both markers, with text under the pixel column that the count reads. The thread's offsets reached 76 points, and its blank rows were real.
+
 ## Footprint on the phone
 
 Two runs of five alternating pairs scrolled the 318 KB reply for 15 seconds with tiles and with the Metal layer, on the iPhone 17 Pro with iOS 27.0.1 (2026-12-16). Each run read the footprint and the peak from the kernel's footprint ledger when the scroll ended. A megabyte in this section is 1,048,576 bytes. Every run held 120 frames a second without a hitch. The layer of `main` changed the size of its drawables once in four of its five runs, and the smaller layer never did. The first run is `main` at 2b84d66, whose layer covered 498 by 1,536 points. In the second, the layer covered 370 by 1,311 points. That build also kept the full height at the ends of a reply, where the layer now covers only the reply's part, as [Drawing on iOS](TextEngine.md#drawing-on-ios) describes. In two runs of the current layer on the phone, one started at 370 by 1,311 points, and the other started at 370 by 1,280 and changed its drawables once to 1,311 points as the scroll left the reply's top (2026-12-17). Each cell gives the median and, in parentheses, the range. The columns above the tiles compare the runs of each pair.
