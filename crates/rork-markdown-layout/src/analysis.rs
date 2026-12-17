@@ -1,5 +1,5 @@
 //! Text analysis with `parley_engine`, which finds where the lines of a text can break, the bidi
-//! level and script of each character, and the text's grapheme clusters.
+//! level and script of each character, and the text's grapheme clusters and words.
 //!
 //! Break opportunities follow UAX #14 through ICU4X's line segmenter, with two changes. One keeps
 //! a Korean word whole, as TextKit's Hangul word priority does. A Hangul character has no
@@ -17,6 +17,10 @@
 //! other rules allow, such as after a space or a punctuation mark. A mark of the class SA right
 //! after a tab is the one exception, because it takes the tab's class as any combining mark
 //! does. ICU4X alone would break around a few of them, such as the Lao letter U+0EA3.
+//!
+//! Words follow UAX #29 through ICU4X's word segmenter for scripts that need no dictionary. Han,
+//! Hiragana and Thai text has no word boundaries of that kind, so each of its grapheme clusters is
+//! a word of its own, while a run of Katakana is one word.
 //!
 //! Bidi levels follow UAX #9. A line feed, a carriage return or the paragraph separator U+2029
 //! ends a paragraph, as in TextKit, and each paragraph takes its own direction. UAX #9 bounds its
@@ -36,7 +40,8 @@
 //! Every behavior of `parley_engine` and ICU4X that this module describes is that of
 //! `parley_engine` 0.14.0 and `icu_segmenter` 2.4.0, and TextKit's paragraphs are those that
 //! `NSString` finds on macOS 27.0.1, all observed on 2026-12-16. TextKit 2's breaks around tabs
-//! are those of macOS 27.0.1, observed on 2026-12-17.
+//! are those of macOS 27.0.1, observed on 2026-12-17. The word boundaries were observed on
+//! 2026-12-17.
 
 use std::fmt;
 use std::ops::Range;
@@ -114,6 +119,7 @@ pub struct Analysis {
     script_runs: Vec<ScriptRun>,
     grapheme_boundaries: Vec<u64>,
     tab_marks: Vec<u64>,
+    word_boundaries: Vec<u64>,
 }
 
 impl Analysis {
@@ -182,6 +188,17 @@ impl Analysis {
         has_bit(&self.tab_marks, offset)
     }
 
+    /// Whether a word starts or ends at `offset`, a byte offset in the analyzed text, by the word
+    /// boundaries of UAX #29.
+    ///
+    /// The analysis carries no dictionary, so every grapheme cluster of a script that needs one to
+    /// find its words, such as Han, Hiragana or Thai, starts a word of its own. Both ends of the
+    /// text and of each paragraph are boundaries, and an offset past the end of the text is none.
+    #[must_use]
+    pub fn is_word_boundary(&self, offset: u32) -> bool {
+        has_bit(&self.word_boundaries, offset)
+    }
+
     /// Adds the character in `character`, of the paragraph that starts at `paragraph_start`, to
     /// the script runs. `code` is the script that the character gives its grapheme cluster, which
     /// starts at `cluster_start`, or `None` when it gives none, and a cluster that takes a script
@@ -240,6 +257,10 @@ impl Analysis {
 
     fn keep_with_tab(&mut self, offset: u32) {
         set_bit(&mut self.tab_marks, offset);
+    }
+
+    fn mark_word_boundary(&mut self, offset: u32) {
+        set_bit(&mut self.word_boundaries, offset);
     }
 }
 
@@ -330,9 +351,11 @@ impl Analyzer {
         analysis.script_runs.clear();
         analysis.grapheme_boundaries.clear();
         analysis.tab_marks.clear();
+        analysis.word_boundaries.clear();
         if !text.is_empty() {
             analysis.grapheme_boundaries.resize(text.len() / 64 + 1, 0);
             analysis.tab_marks.resize(text.len() / 64 + 1, 0);
+            analysis.word_boundaries.resize(text.len() / 64 + 1, 0);
         }
         let mut start = 0;
         while start < text.len() {
@@ -341,6 +364,7 @@ impl Analyzer {
             start = end;
         }
         analysis.mark_grapheme_boundary(byte_offset(text.len()));
+        analysis.mark_word_boundary(byte_offset(text.len()));
         Ok(())
     }
 
@@ -370,22 +394,7 @@ impl Analyzer {
             &mut self.analysis,
             &AnalysisDataSources::default(),
         );
-
-        analysis.paragraph_directions.push(ParagraphDirection {
-            range: byte_offset(range.start)..byte_offset(range.end),
-            direction: if self.analysis.paragraph_level().is_rtl() {
-                WritingDirection::RightToLeft
-            } else {
-                WritingDirection::LeftToRight
-            },
-        });
-        if range.start > 0 {
-            analysis.break_opportunities.push(BreakOpportunity {
-                offset: byte_offset(range.start),
-                mandatory: true,
-                before_tab: false,
-            });
-        }
+        self.start_paragraph(&range, analysis);
         let line_breaks = CodePointMapData::<LineBreak>::new();
         let script_names = PropertyNamesShort::<Script>::new();
         let levels = self.analysis.bidi_levels();
@@ -454,6 +463,38 @@ impl Analyzer {
             let level = levels.get(index).map_or(0, |level| level.to_u8());
             analysis.add_to_level_runs(offset..end, level, grapheme_start);
             index += 1;
+        }
+        self.mark_word_boundaries(paragraph, range.start, analysis);
+    }
+
+    /// Adds to `analysis` the direction that `parley_engine` found for the paragraph in `range`,
+    /// and the break before it where a line must end, unless the paragraph starts the text.
+    fn start_paragraph(&self, range: &Range<usize>, analysis: &mut Analysis) {
+        analysis.paragraph_directions.push(ParagraphDirection {
+            range: byte_offset(range.start)..byte_offset(range.end),
+            direction: if self.analysis.paragraph_level().is_rtl() {
+                WritingDirection::RightToLeft
+            } else {
+                WritingDirection::LeftToRight
+            },
+        });
+        if range.start > 0 {
+            analysis.break_opportunities.push(BreakOpportunity {
+                offset: byte_offset(range.start),
+                mandatory: true,
+                before_tab: false,
+            });
+        }
+    }
+
+    /// Marks in `analysis` each word boundary that `parley_engine` found in `paragraph`, the
+    /// paragraph that starts at byte `start` of the analyzed text.
+    fn mark_word_boundaries(&self, paragraph: &str, start: usize, analysis: &mut Analysis) {
+        let infos = self.analysis.char_info();
+        for ((offset, _), info) in paragraph.char_indices().zip(infos) {
+            if info.is_word_boundary() {
+                analysis.mark_word_boundary(byte_offset(start + offset));
+            }
         }
     }
 }

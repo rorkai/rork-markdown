@@ -698,15 +698,63 @@ fn line_glyphs(groups: &[LineGroupContents]) -> Vec<Vec<u16>> {
 #[test]
 fn lines_end_after_the_last_word_that_fits_and_their_spaces_hang()
 -> Result<(), Box<dyn std::error::Error>> {
-    let text = "ab cd ef";
+    let text = "ab cd ef gh";
     let groups = laid_out(text, &one_run(text), &[latin_and_hebrew()?], &width(25.0))?;
-    assert_eq!(line_ranges(&groups), [(0, 6), (6, 2)]);
+    assert_eq!(line_ranges(&groups), [(0, 6), (6, 5)]);
     let first = groups[0].lines[0];
     assert_eq!((first.left, first.right), (0.0, 25.0));
     assert_eq!(
         (groups[0].lines[1].top, groups[0].lines[1].baseline),
         (10.0, 18.0)
     );
+    Ok(())
+}
+
+#[test]
+fn a_first_line_ends_one_break_earlier_when_the_rest_is_a_single_short_word()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [latin_and_hebrew()?];
+    let ranges = |text: &str, width: f32| {
+        laid_out(text, &one_run(text), &fonts, &self::width(width))
+            .map(|groups| line_ranges(&groups))
+    };
+    assert_eq!(ranges("ab cd ef", 25.0)?, [(0, 3), (3, 5)]);
+    assert_eq!(ranges("ab cde fg", 30.0)?, [(0, 7), (7, 2)]);
+    assert_eq!(ranges("abcde fg h i", 40.0)?, [(0, 9), (9, 3)]);
+    assert_eq!(ranges("ab cd _e", 25.0)?, [(0, 6), (6, 2)]);
+    assert_eq!(ranges("ab cd ef gh ij", 25.0)?, [(0, 6), (6, 6), (12, 2)]);
+    assert_eq!(
+        ranges("ab cd ef\nab cd ef", 25.0)?,
+        [(0, 3), (3, 6), (9, 3), (12, 5)]
+    );
+    assert_eq!(
+        ranges("abcdefghij k lmnopqrstu", 60.0)?,
+        [(0, 11), (11, 12)]
+    );
+    assert_eq!(
+        ranges("abcdefghij k lmnopqrstuv", 60.0)?,
+        [(0, 13), (13, 11)]
+    );
+    let ranges = |text: &str, font: TestFont, width: f32| {
+        let fonts = [font.instance()?];
+        Ok::<_, Box<dyn std::error::Error>>(line_ranges(&laid_out(
+            text,
+            &one_run(text),
+            &fonts,
+            &self::width(width),
+        )?))
+    };
+    let within = TestFont::new(&[("a ", 500), ("b", 100), ("c", 1_550)]);
+    assert_eq!(ranges("aa b c", within, 22.0)?, [(0, 3), (3, 3)]);
+    let beyond = TestFont::new(&[("a ", 500), ("b", 100), ("c", 1_700)]);
+    assert_eq!(ranges("aa b c", beyond, 22.0)?, [(0, 5), (5, 1)]);
+    let hyphen = TestFont::new(&[("abcdef \u{2010}", 500)]);
+    assert_eq!(ranges("ab cd\u{AD}ef", hyphen, 30.0)?, [(0, 6), (6, 2)]);
+    let kana = TestFont::new(&[("これはペン", 1_000)]);
+    assert_eq!(ranges("これはペン", kana, 45.0)?, [(0, 3), (3, 2)]);
+    let tab = || TestFont::new(&[("ab ", 500), ("\u{301}", 0)]);
+    assert_eq!(ranges("aaaa a\tbb", tab(), 60.0)?, [(0, 6), (6, 3)]);
+    assert_eq!(ranges("aaaa a\t\u{301}bb", tab(), 60.0)?, [(0, 5), (5, 5)]);
     Ok(())
 }
 
@@ -2014,9 +2062,9 @@ fn right_to_left_text_after_a_tab_ends_at_the_tab_stop_when_it_fits()
         direction: Some(WritingDirection::RightToLeft),
         ..width(30.0)
     };
-    let text = "\u{5D1}\tW A";
+    let text = "\u{5D1}\tW A A";
     let groups = laid_out(text, &one_run(text), &kerned, &narrow)?;
-    assert_eq!(line_ranges(&groups), [(0, 4), (4, 1)]);
+    assert_eq!(line_ranges(&groups), [(0, 4), (4, 3)]);
     assert_eq!(groups[0].lines[0].left, 5.0);
     Ok(())
 }
@@ -2202,9 +2250,9 @@ fn a_right_to_left_line_places_its_last_tab_with_the_text_that_follows_it()
     assert_eq!(ranges(spaces, 24.0)?, [(0, 7)]);
     assert_eq!(ranges(spaces, 30.0)?, [(0, 2), (2, 5)]);
     assert_eq!(ranges(spaces, 14.0)?, [(0, 1), (1, 1), (2, 5)]);
-    let text = "\u{5D0}\t\u{5D1} \u{5D2}";
+    let text = "\u{5D0}\t\u{5D1} \u{5D2} \u{5D2}";
     let groups = laid_out(text, &one_run(text), &fonts, &right_to_left(20.0))?;
-    assert_eq!(line_ranges(&groups), [(0, 4), (4, 1)]);
+    assert_eq!(line_ranges(&groups), [(0, 4), (4, 3)]);
     assert_eq!(groups[0].lines[0].left, -3.0);
     let fonts = [TestFont::new(&[("\u{5D0} ", 600)]).instance()?];
     let text = "\t\u{5D0}\u{5D0}\u{5D0}  \t";
@@ -3171,7 +3219,7 @@ fn a_ligature_that_a_line_forms_at_its_start_counts_once() -> Result<(), Box<dyn
 #[test]
 fn a_safe_cut_too_wide_does_not_rule_out_a_later_end_that_kerning_narrows()
 -> Result<(), Box<dyn std::error::Error>> {
-    let text = "中文字形";
+    let text = "中文字形形";
     let fonts = [
         TestFont::new(&[("中文", 500), ("字", 200), ("形", 500), ("", 700)])
             .table(*b"GSUB", ligature(2, 3, 4))
@@ -3179,7 +3227,7 @@ fn a_safe_cut_too_wide_does_not_rule_out_a_later_end_that_kerning_narrows()
             .instance()?,
     ];
     let groups = laid_out(text, &one_run(text), &fonts, &width(9.0))?;
-    assert_eq!(line_ranges(&groups), [(0, 3), (3, 1)]);
+    assert_eq!(line_ranges(&groups), [(0, 3), (3, 1), (4, 1)]);
     Ok(())
 }
 
@@ -3634,7 +3682,7 @@ fn a_glyph_that_only_shaping_a_line_again_makes_negative_can_make_it_fit()
     .table(*b"GSUB", ligature(5, 6, 7))
     .table(*b"GPOS", kerning(4, 5, -500))
     .instance()?];
-    let text = format!("aa{} b-c\n", "x".repeat(15));
+    let text = format!("aa{} b-c c\n", "x".repeat(15));
     for text in [text.clone(), format!("{text}b-")] {
         let groups = laid_out(&text, &one_run(&text), &fonts, &width(9.8))?;
         assert_eq!(line_ranges(&groups)[0], (0, 20));
