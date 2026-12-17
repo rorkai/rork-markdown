@@ -18,6 +18,7 @@
 //! to a smaller one that still fails before the run reports it.
 
 mod case;
+mod math;
 mod random;
 mod reply;
 
@@ -52,6 +53,47 @@ enum Cases {
 /// The status is 0 when every case passed and 1 after a failure, which the run prints and writes
 /// to the directory that `--output` names.
 pub fn run(options: &HashMap<String, String>, documents: &[String]) -> Result<u8, String> {
+    let (seed, cases) = plan(options)?;
+    let corpus = corpus(options.get("--spec"), documents)?;
+    case::catch_panics();
+    println!("Fuzzing the core parser with seed {seed}.");
+    let started = Instant::now();
+    let first = cases.first();
+    let mut number = first;
+    while cases.includes(number, started) {
+        let case = reply::case(&mut Random::for_case(seed, number), &corpus);
+        if let Err(failure) = case::run(&case.steps, case.math) {
+            return report(seed, number, case, &failure, options.get("--output"));
+        }
+        number += 1;
+    }
+    finish(seed, number - first, started);
+    Ok(0)
+}
+
+/// Runs the fuzzer of the math crate with the options of `cargo xtask fuzz-math`, and returns the
+/// exit status as [`run`] does.
+pub fn run_math(options: &HashMap<String, String>) -> Result<u8, String> {
+    let (seed, cases) = plan(options)?;
+    case::catch_panics();
+    println!("Fuzzing the math crate with seed {seed}.");
+    let started = Instant::now();
+    let first = cases.first();
+    let mut number = first;
+    while cases.includes(number, started) {
+        let mut random = Random::for_case(seed, number);
+        let case = math::case(&mut random);
+        if let Err(problem) = math::run(&case, &mut random) {
+            return math::report(seed, number, &case, &problem, options.get("--output"));
+        }
+        number += 1;
+    }
+    finish(seed, number - first, started);
+    Ok(0)
+}
+
+/// Returns the seed and the cases that the options name.
+fn plan(options: &HashMap<String, String>) -> Result<(u64, Cases), String> {
     let seed = match options.get("--seed") {
         Some(seed) => number(seed, "--seed")?,
         None => clock_seed(),
@@ -69,32 +111,34 @@ pub fn run(options: &HashMap<String, String>, documents: &[String]) -> Result<u8
         (None, None, Some(case)) => Cases::One(number(case, "--case")?),
         _ => return Err("Pass at most one of --cases, --seconds and --case.".to_owned()),
     };
-    let corpus = corpus(options.get("--spec"), documents)?;
-    case::catch_panics();
-    println!("Fuzzing the core parser with seed {seed}.");
-    let started = Instant::now();
-    let (first, end) = match cases {
-        Cases::Count(count) => (0, Some(count)),
-        Cases::Time(_) => (0, None),
-        Cases::One(case) => (case, Some(case + 1)),
-    };
-    let mut number = first;
-    while end.is_none_or(|end| number < end) {
-        if let Cases::Time(limit) = cases
-            && started.elapsed() >= limit
-        {
-            break;
+    Ok((seed, cases))
+}
+
+impl Cases {
+    /// Returns the number of the first case.
+    fn first(&self) -> u64 {
+        match self {
+            Self::One(case) => *case,
+            Self::Count(_) | Self::Time(_) => 0,
         }
-        let case = reply::case(&mut Random::for_case(seed, number), &corpus);
-        if let Err(failure) = case::run(&case.steps, case.math) {
-            return report(seed, number, case, &failure, options.get("--output"));
-        }
-        number += 1;
     }
+
+    /// Returns whether the run takes the case with this number, given when it started.
+    fn includes(&self, number: u64, started: Instant) -> bool {
+        match self {
+            Self::Count(count) => number < *count,
+            Self::Time(limit) => started.elapsed() < *limit,
+            Self::One(case) => number == *case,
+        }
+    }
+}
+
+/// Prints how many cases a run took and how long it ran.
+fn finish(seed: u64, cases: u64, started: Instant) {
     println!(
         "Ran {} from seed {seed} in {}, and each one passed.",
         counted(
-            usize::try_from(number - first).unwrap_or(usize::MAX),
+            usize::try_from(cases).unwrap_or(usize::MAX),
             "case",
             "cases"
         ),
@@ -104,7 +148,6 @@ pub fn run(options: &HashMap<String, String>, documents: &[String]) -> Result<u8
             "seconds"
         )
     );
-    Ok(0)
 }
 
 /// Ends the first line of a problem with a full stop, ahead of the lines that show its details.

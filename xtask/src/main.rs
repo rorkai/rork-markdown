@@ -11,6 +11,8 @@ mod conventional_commit;
 mod finding;
 mod fuzz;
 mod markdown;
+mod math_symbols;
+mod math_tables;
 mod notices;
 mod prose;
 mod pull_request;
@@ -55,12 +57,24 @@ Commands:
                             its examples too, --seed to repeat a run, one of --cases, --seconds
                             or --case to choose the cases, and --output with a directory for the
                             failing case.
+  fuzz-math                 Read seeded random TeX with the math crate and check that it never
+                            panics and that its limits hold. It takes the options of fuzz apart
+                            from --spec.
   tables <categories> <case-folding> <entities> <grapheme-breaks>
                             Write the core's character tables from DerivedGeneralCategory.txt,
                             CaseFolding.txt and GraphemeBreakProperty.txt of the Unicode
                             Character Database and from the HTML Standard's entities.json to the
                             file that --output names, as make tables does after it downloads the
                             pinned data.
+  math-symbols <symbols> <unicode-xml> <math-classes> <katex-symbols>
+                            Write where the math crate's symbols.txt differs from the W3C's
+                            unicode.xml, Unicode's MathClass-15.txt and KaTeX's symbols.ts to
+                            the file that --output names, as make math-symbols does after it
+                            downloads the pinned files.
+  math-tables <symbols> <math-classes>
+                            Write the math crate's symbol tables from its symbols.txt and from
+                            Unicode's MathClass-15.txt to the file that --output names, as make
+                            math-tables does after it downloads the pinned data.
   notices <notice>          Write the notice file to the file that --output names, keeping the
                             part of <notice> that is written by hand and adding the license
                             files of every crate that the C library compiles in, as make
@@ -152,8 +166,11 @@ fn run(arguments: &Arguments) -> Result<u8, String> {
             Ok(check_spec(&read_text(commonmark)?, &read_text(gfm)?))
         }
         "tables" => write_tables(arguments),
+        "math-symbols" => write_math_symbols(arguments),
+        "math-tables" => write_math_tables(arguments),
         "notices" => write_notices(arguments),
         "fuzz" => fuzz::run(&arguments.options, paths),
+        "fuzz-math" => fuzz::run_math(&arguments.options),
         _ => Err(USAGE.to_owned()),
     }
 }
@@ -301,6 +318,35 @@ fn write_tables(arguments: &Arguments) -> Result<u8, String> {
         entities: &read_text(entities)?,
         grapheme_breaks: &read_text(grapheme_breaks)?,
     })?;
+    fs::write(output, module).map_err(|error| format!("{output} cannot be written: {error}"))?;
+    Ok(0)
+}
+
+fn write_math_symbols(arguments: &Arguments) -> Result<u8, String> {
+    let ([symbols, unicode_xml, math_classes, katex], Some(output)) = (
+        arguments.positional.as_slice(),
+        arguments.options.get("--output"),
+    ) else {
+        return Err(USAGE.to_owned());
+    };
+    let list = math_symbols::differences(
+        &read_text(symbols)?,
+        &read_text(unicode_xml)?,
+        &read_text(math_classes)?,
+        &read_text(katex)?,
+    )?;
+    fs::write(output, list).map_err(|error| format!("{output} cannot be written: {error}"))?;
+    Ok(0)
+}
+
+fn write_math_tables(arguments: &Arguments) -> Result<u8, String> {
+    let ([symbols, math_classes], Some(output)) = (
+        arguments.positional.as_slice(),
+        arguments.options.get("--output"),
+    ) else {
+        return Err(USAGE.to_owned());
+    };
+    let module = math_tables::module(&read_text(symbols)?, &read_text(math_classes)?)?;
     fs::write(output, module).map_err(|error| format!("{output} cannot be written: {error}"))?;
     Ok(0)
 }

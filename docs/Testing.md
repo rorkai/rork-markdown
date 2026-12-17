@@ -157,6 +157,14 @@ Each export of the C ABI catches a panic inside itself and leaves a defined stat
 
 The FFI crate's `panic-injection` feature makes an export panic while the `RMD_INJECT_PANIC` environment variable holds its name, such as `rmd_parser_append`. The program sets the variable right before one call and removes it right after. A build without the feature holds no injection code, so a size measured without it is the size an app ships.
 
+## The math crate
+
+The math crate's tests read three kinds of input. `tests/examples.txt` holds formulas in the format of the CommonMark spec, each with its math list, MathML, accessibility tree or spoken form, so a reviewer checks every output by eye. Each line of `tests/corpus.txt` holds one formula, and together they use every command of `symbols.txt`. The corpus tests read every prefix of each formula open, check that each command and each typed character makes its atom, and check that each operator gets the space of its class. `tests/limits.rs` checks each limit at its bound and one past it.
+
+`make math-symbols` writes `symbol-differences.txt`, which lists every place where `symbols.txt` differs from the W3C's `unicode.xml`, Unicode's `MathClass-15.txt` and KaTeX's `symbols.ts`, at the versions that the Makefile pins. `make check-math-symbols`, which `make check-rust` runs, fails when the committed list no longer matches, so a reviewer reads each line that a change adds, as [Math.md](Math.md#commands-and-atom-classes) describes. `make check-rust` also builds the crate for `wasm32-unknown-unknown`, which the web build needs.
+
+The MathML is proven in a browser. A change to the writer renders `tests/corpus.txt` in Chrome next to KaTeX's HTML, and its pull request shows the pages that changed.
+
 ## Fuzzing
 
 `make fuzz` streams seeded random replies into the core parser and checks what the platform sees after every step. A seed and a case number name the same case on every machine. A reply draws on these sources, and a few random edits change some bytes of it.
@@ -176,7 +184,9 @@ A case cuts each reply into chunks of random sizes, so a chunk may end inside a 
 
 A failing case shrinks while it keeps failing, as steps and bytes are deleted and chunks merged. The fuzzer prints the shrunk steps and writes them to `.build/fuzz`. `make fuzz` runs 1,000 cases from a seed that it takes from the clock and prints. `FUZZ_ARGUMENTS="--seed 7 --seconds 600"` repeats a seed and runs for a time instead, and `FUZZ_ARGUMENTS="--seed 7 --case 12"` runs one case again. The `fuzz` profile in `Cargo.toml` builds the parser with optimizations, debug assertions and overflow checks.
 
-The fuzzer is a generator of its own in the `xtask` crate, because the libfuzzer-sys crate builds libFuzzer from C++ sources with `cc` (libfuzzer-sys 0.4.13, 2026-12-12), and the crates take no build dependency on C. The Nightly workflow fuzzes for 30 minutes every night with the run's ID as the seed, and it uploads a failing case as an artifact. A pull request that changes the workflow runs it too.
+`make fuzz-math` reads seeded random TeX with the math crate. A case is one formula, inline or display, built from TeX's tokens, the crate's commands and environments, malformed commands and other scripts, and some cases repeat a part up to a limit and one past it. The crate reads the formula closed and open and a series of its prefixes open, and writes everything it writes for each one. A case fails on a panic, or when the formula read open and read closed disagree on whether it is within the limits. It takes the same `FUZZ_ARGUMENTS` and writes a failing case to `.build/fuzz`.
+
+The fuzzer is a generator of its own in the `xtask` crate, because the libfuzzer-sys crate builds libFuzzer from C++ sources with `cc` (libfuzzer-sys 0.4.13, 2026-12-12), and the crates take no build dependency on C. The Nightly workflow fuzzes the core for 30 minutes and the math crate for 5 every night with the run's ID as the seed, and it uploads a failing case as an artifact. A pull request that changes the workflow runs it too.
 
 ## Miri
 

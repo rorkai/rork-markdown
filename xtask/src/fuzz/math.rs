@@ -1,0 +1,303 @@
+//! Reads random TeX with the math crate and checks that it never panics, as `make fuzz-math`
+//! does.
+//!
+//! A case is one formula, inline or display, built from TeX's tokens, the crate's commands and
+//! environments, malformed commands and other scripts' text. Some cases repeat a group, a row or a
+//! column up to each limit and one past it. The crate reads the whole formula closed and open, and
+//! reads open a growing series of its prefixes, every prefix of a short formula. Each formula it
+//! reads is written as MathML, as the accessibility tree and as the spoken form. A case fails when
+//! any of that panics, or when the formula read open and closed disagree on whether it is within
+//! the limits.
+//!
+//! A prefix may go past a limit that a longer prefix stays within, because a later character can
+//! change what an earlier one means, as `\e` in a subscript reads as a command that `\end` is not.
+//! The core therefore keeps a formula that went past a limit as its source for the rest of the
+//! generation, and this fuzzer does not expect the crate to.
+
+use std::fmt::Write as _;
+use std::fs;
+use std::panic::{self, AssertUnwindSafe};
+use std::path::Path;
+
+use rork_markdown_math::{Formula, LimitError, Mode};
+
+use super::case;
+use super::random::Random;
+
+/// The tokens that a case is built from, apart from the repeated parts that reach a limit.
+const TOKENS: &[&str] = &[
+    "x",
+    "y",
+    "1",
+    "23",
+    "+",
+    "-",
+    "=",
+    "(",
+    ")",
+    "[",
+    "]",
+    ",",
+    ".",
+    "'",
+    "|",
+    "<",
+    ">",
+    "!",
+    "/",
+    ":",
+    ";",
+    "*",
+    " ",
+    "{",
+    "}",
+    "^",
+    "_",
+    "&",
+    "\\\\",
+    "#",
+    "%",
+    "~",
+    "$",
+    "\\",
+    "\\alpha",
+    "\\sum",
+    "\\int",
+    "\\leq",
+    "\\pm",
+    "\\infty",
+    "\\to",
+    "\\cdots",
+    "\\langle",
+    "\\rangle",
+    "\\{",
+    "\\}",
+    "\\|",
+    "\\,",
+    "\\;",
+    "\\!",
+    "\\quad",
+    "\\frac",
+    "\\dfrac",
+    "\\binom",
+    "\\sqrt",
+    "\\sqrt[",
+    "\\left(",
+    "\\right)",
+    "\\middle|",
+    "\\left.",
+    "\\right.",
+    "\\big(",
+    "\\Bigg]",
+    "\\over",
+    "\\choose",
+    "\\atop",
+    "\\text{",
+    "\\textbf{",
+    "\\mathbf{",
+    "\\mathbb{",
+    "\\boldsymbol",
+    "\\operatorname{",
+    "\\operatorname*{",
+    "\\hat",
+    "\\widehat",
+    "\\overline",
+    "\\underbrace",
+    "\\overset",
+    "\\stackrel",
+    "\\xrightarrow[",
+    "\\not",
+    "\\limits",
+    "\\nolimits",
+    "\\displaystyle",
+    "\\scriptstyle",
+    "\\rm",
+    "\\begin{matrix}",
+    "\\end{matrix}",
+    "\\begin{pmatrix}",
+    "\\begin{array}{c|l}",
+    "\\end{array}",
+    "\\begin{aligned}",
+    "\\end{aligned}",
+    "\\begin{cases}",
+    "\\end{cases}",
+    "\\begin{align}",
+    "\\end{align}",
+    "\\begin{alignat}{2}",
+    "\\end{alignat}",
+    "\\hline",
+    "\\hdashline",
+    "\\tag{",
+    "\\tag*{",
+    "\\notag",
+    "\\label{",
+    "\\boxed{",
+    "\\pmod",
+    "\\bmod",
+    "\\phantom{",
+    "\\hspace{",
+    "\\mkern",
+    "1em",
+    "-3mu",
+    "\\color{red}",
+    "\\foo",
+    "\\begin{",
+    "\\end{",
+    "\\begin{foo}",
+    "\\sin",
+    "\\lim",
+    "\\cr",
+    "≤",
+    "α",
+    "𝔸",
+    "∑",
+    "→",
+    "—",
+    "é",
+    "中",
+    "😀",
+    "\u{200D}",
+    "\u{301}",
+];
+
+/// The parts that a case repeats, with how many repeats reach the limit they test. A count of
+/// zero repeats the part for no limit of its own.
+const REPEATS: &[(&str, &str, &str, usize)] = &[
+    ("", "{", "x", 32),
+    ("", "x^{", "x", 32),
+    ("", "\\sqrt{", "x", 32),
+    ("", "\\left(", "x", 32),
+    ("\\begin{matrix}", "x\\\\", "\\end{matrix}", 1023),
+    ("\\begin{matrix}", "x&", "\\end{matrix}", 255),
+    ("\\begin{array}{c}", "\\hline x\\\\", "\\end{array}", 1023),
+    ("", "\\alpha", "", 0),
+    ("", "😀", "", 0),
+];
+
+/// One case of the fuzzer.
+pub struct MathCase {
+    /// Whether the formula is a display.
+    pub mode: Mode,
+    /// The TeX of the formula.
+    pub tex: String,
+}
+
+/// Returns a case from the generator for that case.
+pub fn case(random: &mut Random) -> MathCase {
+    let mode = if random.one_in(2) {
+        Mode::Display
+    } else {
+        Mode::Inline
+    };
+    let mut tex = String::new();
+    if random.one_in(4) {
+        let (before, part, after, limit) = *random.pick(REPEATS);
+        let count = if limit == 0 {
+            random.between(1, 5000)
+        } else {
+            limit + random.between(0, 3) - 1
+        };
+        tex.push_str(before);
+        tex.push_str(&part.repeat(count));
+        tex.push_str(after);
+    }
+    let count = if random.one_in(10) {
+        random.between(100, 3000)
+    } else {
+        random.between(1, 60)
+    };
+    for _ in 0..count {
+        let at = if random.one_in(3) {
+            random.below(tex.len() + 1)
+        } else {
+            tex.len()
+        };
+        let at = (0..=at)
+            .rev()
+            .find(|at| tex.is_char_boundary(*at))
+            .unwrap_or(0);
+        tex.insert_str(at, random.pick(TOKENS));
+    }
+    MathCase { mode, tex }
+}
+
+/// Reads one case and returns the first problem, including a panic.
+pub fn run(case: &MathCase, random: &mut Random) -> Result<(), String> {
+    case::forget_panic();
+    match panic::catch_unwind(AssertUnwindSafe(|| check(case, random))) {
+        Ok(result) => result,
+        Err(_) => Err(case::forget_panic().unwrap_or_else(|| "the math crate panics".to_owned())),
+    }
+}
+
+/// Checks one case.
+fn check(case: &MathCase, random: &mut Random) -> Result<(), String> {
+    let MathCase { mode, tex } = case;
+    let closed = read(Formula::parse(tex, *mode));
+    let open = read(Formula::parse_open(tex, *mode));
+    if closed.is_ok() != open.is_ok() {
+        return Err(format!(
+            "the formula read closed gives {closed:?} but read open gives {open:?}"
+        ));
+    }
+    let boundaries: Vec<usize> = tex
+        .char_indices()
+        .map(|(at, _)| at)
+        .skip(1)
+        .chain([tex.len()])
+        .collect();
+    let ends: Vec<usize> = if boundaries.len() <= 300 {
+        boundaries
+    } else {
+        let mut ends: Vec<usize> = (0..40).map(|_| *random.pick(&boundaries)).collect();
+        ends.push(tex.len());
+        ends.sort_unstable();
+        ends.dedup();
+        ends
+    };
+    for end in ends {
+        let _ = read(Formula::parse_open(&tex[..end], *mode));
+    }
+    Ok(())
+}
+
+/// Writes everything that the crate writes for a formula that it read, and returns its limit
+/// error otherwise.
+fn read(formula: Result<Formula, LimitError>) -> Result<(), LimitError> {
+    let formula = formula?;
+    let _ = formula.to_mathml();
+    let _ = formula.expression();
+    let _ = formula.spoken_form();
+    Ok(())
+}
+
+/// Prints a failing case and writes it to the directory that `--output` names.
+pub fn report(
+    seed: u64,
+    number: u64,
+    case: &MathCase,
+    problem: &str,
+    output: Option<&String>,
+) -> Result<u8, String> {
+    let mode = match case.mode {
+        Mode::Inline => "inline",
+        Mode::Display => "display",
+    };
+    let mut text = format!(
+        "Case {number} of seed {seed} fails on the {mode} formula below, because {}\n",
+        super::sentence(problem)
+    );
+    let _ = writeln!(text, "{:?}", case.tex);
+    let _ = write!(
+        text,
+        "Run cargo xtask fuzz-math --seed {seed} --case {number} to run it again."
+    );
+    if let Some(directory) = output {
+        let path = Path::new(directory).join(format!("math-seed-{seed}-case-{number}.txt"));
+        fs::create_dir_all(directory)
+            .and_then(|()| fs::write(&path, &text))
+            .map_err(|error| format!("{} cannot be written: {error}", path.display()))?;
+    }
+    eprintln!("{text}");
+    Ok(1)
+}
