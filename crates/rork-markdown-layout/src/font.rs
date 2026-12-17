@@ -326,6 +326,11 @@ impl Font {
         }
     }
 
+    /// Returns whether [`Self::with_character_set`] limits this font to a set of characters.
+    pub(crate) fn has_character_set(&self) -> bool {
+        self.character_set.is_some()
+    }
+
     /// Returns whether `character` lies in the set that [`Self::with_character_set`] limits this
     /// font to, which is true of every character when it limits the font to none.
     pub(crate) fn in_character_set(&self, character: char) -> bool {
@@ -669,6 +674,25 @@ impl Font {
                     .is_none()
             }),
         }
+    }
+
+    /// Returns whether the font's character map has a record for `selector` among its variation
+    /// sequences, whatever characters that record lists. The record sits in the format 14 or
+    /// format 15 subtable that [`Self::variation_glyph`] reads.
+    pub(crate) fn has_selector_record(&self, selector: char) -> bool {
+        self.model
+            .tables()
+            .cmap()
+            .ok()
+            .and_then(|cmap| cmap.uvs_subtable())
+            .is_some_and(|(_, sequences)| {
+                sequences
+                    .var_selector()
+                    .binary_search_by_key(&u32::from(selector), |record| {
+                        record.var_selector().to_u32()
+                    })
+                    .is_ok()
+            })
     }
 
     /// Returns whether `glyph` is a color glyph, which a renderer draws in its own colors.

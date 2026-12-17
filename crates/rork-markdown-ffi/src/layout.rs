@@ -266,14 +266,23 @@ pub type RmdCascadeFontCallback = Option<
 /// character. It also needs the cluster before it to have the same run font, to not end with a
 /// variation selector and to have taken a fallback font that covers this cluster too. It also
 /// asks about a cluster whose glyphs, once shaped, hold the missing glyph or do not fit the
-/// cluster's presentation. When the font that `fallback_font` gives cannot show the whole cluster
-/// and is not a last-resort font, the core asks `cascade_font` for the fonts of the list from
-/// position 0 until one can, the callback returns false or it has asked about 256 positions. It
-/// keeps the font that it settles on for each run font, language and cluster text of at most 64
-/// bytes for as long as the state holds the provider. It therefore asks about each such cluster
-/// once, unless layouts on several threads look the same one up at about the same time. It asks
-/// about a longer cluster each time a layout needs its font. `docs/TextEngine.md` describes the
-/// rules.
+/// cluster's presentation.
+///
+/// For a cluster with a variation selector other than U+FE0E and U+FE0F after its first character,
+/// such as 辻 followed by U+E0100, which the run font does not cover with each of its selectors, the
+/// core first asks `cascade_font` for the fonts of the list from position 0 until one covers the
+/// cluster with each such selector, the callback returns false or it has asked about 256 positions.
+/// A font covers such a selector when the `character_set` that `rmd_font_state_add_font` limited it
+/// to holds the selector. A font added with no ranges covers it when it has a glyph for the
+/// selector or a record for it among its variation sequences. The core asks `fallback_font` only
+/// when no font does and the run font does not cover the cluster apart from those selectors. When
+/// the font that `fallback_font` gives cannot show the whole cluster and is not a last-resort font,
+/// the core asks `cascade_font` again from position 0 until a font can show it, within the same
+/// bounds. It keeps the font that it settles on for each run font, language and cluster text of at
+/// most 64 bytes for as long as the state holds the provider. It therefore asks about each such
+/// cluster once, unless layouts on several threads look the same one up at about the same time. It
+/// asks about a longer cluster each time a layout needs its font. `docs/TextEngine.md` describes
+/// the rules.
 #[derive(Debug)]
 #[repr(C)]
 pub struct RmdFallbackProvider {

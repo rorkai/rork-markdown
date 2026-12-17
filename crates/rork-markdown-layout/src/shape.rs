@@ -848,7 +848,7 @@ const HIDDEN_REACH: usize = 255;
 
 /// Returns whether shaping hides `character`, which holds for the default-ignorable characters
 /// apart from the Hangul fillers and the shorthand format controls, as [`shape`] describes.
-fn shaping_hides(character: char) -> bool {
+pub(crate) fn shaping_hides(character: char) -> bool {
     CodePointSetData::new::<DefaultIgnorableCodePoint>().contains(character)
         && !matches!(
             character,
