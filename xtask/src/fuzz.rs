@@ -75,6 +75,10 @@ pub fn run(options: &HashMap<String, String>, documents: &[String]) -> Result<u8
 /// exit status as [`run`] does.
 pub fn run_math(options: &HashMap<String, String>) -> Result<u8, String> {
     let (seed, cases) = plan(options)?;
+    let font = options
+        .get("--font")
+        .ok_or("Pass --font with the math font that the formulas lay out with.")?;
+    let font = crate::math_font::read(font)?;
     case::catch_panics();
     println!("Fuzzing the math crate with seed {seed}.");
     let started = Instant::now();
@@ -83,7 +87,7 @@ pub fn run_math(options: &HashMap<String, String>) -> Result<u8, String> {
     while cases.includes(number, started) {
         let mut random = Random::for_case(seed, number);
         let case = math::case(&mut random);
-        if let Err(problem) = math::run(&case, &mut random) {
+        if let Err(problem) = math::run(&case, &font.math, &mut random) {
             return math::report(seed, number, &case, &problem, options.get("--output"));
         }
         number += 1;
