@@ -210,7 +210,7 @@ jobs:
         run: make -o xcframework docs
       - name: Build the tests
         if: matrix.suite == 'Tests'
-        run: make -o xcframework test-build
+        run: make -o xcframework test-build CI_TESTS=1
       - name: Build the C ABI check
         if: matrix.suite == 'Integration'
         run: make -o xcframework check-abi-build
@@ -226,10 +226,10 @@ jobs:
         env:
           MISE_EXEC_AUTO_INSTALL: "false"
       - name: Build the benchmark app
-        if: matrix.suite == 'Integration'
+        if: matrix.suite == 'Tests'
         run: make -o xcframework benchmark-build
       - name: Build the demo app
-        if: matrix.suite == 'Integration'
+        if: matrix.suite == 'Tests'
         run: make -o xcframework demo-build
       - name: Boot the iPhone 17 simulator
         run: |
@@ -238,7 +238,7 @@ jobs:
       - name: Test
         if: matrix.suite == 'Tests'
         id: test
-        run: make -o test-build test TEST_RESULTS="$RUNNER_TEMP/test-results/tests.xcresult"
+        run: make -o test-build test CI_TESTS=1 TEST_RESULTS="$RUNNER_TEMP/test-results/tests.xcresult"
       - name: Show why the tests failed
         if: failure() && steps.test.outcome == 'failure'
         run: |
