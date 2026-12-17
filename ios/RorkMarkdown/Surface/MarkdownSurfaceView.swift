@@ -346,7 +346,15 @@ package final class MarkdownSurfaceView: UIView {
     private weak var scrollView: UIScrollView?
     private var cachedElements: [Any]?
 
-    /// Observes the enclosing scroll view's content offset.
+    /// Observes the enclosing scroll view's content offset and asks for a layout pass, which
+    /// updates the tiles and the text layer.
+    ///
+    /// The view does not update when the offset changes. A collection view that sizes a cell
+    /// above the visible area changes its content offset first and then moves the cells below in
+    /// the same transaction, and the view learns of no move of its cell. The layout pass runs
+    /// after both, so the view works from the visible area that the frame shows. On an iPhone,
+    /// updating at the offset change moved a text layer for one frame to where a long reply's
+    /// visible area would have been without the cell's move (2026-12-17).
     ///
     /// UIKit changes a scroll view's content offset only on the main thread, so the observer runs
     /// on the main actor.
@@ -537,7 +545,7 @@ package final class MarkdownSurfaceView: UIView {
         offsetObservation = enclosing?.observe(\.contentOffset, options: []) {
             [weak self] _, _ in
             MainActor.assumeIsolated {
-                self?.updateTiles()
+                self?.setNeedsLayout()
             }
         }
     }
