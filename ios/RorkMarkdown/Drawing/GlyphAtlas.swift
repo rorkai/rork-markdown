@@ -71,7 +71,12 @@ package final class GlyphAtlas {
     private let device: any MTLDevice
     private let cache: GlyphBitmapCache
     private let grayBudget: Int
-    private let colorBudget: Int
+
+    /// The bytes that color pages keep after a frame starts.
+    ///
+    /// It starts at the value passed to the initializer, and ``noteDrawableSize(width:height:)``
+    /// raises it. It never shrinks.
+    package private(set) var colorBudget: Int
     private let pageSide: Int
     private let completions = FrameCompletions()
     private var pages: [Int: Page] = [:]
@@ -91,14 +96,15 @@ package final class GlyphAtlas {
     ///   - cache: The cache that hands over glyph bitmaps and learns which glyphs left the atlas,
     ///     including every glyph the atlas still holds when it is released.
     ///   - grayBudget: The bytes that gray pages keep after a frame starts.
-    ///   - colorBudget: The bytes that color pages keep after a frame starts.
+    ///   - colorBudget: The bytes that color pages keep after a frame starts, until
+    ///     ``noteDrawableSize(width:height:)`` raises it.
     ///   - pageSide: The width and height of a page in pixels. A glyph wider or taller than that
     ///     gets a page of exactly its own width and height.
     package init(
         device: any MTLDevice,
         cache: GlyphBitmapCache,
         grayBudget: Int = 4 << 20,
-        colorBudget: Int = 18 << 20,
+        colorBudget: Int = 0,
         pageSide: Int = 512
     ) {
         self.device = device
@@ -110,6 +116,27 @@ package final class GlyphAtlas {
 
     deinit {
         cache.noteEvicted(entries.keys)
+    }
+
+    /// Raises the color budget to a quarter more than the bytes of a drawable, if it is lower.
+    ///
+    /// A drawable full of distinct emoji at the largest text size needed 1.1 to 1.2 times its
+    /// bytes in color pages, counted at 4 bytes a pixel as the pages store them. With this budget
+    /// a frame that draws such a drawable keeps the pages that the next frame samples again. The
+    /// budget follows the largest drawable rather than the screen, so it also fits Split View,
+    /// Stage Manager and an external display. A smaller drawable leaves it as it is, and pages
+    /// stay until a frame start evicts them.
+    ///
+    /// - Parameters:
+    ///   - width: The drawable's width in pixels.
+    ///   - height: The drawable's height in pixels.
+    package func noteDrawableSize(width: Int, height: Int) {
+        let (pixels, overflow) = width.multipliedReportingOverflow(by: height)
+        guard width > 0, height > 0, !overflow, pixels <= Int.max / 5 else {
+            return
+        }
+        let bytes = pixels * 4
+        colorBudget = max(colorBudget, bytes + bytes / 4)
     }
 
     /// Starts a frame whose command buffer tells the atlas when the GPU finishes it.
