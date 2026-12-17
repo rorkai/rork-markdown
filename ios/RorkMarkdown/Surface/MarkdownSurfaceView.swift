@@ -346,7 +346,16 @@ package final class MarkdownSurfaceView: UIView {
     private weak var scrollView: UIScrollView?
     private var cachedElements: [Any]?
 
-    /// Observes the enclosing scroll view's content offset.
+    /// Observes the enclosing scroll view's content offset, moves the reply's anchor and asks for
+    /// a layout pass, which updates the tiles and the text layer.
+    ///
+    /// The view does not draw when the offset changes. A collection view that sizes a cell above
+    /// the visible area changes its content offset first and then moves the cells below in the
+    /// same transaction, and the view learns of no move of its cell. The layout pass runs after
+    /// both, so the view works from the visible area that the frame shows. On an iPhone, updating
+    /// at the offset change moved a text layer for one frame to where a long reply's visible area
+    /// would have been without the cell's move (2026-12-17). The anchor moves at once, because a
+    /// layout job that completes before the layout pass reports its change from the anchor.
     ///
     /// UIKit changes a scroll view's content offset only on the main thread, so the observer runs
     /// on the main actor.
@@ -537,7 +546,8 @@ package final class MarkdownSurfaceView: UIView {
         offsetObservation = enclosing?.observe(\.contentOffset, options: []) {
             [weak self] _, _ in
             MainActor.assumeIsolated {
-                self?.updateTiles()
+                self?.updateAnchor()
+                self?.setNeedsLayout()
             }
         }
     }
@@ -573,6 +583,17 @@ package final class MarkdownSurfaceView: UIView {
         return max(0, shown.minY)..<shown.maxY
     }
 
+    /// Sets the reply's anchor, visible height and scroll end area from the visible area.
+    private func updateAnchor() {
+        guard let reply, window != nil else {
+            return
+        }
+        let visible = visibleRect()
+        reply.anchor = visible.minY
+        reply.visibleHeight = visible.height
+        reply.scrollEndArea = scrollEndArea(of: reply)
+    }
+
     private func updateTiles() {
         guard let reply, window != nil else {
             removeAllLayers()
@@ -584,10 +605,8 @@ package final class MarkdownSurfaceView: UIView {
             reply.anchor = shown.minY
             reply.ensureLayout(in: shownHeights)
         }
+        updateAnchor()
         let visible = visibleRect()
-        reply.anchor = visible.minY
-        reply.visibleHeight = visible.height
-        reply.scrollEndArea = scrollEndArea(of: reply)
         if selection != nil, !selectionArea.contains(visible) {
             updateSelectionDisplay()
         }
@@ -680,20 +699,19 @@ package final class MarkdownSurfaceView: UIView {
     /// Updates ``textLayer`` for the visible area and returns whether it draws the units that
     /// ``isDrawnByTextLayer(_:)`` accepts.
     ///
-    /// The layer covers the part of the reply within a quarter of the visible height above and
-    /// below the visible area. Its height is that part's height rounded up to a multiple of
-    /// ``MetalTextLayer/heightStep``, so a view that grows with its reply changes the height of
-    /// its drawables once for each step. At a fixed view width and display scale, their width
-    /// changes only when the lines that the layer draws gain or lose ink past a side of the view.
-    /// The layer draws whole runs of lines that reach into its part, so that ink can lie just
-    /// outside the part. In a scroll view, if the reply is at least as tall as the visible area
-    /// and both quarters, the layer is also at most that full height. Inside a long reply the
-    /// layer therefore takes the full height and keeps it while the reader scrolls. Where the
-    /// visible area and the quarters run past an end of the reply, the layer covers only the
-    /// reply's part. The height is at most what a drawable can hold. The layer spans the view's
-    /// width, and it reaches ``textLayerHorizontalMargin`` past a side if the ink that it draws
-    /// crosses that side. The layer draws only the reply's part, because the enclosing views
-    /// might not clip it.
+    /// The layer covers at least the part of the reply within a quarter of the visible height above
+    /// and below the visible area. Its height is that part's height rounded up to a multiple of
+    /// ``MetalTextLayer/heightStep``, so a view that grows with its reply changes the height of its
+    /// drawables once for each step. At a fixed view width and display scale, their width changes
+    /// only when the lines that the layer draws gain or lose ink past a side of the view. The layer
+    /// draws whole runs of lines that reach into its part, so that ink can lie just outside the
+    /// part. In a scroll view, if the reply is at least as tall as the visible area and both
+    /// quarters, the layer instead takes that full height, counted from the visible height in whole
+    /// pixels, and stays inside the reply. Near an end of such a reply, it covers the reply's first
+    /// or last full height, so its drawables keep their size while the reader scrolls through the
+    /// reply. The height is at most what a drawable can hold. The layer spans the view's width, and
+    /// it reaches ``textLayerHorizontalMargin`` past a side if the ink that it draws crosses that
+    /// side. The layer draws only the reply's part, because the enclosing views might not clip it.
     ///
     /// The layer keeps what it drew, and its height, while the visible area, grown by a sixteenth
     /// of its height, stays inside the part of the reply that it covers and its units have the
@@ -722,33 +740,39 @@ package final class MarkdownSurfaceView: UIView {
             releaseTextLayer()
             return true
         }
-        let top = (grown.minY * scale).rounded(.down) / scale
+        var top = (grown.minY * scale).rounded(.down) / scale
         let bottom = (grown.maxY * scale).rounded(.up) / scale
-        let fullHeight = ((visible.height + 2 * verticalMargin) * scale).rounded(.up) / scale
+        let visiblePixels = (visible.height * scale).rounded()
+        let fullHeight = (visiblePixels + visiblePixels / 2).rounded(.up) / scale
         let horizontalMargin = Self.textLayerHorizontalMargin
         let maximumSide = MetalTextLayer.maximumSide(scale: scale)
-        let height = min(
-            MetalTextLayer.height(covering: bottom - top),
-            maximumSide,
-            scrollView != nil && reply.height >= fullHeight ? fullHeight : maximumSide
-        )
+        let fillsFullHeight =
+            scrollView != nil && reply.height >= fullHeight && fullHeight <= maximumSide
+        let height =
+            fillsFullHeight
+            ? fullHeight : min(MetalTextLayer.height(covering: bottom - top), maximumSide)
         guard bottom - top <= maximumSide, bounds.width + 2 * horizontalMargin <= maximumSide else {
             releaseTextLayer()
             return false
         }
-        let area = CGRect(x: bounds.minX, y: top, width: bounds.width, height: bottom - top)
-        let units = drawnUnits(in: area, of: reply, scale: scale)
+        var area = CGRect(x: bounds.minX, y: top, width: bounds.width, height: bottom - top)
+        var units = drawnUnits(in: area, of: reply, scale: scale)
         guard !units.isEmpty else {
             releaseTextLayer()
             return true
         }
-        if textLayer != nil, let drawn = textLayerContent {
+        if let textLayer, !textLayer.waitsForDrawable, let drawn = textLayerContent {
             let needed = visible.insetBy(dx: 0, dy: -verticalMargin / 4).intersection(replyArea)
             if needed.isNull || (drawn.area.minY <= needed.minY && drawn.area.maxY >= needed.maxY),
                 drawn.units == drawnUnits(in: drawn.area, of: reply, scale: scale).map(\.drawn)
             {
                 return true
             }
+        }
+        if fillsFullHeight {
+            top = max(0, min(top, (reply.height * scale).rounded(.down) / scale - fullHeight))
+            area = CGRect(x: bounds.minX, y: top, width: bounds.width, height: fullHeight)
+            units = drawnUnits(in: area, of: reply, scale: scale)
         }
         var unitRuns: [UInt64: UnitRuns] = [:]
         var inkMinX = bounds.minX

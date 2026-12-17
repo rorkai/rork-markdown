@@ -196,7 +196,7 @@ typedef struct {
   /**
    * The feature's value, which `kCTFontOpenTypeFeatureValue` holds. It is 0 for off and 1 for
    * on. For a feature with alternates, such as `salt`, it is the number of the alternate, from
-   * 1.
+   * 1 to 255.
    */
   uint32_t value;
 } RmdFeature;
@@ -206,7 +206,9 @@ typedef struct {
  * `CTFontGetMatrix` gives.
  *
  * It maps a point (x, y) of a glyph to (a × x + c × y, b × x + d × y), as `CGAffineTransform`
- * does. The identity matrix has a and d at 1 and b and c at 0.
+ * does. The identity matrix has a and d at 1 and b and c at 0. The core lays out a matrix only
+ * when its a is positive and its b is 0, which keeps the baseline level, as a synthetic oblique
+ * does.
  */
 typedef struct {
   /**
@@ -685,19 +687,26 @@ RmdStatus rmd_font_state_create(RmdFontState **out_state);
  * `variations` on its variation axes. Every other axis keeps its default. `features` sets the
  * font's OpenType features, a later setting of a tag replaces an earlier one, and every other
  * feature keeps the value that shaping gives it by default. `matrix` transforms the font's
- * glyphs. On `RMD_OK`, `*out_index` holds the index that
- * style runs and the display list's runs name the instance by. The state keeps the instance until
- * it is freed.
+ * glyphs. On `RMD_OK`, `*out_index` holds the index that style runs and the display list's runs
+ * name the instance by. The state keeps the instance until it is freed.
  *
- * This version of the core checks the features and the matrix but does not apply them yet. A
- * later version shapes with the features and places glyphs with the matrix.
+ * Shaping applies the features after its own defaults. As Core Text does in horizontal text, it
+ * ignores `falt` and most features for vertical text only, such as `vert`. As Core Text does,
+ * the matrix scales advances and offsets along the baseline by a, and what positioning features
+ * such as `kern` and `palt` add to them by a + c. A mark keeps its distance from its base's origin
+ * scaled by a + c, and an offset across the baseline scales by d. Each glyph's ink maps through
+ * the matrix as `CTFontDrawGlyphs` draws the glyph, which leaves a bitmap as it is, and the
+ * font's ascent, descent and line gap scale by the magnitude of d. Core Text places the glyphs of
+ * a slanted font elsewhere in some fonts, such as Helvetica Neue and Noto Nastaliq Urdu, which
+ * the documentation of the layout crate's `FontMatrix` describes.
  *
  * The call takes ownership of `source->context` as soon as it begins, whatever status it returns,
  * and the core calls `source->release_context` once it no longer needs the context. When the call
  * fails, that happens before it returns. The call borrows `state`, `source`, `variations` and
  * `features` only while it runs. It returns `RMD_INVALID_ARGUMENT` when `state`, `source`,
  * `source->copy_table` or `out_index` is null, when `variations` or `features` is null with a
- * count that is not 0, when a value of `matrix` is not finite, when the source gives no `cmap`
+ * count that is not 0, when a feature's value is above 255, when `matrix` has a value that is
+ * not finite, an a that is not positive or a b that is not 0, when the source gives no `cmap`
  * table or one whose list of subtables is cut short, and when the state already holds 65,536
  * fonts. A point size that is negative or not finite fails each layout that uses the font with
  * `RMD_LAYOUT_FAILED`. A panic leaves `*out_index` at 0, and the core still releases the context

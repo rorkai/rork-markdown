@@ -1,0 +1,233 @@
+//! Draws the math module's layout of formulas over where WebKit draws them, as an SVG image for
+//! review.
+//!
+//! Each row shows a formula's source and its layout at the size that the browser measures, drawn at
+//! 48 pixels to the em, so lengths in absolute units such as `1cm` keep their share of the em that
+//! the browser gives them. The module's glyphs are black, its box is gray with the baseline through
+//! it, and a red bar marks the origin of each glyph that WebKit draws, from the top to the bottom
+//! of the ink of the glyph's token, as the reference file that `make math-references` writes
+//! records it.
+
+use std::fmt::Write as _;
+use std::fs;
+
+use read_fonts::model::glyph::outline::{DrawMemory, DrawOptions, SvgSink};
+use read_fonts::types::GlyphId;
+use rork_markdown_layout::math::{FormulaLayout, MathGlyph};
+use rork_markdown_math::{Formula, Mode};
+
+use crate::math_font::{self, MathFontFile};
+
+/// The size of an em in the image, in its pixels.
+const EM: f32 = 48.0;
+
+/// The point size at which `make math-references` measures each formula.
+const REFERENCE_SIZE: f32 = 1000.0;
+
+/// The width of the column that holds each formula's source.
+const LABEL_WIDTH: f32 = 560.0;
+
+/// The space above and below each row.
+const PADDING: f32 = 12.0;
+
+/// What WebKit draws for one formula, in ems.
+#[derive(Default)]
+struct Reference {
+    /// The x of each glyph's origin.
+    origins: Vec<f32>,
+    /// The top and bottom of the ink of each glyph's token.
+    inks: Vec<(f32, f32)>,
+}
+
+/// Writes the image for the formulas in the file `formulas` and the reference file `references`
+/// to the file that `--output` names, and returns the exit status.
+pub fn run(
+    options: &std::collections::HashMap<String, String>,
+    arguments: &[String],
+) -> Result<u8, String> {
+    let ([formulas, references], Some(font), Some(output)) =
+        (arguments, options.get("--font"), options.get("--output"))
+    else {
+        return Err(crate::USAGE.to_owned());
+    };
+    let font = math_font::read(font)?;
+    let formulas = crate::read_text(formulas)?;
+    let references = parse_references(&crate::read_text(references)?)?;
+    let mut rows = String::new();
+    let mut top = 0.0;
+    let mut width = f64::from(LABEL_WIDTH);
+    for line in formulas.lines().filter(|line| !line.is_empty()) {
+        let formula = formula(line)?;
+        let layout = font
+            .math
+            .lay_out(&formula, REFERENCE_SIZE)
+            .map_err(|error| format!("{line} cannot be laid out: {error}"))?;
+        let layout = scaled(layout, EM / REFERENCE_SIZE);
+        let reference = references
+            .iter()
+            .find(|(source, _)| source == line)
+            .map(|(_, reference)| reference);
+        let (row, row_height, row_width) = row(&font, line, &layout, reference)?;
+        writeln!(rows, "<g transform=\"translate(0 {top})\">{row}</g>")
+            .map_err(|error| error.to_string())?;
+        top += row_height;
+        width = width.max(row_width);
+    }
+    let image = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{top}\" \
+         viewBox=\"0 0 {width} {top}\"><rect width=\"100%\" height=\"100%\" fill=\"white\"/>\n\
+         {rows}</svg>\n"
+    );
+    fs::write(output, image).map_err(|error| format!("{output} cannot be written: {error}"))?;
+    Ok(0)
+}
+
+/// Reads a formula of the list, between `$` delimiters or `$$` for display.
+fn formula(line: &str) -> Result<Formula, String> {
+    let (mode, tex) = line
+        .strip_prefix("$$")
+        .and_then(|rest| rest.strip_suffix("$$"))
+        .map(|tex| (Mode::Display, tex))
+        .or_else(|| {
+            line.strip_prefix('$')
+                .and_then(|rest| rest.strip_suffix('$'))
+                .map(|tex| (Mode::Inline, tex))
+        })
+        .ok_or_else(|| format!("{line:?} is not between dollar signs"))?;
+    Formula::parse(tex, mode).map_err(|error| format!("{line} cannot be read: {error}"))
+}
+
+/// Reads the reference file that `make math-references` writes.
+fn parse_references(text: &str) -> Result<Vec<(String, Reference)>, String> {
+    let mut references: Vec<(String, Reference)> = Vec::new();
+    for line in text.lines().skip(1) {
+        let fields: Vec<&str> = line.split(' ').collect();
+        let number = |index: usize| -> Result<f32, String> {
+            fields
+                .get(index)
+                .and_then(|field| field.parse().ok())
+                .ok_or_else(|| format!("{line:?} lacks a number"))
+        };
+        match fields.first().copied() {
+            Some("box") => {}
+            Some("glyph") => {
+                let x = number(2)?;
+                references
+                    .last_mut()
+                    .ok_or("The reference file starts without a formula.")?
+                    .1
+                    .origins
+                    .push(x);
+            }
+            Some("ink") => {
+                let ink = (number(1)?, number(2)?);
+                let reference = &mut references
+                    .last_mut()
+                    .ok_or("The reference file starts without a formula.")?
+                    .1;
+                let count = reference.origins.len() - reference.inks.len();
+                reference.inks.extend(std::iter::repeat_n(ink, count));
+            }
+            _ => references.push((line.to_owned(), Reference::default())),
+        }
+    }
+    Ok(references)
+}
+
+/// Returns `layout` with its box and glyph positions multiplied by `factor`.
+fn scaled(layout: FormulaLayout, factor: f32) -> FormulaLayout {
+    FormulaLayout {
+        width: layout.width * factor,
+        height: layout.height * factor,
+        depth: layout.depth * factor,
+        glyphs: layout
+            .glyphs
+            .into_iter()
+            .map(|glyph| MathGlyph {
+                x: glyph.x * factor,
+                y: glyph.y * factor,
+                advance: glyph.advance * factor,
+                ..glyph
+            })
+            .collect(),
+    }
+}
+
+/// Draws one row, and returns it with its height and width.
+fn row(
+    font: &MathFontFile,
+    line: &str,
+    layout: &FormulaLayout,
+    reference: Option<&Reference>,
+) -> Result<(String, f32, f64), String> {
+    let above = reference
+        .into_iter()
+        .flat_map(|reference| reference.inks.iter().map(|ink| -ink.0 * EM))
+        .fold(layout.height, f32::max);
+    let below = reference
+        .into_iter()
+        .flat_map(|reference| reference.inks.iter().map(|ink| ink.1 * EM))
+        .fold(layout.depth, f32::max);
+    let baseline = PADDING + above;
+    let mut row = String::new();
+    let label = line
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    write!(
+        row,
+        "<text x=\"8\" y=\"{baseline}\" font-family=\"monospace\" font-size=\"16\">{label}</text>"
+    )
+    .map_err(|error| error.to_string())?;
+    write!(
+        row,
+            "<rect x=\"{LABEL_WIDTH}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"#eeeeee\"/>\
+             <line x1=\"{LABEL_WIDTH}\" x2=\"{}\" y1=\"{baseline}\" y2=\"{baseline}\" stroke=\"#999999\" stroke-width=\"0.5\"/>",
+            baseline - layout.height,
+            layout.width.max(0.0),
+            layout.height + layout.depth,
+            LABEL_WIDTH + layout.width.max(0.0),
+    )
+    .map_err(|error| error.to_string())?;
+    let mut width = f64::from(LABEL_WIDTH + layout.width);
+    for glyph in &layout.glyphs {
+        let mut sink = SvgSink::with_precision(1);
+        let Some(outline) = font.model.outline_glyphs().get(GlyphId::from(glyph.id)) else {
+            continue;
+        };
+        outline
+            .draw(&DrawOptions::new(), DrawMemory::default(), &mut sink)
+            .map_err(|error| format!("glyph {} cannot be drawn: {error}", glyph.id))?;
+        let scale =
+            f64::from(font.math.point_size(REFERENCE_SIZE, glyph.size) * EM / REFERENCE_SIZE)
+                / font.units_per_em;
+        let color = if glyph.error { "#c00000" } else { "black" };
+        write!(
+        row,
+                "<path transform=\"translate({} {}) scale({scale} {})\" fill=\"{color}\" d=\"{sink}\"/>",
+                LABEL_WIDTH + glyph.x,
+                baseline + glyph.y,
+                -scale,
+        )
+        .map_err(|error| error.to_string())?;
+        if let Some(extents) = font.model.glyph_metrics().extents(GlyphId::from(glyph.id)) {
+            let right = f64::from(extents.x_bearing + extents.width) * scale;
+            width = width.max(f64::from(LABEL_WIDTH + glyph.x) + right);
+        }
+    }
+    if let Some(reference) = reference {
+        for (x, ink) in reference.origins.iter().zip(&reference.inks) {
+            let x = LABEL_WIDTH + x * EM;
+            width = width.max(f64::from(x));
+            write!(
+        row,
+                    "<rect x=\"{}\" y=\"{}\" width=\"1.5\" height=\"{}\" fill=\"#ff0000\" fill-opacity=\"0.6\"/>",
+                    x - 0.75,
+                    baseline + ink.0 * EM,
+                    (ink.1 - ink.0) * EM,
+            )
+            .map_err(|error| error.to_string())?;
+        }
+    }
+    Ok((row, baseline + below + PADDING, width + f64::from(PADDING)))
+}

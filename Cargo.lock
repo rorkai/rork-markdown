@@ -561,6 +561,7 @@ dependencies = [
  "icu_properties",
  "parley_engine",
  "read-fonts",
+ "rork-markdown-math",
  "rustix",
 ]
 
@@ -799,8 +800,10 @@ dependencies = [
  "comrak",
  "indoc",
  "ra-ap-rustc_lexer",
+ "read-fonts",
  "regex",
  "rork-markdown-core",
+ "rork-markdown-layout",
  "rork-markdown-math",
  "rork-markdown-oracle",
  "tempfile",

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use rork_markdown_layout::display_list::{LineGroup, LineGroupContents, WritingDirection};
 use rork_markdown_layout::font::{self, Font, TableData};
-use rork_markdown_layout::shape::FontInstance;
+use rork_markdown_layout::shape::{FontInstance, FontMatrix};
 use rork_markdown_layout::typesetter::{Error, ParagraphStyle, StyleRun, Typesetter};
 use thread_time::thread_time;
 
@@ -164,10 +164,7 @@ impl TestFont {
         .collect();
         tables.shrink_to_fit();
         let font = Font::from_tables(move |tag| tables.get(&tag).cloned())?;
-        Ok(FontInstance {
-            font,
-            point_size: 10.0,
-        })
+        Ok(FontInstance::with_point_size(font, 10.0))
     }
 
     /// Returns `glyf` and `loca` tables in which each glyph that [`Self::outline`] names is a line
@@ -1215,6 +1212,30 @@ fn a_leading_mark_moves_by_where_its_outline_starts_not_by_its_side_bearing()
 }
 
 #[test]
+fn a_leading_mark_moves_by_the_box_that_the_font_matrix_makes_of_its_ink()
+-> Result<(), Box<dyn std::error::Error>> {
+    let font = TestFont::new(&[("\u{301}", 0), ("a", 500)])
+        .outline(1, (-300, -100), (500, 700))
+        .instance()?;
+    let placed = |a: f32, c: f32| {
+        let fonts = [FontInstance {
+            matrix: FontMatrix {
+                a,
+                c,
+                ..FontMatrix::IDENTITY
+            },
+            ..font.clone()
+        }];
+        placements("\u{301}a", &fonts)
+    };
+    assert_eq!(placed(1.0, 0.25)?, [(6.75, vec![(1, 1.75), (2, 1.75)])]);
+    assert_eq!(placed(1.0, -0.25)?, [(9.75, vec![(1, 4.75), (2, 4.75)])]);
+    assert_eq!(placed(1.5, 0.0)?, [(12.0, vec![(1, 4.5), (2, 4.5)])]);
+    assert_eq!(placed(1.0, 0.75)?, [(5.0, vec![(1, 0.0), (2, 0.0)])]);
+    Ok(())
+}
+
+#[test]
 fn a_leading_mark_whose_cluster_holds_another_character_or_a_missing_glyph_does_not_move()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [TestFont::new(&[
@@ -2015,14 +2036,63 @@ fn directional_marks_at_the_end_of_a_line_hang() -> Result<(), Box<dyn std::erro
 }
 
 #[test]
-fn line_metrics_round_from_their_exact_size_in_points() -> Result<(), Box<dyn std::error::Error>> {
+fn a_font_matrix_scales_line_metrics_by_the_size_of_d_and_transforms_ink()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [FontInstance {
+        matrix: FontMatrix {
+            a: 1.0,
+            b: 0.0,
+            c: 0.5,
+            d: -2.0,
+        },
+        ..TestFont::new(&[("a", 500)]).ink(1, -100, 500).instance()?
+    }];
+    let groups = laid_out("a", &one_run("a"), &fonts, &ParagraphStyle::default())?;
+    let line = groups[0].lines[0];
+    assert_eq!(
+        (line.height, line.baseline, line.ink_top, line.ink_bottom),
+        (20.0, 16.0, 14.0, 26.0)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_font_matrix_scales_line_metrics_as_core_text_computes_them()
+-> Result<(), Box<dyn std::error::Error>> {
+    for (point_size, d, ascender, ascent) in [
+        (15.0, 0.9, 1000, 14.0),
+        (30.0, 1.05, 1000, 32.0),
+        (12.0, 0.7, 1250, 11.0),
+        (18.0, 0.75, 1000, 13.0),
+    ] {
+        let fonts = [FontInstance {
+            point_size,
+            matrix: FontMatrix {
+                a: 1.0,
+                b: 0.0,
+                c: 0.0,
+                d,
+            },
+            ..TestFont::new(&[("a", 500)])
+                .line(ascender, 0, 0)
+                .instance()?
+        }];
+        let groups = laid_out("a", &one_run("a"), &fonts, &ParagraphStyle::default())?;
+        let line = groups[0].lines[0];
+        assert_eq!((line.baseline, line.height), (ascent, ascent));
+    }
+    Ok(())
+}
+
+#[test]
+fn line_metrics_round_what_core_text_computes_for_them() -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [FontInstance {
         point_size: 18.0,
         ..TestFont::new(&[("a", 500)]).line(750, -250, 0).instance()?
     }];
     let groups = laid_out("a", &one_run("a"), &fonts, &ParagraphStyle::default())?;
     let line = groups[0].lines[0];
-    assert_eq!((line.baseline, line.height), (14.0, 19.0));
+    assert_eq!((line.baseline, line.height), (13.0, 18.0));
     Ok(())
 }
 
@@ -2116,6 +2186,32 @@ fn a_glyph_drawn_from_a_bitmap_covers_the_ascent_and_descent_of_its_font()
         (line.baseline, line.ink_top, line.ink_bottom),
         (8.0, 0.0, 10.5)
     );
+    Ok(())
+}
+
+#[test]
+fn a_glyph_drawn_from_a_bitmap_keeps_its_ink_under_a_font_matrix()
+-> Result<(), Box<dyn std::error::Error>> {
+    for (d, expected) in [(2.0, (16.0, 8.0, 18.5)), (0.5, (4.0, -4.0, 6.5))] {
+        let fonts = [FontInstance {
+            matrix: FontMatrix {
+                d,
+                ..FontMatrix::IDENTITY
+            },
+            ..TestFont::new(&[("a", 500)])
+                .line(800, -250, 0)
+                .ink(1, 0, 800)
+                .table(*b"sbix", sbix(1, 2))
+                .instance()?
+        }];
+        let groups = laid_out("a", &one_run("a"), &fonts, &ParagraphStyle::default())?;
+        let line = groups[0].lines[0];
+        assert_eq!(
+            (line.baseline, line.ink_top, line.ink_bottom),
+            expected,
+            "{d}"
+        );
+    }
     Ok(())
 }
 

@@ -10,8 +10,10 @@ publish.workspace = true
 [dependencies]
 comrak = { version = "1.4.0", default-features = false }
 ra-ap-rustc_lexer = "0.189.0"
+read-fonts = "0.47.0"
 regex = "1.13.2"
 rork-markdown-core = { path = "../crates/rork-markdown-core" }
+rork-markdown-layout = { path = "../crates/rork-markdown-layout" }
 rork-markdown-math = { path = "../crates/rork-markdown-math" }
 rork-markdown-oracle = { path = "../crates/rork-markdown-oracle" }
 unicode-segmentation = "1.14.0"

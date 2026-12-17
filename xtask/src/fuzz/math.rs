@@ -5,9 +5,10 @@
 //! environments, malformed commands and other scripts' text. Some cases repeat a group, a row or a
 //! column up to each limit and one past it. The crate reads the whole formula closed and open, and
 //! reads open a growing series of its prefixes, every prefix of a short formula. Each formula it
-//! reads is written as MathML, as the accessibility tree and as the spoken form. A case fails when
-//! any of that panics, or when the formula read open and closed disagree on whether it is within
-//! the limits.
+//! reads is written as MathML, as the accessibility tree and as the spoken form, and laid out by
+//! the layout crate's math module. A case fails when any of that panics, when the formula read
+//! open and closed disagree on whether it is within the limits, or when a layout holds a length
+//! that is not finite or a source range outside the formula.
 //!
 //! A prefix may go past a limit that a longer prefix stays within, because a later character can
 //! change what an earlier one means, as `\e` in a subscript reads as a command that `\end` is not.
@@ -19,6 +20,7 @@ use std::fs;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
 
+use rork_markdown_layout::math::{self, MathFont};
 use rork_markdown_math::{Formula, LimitError, Mode};
 
 use super::case;
@@ -222,19 +224,19 @@ pub fn case(random: &mut Random) -> MathCase {
 }
 
 /// Reads one case and returns the first problem, including a panic.
-pub fn run(case: &MathCase, random: &mut Random) -> Result<(), String> {
+pub fn run(case: &MathCase, font: &MathFont, random: &mut Random) -> Result<(), String> {
     case::forget_panic();
-    match panic::catch_unwind(AssertUnwindSafe(|| check(case, random))) {
+    match panic::catch_unwind(AssertUnwindSafe(|| check(case, font, random))) {
         Ok(result) => result,
         Err(_) => Err(case::forget_panic().unwrap_or_else(|| "the math crate panics".to_owned())),
     }
 }
 
 /// Checks one case.
-fn check(case: &MathCase, random: &mut Random) -> Result<(), String> {
+fn check(case: &MathCase, font: &MathFont, random: &mut Random) -> Result<(), String> {
     let MathCase { mode, tex } = case;
-    let closed = read(Formula::parse(tex, *mode));
-    let open = read(Formula::parse_open(tex, *mode));
+    let closed = read(Formula::parse(tex, *mode), font)?;
+    let open = read(Formula::parse_open(tex, *mode), font)?;
     if closed.is_ok() != open.is_ok() {
         return Err(format!(
             "the formula read closed gives {closed:?} but read open gives {open:?}"
@@ -256,18 +258,55 @@ fn check(case: &MathCase, random: &mut Random) -> Result<(), String> {
         ends
     };
     for end in ends {
-        let _ = read(Formula::parse_open(&tex[..end], *mode));
+        let _ = read(Formula::parse_open(&tex[..end], *mode), font)?;
     }
     Ok(())
 }
 
-/// Writes everything that the crate writes for a formula that it read, and returns its limit
-/// error otherwise.
-fn read(formula: Result<Formula, LimitError>) -> Result<(), LimitError> {
-    let formula = formula?;
+/// Writes everything that the crate writes for a formula that it read and lays it out, and
+/// returns its limit error otherwise, or the problem that its layout shows.
+fn read(
+    formula: Result<Formula, LimitError>,
+    font: &MathFont,
+) -> Result<Result<(), LimitError>, String> {
+    let formula = match formula {
+        Ok(formula) => formula,
+        Err(error) => return Ok(Err(error)),
+    };
     let _ = formula.to_mathml();
     let _ = formula.expression();
     let _ = formula.spoken_form();
+    check_layout(&formula, font)?;
+    Ok(Ok(()))
+}
+
+/// Lays out a formula and checks that every length is finite and every source range lies on
+/// character boundaries of the formula's source.
+fn check_layout(formula: &Formula, font: &MathFont) -> Result<(), String> {
+    let source = formula.source();
+    let within = |range: &std::ops::Range<usize>| {
+        range.start <= range.end
+            && source.is_char_boundary(range.start)
+            && source.is_char_boundary(range.end)
+    };
+    let layout = match font.lay_out(formula, 16.0) {
+        Ok(layout) => layout,
+        Err(math::Error::Unsupported(range)) if within(&range) => return Ok(()),
+        Err(error) => return Err(format!("the layout fails: {error}")),
+    };
+    let lengths = [layout.width, layout.height, layout.depth];
+    if !lengths.iter().all(|length| length.is_finite()) {
+        return Err(format!("the layout's box is {lengths:?}"));
+    }
+    for glyph in &layout.glyphs {
+        if ![glyph.x, glyph.y, glyph.advance]
+            .iter()
+            .all(|length| length.is_finite())
+            || !within(&glyph.source)
+        {
+            return Err(format!("the layout holds the glyph {glyph:?}"));
+        }
+    }
     Ok(())
 }
 
@@ -290,7 +329,7 @@ pub fn report(
     let _ = writeln!(text, "{:?}", case.tex);
     let _ = write!(
         text,
-        "Run cargo xtask fuzz-math --seed {seed} --case {number} to run it again."
+        "Run make fuzz-math FUZZ_ARGUMENTS=\"--seed {seed} --case {number}\" to run it again."
     );
     if let Some(directory) = output {
         let path = Path::new(directory).join(format!("math-seed-{seed}-case-{number}.txt"));

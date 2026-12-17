@@ -1,0 +1,98 @@
+$a$
+$amn$
+$f$
+$fa$
+$Vg$
+$a + c$
+$a - c \times e$
+$a = c$
+$a \le c \ge e$
+$a, c; e$
+$(a)$
+$[a] \{c\}$
+$-a$
+$a + -c$
+$a = +c$
+$(-a)$
+$a, -c$
+$a \to c$
+$a : c$
+$3.14$
+$1{,}000$
+$123 + 45$
+$\alpha\gamma\mu\pi$
+$\Gamma\Delta\Omega$
+$\mathbf{a}\mathrm{c}\mathit{e}$
+$\mathbb{R}\mathcal{A}\mathfrak{g}$
+$\boldsymbol{\alpha}$
+$\mathrm{d}a$
+$a^2$
+$a_n$
+$a_n^2$
+$a^{mn}_{pq}$
+$a^{m+n}$
+$a_{m=n}$
+$a^{2^m}$
+$a_{n_m}$
+$a_{n^2}$
+$a^{-1}$
+$e^{-a^2}$
+$f^2$
+$f_n$
+$f_n^2$
+$V^2$
+$P_n$
+$(a)^2$
+${a+c}^2$
+${a}^2$
+$a'$
+$a''$
+$a'''$
+$f'$
+$f''(a)$
+$a'^2$
+$a'_n$
+$\sum a$
+$\sum_n a$
+$\sum_{n=1}^m a$
+$\int a$
+$\int_0^1 a$
+$\oint_C a$
+$\prod_m p$
+$\sin a$
+$\sin^2 a$
+$\log_2 n$
+$\lim_n a$
+$\max_{m} a$
+$\operatorname{rank} A$
+$\operatorname{arg\,max} a$
+$a\,c\:e\;g\!m\ n~o$
+$a\quad c\qquad e$
+$a\hspace{1em}c\kern2pt e\mkern18mu g$
+$1\hspace{1ex}2\hspace{1pc}3\hspace{0.1in}4\hspace{1cm}5$
+$a\phantom{mn}c$
+$a\hphantom{mn}c$
+$a\vphantom{\int}c$
+$a \neq c$
+$a \not= c$
+$a \notin A$
+$\displaystyle a^2 + c$
+$a + \scriptstyle c + e$
+$\scriptscriptstyle a + c$
+$a^{\displaystyle m}$
+$a \foo c$
+$a } c$
+$$a$$
+$$a^2_n$$
+$$\int a$$
+$$\int'_i a$$
+$$\int_0^1 a$$
+$$\oint_C a$$
+$$\sum\nolimits_{n=1}^m a$$
+$$\textstyle\int_0^1 a$$
+${f}^2$
+${{f}}^2$
+$\not V^2$
+${V}_n$
+$a^{}c$
+$V_n$
