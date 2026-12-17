@@ -168,9 +168,11 @@ pub struct SegmentProperties<'a> {
     /// of font moves both offsets and a change of style alone moves only this one. Text shaped
     /// in one font and style from its start passes 0.
     pub style_run_start: usize,
-    /// Whether the text before the font run ends with a mark, which [`TextBeforeFontRun`] works
-    /// out from the fonts of that text. Core Text keeps a mark that starts the font run in place
-    /// then.
+    /// Whether a mark that starts the font run stays in place because of the text before the
+    /// run, which is what [`TextBeforeFontRun::ends_with_mark`] returns for that text. It holds
+    /// when the text ends with a mark and at most 255 characters that shaping hides, as Core Text
+    /// then keeps the mark in place, and when it ends with more than 255 such characters, after
+    /// which no mark starts a line.
     pub font_run_follows_mark: bool,
 }
 
@@ -324,14 +326,16 @@ impl std::error::Error for Error {}
 ///
 /// Shaping still takes a hidden character as the mark's base, so a mark that keeps its advance
 /// without a base, such as U+031B in Lucida Grande, loses it after a zero-width space, where Core
-/// Text keeps it. A hidden character in the mark's cluster that the font's substitutions replace
-/// with a glyph of their own, which shaping draws, moves with the mark. The ink that counts is that
-/// of the first mark in the text, even when shaping puts another mark of the cluster first or
-/// attaches this mark to another, which moves the cluster but does not widen it. When shaping
-/// decomposes the mark, as it does U+0340 before another mark, the cluster moves until the
-/// decomposed glyph's ink starts at the pen, and the advance grows by the ink of the glyph that the
-/// font maps the mark to, which Core Text draws. A mark whose ink starts at or right of its origin
-/// does not move.
+/// Text keeps it. A mark that the font positions against that character stays where the font puts
+/// it. After a zero-width space in Georgia, shaping puts U+0323 at 12.92 points from the line's
+/// start, where Core Text puts it at 5.49, as it does without the space. A hidden character in the
+/// mark's cluster that the font's substitutions replace with a glyph of their own, which shaping
+/// draws, moves with the mark. The ink that counts is that of the first mark in the text, even when
+/// shaping puts another mark of the cluster first or attaches this mark to another, which moves the
+/// cluster but does not widen it. When shaping decomposes the mark, as it does U+0340 before
+/// another mark, the cluster moves until the decomposed glyph's ink starts at the pen, and the
+/// advance grows by the ink of the glyph that the font maps the mark to, which Core Text draws. A
+/// mark whose ink starts at or right of its origin does not move.
 ///
 /// In a range of Thai, Lao, Khmer or one of the nine Indic scripts from Devanagari to Malayalam,
 /// no mark moves whatever its own script, as in Core Text. In a right-to-left range, a mark moves
@@ -755,16 +759,13 @@ fn mark_leading_cluster(
     };
     let mark_offset = base + offset;
     let style_start = properties.style_run_start;
-    let starts_line = (hidden <= HIDDEN_REACH)
-        .then(|| line_start(font, text, properties, base, hidden))
-        .flatten()
-        .is_some_and(|line_start| {
-            line_start > style_start
-                || starts_paragraph(text, style_start)
-                || !text[style_start..].chars().next().is_some_and(|first| {
-                    is_mark(first) && !CodePointSetData::new::<VariationSelector>().contains(first)
-                })
-        });
+    let starts_line = line_start(font, text, properties, base, hidden).is_some_and(|line_start| {
+        line_start > style_start
+            || starts_paragraph(text, style_start)
+            || !text[style_start..].chars().next().is_some_and(|first| {
+                is_mark(first) && !CodePointSetData::new::<VariationSelector>().contains(first)
+            })
+    });
     let mark_cluster = u32::try_from(mark_offset).map_err(|_| Error::InvalidRange)?;
     let leading = &mut glyphs[start..];
     let cluster_start = leading
@@ -864,11 +865,12 @@ fn substitutes_glyphs(font: &Font) -> bool {
 }
 
 /// Returns the byte offset in `text` of a nonspacing or enclosing mark that follows nothing but
-/// characters that are [`hidden_before_mark`] in `font`, with the mark and how many such
-/// characters come before it.
+/// characters that are [`hidden_before_mark`] in `font`, at most [`HIDDEN_REACH`] of them, with
+/// the mark and how many such characters come before it.
 fn leading_mark(font: &Font, text: &str) -> Option<(usize, char, usize)> {
     let (hidden, (offset, character)) = text
         .char_indices()
+        .take(HIDDEN_REACH + 1)
         .enumerate()
         .find(|&(_, (_, character))| !hidden_before_mark(font, character))?;
     is_mark(character).then_some((offset, character, hidden))
@@ -902,9 +904,7 @@ fn mark_inner_line_starts(
         if !ends_line(character, Some(next)) {
             continue;
         }
-        let Some((offset, _, _)) = leading_mark(font, &shaped[line_start..])
-            .filter(|&(_, _, hidden)| hidden <= HIDDEN_REACH)
-        else {
+        let Some((offset, _, _)) = leading_mark(font, &shaped[line_start..]) else {
             continue;
         };
         let first = u32::try_from(range.start + line_start).unwrap_or(u32::MAX);
