@@ -38,6 +38,7 @@ pub(crate) fn parse(source: &str, mode: Mode, open: bool) -> Result<Parsed, Limi
         source,
         position: 0,
         depth: 0,
+        deepest: 0,
         cells: 0,
         mode,
         open,
@@ -198,6 +199,8 @@ struct Parser<'a> {
     position: usize,
     /// How deep the lists being read nest.
     depth: usize,
+    /// The deepest that lists have nested since the innermost list being read started.
+    deepest: usize,
     /// The cells that the formula's alignments hold so far.
     cells: usize,
     mode: Mode,
@@ -312,11 +315,23 @@ impl<'a> Parser<'a> {
     /// the nesting limit.
     fn enter(&mut self) -> bool {
         self.depth += 1;
+        self.deepest = self.deepest.max(self.depth);
         if self.depth > limits::NESTING {
             self.fail(Limit::Nesting);
             return false;
         }
         true
+    }
+
+    /// Moves the list being read one level deeper, where an infix command such as `\over` puts
+    /// the items before it and the items still to come, and records the error when that goes past
+    /// the nesting limit.
+    fn nest_fraction(&mut self) {
+        self.depth += 1;
+        self.deepest += 1;
+        if self.deepest > limits::NESTING {
+            self.fail(Limit::Nesting);
+        }
     }
 
     /// Leaves a nested list.
@@ -353,6 +368,7 @@ impl<'a> Parser<'a> {
         font: Font,
     ) -> (MathList, End) {
         let outer = std::mem::replace(&mut self.context, context);
+        let outer_deepest = std::mem::replace(&mut self.deepest, self.depth);
         let mut items = items;
         let mut font = font;
         let mut numerator: Option<(Vec<Item>, Infix, Range<usize>)> = None;
@@ -394,6 +410,7 @@ impl<'a> Parser<'a> {
                 Token::Word(name) if Infix::named(name).is_some() => {
                     match (Infix::named(name), &numerator) {
                         (Some(kind), None) => {
+                            self.nest_fraction();
                             numerator = Some((std::mem::take(&mut items), kind, range));
                         }
                         _ => misplaced(&mut items, range),
@@ -406,6 +423,10 @@ impl<'a> Parser<'a> {
             }
         };
         self.context = outer;
+        if numerator.is_some() {
+            self.leave();
+        }
+        self.deepest = self.deepest.max(outer_deepest);
         let closed = end != End::Source || !self.open;
         let list = match numerator {
             Some((numerator, kind, range)) => infix_fraction(numerator, items, kind, range, closed),
@@ -418,12 +439,18 @@ impl<'a> Parser<'a> {
     fn item(&mut self, items: &mut Vec<Item>, token: Token<'a>, range: Range<usize>, font: Font) {
         match token {
             Token::Character(character) => {
-                if character != '\u{338}' || !cross_out_previous(items, &range) {
-                    push_character(items, character, range, font);
+                push_character(items, character, range, font);
+                while self.rest().starts_with('\u{338}') {
+                    let start = self.position;
+                    self.bump();
+                    let overlay = start..self.position;
+                    if !cross_out_previous(items, &overlay) {
+                        push_character(items, '\u{338}', overlay, font);
+                    }
                 }
             }
             Token::Begin => {
-                let list = self.group(font, true);
+                let (list, _) = self.group(font, true);
                 push_atom(
                     items,
                     Class::Ord,
@@ -464,61 +491,64 @@ impl<'a> Parser<'a> {
         closes
     }
 
-    /// Reads a group whose `{` the parser has read, and returns its list, with the classes of its
-    /// atoms settled when `settle` is set.
-    fn group(&mut self, font: Font, settle: bool) -> MathList {
+    /// Reads a group whose `{` the parser has read, and returns its list with whether its `}`
+    /// closed it, with the classes of its atoms settled when `settle` is set.
+    fn group(&mut self, font: Font, settle: bool) -> (MathList, bool) {
         if !self.enter() {
-            return MathList::default();
+            return (MathList::default(), true);
         }
         let (mut list, end) = self.unsettled_list(Vec::new(), Context::Group, font);
         self.leave();
+        let closed = end != End::Source || !self.open;
         if settle {
-            settle_classes(&mut list, end != End::Source || !self.open);
+            settle_classes(&mut list, closed);
         }
-        list
+        (list, closed)
     }
 
     /// Reads an argument, which is a group or a single token, and returns its list. An argument
     /// that has not arrived is an empty list.
     fn argument(&mut self, font: Font) -> MathList {
-        self.read_argument(font, true)
+        self.read_argument(font, true).0
     }
 
-    /// Reads an argument as [`Parser::argument`] does, but leaves the classes of its atoms for
-    /// the list around it to settle, for a command whose argument joins that list.
-    fn spliced_argument(&mut self, font: Font) -> MathList {
+    /// Reads an argument as [`Parser::argument`] does, but leaves the classes of its atoms for the
+    /// caller to settle, and returns it with whether it closed.
+    fn spliced_argument(&mut self, font: Font) -> (MathList, bool) {
         self.read_argument(font, false)
     }
 
-    /// Reads an argument, and settles the classes of its atoms when `settle` is set.
-    fn read_argument(&mut self, font: Font, settle: bool) -> MathList {
-        let position = self.position;
-        match self.token() {
-            Some((Token::Begin, _)) => self.group(font, settle),
-            Some((
+    /// Returns whether the next token ends the list being read or the lists around it, or no token
+    /// follows, so that an argument cannot start with it.
+    fn ends_list(&mut self) -> bool {
+        match self.peek_token() {
+            None
+            | Some(
                 Token::EndGroup
                 | Token::Tab
                 | Token::Dollar
                 | Token::Superscript
                 | Token::Subscript
                 | Token::ControlSymbol('\\'),
-                _,
-            ))
-            | None => {
-                self.position = position;
-                MathList::default()
-            }
-            Some((Token::Character(']'), _)) if self.context == Context::Bracket => {
-                self.position = position;
-                MathList::default()
-            }
-            Some((Token::Word(name), _)) if Infix::named(name).is_some() || is_list_end(name) => {
-                self.position = position;
-                MathList::default()
-            }
+            ) => true,
+            Some(Token::Character(']')) => self.context == Context::Bracket,
+            Some(Token::Word(name)) => Infix::named(name).is_some() || is_list_end(name),
+            Some(_) => false,
+        }
+    }
+
+    /// Reads an argument, and settles the classes of its atoms when `settle` is set. Returns the
+    /// list with whether it closed.
+    fn read_argument(&mut self, font: Font, settle: bool) -> (MathList, bool) {
+        if self.ends_list() {
+            return (MathList::default(), true);
+        }
+        match self.token() {
+            Some((Token::Begin, _)) => self.group(font, settle),
+            None => (MathList::default(), true),
             Some((token, range)) => {
                 if !self.enter() {
-                    return MathList::default();
+                    return (MathList::default(), true);
                 }
                 let mut items = Vec::new();
                 match token {
@@ -530,7 +560,7 @@ impl<'a> Parser<'a> {
                 if settle {
                     settle_classes(&mut list, true);
                 }
-                list
+                (list, true)
             }
         }
     }
@@ -942,7 +972,8 @@ fn push_control_symbol(items: &mut Vec<Item>, character: char, range: Range<usiz
 
 /// Crosses out the symbol just before U+0338 COMBINING LONG SOLIDUS OVERLAY at `range`, which
 /// joins that symbol's range as `\not` does, and returns `false` when no symbol without scripts
-/// ends where the overlay starts.
+/// ends where the overlay starts. The overlay is read together with the character before it, so
+/// an argument of one character keeps its overlay.
 fn cross_out_previous(items: &mut [Item], range: &Range<usize>) -> bool {
     let Some(Item {
         kind: ItemKind::Atom(atom),

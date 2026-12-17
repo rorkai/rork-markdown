@@ -105,7 +105,8 @@ impl Writer<'_> {
         }
     }
 
-    /// Appends text with the characters that XML reserves escaped.
+    /// Appends text with the characters that XML reserves escaped, and U+FFFD REPLACEMENT
+    /// CHARACTER for each character that XML 1.0 cannot hold.
     fn escaped(&mut self, text: &str) {
         let mut start = 0;
         for (index, character) in text.char_indices() {
@@ -114,6 +115,8 @@ impl Writer<'_> {
                 '<' => "&lt;",
                 '>' => "&gt;",
                 '"' => "&quot;",
+                '\t' | '\n' | '\r' => continue,
+                '\u{0}'..='\u{1F}' | '\u{FFFE}' | '\u{FFFF}' => "\u{FFFD}",
                 _ => continue,
             };
             self.push(text.get(start..index).unwrap_or_default());
@@ -374,12 +377,16 @@ impl Writer<'_> {
             Nucleus::Overline(list) => {
                 self.push("<mover accent=\"true\">");
                 self.row(list, style);
-                self.push("<mo stretchy=\"true\" lspace=\"0\" rspace=\"0\">\u{203E}</mo></mover>");
+                self.push(
+                    "<mo form=\"postfix\" stretchy=\"true\" lspace=\"0\" rspace=\"0\">\u{203E}</mo></mover>",
+                );
             }
             Nucleus::Underline(list) => {
                 self.push("<munder accentunder=\"true\">");
                 self.row(list, style);
-                self.push("<mo stretchy=\"true\" lspace=\"0\" rspace=\"0\">_</mo></munder>");
+                self.push(
+                    "<mo form=\"postfix\" stretchy=\"true\" lspace=\"0\" rspace=\"0\">_</mo></munder>",
+                );
             }
             Nucleus::Delimited(delimited) => {
                 self.push("<mrow>");
@@ -400,9 +407,11 @@ impl Writer<'_> {
             Nucleus::Text(text) => self.text(text),
             Nucleus::Boxed(list) => {
                 self.push(
-                    "<mrow displaystyle=\"true\" style=\"border:0.04em solid;padding:0.3em\">",
+                    "<mrow displaystyle=\"true\" scriptlevel=\"0\" style=\"border:0.04em solid;padding:0.3em\">",
                 );
+                let depth = std::mem::replace(&mut self.depth, 0);
                 self.items(list, Style::Display);
+                self.depth = depth;
                 self.push("</mrow>");
             }
             Nucleus::Phantom(phantom) => self.phantom(phantom, style),
@@ -634,7 +643,7 @@ impl Writer<'_> {
         let mut element = String::new();
         let _ = write!(
             element,
-            "<mo stretchy=\"{}\" lspace=\"0\" rspace=\"0\">",
+            "<mo form=\"postfix\" stretchy=\"{}\" lspace=\"0\" rspace=\"0\">",
             accent.stretchy
         );
         self.push(&element);
@@ -699,7 +708,11 @@ impl Writer<'_> {
                     self.escaped(&kept);
                     self.push("</mtext>");
                 }
-                TextRun::Math(list) => self.row(list, Style::Text),
+                TextRun::Math(list) => {
+                    self.push("<mrow displaystyle=\"false\">");
+                    self.items(list, Style::Text);
+                    self.push("</mrow>");
+                }
                 TextRun::Undefined(range) => self.error(range.clone()),
             }
         }

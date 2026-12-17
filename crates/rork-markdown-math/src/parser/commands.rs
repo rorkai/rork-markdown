@@ -168,21 +168,19 @@ impl Parser<'_> {
         if let Some(character) = extensible_arrow(name) {
             let below = self.optional_argument(font);
             let above = self.argument(font);
-            items.push(Item {
-                kind: ItemKind::Atom(Atom {
-                    class: Class::Rel,
-                    nucleus: Nucleus::Accent(Box::new(Accent {
-                        character,
-                        base: MathList::default(),
-                        position: Position::Over,
-                        stretchy: true,
-                    })),
-                    superscript: Some(above),
-                    subscript: below,
-                    limits: Limits::Limits,
-                }),
-                range: range.start..self.position,
-            });
+            let arrow = Atom {
+                class: Class::Rel,
+                nucleus: Nucleus::Accent(Box::new(Accent {
+                    character,
+                    base: MathList::default(),
+                    position: Position::Over,
+                    stretchy: true,
+                })),
+                superscript: Some(above),
+                subscript: below,
+                limits: Limits::Limits,
+            };
+            push_stack(items, arrow, range.start..self.position);
             return true;
         }
         match name {
@@ -197,35 +195,26 @@ impl Parser<'_> {
             }
             "overset" | "underset" | "stackrel" => {
                 let script = self.argument(font);
-                let mut base = self.spliced_argument(font);
+                let (mut base, closed) = self.spliced_argument(font);
                 let class = if name == "stackrel" {
                     Class::Rel
                 } else {
                     single_class(&base)
                 };
-                settle_classes(&mut base, true);
+                settle_classes(&mut base, closed);
                 let (superscript, subscript) = if name == "underset" {
                     (None, Some(script))
                 } else {
                     (Some(script), None)
                 };
-                let range = range.start..self.position;
-                let stack = Item {
-                    kind: ItemKind::Atom(Atom {
-                        class: Class::Ord,
-                        nucleus: Nucleus::List(base),
-                        superscript,
-                        subscript,
-                        limits: Limits::Limits,
-                    }),
-                    range: range.clone(),
-                };
-                push_atom(
-                    items,
+                let stack = Atom {
                     class,
-                    Nucleus::List(MathList { items: vec![stack] }),
-                    range,
-                );
+                    nucleus: Nucleus::List(base),
+                    superscript,
+                    subscript,
+                    limits: Limits::Limits,
+                };
+                push_stack(items, stack, range.start..self.position);
             }
             _ => return false,
         }
@@ -241,24 +230,24 @@ impl Parser<'_> {
         font: Font,
     ) -> bool {
         if let Some(variant) = math_alphabet(name) {
-            let list = self.spliced_argument(Font {
+            let (list, closed) = self.spliced_argument(Font {
                 variant: Some(variant),
                 ..font
             });
-            splice(items, list, range.start..self.position);
+            splice(items, list, closed, range.start..self.position);
             return true;
         }
         if matches!(name, "boldsymbol" | "bm") {
-            let list = self.spliced_argument(Font { bold: true, ..font });
-            splice(items, list, range.start..self.position);
+            let (list, closed) = self.spliced_argument(Font { bold: true, ..font });
+            splice(items, list, closed, range.start..self.position);
             return true;
         }
         if name == "mathnormal" {
-            let list = self.spliced_argument(Font {
+            let (list, closed) = self.spliced_argument(Font {
                 variant: None,
                 ..font
             });
-            splice(items, list, range.start..self.position);
+            splice(items, list, closed, range.start..self.position);
             return true;
         }
         if let Some(variant) = text_variant(name) {
@@ -514,8 +503,8 @@ impl Parser<'_> {
             }
             "textcolor" => {
                 let _ = self.raw_argument();
-                let list = self.spliced_argument(font);
-                splice(items, list, range.start..self.position);
+                let (list, closed) = self.spliced_argument(font);
+                splice(items, list, closed, range.start..self.position);
             }
             "colorbox" | "fcolorbox" => {
                 let _ = self.raw_argument();
@@ -548,23 +537,11 @@ impl Parser<'_> {
         true
     }
 
-    /// Reads `\not` and crosses out the symbol after it. Only a character or a command that
-    /// stands for one character can follow, so `\not` never reads more than one token ahead.
+    /// Reads `\not` and crosses out the symbol after it.
     fn not(&mut self, items: &mut Vec<Item>, range: &Range<usize>, font: Font) {
         let position = self.position;
         let mut next = Vec::new();
-        match self.token() {
-            Some((Token::Character(character), token_range)) => {
-                push_character(&mut next, character, token_range, font);
-            }
-            Some((Token::Word(name), token_range)) if symbols::command(name).is_some() => {
-                push_symbol_command(&mut next, name, token_range, font);
-            }
-            Some((Token::ControlSymbol(character), token_range)) => {
-                push_control_symbol(&mut next, character, token_range, font);
-            }
-            _ => {}
-        }
+        self.crossed_out(&mut next, font);
         if let [
             Item {
                 kind: ItemKind::Atom(atom),
@@ -582,8 +559,38 @@ impl Parser<'_> {
         push_symbol(items, '\u{29F8}', Class::Rel, range.clone());
     }
 
+    /// Reads what `\not` crosses out into `items`, which is a character or a command that stands
+    /// for one character, alone or in braces. It reads at most three tokens, so `\not` never parses
+    /// a structure only to find that it cannot cross it out.
+    fn crossed_out(&mut self, items: &mut Vec<Item>, font: Font) {
+        let braced = self.peek_token() == Some(Token::Begin);
+        if braced {
+            self.token();
+        }
+        let Some((token, range)) = self.token() else {
+            return;
+        };
+        if braced && self.peek_token() != Some(Token::EndGroup) {
+            return;
+        }
+        match token {
+            Token::Character(character) => push_character(items, character, range, font),
+            Token::Word(name) if symbols::command(name).is_some() => {
+                push_symbol_command(items, name, range, font);
+            }
+            Token::ControlSymbol(character) => push_control_symbol(items, character, range, font),
+            _ => return,
+        }
+        if braced {
+            self.token();
+            if let Some(last) = items.last_mut() {
+                last.range.end = self.position;
+            }
+        }
+    }
+
     /// Reads `\tag` or `\tag*` and its text, which belongs to the formula or to the row of an
-    /// alignment.
+    /// alignment. A second tag for the same formula or row is misplaced, and the first one stays.
     fn tag(&mut self, items: &mut Vec<Item>, range: &Range<usize>) {
         self.skip_spaces();
         let parenthesized = if self.peek() == Some('*') {
@@ -597,10 +604,8 @@ impl Parser<'_> {
             text,
             parenthesized,
         };
-        if self.mode != Mode::Display {
+        if self.mode != Mode::Display || !self.place_tag(tag) {
             misplaced(items, range.start..self.position);
-        } else if !self.tag_row(tag.clone()) {
-            self.tag = Some(tag);
         }
     }
 
@@ -635,21 +640,42 @@ impl Parser<'_> {
     }
 }
 
-/// Appends the items of `list` to `items`, as a command that only changes their look leaves them
-/// part of the list around it, which settles their classes. A list that changes the style becomes
-/// one ord atom with `range` instead, so that the change ends with the argument.
-fn splice(items: &mut Vec<Item>, list: MathList, range: Range<usize>) {
-    if list
-        .items
-        .iter()
-        .any(|item| matches!(item.kind, ItemKind::Style(_)))
-    {
-        let mut list = list;
-        settle_classes(&mut list, true);
-        push_atom(items, Class::Ord, Nucleus::List(list), range);
-    } else {
+/// Appends the argument of a command that only changes the look of its list, such as `\mathbf`.
+///
+/// One atom without scripts joins the list around it, which settles its class, so `\boldsymbol{+}`
+/// stays a bin atom, as amsmath keeps the class of a single symbol. Any other list becomes one ord
+/// atom with `range`, as the group that LaTeX's math alphabets make, so a script after it applies
+/// to all of it and a style change inside it ends with it. Its classes settle as a list that
+/// `closed` says has or has not closed.
+fn splice(items: &mut Vec<Item>, list: MathList, closed: bool, range: Range<usize>) {
+    let single = matches!(
+        list.items.as_slice(),
+        [Item { kind: ItemKind::Atom(atom), .. }] if !atom.has_scripts()
+    );
+    if single {
         items.extend(list.items);
+        return;
     }
+    let mut list = list;
+    settle_classes(&mut list, closed);
+    push_atom(items, Class::Ord, Nucleus::List(list), range);
+}
+
+/// Appends `stack`, an atom whose scripts are labels above and below it, inside an atom of the
+/// same class whose own scripts stay free for a script that follows, which then applies to the
+/// whole stack.
+fn push_stack(items: &mut Vec<Item>, stack: Atom, range: Range<usize>) {
+    let class = stack.class;
+    let stack = Item {
+        kind: ItemKind::Atom(stack),
+        range: range.clone(),
+    };
+    push_atom(
+        items,
+        class,
+        Nucleus::List(MathList { items: vec![stack] }),
+        range,
+    );
 }
 
 /// Appends an atom that shows `character`.

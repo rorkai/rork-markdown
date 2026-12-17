@@ -34,6 +34,9 @@ fn groups_nest_32_deep() {
         limit(&format!("{}x", "\\text".repeat(1_300))),
         Some(Limit::Nesting)
     );
+    let fractions = |depth: usize| format!("{}x{}", "{1\\over ".repeat(depth), "}".repeat(depth));
+    assert_eq!(limit(&fractions(16)), None);
+    assert_eq!(limit(&fractions(17)), Some(Limit::Nesting));
 }
 
 #[test]

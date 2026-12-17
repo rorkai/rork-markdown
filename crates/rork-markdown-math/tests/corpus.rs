@@ -152,9 +152,16 @@ fn every_formula_reads_without_an_error() {
             tag_errors(tag, &tex, &mut found);
         }
         assert!(found.is_empty(), "{tex} has errors at {found:?}");
-        formula
+        let mathml = formula
             .to_mathml()
             .unwrap_or_else(|error| panic!("{tex}: {error}"));
+        assert!(
+            mathml
+                .split("<mo")
+                .skip(1)
+                .all(|rest| !rest.starts_with([' ', '>']) || rest.starts_with(" form=")),
+            "{tex} has an mo without a form in {mathml}"
+        );
     }
 }
 

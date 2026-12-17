@@ -11,6 +11,9 @@ impl Parser<'_> {
     pub(super) fn text_argument(&mut self, variant: Variant) -> Text {
         let mut text = Text::default();
         self.skip_spaces();
+        if self.ends_list() {
+            return text;
+        }
         match self.peek() {
             Some('{') => {
                 self.bump();

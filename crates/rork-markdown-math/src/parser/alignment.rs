@@ -261,15 +261,15 @@ impl Parser<'_> {
         }
     }
 
-    /// Attaches a tag to the row of the alignment being read, and returns `false` when no
-    /// alignment is being read.
-    pub(super) fn tag_row(&mut self, tag: Tag) -> bool {
-        if self.row_tag == RowTag::Outside {
-            false
-        } else {
-            self.row_tag = RowTag::Tagged(tag);
-            true
+    /// Gives `tag` to the row of the alignment being read, or to the whole formula outside any
+    /// alignment, and returns `false` when that row or formula already has a tag.
+    pub(super) fn place_tag(&mut self, tag: Tag) -> bool {
+        match self.row_tag {
+            RowTag::Outside if self.tag.is_none() => self.tag = Some(tag),
+            RowTag::Untagged => self.row_tag = RowTag::Tagged(tag),
+            RowTag::Outside | RowTag::Tagged(_) => return false,
         }
+        true
     }
 }
 

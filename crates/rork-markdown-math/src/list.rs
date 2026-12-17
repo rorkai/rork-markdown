@@ -454,8 +454,9 @@ impl MathList {
         }
     }
 
-    /// Returns the text of an operator name whose list holds only symbols and spaces, with U+2009
-    /// THIN SPACE for each space.
+    /// Returns the text of an operator name whose list holds only symbols that are not crossed out
+    /// and thin spaces, with U+2009 THIN SPACE for each space, or `None` for a list that text
+    /// cannot show as it is.
     pub(crate) fn operator_name(&self) -> Option<String> {
         let mut name = String::new();
         for item in &self.items {
@@ -465,16 +466,16 @@ impl MathList {
                     superscript: None,
                     subscript: None,
                     ..
-                }) => name.push(symbol.styled_character()),
-                ItemKind::Space(_) => name.push('\u{2009}'),
+                }) if !symbol.negated => name.push(symbol.styled_character()),
+                ItemKind::Space(space) if *space == Dimension::mu(3) => name.push('\u{2009}'),
                 _ => return None,
             }
         }
         Some(name)
     }
 
-    /// Returns the number of items from `start` that make one number, which are ord digits with
-    /// at most one decimal point between them and scripts only on the last.
+    /// Returns the number of items from `start` that make one number, which are ord digits with at
+    /// most one decimal point before or between them and scripts only on the last.
     pub(crate) fn number_length(&self, start: usize) -> usize {
         let mut length = 0;
         let mut digits = 0;
@@ -492,7 +493,7 @@ impl MathList {
             if symbol.character.is_ascii_digit() {
                 length += 1;
                 digits = length;
-            } else if symbol.character == '.' && !point && length > 0 {
+            } else if symbol.character == '.' && !point {
                 point = true;
                 length += 1;
             } else {

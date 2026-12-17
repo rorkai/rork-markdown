@@ -81,6 +81,19 @@ rel ≮ 6..11
 ord c 12..13
 ````````````````````````````````
 
+```````````````````````````````` example
+a\not{\in}B \frac≠ 2
+.
+ord a 0..1
+rel ∉ 1..10
+ord B 10..11
+ord fraction 12..22
+  numerator
+    rel ≠ 17..20
+  denominator
+    ord 2 21..22
+````````````````````````````````
+
 ## Bin atoms that become ord
 
 A bin atom becomes ord at the start of a list, after a bin, op, rel, open or punct atom, and before a rel, close or punct atom. At the end of a list it becomes ord once the list has closed, so a bin atom at the end of an open formula keeps its class.
@@ -204,13 +217,24 @@ a \overset{n}{\times} b \boldsymbol{+} c
 .
 ord a 0..1
 bin list 2..21
-  ord list limits 2..21
+  bin list limits 2..21
     ord × 14..20
     superscript
       ord n 11..12
 ord b 22..23
 bin + Bold 36..37
 ord c 39..40
+````````````````````````````````
+
+```````````````````````````````` example open
+\overset{t}{a+
+.
+ord list 0..14
+  ord list limits 0..14
+    ord a 12..13
+    bin + 13..14
+    superscript
+      ord t 9..10
 ````````````````````````````````
 
 ## Scripts and primes
@@ -628,31 +652,32 @@ op accent ⏟ Under stretchy limits 18..36
 ```````````````````````````````` example
 \xrightarrow[below]{above}
 .
-rel accent → Over stretchy limits 0..26
-  superscript
-    ord a 20..21
-    ord b 21..22
-    ord o 22..23
-    ord v 23..24
-    ord e 24..25
-  subscript
-    ord b 13..14
-    ord e 14..15
-    ord l 15..16
-    ord o 16..17
-    ord w 17..18
+rel list 0..26
+  rel accent → Over stretchy limits 0..26
+    superscript
+      ord a 20..21
+      ord b 21..22
+      ord o 22..23
+      ord v 23..24
+      ord e 24..25
+    subscript
+      ord b 13..14
+      ord e 14..15
+      ord l 15..16
+      ord o 16..17
+      ord w 17..18
 ````````````````````````````````
 
 ```````````````````````````````` example
 \overset{!}{=} \underset{x}{\lim} \stackrel{def}{=}
 .
 rel list 0..14
-  ord list limits 0..14
+  rel list limits 0..14
     rel = 12..13
     superscript
       close ! 9..10
 op list 15..33
-  ord list limits 15..33
+  op list limits 15..33
     op operator 28..32
       ord l Normal 28..32
       ord i Normal 28..32
@@ -660,7 +685,7 @@ op list 15..33
     subscript
       ord x 25..26
 rel list 34..51
-  ord list limits 34..51
+  rel list limits 34..51
     rel = 49..50
     superscript
       ord d 44..45
@@ -689,13 +714,27 @@ ord list 0..16
     ord 2 15..16
 ````````````````````````````````
 
+```````````````````````````````` example
+A\xrightarrow{f}_i B
+.
+ord A 0..1
+rel list 1..18
+  rel accent → Over stretchy limits 1..16
+    superscript
+      ord f 14..15
+  subscript
+    ord i 17..18
+ord B 19..20
+````````````````````````````````
+
 ## Alphabets and text
 
 ```````````````````````````````` example
 \mathbf{x1} \mathbb{R} \mathcal{L} \boldsymbol{\alpha} \mathbf{\Gamma} \mathrm{\alpha} {\mit\Gamma}
 .
-ord x Bold 8..9
-ord 1 Bold 9..10
+ord list 0..11
+  ord x Bold 8..9
+  ord 1 Bold 9..10
 ord R DoubleStruck 20..21
 ord L Script 32..33
 ord α BoldItalic 47..53
@@ -757,6 +796,23 @@ ord text 0..27
 .
 ord text 0..19
   characters "a\u{2003}b $" Normal
+````````````````````````````````
+
+```````````````````````````````` example
+\boldsymbol{A+B}^2 \boldsymbol{a^2}^n
+.
+ord list 0..18
+  ord A BoldItalic 12..13
+  bin + Bold 13..14
+  ord B BoldItalic 14..15
+  superscript
+    ord 2 17..18
+ord list 19..37
+  ord a BoldItalic 31..34
+    superscript
+      ord 2 Bold 33..34
+  superscript
+    ord n 36..37
 ````````````````````````````````
 
 ## Styles and spaces
@@ -995,6 +1051,31 @@ ord alignment Matrix text 0..40
       ord y 26..27
 ````````````````````````````````
 
+```````````````````````````````` example display
+a \tag{1} \tag{2}
+.
+ord a 0..1
+misplaced "\\tag{2}" 10..17
+tag
+  characters "1" Normal
+````````````````````````````````
+
+```````````````````````````````` example
+\begin{matrix} a & \text\\ c & d \end{matrix}
+.
+ord alignment Matrix text 0..45
+  row
+    cell
+      ord a 15..16
+    cell
+      ord text 19..24
+  row
+    cell
+      ord c 27..28
+    cell
+      ord d 31..32
+````````````````````````````````
+
 ## Errors
 
 An undefined command stays as an ord atom whose nucleus shows its source. A token that cannot stand where it is becomes a misplaced item, and a group or environment that never closes closes at the end without a mark.
@@ -1160,6 +1241,18 @@ An alignment with a tag is a grid with a column on each side, and the tags sit i
 <math><semantics><mrow><mi mathvariant="normal">P</mi><mo form="infix" lspace="0" rspace="0">⁡</mo><mo form="prefix" stretchy="false" lspace="0" rspace="0">(</mo><mi>x</mi><mo form="postfix" stretchy="false" lspace="0" rspace="0">)</mo></mrow><annotation encoding="application/x-tex">\operatorname{P}(x)</annotation></semantics></math>
 ````````````````````````````````
 
+```````````````````````````````` example mathml
+\operatorname{a\!b}
+.
+<math><semantics><mrow><mrow><mi mathvariant="normal">a</mi><mspace style="margin-left:-0.1667em"/><mi mathvariant="normal">b</mi></mrow><mo form="infix" lspace="0" rspace="0">⁡</mo></mrow><annotation encoding="application/x-tex">\operatorname{a\!b}</annotation></semantics></math>
+````````````````````````````````
+
+```````````````````````````````` example mathml display
+\text{ratio $\frac12$} x^{\boxed{y}}
+.
+<math display="block"><semantics><mrow><mrow><mtext>ratio </mtext><mrow displaystyle="false"><mfrac><mn>1</mn><mn>2</mn></mfrac></mrow></mrow><msup><mi>x</mi><mrow displaystyle="true" scriptlevel="0" style="border:0.04em solid;padding:0.3em"><mi>y</mi></mrow></msup></mrow><annotation encoding="application/x-tex">\text{ratio $\frac12$} x^{\boxed{y}}</annotation></semantics></math>
+````````````````````````````````
+
 ## Accessibility tree
 
 ```````````````````````````````` example expression
@@ -1273,6 +1366,19 @@ row
   number "12.5"
   operator "+"
   text "\\foo"
+````````````````````````````````
+
+```````````````````````````````` example expression
+.5^2
+.
+row
+  subsuperscript
+    base
+      number ".5"
+    subscript
+      row
+    superscript
+      number "2"
 ````````````````````````````````
 
 ## Spoken form
