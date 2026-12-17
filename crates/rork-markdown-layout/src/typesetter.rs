@@ -386,10 +386,15 @@ impl Typesetter {
     /// font of the cluster before it, when both clusters have the same font in their runs, and the
     /// earlier cluster does not end with a variation selector and took a fallback font that covers
     /// this one. Otherwise it takes the font for it on its own, which `cache` keeps for the
-    /// run's font, `style.language` and the cluster's text. That font is the one that the
-    /// provider picks when it covers the whole cluster or is a last-resort font, then the first
-    /// font that covers it among the first 256 of the run font's cascade list, then the one that
-    /// the provider picks, and otherwise the run's font.
+    /// run's font, `style.language` and the cluster's text. That font is the first of these that
+    /// exists, and the provider picks a font only once.
+    ///
+    /// 1. The font that the provider picks, when it covers the whole cluster or is a last-resort
+    ///    font.
+    /// 2. The first font that covers the cluster among the first 256 of the run font's cascade
+    ///    list.
+    /// 3. The font that the provider picked, although it does not cover the whole cluster.
+    /// 4. The run's font.
     ///
     /// After shaping, a cluster whose glyphs hold the missing glyph, glyph 0, or do not fit its
     /// presentation takes the font for it on its own, and keeps it whatever its glyphs in that
@@ -397,8 +402,9 @@ impl Typesetter {
     /// above, so that a cluster keeps a font from the cluster before it only when that cluster
     /// ends up with it, and the text is shaped and checked again. When that check finds more such
     /// clusters, only they take the fonts for them on their own, and the text is shaped a third
-    /// and last time, so the work stays linear in the length of the text. The glyph runs of the display list name the
-    /// fonts that the clusters took, and a line box holds the metrics of those fonts.
+    /// and last time, so the work stays linear in the length of the text. The glyph runs of the
+    /// display list name the fonts that the clusters took, and a line box holds the metrics of
+    /// those fonts.
     ///
     /// # Errors
     ///

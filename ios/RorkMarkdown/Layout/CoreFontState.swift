@@ -323,6 +323,9 @@ package final class CoreFontState: Sendable {
     /// Returns the ranges of the code points that Core Text limits a font to, or no ranges when
     /// the font's descriptor holds no character set and the font's character map alone decides.
     ///
+    /// An empty set gives one range that holds no code point, because the core reads no ranges as
+    /// no limit.
+    ///
     /// The fonts that Core Text picks for fallback hold such a set. On the iOS 27.2 simulator, the
     /// font that it picks for 漢 maps ㊗ to a glyph but leaves ㊗ out of its set, so Core Text takes
     /// ㊗ from another font (2026-12-17).
@@ -370,7 +373,7 @@ package final class CoreFontState: Sendable {
             plane = UInt32(bytes[offset])
             offset += 1
         }
-        return ranges
+        return ranges.isEmpty ? [RmdCodePointRange(first: 1, last: 0)] : ranges
     }
 
     /// Lays out a paragraph and returns the line groups of its display list, from the top.

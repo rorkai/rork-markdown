@@ -573,6 +573,10 @@ struct FallbackSample: CustomTestStringConvertible, Sendable {
     /// The PostScript name of the font that the text is set in, or nil for the system font.
     var font: String? = nil
 
+    /// The characters that the descriptor of the font limits it to, or nil for a descriptor that
+    /// holds no character set.
+    var characterSet: String? = nil
+
     /// Whether the core shapes the text into the glyph ids of Core Text.
     ///
     /// HarfRust shapes U+FE0E into a blank glyph of its own in a font that lists no sequence for
@@ -636,6 +640,12 @@ struct FallbackSample: CustomTestStringConvertible, Sendable {
         ),
         FallbackSample(name: "a bare smiling face in Menlo", text: "☺", font: "Menlo-Regular"),
         FallbackSample(
+            name: "a letter in Menlo with an empty character set",
+            text: "e",
+            font: "Menlo-Regular",
+            characterSet: ""
+        ),
+        FallbackSample(
             name: "a copyright sign in text presentation",
             text: "©︎",
             shapesLikeCoreText: false
@@ -665,9 +675,16 @@ private func drawTheSame(_ glyphs: [CGGlyph], _ font: CTFont, _ other: CTFont) -
     arguments: FallbackSample.all
 )
 func fallbackPicksTheFontsOfTextKit(sample: FallbackSample) throws {
-    let regular =
+    let named =
         try sample.font.map { try #require(UIFont(name: $0, size: 17)) }
         ?? UIFont.systemFont(ofSize: 17)
+    let regular =
+        sample.characterSet.map { characters in
+            let limit = [
+                UIFontDescriptor.AttributeName.characterSet: CharacterSet(charactersIn: characters)
+            ]
+            return UIFont(descriptor: named.fontDescriptor.addingAttributes(limit), size: 17)
+        } ?? named
     let bold = UIFont.boldSystemFont(ofSize: 17)
     let text = sample.text
     let given = NSMutableAttributedString(string: text, attributes: [.font: regular])

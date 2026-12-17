@@ -374,7 +374,7 @@ pub unsafe extern "C" fn rmd_font_state_create(
 /// characters that `CTFontCopyCharacterSet` reports. Fallback then takes a character outside them
 /// from another font, although the font's character map gives it a glyph, while shaping still
 /// reads the map. The ranges can come in any order and overlap. A count of 0 leaves the character
-/// map alone to decide.
+/// map alone to decide, so an empty set is one range that holds no code point.
 ///
 /// Shaping applies the features after its own defaults. As Core Text does in horizontal text, it
 /// ignores `falt` and most features for vertical text only, such as `vert`. As Core Text does,
