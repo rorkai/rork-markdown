@@ -93,8 +93,9 @@ enum Reason {
     /// and MathML Core centers the accent over its base.
     AccentAttachment,
     /// The module draws a spacing accent such as U+005E as the combining mark that MathML Core
-    /// pairs with it, such as U+0302, and WebKit draws the spacing mark, whose origin and ink
-    /// differ.
+    /// pairs with it, such as U+0302, and an arrow such as U+2192 as the combining arrow that
+    /// unicode-math gives it, such as U+20D7, and WebKit draws the spacing character, whose
+    /// origin and ink differ.
     AccentCharacter,
     /// WebKit fits the box of a combining mark, which has no advance, to the mark's ink, so the
     /// page measures the left of the ink as the mark's origin.
@@ -114,6 +115,27 @@ enum Reason {
     /// The module counts the `OverbarExtraAscender` above an overline in the overline's height,
     /// which the border that the MathML draws the overline with leaves out.
     OverbarAscender,
+    /// TeX lets the delimiters around a subformula fall short of its height and depth by
+    /// `\delimiterfactor` and `\delimitershortfall`, and MathML Core grows them to cover it.
+    DelimiterSize,
+    /// TeX centers every delimiter on the math axis, and WebKit sets a delimiter that is taller
+    /// than the rest of its row elsewhere.
+    DelimiterAxis,
+    /// TeX grows the delimiters of a fraction such as `\binom` to its `delim1` or `delim2`, and
+    /// MathML Core grows them to cover the fraction.
+    FractionDelimiters,
+    /// WebKit draws the largest variant of some characters of STIX Two Math, such as `{`, `|`
+    /// and U+21D2, where TeX builds their glyph assembly.
+    GlyphAssembly,
+    /// `XeTeX` overlaps the parts of a glyph assembly by no more than their connectors allow, so
+    /// U+2192 grows in steps and can pass its size, and WebKit builds it to its size.
+    AssemblyOverlap,
+    /// `XeTeX` takes the widest variant of an accent that is no wider than its base, and MathML
+    /// Core the narrowest that covers the base, which then widens the base's box.
+    WideAccent,
+    /// TeX places the labels of an extensible arrow as the limits of an operator, and MathML
+    /// Core with the `MATH` table's parameters for a stack around a stretched operator.
+    StretchStack,
 }
 
 impl Reason {
@@ -138,6 +160,13 @@ impl Reason {
             "flattened accents" => Self::FlattenedAccents,
             "limit gaps" => Self::LimitGaps,
             "overbar ascender" => Self::OverbarAscender,
+            "delimiter size" => Self::DelimiterSize,
+            "delimiter axis" => Self::DelimiterAxis,
+            "fraction delimiters" => Self::FractionDelimiters,
+            "glyph assembly" => Self::GlyphAssembly,
+            "assembly overlap" => Self::AssemblyOverlap,
+            "wide accent" => Self::WideAccent,
+            "stretch stack" => Self::StretchStack,
             _ => return Err(format!("{name:?} names no reason")),
         })
     }
@@ -220,8 +249,13 @@ struct Fonts {
     ascent: f64,
     /// The descent of the font's horizontal header as a positive length, in ems.
     descent: f64,
-    /// The glyphs of the radical sign and its vertical variants.
+    /// The glyphs of the radical sign, its vertical variants and the parts of its glyph
+    /// assembly.
     radical_signs: HashSet<u16>,
+    /// The parts of every vertical glyph assembly.
+    vertical_parts: HashSet<u16>,
+    /// The parts of every horizontal glyph assembly.
+    horizontal_parts: HashSet<u16>,
 }
 
 /// A glyph that an engine draws, with the x of its origin and its font size, both in ems.
@@ -299,6 +333,8 @@ fn fonts() -> Result<Fonts, String> {
     let ascent = f64::from(header.ascender().to_i16()) / units_per_em;
     let descent = -f64::from(header.descender().to_i16()) / units_per_em;
     let radical_signs = radical_signs(&font)?;
+    let vertical_parts = parts(&font, StretchAxis::Vertical)?;
+    let horizontal_parts = parts(&font, StretchAxis::Horizontal)?;
     let font = Font::from_tables(move |tag| tables.get(&tag).cloned())
         .map_err(|error| error.to_string())?;
     Ok(Fonts {
@@ -308,10 +344,13 @@ fn fonts() -> Result<Fonts, String> {
         ascent,
         descent,
         radical_signs,
+        vertical_parts,
+        horizontal_parts,
     })
 }
 
-/// Returns the glyph of U+221A SQUARE ROOT and those of its vertical variants.
+/// Returns the glyph of U+221A SQUARE ROOT, those of its vertical variants and the parts of its
+/// glyph assembly.
 fn radical_signs(font: &FontRef<'_>) -> Result<HashSet<u16>, String> {
     let sign = font
         .cmap()
@@ -323,17 +362,71 @@ fn radical_signs(font: &FontRef<'_>) -> Result<HashSet<u16>, String> {
         .math()
         .and_then(|math| math.math_variants())
         .map_err(|error| error.to_string())?;
-    let mut signs: HashSet<u16> = variants
-        .glyph_construction(GlyphId::from(sign), StretchAxis::Vertical)
-        .map_or_default(|construction| {
+    let mut signs = HashSet::from([sign]);
+    if let Some(construction) =
+        variants.glyph_construction(GlyphId::from(sign), StretchAxis::Vertical)
+    {
+        signs.extend(
             construction
                 .math_glyph_variant_records()
                 .iter()
-                .map(|record| record.variant_glyph().to_u16())
-                .collect()
-        });
-    signs.insert(sign);
+                .map(|record| record.variant_glyph().to_u16()),
+        );
+        if let Some(Ok(assembly)) = construction.glyph_assembly() {
+            signs.extend(
+                assembly
+                    .part_records()
+                    .iter()
+                    .map(|part| part.glyph_id().to_u16()),
+            );
+        }
+    }
     Ok(signs)
+}
+
+/// Returns the parts of every glyph assembly of the font along `axis`.
+fn parts(font: &FontRef<'_>, axis: StretchAxis) -> Result<HashSet<u16>, String> {
+    let variants = font
+        .math()
+        .and_then(|math| math.math_variants())
+        .map_err(|error| error.to_string())?;
+    let glyphs = font.maxp().map_err(|error| error.to_string())?.num_glyphs();
+    Ok((0..glyphs)
+        .filter_map(|glyph| variants.glyph_construction(GlyphId::from(glyph), axis))
+        .filter_map(|construction| construction.glyph_assembly()?.ok())
+        .flat_map(|assembly| {
+            assembly
+                .part_records()
+                .iter()
+                .map(|part| part.glyph_id().to_u16())
+                .collect::<Vec<_>>()
+        })
+        .collect())
+}
+
+/// Splits glyphs into the glyphs of each character, which are the parts of its glyph assembly
+/// for a character that a glyph assembly draws, because WebKit measures such a character as
+/// one.
+fn characters<'g>(fonts: &Fonts, glyphs: &'g [MathGlyph]) -> Vec<&'g [MathGlyph]> {
+    let mut characters = Vec::new();
+    let mut start = 0;
+    for index in 1..=glyphs.len() {
+        let joins = glyphs.get(index).is_some_and(|glyph| {
+            let previous = &glyphs[index - 1];
+            let stacked = fonts.vertical_parts.contains(&glyph.id)
+                && fonts.vertical_parts.contains(&previous.id)
+                && glyph.x.to_bits() == previous.x.to_bits();
+            let lined = fonts.horizontal_parts.contains(&glyph.id)
+                && fonts.horizontal_parts.contains(&previous.id)
+                && glyph.y.to_bits() == previous.y.to_bits();
+            glyph.source == previous.source && glyph.size == previous.size && (stacked || lined)
+        });
+        if !joins {
+            characters.push(&glyphs[start..index]);
+            start = index;
+        }
+    }
+    characters
 }
 
 /// Splits a formula of a list into its mode and its TeX, which sit between `$` delimiters, or
@@ -486,11 +579,12 @@ fn differences(
         .filter(|glyph| !fonts.radical_signs.contains(&glyph.id))
         .cloned()
         .collect();
-    if glyphs.len() != reference.glyphs.len() {
+    let characters = characters(fonts, &glyphs);
+    if characters.len() != reference.glyphs.len() {
         return Err(format!(
-            "{} lays out {} glyphs besides radical signs, and {engine:?} draws {}",
+            "{} lays out {} characters besides radical signs, and {engine:?} draws {}",
             reference.formula,
-            glyphs.len(),
+            characters.len(),
             reference.glyphs.len()
         ));
     }
@@ -514,7 +608,10 @@ fn differences(
         reference.width,
     );
     let mut previous = (0.0, 0.0);
-    for (index, (glyph, theirs)) in glyphs.iter().zip(&reference.glyphs).enumerate() {
+    for (index, (character, theirs)) in characters.iter().zip(&reference.glyphs).enumerate() {
+        let Some(glyph) = character.first() else {
+            continue;
+        };
         let x = f64::from(glyph.x) / em;
         compare(
             format!("x of glyph {index}"),
@@ -542,10 +639,13 @@ fn differences(
         }
     }
     for token in &reference.tokens {
-        let glyphs = glyphs
+        let glyphs: Vec<MathGlyph> = characters
             .get(token.first..token.first + token.count)
-            .unwrap_or_default();
-        let Some((top, bottom)) = engine.token_box(fonts, glyphs, token) else {
+            .unwrap_or_default()
+            .iter()
+            .flat_map(|character| character.iter().cloned())
+            .collect();
+        let Some((top, bottom)) = engine.token_box(fonts, &glyphs, token) else {
             continue;
         };
         let top = top - token.top;
@@ -777,4 +877,28 @@ fn rules_that_a_negative_space_empties_draw_nothing() -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[test]
+fn hidden_delimiters_count_against_the_bound() -> Result<(), String> {
+    let fonts = fonts()?;
+    let tex = r"\phantom{\overrightarrow{\kern6014.4in}\left(\right)}";
+    let formula = Formula::parse(tex, Mode::Inline).map_err(|error| error.to_string())?;
+    match fonts.math.lay_out(&formula, 16.0) {
+        Err(Error::TooLarge) => Ok(()),
+        other => Err(format!("{tex} gives {other:?}")),
+    }
+}
+
+#[test]
+fn empty_groups_count_against_the_bound() -> Result<(), String> {
+    let fonts = fonts()?;
+    let tex = format!(r"\overrightarrow{{\kern5800in}}{}", "{}".repeat(4000));
+    let formula = Formula::parse(&tex, Mode::Inline).map_err(|error| error.to_string())?;
+    match fonts.math.lay_out(&formula, 16.0) {
+        Err(Error::TooLarge) => Ok(()),
+        other => Err(format!(
+            "4,000 empty groups after a long arrow give {other:?}"
+        )),
+    }
 }

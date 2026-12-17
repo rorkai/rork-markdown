@@ -281,7 +281,8 @@ fn read(
 }
 
 /// Lays out a formula and checks that every length is finite and every source range lies on
-/// character boundaries of the formula's source.
+/// character boundaries of the formula's source. A formula whose layout passes the bound on
+/// glyphs and rules passes the check, as a formula past a parser limit does.
 fn check_layout(formula: &Formula, font: &MathFont) -> Result<(), String> {
     let source = formula.source();
     let within = |range: &std::ops::Range<usize>| {
@@ -292,6 +293,7 @@ fn check_layout(formula: &Formula, font: &MathFont) -> Result<(), String> {
     let layout = match font.lay_out(formula, 16.0) {
         Ok(layout) => layout,
         Err(math::Error::Unsupported(range)) if within(&range) => return Ok(()),
+        Err(math::Error::TooLarge) => return Ok(()),
         Err(error) => return Err(format!("the layout fails: {error}")),
     };
     let lengths = [layout.width, layout.height, layout.depth];
