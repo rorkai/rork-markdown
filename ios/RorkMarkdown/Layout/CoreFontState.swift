@@ -260,8 +260,8 @@ package final class CoreFontState: Sendable {
     /// the iOS 27.2 simulator (2026-12-17). A test font with a substitution under each OpenType
     /// feature showed which features a selector turns on, and proportional text turns on both
     /// `pwid` and `pkna` and historical ligatures both `hlig` and `hist`. The selectors that turn
-    /// required ligatures off and old small caps on changed nothing in that font, so their pairs
-    /// follow Geeza Pro and Hoefler Text.
+    /// required ligatures on or off and old small caps on changed nothing in that font, so their
+    /// pairs follow Sathu from macOS 27, Geeza Pro and Hoefler Text.
     static let openTypeFeatures: [FeatureSelector: [OpenTypeFeature]] = {
         var features: [FeatureSelector: [OpenTypeFeature]] = [:]
         func pair(_ type: Int, _ selector: Int, _ tag: String, _ value: UInt32) {
@@ -269,6 +269,7 @@ package final class CoreFontState: Sendable {
                 OpenTypeFeature(tag: tag, value: value)
             )
         }
+        pair(kLigaturesType, kRequiredLigaturesOnSelector, "rlig", 1)
         pair(kLigaturesType, kRequiredLigaturesOffSelector, "rlig", 0)
         pair(kLigaturesType, kCommonLigaturesOnSelector, "liga", 1)
         pair(kLigaturesType, kCommonLigaturesOffSelector, "liga", 0)

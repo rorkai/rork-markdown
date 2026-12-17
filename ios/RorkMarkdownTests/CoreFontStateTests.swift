@@ -472,3 +472,34 @@ func featureSettingShapesLikeCoreText(sample: FeatureSample) throws {
     )
     try expectCoreShapesLikeCoreText(font, sample.text)
 }
+
+@Test(
+    "A line box holds the ascent and descent that Core Text computes for its font, rounded",
+    arguments: [
+        ("AvenirNext-Regular", 15, 0.9),
+        ("AvenirNext-Regular", 18, 0.75),
+        ("AvenirNext-Regular", 30, 1.05),
+        ("Zapfino", 32.8, 1),
+    ] as [(String, CGFloat, CGFloat)]
+)
+func lineBoxRoundsCoreTextMetrics(name: String, size: CGFloat, d: CGFloat) throws {
+    let font = transformed(
+        UIFont(name: name, size: size) ?? .systemFont(ofSize: size),
+        CGAffineTransform(a: 1, b: 0, c: 0, d: d, tx: 0, ty: 0)
+    )
+    let state = try CoreFontState()
+    let instance = try state.add(font)
+    let text = "Hamburgefonstiv"
+    let lineGroups = try state.displayList(
+        for: text,
+        runs: [
+            CoreFontState.StyleRun(range: 0..<text.utf8.count, fontInstance: instance, textStyle: 0)
+        ],
+        style: CoreFontState.ParagraphStyle(width: .infinity)
+    )
+    let line = try #require(lineGroups.first?.lines.first)
+    let ascent = CTFontGetAscent(font).rounded()
+    let height = ascent + CTFontGetDescent(font).rounded() + max(CTFontGetLeading(font), 0)
+    #expect(CGFloat(line.baseline - line.top) == ascent)
+    #expect(abs(CGFloat(line.height) - height) < 0.001)
+}

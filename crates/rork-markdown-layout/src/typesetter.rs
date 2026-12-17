@@ -54,11 +54,13 @@
 //! whole point, and its line gap. Each value comes from the font's `hhea` table, where Core Text
 //! reads them, and a negative line gap counts as 0. A font without a readable `hhea` table takes
 //! the values from its `OS/2` table, then from the box around its glyphs, and otherwise rises one
-//! em above the baseline. Each value scales by the magnitude of the d of the font's matrix, as
-//! Core Text scales it. Each value rounds from its exact size, with the point size and d read as
-//! the shortest decimals that round to their `f32` values, so a 15 point font with a d of 0.9
-//! gets the line box of a 13.5 point font. A line lower than the paragraph's minimum line height grows to it, and
-//! the added height lies above the glyphs. TextKit 2 stacks lines this way for most fonts, but it
+//! em above the baseline. Each value in points is the value in font units times the point size
+//! over the units per em times the magnitude of the d of the font's matrix, computed in `f64` in
+//! that order, as Core Text computes it. The point size and d are first read as the shortest
+//! decimals that round to their `f32` values. TextKit 2 rounds the result, so an ascender of
+//! three quarters of an em at 18 points rounds to 13, because the product falls just below 13.5.
+//! A line lower than the paragraph's minimum line height grows to it, and the added height lies
+//! above the glyphs. TextKit 2 stacks lines this way for most fonts, but it
 //! gives some fonts more height, such as Helvetica and Times, and Core Text scales the metrics and
 //! advances of Apple Color Emoji below 28 points. The layout does neither.
 //!
@@ -2685,8 +2687,8 @@ fn line_metrics(runs: &[StyleRun], fonts: &[FontInstance], range: Range<u32>) ->
         let model = instance.font.model();
         let units_per_em = f64::from(model.units_per_em().max(1));
         let (ascender, descender, line_gap) = vertical_metrics(model);
-        let size = decimal(instance.point_size) * decimal(instance.matrix.d.abs());
-        let points = |units: f64| to_billionths(units * size / units_per_em);
+        let scale = decimal(instance.point_size) / units_per_em * decimal(instance.matrix.d.abs());
+        let points = |units: f64| units * scale;
         ascent = ascent.max(narrow(points(ascender).round()));
         below = below.max(narrow(
             points(-descender).round() + points(line_gap).max(0.0),
@@ -2946,12 +2948,6 @@ fn decimal(value: f32) -> f64 {
 const POWERS_OF_TEN: [f64; 16] = [
     1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
 ];
-
-/// Rounds `points` to a billionth of a point, so that a value that is exactly half a point past a
-/// whole point stays there when floating-point error moved it.
-fn to_billionths(points: f64) -> f64 {
-    (points * 1e9).round() / 1e9
-}
 
 /// Converts a font unit value to `f32`.
 #[expect(
