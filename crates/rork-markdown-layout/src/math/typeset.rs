@@ -905,6 +905,9 @@ impl Typesetter<'_> {
             direction: WritingDirection::LeftToRight,
             script: MATH_SCRIPT,
             language: None,
+            font_run_start: 0,
+            style_run_start: 0,
+            font_run_follows_mark: false,
         };
         self.shaped.clear();
         shape::shape(
