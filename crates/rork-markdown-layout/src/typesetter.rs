@@ -3508,11 +3508,13 @@ fn shape_alone(
 ///
 /// A tab, which ends the item that holds it, shapes with the glyphs before it, so that they keep
 /// their kerning against the tab's glyph, as in TextKit 2. Shaping can give part of that kerning
-/// to the tab's own advance, as it gives half of the kerning of `A` and a space in Times New Roman
-/// to the space, and the glyph before the tab takes that part, so that the tab's stop counts from
-/// where the kerned glyphs end. TextKit 2 puts the `b` of `AA\tb` in 20-point Times New Roman at
-/// 28 points, where the glyphs before the tab end 0.552 point before the stop after the space's
-/// share and 0.335 point past it without that share, as observed on macOS 27.0.1 (2026-12-17).
+/// to the tab's own advance and offset, as it gives half of the kerning of `A` and a space in
+/// Times New Roman to the space, and the glyph before the tab takes that part, so that the tab's
+/// stop counts from where the kerned glyphs end. The part is what the tab's glyphs advance beyond
+/// the same glyphs shaped alone, which keeps the tracking that every glyph of the font takes.
+/// TextKit 2 puts the `b` of `AA\tb` in 20-point Times New Roman at 28 points, where the glyphs
+/// before the tab end 0.552 point before the stop after the space's share and 0.335 point past it
+/// without that share, as observed on macOS 27.0.1 (2026-12-17).
 /// When shaping joins the tab to the glyphs before it, as a ligature of a letter and a space
 /// would, the text before the tab and the tab are shaped apart, so that the tab keeps a glyph of
 /// its own to move the pen to its tab stop.
@@ -3537,23 +3539,41 @@ fn shape_text(
         }
     }
     let right_to_left = properties.direction == WritingDirection::RightToLeft;
-    for at in first..glyphs.len() {
-        if text.as_bytes().get(index(glyphs[at].cluster)) != Some(&b'\t') {
+    let mut alone = Vec::new();
+    let mut at = first;
+    while at < glyphs.len() {
+        let cluster = glyphs[at].cluster;
+        if text.as_bytes().get(index(cluster)) != Some(&b'\t') {
+            at += 1;
             continue;
         }
-        let kerning = glyphs[at].x_advance - shape::nominal_advance(instance, glyphs[at].id);
-        glyphs[at].x_advance = 0.0;
-        let cluster = glyphs[at].cluster;
+        let end = (at..glyphs.len())
+            .find(|&end| glyphs[end].cluster != cluster)
+            .unwrap_or(glyphs.len());
+        if alone.is_empty() {
+            let tab = index(cluster);
+            shape::shape(instance, text, tab..tab + 1, properties, &mut alone)
+                .map_err(shaping_error)?;
+        }
+        let advance =
+            |glyphs: &[ShapedGlyph]| glyphs.iter().map(|glyph| glyph.x_advance).sum::<f32>();
+        let kerning = advance(&glyphs[at..end]) - advance(&alone);
+        let offsets = (end - at == alone.len()).then_some(&alone);
+        for (place, glyph) in glyphs[at..end].iter_mut().enumerate() {
+            glyph.x_advance = 0.0;
+            if let Some(own) = offsets.and_then(|offsets| offsets.get(place)) {
+                glyph.x_offset = own.x_offset;
+            }
+        }
         let before = if right_to_left {
-            (at + 1..glyphs.len()).find(|&before| glyphs[before].cluster != cluster)
+            Some(end).filter(|&before| before < glyphs.len())
         } else {
-            (first..at)
-                .rev()
-                .find(|&before| glyphs[before].cluster != cluster)
+            at.checked_sub(1).filter(|&before| before >= first)
         };
         if let Some(before) = before {
             glyphs[before].x_advance += kerning;
         }
+        at = end;
     }
     Ok(())
 }

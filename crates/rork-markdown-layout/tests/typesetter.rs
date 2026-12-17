@@ -406,6 +406,60 @@ fn kerning_on_second(first: u16, second: u16, adjustment: i16) -> Vec<u8> {
     lookups(*b"kern", 2, &subtable)
 }
 
+/// Returns a `kern` table of format 0 that adds `adjustment` between `first` and `second`, which
+/// shaping splits between the advance of `first` and the advance and offset of `second`.
+fn legacy_kerning(first: u16, second: u16, adjustment: i16) -> Vec<u8> {
+    bytes(&[
+        &0_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &20_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &6_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &first.to_be_bytes(),
+        &second.to_be_bytes(),
+        &adjustment.to_be_bytes(),
+    ])
+}
+
+/// Returns a `STAT` table with no axes, which HarfRust needs before it applies a `trak` table.
+fn stat() -> Vec<u8> {
+    bytes(&[
+        &1_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &8_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &0_u32.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &0_u32.to_be_bytes(),
+        &2_u16.to_be_bytes(),
+    ])
+}
+
+/// Returns a `trak` table whose normal track adds `units` to every glyph at every point size.
+fn tracking(units: i16) -> Vec<u8> {
+    bytes(&[
+        &0x0001_0000_u32.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &12_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &2_u16.to_be_bytes(),
+        &28_u32.to_be_bytes(),
+        &0_i32.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &36_u16.to_be_bytes(),
+        &(10_i32 << 16).to_be_bytes(),
+        &(20_i32 << 16).to_be_bytes(),
+        &units.to_be_bytes(),
+        &units.to_be_bytes(),
+    ])
+}
+
 /// Returns a `GPOS` table whose `kern` feature moves `glyph` up by `raise`.
 fn raising(glyph: u16, raise: i16) -> Vec<u8> {
     let subtable = bytes(&[
@@ -2085,6 +2139,18 @@ fn a_tab_keeps_the_kerning_before_it_but_never_joins_the_glyphs_before_it()
     let placed = placements("a\tb", &fonts)?;
     assert_eq!(placed[0].0, 33.0);
     assert_eq!(placed[0].1.last(), Some(&(3, 28.0)));
+    let fonts = [TestFont::new(&[("a", 984), (" ", 500), ("b", 500)])
+        .table(*b"STAT", stat())
+        .table(*b"trak", tracking(-50))
+        .instance()?];
+    let placed = placements("aaa\tb", &fonts)?;
+    assert_eq!(placed[0].1.last(), Some(&(3, 56.0)));
+    let fonts = [TestFont::new(&[("A", 722), (" ", 250), ("b", 500)])
+        .table(*b"kern", legacy_kerning(1, 2, -110))
+        .instance()?];
+    let placed = placements("A\tb", &fonts)?;
+    let tab = placed[0].1[1].1;
+    assert!((tab - 6.12).abs() < 1e-4, "{tab}");
     let fonts = [TestFont::new(&[("a", 1_200), (" ", 500), ("b", 500)])
         .table(*b"GPOS", kernings(1, &[(1, -100), (2, -100)]))
         .instance()?];
