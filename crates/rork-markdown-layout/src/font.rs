@@ -21,6 +21,8 @@ use read_fonts::tables::sbix::{Sbix, Strike};
 use read_fonts::types::{GlyphId, Offset32, Tag};
 use read_fonts::{FontData, ReadError, TableProvider};
 
+mod encodings;
+
 /// The bytes of one font table, which the platform can share without copying them.
 ///
 /// Cloning table data is cheap, and clones share the bytes. Two values are equal when their bytes
@@ -120,6 +122,9 @@ enum Subtable {
     },
     /// A format 2 subtable at this index, which read-fonts does not map.
     HighByte(usize),
+    /// A Windows symbol subtable in format 4 at this index, which also lists the characters from
+    /// U+0000 to U+00FF 0xF000 higher.
+    Symbol(usize),
     /// The glyph that the font's Macintosh subtables give each character, in the order of the
     /// characters, which Core Text reads when the font has no subtable of a better encoding.
     Macintosh(Arc<[(char, u16)]>),
@@ -184,15 +189,17 @@ impl Font {
     ///
     /// The order ignores the format, so a Unicode subtable answers even when a symbol subtable also
     /// lists the character, and a subtable in format 8 or 10, or in a format that the specification
-    /// does not define, gives no character a glyph, even one that a later subtable lists. Only a
-    /// record whose format number lies past the end of the table is passed over. A subtable whose
-    /// entries reach past the end gives no glyph here, although Core Text reads the entries that
-    /// are there. Only a format 2 subtable and the glyph array at the end of a format 4 subtable
-    /// are read as far as they go. A format 2 subtable is read the way Core Text reads it, through
-    /// the subheader that the key of the character's high byte selects, with the subheader's delta
-    /// added even to an entry of 0. A font whose only map is a symbol subtable in format 4 also
-    /// gives a character from U+0000 to U+00FF the glyph that the subtable lists from U+F000 to
-    /// U+F0FF.
+    /// does not define, gives no character a glyph, even one that a later subtable lists. So does a
+    /// subtable in format 0 under a record that the order ranks. Only a record whose format number
+    /// lies past the end of the table is passed over. A subtable whose entries reach past the end
+    /// gives no glyph here, although Core Text reads the entries that are there. Only a format 2
+    /// subtable and the glyph array at the end of a format 4 subtable are read as far as they go. A
+    /// format 2 subtable is read the way Core Text reads it, through the subheader that the key of
+    /// the character's high byte selects, with the subheader's delta added even to an entry of 0. A
+    /// symbol subtable in format 4 gives a character from U+0000 to U+00FF the glyph that it lists
+    /// 0xF000 higher and not the one it lists for the character itself, as a Core Text line draws
+    /// it, though `CTFontGetGlyphsForCharacters` reads the character's own entry first. A stand-in
+    /// from the table below reads its own entry first.
     ///
     /// Core Text reads all Macintosh subtables together. It first tries the first of the Chinese,
     /// Japanese or Korean ones, or else the last Roman one, or else the first of the others, and
@@ -202,12 +209,13 @@ impl Font {
     /// lists the character under its byte in the subtable's encoding, which for a Roman subtable
     /// can depend on its language, as ğ is 0xDB in Turkish. Core Text takes the encoding id of a
     /// subtable on another platform as the Macintosh encoding with that number, so a Big5 subtable,
-    /// (3, 4), lists the space at 0xA0, as Arabic does. Of a subtable in an encoding other than
-    /// Roman and its variants, this method reads only the ASCII characters and the yen sign that
-    /// Japanese puts at 0x5C. They lie below 0x80, apart from the backslash in Japanese and some
-    /// punctuation in Arabic, Farsi and Hebrew. Core Text also reads the other bytes, such as А at
-    /// 0x80 in Cyrillic. This method reads nothing from a Symbol, Dingbats or Keyboard Glyphs
-    /// subtable, where Core Text reads a few characters such as the space, or from an encoding id
+    /// (3, 4), lists the space at 0xA0, as Arabic does. Symbol, Dingbats and Keyboard Glyphs are
+    /// read in full, and a byte there can encode more than one character, such as 0x0D for the
+    /// carriage return and both separators in Keyboard Glyphs. Of a subtable in any other encoding
+    /// apart from Roman and its variants, this method reads only the ASCII characters and the yen
+    /// sign that Japanese puts at 0x5C. They lie below 0x80, apart from the backslash in Japanese
+    /// and some punctuation in Arabic, Farsi and Hebrew. Core Text also reads the other bytes, such
+    /// as А at 0x80 in Cyrillic. This method reads nothing from a subtable with an encoding id
     /// above 255, which Core Text reads as another text encoding, such as ISO Latin 1 at 0x0201. A
     /// control byte has no glyph in plain Macintosh Roman, and a subtable in format 12 or 13 gives
     /// none. A format 2 subtable there gives a glyph only to a byte whose key is 0 and takes an
@@ -225,7 +233,7 @@ impl Font {
     ///
     /// | Character | Stand-ins |
     /// |---|---|
-    /// | U+0009, U+000A, U+000D, U+00A0, U+2028, U+2029 | U+0020 |
+    /// | U+0009, U+000A, U+000B, U+000C, U+000D, U+0085, U+00A0, U+2028, U+2029 | U+0020 |
     /// | U+2010 | U+002D |
     /// | U+2011 | U+2010, U+002D |
     /// | U+202F | U+2009, U+2005 |
@@ -237,11 +245,19 @@ impl Font {
     /// 2026-12-17.
     #[must_use]
     pub fn glyph(&self, character: char) -> Option<u16> {
-        self.mapped_glyph(character).or_else(|| {
-            stand_ins(character)
-                .iter()
-                .find_map(|stand_in| self.mapped_glyph(*stand_in))
-        })
+        let listed = match self.subtable {
+            Subtable::Symbol(_) if u32::from(character) <= 0xFF => {
+                char::from_u32(u32::from(character) | 0xF000)
+            }
+            _ => Some(character),
+        };
+        listed
+            .and_then(|listed| self.mapped_glyph(listed))
+            .or_else(|| {
+                stand_ins(character)
+                    .iter()
+                    .find_map(|stand_in| self.mapped_glyph(*stand_in))
+            })
     }
 
     /// Returns the glyph that the character map's subtable lists for `character`.
@@ -264,6 +280,17 @@ impl Font {
                     return None;
                 };
                 return high_byte_glyph(&subtable, u32::from(character));
+            }
+            Subtable::Symbol(index) => {
+                let cmap = self.font.tables().cmap().ok()?;
+                let record = cmap.encoding_records().get(*index)?;
+                let subtable = record.subtable(cmap.offset_data()).ok()?;
+                let code = u32::from(character);
+                let glyph = subtable
+                    .map_codepoint(code)
+                    .filter(|glyph| *glyph != GlyphId::NOTDEF)
+                    .or_else(|| (code <= 0xFF).then(|| subtable.map_codepoint(code | 0xF000))?)?;
+                (glyph, u16::MAX)
             }
             Subtable::Macintosh(glyphs) => {
                 let index = glyphs
@@ -506,16 +533,15 @@ fn subtable(cmap: &Cmap<'_>) -> Subtable {
     let last_glyph = match read {
         Ok(CmapSubtable::Format2(_)) => return Subtable::HighByte(index),
         Ok(CmapSubtable::Format12(_) | CmapSubtable::Format13(_)) => LAST_WIDE_GLYPH,
-        Ok(CmapSubtable::Format0(_) | CmapSubtable::Format4(_) | CmapSubtable::Format6(_)) => {
-            u16::MAX
-        }
+        Ok(CmapSubtable::Format4(_) | CmapSubtable::Format6(_)) => u16::MAX,
         _ => return Subtable::Unread,
     };
     let chosen = cmap
         .best_subtable()
         .is_some_and(|(best, _, _)| usize::from(best) == index);
-    let symbol_read_directly = record.is_symbol() && !matches!(read, Ok(CmapSubtable::Format4(_)));
-    if chosen && !symbol_read_directly {
+    if record.is_symbol() && matches!(read, Ok(CmapSubtable::Format4(_))) {
+        Subtable::Symbol(index)
+    } else if chosen && !record.is_symbol() {
         Subtable::Chosen { last_glyph }
     } else {
         Subtable::Direct { index, last_glyph }
@@ -530,9 +556,9 @@ fn subtable(cmap: &Cmap<'_>) -> Subtable {
 /// subtable has no format number but not one whose subtable has a format it cannot parse. When that
 /// subtable's encoding is one that Core Text does not read, no character has a glyph. Otherwise
 /// Core Text then tries every subtable with a format number in the order of their records, until
-/// one gives the character a glyph. Each lists the character under the byte that
-/// [`macintosh_character`] reads for its encoding id, whatever its platform. A subtable in a format
-/// other than 0, 2, 4 or 6 gives no glyph.
+/// one gives the character a glyph. Each lists the character under a byte that
+/// [`macintosh_characters`] reads for its encoding id, whatever its platform. A subtable in a
+/// format other than 0, 2, 4 or 6 gives no glyph.
 fn macintosh_glyphs(cmap: &Cmap<'_>) -> Arc<[(char, u16)]> {
     let data = cmap.offset_data();
     let subtables: Vec<_> = cmap
@@ -575,11 +601,6 @@ fn macintosh_glyphs(cmap: &Cmap<'_>) -> Arc<[(char, u16)]> {
             _ => continue,
         };
         for byte in 0..=u8::MAX {
-            let Some(character) = macintosh_character(*encoding, language, byte)
-                .filter(|character| !glyphs.contains_key(character))
-            else {
-                continue;
-            };
             let glyph = match subtable {
                 CmapSubtable::Format2(subtable) => single_byte_glyph(subtable, byte),
                 _ => subtable
@@ -587,8 +608,11 @@ fn macintosh_glyphs(cmap: &Cmap<'_>) -> Arc<[(char, u16)]> {
                     .and_then(glyph_id)
                     .filter(|glyph| *glyph != 0),
             };
-            if let Some(glyph) = glyph {
-                glyphs.insert(character, glyph);
+            let Some(glyph) = glyph else {
+                continue;
+            };
+            for character in macintosh_characters(*encoding, language, byte) {
+                glyphs.entry(character).or_insert(glyph);
             }
         }
     }
@@ -620,9 +644,33 @@ const MACINTOSH_ENCODINGS: [u16; 28] = [
     152, 236, 255,
 ];
 
+/// Returns the characters that `byte` encodes in a Macintosh subtable of `encoding` and
+/// `language`, as Core Text reads them.
+///
+/// Symbol, Dingbats and Keyboard Glyphs come from [`encodings`], where a byte can encode more
+/// than one character, such as 0x0D for the carriage return and both separators in Keyboard
+/// Glyphs. Every other encoding gives a byte at most the one character of
+/// [`macintosh_character`].
+fn macintosh_characters(encoding: u16, language: u16, byte: u8) -> impl Iterator<Item = char> {
+    let listed: &'static [(u8, char)] = match encoding {
+        33 => &encodings::SYMBOL,
+        34 => &encodings::DINGBATS,
+        41 => &encodings::KEYBOARD_GLYPHS,
+        _ => &[],
+    };
+    macintosh_character(encoding, language, byte)
+        .into_iter()
+        .chain(
+            listed
+                .iter()
+                .filter(move |&&(listed, _)| listed == byte)
+                .map(|&(_, character)| character),
+        )
+}
+
 /// Returns the character that `byte` encodes in a Macintosh subtable of `encoding` and
 /// `language`, as Core Text reads it, or `None` for a byte that this layout reads no character
-/// from.
+/// from or that [`macintosh_characters`] reads from a table.
 ///
 /// Roman, encoding 0, reads the bytes from 0x80 in Macintosh Roman, or in one of four variants
 /// when the subtable's language field names it. The variant's own encoding reads them the same
@@ -640,10 +688,10 @@ const MACINTOSH_ENCODINGS: [u16; 28] = [
 /// Every other byte below 0x80 encodes the ASCII character of that code in the encodings of
 /// [`MACINTOSH_ENCODINGS`], with these exceptions. Japanese puts ¥ at 0x5C and the backslash at
 /// 0x80. Arabic and Farsi put the characters from the space to the slash 0x80 higher, and so does
-/// Hebrew, apart from the ampersand and with the parentheses swapped. This layout reads nothing
-/// from Symbol, Dingbats and Keyboard Glyphs, which Core Text reads in part, and no byte from
-/// 0x80 in an encoding other than Roman and its four variants, which Core Text reads too, such
-/// as А at 0x80 in Cyrillic.
+/// Hebrew, apart from the ampersand and with the parentheses swapped. In the other encodings that
+/// this function reads, it reads no byte from 0x80, which Core Text reads too, such as А at 0x80
+/// in Cyrillic. It reads nothing from Symbol, Dingbats and Keyboard Glyphs, whose bytes
+/// [`macintosh_characters`] reads from tables.
 fn macintosh_character(encoding: u16, language: u16, byte: u8) -> Option<char> {
     let language = match encoding {
         35 => 18,
@@ -740,7 +788,9 @@ fn subheader_entry(subtable: &Cmap2<'_>, offset: usize, low: u8) -> Option<(u16,
 /// glyph for it, in the order that Core Text tries them.
 fn stand_ins(character: char) -> &'static [char] {
     match character {
-        '\t' | '\n' | '\r' | '\u{A0}' | '\u{2028}' | '\u{2029}' => &[' '],
+        '\t' | '\n' | '\u{B}' | '\u{C}' | '\r' | '\u{85}' | '\u{A0}' | '\u{2028}' | '\u{2029}' => {
+            &[' ']
+        }
         '\u{2010}' => &['-'],
         '\u{2011}' => &['\u{2010}', '-'],
         '\u{202F}' => &['\u{2009}', '\u{2005}'],
