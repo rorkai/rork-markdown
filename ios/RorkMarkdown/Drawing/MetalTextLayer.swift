@@ -180,6 +180,29 @@ package final class MetalTextLayer: CAMetalLayer {
 
     private static let gpuWaitDeadlineKey = "MetalTextLayer GPU wait deadline"
 
+    /// The clock that a layer reads when it starts the transaction's wait for the GPU, and how it
+    /// waits for its command buffer to complete until that wait's deadline.
+    package struct GPUWait: Sendable {
+        /// Returns the current time.
+        package var now: @Sendable () -> DispatchTime
+
+        /// Waits until the completed handler of the command buffer signals a semaphore or a
+        /// deadline passes, and returns whether the deadline passed first.
+        package var wait: @Sendable (DispatchSemaphore, DispatchTime) -> DispatchTimeoutResult
+
+        /// Creates a wait from a clock and a way to wait for a semaphore.
+        package init(
+            now: @escaping @Sendable () -> DispatchTime,
+            wait: @escaping @Sendable (DispatchSemaphore, DispatchTime) -> DispatchTimeoutResult
+        ) {
+            self.now = now
+            self.wait = wait
+        }
+
+        /// Reads the system's uptime clock and blocks the calling thread while it waits.
+        package static let system = GPUWait(now: { .now() }, wait: { $0.wait(timeout: $1) })
+    }
+
     @MainActor private static var reusableLayers: [MetalTextLayer] = []
     private static let reusableLayerLimit = 2
 
@@ -234,6 +257,10 @@ package final class MetalTextLayer: CAMetalLayer {
     required init?(coder: NSCoder) {
         fatalError("MetalTextLayer is created in code only.")
     }
+
+    /// The clock and the wait that the layer uses when a transaction moves or shows it, and it
+    /// waits for the GPU to complete its drawable.
+    @MainActor package var gpuWait = GPUWait.system
 
     /// The number of frames that the layer drew.
     @MainActor package var drawCount: Int {
@@ -352,12 +379,16 @@ package final class MetalTextLayer: CAMetalLayer {
     }
 
     /// Returns the time when the layers stop waiting for the GPU in the current transaction.
+    ///
+    /// - Parameter now: The time when the calling layer starts to wait. If no layer waited earlier
+    ///   in the transaction, the deadline is ``gpuWaitTimeout`` after it.
+    /// - Returns: The deadline that every layer in the transaction shares.
     @MainActor
-    private static func gpuWaitDeadline() -> DispatchTime {
+    private static func gpuWaitDeadline(from now: DispatchTime) -> DispatchTime {
         if let nanoseconds = CATransaction.value(forKey: gpuWaitDeadlineKey) as? UInt64 {
             return DispatchTime(uptimeNanoseconds: nanoseconds)
         }
-        let deadline = DispatchTime.now() + gpuWaitTimeout
+        let deadline = now + gpuWaitTimeout
         CATransaction.setValue(deadline.uptimeNanoseconds, forKey: gpuWaitDeadlineKey)
         return deadline
     }
@@ -631,8 +662,10 @@ package final class MetalTextLayer: CAMetalLayer {
                 }
             }
             commandBuffer.commit()
+            let gpuWait = layer.gpuWait
             if movesOrShowsLayer,
-                completion.wait(timeout: MetalTextLayer.gpuWaitDeadline()) == .timedOut
+                gpuWait.wait(completion, MetalTextLayer.gpuWaitDeadline(from: gpuWait.now()))
+                    == .timedOut
             {
                 MetalTextLayer.gpuWaitTimeoutCount += 1
             }
