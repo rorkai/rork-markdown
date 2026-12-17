@@ -420,9 +420,10 @@ package final class MetalTextLayer: CAMetalLayer {
     /// context, so without this method a snapshot through `render(in:)` would hold none of the
     /// text. The method draws the newest content, even before the layer draws it, so a snapshot
     /// after a layout pass shows the text of that pass. The drawing clips to the layer's bounds,
-    /// as the drawable does. If a new frame waits, the drawing moves to that frame and clips to
-    /// it instead. A snapshot of the superlayer then shows the text where the next drawable puts
-    /// it, and a context that covers only the layer's bounds can miss the text.
+    /// as the drawable does. If a new frame waits and the layer has a superlayer, the drawing
+    /// moves to that frame and clips to it instead. A snapshot of the superlayer then shows the
+    /// text where the next drawable puts it, and a context that covers only the layer's bounds
+    /// can miss the text.
     package override func render(in ctx: CGContext) {
         let (content, pendingFrame) = drawing.withLock {
             ($0.pendingContent ?? $0.content, $0.pendingFrame?.frame)
@@ -430,11 +431,11 @@ package final class MetalTextLayer: CAMetalLayer {
         ctx.saveGState()
         defer { ctx.restoreGState() }
         var area = bounds
-        if let pendingFrame {
-            ctx.translateBy(x: pendingFrame.minX - frame.minX, y: pendingFrame.minY - frame.minY)
-            area.size = pendingFrame.size
+        if let pendingFrame, let superlayer {
+            area = convert(pendingFrame, from: superlayer)
         }
         ctx.clip(to: area)
+        ctx.translateBy(x: area.minX - bounds.minX, y: area.minY - bounds.minY)
         content.traits.performAsCurrent {
             GlyphRenderer.draw(content.runs, rectangles: content.rectangles, in: ctx)
         }
@@ -457,14 +458,16 @@ package final class MetalTextLayer: CAMetalLayer {
         }
     }
 
-    /// Draws now if the layer needs display.
+    /// Draws now if the layer needs display, unless it presented a drawable that Core Animation
+    /// has not committed yet.
     ///
     /// A caller can call this method inside a transaction of its own, such as before it renders
     /// a snapshot. The mark of a drawable presented there is gone when that transaction commits,
     /// and a second drawable could then present in the same commit, which Core Animation drops.
     /// So if this call presents a drawable, the next time Core Animation displays the layer in a
     /// commit, the layer leaves the frame and content that wait for the following commit. Until
-    /// that display, the layer stays out of the pool. Core Animation calls ``display()`` itself while it commits. In a scroll and a
+    /// that display, the layer stays out of the pool, and a second call presents nothing.
+    /// ``render(in:)`` still draws the frame and content that wait. Core Animation calls ``display()`` itself while it commits. In a scroll and a
     /// stream in the benchmark app on the simulator, it displayed the layer 92 times and never
     /// called this method (2026-12-17).
     ///

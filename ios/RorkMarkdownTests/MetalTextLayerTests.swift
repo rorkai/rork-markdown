@@ -652,6 +652,24 @@ func textLayerCopiesRenderTheLayersText() async throws {
     #expect(original.inkOutsideBounds == 0)
 }
 
+@MainActor
+@Test("A scaled text layer renders all of its text into a context while a new frame waits")
+func scaledTextLayerRendersItsTextWhileAFrameWaits() async throws {
+    try await loadSharedGlyphRenderer()
+    let text = "A paragraph that wraps onto a second line, because it is longer than the view."
+    let hosted = try await HostedSurface(text: text, drawsTextWithMetal: true)
+    CATransaction.flush()
+    let layer = try #require(hosted.surface.textLayer)
+    layer.transform = CATransform3DMakeScale(0.5, 0.5, 1)
+    let original = BoundedRendering(of: layer)
+
+    layer.setFrame(layer.frame, scale: layer.contentsScale + 1)
+    #expect(layer.waitsForDrawable)
+    let rendering = BoundedRendering(of: layer)
+    #expect(original.ink > 1_000)
+    #expect(rendering.pixels == original.pixels)
+}
+
 /// The pixels that `render(in:)` of a layer draws at a scale of 1 into a context with room
 /// around the layer's bounds.
 @MainActor
