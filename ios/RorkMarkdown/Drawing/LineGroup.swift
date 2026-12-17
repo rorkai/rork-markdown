@@ -19,23 +19,31 @@ package struct LineGroup: Sendable {
         /// The baseline, on which the glyphs of the line's runs sit.
         package var baseline: Float
 
-        /// The top of what the line's glyphs cover, which can lie above the line box.
+        /// The top of what the line's glyphs and the boxes of its formula pieces cover, which can
+        /// lie above the line box.
         package var inkTop: Float
 
-        /// The bottom of what the line's glyphs cover, which can lie below the line box.
+        /// The bottom of what the line's glyphs and the boxes of its formula pieces cover, which
+        /// can lie below the line box.
         package var inkBottom: Float
 
-        /// The left edge of the line's content, without the whitespace at the line's logical end.
+        /// The left edge of the line's content, without the whitespace at the line's logical end
+        /// and with every formula piece that does not scroll.
         package var left: Float
 
-        /// The right edge of the line's content, without the whitespace at the line's logical end.
+        /// The right edge of the line's content, without the whitespace at the line's logical end
+        /// and with every formula piece that does not scroll.
         package var right: Float
 
         /// The line's text range.
         package var textRange: Range<Int>
 
-        /// The indices of the line's runs in the line group, in visual order.
+        /// The indices of the line's runs in the line group, in visual order apart from the runs
+        /// inside a formula piece.
         package var runIndices: Range<Int>
+
+        /// The indices of the line's formula pieces in the line group, in visual order.
+        package var formulaPieceIndices: Range<Int>
 
         /// The paragraph's direction.
         package var writingDirection: NSWritingDirection
@@ -58,7 +66,9 @@ package struct LineGroup: Sendable {
         /// Whether the run's glyphs are color glyphs, which draw in their own colors.
         ///
         /// A run holds only color glyphs or only outline glyphs. Apple Color Emoji also has outline
-        /// glyphs, which draw in the text color.
+        /// glyphs, which draw in the text color. A color glyph's foreground layers, and the
+        /// `currentColor` of an SVG glyph that sets no color of its own, take the color of the
+        /// run's text style.
         package var hasColorGlyphs: Bool
 
         /// The run's text range, at least one code unit long.
@@ -70,7 +80,8 @@ package struct LineGroup: Sendable {
         /// The run's width from its left edge to its right edge.
         package var advance: Float
 
-        /// The indices of the run's glyphs in the line group, in visual order.
+        /// The indices of the run's glyphs in the line group, in visual order unless the run lies
+        /// inside a formula piece.
         package var glyphIndices: Range<Int>
 
         /// The indices of the run's vertical offsets in the line group.
@@ -104,12 +115,21 @@ package struct LineGroup: Sendable {
             /// A strikethrough, which draws after the glyphs.
             case strikethrough
 
-            /// A rule, which draws after the glyphs, such as the rule beside a quote.
+            /// A rule, which draws after the glyphs, such as the rule beside a quote or a fraction
+            /// bar.
             case rule
+
+            /// The box of an unchecked task list item, which draws in the style of the platform's
+            /// task boxes and not in the rectangle's color role.
+            case uncheckedTaskBox
+
+            /// The box of a checked task list item, which draws in the style of the platform's
+            /// task boxes and not in the rectangle's color role.
+            case checkedTaskBox
 
             /// A kind that a newer minor version defines, which a renderer skips.
             ///
-            /// Reading never gives a byte from 1 to 4 here, because those name the kinds above.
+            /// Reading never gives a byte from 1 to 6 here, because those name the kinds above.
             case unknown(UInt8)
 
             init(_ byte: UInt8) {
@@ -118,6 +138,8 @@ package struct LineGroup: Sendable {
                 case 2: self = .underline
                 case 3: self = .strikethrough
                 case 4: self = .rule
+                case 5: self = .uncheckedTaskBox
+                case 6: self = .checkedTaskBox
                 default: self = .unknown(byte)
                 }
             }
@@ -133,6 +155,69 @@ package struct LineGroup: Sendable {
         package var frame: CGRect
     }
 
+    /// A straight line that a rectangle cannot draw, such as the diagonal line that cancels a term
+    /// in a formula.
+    ///
+    /// The line is centered on the segment between its end points and ends square at each of
+    /// them. A renderer draws strokes after every rectangle.
+    package struct Stroke: Equatable, Sendable {
+        /// The index of the stroke's color role in the theme.
+        package var colorRole: UInt16
+
+        /// Where the stroke starts, in the paragraph's coordinates.
+        package var start: CGPoint
+
+        /// Where the stroke ends, in the paragraph's coordinates.
+        package var end: CGPoint
+
+        /// The stroke's thickness, at least 0.
+        package var thickness: CGFloat
+    }
+
+    /// The part of a formula that lies on one line, between two places where the line may break.
+    ///
+    /// A display formula is one piece on a line of its own. The piece's box, not its glyphs, gives
+    /// the formula's caret positions and hit area, and its runs and their glyphs may overlap and
+    /// come in any order.
+    package struct FormulaPiece: Equatable, Sendable {
+        /// The formula's identity, which is the offset of its opening delimiter in the reply's
+        /// source, in UTF-16 code units.
+        package var formulaID: Int
+
+        /// The formula's text range, which every piece of the formula repeats.
+        package var formulaTextRange: Range<Int>
+
+        /// The piece's text range, at least one code unit long, inside the formula's and the
+        /// line's.
+        package var textRange: Range<Int>
+
+        /// The left edge of the piece's box, at or left of its right edge.
+        package var left: Float
+
+        /// The right edge of the piece's box.
+        package var right: Float
+
+        /// The height of the piece's box above the line's baseline.
+        package var height: Float
+
+        /// The depth of the piece's box below the line's baseline, which can be negative but not
+        /// below the negative of the height.
+        package var depth: Float
+
+        /// The indices of the piece's runs in the line group, inside its line's runs.
+        package var runIndices: Range<Int>
+
+        /// The indices of the piece's rectangles in the line group.
+        package var rectangleIndices: Range<Int>
+
+        /// The indices of the piece's strokes in the line group.
+        package var strokeIndices: Range<Int>
+
+        /// Whether the piece is wider than its line and scrolls sideways in a view of its own,
+        /// where a renderer draws its runs, rectangles and strokes.
+        package var scrolls: Bool
+    }
+
     /// The major version of the format that this reader reads.
     package static let majorVersion: UInt16 = 1
 
@@ -145,12 +230,14 @@ package struct LineGroup: Sendable {
     /// The highest bidi level that a run can resolve to.
     package static let maximumBidiLevel: UInt8 = 126
 
-    private static let headerLength = 48
-    private static let lineLength = 48
+    private static let headerLength = 56
+    private static let lineLength = 56
     private static let runLength = 32
     private static let glyphLength = 8
     private static let verticalOffsetLength = 4
     private static let rectangleLength = 20
+    private static let strokeLength = 24
+    private static let formulaPieceLength = 64
 
     /// The line group's bytes.
     package let bytes: [UInt8]
@@ -166,10 +253,10 @@ package struct LineGroup: Sendable {
     /// Whether the last line continues into the next line group.
     package let continuesIntoNext: Bool
 
-    /// A y at or above the top of every line's box and ink and of every rectangle.
+    /// A y at or above the top of every line's box and ink, every rectangle and every stroke.
     package let top: Float
 
-    /// A y at or below the bottom of every line's box and ink and of every rectangle.
+    /// A y at or below the bottom of every line's box and ink, every rectangle and every stroke.
     package let bottom: Float
 
     /// The number of lines, at most ``maximumLineCount``.
@@ -187,11 +274,19 @@ package struct LineGroup: Sendable {
     /// The number of rectangles, which can be 0.
     package let rectangleCount: Int
 
+    /// The number of strokes, which can be 0.
+    package let strokeCount: Int
+
+    /// The number of formula pieces, which can be 0.
+    package let formulaPieceCount: Int
+
     private let linesStart: Int
     private let runsStart: Int
     private let glyphsStart: Int
     private let verticalOffsetsStart: Int
     private let rectanglesStart: Int
+    private let strokesStart: Int
+    private let formulaPiecesStart: Int
 
     /// Reads a line group after checking every rule of the format.
     ///
@@ -214,10 +309,10 @@ package struct LineGroup: Sendable {
         else {
             throw .headerLength
         }
-        let counts = stride(from: 16, to: 36, by: 4).map { Int(Self.uint32(in: bytes, at: $0)) }
+        let counts = stride(from: 16, to: 44, by: 4).map { Int(Self.uint32(in: bytes, at: $0)) }
         let lengths = [
             Self.lineLength, Self.runLength, Self.glyphLength, Self.verticalOffsetLength,
-            Self.rectangleLength,
+            Self.rectangleLength, Self.strokeLength, Self.formulaPieceLength,
         ]
         var starts = [headerLength]
         for (count, length) in zip(counts, lengths) {
@@ -228,7 +323,7 @@ package struct LineGroup: Sendable {
             }
             starts.append(end)
         }
-        guard Int(Self.uint32(in: bytes, at: 12)) == bytes.count, starts[5] == bytes.count else {
+        guard Int(Self.uint32(in: bytes, at: 12)) == bytes.count, starts[7] == bytes.count else {
             throw .length
         }
         guard counts[0] <= Self.maximumLineCount, counts[2] <= Self.maximumGlyphCount else {
@@ -236,28 +331,36 @@ package struct LineGroup: Sendable {
         }
         self.bytes = bytes
         minorVersion = Self.uint16(in: bytes, at: 6)
-        let flags = Self.uint32(in: bytes, at: 36)
+        let flags = Self.uint32(in: bytes, at: 44)
         continuesFromPrevious = flags & 1 != 0
         continuesIntoNext = flags & 2 != 0
-        top = Self.float(in: bytes, at: 40)
-        bottom = Self.float(in: bytes, at: 44)
+        top = Self.float(in: bytes, at: 48)
+        bottom = Self.float(in: bytes, at: 52)
         lineCount = counts[0]
         runCount = counts[1]
         glyphCount = counts[2]
         verticalOffsetCount = counts[3]
         rectangleCount = counts[4]
+        strokeCount = counts[5]
+        formulaPieceCount = counts[6]
         linesStart = starts[0]
         runsStart = starts[1]
         glyphsStart = starts[2]
         verticalOffsetsStart = starts[3]
         rectanglesStart = starts[4]
+        strokesStart = starts[5]
+        formulaPiecesStart = starts[6]
         try checkFloats()
         try checkLineRuns()
+        try checkLinePieces()
         try checkLineText()
         try checkRunGlyphs()
         try checkRunVerticalOffsets()
         try checkRunText()
         try checkClusters()
+        try checkPieceRuns()
+        try checkPieceDecorations()
+        try checkPieceText()
         try checkBounds()
     }
 
@@ -274,6 +377,11 @@ package struct LineGroup: Sendable {
         (0..<rectangleCount).lazy.map { rectangle(at: $0) }
     }
 
+    /// The strokes in the order that a renderer draws them, after every rectangle.
+    package var strokes: some RandomAccessCollection<Stroke> {
+        (0..<strokeCount).lazy.map { stroke(at: $0) }
+    }
+
     /// Returns a line.
     ///
     /// - Parameter index: The line's index, less than ``lineCount``.
@@ -282,6 +390,7 @@ package struct LineGroup: Sendable {
         let start = linesStart + index * Self.lineLength
         let textStart = Int(uint32(at: start + 28))
         let firstRun = Int(uint32(at: start + 36))
+        let firstPiece = Int(uint32(at: start + 44))
         return Line(
             top: float(at: start),
             height: float(at: start + 4),
@@ -292,7 +401,8 @@ package struct LineGroup: Sendable {
             right: float(at: start + 24),
             textRange: textStart..<(textStart + Int(uint32(at: start + 32))),
             runIndices: firstRun..<(firstRun + Int(uint32(at: start + 40))),
-            writingDirection: bytes[start + 44] == 1 ? .rightToLeft : .leftToRight
+            formulaPieceIndices: firstPiece..<(firstPiece + Int(uint32(at: start + 48))),
+            writingDirection: bytes[start + 52] == 1 ? .rightToLeft : .leftToRight
         )
     }
 
@@ -360,8 +470,49 @@ package struct LineGroup: Sendable {
         )
     }
 
+    /// Returns a stroke.
+    ///
+    /// - Parameter index: The stroke's index, less than ``strokeCount``.
+    /// - Returns: The stroke at `index`, in the order that the line group stores them.
+    package func stroke(at index: Int) -> Stroke {
+        let start = strokesStart + index * Self.strokeLength
+        return Stroke(
+            colorRole: uint16(at: start),
+            start: CGPoint(x: CGFloat(float(at: start + 4)), y: CGFloat(float(at: start + 8))),
+            end: CGPoint(x: CGFloat(float(at: start + 12)), y: CGFloat(float(at: start + 16))),
+            thickness: CGFloat(float(at: start + 20))
+        )
+    }
+
+    /// Returns a formula piece.
+    ///
+    /// - Parameter index: The piece's index, less than ``formulaPieceCount``.
+    /// - Returns: The piece at `index`. A line's ``Line/formulaPieceIndices`` give the indices of
+    ///   its pieces.
+    package func formulaPiece(at index: Int) -> FormulaPiece {
+        let start = formulaPiecesStart + index * Self.formulaPieceLength
+        let formulaStart = Int(uint32(at: start + 4))
+        let textStart = Int(uint32(at: start + 12))
+        let firstRun = Int(uint32(at: start + 36))
+        let firstRectangle = Int(uint32(at: start + 44))
+        let firstStroke = Int(uint32(at: start + 52))
+        return FormulaPiece(
+            formulaID: Int(uint32(at: start)),
+            formulaTextRange: formulaStart..<(formulaStart + Int(uint32(at: start + 8))),
+            textRange: textStart..<(textStart + Int(uint32(at: start + 16))),
+            left: float(at: start + 20),
+            right: float(at: start + 24),
+            height: float(at: start + 28),
+            depth: float(at: start + 32),
+            runIndices: firstRun..<(firstRun + Int(uint32(at: start + 40))),
+            rectangleIndices: firstRectangle..<(firstRectangle + Int(uint32(at: start + 48))),
+            strokeIndices: firstStroke..<(firstStroke + Int(uint32(at: start + 56))),
+            scrolls: bytes[start + 60] & 1 != 0
+        )
+    }
+
     private func checkFloats() throws(LineGroupError) {
-        var offsets = [40, 44]
+        var offsets = [48, 52]
         for line in 0..<lineCount {
             offsets += (0..<7).map { linesStart + line * Self.lineLength + $0 * 4 }
         }
@@ -374,6 +525,12 @@ package struct LineGroup: Sendable {
         }
         for rectangle in 0..<rectangleCount {
             offsets += (1..<5).map { rectanglesStart + rectangle * Self.rectangleLength + $0 * 4 }
+        }
+        for stroke in 0..<strokeCount {
+            offsets += (1..<6).map { strokesStart + stroke * Self.strokeLength + $0 * 4 }
+        }
+        for piece in 0..<formulaPieceCount {
+            offsets += (5..<9).map { formulaPiecesStart + piece * Self.formulaPieceLength + $0 * 4 }
         }
         guard offsets.allSatisfy({ float(at: $0).isFinite }) else {
             throw .float
@@ -394,12 +551,26 @@ package struct LineGroup: Sendable {
         }
     }
 
+    private func checkLinePieces() throws(LineGroupError) {
+        var next = 0
+        for index in 0..<lineCount {
+            let pieces = rawRange(at: linesStart + index * Self.lineLength + 44)
+            guard pieces.first == next, let end = pieces.end, end <= formulaPieceCount else {
+                throw .linePieces
+            }
+            next = end
+        }
+        guard next == formulaPieceCount else {
+            throw .linePieces
+        }
+    }
+
     private func checkLineText() throws(LineGroupError) {
         var previousEnd: UInt64 = 0
         for index in 0..<lineCount {
             let start = linesStart + index * Self.lineLength
             let textStart = UInt64(uint32(at: start + 28))
-            guard bytes[start + 44] <= 1, textStart >= previousEnd else {
+            guard bytes[start + 52] <= 1, textStart >= previousEnd else {
                 throw .lineText
             }
             previousEnd = textStart + UInt64(uint32(at: start + 32))
@@ -464,6 +635,61 @@ package struct LineGroup: Sendable {
         }
     }
 
+    private func checkPieceRuns() throws(LineGroupError) {
+        var previousEnd = 0
+        for line in lines {
+            for index in line.formulaPieceIndices {
+                let start = formulaPiecesStart + index * Self.formulaPieceLength
+                let runs = rawRange(at: start + 36)
+                guard runs.first >= max(previousEnd, line.runIndices.lowerBound),
+                    let end = runs.end, end <= line.runIndices.upperBound
+                else {
+                    throw .pieceRuns
+                }
+                previousEnd = end
+            }
+        }
+    }
+
+    private func checkPieceDecorations() throws(LineGroupError) {
+        var rectanglesEnd = 0
+        var strokesEnd = 0
+        for index in 0..<formulaPieceCount {
+            let start = formulaPiecesStart + index * Self.formulaPieceLength
+            let rectangles = rawRange(at: start + 44)
+            let strokes = rawRange(at: start + 52)
+            guard rectangles.first >= rectanglesEnd, let rectangleEnd = rectangles.end,
+                rectangleEnd <= rectangleCount, strokes.first >= strokesEnd,
+                let strokeEnd = strokes.end, strokeEnd <= strokeCount
+            else {
+                throw .pieceDecorations
+            }
+            rectanglesEnd = rectangleEnd
+            strokesEnd = strokeEnd
+        }
+    }
+
+    private func checkPieceText() throws(LineGroupError) {
+        for line in lines {
+            for index in line.formulaPieceIndices {
+                let piece = formulaPiece(at: index)
+                let text = piece.textRange
+                let runsInside = piece.runIndices.allSatisfy { runIndex in
+                    let runText = run(at: runIndex).textRange
+                    return runText.lowerBound >= text.lowerBound
+                        && runText.upperBound <= text.upperBound
+                }
+                guard !text.isEmpty, text.lowerBound >= piece.formulaTextRange.lowerBound,
+                    text.upperBound <= piece.formulaTextRange.upperBound,
+                    text.lowerBound >= line.textRange.lowerBound,
+                    text.upperBound <= line.textRange.upperBound, runsInside
+                else {
+                    throw .pieceText
+                }
+            }
+        }
+    }
+
     private func checkBounds() throws(LineGroupError) {
         for line in lines {
             let lineTop = min(line.top, line.inkTop)
@@ -481,6 +707,32 @@ package struct LineGroup: Sendable {
             let height = float(at: start + 16)
             guard width >= 0, height >= 0, y >= top, y + height <= bottom else {
                 throw .bounds
+            }
+        }
+        for index in 0..<strokeCount {
+            let start = strokesStart + index * Self.strokeLength
+            let startY = float(at: start + 8)
+            let endY = float(at: start + 16)
+            let thickness = float(at: start + 20)
+            let half = thickness / 2
+            guard thickness >= 0, min(startY, endY) - half >= top,
+                max(startY, endY) + half <= bottom
+            else {
+                throw .bounds
+            }
+        }
+        for line in lines {
+            for index in line.formulaPieceIndices {
+                let piece = formulaPiece(at: index)
+                let pieceTop = line.baseline - piece.height
+                let pieceBottom = line.baseline + piece.depth
+                let insideEdges = piece.left >= line.left && piece.right <= line.right
+                guard piece.left <= piece.right, -piece.height <= piece.depth,
+                    pieceTop >= line.inkTop,
+                    pieceBottom <= line.inkBottom, piece.scrolls || insideEdges
+                else {
+                    throw .bounds
+                }
             }
         }
     }
@@ -522,7 +774,7 @@ package struct LineGroup: Sendable {
 /// `docs/DisplayList.md` defines each check. A reader in any language reports the same check for
 /// the same bytes.
 package enum LineGroupError: Error, Equatable, Sendable {
-    /// The bytes are fewer than 48.
+    /// The bytes are fewer than 56.
     case short
 
     /// The first four bytes are not `RMDL`.
@@ -531,7 +783,7 @@ package enum LineGroupError: Error, Equatable, Sendable {
     /// The major version is not 1.
     case version
 
-    /// The header's length is less than 48, is not a multiple of 4, or is more than the bytes.
+    /// The header's length is less than 56, is not a multiple of 4, or is more than the bytes.
     case headerLength
 
     /// The line group's length differs from the number of bytes or from what the counts give.
@@ -545,6 +797,9 @@ package enum LineGroupError: Error, Equatable, Sendable {
 
     /// A line's runs do not follow the previous line's runs, or the lines miss a run.
     case lineRuns
+
+    /// A line's formula pieces do not follow the previous line's pieces, or the lines miss one.
+    case linePieces
 
     /// A line's text starts before the previous line's ends, or its direction is unknown.
     case lineText
@@ -561,7 +816,20 @@ package enum LineGroupError: Error, Equatable, Sendable {
     /// A glyph's cluster starts at or after the end of its run's text range.
     case cluster
 
-    /// The header's top or bottom does not contain a line or a rectangle, or a size is negative.
+    /// A formula piece's runs lie outside its line's runs or start before the end of the previous
+    /// piece's runs.
+    case pieceRuns
+
+    /// A formula piece's rectangles or strokes lie outside their arrays or start before the end of
+    /// the previous piece's.
+    case pieceDecorations
+
+    /// A formula piece's text range is empty or outside its formula's or its line's, or one of its
+    /// runs has a text range outside the piece's.
+    case pieceText
+
+    /// The header's top or bottom does not contain a line, a rectangle or a stroke, a size is
+    /// negative, or a formula piece's box is inverted or reaches outside its line.
     case bounds
 
     /// The check's name in `docs/DisplayList.md`, such as `header-length`.
@@ -575,11 +843,15 @@ package enum LineGroupError: Error, Equatable, Sendable {
         case .limit: "limit"
         case .float: "float"
         case .lineRuns: "line-runs"
+        case .linePieces: "line-pieces"
         case .lineText: "line-text"
         case .runGlyphs: "run-glyphs"
         case .runOffsets: "run-offsets"
         case .runText: "run-text"
         case .cluster: "cluster"
+        case .pieceRuns: "piece-runs"
+        case .pieceDecorations: "piece-decorations"
+        case .pieceText: "piece-text"
         case .bounds: "bounds"
         }
     }

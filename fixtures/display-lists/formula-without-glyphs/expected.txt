@@ -1,0 +1,8 @@
+> 1.bin
+group version=1.0 lines=1 runs=0 glyphs=0 offsets=0 rectangles=4 strokes=0 pieces=1 top=0 bottom=22
+line top=0 height=22 baseline=16 ink=3..19 edges=0..20 text=0..15 direction=ltr
+  piece formula=0 formula-text=0..15 text=0..15 edges=0..20 height=13 depth=3 runs=0..0 rectangles=0..4 strokes=0..0
+rectangle rule color=0 x=1 y=3 width=18 height=0.5
+rectangle rule color=0 x=1 y=18.5 width=18 height=0.5
+rectangle rule color=0 x=1 y=3 width=0.5 height=16
+rectangle rule color=0 x=18.5 y=3 width=0.5 height=16

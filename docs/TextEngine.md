@@ -102,13 +102,15 @@ A display list is a sequence of line groups. A line group holds at most 32 lines
 
 | Array | One entry for each | Fields | Bytes |
 | --- | --- | --- | --- |
-| Lines | line | Top, height, baseline, ink top and ink bottom, left and right edges, UTF-16 range, first run and run count, base direction | 48 |
+| Lines | line | Top, height, baseline, ink top and ink bottom, left and right edges, UTF-16 range, first run and run count, first formula piece and piece count, base direction | 56 |
 | Runs | glyph run | Font instance, text style, bidi level, flags, x, advance, first glyph, glyph count, UTF-16 range | 32 |
 | Glyphs | glyph | Glyph id in 16 bits, UTF-16 offset of its cluster from the run's start in 16 bits, x from the run's origin | 8 |
 | Vertical offsets | glyph of a run whose flags say it has them | y offset from the baseline | 4 |
 | Rectangles | decoration | Kind, color role, frame | 20 |
+| Strokes | diagonal stroke in a formula | Color role, end points, thickness | 24 |
+| Formula pieces | part of a formula on a line | Formula identity, UTF-16 ranges of the formula and the piece, box, its runs, rectangles and strokes, flags | 64 |
 
-Positions are 32-bit floats in points. A line's position is relative to the paragraph's origin and a glyph's to its run's origin. A run holds at most 65,535 UTF-16 code units, so a cluster's offset fits in 16 bits. Most runs have no vertical offsets and store none. The runs of a line are in visual order, so drawing walks the arrays without reordering anything.
+Positions are 32-bit floats in points. A line's position is relative to the paragraph's origin and a glyph's to its run's origin. A run holds at most 65,535 UTF-16 code units, so a cluster's offset fits in 16 bits. Most runs have no vertical offsets and store none. The runs of a line are in visual order, apart from the runs inside a formula piece, so drawing walks the arrays without reordering anything.
 
 Rectangles cover decorations, such as underlines, the backgrounds of inline code and the rules of quotes and tables. Backgrounds draw before the glyphs, and underlines, strikethrough and rules draw after them. TextKit breaks an underline around the descenders that cross it. The display list keeps one rectangle for each underline, and the renderer cuts it around the ink of the glyphs it crosses, which it knows from rasterizing them.
 

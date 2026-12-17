@@ -1,0 +1,17 @@
+> 1.bin
+group version=1.0 lines=1 runs=1 glyphs=4 offsets=0 rectangles=0 strokes=0 pieces=1 top=0 bottom=22 continues-into-next
+line top=0 height=22 baseline=17 ink=1..21 edges=0..60 text=0..9 direction=ltr
+  run font=4 style=0 level=0 text=1..5 x=0 advance=30
+    glyph 80 cluster=0 x=0
+    glyph 81 cluster=1 x=7.5
+    glyph 82 cluster=2 x=15
+    glyph 83 cluster=3 x=22.5
+  piece formula=8 formula-text=0..9 text=0..9 edges=0..60 height=10 depth=4 runs=0..1 rectangles=0..0 strokes=0..0
+> 2.bin
+group version=1.0 lines=1 runs=1 glyphs=3 offsets=0 rectangles=0 strokes=0 pieces=1 top=0 bottom=22 continues-from-previous
+line top=0 height=22 baseline=17 ink=1..21 edges=0..60 text=0..9 direction=ltr
+  run font=4 style=0 level=0 text=5..8 x=30 advance=22.5
+    glyph 84 cluster=0 x=0
+    glyph 85 cluster=1 x=7.5
+    glyph 86 cluster=2 x=15
+  piece formula=8 formula-text=0..9 text=0..9 edges=0..60 height=10 depth=4 runs=0..1 rectangles=0..0 strokes=0..0
