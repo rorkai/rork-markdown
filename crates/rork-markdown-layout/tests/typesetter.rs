@@ -2838,6 +2838,51 @@ fn a_cluster_longer_than_64_bytes_is_looked_up_each_time_instead_of_cached()
 }
 
 #[test]
+fn layout_with_fallback_takes_time_linear_in_the_length_of_the_text_whose_fonts_it_fixes()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = || -> Result<Vec<FontInstance>, font::Error> {
+        Ok(vec![
+            TestFont::new(&[("😀", 500)]).instance()?,
+            TestFont::new(&[("😎😀", 1000), ("x😁", 500)])
+                .table(*b"COLR", color_layers(1))
+                .instance()?,
+            TestFont::new(&[("😁", 1000), ("y😎", 500)])
+                .table(*b"COLR", color_layers(1))
+                .instance()?,
+            TestFont::new(&[("😁😎", 1000), ("xy", 500)])
+                .table(*b"COLR", color_layers(1))
+                .instance()?,
+        ])
+    };
+    let picks = [("😀", 1), ("😎", 1), ("😁", 2), ("x", 3), ("y", 3)];
+    let style = ParagraphStyle::default();
+    let lay_out = |provider: &mut Provider,
+                   cache: &FallbackCache,
+                   text: &str|
+     -> Result<Duration, Box<dyn std::error::Error>> {
+        let length = u32::try_from(text.len())?;
+        let start = thread_time();
+        provider.runs_with(text, &[(length, 0)], cache, &style)?;
+        Ok(thread_time().saturating_sub(start))
+    };
+    let text = |count: usize| format!("😀{}", "x😁y😎".repeat(count));
+    let (small_text, large_text) = (text(50), text(500));
+    let (small_cache, large_cache) = (FallbackCache::new(), FallbackCache::new());
+    let mut small_provider = Provider::new(fonts()?, &picks, &[]);
+    let mut large_provider = Provider::new(fonts()?, &picks, &[]);
+    let (mut small, mut large) = (Duration::MAX, Duration::MAX);
+    for _ in 0..3 {
+        small = small.min(lay_out(&mut small_provider, &small_cache, &small_text)?);
+        large = large.min(lay_out(&mut large_provider, &large_cache, &large_text)?);
+    }
+    assert!(
+        large < small * 30,
+        "50 took {small:?} and 500 took {large:?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_last_resort_font_shows_only_the_cluster_that_the_provider_picked_it_for()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = vec![

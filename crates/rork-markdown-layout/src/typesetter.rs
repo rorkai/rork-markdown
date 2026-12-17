@@ -334,9 +334,9 @@ impl Typesetter {
     /// presentation takes the font for it on its own, and keeps it whatever its glyphs in that
     /// font are. When that changes a font, the other clusters take their fonts again by the rules
     /// above, so that a cluster keeps a font from the cluster before it only when that cluster
-    /// ends up with it, and the text is shaped and checked again. Each check that changes a font
-    /// adds a cluster that keeps the font for it on its own from then on, so the checks end. The
-    /// glyph runs of the display list name the
+    /// ends up with it, and the text is shaped and checked again. When that check finds more such
+    /// clusters, only they take the fonts for them on their own, and the text is shaped a third
+    /// and last time, so the work stays linear in the length of the text. The glyph runs of the display list name the
     /// fonts that the clusters took, and a line box holds the metrics of those fonts.
     ///
     /// # Errors
@@ -413,11 +413,16 @@ impl Typesetter {
         self.itemize(text, runs, length);
         self.shape_items(text, fallback.provider.fonts(), length)?;
         self.refits.clear();
-        while fallback.cache.is_some() && self.refit(text, given, fallback) {
+        if fallback.cache.is_some() && self.refit(text, given, fallback) {
             runs.clear();
             self.fall_back(text, given, &self.refits, runs, fallback);
             self.itemize(text, runs, length);
             self.shape_items(text, fallback.provider.fonts(), length)?;
+            if self.refit(text, given, fallback) {
+                give_fixed_fonts(runs, &self.refits);
+                self.itemize(text, runs, length);
+                self.shape_items(text, fallback.provider.fonts(), length)?;
+            }
         }
         let fonts = fallback.provider.fonts();
         let runs: &[StyleRun] = runs;
@@ -3061,6 +3066,26 @@ fn ends_with_selector(text: &str, offset: u32) -> bool {
         .chars()
         .next_back()
         .is_some_and(is_variation_selector)
+}
+
+/// Gives each grapheme cluster in `fixed` the font given with it, and keeps the fonts of the rest
+/// of `runs`. `fixed` holds whole grapheme clusters in the order of the text, and each lies inside
+/// one run.
+fn give_fixed_fonts(runs: &mut Vec<StyleRun>, fixed: &[(Range<u32>, u16)]) {
+    let mut fixed = fixed.iter().peekable();
+    for run in mem::take(runs) {
+        let mut start = run.range.start;
+        while let Some((range, font)) = fixed.next_if(|(range, _)| range.start < run.range.end) {
+            if start < range.start {
+                push_run(runs, start..range.start, run.font, run.style);
+            }
+            push_run(runs, range.clone(), *font, run.style);
+            start = range.end;
+        }
+        if start < run.range.end {
+            push_run(runs, start..run.range.end, run.font, run.style);
+        }
+    }
 }
 
 /// Adds a run for the text in `range` to `runs`, joining it to the last run when that run ends
