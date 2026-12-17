@@ -90,6 +90,7 @@ $$\oint_C a$$
 $$\sum\nolimits_{n=1}^m a$$
 $$\textstyle\int_0^1 a$$
 ${f}^2$
+${{f}}^2$
 ${V}_n$
 $a^{}c$
 $V_n$

@@ -657,7 +657,8 @@ fn is_prime(item: &Item) -> bool {
 }
 
 /// Returns the symbol of a list that holds one ord atom whose nucleus is a symbol without scripts,
-/// with the symbol's range of the source.
+/// with the symbol's range of the source. The atom may also be a group that holds such a list,
+/// because TeX's `math_group` collapses each group as it closes, so `{{f}}` is the character `f`.
 fn lone_character(list: &MathList) -> Option<(Symbol, &Range<usize>)> {
     match list.items.as_slice() {
         [
@@ -665,14 +666,18 @@ fn lone_character(list: &MathList) -> Option<(Symbol, &Range<usize>)> {
                 kind:
                     ItemKind::Atom(Atom {
                         class: Class::Ord,
-                        nucleus: Nucleus::Symbol(symbol),
+                        nucleus,
                         superscript: None,
                         subscript: None,
                         ..
                     }),
                 range,
             },
-        ] => Some((*symbol, range)),
+        ] => match nucleus {
+            Nucleus::Symbol(symbol) => Some((*symbol, range)),
+            Nucleus::List(list) => lone_character(list),
+            _ => None,
+        },
         _ => None,
     }
 }

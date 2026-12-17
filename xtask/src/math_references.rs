@@ -21,6 +21,7 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::{self, BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
+#[cfg(unix)]
 use std::os::unix::process::CommandExt as _;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
@@ -196,13 +197,16 @@ fn measure(page: &str, font: &[u8], browser: &[String]) -> Result<String, String
     let [program, arguments @ ..] = browser else {
         return Err(crate::USAGE.to_owned());
     };
-    let mut child = Command::new(program)
+    let mut command = Command::new(program);
+    command
         .args(arguments)
         .arg(format!("http://{address}/"))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0)
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    command.process_group(0);
+    let mut child = command
         .spawn()
         .map_err(|error| format!("{program} cannot start: {error}"))?;
     let result = serve(&listener, page, font, &mut child);
@@ -304,13 +308,16 @@ fn answer(stream: TcpStream, page: &str, font: &[u8]) -> io::Result<Option<Strin
     Ok(result)
 }
 
-/// Stops the browser and every process that it started.
+/// Stops the browser, and on Unix every process that it started.
 fn stop(child: &mut Child) {
-    let group = format!("-{}", child.id());
-    let _ = Command::new("kill")
-        .args(["-TERM", "--", &group])
-        .stderr(Stdio::null())
-        .status();
+    #[cfg(unix)]
+    {
+        let group = format!("-{}", child.id());
+        let _ = Command::new("kill")
+            .args(["-TERM", "--", &group])
+            .stderr(Stdio::null())
+            .status();
+    }
     let _ = child.kill();
     let _ = child.wait();
 }

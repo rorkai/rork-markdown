@@ -546,8 +546,16 @@ A corpus of formulas written for the repository uses every command of each tier,
 
 Golden tests check layout in two ways.
 
-- The Rust tests lay out a list of formulas with STIX Two Math build 171, which `make` downloads at its pinned SHA-256, and compare each with WebKit's rendering of the math crate's MathML in the same font. They compare the size of every glyph, the distance from each glyph's origin to the next one's, the width of each formula and the ink of each token, the element that holds a glyph's character, within 0.002 em. Each difference beyond that is listed in the test with its size and its reason, so a reviewer reads every new one. The reasons are the last three rows of the table in [Layout](#layout), the `math` script that shapes an operator name without WebKit's Latin kerning, and the thin space character U+2009 that the MathML writes for `\,` in an operator name, which STIX Two Math draws 0.042 em narrower than TeX's thin space. A rule or a stroke has no element of its own, so its test checks it against TeX's rule for it and the boxes that WebKit measured around it.
-- The iOS pixel tests draw the corpus through the renderer that ships math and compare with references named by simulator and runtime, as [Testing.md](Testing.md#test-categories) requires. They hold the only image references.
+The Rust tests lay out a list of formulas with STIX Two Math build 171, which `make` downloads at its pinned SHA-256, and compare each with WebKit's rendering of the math crate's MathML in the same font. They compare these measurements, each within 0.002 em.
+
+- The width of each formula.
+- The size of every glyph.
+- The horizontal step from each glyph's origin to the next one's.
+- The top and bottom of each token's ink, where a token is the MathML element that holds a glyph's character.
+
+Each difference beyond that is listed in the test with its size and its reason, so a reviewer reads every new one. The reasons are the last three rows of the table in [Layout](#layout), the `math` script that shapes an operator name without WebKit's Latin kerning, and the thin space character U+2009 that the MathML writes for `\,` in an operator name, which STIX Two Math draws 0.042 em narrower than TeX's thin space. A rule or a stroke has no element of its own, so its test checks it against TeX's rule for it and the boxes that WebKit measured around it.
+
+The iOS pixel tests draw the corpus through the renderer that ships math and compare with references named by simulator and runtime, as [Testing.md](Testing.md#test-categories) requires. They hold the only image references.
 
 The references come from the WebKit build of Playwright 1.66.0, build 2405 with WebKit 627.1.10. Gecko's MathML follows TeX most closely, but Playwright's Firefox does not start on macOS 27. Its build 1586 exits with "Could not find profile folder", and build 1490 loads no page without a window. Chromium's boxes of operators leave out their `lspace`, and its boxes of letters differ from their ink, so Chrome for Testing 160 gives no references (2026-12-17).
 

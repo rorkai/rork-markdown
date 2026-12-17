@@ -145,7 +145,10 @@ impl std::error::Error for Error {
 
 impl From<shape::Error> for Error {
     fn from(error: shape::Error) -> Self {
-        Self::Shaping(error)
+        match error {
+            shape::Error::InvalidPointSize => Self::InvalidPointSize,
+            error => Self::Shaping(error),
+        }
     }
 }
 
