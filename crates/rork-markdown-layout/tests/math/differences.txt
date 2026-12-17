@@ -969,3 +969,32 @@ $\boxed{x^2}$	top of rule 1	-0.0189	script alternates
 $\boxed{x^2}$	top of rule 2	-0.0189	script alternates
 $\boxed{x^2}$	top of glyph 1	-0.0189	script alternates
 $$\boxed{\frac{a}{b}}$$	x of glyph 1	-0.0026	italic correction
+$$\begin{dcases} \frac{1}{2} & n = 0 \\ \frac{1}{n} & n > 0 \end{dcases}$$	width	+0.0120	delimiter size, line skip
+$$\begin{dcases} \frac{1}{2} & n = 0 \\ \frac{1}{n} & n > 0 \end{dcases}$$	x of glyph 1	+0.0120	delimiter size, line skip
+$$\begin{dcases} \frac{1}{2} & n = 0 \\ \frac{1}{n} & n > 0 \end{dcases}$$	left of rule 0	+0.0120	delimiter size, line skip
+$$\begin{dcases} \frac{1}{2} & n = 0 \\ \frac{1}{n} & n > 0 \end{dcases}$$	top of rule 0	-0.0500	line skip
+$$\begin{dcases} \frac{1}{2} & n = 0 \\ \frac{1}{n} & n > 0 \end{dcases}$$	right of rule 0	+0.0120	delimiter size, line skip
+$$\begin{dcases} \frac{1}{2} & n = 0 \\ \frac{1}{n} & n > 0 \end{dcases}$$	bottom of rule 0	-0.0500	line skip
+$$\begin{dcases} \frac{1}{2} & n = 0 \\ \frac{1}{n} & n > 0 \end{dcases}$$	left of rule 1	+0.0120	delimiter size, line skip
+$$\begin{dcases} \frac{1}{2} & n = 0 \\ \frac{1}{n} & n > 0 \end{dcases}$$	top of rule 1	+0.0500	line skip
+$$\begin{dcases} \frac{1}{2} & n = 0 \\ \frac{1}{n} & n > 0 \end{dcases}$$	right of rule 1	+0.0120	delimiter size, line skip
+$$\begin{dcases} \frac{1}{2} & n = 0 \\ \frac{1}{n} & n > 0 \end{dcases}$$	bottom of rule 1	+0.0500	line skip
+$$\begin{dcases} \frac{1}{2} & n = 0 \\ \frac{1}{n} & n > 0 \end{dcases}$$	top of glyph 0	-0.0032	delimiter size, line skip
+$$\begin{dcases} \frac{1}{2} & n = 0 \\ \frac{1}{n} & n > 0 \end{dcases}$$	bottom of glyph 0	+0.0032	delimiter size, line skip
+$$\begin{dcases} \frac{1}{2} & n = 0 \\ \frac{1}{n} & n > 0 \end{dcases}$$	y of glyph 1	-0.0500	line skip
+$$\begin{dcases} \frac{1}{2} & n = 0 \\ \frac{1}{n} & n > 0 \end{dcases}$$	y of glyph 2	-0.0500	line skip
+$$\begin{dcases} \frac{1}{2} & n = 0 \\ \frac{1}{n} & n > 0 \end{dcases}$$	y of glyph 3	-0.0500	line skip
+$$\begin{dcases} \frac{1}{2} & n = 0 \\ \frac{1}{n} & n > 0 \end{dcases}$$	y of glyph 4	-0.0500	line skip
+$$\begin{dcases} \frac{1}{2} & n = 0 \\ \frac{1}{n} & n > 0 \end{dcases}$$	y of glyph 5	-0.0500	line skip
+$$\begin{dcases} \frac{1}{2} & n = 0 \\ \frac{1}{n} & n > 0 \end{dcases}$$	y of glyph 6	+0.0500	line skip
+$$\begin{dcases} \frac{1}{2} & n = 0 \\ \frac{1}{n} & n > 0 \end{dcases}$$	y of glyph 7	+0.0500	line skip
+$$\begin{dcases} \frac{1}{2} & n = 0 \\ \frac{1}{n} & n > 0 \end{dcases}$$	y of glyph 8	+0.0500	line skip
+$$\begin{dcases} \frac{1}{2} & n = 0 \\ \frac{1}{n} & n > 0 \end{dcases}$$	y of glyph 9	+0.0500	line skip
+$$\begin{dcases} \frac{1}{2} & n = 0 \\ \frac{1}{n} & n > 0 \end{dcases}$$	y of glyph 10	+0.0500	line skip
+$\begin{rcases} a & b \\ c \end{rcases}$	width	-0.0160	delimiter size, italic correction
+$\begin{rcases} a & b \\ c \end{rcases}$	x of glyph 3	+0.0050	italic correction
+$\begin{rcases} a & b \\ c \end{rcases}$	top of glyph 3	+0.1200	delimiter size
+$\begin{rcases} a & b \\ c \end{rcases}$	bottom of glyph 3	-0.1200	delimiter size
+$\begin{rcases} a \\ b \end{rcases}$	width	-0.0210	delimiter size
+$\begin{rcases} a \\ b \end{rcases}$	top of glyph 2	+0.1200	delimiter size
+$\begin{rcases} a \\ b \end{rcases}$	bottom of glyph 2	-0.1200	delimiter size

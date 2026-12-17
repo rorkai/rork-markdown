@@ -964,6 +964,23 @@ inner delimited { . 0..36
         ord c 23..24
 ````````````````````````````````
 
+mathtools' `dcases`, `rcases` and `drcases` are a kind of their own, because they space their rows as `gathered` does and put their quad at the start of the second column.
+
+```````````````````````````````` example
+\begin{rcases} a & b \\ c \end{rcases}
+.
+inner delimited . } 0..38
+  ord alignment MathtoolsCases text 0..38
+    row
+      cell
+        ord a 15..16
+      cell
+        ord b 19..20
+    row
+      cell
+        ord c 24..25
+````````````````````````````````
+
 ```````````````````````````````` example
 \begin{array}{l|r} \hline a & b \\ \hline \end{array}
 .
@@ -1036,6 +1053,85 @@ ord c 5..8
   superscript
     ord 2 7..8
 misplaced "\\tag{3}" 9..16
+````````````````````````````````
+
+amsmath's `equation` is a display of its own, so when it is the whole of a display formula, its line is the formula's list, as if the environment were not there, and its tag tags the formula. Lines that `\\` splits, even with an empty last line, are a `gathered` alignment, as the lines of a display are. Anywhere else LaTeX rejects the environment, even as the argument of `\mathbf`, so it stays an alignment of its line. It stays one too when both the formula and the line have a tag.
+
+```````````````````````````````` example display
+\begin{equation} E = mc^2 \tag{3} \end{equation}
+.
+ord E 17..18
+rel = 19..20
+ord m 21..22
+ord c 22..25
+  superscript
+    ord 2 24..25
+tag
+  characters "3" Normal
+````````````````````````````````
+
+```````````````````````````````` example display
+\begin{equation} a \tag{1} \end{equation} \label{e}
+.
+ord a 17..18
+tag
+  characters "1" Normal
+````````````````````````````````
+
+```````````````````````````````` example display
+\begin{equation*} a \\ b \end{equation*}
+.
+ord alignment Gathered display 0..40
+  row
+    cell
+      ord a 18..19
+  row
+    cell
+      ord b 23..24
+````````````````````````````````
+
+```````````````````````````````` example display
+\begin{equation} a \\ \end{equation}
+.
+ord alignment Gathered display 0..36
+  row
+    cell
+      ord a 17..18
+````````````````````````````````
+
+```````````````````````````````` example display
+\mathbf{\begin{equation} x \tag{1} \end{equation}}
+.
+ord alignment Equation display 0..50
+  row
+    cell
+      ord x Bold 25..26
+    tag
+      characters "1" Normal
+````````````````````````````````
+
+```````````````````````````````` example display
+x = \begin{equation*} y \end{equation*}
+.
+ord x 0..1
+rel = 2..3
+ord alignment Equation display 4..39
+  row
+    cell
+      ord y 22..23
+````````````````````````````````
+
+```````````````````````````````` example display
+\tag{1} \begin{equation} a \tag{2} \end{equation}
+.
+ord alignment Equation display 8..49
+  row
+    cell
+      ord a 25..26
+    tag
+      characters "2" Normal
+tag
+  characters "1" Normal
 ````````````````````````````````
 
 ```````````````````````````````` example open
@@ -1333,6 +1429,14 @@ The rows of `gathered` have no space between them and a horizontal rule, as TeX 
 \begin{gathered} a \\ \hline b \end{gathered}
 .
 <math><semantics><mtable displaystyle="true" style="line-height:0"><mtr><mtd style="text-align:center;padding-left:0;padding-right:0;padding-top:0;padding-bottom:0"><mspace height="0.84em" depth="0.36em"/><mi>a</mi></mtd></mtr><mtr><mtd style="text-align:center;padding-left:0;padding-right:0;padding-top:0;padding-bottom:0;border-top:0.04em solid"><mspace height="0.84em" depth="0.36em"/><mi>b</mi></mtd></mtr></mtable><annotation encoding="application/x-tex">\begin{gathered} a \\ \hline b \end{gathered}</annotation></semantics></math>
+````````````````````````````````
+
+The second column of mathtools' cases starts with the quad, so cases without a second column have none, and their rows have `\jot` between them, as amsmath's alignments of lines do.
+
+```````````````````````````````` example mathml
+\begin{rcases} a & b \\ c \end{rcases}
+.
+<math><semantics><mrow><mspace width="0.12em"/><mtable displaystyle="false" style="line-height:0"><mtr><mtd style="text-align:left;padding-left:0;padding-right:0;padding-top:0;padding-bottom:0.3em"><mspace height="0.84em" depth="0.36em"/><mi>a</mi></mtd><mtd style="text-align:left;padding-left:1em;padding-right:0;padding-top:0;padding-bottom:0.3em"><mi>b</mi></mtd></mtr><mtr><mtd style="text-align:left;padding-left:0;padding-right:0;padding-top:0;padding-bottom:0"><mspace height="0.84em" depth="0.36em"/><mi>c</mi></mtd><mtd style="text-align:left;padding-left:1em;padding-right:0;padding-top:0;padding-bottom:0"></mtd></mtr></mtable><mo form="postfix" fence="true" stretchy="true" symmetric="true" lspace="0" rspace="0">}</mo></mrow><annotation encoding="application/x-tex">\begin{rcases} a &amp; b \\ c \end{rcases}</annotation></semantics></math>
 ````````````````````````````````
 
 ```````````````````````````````` example mathml
