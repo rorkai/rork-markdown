@@ -90,8 +90,9 @@ package final class CoreFontState: Sendable {
     ///
     /// It hashes the font's PostScript name and size instead of its `CFHash`, because two fonts
     /// equal by `CFEqual` can have different values of `CFHash`. Fonts from the cascade list and
-    /// from `CTFontCreateForStringWithLanguage` showed that for PingFang SC, Hiragino Sans and Menlo
-    /// on macOS 27.0.1 (2026-12-17), and a dictionary that holds two such keys stops the process.
+    /// from `CTFontCreateForStringWithLanguage` showed that for PingFang SC, Hiragino Sans and
+    /// Menlo on macOS 27.0.1 (2026-12-17), and a dictionary that holds two such keys stops the
+    /// process.
     ///
     /// It is `@unchecked Sendable` because a `CTFont` never changes once it is created, and Core
     /// Text lets several threads use one font at once, which the core relies on already when it
@@ -248,11 +249,11 @@ package final class CoreFontState: Sendable {
     ///
     /// The list starts with the fonts that the font's descriptor holds under
     /// `kCTFontCascadeListAttribute`, which `CTFontCopyDefaultCascadeListForLanguages` leaves out,
-    /// and goes on with that function's list. TextKit gives 中 followed by U+0301 in Helvetica Neue
-    /// whose descriptor lists PingFang SC and Hiragino Mincho W6 the second of them, where the
-    /// default list would give Hiragino Sans. The fonts of the list have no matrix of their own,
-    /// and `CTFontCreateForStringWithLanguage` gives its font the matrix of the font it starts from
-    /// (iOS 27.2 simulator, 2026-12-17).
+    /// and goes on with that function's list. In Helvetica Neue whose descriptor lists PingFang SC
+    /// and then Hiragino Mincho W6, TextKit gives 中 followed by U+0301 Hiragino Mincho W6, where
+    /// the default list would give Hiragino Sans. The fonts of the list have no matrix of their
+    /// own, and `CTFontCreateForStringWithLanguage` gives its font the matrix of the font it starts
+    /// from (iOS 27.2 simulator, 2026-12-17).
     private func cascadeFont(at position: Int, base: UInt16, language: String?) -> UInt16? {
         guard let font = font(at: base) else {
             return nil
