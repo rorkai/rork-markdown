@@ -31,18 +31,17 @@ $\sum_{n=1}^m a$	y of glyph 1	-0.0390	drop size, operator axis
 $\sum_{n=1}^m a$	y of glyph 2	-0.0390	drop size, operator axis
 $\sum_{n=1}^m a$	y of glyph 3	-0.0390	drop size, operator axis
 $\sum_{n=1}^m a$	y of glyph 4	-0.0600	drop size, operator axis
-$\int a$	width	+0.2300	italic correction
-$\int a$	x of glyph 1	+0.2300	italic correction
 $\int a$	y of glyph 0	-0.0075	operator axis
-$\int_0^1 a$	width	+0.2300	italic correction
-$\int_0^1 a$	x of glyph 2	+0.2300	italic correction
 $\int_0^1 a$	y of glyph 0	-0.0075	operator axis
 $\int_0^1 a$	y of glyph 1	-0.0555	drop size, operator axis
 $\int_0^1 a$	y of glyph 2	-0.0765	drop size, operator axis
-$\oint_C a$	width	+0.0350	italic correction
+$\int_0^1 a$	x of glyph 1	-0.2300	large operator scripts
+$\int_0^1 a$	x of glyph 2	+0.2300	large operator scripts
+$\oint_C a$	width	-0.1950	large operator scripts, italic correction
 $\oint_C a$	x of glyph 2	+0.0350	italic correction
 $\oint_C a$	y of glyph 0	-0.0075	operator axis
 $\oint_C a$	y of glyph 1	-0.0555	drop size, operator axis
+$\oint_C a$	x of glyph 1	-0.2300	large operator scripts
 $\prod_m p$	y of glyph 0	+0.0090	operator axis
 $\prod_m p$	y of glyph 1	-0.0390	drop size, operator axis
 $\sin^2 a$	y of glyph 3	-0.0690	drop size
@@ -51,25 +50,20 @@ $\operatorname{rank} A$	width	+0.0150	operator kerning
 $\operatorname{rank} A$	x of glyph 1	+0.0155	operator kerning
 $\operatorname{arg\,max} a$	width	+0.0416	operator space
 $\operatorname{arg\,max} a$	x of glyph 3	+0.0417	operator space
-$$\int a$$	width	+0.5400	italic correction
-$$\int a$$	x of glyph 1	+0.5400	italic correction
-$$\int_0^1 a$$	width	+0.5400	large operator scripts
-$$\int_0^1 a$$	x of glyph 1	+0.5400	large operator scripts
 $$\int_0^1 a$$	y of glyph 1	-0.0480	drop size
 $$\int_0^1 a$$	y of glyph 2	-0.0690	drop size
-$$\oint_C a$$	width	+0.5342	large operator scripts, italic correction
-$$\oint_C a$$	x of glyph 1	+0.5400	large operator scripts
+$$\oint_C a$$	width	-0.0058	large operator scripts, italic correction
 $$\oint_C a$$	x of glyph 2	-0.0058	large operator scripts, italic correction
 $$\oint_C a$$	y of glyph 1	-0.0480	drop size
 $$\sum\nolimits_{n=1}^m a$$	y of glyph 1	-0.0480	drop size
 $$\sum\nolimits_{n=1}^m a$$	y of glyph 2	-0.0480	drop size
 $$\sum\nolimits_{n=1}^m a$$	y of glyph 3	-0.0480	drop size
 $$\sum\nolimits_{n=1}^m a$$	y of glyph 4	-0.0690	drop size
-$$\textstyle\int_0^1 a$$	width	+0.2300	italic correction
-$$\textstyle\int_0^1 a$$	x of glyph 2	+0.2300	italic correction
 $$\textstyle\int_0^1 a$$	y of glyph 0	-0.0075	operator axis
 $$\textstyle\int_0^1 a$$	y of glyph 1	-0.0555	drop size, operator axis
 $$\textstyle\int_0^1 a$$	y of glyph 2	-0.0765	drop size, operator axis
+$$\textstyle\int_0^1 a$$	x of glyph 1	-0.2300	large operator scripts
+$$\textstyle\int_0^1 a$$	x of glyph 2	+0.2300	large operator scripts
 ${f}^2$	width	+0.0200	italic correction
 ${f}^2$	x of glyph 1	+0.0200	italic correction
 ${f}^2$	y of glyph 1	+0.1210	character drops

@@ -366,7 +366,7 @@ TeX and MathML Core differ, and TeX decides each difference for native layout.
 | Script sizes | Stop at scriptscript, 55% in STIX Two Math | Shrink by 0.71 again past the second level, to 39% at the third |
 | Space between atoms | TeX's table of thin, medium and thick spaces by atom class in chapter 18 of The TeXbook, with the entries that it puts in parentheses dropped in scripts | The operator dictionary's `lspace` and `rspace` |
 | Line breaks in inline math | After a bin or rel atom at the top level, but not before another rel atom and not at the end | None |
-| Italic correction | Added after a character that has no subscript, and a superscript moves right by its character's correction | Never added after a character. The subscript of a large operator in display style moves left by it, and WebKit moves no superscript by it |
+| Italic correction | Added after a character that has no subscript, and a superscript moves right by its character's correction. An operator character takes none after it, and its subscript moves left by it, as XeTeX sets OpenType fonts | Never added after a character. Only the subscript of a large operator in display style moves left by it, and WebKit moves no superscript by it |
 | Baseline drops of scripts | Only for a nucleus that is not a single character, taken from the font at the size of the scripts | For every nucleus, taken in WebKit from the font at the size of the nucleus |
 | Operator characters | Centered on the math axis in every style | Centered only as a large operator in display style |
 

@@ -20,7 +20,10 @@
 //! baseline drops, taken at the size of the scripts, only when the nucleus is not a single
 //! character. An operator from a single character takes its first variant at least as tall as
 //! `DisplayOperatorMinHeight` in display style and is centered on the math axis in every style, as
-//! rule 13 asks, which also makes it a box whose scripts shift by the drops. Primes at the start
+//! rule 13 asks, which also makes it a box whose scripts shift by the drops. It takes no italic
+//! correction after it, as `XeTeX` sets an operator of an OpenType font, so its subscript moves
+//! left by the correction and a superscript over a subscript stays right of it by the
+//! correction. Primes at the start
 //! of a superscript stay on the baseline after the nucleus, because Unicode's prime characters
 //! already sit high, and the rest of the superscript and the subscript attach to the nucleus and
 //! its primes together, as the math crate's MathML writes them. The name of an operator shapes

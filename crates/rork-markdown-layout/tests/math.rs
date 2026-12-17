@@ -41,9 +41,9 @@ enum Reason {
     /// which MathML Core never does, and moves a superscript right by the correction of its
     /// character, which WebKit does not do either.
     ItalicCorrection,
-    /// MathML Core moves the subscript of a large operator in display style left by the
-    /// operator's italic correction and lets the operator's advance cover the subscript's
-    /// space after it, where TeX moves the superscript right instead.
+    /// `XeTeX` moves the subscript of an operator character left by the operator's italic
+    /// correction in every style, and MathML Core only for a large operator in display style,
+    /// where it also lets the operator's advance cover the subscript's space after it.
     LargeOperatorScripts,
     /// MathML Core shifts the scripts of a single character by the baseline drops too, which TeX
     /// applies only to a nucleus that is not a single character.

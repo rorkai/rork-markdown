@@ -205,7 +205,13 @@ impl Typesetter<'_> {
         let rest = superscript
             .and_then(|items| items.get(primes..))
             .filter(|items| primes == 0 || !items.is_empty());
-        if atom.subscript.is_none() || primes > 0 {
+        if is_operator_character(atom) {
+            if atom.subscript.is_some() {
+                nucleus.width -= nucleus.italic_correction;
+            } else {
+                nucleus.italic_correction = 0.0;
+            }
+        } else if atom.subscript.is_none() || primes > 0 {
             nucleus.width += nucleus.italic_correction;
             nucleus.italic_correction = 0.0;
         }
@@ -683,6 +689,18 @@ fn lone_character(list: &MathList) -> Option<(Symbol, &Range<usize>)> {
         },
         _ => None,
     }
+}
+
+/// Returns whether an atom is an op atom of one character, which `XeTeX`'s `make_op` sets for an
+/// OpenType font without its italic correction after it. A subscript beside it moves left by the
+/// correction instead, and a superscript over a subscript stays right of it by the correction.
+fn is_operator_character(atom: &Atom) -> bool {
+    atom.class == Class::Op
+        && match &atom.nucleus {
+            Nucleus::Symbol(_) => true,
+            Nucleus::List(list) => lone_character(list).is_some(),
+            _ => false,
+        }
 }
 
 /// Returns the symbol of an atom that is one symbol without scripts and not crossed out.
