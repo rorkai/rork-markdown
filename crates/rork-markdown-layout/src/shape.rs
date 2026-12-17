@@ -160,19 +160,26 @@ impl std::error::Error for Error {}
 /// no mark moves whatever its own script, as in Core Text. In a right-to-left range, a mark moves
 /// only when a character other than whitespace, an invisible character or another mark follows it
 /// within 255 characters and before the next character that ends a line, as TextKit 2 leaves a
-/// right-to-left line that holds only a mark zero points wide. TextKit 2 also ends that search at a soft line break, so a mark
-/// whose line wraps before the text after it keeps its overhang in the layout only. A mark that
-/// the font's substitutions replace or that the script's rules give a dotted circle as a base does
-/// not move either.
+/// right-to-left line that holds only a mark zero points wide. TextKit 2 also ends that search at
+/// a soft line break, so a mark whose line wraps before the text after it keeps its overhang in
+/// the layout only. A mark that the font's substitutions replace or that the script's rules give
+/// a dotted circle as a base does not move either.
 ///
 /// Core Text decides some cases by the fonts around the mark, which `shape` does not see. It moves
 /// a mark before Thai text in another font and keeps a mark in place right after U+2028 when the
-/// font changes there, and the layout does the opposite in both cases. It keeps a Hebrew mark in
-/// place after Arabic text and U+2028 in Tahoma but moves it in Arial, where the layout moves it
-/// in both. Core Text also places each later mark of the cluster by rules of its own, centering
-/// U+0323 under U+0301 but putting U+0301 after U+0323, while the layout moves those marks with
-/// the first. Unlike in Core Text, a mark after an invisible character such as a zero-width space
-/// at the start of a line does not move.
+/// font changes there, and the layout does the opposite in both cases. After U+2028 and text in
+/// another script, Core Text keeps some marks in place in Tahoma, such as U+0488 after Latin text
+/// or U+0591 after Arabic text, and moves them in Arial, while the layout moves them in both. The
+/// font's tables do not decide it, as Core Text keeps those marks in place in Arial too when the
+/// font is created from the file's data rather than by name.
+///
+/// Core Text keeps marks without a base in the order of the text, while shaping sorts them by
+/// combining class. Al Bayan thus forms no ligature of kasratan and shadda when sorting puts
+/// fathatan between them, and the kasratan moves where Core Text's ligature stays. Core Text also
+/// places each later mark of the cluster by rules of its own, centering U+0323 under U+0301 but
+/// putting U+0301 after U+0323, while the layout moves those marks with the first. Unlike in Core
+/// Text, a mark after an invisible character such as a zero-width space at the start of a line does
+/// not move.
 ///
 /// The glyphs of a cluster that starts the range with a nonspacing or enclosing mark are always
 /// [unsafe to concatenate](ShapedGlyph::unsafe_to_concat), because the text before the range
