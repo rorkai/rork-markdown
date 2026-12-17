@@ -291,11 +291,6 @@ package final class GlyphRenderer {
             return
         }
         recycleVertexBuffers()
-        if let width = Int(exactly: (viewportSize.width * scale).rounded()),
-            let height = Int(exactly: (viewportSize.height * scale).rounded())
-        {
-            atlas.noteDrawableSize(width: width, height: height)
-        }
         let frame = atlas.beginFrame(commandBuffer: commandBuffer)
         var batches: [QuadBatch] = []
         appendQuads(of: rectangles, kind: .background, scale: scale, to: &batches)

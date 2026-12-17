@@ -190,8 +190,11 @@ package final class MetalTextLayer: CAMetalLayer {
 
     /// Removes a layer from its superlayer, drops its content and keeps it for
     /// ``dequeueReusableLayer(height:)`` if the pool has room.
+    ///
+    /// The shared atlas stops counting the layer's drawables in its color budget.
     @MainActor
     package static func addReusableLayer(_ layer: MetalTextLayer) {
+        layer.state?.noteDrawablesRemoved()
         layer.removeFromSuperlayer()
         layer.content.withLock { $0 = Content() }
         if reusableLayers.count < reusableLayerLimit {
@@ -220,6 +223,8 @@ package final class MetalTextLayer: CAMetalLayer {
     /// Sets the layer's frame and scale, and resizes its drawables if their size in pixels
     /// changes.
     ///
+    /// The shared atlas counts the size of the layer's drawables in its color budget.
+    ///
     /// - Parameters:
     ///   - frame: The frame in the superlayer's coordinates.
     ///   - scale: The number of pixels in a point, which must be a whole number.
@@ -238,6 +243,7 @@ package final class MetalTextLayer: CAMetalLayer {
             width: min((frame.width * scale).rounded(), Self.maximumPixelSide),
             height: min((frame.height * scale).rounded(), Self.maximumPixelSide)
         )
+        state.noteDrawableSize(size)
         guard size != state.pixelSize else {
             return
         }
@@ -318,6 +324,30 @@ package final class MetalTextLayer: CAMetalLayer {
         init(glyphRenderer: GlyphRenderer, commandQueue: any MTLCommandQueue) {
             self.glyphRenderer = glyphRenderer
             self.commandQueue = commandQueue
+        }
+
+        isolated deinit {
+            noteDrawablesRemoved()
+        }
+
+        /// Tells the shared atlas the size of the layer's drawables, so its color budget covers
+        /// the glyphs of every layer on screen.
+        func noteDrawableSize(_ size: CGSize) {
+            guard let width = Int(exactly: size.width), let height = Int(exactly: size.height)
+            else {
+                noteDrawablesRemoved()
+                return
+            }
+            glyphRenderer.atlas.noteDrawableSize(
+                width: width,
+                height: height,
+                of: ObjectIdentifier(self)
+            )
+        }
+
+        /// Tells the shared atlas that the layer no longer draws.
+        func noteDrawablesRemoved() {
+            glyphRenderer.atlas.noteDrawablesRemoved(of: ObjectIdentifier(self))
         }
 
         func draw() {

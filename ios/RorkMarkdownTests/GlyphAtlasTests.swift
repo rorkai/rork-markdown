@@ -176,6 +176,74 @@ func releasedAtlasesReturnTheirGlyphsToPrefetching() throws {
 }
 
 @MainActor
+@Test("Two layers that share the atlas keep the color pages that both of their frames sample")
+func colorBudgetCoversEveryLayer() throws {
+    let device = try #require(MTLCreateSystemDefaultDevice())
+    let fontInstances = FontInstances()
+    let font = try #require(UIFont(name: "AppleColorEmoji", size: 12))
+    let identifier = fontInstances.identifier(for: font)
+    func keys(_ text: String) -> [GlyphKey] {
+        text.map { character in
+            let units = Array(String(character).utf16)
+            var glyphs = [CGGlyph](repeating: 0, count: units.count)
+            CTFontGetGlyphsForCharacters(font as CTFont, units, &glyphs, units.count)
+            return GlyphKey(fontInstance: identifier, glyph: glyphs[0], scale: 2)
+        }
+    }
+    let upper = keys("😀😁😂😃😄😅😆😇😈😉😊😋😌😍😎😏")
+    let lower = keys("🐶🐱🐭🐹🐰🦊🐻🐼🐨🐯🦁🐮🐷🐸🐵🐔")
+    let layers = [NSObject(), NSObject(), NSObject()]
+    let firstLayer = ObjectIdentifier(layers[0])
+    let secondLayer = ObjectIdentifier(layers[1])
+    let thirdLayer = ObjectIdentifier(layers[2])
+    func makeAtlas() -> GlyphAtlas {
+        GlyphAtlas(
+            device: device,
+            cache: GlyphBitmapCache(fontInstances: fontInstances, totalCostLimit: 1 << 20),
+            grayBudget: 0,
+            colorBudget: 0,
+            pageSide: 64
+        )
+    }
+    func draw(_ keys: [GlyphKey], in atlas: GlyphAtlas) throws {
+        let frame = atlas.beginFrame()
+        for key in keys {
+            _ = try #require(atlas.entry(for: key, in: frame))
+        }
+        frame.noteCompleted()
+    }
+    let sizing = makeAtlas()
+    sizing.noteDrawableSize(width: 1 << 20, height: 1, of: firstLayer)
+    try draw(upper, in: sizing)
+    let upperBytes = sizing.colorAllocatedSize
+    try draw(lower, in: sizing)
+    let bothBytes = sizing.colorAllocatedSize
+    #expect(upperBytes < bothBytes)
+    let pixelsPerLayer = (bothBytes + 7) / 8
+
+    let shared = makeAtlas()
+    shared.noteDrawableSize(width: 1, height: 1, of: firstLayer)
+    shared.noteDrawableSize(width: pixelsPerLayer, height: 1, of: firstLayer)
+    shared.noteDrawableSize(width: pixelsPerLayer, height: 1, of: secondLayer)
+    #expect(shared.colorBudget == 10 * pixelsPerLayer)
+    try draw(upper, in: shared)
+    try draw(lower, in: shared)
+    try draw(upper, in: shared)
+    #expect(shared.evictionCount == 0)
+
+    let largestOnly = makeAtlas()
+    largestOnly.noteDrawableSize(width: pixelsPerLayer, height: 1, of: firstLayer)
+    try draw(upper, in: largestOnly)
+    try draw(lower, in: largestOnly)
+    try draw(upper, in: largestOnly)
+    #expect(largestOnly.evictionCount > 0)
+
+    shared.noteDrawablesRemoved(of: secondLayer)
+    shared.noteDrawableSize(width: pixelsPerLayer, height: 1, of: thirdLayer)
+    #expect(shared.colorBudget == 10 * pixelsPerLayer)
+}
+
+@MainActor
 private struct TestAtlas {
     let atlas: GlyphAtlas
     let cache: GlyphBitmapCache

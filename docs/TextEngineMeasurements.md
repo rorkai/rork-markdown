@@ -20,7 +20,7 @@ These budgets are set before the prototype runs, so that the numbers judge the d
 | Time to the first text of a reply, end to end | No later than today's renderer |
 | Font setup, as the first layout after launch minus the same layout repeated | At most 2 ms |
 | Gray atlas | At most 4 MB, in pages of 512 by 512 pixels, and above it only while frames in flight pin pages |
-| Color atlas | At most a quarter more than the bytes of the largest drawable that the renderer has drawn into, in pages of 512 by 512 pixels, and above it only while frames in flight pin pages. The [measurement](#color-atlas) sets the quarter. |
+| Color atlas | At most a quarter more than the bytes of one drawable of every layer that draws with the atlas, in pages of 512 by 512 pixels, and above it only while frames in flight pin pages. The [measurement](#color-atlas) sets the quarter. |
 | Layout of a reply on one core | No slower than TextKit |
 
 ### Streaming sizes
@@ -316,7 +316,7 @@ A test on the iOS 27.2 simulator laid out replies at the largest accessibility t
 
 Every glyph in the first two replies is a distinct emoji, so a reply that repeats emoji or puts words between them needs fewer pages. The densest stretch needed 1.14 to 1.19 times the bytes of the drawable in color pages. With the color bound a quarter above the drawable, at 20.8 MB, 25.1 MB and 39.4 MB, no frame evicted a page. With the fixed bound of 8 MB that `main` had, each later frame of the densest reply evicted 11 to 29 pages and rasterized their glyphs again.
 
-The pages hold more than the bitmaps. The atlas fills each page in rows, and a bitmap goes into a row that is at most a third taller than the bitmap. Space stays empty above shorter bitmaps, at the end of each row and below the last row that fits. In the first two replies that left 29 to 33 percent of the pages' area empty, which is why 13.3 MB of bitmaps needed 19 pages. The count also depends on the order in which glyphs arrive. An earlier version of the test placed them in the random order of a Swift set, and two runs of the same reply differed by a page.
+The pages hold more than the bitmaps. The atlas fills each page in rows, and a bitmap goes into a row that is at most a third taller than the bitmap. Space stays empty above shorter bitmaps, at the end of each row and below the last row that fits. In the first two replies that left 29 to 33 percent of the pages' area empty, which is why 13.3 MB of bitmaps needed 19 pages. The count also depends on the order in which glyphs arrive. The renderer places them in the order of the text, so the counts above come out the same in every run. An earlier version of the test placed them in the random order of a Swift set instead, and two of its runs differed by a page. That variation comes from the random order alone, so it does not eat into the one to two pages that each bound holds above these counts.
 
 ## Prototype
 

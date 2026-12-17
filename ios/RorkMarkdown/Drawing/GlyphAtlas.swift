@@ -74,9 +74,12 @@ package final class GlyphAtlas {
 
     /// The bytes that color pages keep after a frame starts.
     ///
-    /// It starts at the value passed to the initializer, and ``noteDrawableSize(width:height:)``
+    /// It starts at the value passed to the initializer, and ``noteDrawableSize(width:height:of:)``
     /// raises it. It never shrinks.
     package private(set) var colorBudget: Int
+
+    /// The pixels of one drawable of each layer that draws with the atlas, by the layer's identity.
+    private var drawablePixels: [ObjectIdentifier: Int] = [:]
     private let pageSide: Int
     private let completions = FrameCompletions()
     private var pages: [Int: Page] = [:]
@@ -97,7 +100,7 @@ package final class GlyphAtlas {
     ///     including every glyph the atlas still holds when it is released.
     ///   - grayBudget: The bytes that gray pages keep after a frame starts.
     ///   - colorBudget: The bytes that color pages keep after a frame starts, until
-    ///     ``noteDrawableSize(width:height:)`` raises it.
+    ///     ``noteDrawableSize(width:height:of:)`` raises it.
     ///   - pageSide: The width and height of a page in pixels. A glyph wider or taller than that
     ///     gets a page of exactly its own width and height.
     package init(
@@ -118,25 +121,45 @@ package final class GlyphAtlas {
         cache.noteEvicted(entries.keys)
     }
 
-    /// Raises the color budget to a quarter more than the bytes of a drawable, if it is lower.
+    /// Records the size of a layer's drawables, and raises the color budget to a quarter more
+    /// than the bytes of one drawable of every layer that the atlas records, if it is lower.
     ///
-    /// A drawable full of distinct emoji at the largest text size needed 1.1 to 1.2 times its
-    /// bytes in color pages, counted at 4 bytes a pixel as the pages store them. With this budget
-    /// a frame that draws such a drawable keeps the pages that the next frame samples again. The
-    /// budget follows the largest drawable rather than the screen, so it also fits Split View,
-    /// Stage Manager and an external display. A smaller drawable leaves it as it is, and pages
-    /// stay until a frame start evicts them.
+    /// Layers that share the atlas draw in frames of their own, so the glyphs of all of them are
+    /// the pages that their next frames sample again. A drawable full of distinct emoji at the
+    /// largest text size needed 1.1 to 1.2 times its bytes in color pages, counted at 4 bytes a
+    /// pixel as the pages store them. The budget therefore counts 5 bytes for each pixel. It
+    /// follows the drawables rather than the screen, so it also fits Split View, Stage Manager
+    /// and an external display. It never shrinks, and pages stay until a frame start evicts them.
     ///
     /// - Parameters:
     ///   - width: The drawable's width in pixels.
     ///   - height: The drawable's height in pixels.
-    package func noteDrawableSize(width: Int, height: Int) {
+    ///   - layer: The identity of the layer. A later call for the same layer replaces its size,
+    ///     and a size without pixels removes it.
+    package func noteDrawableSize(width: Int, height: Int, of layer: ObjectIdentifier) {
         let (pixels, overflow) = width.multipliedReportingOverflow(by: height)
-        guard width > 0, height > 0, !overflow, pixels <= Int.max / 5 else {
+        guard width > 0, height > 0, !overflow else {
+            drawablePixels[layer] = nil
             return
         }
-        let bytes = pixels * 4
-        colorBudget = max(colorBudget, bytes + bytes / 4)
+        drawablePixels[layer] = pixels
+        var total = 0
+        for value in drawablePixels.values {
+            let (sum, overflow) = total.addingReportingOverflow(value)
+            total = overflow ? Int.max : sum
+        }
+        let (budget, budgetOverflow) = total.multipliedReportingOverflow(by: 5)
+        colorBudget = max(colorBudget, budgetOverflow ? Int.max : budget)
+    }
+
+    /// Forgets the drawables of a layer that no longer draws with the atlas.
+    ///
+    /// The color budget stays as it is, and the next ``noteDrawableSize(width:height:of:)``
+    /// counts the layer no longer.
+    ///
+    /// - Parameter layer: The identity that the layer's sizes were recorded with.
+    package func noteDrawablesRemoved(of layer: ObjectIdentifier) {
+        drawablePixels[layer] = nil
     }
 
     /// Starts a frame whose command buffer tells the atlas when the GPU finishes it.
