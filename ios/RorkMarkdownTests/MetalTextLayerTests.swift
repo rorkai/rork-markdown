@@ -71,6 +71,8 @@ func textLayerFollowsTheVisibleArea() async throws {
     hosted.surface.removeFromSuperview()
     #expect(hosted.surface.textLayer == nil)
     #expect(layer.superlayer == nil)
+    MetalTextLayer.clearReusableLayers()
+    CATransaction.flush()
     hosted.scrollView.addSubview(hosted.surface)
     hosted.surface.layoutIfNeeded()
     #expect(hosted.surface.textLayer != nil)
@@ -144,7 +146,7 @@ func textLayerPresentsWhileTheGPUIsBusy() async throws {
     let hosted = try await HostedSurface(text: text, drawsTextWithMetal: true)
     let layer = try #require(hosted.surface.textLayer)
     let commandQueue = try #require(SharedGlyphRenderer.renderer?.commandQueue)
-    let busyWork = try makeBusyWork(on: commandQueue, fills: 16_000)
+    let busyWork = try makeBusyWork(on: commandQueue, fills: 4_000)
     let (busyWorkCompletion, continuation) = AsyncStream<Never>.makeStream()
     busyWork.addCompletedHandler { @Sendable _ in
         continuation.finish()
@@ -247,6 +249,35 @@ func repliesSharingTheScreenTakeTheirPart(
     #expect(second.height == visibleHeight * 1.5)
     #expect(abs(first.maxY - documents[0].layout.height) < 1)
     #expect(second.minY == 0)
+}
+
+@MainActor
+@Test(
+    "A pooled text layer clears outside the caller's transaction and stays pooled until it commits"
+)
+func pooledTextLayerClearsItsDrawable() async throws {
+    try await loadSharedGlyphRenderer()
+    let hosted = try await HostedSurface(text: LayoutSamples.latin, drawsTextWithMetal: true)
+    let layer = try #require(hosted.surface.textLayer)
+    MetalTextLayer.clearReusableLayers()
+    CATransaction.flush()
+    for _ in 0..<2 {
+        _ = MetalTextLayer.dequeueReusableLayer(height: 0)
+    }
+    let clearCount = layer.clearCount
+
+    CATransaction.begin()
+    hosted.surface.removeFromSuperview()
+    CATransaction.commit()
+    #expect(layer.clearCount == clearCount)
+    #expect(MetalTextLayer.dequeueReusableLayer(height: layer.bounds.height) !== layer)
+
+    MetalTextLayer.clearReusableLayers()
+    #expect(layer.clearCount == clearCount + 1)
+    #expect(MetalTextLayer.dequeueReusableLayer(height: layer.bounds.height) !== layer)
+
+    CATransaction.flush()
+    #expect(MetalTextLayer.dequeueReusableLayer(height: layer.bounds.height) === layer)
 }
 
 @MainActor

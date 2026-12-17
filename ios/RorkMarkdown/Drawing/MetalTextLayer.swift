@@ -123,12 +123,15 @@ package enum SharedGlyphRenderer {
 ///
 /// When a transaction moves or shows the layer, the layer waits until the GPU finishes the
 /// drawable before it presents it. The render server does not wait for that work, and on an
-/// iPhone it showed the earlier drawable at the new frame for one refresh (2026-12-17). The
-/// layers of a transaction wait ``gpuWaitTimeout`` at most in total, and then present their
-/// drawables anyway. A stalled GPU then costs one late frame and does not block the main thread
-/// for longer. The layer renders each drawable in the transaction that presents it. On an
-/// iPhone, a drawable rendered in an earlier transaction and presented later reached the screen
-/// one refresh after its frame, even when its GPU work had finished long before (2026-12-17).
+/// iPhone it showed the earlier drawable at the new frame for one refresh (2026-12-17).
+/// Otherwise the layer waits only until its command buffer is scheduled. The layers of a
+/// transaction wait for completion ``gpuWaitTimeout`` at most in total, and then present their
+/// drawables anyway. That deadline covers only the wait for completion. Taking the next drawable
+/// can wait up to a second when all of the layer's drawables are in use, and the wait until a
+/// command buffer is scheduled has no deadline. The layer renders each drawable in the
+/// transaction that presents it. On an iPhone, a drawable rendered in an earlier transaction and
+/// presented later reached the screen one refresh after its frame, even when its GPU work had
+/// finished long before (2026-12-17).
 ///
 /// If the layer's size changes and its earlier drawable is still on screen, Core Animation shows
 /// that drawable unscaled at the layer's top left. Core Animation names that corner bottom left,
@@ -139,7 +142,9 @@ package enum SharedGlyphRenderer {
 ///
 /// A layer that leaves the screen goes back to a small pool with ``addReusableLayer(_:)``, and
 /// ``dequeueReusableLayer(height:)`` takes it out again with its drawables, so a view that
-/// comes on screen rarely creates a layer.
+/// comes on screen rarely creates a layer. A layer in the pool presents a transparent drawable
+/// before it leaves the pool, so a late first drawable in its next view shows a blank instead of
+/// the earlier view's text.
 package final class MetalTextLayer: CAMetalLayer {
     /// The step in points that ``height(covering:)`` rounds a height up to.
     ///
@@ -226,6 +231,11 @@ package final class MetalTextLayer: CAMetalLayer {
         state?.drawCount ?? 0
     }
 
+    /// The number of transparent drawables that the layer presented when it went into the pool.
+    @MainActor package var clearCount: Int {
+        state?.clearCount ?? 0
+    }
+
     /// The frame that the layer takes when it presents its next drawable, which is ``frame`` if
     /// no new frame waits.
     @MainActor package var targetFrame: CGRect {
@@ -243,7 +253,9 @@ package final class MetalTextLayer: CAMetalLayer {
     /// Returns a layer from the pool, preferring one whose height is `height`, or a new layer.
     ///
     /// A layer of the same height keeps the size of its drawables if its width and scale stay
-    /// the same too.
+    /// the same too. A layer stays in the pool while it waits for its transparent drawable, and in
+    /// the transaction that presents it, because Core Animation would drop the first drawable that
+    /// the layer draws for its new view.
     ///
     /// - Parameter height: The height in points that the layer will have.
     /// - Returns: A layer without content, or `nil` until ``SharedGlyphRenderer`` is ready.
@@ -252,9 +264,15 @@ package final class MetalTextLayer: CAMetalLayer {
         guard let renderer = SharedGlyphRenderer.renderer else {
             return nil
         }
+        let available = reusableLayers.indices.filter {
+            guard let state = reusableLayers[$0].state else {
+                return false
+            }
+            return !state.needsClear && !state.presentedInTransaction
+        }
         let index =
-            reusableLayers.firstIndex { $0.bounds.height == height }
-            ?? reusableLayers.indices.last
+            available.first { reusableLayers[$0].bounds.height == height }
+            ?? available.last
         if let index {
             return reusableLayers.remove(at: index)
         }
@@ -266,6 +284,13 @@ package final class MetalTextLayer: CAMetalLayer {
 
     /// Removes a layer from its superlayer, drops its content, hides it until it presents a
     /// drawable again and keeps it for ``dequeueReusableLayer(height:)`` if the pool has room.
+    ///
+    /// A layer that goes into the pool with content presents a transparent drawable in a later
+    /// turn of the main actor. A drawable that reaches the screen a refresh after its transaction
+    /// then leaves the layer blank for that refresh, rather than showing the text of the view that
+    /// used the layer before. On an iPhone, a drawable that a hidden or detached layer presented
+    /// became the layer's content although its presented handler reported that it was never
+    /// shown (2026-12-17). If the layer gets no drawable for the clear, it leaves the pool.
     @MainActor
     package static func addReusableLayer(_ layer: MetalTextLayer) {
         layer.removeFromSuperlayer()
@@ -273,8 +298,22 @@ package final class MetalTextLayer: CAMetalLayer {
         layer.state?.pendingFrame = nil
         layer.state?.pendingContent = nil
         layer.isHidden = true
-        if reusableLayers.count < reusableLayerLimit {
-            reusableLayers.append(layer)
+        guard reusableLayers.count < reusableLayerLimit else {
+            return
+        }
+        reusableLayers.append(layer)
+        layer.state?.scheduleClear()
+    }
+
+    /// Presents now the transparent drawables that layers in the pool wait for, instead of in a
+    /// later turn of the main actor.
+    ///
+    /// Call this outside any transaction that you began, so that the mark of each present lasts
+    /// until Core Animation commits it.
+    @MainActor
+    package static func clearReusableLayers() {
+        for layer in reusableLayers {
+            layer.state?.clear()
         }
     }
 
@@ -412,6 +451,18 @@ package final class MetalTextLayer: CAMetalLayer {
         var pendingContent: Content?
         lazy var presentedKey = "MetalTextLayer \(ObjectIdentifier(self)) presented"
         var drawCount = 0
+        var clearCount = 0
+
+        /// Whether the last drawable that the layer presented has content.
+        var presentsContent = false
+
+        /// Whether the layer waits in the pool for the transparent drawable of ``clear()``.
+        var needsClear = false
+
+        /// Whether the layer presented a drawable in the current transaction.
+        var presentedInTransaction: Bool {
+            CATransaction.value(forKey: presentedKey) != nil
+        }
 
         init(glyphRenderer: GlyphRenderer, commandQueue: any MTLCommandQueue) {
             self.glyphRenderer = glyphRenderer
@@ -422,7 +473,7 @@ package final class MetalTextLayer: CAMetalLayer {
             guard let layer, pixelSize.width > 0, pixelSize.height > 0 else {
                 return
             }
-            guard CATransaction.value(forKey: presentedKey) == nil else {
+            guard !presentedInTransaction else {
                 Task { [weak layer] in
                     layer?.setNeedsDisplay()
                 }
@@ -484,7 +535,65 @@ package final class MetalTextLayer: CAMetalLayer {
             commandBuffer.waitUntilScheduled()
             drawable.present()
             CATransaction.setValue(true, forKey: presentedKey)
+            presentsContent = true
             drawCount += 1
+        }
+
+        /// Marks a layer that went into the pool with content to clear in a later turn of the main
+        /// actor.
+        ///
+        /// The caller can have a transaction of its own open, and a value that a nested
+        /// transaction stores is gone when that transaction commits. In a later turn only the
+        /// root transaction is open, so the mark of the clear's present lasts until Core Animation
+        /// commits it (2026-12-17).
+        func scheduleClear() {
+            guard presentsContent else {
+                return
+            }
+            needsClear = true
+            Task { [weak self] in
+                self?.clear()
+            }
+        }
+
+        /// Presents a transparent drawable, or removes the layer from the pool if it gets none.
+        ///
+        /// If the layer already presented in this transaction, the clear waits for the next one,
+        /// because Core Animation would drop a second drawable.
+        func clear() {
+            guard needsClear, let layer else {
+                return
+            }
+            guard !presentedInTransaction else {
+                Task { [weak self] in
+                    self?.clear()
+                }
+                return
+            }
+            needsClear = false
+            guard pixelSize.width > 0, pixelSize.height > 0,
+                let drawable = layer.nextDrawable(),
+                let commandBuffer = commandQueue.makeCommandBuffer()
+            else {
+                MetalTextLayer.reusableLayers.removeAll { $0 === layer }
+                return
+            }
+            let pass = MTLRenderPassDescriptor()
+            pass.colorAttachments[0].texture = drawable.texture
+            pass.colorAttachments[0].loadAction = .clear
+            pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+            pass.colorAttachments[0].storeAction = .store
+            guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else {
+                MetalTextLayer.reusableLayers.removeAll { $0 === layer }
+                return
+            }
+            encoder.endEncoding()
+            commandBuffer.commit()
+            commandBuffer.waitUntilScheduled()
+            drawable.present()
+            CATransaction.setValue(true, forKey: presentedKey)
+            presentsContent = false
+            clearCount += 1
         }
     }
 }
