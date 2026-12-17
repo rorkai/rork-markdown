@@ -1,10 +1,13 @@
 //! Analyzes paragraphs and checks each result of the analysis.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rork_markdown_layout::analysis::{Analysis, Analyzer, Error, LevelRun, ScriptRun};
 use rork_markdown_layout::display_list::WritingDirection;
 use rork_markdown_layout::display_list::WritingDirection::{LeftToRight, RightToLeft};
+use thread_time::thread_time;
+
+mod thread_time;
 
 fn analyzed(text: &str, direction: Option<WritingDirection>) -> Result<Analysis, Error> {
     let mut analysis = Analysis::new();
@@ -213,20 +216,23 @@ fn overrides_holding_more_than_64_isolates_act_as_embeddings() {
 
 #[test]
 fn isolates_inside_an_override_take_time_linear_in_their_number() {
-    let best_time = |isolates: usize| -> Result<Duration, Error> {
-        let text = format!("\u{202D}{}\u{202C}", "\u{2066}a\u{2069}".repeat(isolates));
-        let mut analyzer = Analyzer::new();
+    let text =
+        |isolates: usize| format!("\u{202D}{}\u{202C}", "\u{2066}a\u{2069}".repeat(isolates));
+    let analyze = |analyzer: &mut Analyzer, text: &str| -> Result<Duration, Error> {
         let mut analysis = Analysis::new();
-        let mut best = Duration::MAX;
-        for _ in 0..3 {
-            let start = Instant::now();
-            analyzer.analyze(&text, None, &mut analysis)?;
-            best = best.min(start.elapsed());
-        }
-        Ok(best)
+        let start = thread_time();
+        analyzer.analyze(text, None, &mut analysis)?;
+        Ok(thread_time().saturating_sub(start))
     };
-    let small = best_time(3_000).expect("the text is short");
-    let large = best_time(30_000).expect("the text is short");
+    let (small_text, large_text) = (text(3_000), text(30_000));
+    let (mut small_analyzer, mut large_analyzer) = (Analyzer::new(), Analyzer::new());
+    let (mut small, mut large) = (Duration::MAX, Duration::MAX);
+    for _ in 0..3 {
+        let small_time = analyze(&mut small_analyzer, &small_text).expect("the text is short");
+        let large_time = analyze(&mut large_analyzer, &large_text).expect("the text is short");
+        small = small.min(small_time);
+        large = large.min(large_time);
+    }
     assert!(
         large < small * 30,
         "3,000 isolates took {small:?} and 30,000 took {large:?}"
