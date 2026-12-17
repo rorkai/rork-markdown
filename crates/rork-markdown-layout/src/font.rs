@@ -365,9 +365,9 @@ impl Font {
             })
     }
 
-    /// Returns whether a symbol subtable gives `character` the glyph of a stand-in that it does not
-    /// list under the code that Core Text reads for `character`, which lies 0xF000 higher for a
-    /// character up to U+00FF and is the stand-in's own code otherwise.
+    /// Returns whether a format 4 symbol subtable gives `character` the glyph of a stand-in that it
+    /// does not list under the code that Core Text reads for `character`, which lies 0xF000 higher
+    /// for a character up to U+00FF and is the stand-in's own code otherwise.
     ///
     /// TextKit 2 gives the empty line after a paragraph the line end's font when the paragraph
     /// holds such a character. Wingdings draws U+2010 with the glyph that its symbol subtable lists

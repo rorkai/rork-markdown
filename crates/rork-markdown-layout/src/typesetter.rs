@@ -84,9 +84,9 @@
 //!   as the unflipped font's. A 16-point font halved vertically qualifies, and a 7.99-point font
 //!   does not.
 //! - The font maps each of those characters, apart from U+00AD and the control characters, or a
-//!   stand-in for it. A symbol subtable has to list the stand-in under the code that Core Text
-//!   reads for the character, which lies 0xF000 higher for a character up to U+00FF. So the space
-//!   at 0xF020 stands in for U+00A0, while U+002D stands in for U+2010 only at 0x002D, and
+//!   stand-in for it. A format 4 symbol subtable has to list the stand-in under the code that Core
+//!   Text reads for the character, which lies 0xF000 higher for a character up to U+00FF. So the
+//!   space at 0xF020 stands in for U+00A0, while U+002D stands in for U+2010 only at 0x002D, and
 //!   Wingdings, which lists it at 0xF02D, gives U+2010 no font for the empty line.
 //! - None of them is a tab, a mark or an unassigned code point.
 //! - None of them lies above U+FFFF.
