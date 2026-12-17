@@ -135,6 +135,9 @@ package final class CoreFontState: Sendable {
             Float(CTFontGetSize(font)),
             variations,
             variations.count,
+            nil,
+            0,
+            RmdFontMatrix(a: 1, b: 0, c: 0, d: 1),
             &index
         )
         guard status == RMD_OK else {
@@ -168,7 +171,9 @@ package final class CoreFontState: Sendable {
             width: style.width,
             direction: Self.direction(style.baseWritingDirection),
             minimum_line_height: style.minimumLineHeight,
-            line_spacing: style.lineSpacing
+            line_spacing: style.lineSpacing,
+            language: nil,
+            language_len: 0
         )
         var text = text
         var displayList: OpaquePointer?
