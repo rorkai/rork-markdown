@@ -332,46 +332,43 @@ impl Font {
     }
 
     /// Returns the glyph that the font gives the variation sequence of `character` followed by
-    /// `selector`, or `None` when the font does not list the sequence.
+    /// `selector`, or `None` when shaping should draw `character` as it draws it alone.
     ///
     /// A font lists its variation sequences in a format 14 or format 15 subtable of its
     /// character map. When it has both, the format 15 subtable answers. A sequence listed as the
     /// default form gets the glyph that [`Font::glyph`] gives `character`. As there, a glyph
     /// above 65,535 counts as none.
     ///
-    /// Before a selector from U+FE00 to U+FE0F or from U+E0100 to U+E01EF, a Core Text line also
-    /// draws a character up to U+00FF that a symbol subtable lists only under its own code, which
-    /// [`Font::glyph`] leaves out, so this method gives that glyph too, even for a sequence that
-    /// the font does not list. Before U+FE0F, it does so only when the font lists some sequence
-    /// with U+FE0F, as Core Text otherwise draws the character in Apple Color Emoji.
+    /// Before a selector from U+FE00 to U+FE0F or from U+E0100 to U+E01EF, a character up to
+    /// U+00FF reads a symbol subtable as `CTFontGetGlyphsForCharacters` does, which a Core Text
+    /// line follows there. A sequence listed as the default form takes the entry under the
+    /// character's own code before the one 0xF000 higher, and a sequence that the font does not
+    /// list takes it when the subtable lists nothing 0xF000 higher. Core Text draws some sequences
+    /// with U+FE0F in Apple Color Emoji instead, which this method leaves out.
     #[must_use]
     pub fn variation_glyph(&self, character: char, selector: char) -> Option<u16> {
         let cmap = self.font.tables().cmap().ok()?;
-        let sequences = cmap.uvs_subtable().map(|(_, sequences)| sequences);
-        let own_code = match sequences
-            .as_ref()
-            .and_then(|sequences| sequences.map_variant(character, selector))
-        {
-            Some(MapVariant::Variant(glyph)) => {
-                return glyph_id(glyph).filter(|glyph| *glyph != 0);
-            }
-            Some(MapVariant::UseDefault) => true,
-            None if self.glyph(character).is_some() => return None,
-            None if selector == '\u{FE0F}' => sequences.is_some_and(|sequences| {
-                sequences
-                    .var_selector()
-                    .iter()
-                    .any(|record| record.var_selector().to_u32() == 0xFE0F)
-            }),
-            None => matches!(selector, '\u{FE00}'..='\u{FE0E}' | '\u{E0100}'..='\u{E01EF}'),
-        };
-        self.glyph(character).or_else(|| {
-            (own_code
-                && matches!(self.subtable, Subtable::Symbol(_))
-                && u32::from(character) <= 0xFF)
+        let listed = cmap
+            .uvs_subtable()
+            .and_then(|(_, sequences)| sequences.map_variant(character, selector));
+        let code = u32::from(character);
+        let reads_own_code = matches!(self.subtable, Subtable::Symbol(_))
+            && code <= 0xFF
+            && matches!(selector, '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}');
+        let own_entry = || {
+            reads_own_code
                 .then(|| self.mapped_glyph(character))
                 .flatten()
-        })
+        };
+        match listed {
+            Some(MapVariant::Variant(glyph)) => glyph_id(glyph).filter(|glyph| *glyph != 0),
+            Some(MapVariant::UseDefault) => own_entry().or_else(|| self.glyph(character)),
+            None => own_entry().filter(|_| {
+                char::from_u32(code | 0xF000)
+                    .and_then(|shifted| self.mapped_glyph(shifted))
+                    .is_none()
+            }),
+        }
     }
 
     /// Returns whether `glyph` is a color glyph, which a renderer draws in its own colors.

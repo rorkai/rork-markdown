@@ -615,7 +615,7 @@ fn a_format_4_symbol_subtable_lists_latin_1_only_0xf000_higher() {
 
 #[test]
 fn a_symbol_subtable_gives_latin_1_its_own_entry_before_a_variation_selector() {
-    let entries = [(0x41, 2), (0x42, 4), (0xF042, 3)];
+    let entries = [(0x0C, 6), (0x41, 2), (0x42, 4), (0xF042, 3)];
     let symbol = font_with_character_map(character_map(&[((3, 0), format_4_entries(&entries))]))
         .expect("the font has a character map");
     let selectors = [
@@ -630,24 +630,22 @@ fn a_symbol_subtable_gives_latin_1_its_own_entry_before_a_variation_selector() {
         .iter()
         .map(|selector| symbol.variation_glyph('A', *selector))
         .collect();
-    assert_eq!(glyphs, [Some(2), Some(2), Some(2), None, None, None]);
+    assert_eq!(glyphs, [Some(2), Some(2), Some(2), Some(2), None, None]);
     assert_eq!(symbol.variation_glyph('B', '\u{FE0E}'), None);
+    assert_eq!(symbol.variation_glyph('\u{C}', '\u{FE0E}'), Some(6));
     assert_eq!((symbol.glyph('A'), symbol.glyph('B')), (None, Some(3)));
-    let listed = font_with_character_map(character_map(&[
-        ((0, 5), format_14_default(0x41, 0xFE0F)),
-        ((3, 0), format_4_entries(&entries)),
-    ]))
-    .expect("the font has a character map");
-    assert_eq!(listed.variation_glyph('A', '\u{FE0F}'), Some(2));
-    let other = |selector: u32| {
+    let listed = |character: u32, selector: u32| {
         font_with_character_map(character_map(&[
-            ((0, 5), format_14_default(0x42, selector)),
+            ((0, 5), format_14_default(character, selector)),
             ((3, 0), format_4_entries(&entries)),
         ]))
         .expect("the font has a character map")
-        .variation_glyph('A', '\u{FE0F}')
     };
-    assert_eq!((other(0xFE0F), other(0xFE0E)), (Some(2), None));
+    assert_eq!(
+        listed(0x42, 0xFE0F).variation_glyph('B', '\u{FE0F}'),
+        Some(4)
+    );
+    assert_eq!(listed(0x41, 0x180B).variation_glyph('A', '\u{180B}'), None);
 }
 
 #[test]
