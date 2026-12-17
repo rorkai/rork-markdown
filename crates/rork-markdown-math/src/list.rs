@@ -158,7 +158,9 @@ pub struct Radical {
 /// An accent over or under a subformula.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Accent {
-    /// The accent character, in its spacing form, such as U+005E for `\hat`.
+    /// The accent character, such as U+005E for `\hat` or U+2192 for `\overrightarrow`. It is a
+    /// combining mark where Unicode has no spacing form, such as U+20D7 for `\vec`, and for a wide
+    /// accent, such as U+0302 for `\widehat`, whose combining mark math fonts give wider variants.
     pub character: char,
     /// The subformula that carries the accent.
     pub base: MathList,

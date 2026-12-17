@@ -96,15 +96,7 @@ impl Parser<'_> {
             self.position = position;
             dimension
         });
-        let style =
-            self.raw_argument()
-                .and_then(|style| match self.source.get(style).map(str::trim) {
-                    Some("0") => Some(Style::Display),
-                    Some("1") => Some(Style::Text),
-                    Some("2") => Some(Style::Script),
-                    Some("3") => Some(Style::ScriptScript),
-                    _ => None,
-                });
+        let style = self.style_argument();
         let numerator = self.argument(font);
         let denominator = self.argument(font);
         push_atom(
@@ -120,6 +112,30 @@ impl Parser<'_> {
             })),
             range.start..self.position,
         );
+    }
+
+    /// Reads the style of `\genfrac`, a digit from 0 to 3 alone or in braces, where empty braces
+    /// stand for the style around the fraction.
+    fn style_argument(&mut self) -> Option<Style> {
+        self.skip_spaces();
+        let digit = if self.peek() == Some('{') {
+            self.raw_argument()
+                .and_then(|style| self.source.get(style))
+                .unwrap_or_default()
+        } else if self.ends_list() {
+            ""
+        } else {
+            let start = self.position;
+            self.token();
+            self.source.get(start..self.position).unwrap_or_default()
+        };
+        match digit.trim() {
+            "0" => Some(Style::Display),
+            "1" => Some(Style::Text),
+            "2" => Some(Style::Script),
+            "3" => Some(Style::ScriptScript),
+            _ => None,
+        }
     }
 
     /// Reads a delimiter for `\genfrac`, alone or in braces, where empty braces stand for none.

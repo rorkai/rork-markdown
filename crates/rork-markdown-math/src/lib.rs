@@ -81,7 +81,8 @@ impl Formula {
     ///
     /// # Errors
     ///
-    /// Returns a [`LimitError`] when the formula goes past one of the bounds that [`Limit`] lists.
+    /// Returns a [`LimitError`] when the formula goes past one of the bounds that [`Limit`] lists,
+    /// other than [`Limit::MathMlBytes`], which only [`Formula::to_mathml`] checks.
     pub fn parse(source: &str, mode: Mode) -> Result<Self, LimitError> {
         Self::read(source, mode, false)
     }
@@ -95,7 +96,8 @@ impl Formula {
     ///
     /// # Errors
     ///
-    /// Returns a [`LimitError`] when the formula goes past one of the bounds that [`Limit`] lists.
+    /// Returns a [`LimitError`] when the formula goes past one of the bounds that [`Limit`] lists,
+    /// other than [`Limit::MathMlBytes`], which only [`Formula::to_mathml`] checks.
     pub fn parse_open(source: &str, mode: Mode) -> Result<Self, LimitError> {
         Self::read(source, mode, true)
     }

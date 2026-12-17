@@ -472,13 +472,18 @@ ord radical 0..12
 ````````````````````````````````
 
 ```````````````````````````````` example
-\genfrac(){0pt}{}{n}{k}
+\genfrac(){0pt}{}{n}{k} \genfrac(){0pt}0{n}{k}
 .
 ord fraction thickness=0pt ( ) 0..23
   numerator
     ord n 18..19
   denominator
     ord k 21..22
+ord fraction thickness=0pt ( ) display 24..46
+  numerator
+    ord n 41..42
+  denominator
+    ord k 44..45
 ````````````````````````````````
 
 ## Operators and limits
