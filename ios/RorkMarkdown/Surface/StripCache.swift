@@ -1,0 +1,553 @@
+import IOSurface
+package import UIKit
+
+/// Names a strip of a reply in the geometry and appearance of one view.
+package struct StripKey: Hashable, Sendable {
+    /// The reply's identity, which ``StripCache`` checks against the reply it keeps.
+    package var reply: ObjectIdentifier
+
+    /// The view's width in points.
+    package var width: CGFloat
+
+    /// The number of pixels in a point.
+    package var scale: CGFloat
+
+    /// The appearance that resolves dynamic colors.
+    package var style: UIUserInterfaceStyle
+
+    /// The contrast that resolves dynamic colors.
+    package var contrast: UIAccessibilityContrast
+
+    /// The elevation that resolves dynamic colors.
+    package var level: UIUserInterfaceLevel
+
+    /// The strip's index from the top of the reply.
+    package var index: Int
+
+    /// Names a strip.
+    ///
+    /// - Parameters:
+    ///   - reply: The reply's identity.
+    ///   - width: The view's width in points.
+    ///   - scale: The number of pixels in a point.
+    ///   - style: The appearance that resolves dynamic colors.
+    ///   - contrast: The contrast that resolves dynamic colors.
+    ///   - level: The elevation that resolves dynamic colors.
+    ///   - index: The strip's index from the top of the reply.
+    package init(
+        reply: ObjectIdentifier,
+        width: CGFloat,
+        scale: CGFloat,
+        style: UIUserInterfaceStyle,
+        contrast: UIAccessibilityContrast,
+        level: UIUserInterfaceLevel,
+        index: Int
+    ) {
+        self.reply = reply
+        self.width = width
+        self.scale = scale
+        self.style = style
+        self.contrast = contrast
+        self.level = level
+        self.index = index
+    }
+}
+
+/// The units that a strip draws and its height, which change whenever its pixels do.
+package struct StripSignature: Hashable, Sendable {
+    /// The serial and the top of each unit that the strip draws, from the top.
+    package var units: [StripUnit]
+
+    /// The strip's height in points.
+    package var height: CGFloat
+
+    /// Describes what a strip draws.
+    ///
+    /// - Parameters:
+    ///   - units: The serial and the top of each unit that the strip draws, from the top.
+    ///   - height: The strip's height in points.
+    package init(units: [StripUnit], height: CGFloat) {
+        self.units = units
+        self.height = height
+    }
+}
+
+/// A unit that a strip draws, as of one of its layouts.
+package struct StripUnit: Hashable, Sendable {
+    /// The unit's serial, which changes each time the unit lays out again.
+    package var serial: UInt64
+
+    /// The distance from the top of the reply to the top of the unit, in points.
+    package var top: CGFloat
+
+    /// Describes a unit that a strip draws.
+    ///
+    /// - Parameters:
+    ///   - serial: The unit's serial.
+    ///   - top: The distance from the top of the reply to the top of the unit, in points.
+    package init(serial: UInt64, top: CGFloat) {
+        self.serial = serial
+        self.top = top
+    }
+}
+
+/// The strips that the render actor drew or is drawing, which every view shares.
+///
+/// The cache keeps a strip until its bytes no longer fit the budget, least recently used first.
+/// The budget covers the screen and the distance that views draw ahead and behind at the fastest
+/// scroll they plan for, so strips of the screen and of rows about to come on screen stay. A strip
+/// that a view shows stays alive while its layer holds the surface, even after the cache drops it.
+///
+/// While no layer shows a strip, its surface is purgeable, so the system may discard its pixels
+/// when memory runs low and does not count them in the app's footprint. The cache makes the
+/// surface nonpurgeable again before it hands the strip out, and draws the strip again if the
+/// system discarded it.
+@MainActor
+package final class StripCache {
+    /// What the cache did since the process started.
+    package struct Statistics: Sendable, Encodable {
+        /// The strips that the render actor finished.
+        package var stripsRendered = 0
+
+        /// The strips that a host asked for before a view showed them.
+        package var stripsPrepared = 0
+
+        /// Layout passes where a strip in the visible area had nothing to show.
+        package var visibleStripMisses = 0
+
+        /// The most bytes of strips that the cache held at once.
+        package var largestBytes = 0
+
+        /// The budget in bytes when the cache held the most.
+        package var budget = 0
+    }
+
+    /// The cache of the process.
+    package static let shared = StripCache()
+
+    /// What the cache did since the process started.
+    package var statistics = Statistics()
+
+    /// Whether the strip renderer is ready to draw.
+    package private(set) var isRendererReady = false
+
+    /// The height of a strip in points.
+    package nonisolated static let stripHeight: CGFloat = 128
+
+    /// The distance below the scroll direction's edge of the visible area that views draw ahead
+    /// at the least, in points.
+    package nonisolated static let shortestLead: CGFloat = 256
+
+    /// The time of scrolling that views draw ahead of the visible area, in seconds.
+    ///
+    /// A strip takes a few milliseconds to draw, and its view shows it in the next layout pass
+    /// after it is ready.
+    package nonisolated static let leadTime: CGFloat = 0.1
+
+    /// The fastest scroll that the lead plans for, in points per second.
+    package nonisolated static let fastestScroll: CGFloat = 12_000
+
+    /// The distance on the other side of the visible area that views keep their strips, in
+    /// points.
+    package nonisolated static let trailingDistance: CGFloat = 128
+
+    private final class Entry {
+        weak var reply: ReplyLayout?
+        var latest: StripSignature
+        var image: (StripImage, StripSignature)?
+        var rendering: StripSignature?
+        var queued: (StripSignature, StripContent)?
+        var waiters: [ObjectIdentifier: (StripImage) -> Void] = [:]
+        var lastUse: UInt64 = 0
+
+        init(reply: ReplyLayout, latest: StripSignature) {
+            self.reply = reply
+            self.latest = latest
+        }
+    }
+
+    private var entries: [StripKey: Entry] = [:]
+    private var bytes = 0
+    private var uses: UInt64 = 0
+    private var budget = 0
+    private var waitingForRenderer: [@MainActor () -> Void] = []
+    private var isLoading = false
+    private var isUnavailable = false
+    private var applicationObservers: [any NSObjectProtocol] = []
+    private var rendersInFlight = 0
+
+    /// The number of layers that show each strip, by the strips' serials.
+    private var showCounts: [UInt64: Int] = [:]
+    private var idleWaiters: [CheckedContinuation<Void, Never>] = []
+
+    /// Creates an empty cache without a budget.
+    ///
+    /// The cache keeps every strip until ``fitBudget(toScreen:scale:)`` sets a budget.
+    package init() {}
+
+    /// Returns how far ahead of the visible area views draw at a scroll speed, in points.
+    ///
+    /// - Parameter velocity: The scroll speed in points per second, of either sign.
+    /// - Returns: At least ``shortestLead``, growing with the speed up to ``fastestScroll``.
+    package nonisolated static func lead(atVelocity velocity: CGFloat) -> CGFloat {
+        max(shortestLead, min(abs(velocity), fastestScroll) * leadTime)
+    }
+
+    /// Calls a closure once the strip renderer is ready, and starts creating it if nothing has.
+    ///
+    /// If the renderer is ready, the closure runs before this method returns. If the device has
+    /// no Metal or the shaders do not compile, the closure never runs.
+    ///
+    /// - Parameter body: The closure to call on the main actor.
+    package func loadRenderer(then body: @escaping @MainActor () -> Void) {
+        guard !isRendererReady else {
+            body()
+            return
+        }
+        guard !isUnavailable else {
+            return
+        }
+        waitingForRenderer.append(body)
+        guard !isLoading else {
+            return
+        }
+        isLoading = true
+        Task {
+            let isReady = await StripRenderer.load()
+            isLoading = false
+            isRendererReady = isReady
+            isUnavailable = !isReady
+            let calls = waitingForRenderer
+            waitingForRenderer = []
+            guard isReady else {
+                return
+            }
+            observeLowMemoryAndBackground()
+            for call in calls {
+                call()
+            }
+        }
+    }
+
+    /// Makes the budget cover a screen, unless it covers a larger one.
+    ///
+    /// - Parameters:
+    ///   - size: The screen's size in points.
+    ///   - scale: The number of pixels in a point.
+    package func fitBudget(toScreen size: CGSize, scale: CGFloat) {
+        let height =
+            size.height + Self.lead(atVelocity: Self.fastestScroll) + Self.trailingDistance
+            + 2 * Self.stripHeight
+        let rowBytes = Int((size.width * scale).rounded(.up)) * 4
+        let screenBudget = rowBytes * Int((height * scale).rounded(.up)) * 5 / 4
+        guard screenBudget > budget else {
+            return
+        }
+        budget = screenBudget
+        evict()
+    }
+
+    /// Returns a strip whose pixels match a signature, marks it as used and makes its surface
+    /// nonpurgeable.
+    ///
+    /// Show the strip in a ``StripLayer``, which makes the surface purgeable again once it stops
+    /// showing the strip.
+    ///
+    /// - Parameters:
+    ///   - key: The strip.
+    ///   - reply: The reply that `key` names.
+    ///   - signature: What the strip has to draw.
+    /// - Returns: The strip, or `nil` if the cache has no strip that draws `signature`.
+    package func image(
+        for key: StripKey,
+        of reply: ReplyLayout,
+        signature: StripSignature
+    ) -> StripImage? {
+        guard let entry = entries[key], entry.reply === reply,
+            entry.image?.1 == signature, let (image, _) = takeImage(of: entry)
+        else {
+            return nil
+        }
+        uses += 1
+        entry.lastUse = uses
+        return image
+    }
+
+    /// Returns whether the cache holds a strip whose pixels match a signature, and marks it as
+    /// used.
+    ///
+    /// Unlike ``image(for:of:signature:)``, this method leaves a purgeable surface purgeable.
+    ///
+    /// - Parameters:
+    ///   - key: The strip.
+    ///   - reply: The reply that `key` names.
+    ///   - signature: What the strip has to draw.
+    /// - Returns: Whether the strip is in the cache and the system has not discarded its pixels.
+    package func contains(
+        _ key: StripKey,
+        of reply: ReplyLayout,
+        signature: StripSignature
+    ) -> Bool {
+        guard let entry = entries[key], entry.reply === reply,
+            let (image, drawn) = entry.image, drawn == signature
+        else {
+            return false
+        }
+        if showCounts[image.serial] == nil {
+            var state: IOSurfacePurgeabilityState = []
+            image.surface.setPurgeable(.purgeableKeepCurrent, oldState: &state)
+            if state.contains(.purgeableEmpty) {
+                bytes -= image.bytes
+                entry.image = nil
+                return false
+            }
+        }
+        uses += 1
+        entry.lastUse = uses
+        return true
+    }
+
+    /// Asks the render actor for a strip unless the cache has it or draws it already.
+    ///
+    /// - Parameters:
+    ///   - key: The strip.
+    ///   - reply: The reply that `key` names.
+    ///   - signature: What the strip has to draw.
+    ///   - content: Builds the strip's content. It runs only if the strip has to draw.
+    ///   - owner: Who waits for the strip. A later request from the same owner replaces its
+    ///     earlier completion.
+    ///   - completion: Runs on the main actor once a strip that draws the latest signature that
+    ///     anyone asked for is ready.
+    package func request(
+        _ key: StripKey,
+        of reply: ReplyLayout,
+        signature: StripSignature,
+        content: () -> StripContent,
+        owner: ObjectIdentifier? = nil,
+        completion: ((StripImage) -> Void)? = nil
+    ) {
+        let entry: Entry
+        if let existing = entries[key], existing.reply === reply {
+            entry = existing
+        } else {
+            dropEntry(for: key)
+            entry = Entry(reply: reply, latest: signature)
+            entries[key] = entry
+        }
+        entry.latest = signature
+        if let owner, let completion {
+            entry.waiters[owner] = completion
+        }
+        if entry.image?.1 == signature, let (image, _) = takeImage(of: entry) {
+            uses += 1
+            entry.lastUse = uses
+            callWaiters(of: entry, with: image)
+            releaseIfHidden(image)
+            return
+        }
+        if entry.rendering == signature || entry.queued?.0 == signature {
+            return
+        }
+        if entry.rendering != nil {
+            entry.queued = (signature, content())
+            return
+        }
+        render(content(), signature: signature, for: key, in: entry)
+    }
+
+    /// Counts a layer that starts showing a strip.
+    ///
+    /// - Parameter image: A strip that the cache handed out. Its surface is not purgeable.
+    package func noteShowing(_ image: StripImage) {
+        showCounts[image.serial, default: 0] += 1
+    }
+
+    /// Counts a layer that stops showing a strip, and makes the strip's surface purgeable once no
+    /// layer shows it.
+    ///
+    /// - Parameter image: A strip that ``noteShowing(_:)`` counted.
+    package func noteStoppedShowing(_ image: StripImage) {
+        guard let count = showCounts[image.serial] else {
+            return
+        }
+        if count > 1 {
+            showCounts[image.serial] = count - 1
+            return
+        }
+        showCounts[image.serial] = nil
+        image.surface.setPurgeable(.purgeableVolatile, oldState: nil)
+    }
+
+    /// Returns the strip of an entry with a surface that is not purgeable, or `nil` if the entry
+    /// has none or the system discarded its pixels.
+    private func takeImage(of entry: Entry) -> (StripImage, StripSignature)? {
+        guard let (image, signature) = entry.image else {
+            return nil
+        }
+        guard showCounts[image.serial] == nil else {
+            return (image, signature)
+        }
+        var previous: IOSurfacePurgeabilityState = []
+        image.surface.setPurgeable([], oldState: &previous)
+        guard !previous.contains(.purgeableEmpty) else {
+            bytes -= image.bytes
+            entry.image = nil
+            return nil
+        }
+        return (image, signature)
+    }
+
+    /// Makes the surface of a strip that no layer shows purgeable.
+    private func releaseIfHidden(_ image: StripImage) {
+        if showCounts[image.serial] == nil {
+            image.surface.setPurgeable(.purgeableVolatile, oldState: nil)
+        }
+    }
+
+    /// Returns once the render actor has finished every strip that the cache asked it for.
+    package func rendersFinished() async {
+        guard rendersInFlight > 0 else {
+            return
+        }
+        await withCheckedContinuation { idleWaiters.append($0) }
+    }
+
+    /// Counts a strip that a host asked for before a view showed it.
+    package func notePrepared() {
+        statistics.stripsPrepared += 1
+    }
+
+    /// Counts a layout pass where a strip in the visible area had nothing to show.
+    package func noteVisibleMiss() {
+        statistics.visibleStripMisses += 1
+    }
+
+    private func render(
+        _ content: StripContent,
+        signature: StripSignature,
+        for key: StripKey,
+        in entry: Entry
+    ) {
+        entry.rendering = signature
+        rendersInFlight += 1
+        Task {
+            let image = await StripRenderer.shared?.render(content)
+            finish(key, entry: entry, signature: signature, image: image)
+        }
+    }
+
+    private func finish(
+        _ key: StripKey,
+        entry: Entry,
+        signature: StripSignature,
+        image: StripImage?
+    ) {
+        entry.rendering = nil
+        rendersInFlight -= 1
+        defer {
+            if rendersInFlight == 0 {
+                let waiters = idleWaiters
+                idleWaiters = []
+                for waiter in waiters {
+                    waiter.resume()
+                }
+            }
+        }
+        guard entries[key] === entry else {
+            return
+        }
+        if image == nil, entry.queued == nil {
+            entry.waiters = [:]
+        }
+        if let image {
+            statistics.stripsRendered += 1
+            if entry.image == nil || signature == entry.latest {
+                bytes -= entry.image?.0.bytes ?? 0
+                entry.image = (image, signature)
+                bytes += image.bytes
+                uses += 1
+                entry.lastUse = uses
+            }
+            if signature == entry.latest {
+                callWaiters(of: entry, with: image)
+            }
+            releaseIfHidden(image)
+        }
+        if let (queuedSignature, queuedContent) = entry.queued {
+            entry.queued = nil
+            if queuedSignature == entry.latest {
+                render(queuedContent, signature: queuedSignature, for: key, in: entry)
+            }
+        }
+        if bytes > statistics.largestBytes {
+            statistics.largestBytes = bytes
+            statistics.budget = budget
+        }
+        evict()
+    }
+
+    private func callWaiters(of entry: Entry, with image: StripImage) {
+        let waiters = entry.waiters
+        entry.waiters = [:]
+        for waiter in waiters.values {
+            waiter(image)
+        }
+    }
+
+    private func dropEntry(for key: StripKey) {
+        guard let entry = entries.removeValue(forKey: key) else {
+            return
+        }
+        bytes -= entry.image?.0.bytes ?? 0
+    }
+
+    /// Drops the strips of replies that no longer exist, then the least recently used strips
+    /// until the rest fit the budget.
+    ///
+    /// A strip that the render actor still draws stays, and so do the strips of its entry.
+    private func evict() {
+        for (key, entry) in entries where entry.reply == nil && entry.rendering == nil {
+            dropEntry(for: key)
+        }
+        guard budget > 0, bytes > budget else {
+            return
+        }
+        let candidates = entries.filter { $0.value.image != nil && $0.value.rendering == nil }
+            .sorted { $0.value.lastUse < $1.value.lastUse }
+        for (key, _) in candidates where bytes > budget {
+            dropEntry(for: key)
+        }
+    }
+
+    /// Drops every strip and evicts the atlas down to its budgets when the system warns that
+    /// memory is low and when the app moves to the background.
+    ///
+    /// Both observers deliver their notifications on the main operation queue, so the callback
+    /// runs on the main actor.
+    private func observeLowMemoryAndBackground() {
+        for name in [
+            UIApplication.didReceiveMemoryWarningNotification,
+            UIApplication.didEnterBackgroundNotification,
+        ] {
+            let observer = NotificationCenter.default.addObserver(
+                forName: name,
+                object: nil,
+                queue: .main
+            ) { _ in
+                MainActor.assumeIsolated {
+                    StripCache.shared.dropUnusedStrips()
+                }
+            }
+            applicationObservers.append(observer)
+        }
+    }
+
+    private func dropUnusedStrips() {
+        for (key, entry) in entries where entry.rendering == nil {
+            dropEntry(for: key)
+        }
+        Task { @TextRenderActor in
+            StripRenderer.shared?.glyphRenderer.atlas.evictToBudget()
+        }
+    }
+}

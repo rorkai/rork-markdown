@@ -1,0 +1,361 @@
+import IOSurface
+import Metal
+import RorkMarkdown
+import Testing
+import UIKit
+
+@MainActor
+@Test(
+    "A surface draws plain units in strips, keeps tiles for a task list and draws again on change"
+)
+func surfaceDrawsPlainUnitsInStrips() async throws {
+    try await loadStripRenderer()
+    let text = """
+        A first paragraph that wraps onto a second line, because it is longer than the view.
+
+        - [ ] A task
+
+        > A quote of one line.
+
+        A last paragraph.
+        """
+    let tiles = try await HostedSurface(text: text, drawsTextWithMetal: false).tileCount
+    let hosted = try await HostedSurface(text: text, drawsTextWithMetal: true)
+    #expect(tiles == 4)
+    #expect(hosted.tileCount == 1)
+    #expect(!hosted.surface.stripFrames.isEmpty)
+    let rendered = StripCache.shared.statistics.stripsRendered
+    hosted.surface.setNeedsLayout()
+    hosted.surface.layoutIfNeeded()
+    await StripCache.shared.rendersFinished()
+    #expect(StripCache.shared.statistics.stripsRendered == rendered)
+    hosted.document.update(text: text + " It grew.", isComplete: true)
+    await hosted.document.layout.laidOut()
+    hosted.surface.layoutIfNeeded()
+    await StripCache.shared.rendersFinished()
+    #expect(StripCache.shared.statistics.stripsRendered > rendered)
+}
+
+@MainActor
+@Test(
+    "Strips cover the visible area of a long reply, reach farther ahead in a fast scroll and come back from the cache"
+)
+func stripsFollowTheVisibleArea() async throws {
+    try await loadStripRenderer()
+    let text = Array(repeating: LayoutSamples.latin, count: 40).joined(separator: "\n\n")
+    let hosted = try await HostedSurface(text: text, drawsTextWithMetal: true)
+    let visibleHeight = hosted.scrollView.bounds.height
+    let width = hosted.surface.bounds.width
+    let stripHeight = StripCache.stripHeight
+    let near = StripCache.trailingDistance + stripHeight
+    let atRest = hosted.surface.stripFrames
+    #expect(atRest.values.allSatisfy { $0.minX == 0 && $0.width == width })
+    #expect(atRest.values.allSatisfy { $0.height == stripHeight })
+    #expect(atRest.values.map(\.minY).min() == 0)
+    #expect(try #require(atRest.values.map(\.maxY).max()) >= visibleHeight)
+    #expect(atRest.values.allSatisfy { $0.minY < visibleHeight + near })
+
+    hosted.scrollView.contentOffset.y = 600
+    hosted.surface.layoutIfNeeded()
+    hosted.scrollView.contentOffset.y = 900
+    hosted.surface.layoutIfNeeded()
+    await StripCache.shared.rendersFinished()
+    let scrolled = hosted.surface.stripFrames
+    #expect(try #require(scrolled.values.map(\.minY).min()) <= 900)
+    #expect(scrolled.values.allSatisfy { $0.maxY > 900 - near })
+    #expect(
+        try #require(scrolled.values.map(\.maxY).max())
+            >= 900 + visibleHeight + StripCache.lead(atVelocity: 12_000) - stripHeight
+    )
+
+    let rendered = StripCache.shared.statistics.stripsRendered
+    hosted.surface.removeFromSuperview()
+    #expect(hosted.surface.stripFrames.isEmpty)
+    hosted.scrollView.addSubview(hosted.surface)
+    hosted.surface.layoutIfNeeded()
+    await StripCache.shared.rendersFinished()
+    #expect(!hosted.surface.stripFrames.isEmpty)
+    #expect(StripCache.shared.statistics.stripsRendered == rendered)
+}
+
+@MainActor
+@Test("A scroll moves the reply's anchor before the layout pass")
+func scrollMovesTheAnchorBeforeTheLayoutPass() async throws {
+    let text = Array(repeating: LayoutSamples.latin, count: 40).joined(separator: "\n\n")
+    let hosted = try await HostedSurface(text: text, drawsTextWithMetal: false)
+    hosted.scrollView.contentOffset.y = 900
+    #expect(hosted.document.layout.anchor == 900)
+    hosted.scrollView.contentOffset.y = 0
+    #expect(hosted.document.layout.anchor == 0)
+}
+
+@MainActor
+@Test("A unit that draws far past the view keeps its tiles, and strips span the view's width")
+func unitPastTheViewKeepsItsTiles() async throws {
+    try await loadStripRenderer()
+    let text = "A short paragraph.\n\na" + String(repeating: " ", count: 1_000) + "b"
+    let hosted = try await HostedSurface(text: text, drawsTextWithMetal: true)
+    let bounds = hosted.surface.bounds
+    let strips = hosted.surface.stripFrames
+    #expect(hosted.tileCount >= 1)
+    #expect(!strips.isEmpty)
+    #expect(strips.values.allSatisfy { $0.minX == bounds.minX && $0.width == bounds.width })
+}
+
+@MainActor
+@Test("A strip reaches past the view's left side when a j at the start of a line hangs past it")
+func stripReachesPastASideThatInkCrosses() async throws {
+    try await loadStripRenderer()
+    let hosted = try await HostedSurface(text: "just a j.", drawsTextWithMetal: true)
+    let bounds = hosted.surface.bounds
+    let strip = try #require(hosted.surface.stripFrames[0])
+    #expect(hosted.tileCount == 0)
+    #expect(strip.minX == bounds.minX - StripRenderer.horizontalMargin)
+    #expect(strip.maxX == bounds.maxX)
+}
+
+@MainActor
+@Test("A surface that draws text in strips renders it into a context as its tiles do")
+func surfaceRendersStripsLikeTiles() async throws {
+    try await loadStripRenderer()
+    let text = """
+        A first paragraph that wraps onto a second line, because it is longer than the view.
+
+        > A quote of one line with `code` in it.
+
+        - An item
+        - Another item
+        """
+    let tiles = try await HostedSurface(text: text, drawsTextWithMetal: false)
+    let strips = try await HostedSurface(text: text, drawsTextWithMetal: true)
+    #expect(!strips.surface.stripFrames.isEmpty)
+    #expect(strips.tileCount == 0)
+    let expected = tiles.renderedPixels()
+    let rendered = strips.renderedPixels()
+    let ink = stride(from: 0, to: expected.count, by: 4).count { expected[$0 + 3] >= 24 }
+    let different = stride(from: 0, to: expected.count, by: 4).count { start in
+        (start..<start + 4).contains { abs(Int(rendered[$0]) - Int(expected[$0])) > 2 }
+    }
+    #expect(ink > 10_000)
+    #expect(different == 0)
+}
+
+@MainActor
+@Test("A strip asked for again while it draws hands its waiter only the strip of the newest units")
+func stripAskedForWhileDrawingHandsOverTheNewestUnits() async throws {
+    try await loadStripRenderer()
+    let cache = StripCache()
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    let reply = document.layout
+    let key = StripKey(
+        reply: ObjectIdentifier(reply),
+        width: 100,
+        scale: 2,
+        style: .light,
+        contrast: .normal,
+        level: .base,
+        index: 0
+    )
+    let first = StripSignature(units: [StripUnit(serial: 1, top: 0)], height: 128)
+    let second = StripSignature(units: [StripUnit(serial: 2, top: 0)], height: 64)
+    var heights: [CGFloat] = []
+    for signature in [first, second] {
+        cache.request(
+            key,
+            of: reply,
+            signature: signature,
+            content: { emptyStrip(width: 100, height: signature.height, scale: 2) },
+            owner: ObjectIdentifier(document)
+        ) { image in
+            heights.append(image.frame.height)
+        }
+    }
+    await cache.rendersFinished()
+    #expect(cache.statistics.stripsRendered == 2)
+    #expect(heights == [64])
+    #expect(cache.image(for: key, of: reply, signature: first) == nil)
+    #expect(cache.image(for: key, of: reply, signature: second)?.frame.height == 64)
+}
+
+@MainActor
+@Test("The strip cache drops the least recently used strip once its strips outgrow the budget")
+func stripCacheDropsTheLeastRecentlyUsedStrip() async throws {
+    try await loadStripRenderer()
+    let cache = StripCache()
+    cache.fitBudget(toScreen: CGSize(width: 20, height: 0), scale: 1)
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    let reply = document.layout
+    let signature = StripSignature(units: [StripUnit(serial: 1, top: 0)], height: 128)
+    func key(_ index: Int) -> StripKey {
+        StripKey(
+            reply: ObjectIdentifier(reply),
+            width: 100,
+            scale: 1,
+            style: .light,
+            contrast: .normal,
+            level: .base,
+            index: index
+        )
+    }
+    func isCached(_ index: Int) -> Bool {
+        cache.contains(key(index), of: reply, signature: signature)
+    }
+    var count = 0
+    var dropped: [Int] = []
+    while dropped.isEmpty, count < 32 {
+        if count > 0 {
+            #expect(isCached(0))
+        }
+        cache.request(
+            key(count),
+            of: reply,
+            signature: signature,
+            content: { emptyStrip(width: 100, height: 128, scale: 1) }
+        )
+        await cache.rendersFinished()
+        count += 1
+        dropped = (0..<count).filter { !isCached($0) }
+    }
+    #expect(count > 2)
+    #expect(dropped == [1])
+}
+
+@MainActor
+@Test(
+    "A strip is purgeable while no layer shows it, and the cache draws it again once the system discards its pixels"
+)
+func hiddenStripIsPurgeable() async throws {
+    try await loadStripRenderer()
+    let cache = StripCache()
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    let reply = document.layout
+    let key = StripKey(
+        reply: ObjectIdentifier(reply),
+        width: 100,
+        scale: 2,
+        style: .light,
+        contrast: .normal,
+        level: .base,
+        index: 0
+    )
+    let signature = StripSignature(units: [StripUnit(serial: 1, top: 0)], height: 128)
+    func request() {
+        cache.request(
+            key,
+            of: reply,
+            signature: signature,
+            content: { emptyStrip(width: 100, height: 128, scale: 2) }
+        )
+    }
+    func state(of image: StripImage) -> IOSurfacePurgeabilityState {
+        var state: IOSurfacePurgeabilityState = []
+        image.surface.setPurgeable(.purgeableKeepCurrent, oldState: &state)
+        return state
+    }
+    request()
+    await cache.rendersFinished()
+    #expect(cache.contains(key, of: reply, signature: signature))
+    let image = try #require(cache.image(for: key, of: reply, signature: signature))
+    #expect(state(of: image) == [])
+    cache.noteShowing(image)
+    cache.noteShowing(image)
+    cache.noteStoppedShowing(image)
+    #expect(state(of: image) == [])
+    cache.noteStoppedShowing(image)
+    #expect(state(of: image) == .purgeableVolatile)
+
+    image.surface.setPurgeable(.purgeableEmpty, oldState: nil)
+    #expect(!cache.contains(key, of: reply, signature: signature))
+    #expect(cache.image(for: key, of: reply, signature: signature) == nil)
+    request()
+    await cache.rendersFinished()
+    #expect(cache.statistics.stripsRendered == 2)
+    #expect(cache.contains(key, of: reply, signature: signature))
+}
+
+private func emptyStrip(width: CGFloat, height: CGFloat, scale: CGFloat) -> StripContent {
+    StripContent(
+        runs: [],
+        rectangles: [],
+        width: width,
+        height: height,
+        scale: scale,
+        traits: UITraitCollection(userInterfaceStyle: .light)
+    )
+}
+
+/// A surface in a scroll view as tall as a window, with all of its text laid out and its strips
+/// drawn, so that no layout job or strip changes the surface while a test runs.
+@MainActor
+private struct HostedSurface {
+    let window: UIWindow
+    let scrollView: UIScrollView
+    let document: ReplyDocument
+    let surface: MarkdownSurfaceView
+
+    init(text: String, drawsTextWithMetal: Bool) async throws {
+        window = try makeWindow()
+        scrollView = UIScrollView(frame: window.bounds)
+        window.addSubview(scrollView)
+        window.isHidden = false
+        document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+        document.update(text: text, isComplete: true)
+        await document.layout.laidOut()
+        surface = MarkdownSurfaceView(frame: scrollView.bounds)
+        surface.drawsTextWithMetal = drawsTextWithMetal
+        surface.reply = document.layout
+        scrollView.addSubview(surface)
+        surface.layoutIfNeeded()
+        surface.frame.size.height = document.layout.height
+        scrollView.contentSize = surface.frame.size
+        surface.layoutIfNeeded()
+        await StripCache.shared.rendersFinished()
+        CATransaction.flush()
+    }
+
+    /// Returns the RGBA pixels, premultiplied and from the top row down, that `render(in:)` of
+    /// the surface's layer draws at the display scale.
+    func renderedPixels() -> [UInt8] {
+        let scale = surface.traitCollection.displayScale
+        let width = Int(surface.bounds.width * scale)
+        let height = Int(surface.bounds.height * scale)
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        pixels.withUnsafeMutableBytes { buffer in
+            guard
+                let context = CGContext(
+                    data: buffer.baseAddress,
+                    width: width,
+                    height: height,
+                    bitsPerComponent: 8,
+                    bytesPerRow: width * 4,
+                    space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                )
+            else {
+                return
+            }
+            context.translateBy(x: 0, y: CGFloat(height))
+            context.scaleBy(x: scale, y: -scale)
+            surface.layer.render(in: context)
+        }
+        return pixels
+    }
+
+    /// The number of tiles, which are the surface's own sublayers apart from the first, which
+    /// holds the block backgrounds, the strips and the layers of subviews.
+    var tileCount: Int {
+        (surface.layer.sublayers ?? []).dropFirst().count {
+            !($0 is StripLayer) && !($0.delegate is UIView)
+        }
+    }
+}
+
+@MainActor
+private func loadStripRenderer() async throws {
+    try #require(MTLCreateSystemDefaultDevice() != nil)
+    await withCheckedContinuation { continuation in
+        StripCache.shared.loadRenderer {
+            continuation.resume()
+        }
+    }
+}

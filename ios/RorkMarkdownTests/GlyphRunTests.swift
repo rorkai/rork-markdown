@@ -3,7 +3,7 @@ import RorkMarkdown
 import Testing
 import UIKit
 
-@MainActor
+@TextRenderActor
 @Test("The glyph renderer draws the runs and rectangles of each sample as TextKit draws the block")
 func glyphRendererDrawsBlocksLikeTextKit() async throws {
     let device = try #require(MTLCreateSystemDefaultDevice())
@@ -353,7 +353,7 @@ private let drawingSamples: [LayoutSample] = {
 
 /// Draws runs and rectangles at the scale of ``InkCanvas`` and returns premultiplied RGBA
 /// pixels from the top row down.
-@MainActor
+@TextRenderActor
 private func drawRGBA(
     _ runs: [GlyphRun],
     rectangles: [TextRectangle],

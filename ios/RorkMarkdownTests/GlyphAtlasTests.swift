@@ -4,7 +4,7 @@ import RorkMarkdown
 import Testing
 import UIKit
 
-@MainActor
+@TextRenderActor
 @Test("A page stays in the atlas until every frame that sampled it completes")
 func pagesStayWhileFramesSampleThem() throws {
     let atlas = try TestAtlas(pageBudget: 1)
@@ -23,7 +23,7 @@ func pagesStayWhileFramesSampleThem() throws {
     try atlas.expectPixels(of: again, in: later)
 }
 
-@MainActor
+@TextRenderActor
 @Test("A frame that completes early does not release a page that an older frame still samples")
 func outOfOrderCompletionKeepsOlderFramesPages() throws {
     let atlas = try TestAtlas(pageBudget: 1)
@@ -35,7 +35,7 @@ func outOfOrderCompletionKeepsOlderFramesPages() throws {
     try atlas.expectPixels(of: sampled, in: older)
 }
 
-@MainActor
+@TextRenderActor
 @Test("A page that a newer frame drew from stays when an older frame draws from it afterwards")
 func olderFramesKeepNewerFramesPages() throws {
     let atlas = try TestAtlas(pageBudget: 0)
@@ -51,7 +51,7 @@ func olderFramesKeepNewerFramesPages() throws {
     #expect(atlas.atlas.texture(forPage: page, in: newer) != nil)
 }
 
-@MainActor
+@TextRenderActor
 @Test("Eviction keeps the pages that frames drew from most recently")
 func evictionKeepsRecentPages() throws {
     let atlas = try TestAtlas(pageBudget: 1)
@@ -70,7 +70,7 @@ func evictionKeepsRecentPages() throws {
     try atlas.expectPixels(of: recent, in: second)
 }
 
-@MainActor
+@TextRenderActor
 @Test("A frame that draws reused vertices keeps the pages they sample recent")
 func reusedVerticesKeepTheirPagesRecent() throws {
     let atlas = try TestAtlas(pageBudget: 1)
@@ -96,7 +96,7 @@ func reusedVerticesKeepTheirPagesRecent() throws {
     }
 }
 
-@MainActor
+@TextRenderActor
 @Test("A frame still in flight does not keep pages that only completed frames sampled")
 func completedFramesReleaseTheirOwnPages() throws {
     let atlas = try TestAtlas(pageBudget: 1)
@@ -111,7 +111,7 @@ func completedFramesReleaseTheirOwnPages() throws {
     #expect(atlas.atlas.grayAllocatedSize <= atlas.pageBytes)
 }
 
-@MainActor
+@TextRenderActor
 @Test("Low memory evicts down to the budget, except pages that a frame in flight samples")
 func lowMemoryEvictsRecentPages() throws {
     let atlas = try TestAtlas(pageBudget: 0)
@@ -131,7 +131,7 @@ func lowMemoryEvictsRecentPages() throws {
     #expect(atlas.atlas.grayAllocatedSize == 0)
 }
 
-@MainActor
+@TextRenderActor
 @Test("A frame's command buffer keeps the atlas alive until the GPU completes it")
 func commandBuffersKeepTheAtlasAlive() throws {
     let device = try #require(MTLCreateSystemDefaultDevice())
@@ -148,7 +148,7 @@ func commandBuffersKeepTheAtlasAlive() throws {
     commandBuffer.waitUntilCompleted()
 }
 
-@MainActor
+@TextRenderActor
 @Test("Releasing one atlas does not return a glyph to prefetching while another atlas holds it")
 func glyphsStayHeldWhileAnyAtlasHoldsThem() throws {
     let kept = try TestAtlas(pageBudget: 1)
@@ -162,7 +162,7 @@ func glyphsStayHeldWhileAnyAtlasHoldsThem() throws {
     #expect(kept.cache.prefetchedCount == 0)
 }
 
-@MainActor
+@TextRenderActor
 @Test("A glyph taller than a page gets a page of exactly its own width and height")
 func tallGlyphsGetPagesOfTheirOwnSize() throws {
     let atlas = try TestAtlas(pageBudget: 1)
@@ -183,7 +183,7 @@ func tallGlyphsGetPagesOfTheirOwnSize() throws {
     #expect(atlas.atlas.grayAllocatedSize == entry.metrics.width * entry.metrics.height)
 }
 
-@MainActor
+@TextRenderActor
 @Test("Workers prefetch the glyphs of a released atlas again")
 func releasedAtlasesReturnTheirGlyphsToPrefetching() throws {
     let cache: GlyphBitmapCache
@@ -199,7 +199,7 @@ func releasedAtlasesReturnTheirGlyphsToPrefetching() throws {
     #expect(cache.prefetchedCount == keys.count)
 }
 
-@MainActor
+@TextRenderActor
 @Test("After low memory, the atlas evicts the pages of frames in flight once they complete")
 func lowMemoryEvictsPagesOfFramesInFlightLater() async throws {
     let device = try #require(MTLCreateSystemDefaultDevice())
@@ -214,20 +214,20 @@ func lowMemoryEvictsPagesOfFramesInFlightLater() async throws {
     commandBuffer.addCompletedHandler { _ in continuation.finish() }
     commandBuffer.commit()
     for await _ in completed {}
-    await runJobsEnqueuedOnMainActor()
+    await runJobsEnqueuedOnRenderActor()
     #expect(atlas.atlas.grayAllocatedSize == 0)
 }
 
-/// Returns once the main actor has run every job that was enqueued on it before the call.
+/// Returns once the render actor has run every job that was enqueued on it before the call.
 ///
-/// The main actor's executor is the main dispatch queue, which runs jobs in the order they are
+/// The render actor's executor is a serial dispatch queue, which runs jobs in the order they are
 /// enqueued. A task that this function enqueues therefore runs after them.
-@MainActor
-private func runJobsEnqueuedOnMainActor() async {
-    await Task { @MainActor in }.value
+@TextRenderActor
+private func runJobsEnqueuedOnRenderActor() async {
+    await Task { @TextRenderActor in }.value
 }
 
-@MainActor
+@TextRenderActor
 @Test("Two layers that draw in the same turns keep the color pages of both")
 func layersDrawingInOneTurnKeepTheirPages() throws {
     let atlas = try TestAtlas(pageBudget: 0, colorBudgetOf: TestAtlas.upperEmoji)
@@ -243,7 +243,7 @@ func layersDrawingInOneTurnKeepTheirPages() throws {
     #expect(atlas.atlas.evictionCount == 0)
 }
 
-@MainActor
+@TextRenderActor
 @Test("A frame that needs more color pages than the budget keeps every page it draws from")
 func framesOverTheBudgetKeepTheirPages() throws {
     let atlas = try TestAtlas(pageBudget: 0, colorBudgetOf: TestAtlas.upperEmoji)
@@ -256,7 +256,7 @@ func framesOverTheBudgetKeepTheirPages() throws {
     #expect(atlas.atlas.evictionCount == 0)
 }
 
-@MainActor
+@TextRenderActor
 @Test("Color pages that only measurement samples go back to the budget after the unused limit")
 func unusedColorPagesGoBackToTheBudget() throws {
     let atlas = try TestAtlas(pageBudget: 0, colorBudgetOf: TestAtlas.upperEmoji)
@@ -284,7 +284,7 @@ func unusedColorPagesGoBackToTheBudget() throws {
     }
 }
 
-@MainActor
+@TextRenderActor
 private final class TestAtlas {
     static let upperEmoji = "😀😁😂😃😄😅😆😇😈😉😊😋😌😍😎😏"
     static let lowerEmoji = "🐶🐱🐭🐹🐰🦊🐻🐼🐨🐯🦁🐮🐷🐸🐵🐔"

@@ -81,7 +81,7 @@ package struct TextRectangle: Sendable {
 /// The command buffer keeps the renderer, the pages the frame samples and its vertex buffer alive
 /// until the GPU completes it. Create one renderer for each atlas and share it, because creating
 /// one compiles the shaders.
-@MainActor
+@TextRenderActor
 package final class GlyphRenderer {
     /// The atlas that the renderer copies glyphs into and samples.
     package let atlas: GlyphAtlas
@@ -147,7 +147,7 @@ package final class GlyphRenderer {
 
     /// Returns whether the renderer draws at a scale, which must be a whole number of pixels in a
     /// point from 1 to 255, because glyph bitmaps are keyed by that number.
-    package static func draws(atScale scale: CGFloat) -> Bool {
+    nonisolated package static func draws(atScale scale: CGFloat) -> Bool {
         UInt8(exactly: scale).map { $0 > 0 } ?? false
     }
 
@@ -277,8 +277,8 @@ package final class GlyphRenderer {
     ///     ``draws(atScale:)`` returns false for it, the renderer draws nothing.
     ///   - commandBuffer: The command buffer that `renderCommandEncoder` belongs to. Commit it, or
     ///     the atlas pages that the frame samples and its vertex buffer stay in use for good.
-    ///   - turn: The number of the main run loop turn that the frame draws in. The atlas counts
-    ///     the frames of one turn as one rendered frame when it ages its pages.
+    ///   - turn: The rendered frame that the frame belongs to. The atlas counts frames with the
+    ///     same number as one rendered frame when it ages its pages.
     ///   - renderCommandEncoder: The encoder of a render pass whose attachments have the
     ///     renderer's pixel formats and sample count.
     package func render(
@@ -321,7 +321,7 @@ package final class GlyphRenderer {
                 return !state.isRecyclingScheduled
             }
             if schedulesRecycling {
-                Task { @MainActor in
+                Task { @TextRenderActor in
                     recycleVertexBuffers(endsScheduledRecycling: true)
                 }
             }
@@ -595,8 +595,8 @@ package final class GlyphRenderer {
     /// capacity, and releases the others. If a smaller or empty frame follows a large one, the
     /// large frame's buffer is released once the GPU completes it. The last frame's buffer stays
     /// for the next frame of its size. Each render calls this method before it draws. A completed
-    /// handler schedules a call on the main actor unless one is already scheduled. Buffers
-    /// therefore return both while the main actor renders frame after frame without yielding and
+    /// handler schedules a call on the render actor unless one is already scheduled. Buffers
+    /// therefore return both while the render actor renders frame after frame without yielding and
     /// after the last frame.
     ///
     /// - Parameter endsScheduledRecycling: Whether the call is the scheduled one. Only that call
@@ -662,7 +662,7 @@ private struct GlyphQuad {
 
 /// The frames whose command buffers completed since the renderer last took their buffers back.
 ///
-/// `isRecyclingScheduled` is true while a task on the main actor will take them back, so the
+/// `isRecyclingScheduled` is true while a task on the render actor will take them back, so the
 /// completed handlers of many frames schedule one task between them.
 private final class CompletedFrames: Sendable {
     struct State {

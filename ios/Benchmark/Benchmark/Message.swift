@@ -105,6 +105,11 @@ final class Message {
         stream?.isComplete ?? true
     }
 
+    /// The message's layout, or `nil` until ``reply(width:style:)`` creates it.
+    var existingReply: ReplyLayout? {
+        replyLayout
+    }
+
     /// Returns the message's layout at a width, creating it with the text shown so far.
     func reply(width: CGFloat, style: LayoutStyle) -> ReplyLayout {
         if let replyLayout {

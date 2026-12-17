@@ -371,7 +371,7 @@ package final class ReplyLayout {
         var liveRevision: UInt64 = 0
 
         /// The block's id if it is a code block, whose units draw on the code block's card and
-        /// never on the text layer.
+        /// never in strips.
         var codeBlock: UInt64? {
             !key.isPlainText && plan.rootKind == .code ? key.id : nil
         }
@@ -2014,8 +2014,8 @@ package final class ReplyLayout {
     /// - Parameters:
     ///   - index: The index of the block's entry.
     ///   - unit: The index of the first unit to lay out.
-    ///   - preparesGlyphRuns: Whether to prepare the glyph runs of each unit for the text layer
-    ///     while laying it out. A code block never prepares them, because its units draw on its
+    ///   - preparesGlyphRuns: Whether to prepare the glyph runs of each unit for strips while
+    ///     laying it out. A code block never prepares them, because its units draw on its
     ///     card.
     /// - Returns: The work for ``layout(_:width:style:maximumUnitLength:while:)``.
     private func work(at index: Int, fromUnit unit: Int, preparesGlyphRuns: Bool = false) -> Work {
