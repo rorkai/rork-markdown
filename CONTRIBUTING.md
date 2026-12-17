@@ -100,7 +100,9 @@ cargo xtask pull-request --title "<title>" --body-file <file>
 
 ## Review
 
-CI runs on every pull request and every push to `main`. Before a pull request is ready, Codex reviews the branch locally against the [review guidelines](AGENTS.md#review-guidelines) in `AGENTS.md`, as the [pull-request](.agents/skills/pull-request/SKILL.md) skill describes. Every finding gets a fix or a reason, in one or two sentences, and so does every comment a person leaves on the pull request. Fix findings in new commits and push them. Once review starts, never amend, rebase or force-push the branch, so that reviewers can see what changed since they last looked.
+CI lints every pull request and every push to `main`. It selects platform checks from the entire pull request or the changes in the push. A change under `docs/` needs no simulator. A change to the Rust core runs the Rust and iOS checks, and a change to the shared patch fixtures runs the Android checks too. An unfamiliar path runs every check.
+
+Before a pull request is ready, Codex reviews the branch locally against the [review guidelines](AGENTS.md#review-guidelines) in `AGENTS.md`, as the [pull-request](.agents/skills/pull-request/SKILL.md) skill describes. Every finding gets a fix or a reason, in one or two sentences, and so does every comment a person leaves on the pull request. Fix findings in new commits and push them. Once review starts, never amend, rebase or force-push the branch, so that reviewers can see what changed since they last looked.
 
 Once a pull request goes to final review, its scope is frozen. Only its own CI failures, review findings on its own change and merge conflicts go into it. A better idea or an adjacent bug becomes a separate pull request that lands after it.
 
