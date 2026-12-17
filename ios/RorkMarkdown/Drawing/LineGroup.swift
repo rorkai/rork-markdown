@@ -172,19 +172,19 @@ package struct LineGroup: Sendable {
     /// A y at or below the bottom of every line's box and ink and of every rectangle.
     package let bottom: Float
 
-    /// The number of lines.
+    /// The number of lines, at most ``maximumLineCount``.
     package let lineCount: Int
 
-    /// The number of runs.
+    /// The number of runs, at most ``glyphCount`` because every run holds at least one glyph.
     package let runCount: Int
 
-    /// The number of glyphs.
+    /// The number of glyphs, at most ``maximumGlyphCount``.
     package let glyphCount: Int
 
-    /// The number of vertical offsets.
+    /// The number of vertical offsets, one for each glyph of every run that has them.
     package let verticalOffsetCount: Int
 
-    /// The number of rectangles.
+    /// The number of rectangles, which can be 0.
     package let rectangleCount: Int
 
     private let linesStart: Int
@@ -266,7 +266,10 @@ package struct LineGroup: Sendable {
         (0..<lineCount).lazy.map { line(at: $0) }
     }
 
-    /// The rectangles in the order they draw in.
+    /// The rectangles in the order that the line group stores them.
+    ///
+    /// A renderer draws backgrounds before the glyphs and the other kinds after them, whatever
+    /// their order here.
     package var rectangles: some RandomAccessCollection<Rectangle> {
         (0..<rectangleCount).lazy.map { rectangle(at: $0) }
     }
@@ -342,7 +345,7 @@ package struct LineGroup: Sendable {
     /// Returns a rectangle.
     ///
     /// - Parameter index: The rectangle's index, less than ``rectangleCount``.
-    /// - Returns: The rectangle at `index`, in the order the rectangles draw in.
+    /// - Returns: The rectangle at `index`, in the order that the line group stores them.
     package func rectangle(at index: Int) -> Rectangle {
         let start = rectanglesStart + index * Self.rectangleLength
         return Rectangle(

@@ -13,10 +13,12 @@ func lineGroupFixturesMatchTheirTranscripts() throws {
     let manager = FileManager.default
     let cases = try manager.contentsOfDirectory(atPath: directory.path(percentEncoded: false))
         .filter {
-            manager.fileExists(atPath: directory.appending(path: "\($0)/expected.txt").path())
+            manager.fileExists(
+                atPath: directory.appending(path: "\($0)/expected.txt").path(percentEncoded: false)
+            )
         }
         .sorted()
-    #expect(!cases.isEmpty, "\(directory.path()) holds no fixture case")
+    #expect(!cases.isEmpty, "\(directory.path(percentEncoded: false)) holds no fixture case")
     for name in cases {
         let folder = directory.appending(path: name, directoryHint: .isDirectory)
         let files = try manager.contentsOfDirectory(atPath: folder.path(percentEncoded: false))
@@ -32,11 +34,8 @@ func lineGroupFixturesMatchTheirTranscripts() throws {
                 transcript += "rejected \(error.name)\n"
             }
         }
-        let expected = try String(
-            contentsOf: folder.appending(path: "expected.txt"),
-            encoding: .utf8
-        )
-        #expect(transcript == expected, "fixture case \(name)")
+        let expected = try Data(contentsOf: folder.appending(path: "expected.txt"))
+        #expect(Data(transcript.utf8) == expected, "fixture case \(name)")
     }
 }
 
@@ -98,9 +97,9 @@ private func describe(_ group: LineGroup) -> String {
 
 /// Writes a float as the transcript in `docs/DisplayList.md` requires.
 ///
-/// The result is the shortest decimal that reads back as the same float, with no exponent and no
-/// trailing `.0`. Swift's `description` gives such a decimal and picks the closer one when two of
-/// that length read back. On an exact tie it picks the one with an even last digit, where the
+/// The result has the fewest significant digits that read back as the same float, with no exponent
+/// and no trailing `.0`. Swift's `description` gives such digits and picks the closer decimal when
+/// two with that many digits read back. On an exact tie it picks the one with an even last digit, where the
 /// format picks the one further from 0, so the float 16.0703125 is written `16.070313`.
 private func decimal(_ value: Float) -> String {
     let shortest = DecimalDigits(value.magnitude.description)
