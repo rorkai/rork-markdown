@@ -179,13 +179,13 @@ func textLayerPresentsOncePerTransaction() async throws {
 
     hosted.scrollView.contentOffset.y = 600
     hosted.surface.layoutIfNeeded()
-    layer.displayIfNeeded()
+    layer.display()
     #expect(layer.drawCount == drawCount + 1)
     #expect(layer.frame.minY == 400)
 
     hosted.scrollView.contentOffset.y = 1_200
     hosted.surface.layoutIfNeeded()
-    layer.displayIfNeeded()
+    layer.display()
     let target = layer.targetFrame
     #expect(target.minY > 400)
     #expect(layer.drawCount == drawCount + 1)
@@ -195,6 +195,28 @@ func textLayerPresentsOncePerTransaction() async throws {
     await Task.yield()
     CATransaction.flush()
     #expect(layer.drawCount == drawCount + 2)
+    #expect(layer.frame == target)
+}
+
+@MainActor
+@Test("A text layer that a caller displays inside its own transaction draws once in the commit")
+func textLayerDrawsOnceWhenDisplayedInANestedTransaction() async throws {
+    try await loadSharedGlyphRenderer()
+    let text = Array(repeating: LayoutSamples.latin, count: 40).joined(separator: "\n\n")
+    let hosted = try await HostedSurface(text: text, drawsTextWithMetal: true)
+    let layer = try #require(hosted.surface.textLayer)
+    let drawCount = layer.drawCount
+
+    hosted.scrollView.contentOffset.y = 600
+    hosted.surface.layoutIfNeeded()
+    CATransaction.begin()
+    layer.displayIfNeeded()
+    CATransaction.commit()
+    hosted.scrollView.contentOffset.y = 1_200
+    hosted.surface.layoutIfNeeded()
+    let target = layer.targetFrame
+    CATransaction.flush()
+    #expect(layer.drawCount == drawCount + 1)
     #expect(layer.frame == target)
 }
 

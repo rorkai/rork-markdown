@@ -119,7 +119,10 @@ package enum SharedGlyphRenderer {
 /// drawable is available, the layer keeps its frame and its last drawable until it next draws.
 /// The layer presents at most one drawable in a transaction, because Core Animation keeps the
 /// first and drops the rest. If Core Animation displays the layer again in the same
-/// transaction, the layer draws its new frame and content in the next one.
+/// transaction, the layer draws its new frame and content in the next one. The layer marks each
+/// present in the transaction, and a value that a nested transaction stores is gone when that
+/// transaction commits. So the layer draws only when Core Animation commits the root
+/// transaction, and ``displayIfNeeded()`` leaves it marked as needing display.
 ///
 /// When a transaction moves or shows the layer, the layer waits until the GPU finishes the
 /// drawable before it presents it. The render server does not wait for that work, and on an
@@ -143,8 +146,8 @@ package enum SharedGlyphRenderer {
 /// A layer that leaves the screen goes back to a small pool with ``addReusableLayer(_:)``, and
 /// ``dequeueReusableLayer(height:)`` takes it out again with its drawables, so a view that
 /// comes on screen rarely creates a layer. A layer in the pool presents a transparent drawable
-/// before it leaves the pool, so a late first drawable in its next view shows a blank instead of
-/// the earlier view's text.
+/// and leaves the pool only after the GPU finishes it, so a late first drawable in its next view
+/// shows a blank instead of the earlier view's text.
 package final class MetalTextLayer: CAMetalLayer {
     /// The step in points that ``height(covering:)`` rounds a height up to.
     ///
@@ -255,7 +258,10 @@ package final class MetalTextLayer: CAMetalLayer {
     /// A layer of the same height keeps the size of its drawables if its width and scale stay
     /// the same too. A layer stays in the pool while it waits for its transparent drawable, and in
     /// the transaction that presents it, because Core Animation would drop the first drawable that
-    /// the layer draws for its new view.
+    /// the layer draws for its new view. It also stays until the GPU finishes that drawable.
+    /// Otherwise, if the first drawable for the new view missed the transaction's wait for the
+    /// GPU, the layer would show the earlier view's text at its new frame. A layer whose clear
+    /// failed on the GPU leaves the pool.
     ///
     /// - Parameter height: The height in points that the layer will have.
     /// - Returns: A layer without content, or `nil` until ``SharedGlyphRenderer`` is ready.
@@ -264,17 +270,17 @@ package final class MetalTextLayer: CAMetalLayer {
         guard let renderer = SharedGlyphRenderer.renderer else {
             return nil
         }
+        reusableLayers.removeAll { $0.state?.clearCommandBuffer?.status == .error }
         let available = reusableLayers.indices.filter {
-            guard let state = reusableLayers[$0].state else {
-                return false
-            }
-            return !state.needsClear && !state.presentedInTransaction
+            reusableLayers[$0].state?.isReusable ?? false
         }
         let index =
             available.first { reusableLayers[$0].bounds.height == height }
             ?? available.last
         if let index {
-            return reusableLayers.remove(at: index)
+            let layer = reusableLayers.remove(at: index)
+            layer.state?.clearCommandBuffer = nil
+            return layer
         }
         return MetalTextLayer(
             glyphRenderer: renderer.glyphRenderer,
@@ -306,14 +312,16 @@ package final class MetalTextLayer: CAMetalLayer {
     }
 
     /// Presents now the transparent drawables that layers in the pool wait for, instead of in a
-    /// later turn of the main actor.
+    /// later turn of the main actor, and waits until the GPU finishes them.
     ///
     /// Call this outside any transaction that you began, so that the mark of each present lasts
-    /// until Core Animation commits it.
+    /// until Core Animation commits it. If a layer already presented a drawable in the current
+    /// transaction, its clear still waits for a later turn, so commit that transaction first.
     @MainActor
     package static func clearReusableLayers() {
         for layer in reusableLayers {
             layer.state?.clear()
+            layer.state?.clearCommandBuffer?.waitUntilCompleted()
         }
     }
 
@@ -429,6 +437,16 @@ package final class MetalTextLayer: CAMetalLayer {
         }
     }
 
+    /// Leaves the layer marked as needing display, so that it draws when Core Animation commits
+    /// the root transaction.
+    ///
+    /// A caller can call this method inside a transaction of its own. A drawable presented there
+    /// would lose its mark when that transaction commits, and a second drawable could then
+    /// present in the same commit. Core Animation calls ``display()`` itself while it commits.
+    /// In a scroll and a stream in the benchmark app on the simulator, it displayed the layer
+    /// 92 times and never called this method (2026-12-17).
+    package override func displayIfNeeded() {}
+
     /// Returns no action for any change, so the layer never animates its frame or contents.
     package override func action(forKey event: String) -> (any CAAction)? {
         nil
@@ -458,6 +476,16 @@ package final class MetalTextLayer: CAMetalLayer {
 
         /// Whether the layer waits in the pool for the transparent drawable of ``clear()``.
         var needsClear = false
+
+        /// The command buffer of the layer's last clear while the layer is in the pool.
+        var clearCommandBuffer: (any MTLCommandBuffer)?
+
+        /// Whether the layer can leave the pool, because its clear ran, the GPU finished that
+        /// clear, and the layer presented no drawable in the current transaction.
+        var isReusable: Bool {
+            !needsClear && !presentedInTransaction
+                && (clearCommandBuffer.map { $0.status == .completed } ?? true)
+        }
 
         /// Whether the layer presented a drawable in the current transaction.
         var presentedInTransaction: Bool {
@@ -589,6 +617,7 @@ package final class MetalTextLayer: CAMetalLayer {
             }
             encoder.endEncoding()
             commandBuffer.commit()
+            clearCommandBuffer = commandBuffer
             commandBuffer.waitUntilScheduled()
             drawable.present()
             CATransaction.setValue(true, forKey: presentedKey)
