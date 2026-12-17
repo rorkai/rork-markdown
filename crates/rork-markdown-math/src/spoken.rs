@@ -295,7 +295,10 @@ impl Reader<'_> {
     /// Appends the tokens of an alignment. A matrix or an array reads row by row and cell by
     /// cell, and the lines of any other alignment read one after another.
     fn alignment(&mut self, alignment: &Alignment) {
-        let matrix = matches!(alignment.kind, AlignmentKind::Matrix | AlignmentKind::Array);
+        let matrix = matches!(
+            alignment.kind,
+            AlignmentKind::Matrix | AlignmentKind::SmallMatrix | AlignmentKind::Array
+        );
         let columns = alignment
             .rows
             .iter()

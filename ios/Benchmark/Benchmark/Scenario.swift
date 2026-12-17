@@ -38,6 +38,13 @@ struct Scenario {
         /// collection view prefetches its cell or shows it.
         case scrollTranscriptCold = "scroll-transcript-cold"
 
+        /// Flings through the conversation of `scroll-transcript`, laid out the same way. Each
+        /// fling starts at ``Scenario/flingSpeed`` and slows down as a scroll view with the normal
+        /// deceleration rate slows a fling. The next fling starts once one slows below
+        /// ``Scenario/flingEndSpeed``. Flings go down to the end of the conversation, then up to
+        /// its top, and turn at each end until the run's time is over.
+        case flingTranscript = "fling-transcript"
+
         /// Scrolls down and back up through a finished 318 KB reply.
         case scrollLong = "scroll-long"
 
@@ -101,6 +108,12 @@ struct Scenario {
 
     /// The scrolling speed in points per second.
     static let scrollSpeed: CGFloat = 2_400
+
+    /// The speed in points per second at which each fling of `fling-transcript` starts.
+    static let flingSpeed: CGFloat = 10_000
+
+    /// The speed in points per second below which a fling of `fling-transcript` ends.
+    static let flingEndSpeed: CGFloat = 100
 
     /// Reads the runs from launch arguments such as `-scenario stream-code -seconds 20`.
     ///

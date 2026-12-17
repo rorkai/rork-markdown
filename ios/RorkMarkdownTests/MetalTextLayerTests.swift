@@ -1,5 +1,6 @@
 import Metal
 import RorkMarkdown
+import Synchronization
 import Testing
 import UIKit
 
@@ -145,27 +146,27 @@ func textLayerPresentsWhileTheGPUIsBusy() async throws {
     let text = Array(repeating: LayoutSamples.latin, count: 40).joined(separator: "\n\n")
     let hosted = try await HostedSurface(text: text, drawsTextWithMetal: true)
     let layer = try #require(hosted.surface.textLayer)
-    let commandQueue = try #require(SharedGlyphRenderer.renderer?.commandQueue)
-    let busyWork = try makeBusyWork(on: commandQueue, fills: 4_000)
-    let (busyWorkCompletion, continuation) = AsyncStream<Never>.makeStream()
-    busyWork.addCompletedHandler { @Sendable _ in
-        continuation.finish()
+    let start = DispatchTime(uptimeNanoseconds: 1_000_000_000)
+    let deadlines = Mutex<[DispatchTime]>([])
+    layer.gpuWait = MetalTextLayer.GPUWait(
+        now: { start },
+        wait: { _, deadline in
+            deadlines.withLock { $0.append(deadline) }
+            return .timedOut
+        }
+    )
+    defer {
+        layer.gpuWait = .system
     }
     let drawCount = layer.drawCount
     let timeoutCount = MetalTextLayer.gpuWaitTimeoutCount
 
-    let clock = ContinuousClock()
-    let start = clock.now
-    busyWork.commit()
     hosted.scrollView.contentOffset.y = 600
     CATransaction.flush()
-    let wait = clock.now - start
-    #expect(busyWork.status != .completed)
-    #expect(wait < .milliseconds(100))
+    #expect(deadlines.withLock { $0 } == [start + MetalTextLayer.gpuWaitTimeout])
     #expect(layer.drawCount == drawCount + 1)
     #expect(layer.frame.minY == 400)
     #expect(MetalTextLayer.gpuWaitTimeoutCount == timeoutCount + 1)
-    for await _ in busyWorkCompletion {}
 }
 
 @MainActor
@@ -847,22 +848,4 @@ private func loadSharedGlyphRenderer() async throws {
             continuation.resume()
         }
     }
-}
-
-@MainActor
-private func makeBusyWork(
-    on commandQueue: any MTLCommandQueue,
-    fills: Int
-) throws -> any MTLCommandBuffer {
-    let length = 64 << 20
-    let buffer = try #require(
-        commandQueue.device.makeBuffer(length: length, options: .storageModePrivate)
-    )
-    let commandBuffer = try #require(commandQueue.makeCommandBuffer())
-    let encoder = try #require(commandBuffer.makeBlitCommandEncoder())
-    for index in 0..<fills {
-        encoder.fill(buffer: buffer, range: 0..<length, value: UInt8(truncatingIfNeeded: index))
-    }
-    encoder.endEncoding()
-    return commandBuffer
 }

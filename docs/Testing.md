@@ -96,6 +96,7 @@ The documents are synthetic. Each scenario lays out its finished messages in the
 | `stream-table` | Streams a table of 50 rows and 8 columns |
 | `scroll-transcript` | Scrolls down and back up through 200 finished messages at 2,400 points per second, after laying them out in the background |
 | `scroll-transcript-cold` | Scrolls through the same messages, each laid out only once the collection view prefetches or shows it |
+| `fling-transcript` | Flings through the same messages, laid out the same way. Each fling starts at 10,000 points per second and slows down at a scroll view's normal deceleration rate until it drops below 100 points per second. The flings turn at each end of the conversation |
 | `scroll-long` | Scrolls down and back up through the finished 318 KB reply |
 | `open-long-swiftui` | Opens the finished 318 KB reply below a short question in a SwiftUI scroll view that shows its end |
 | `open-tables-swiftui` | Opens a finished reply of 349 KB of release notes with tables and links the same way |

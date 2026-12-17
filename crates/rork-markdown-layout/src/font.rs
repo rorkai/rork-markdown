@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::hash::{Hash, Hasher};
+use std::ops::RangeInclusive;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use read_fonts::model::{self, Blob, Source};
@@ -19,6 +20,7 @@ use read_fonts::tables::cmap::{
 };
 use read_fonts::tables::colr::{Colr, Paint};
 use read_fonts::tables::gpos::Gpos;
+use read_fonts::tables::head::Flags;
 use read_fonts::tables::name::MacRomanMapping;
 use read_fonts::tables::sbix::{Sbix, Strike};
 use read_fonts::types::{GlyphId, Offset32, Tag};
@@ -111,6 +113,17 @@ pub struct Font {
     unpositioned_default: Arc<OnceLock<Option<model::Font>>>,
     /// The font at its own point on the variation axes with no `GPOS` lookups.
     unpositioned: Arc<OnceLock<Option<model::Font>>>,
+    /// The ASCII characters that [`Self::shows`] holds, one bit each, read once because fallback
+    /// asks about every character of a paragraph.
+    ascii: u128,
+    /// The ranges of code points that [`Self::with_character_set`] limits the font to, sorted,
+    /// apart and not touching, or `None` when the character map alone decides.
+    character_set: Option<Arc<[(u32, u32)]>>,
+    /// Whether the font has a table that [`Self::is_color_glyph`] reads, which its variations
+    /// share.
+    color_tables: Arc<OnceLock<bool>>,
+    /// Whether the `head` table marks the font as a last-resort font.
+    last_resort: bool,
 }
 
 /// The tables that the platform gives a font. Each read-fonts model of the font reads them here,
@@ -241,12 +254,87 @@ impl Font {
             .tables()
             .cmap()
             .map_or(Subtable::Unread, |cmap| subtable(&cmap));
-        Ok(Self {
+        let last_resort = font
+            .tables()
+            .head()
+            .is_ok_and(|head| head.flags().contains(Flags::LAST_RESORT_FONT));
+        let mut font = Self {
             model: font,
             subtable,
             tables,
             unpositioned_default: Arc::default(),
             unpositioned: Arc::default(),
+            ascii: 0,
+            character_set: None,
+            color_tables: Arc::default(),
+            last_resort,
+        };
+        font.ascii = font.read_ascii();
+        Ok(font)
+    }
+
+    /// Returns this font limited to the characters that `ranges` hold, as Core Text limits a font
+    /// whose descriptor holds a character set to the characters of that set.
+    ///
+    /// Each range holds the code points from its start to its end, both included, and the ranges
+    /// can come in any order and overlap. With no ranges, the font shows no character. A
+    /// character outside them takes its glyph from another font when the layout falls back,
+    /// although the character map gives it one. Shaping still reads the character map. The new
+    /// font shares this font's tables.
+    ///
+    /// On iOS, Core Text gives such sets to fonts that it picks for fallback, and a set can leave
+    /// out a character that the font's character map gives a glyph, such as ㊗ in the font that
+    /// it picks for 漢 (iOS 27.2 simulator, 2026-12-17).
+    #[must_use]
+    pub fn with_character_set(&self, ranges: &[RangeInclusive<u32>]) -> Self {
+        let mut sorted: Vec<(u32, u32)> = ranges
+            .iter()
+            .filter(|range| range.start() <= range.end())
+            .map(|range| (*range.start(), *range.end()))
+            .collect();
+        sorted.sort_unstable();
+        let mut merged: Vec<(u32, u32)> = Vec::with_capacity(sorted.len());
+        for (start, end) in sorted {
+            match merged.last_mut() {
+                Some(last) if start <= last.1.saturating_add(1) => last.1 = last.1.max(end),
+                _ => merged.push((start, end)),
+            }
+        }
+        let mut font = self.clone();
+        font.character_set = Some(merged.into());
+        font.ascii = font.read_ascii();
+        font
+    }
+
+    /// Returns the ASCII characters that [`Self::shows`] holds, one bit each.
+    fn read_ascii(&self) -> u128 {
+        (0..128_u8)
+            .map(char::from)
+            .filter(|&character| {
+                self.in_character_set(character) && self.glyph(character).is_some()
+            })
+            .fold(0, |ascii, character| ascii | 1 << u32::from(character))
+    }
+
+    /// Returns whether Core Text shows `character` with this font, which needs a glyph from
+    /// [`Self::glyph`] and, in a font that [`Self::with_character_set`] limits, a character of
+    /// that set.
+    pub(crate) fn shows(&self, character: char) -> bool {
+        match u8::try_from(character) {
+            Ok(byte) if byte < 128 => self.ascii & 1 << byte != 0,
+            _ => self.in_character_set(character) && self.glyph(character).is_some(),
+        }
+    }
+
+    /// Returns whether `character` lies in the set that [`Self::with_character_set`] limits this
+    /// font to, which is true of every character when it limits the font to none.
+    pub(crate) fn in_character_set(&self, character: char) -> bool {
+        self.character_set.as_ref().is_none_or(|ranges| {
+            let code_point = u32::from(character);
+            let index = ranges.partition_point(|&(_, end)| end < code_point);
+            ranges
+                .get(index)
+                .is_some_and(|&(start, _)| start <= code_point)
         })
     }
 
@@ -365,6 +453,53 @@ impl Font {
             })
     }
 
+    /// Returns whether a format 4 symbol subtable gives `character` the glyph of a stand-in that it
+    /// does not list under the code that Core Text reads for `character`, which lies 0xF000 higher
+    /// for a character up to U+00FF and is the stand-in's own code otherwise.
+    ///
+    /// TextKit 2 gives the empty line after a paragraph the line end's font when the paragraph
+    /// holds such a character. Wingdings draws U+2010 with the glyph that its symbol subtable lists
+    /// at 0xF02D for U+002D, and the empty line after U+2010 takes the line end's font, while it
+    /// keeps Wingdings after U+002D itself. U+00A0 keeps the font when the subtable lists the space
+    /// at 0xF020 and loses it when the subtable lists the space only at 0x0020. A stand-in that an
+    /// ordinary subtable lists, such as U+002D for U+2010 in Athelas, keeps the font. All of this
+    /// was observed on macOS 27.0.1 (2026-12-17).
+    pub(crate) fn stands_in_unlisted(&self, character: char) -> bool {
+        let Subtable::Symbol(index) = self.subtable else {
+            return false;
+        };
+        let code = u32::from(character);
+        let listed = if code <= 0xFF {
+            char::from_u32(code | 0xF000)
+        } else {
+            Some(character)
+        };
+        if listed
+            .and_then(|listed| self.mapped_glyph(listed))
+            .is_some()
+        {
+            return false;
+        }
+        let shift = if code <= 0xFF { 0xF000 } else { 0 };
+        stand_ins(character)
+            .iter()
+            .find(|stand_in| self.stand_in_glyph(**stand_in).is_some())
+            .is_some_and(|stand_in| {
+                self.symbol_entry(index, u32::from(*stand_in) | shift)
+                    .is_none()
+            })
+    }
+
+    /// Returns the glyph that the symbol subtable of record `index` lists at `code` itself.
+    fn symbol_entry(&self, index: usize, code: u32) -> Option<GlyphId> {
+        let cmap = self.model.tables().cmap().ok()?;
+        let record = cmap.encoding_records().get(index)?;
+        let subtable = record.subtable(cmap.offset_data()).ok()?;
+        subtable
+            .map_codepoint(code)
+            .filter(|glyph| *glyph != GlyphId::NOTDEF)
+    }
+
     /// Returns the glyph that the character map gives `stand_in` when Core Text draws it in
     /// place of another character, which it reads the way `CTFontGetGlyphsForCharacters` does.
     fn stand_in_glyph(&self, stand_in: char) -> Option<u16> {
@@ -399,14 +534,10 @@ impl Font {
                 truncated_glyph(cmap.offset_data(), record.subtable_offset(), character)?
             }
             Subtable::Symbol(index) => {
-                let cmap = self.model.tables().cmap().ok()?;
-                let record = cmap.encoding_records().get(*index)?;
-                let subtable = record.subtable(cmap.offset_data()).ok()?;
                 let code = u32::from(character);
-                let glyph = subtable
-                    .map_codepoint(code)
-                    .filter(|glyph| *glyph != GlyphId::NOTDEF)
-                    .or_else(|| (code <= 0xFF).then(|| subtable.map_codepoint(code | 0xF000))?)?;
+                let glyph = self.symbol_entry(*index, code).or_else(|| {
+                    (code <= 0xFF).then(|| self.symbol_entry(*index, code | 0xF000))?
+                })?;
                 (glyph, Codes::Narrow)
             }
             Subtable::Macintosh(macintosh) => {
@@ -437,6 +568,10 @@ impl Font {
             tables: Arc::clone(&self.tables),
             unpositioned_default: Arc::clone(&self.unpositioned_default),
             unpositioned: Arc::default(),
+            ascii: self.ascii,
+            character_set: self.character_set.clone(),
+            color_tables: Arc::clone(&self.color_tables),
+            last_resort: self.last_resort,
         }
     }
 
@@ -574,6 +709,25 @@ impl Font {
                 .colr()
                 .is_ok_and(|colr| has_colr_layers(&colr, GlyphId::from(glyph)))
             || self.has_svg_document(glyph)
+    }
+
+    /// Returns whether the `head` table marks the font as a last-resort font, whose glyphs stand
+    /// for whole ranges of characters instead of showing any one of them, as Apple's `LastResort`
+    /// font marks itself.
+    pub(crate) fn is_last_resort(&self) -> bool {
+        self.last_resort
+    }
+
+    /// Returns whether the font has a table that can make a glyph a color glyph, so that
+    /// [`Self::is_color_glyph`] is false for every glyph when it has none.
+    pub(crate) fn has_color_tables(&self) -> bool {
+        *self.color_tables.get_or_init(|| {
+            let tables = self.model.tables();
+            tables.sbix().is_ok()
+                || tables.cbdt().is_ok()
+                || tables.colr().is_ok()
+                || tables.svg().is_ok()
+        })
     }
 
     /// Returns whether the font has an image for `glyph` in its `sbix` or `CBDT` table, as

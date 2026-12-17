@@ -84,7 +84,11 @@
 //!   the matrix's d, so a font flipped upside down never qualifies, although its line is as high
 //!   as the unflipped font's. A 16-point font halved vertically qualifies, and a 7.99-point font
 //!   does not.
-//! - The font maps each of those characters, apart from U+00AD and the control characters.
+//! - The font maps each of those characters, apart from U+00AD and the control characters, or a
+//!   stand-in for it. A format 4 symbol subtable has to list the stand-in under the code that Core
+//!   Text reads for the character, which lies 0xF000 higher for a character up to U+00FF. So the
+//!   space at 0xF020 stands in for U+00A0, while U+002D stands in for U+2010 only at 0x002D, and
+//!   Wingdings, which lists it at 0xF02D, gives U+2010 no font for the empty line.
 //! - None of them is a tab, a mark or an unassigned code point.
 //! - None of them lies above U+FFFF.
 //! - None of them lies from U+0590 to U+1CFF or from U+A4D0 to U+ABFF unless it is punctuation or
@@ -110,8 +114,6 @@
 //!
 //! - A character before the line end is drawn as more than one glyph, as the system font draws
 //!   U+0132 and U+FB01.
-//! - The font lacks a character and draws a stand-in for it, as Wingdings draws U+2010 and U+2011
-//!   with the glyph of U+002D.
 //! - The font attaches a glyph to the one before it, as Arial attaches the glyph of U+02DE to that
 //!   of `a`.
 //! - The text is underlined or struck through, which a text style does not tell the layout.
@@ -133,8 +135,10 @@
 //! before it grows by the difference, rounded up to a whole point, and that height lies above
 //! its glyphs, so the ink of two lines does not overlap.
 //!
-//! Every character takes the font of its style run, so a character that the font lacks shapes to
-//! the missing glyph.
+//! [`Typesetter::lay_out`] gives every character the font of its style run, so a character that
+//! the font lacks shapes to the missing glyph. [`Typesetter::lay_out_with_fallback`] gives a
+//! grapheme cluster that the font of its run cannot show a font that the platform picks, as
+//! TextKit's font fixing does.
 //!
 //! A tab moves the pen to the next of TextKit's default tab stops, which lie every 28 points from
 //! the start of the line up to 336 points, measured in the paragraph's direction. As in TextKit 2,
@@ -182,9 +186,11 @@
 //! line end, the minimum line height, the tolerance of the width and the tab stops were observed on
 //! macOS 27.0.1 on 2026-12-17.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::hash::{BuildHasherDefault, Hasher};
+use std::mem;
 use std::ops::Range;
 
 use icu_properties::props::{
@@ -197,6 +203,10 @@ use read_fonts::types::{F48Dot16, GlyphId};
 use crate::analysis::{Analysis, Analyzer};
 use crate::display_list::{
     Glyph, Line, LineGroupContents, MAX_GLYPHS, MAX_LINES, Run, WritingDirection,
+};
+use crate::fallback::{
+    Fallback, FallbackCache, FallbackProvider, FixedFonts, covers, covers_character,
+    covers_with_selectors, fits, is_variation_selector, maps,
 };
 use crate::font::Font;
 use crate::shape::{
@@ -219,7 +229,7 @@ pub struct StyleRun {
 /// How the lines of a paragraph fill its width and stack, as an `NSParagraphStyle` sets them in
 /// TextKit.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ParagraphStyle {
+pub struct ParagraphStyle<'a> {
     /// The width in points that lines break to fit, or infinity for lines that end only where a
     /// line must end, such as after a line feed, or before a tab past the last tab stop.
     pub width: f32,
@@ -230,17 +240,21 @@ pub struct ParagraphStyle {
     pub minimum_line_height: f32,
     /// The space in points between the bottom of one line box and the top of the next.
     pub line_spacing: f32,
+    /// The paragraph's language as a BCP 47 tag, such as `"en"` or `"zh-Hans"`, or `None` when it
+    /// is not known. Fallback gives it to the [`FallbackProvider`], and shaping does not use it.
+    pub language: Option<&'a str>,
 }
 
-impl Default for ParagraphStyle {
-    /// Returns a style with an infinite width, no minimum line height and no line spacing, which
-    /// gives each paragraph the direction of its first strong character.
+impl Default for ParagraphStyle<'_> {
+    /// Returns a style with an infinite width, no minimum line height, no line spacing and no
+    /// language, which gives each paragraph the direction of its first strong character.
     fn default() -> Self {
         Self {
             width: f32::INFINITY,
             direction: None,
             minimum_line_height: 0.0,
             line_spacing: 0.0,
+            language: None,
         }
     }
 }
@@ -355,6 +369,8 @@ pub struct Typesetter {
     next_hanging: u32,
     suffix: Suffix,
     following: Option<Following>,
+    runs: Vec<StyleRun>,
+    refits: Vec<(Range<u32>, u16)>,
 }
 
 impl Typesetter {
@@ -401,32 +417,122 @@ impl Typesetter {
         text: &str,
         runs: &[StyleRun],
         fonts: &[FontInstance],
-        style: &ParagraphStyle,
+        style: &ParagraphStyle<'_>,
+        line_groups: &mut Vec<LineGroupContents>,
+    ) -> Result<(), Error> {
+        let mut fonts = FixedFonts(fonts);
+        let mut fallback = Fallback {
+            provider: &mut fonts,
+            cache: None,
+            language: style.language,
+        };
+        self.lay_out_runs(text, runs, &mut fallback, style, line_groups)
+    }
+
+    /// Lays out a paragraph as [`Self::lay_out`] does, but gives each grapheme cluster that the
+    /// font of its style run cannot show a font that `provider` picks.
+    ///
+    /// The fonts are those that `provider` holds. Clusters take their fonts in order, as TextKit's
+    /// font fixing gives them, and the [`fallback`](crate::fallback) module defines when a font
+    /// covers a cluster or fits its presentation, and what more a font that a cluster keeps
+    /// needs. A cluster keeps the font of its run when that font covers it. Otherwise it keeps the
+    /// font of the cluster before it when all of these hold.
+    ///
+    /// - Both clusters have the same font in their runs.
+    /// - The run's font has no glyph for the cluster's first character.
+    /// - The cluster holds no variation selector, and the earlier cluster does not end with one.
+    /// - The earlier cluster took a fallback font that covers this one.
+    ///
+    /// Otherwise the cluster takes the font for it on its own, which `cache` keeps for the run's
+    /// font, `style.language` and the cluster's text, unless the cluster is longer than 64 bytes.
+    /// That font is the first of these that exists, and finding it asks the provider once, so a
+    /// cluster that `cache` does not keep asks it again each time the layout needs its font.
+    ///
+    /// 1. The font that the provider picks, when it covers the whole cluster or is a last-resort
+    ///    font.
+    /// 2. The first font that covers the cluster among the first 256 of the run font's cascade
+    ///    list.
+    /// 3. The font that the provider picked in the first step, although it does not cover the
+    ///    whole cluster.
+    /// 4. The run's font.
+    ///
+    /// After shaping, a cluster whose glyphs hold the missing glyph, glyph 0, or do not fit its
+    /// presentation takes the font for it on its own, and keeps it whatever its glyphs in that
+    /// font are. When that changes a font, the other clusters take their fonts again by the rules
+    /// above, so that a cluster keeps a font from the cluster before it only when that cluster
+    /// ends up with it, and the text is shaped and checked again. When that check finds more such
+    /// clusters, only they take the fonts for them on their own, and the text is shaped a third
+    /// and last time, so the work stays linear in the length of the text. The glyph runs of the
+    /// display list name the fonts that the clusters took, and a line box holds the metrics of
+    /// those fonts.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::lay_out`], for the fonts that the clusters took. A point size
+    /// that is negative or not finite in the font of a run returns [`Error::InvalidPointSize`]
+    /// even when every cluster of the run takes another font.
+    pub fn lay_out_with_fallback(
+        &mut self,
+        text: &str,
+        runs: &[StyleRun],
+        provider: &mut dyn FallbackProvider,
+        cache: &FallbackCache,
+        style: &ParagraphStyle<'_>,
+        line_groups: &mut Vec<LineGroupContents>,
+    ) -> Result<(), Error> {
+        let mut fallback = Fallback {
+            provider,
+            cache: Some(cache),
+            language: style.language,
+        };
+        self.lay_out_runs(text, runs, &mut fallback, style, line_groups)
+    }
+
+    /// Lays out a paragraph with the fonts of `fallback`, and empties `line_groups` after an
+    /// error.
+    fn lay_out_runs(
+        &mut self,
+        text: &str,
+        runs: &[StyleRun],
+        fallback: &mut Fallback<'_>,
+        style: &ParagraphStyle<'_>,
         line_groups: &mut Vec<LineGroupContents>,
     ) -> Result<(), Error> {
         line_groups.clear();
-        let laid_out = self.lay_out_lines(text, runs, fonts, style, line_groups);
+        let mut taken = mem::take(&mut self.runs);
+        let laid_out = self.lay_out_lines(text, runs, &mut taken, fallback, style, line_groups);
+        self.runs = taken;
         if laid_out.is_err() {
             line_groups.clear();
         }
         laid_out
     }
 
+    /// Lays out a paragraph whose style runs are `given`, after writing to `runs` the runs with
+    /// the fonts that its grapheme clusters take.
     fn lay_out_lines(
         &mut self,
         text: &str,
-        runs: &[StyleRun],
-        fonts: &[FontInstance],
-        style: &ParagraphStyle,
+        given: &[StyleRun],
+        runs: &mut Vec<StyleRun>,
+        fallback: &mut Fallback<'_>,
+        style: &ParagraphStyle<'_>,
         line_groups: &mut Vec<LineGroupContents>,
     ) -> Result<(), Error> {
         let length = u32::try_from(text.len()).map_err(|_| Error::TextTooLong)?;
         check_style(style)?;
-        check_runs(text, runs, fonts)?;
+        check_runs(text, given, fallback.provider.fonts().len())?;
+        let fonts = fallback.provider.fonts();
+        if given.iter().any(|run| {
+            let size = fonts[usize::from(run.font)].point_size;
+            !size.is_finite() || size < 0.0
+        }) {
+            return Err(Error::InvalidPointSize);
+        }
         self.analyzer
             .analyze(text, style.direction, &mut self.analysis)
             .map_err(|_| Error::TextTooLong)?;
-        if runs
+        if given
             .iter()
             .any(|run| !self.analysis.is_grapheme_boundary(run.range.end))
         {
@@ -436,8 +542,29 @@ impl Typesetter {
         self.tabs
             .extend(text.match_indices('\t').map(|(index, _)| offset_of(index)));
         self.find_content_ends(text, length);
-        self.itemize(text, runs, fonts, length);
-        self.shape_items(text, fonts, length)?;
+        self.glyph_info.clear();
+        runs.clear();
+        if fallback.cache.is_some() {
+            self.fall_back(text, given, &[], runs, fallback);
+        } else {
+            runs.extend_from_slice(given);
+        }
+        self.itemize(text, runs, fallback.provider.fonts(), length);
+        self.shape_items(text, fallback.provider.fonts(), length)?;
+        self.refits.clear();
+        if fallback.cache.is_some() && self.refit(text, given, fallback) {
+            runs.clear();
+            self.fall_back(text, given, &self.refits, runs, fallback);
+            self.itemize(text, runs, fallback.provider.fonts(), length);
+            self.shape_items(text, fallback.provider.fonts(), length)?;
+            if self.refit(text, given, fallback) {
+                give_fixed_fonts(runs, &self.refits);
+                self.itemize(text, runs, fallback.provider.fonts(), length);
+                self.shape_items(text, fallback.provider.fonts(), length)?;
+            }
+        }
+        let fonts = fallback.provider.fonts();
+        let runs: &[StyleRun] = runs;
         self.find_endable();
         self.end_widths.clear();
         self.next_mandatory = 0;
@@ -449,7 +576,6 @@ impl Typesetter {
         self.window = None;
         self.hyphens.clear();
         self.hyphens.resize(fonts.len(), None);
-        self.glyph_info.clear();
         let mut writer = Writer {
             groups: line_groups,
             text_start: 0,
@@ -513,6 +639,166 @@ impl Typesetter {
         }
         record(length, content_end, &mut self.content_ends);
         self.content_ends.push(content_end);
+    }
+
+    /// Writes to `runs` the runs of `given` with the fonts that their grapheme clusters take before
+    /// shaping, as [`Self::lay_out_with_fallback`] describes, except that each grapheme cluster
+    /// in `fixed` takes the font given with it. `fixed` holds whole grapheme clusters in the order
+    /// of the text.
+    fn fall_back(
+        &self,
+        text: &str,
+        given: &[StyleRun],
+        fixed: &[(Range<u32>, u16)],
+        runs: &mut Vec<StyleRun>,
+        fallback: &mut Fallback<'_>,
+    ) {
+        let mut fixed = fixed.iter().peekable();
+        let mut previous: Option<(u16, u16)> = None;
+        for run in given {
+            let mut start = run.range.start;
+            while start < run.range.end {
+                if let Some((range, font)) = fixed.next_if(|(range, _)| range.start == start) {
+                    push_run(runs, range.clone(), *font, run.style);
+                    previous = Some((run.font, *font));
+                    start = range.end;
+                    continue;
+                }
+                let limit = fixed
+                    .peek()
+                    .map_or(run.range.end, |(range, _)| range.start.min(run.range.end));
+                let covered =
+                    self.covered_ascii_end(text, start, limit, fallback.instance(run.font));
+                if covered > start {
+                    push_run(runs, start..covered, run.font, run.style);
+                    previous = Some((run.font, run.font));
+                    start = covered;
+                    continue;
+                }
+                let end = self.next_grapheme_boundary(start, run.range.end);
+                let cluster = &text[bytes(&(start..end))];
+                let base_font = &fallback.instance(run.font).font;
+                let font = if covers_with_selectors(base_font, cluster) {
+                    run.font
+                } else {
+                    let may_keep = cluster.chars().next().is_some_and(|c| !maps(base_font, c))
+                        && !cluster.chars().any(is_variation_selector)
+                        && !ends_with_selector(text, start);
+                    match previous {
+                        Some((base, font))
+                            if base == run.font
+                                && may_keep
+                                && covers(&fallback.instance(font).font, cluster) =>
+                        {
+                            font
+                        }
+                        _ => fallback.alone(run.font, cluster),
+                    }
+                };
+                previous = Some((run.font, font));
+                push_run(runs, start..end, font, run.style);
+                start = end;
+            }
+        }
+    }
+
+    /// Returns the end of the grapheme clusters from `start` that hold only ASCII characters that
+    /// `instance` covers, before `limit`.
+    fn covered_ascii_end(
+        &self,
+        text: &str,
+        start: u32,
+        limit: u32,
+        instance: &FontInstance,
+    ) -> u32 {
+        let mut end = start;
+        for &byte in &text.as_bytes()[bytes(&(start..limit))] {
+            if !byte.is_ascii() || !covers_character(&instance.font, char::from(byte)) {
+                break;
+            }
+            end += 1;
+        }
+        while end > start && !self.analysis.is_grapheme_boundary(end) {
+            end -= 1;
+        }
+        end
+    }
+
+    /// Adds to `self.refits` each grapheme cluster that it does not hold yet and whose glyphs
+    /// hold the missing glyph or do not fit its presentation, with the font for it on its own, and
+    /// returns whether one of them takes a font that it was not shaped in.
+    ///
+    /// Shaping can split a grapheme cluster, as it keeps a zero width non-joiner in a cluster of
+    /// its own, so the glyphs of a grapheme cluster count together.
+    fn refit(&mut self, text: &str, given: &[StyleRun], fallback: &mut Fallback<'_>) -> bool {
+        let found = self.refits.len();
+        let fonts = fallback.provider.fonts();
+        let starts = GraphemeStarts::new(&self.analysis);
+        for item in &self.items {
+            let instance = &fonts[usize::from(item.font)];
+            let glyphs = &self.glyphs[item.glyphs.clone()];
+            if !instance.font.has_color_tables()
+                && text.as_bytes()[bytes(&item.range)].is_ascii()
+                && glyphs.iter().all(|glyph| glyph.id != 0)
+            {
+                continue;
+            }
+            let shaped_end = line_break_start(text, &item.range);
+            let right_to_left = is_right_to_left(item.level);
+            let mut clusters = glyphs
+                .chunk_by(|a, b| {
+                    a.cluster == b.cluster
+                        || starts.of(a.cluster.max(b.cluster)) <= a.cluster.min(b.cluster)
+                })
+                .peekable();
+            let mut after = shaped_end;
+            while let Some(glyphs) = clusters.next() {
+                let start = glyphs
+                    .first()
+                    .map_or(item.range.start, |glyph| starts.of(glyph.cluster));
+                let end = if right_to_left {
+                    after
+                } else {
+                    clusters
+                        .peek()
+                        .and_then(|next| next.first())
+                        .map_or(shaped_end, |glyph| starts.of(glyph.cluster))
+                };
+                after = start;
+                let missing = glyphs.iter().any(|glyph| glyph.id == 0);
+                let color = instance.font.has_color_tables()
+                    && glyphs.iter().any(|glyph| {
+                        glyph_info(&mut self.glyph_info, instance, item.font, glyph.id).color
+                    });
+                if !missing && !color && text.as_bytes()[bytes(&(start..end))].is_ascii() {
+                    continue;
+                }
+                let mut grapheme = start;
+                while grapheme < end {
+                    let grapheme_end = (grapheme + 1..end)
+                        .find(|&offset| self.analysis.is_grapheme_boundary(offset))
+                        .unwrap_or(end);
+                    let cluster = &text[bytes(&(grapheme..grapheme_end))];
+                    let fixed = self.refits[..found]
+                        .binary_search_by_key(&grapheme, |(range, _)| range.start)
+                        .is_ok();
+                    if !fixed && (missing || !fits(color, cluster)) {
+                        self.refits.push((grapheme..grapheme_end, item.font));
+                    }
+                    grapheme = grapheme_end;
+                }
+            }
+        }
+        let mut changed = false;
+        for (range, font) in &mut self.refits[found..] {
+            let base = given[given.partition_point(|run| run.range.end <= range.start)].font;
+            let alone = fallback.alone(base, &text[bytes(range)]);
+            changed |= alone != *font;
+            *font = alone;
+        }
+        self.refits.sort_unstable_by_key(|(range, _)| range.start);
+        self.refits.dedup_by_key(|(range, _)| range.start);
+        changed
     }
 
     /// Splits the text into items, each with one style run, one level run and one script run,
@@ -3796,6 +4082,7 @@ fn keeps_font_before_line_end(font: &Font, character: char) -> bool {
     }
     character <= '\u{FFFF}'
         && font.glyph(character).is_some()
+        && !font.stands_in_unlisted(character)
         && !(GeneralCategoryGroup::Mark.contains(category)
             || category == GeneralCategory::Unassigned
             || matches!(
@@ -3915,11 +4202,86 @@ fn hangs(character: char) -> bool {
 }
 
 /// Whether a character always ends the line it stands on, as a line feed does.
-fn ends_line(character: char) -> bool {
+pub(crate) fn ends_line(character: char) -> bool {
     matches!(
         character,
         '\n' | '\u{0B}' | '\u{0C}' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}'
     )
+}
+
+/// Finds where the grapheme cluster that holds an offset starts, and remembers the cluster it
+/// found last, so that offsets that move through the text in one direction take time linear in
+/// the distance they move.
+struct GraphemeStarts<'a> {
+    analysis: &'a Analysis,
+    /// A grapheme boundary and an offset after it, with no boundary between them.
+    known: Cell<(u32, u32)>,
+}
+
+impl<'a> GraphemeStarts<'a> {
+    fn new(analysis: &'a Analysis) -> Self {
+        Self {
+            analysis,
+            known: Cell::new((0, 0)),
+        }
+    }
+
+    /// Returns where the grapheme cluster that holds the character at `offset` starts.
+    fn of(&self, offset: u32) -> u32 {
+        if self.analysis.is_grapheme_boundary(offset) {
+            return offset;
+        }
+        let (start, end) = self.known.get();
+        if (start..=end).contains(&offset) {
+            return start;
+        }
+        let floor = if offset > end { end + 1 } else { 0 };
+        let found = (floor..=offset)
+            .rev()
+            .find(|&boundary| self.analysis.is_grapheme_boundary(boundary))
+            .unwrap_or(start);
+        self.known.set((found, offset));
+        found
+    }
+}
+
+/// Returns whether the character before `offset` is a variation selector.
+fn ends_with_selector(text: &str, offset: u32) -> bool {
+    text[..index(offset)]
+        .chars()
+        .next_back()
+        .is_some_and(is_variation_selector)
+}
+
+/// Gives each grapheme cluster in `fixed` the font given with it, and keeps the fonts of the rest
+/// of `runs`. `fixed` holds whole grapheme clusters in the order of the text, and each lies inside
+/// one run.
+fn give_fixed_fonts(runs: &mut Vec<StyleRun>, fixed: &[(Range<u32>, u16)]) {
+    let mut fixed = fixed.iter().peekable();
+    for run in mem::take(runs) {
+        let mut start = run.range.start;
+        while let Some((range, font)) = fixed.next_if(|(range, _)| range.start < run.range.end) {
+            if start < range.start {
+                push_run(runs, start..range.start, run.font, run.style);
+            }
+            push_run(runs, range.clone(), *font, run.style);
+            start = range.end;
+        }
+        if start < run.range.end {
+            push_run(runs, start..run.range.end, run.font, run.style);
+        }
+    }
+}
+
+/// Adds a run for the text in `range` to `runs`, joining it to the last run when that run ends
+/// where it starts and has the same font and style.
+fn push_run(runs: &mut Vec<StyleRun>, range: Range<u32>, font: u16, style: u16) {
+    match runs.last_mut() {
+        Some(last) if last.range.end == range.start && (last.font, last.style) == (font, style) => {
+            last.range.end = range.end;
+        }
+        _ => runs.push(StyleRun { range, font, style }),
+    }
 }
 
 /// Whether TextKit 2 adds an empty line after `character` when it ends the text.
@@ -4050,13 +4412,13 @@ fn check_style(style: &ParagraphStyle) -> Result<(), Error> {
     }
 }
 
-fn check_runs(text: &str, runs: &[StyleRun], fonts: &[FontInstance]) -> Result<(), Error> {
+fn check_runs(text: &str, runs: &[StyleRun], fonts: usize) -> Result<(), Error> {
     let mut expected = 0;
     for run in runs {
         let valid = run.range.start == expected
             && run.range.end > run.range.start
             && text.is_char_boundary(index(run.range.end))
-            && usize::from(run.font) < fonts.len();
+            && usize::from(run.font) < fonts;
         if !valid {
             return Err(Error::InvalidRuns);
         }
