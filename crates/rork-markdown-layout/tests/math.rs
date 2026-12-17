@@ -10,22 +10,30 @@
 //!   in a single entry rather than moving every glyph after it.
 //! - The top and bottom of the ink of each token, the element of MathML that holds a glyph's
 //!   character.
+//! - The edges of each rule that the page can work out.
+//!
+//! WebKit draws a radical sign itself, without an element of its own, so the comparison leaves
+//! the module's radical signs out. WebKit draws the rules of fractions and radicals itself too, so
+//! the page works out each edge of such a rule that MathML Core fixes from the boxes that WebKit
+//! gives the elements around it. The rules of `\overline` and `\underline` are borders, whose
+//! edges WebKit gives.
 //!
 //! Every difference beyond 0.002 em has to be a line of `tests/math/differences.txt`, which gives
-//! its size and a [`Reason`] where TeX's rules, which the module follows, and MathML Core's as
-//! WebKit applies them place the glyph differently.
+//! its size and a [`Reason`], such as a rule where TeX, which the module follows, and MathML Core
+//! as WebKit applies it place a glyph differently.
 //!
 //! `tests/math/gecko.txt` and `tests/math/chromium.txt` record the same measurements in Gecko and
 //! Chromium. The module is not held to them, but the report of a difference from WebKit that
 //! `differences.txt` does not list gives theirs beside it, so whoever lists it sees whether the
 //! other engines draw the glyph as WebKit does.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use read_fonts::model;
+use read_fonts::tables::math::StretchAxis;
 use read_fonts::types::GlyphId;
 use read_fonts::{FontRef, TableProvider as _};
 use rork_markdown_layout::font::{Font, TableData};
@@ -34,6 +42,10 @@ use rork_markdown_math::{Formula, Mode};
 
 /// The point size of the layouts, whose em is 1,000 points.
 const POINT_SIZE: f32 = 1000.0;
+
+/// A formula whose radicand with its gap and rule is exactly as tall as the first radical sign
+/// of STIX Two Math, which WebKit build 2405 rounded past that sign on 2026-12-17.
+const SIGN_BOUNDARY: &str = r"$$\sqrt{(\gamma)}$$";
 
 /// How far in ems a measurement may stray from WebKit's, or from a known difference.
 const TOLERANCE: f64 = 0.002;
@@ -44,7 +56,8 @@ const TOLERANCE: f64 = 0.002;
 enum Reason {
     /// TeX adds a character's italic correction after it when the character has no subscript,
     /// which MathML Core never does, and moves a superscript right by the correction of its
-    /// character, which WebKit does not do either.
+    /// character, which WebKit does not do either. TeX also moves the limits of an operator
+    /// character apart by the correction, which MathML Core asks for and WebKit does not do.
     ItalicCorrection,
     /// `XeTeX` moves the subscript of an operator character left by the operator's italic
     /// correction in every style, and MathML Core only for a large operator in display style,
@@ -68,6 +81,39 @@ enum Reason {
     /// `XeTeX` with unicode-math shapes script style with the first alternates of the font's
     /// `ssty` feature and scriptscript style with the second, which WebKit does not apply.
     ScriptAlternates,
+    /// TeX puts the radicand in the middle of the room that a tall radical sign leaves, as rule
+    /// 11 of Appendix G does, so the rule sits at the top of the sign. MathML Core puts the rule
+    /// the gap above the radicand and lets the sign reach below it.
+    RadicalClearance,
+    /// TeX lowers an accent by the smaller of its base's height and `AccentBaseHeight`, as rule
+    /// 12 of Appendix G does with the x-height, and MathML Core puts the accent on top of its
+    /// base.
+    AccentHeight,
+    /// TeX puts the top accent attachment of an accent over that of the character it accents,
+    /// and MathML Core centers the accent over its base.
+    AccentAttachment,
+    /// The module draws a spacing accent such as U+005E as the combining mark that MathML Core
+    /// pairs with it, such as U+0302, and WebKit draws the spacing mark, whose origin and ink
+    /// differ.
+    AccentCharacter,
+    /// WebKit fits the box of a combining mark, which has no advance, to the mark's ink, so the
+    /// page measures the left of the ink as the mark's origin.
+    MarkOrigin,
+    /// TeX attaches the scripts of an accented character to the character, so the accent does
+    /// not raise a superscript, and MathML Core attaches them to the accented base.
+    AccentScripts,
+    /// The module shapes an accented character with the font's `dtls` feature, so the `i` of
+    /// `\dot{i}` has no dot of its own, which WebKit does not apply.
+    DotlessForms,
+    /// The module shapes an accent over a base taller than the font's
+    /// `FlattenedAccentBaseHeight` with the font's `flac` feature, which WebKit does not apply.
+    FlattenedAccents,
+    /// TeX places the limits of every op atom with the font's limit gaps, and MathML Core only
+    /// those of a large operator, placing other limits with the overbar and underbar gaps.
+    LimitGaps,
+    /// The module counts the `OverbarExtraAscender` above an overline in the overline's height,
+    /// which the border that the MathML draws the overline with leaves out.
+    OverbarAscender,
 }
 
 impl Reason {
@@ -82,6 +128,16 @@ impl Reason {
             "operator kerning" => Self::OperatorKerning,
             "operator space" => Self::OperatorSpace,
             "script alternates" => Self::ScriptAlternates,
+            "radical clearance" => Self::RadicalClearance,
+            "accent height" => Self::AccentHeight,
+            "accent attachment" => Self::AccentAttachment,
+            "accent character" => Self::AccentCharacter,
+            "mark origin" => Self::MarkOrigin,
+            "accent scripts" => Self::AccentScripts,
+            "dotless forms" => Self::DotlessForms,
+            "flattened accents" => Self::FlattenedAccents,
+            "limit gaps" => Self::LimitGaps,
+            "overbar ascender" => Self::OverbarAscender,
             _ => return Err(format!("{name:?} names no reason")),
         })
     }
@@ -164,6 +220,8 @@ struct Fonts {
     ascent: f64,
     /// The descent of the font's horizontal header as a positive length, in ems.
     descent: f64,
+    /// The glyphs of the radical sign and its vertical variants.
+    radical_signs: HashSet<u16>,
 }
 
 /// A glyph that an engine draws, with the x of its origin and its font size, both in ems.
@@ -183,6 +241,11 @@ struct Token {
     bottom: f64,
 }
 
+/// The edges of a rule that an engine draws, as its left, top, right and bottom in ems from the
+/// left edge of the formula's box and below its baseline, or `None` for an edge that the page
+/// could not work out.
+type Edges = [Option<f64>; 4];
+
 /// What an engine draws for one formula.
 #[derive(Debug, Default)]
 struct Reference {
@@ -190,6 +253,7 @@ struct Reference {
     width: f64,
     glyphs: Vec<Glyph>,
     tokens: Vec<Token>,
+    rules: Vec<Edges>,
 }
 
 /// Reads a file of this crate.
@@ -234,6 +298,7 @@ fn fonts() -> Result<Fonts, String> {
     let header = font.hhea().map_err(|error| error.to_string())?;
     let ascent = f64::from(header.ascender().to_i16()) / units_per_em;
     let descent = -f64::from(header.descender().to_i16()) / units_per_em;
+    let radical_signs = radical_signs(&font)?;
     let font = Font::from_tables(move |tag| tables.get(&tag).cloned())
         .map_err(|error| error.to_string())?;
     Ok(Fonts {
@@ -242,7 +307,33 @@ fn fonts() -> Result<Fonts, String> {
         units_per_em,
         ascent,
         descent,
+        radical_signs,
     })
+}
+
+/// Returns the glyph of U+221A SQUARE ROOT and those of its vertical variants.
+fn radical_signs(font: &FontRef<'_>) -> Result<HashSet<u16>, String> {
+    let sign = font
+        .cmap()
+        .map_err(|error| error.to_string())?
+        .map_codepoint('\u{221A}')
+        .and_then(|sign| u16::try_from(sign.to_u32()).ok())
+        .ok_or("STIX Two Math has no radical sign")?;
+    let variants = font
+        .math()
+        .and_then(|math| math.math_variants())
+        .map_err(|error| error.to_string())?;
+    let mut signs: HashSet<u16> = variants
+        .glyph_construction(GlyphId::from(sign), StretchAxis::Vertical)
+        .map_or_default(|construction| {
+            construction
+                .math_glyph_variant_records()
+                .iter()
+                .map(|record| record.variant_glyph().to_u16())
+                .collect()
+        });
+    signs.insert(sign);
+    Ok(signs)
 }
 
 /// Splits a formula of a list into its mode and its TeX, which sit between `$` delimiters, or
@@ -280,7 +371,7 @@ fn references(engine: Engine) -> Result<Vec<Reference>, String> {
     let mut references: Vec<Reference> = Vec::new();
     for line in text.lines().skip(1) {
         let fields: Vec<&str> = line.split(' ').collect();
-        let [kind @ ("box" | "glyph" | "ink"), rest @ ..] = fields.as_slice() else {
+        let [kind @ ("box" | "glyph" | "ink" | "rule"), rest @ ..] = fields.as_slice() else {
             references.push(Reference {
                 formula: line.to_owned(),
                 ..Reference::default()
@@ -299,6 +390,17 @@ fn references(engine: Engine) -> Result<Vec<Reference>, String> {
                 let [x, size] = numbers(line, rest)?;
                 reference.glyphs.push(Glyph { x, size });
             }
+            ("rule", [left, top, right, bottom]) => {
+                let mut edges = [None; 4];
+                for (edge, field) in edges.iter_mut().zip([left, top, right, bottom]) {
+                    if *field != "-" {
+                        let [value] = numbers(line, &[field])?;
+                        *edge = Some(value);
+                    }
+                }
+                reference.rules.push(edges);
+            }
+            ("rule", _) => return Err(format!("{line:?} does not hold four edges")),
             _ => {
                 let [top, bottom] = numbers(line, rest)?;
                 let first = reference
@@ -378,12 +480,26 @@ fn differences(
     layout: &FormulaLayout,
 ) -> Result<Vec<(String, f64)>, String> {
     let em = f64::from(POINT_SIZE);
-    if layout.glyphs.len() != reference.glyphs.len() {
+    let glyphs: Vec<MathGlyph> = layout
+        .glyphs
+        .iter()
+        .filter(|glyph| !fonts.radical_signs.contains(&glyph.id))
+        .cloned()
+        .collect();
+    if glyphs.len() != reference.glyphs.len() {
         return Err(format!(
-            "{} lays out {} glyphs, and {engine:?} draws {}",
+            "{} lays out {} glyphs besides radical signs, and {engine:?} draws {}",
             reference.formula,
-            layout.glyphs.len(),
+            glyphs.len(),
             reference.glyphs.len()
+        ));
+    }
+    if layout.rules.len() != reference.rules.len() {
+        return Err(format!(
+            "{} lays out {} rules, and {engine:?} draws {}",
+            reference.formula,
+            layout.rules.len(),
+            reference.rules.len()
         ));
     }
     let mut found = Vec::new();
@@ -398,7 +514,7 @@ fn differences(
         reference.width,
     );
     let mut previous = (0.0, 0.0);
-    for (index, (glyph, theirs)) in layout.glyphs.iter().zip(&reference.glyphs).enumerate() {
+    for (index, (glyph, theirs)) in glyphs.iter().zip(&reference.glyphs).enumerate() {
         let x = f64::from(glyph.x) / em;
         compare(
             format!("x of glyph {index}"),
@@ -412,9 +528,21 @@ fn differences(
         );
         previous = (x, theirs.x);
     }
+    for (index, (rule, theirs)) in layout.rules.iter().zip(&reference.rules).enumerate() {
+        let ours = [rule.x, rule.y, rule.x + rule.width, rule.y + rule.height];
+        let names = ["left", "top", "right", "bottom"];
+        for ((name, ours), theirs) in names.into_iter().zip(ours).zip(theirs) {
+            if let Some(theirs) = theirs {
+                compare(
+                    format!("{name} of rule {index}"),
+                    f64::from(ours) / em,
+                    *theirs,
+                );
+            }
+        }
+    }
     for token in &reference.tokens {
-        let glyphs = layout
-            .glyphs
+        let glyphs = glyphs
             .get(token.first..token.first + token.count)
             .unwrap_or_default();
         let Some((top, bottom)) = engine.token_box(fonts, glyphs, token) else {
@@ -573,6 +701,12 @@ fn every_prefix_of_the_math_corpus_lays_out_or_is_unsupported() -> Result<(), St
                     let finite = [layout.width, layout.height, layout.depth]
                         .into_iter()
                         .chain(layout.glyphs.iter().flat_map(|glyph| [glyph.x, glyph.y]))
+                        .chain(
+                            layout
+                                .rules
+                                .iter()
+                                .flat_map(|rule| [rule.x, rule.y, rule.width, rule.height]),
+                        )
                         .all(f32::is_finite);
                     if !finite {
                         return Err(format!(
@@ -583,6 +717,63 @@ fn every_prefix_of_the_math_corpus_lays_out_or_is_unsupported() -> Result<(), St
                 Err(Error::Unsupported(range)) if range.end <= end => {}
                 Err(error) => return Err(format!("{prefix:?} fails to lay out: {error}")),
             }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn glyphs_do_not_depend_on_the_point_size() -> Result<(), String> {
+    let fonts = fonts()?;
+    let ids = |formula: &Formula, size: f32| {
+        fonts
+            .math
+            .lay_out(formula, size)
+            .map(|layout| {
+                layout
+                    .glyphs
+                    .iter()
+                    .map(|glyph| glyph.id)
+                    .collect::<Vec<_>>()
+            })
+            .map_err(|error| error.to_string())
+    };
+    let list = read("tests/math/formulas.txt")?;
+    let lines = list
+        .lines()
+        .filter(|line| !line.is_empty())
+        .chain([SIGN_BOUNDARY]);
+    for line in lines {
+        let (mode, tex) = split(line)?;
+        let formula = Formula::parse(tex, mode).map_err(|error| format!("{line}: {error}"))?;
+        let expected = ids(&formula, POINT_SIZE)?;
+        for size in (8_u8..=32).map(f32::from) {
+            if ids(&formula, size)? != expected {
+                return Err(format!(
+                    "{line} at {size} points takes other glyphs than at {POINT_SIZE}"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn rules_that_a_negative_space_empties_draw_nothing() -> Result<(), String> {
+    let fonts = fonts()?;
+    for tex in [
+        r"\sqrt{\!}",
+        r"\frac{\!}{\!}",
+        r"\overline{\!}",
+        r"\underline{\!}",
+    ] {
+        let formula = Formula::parse(tex, Mode::Inline).map_err(|error| error.to_string())?;
+        let layout = fonts
+            .math
+            .lay_out(&formula, 16.0)
+            .map_err(|error| error.to_string())?;
+        if let Some(rule) = layout.rules.first() {
+            return Err(format!("{tex} draws the rule {rule:?}"));
         }
     }
     Ok(())
