@@ -301,7 +301,7 @@ pub(crate) fn covers_character(font: &Font, character: char) -> bool {
 }
 
 /// Returns whether `font` gives `character` a glyph that shows it.
-fn maps(font: &Font, character: char) -> bool {
+pub(crate) fn maps(font: &Font, character: char) -> bool {
     !font.is_last_resort() && font.shows(character)
 }
 

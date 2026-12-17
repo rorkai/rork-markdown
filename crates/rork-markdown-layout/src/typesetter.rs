@@ -163,7 +163,7 @@ use crate::display_list::{
 };
 use crate::fallback::{
     Fallback, FallbackCache, FallbackProvider, FixedFonts, covers, covers_character,
-    covers_with_selectors, fits, is_variation_selector,
+    covers_with_selectors, fits, is_variation_selector, maps,
 };
 use crate::font::Font;
 use crate::shape::{
@@ -625,7 +625,7 @@ impl Typesetter {
                 let font = if covers_with_selectors(base_font, cluster) {
                     run.font
                 } else {
-                    let may_keep = cluster.chars().next().is_some_and(|c| !base_font.shows(c))
+                    let may_keep = cluster.chars().next().is_some_and(|c| !maps(base_font, c))
                         && !cluster.chars().any(is_variation_selector)
                         && !ends_with_selector(text, start);
                     match previous {

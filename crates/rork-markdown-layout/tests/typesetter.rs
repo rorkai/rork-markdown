@@ -3416,6 +3416,19 @@ fn a_run_font_whose_point_size_cannot_be_laid_out_fails_the_layout_whatever_font
 }
 
 #[test]
+fn a_last_resort_run_font_lets_a_cluster_keep_the_fallback_font_before_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = vec![
+        TestFont::new(&[("가漢", 1000)]).last_resort().instance()?,
+        TestFont::new(&[("가漢", 1000)]).instance()?,
+        TestFont::new(&[("漢", 1000)]).instance()?,
+    ];
+    let mut provider = Provider::new(fonts, &[("가", 1), ("漢", 2)], &[]);
+    assert_eq!(provider.runs("가漢", &[(6, 0)])?, [(1, 0, 1), (1, 1, 1)]);
+    Ok(())
+}
+
+#[test]
 fn a_cluster_does_not_keep_a_font_whose_character_set_leaves_it_out()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut limited = TestFont::new(&[("漢㊗", 1000)]).instance()?;
