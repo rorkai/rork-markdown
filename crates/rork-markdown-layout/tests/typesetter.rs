@@ -1584,7 +1584,7 @@ fn a_leading_mark_moves_when_the_font_replaces_a_mark_after_it()
         placements("\u{301}\u{302}a", &fonts)?,
         [(8.0, vec![(1, 3.0), (5, 3.0), (3, 3.0)])]
     );
-    let enclosing = bytes(&[
+    let visarga = bytes(&[
         &2_u16.to_be_bytes(),
         &8_u16.to_be_bytes(),
         &1_u16.to_be_bytes(),
@@ -1595,15 +1595,15 @@ fn a_leading_mark_moves_when_the_font_replaces_a_mark_after_it()
         ("\u{301}", 0),
         ("\u{302}", 0),
         ("a", 500),
-        ("\u{20DD}", 0),
+        ("\u{F7F}", 0),
         ("x", 300),
     ])
     .outline(1, (-300, -100), (500, 700))
-    .table(*b"GSUB", lookups(*b"ccmp", 1, &enclosing))
+    .table(*b"GSUB", lookups(*b"ccmp", 1, &visarga))
     .table(*b"GDEF", base_glyph(5))
     .instance()?];
     assert_eq!(
-        placements("\u{301}\u{302}\u{20DD}a", &fonts)?,
+        placements("\u{301}\u{302}\u{F7F}a", &fonts)?,
         [(11.0, vec![(1, 3.0), (2, 3.0), (5, 3.0), (3, 6.0)])]
     );
     let fonts = [TestFont::new(&[
@@ -1751,8 +1751,18 @@ fn a_leading_mark_widens_its_line_by_its_own_overhang_wherever_shaping_puts_it()
             "\u{F72}\u{F82}\u{F7F}\u{F40}",
             &before_a_stacked_mark_and_a_visarga
         )?,
-        [(12.0, vec![(1, 4.0), (2, 4.0), (3, 5.0), (4, 7.0)])]
+        [(12.0, vec![(1, 4.0), (2, 4.0), (3, 4.0), (4, 7.0)])]
     );
+    for stacked in ["\u{20DD}", "\u{20D2}"] {
+        let before_a_stacked_mark = [TestFont::new(&[("\u{338}", 0), (stacked, 200), ("a", 500)])
+            .outline(1, (-300, -100), (500, 700))
+            .table(*b"morx", empty_morx())
+            .instance()?];
+        assert_eq!(
+            placements(&format!("\u{338}{stacked}a"), &before_a_stacked_mark)?,
+            [(8.0, vec![(1, 3.0), (2, 3.0), (3, 3.0)])]
+        );
+    }
     let decomposing = [TestFont::new(&[
         ("\u{344}", 0),
         ("\u{308}", 200),
@@ -1766,7 +1776,7 @@ fn a_leading_mark_widens_its_line_by_its_own_overhang_wherever_shaping_puts_it()
     .instance()?];
     assert_eq!(
         placements("\u{344}\u{300}a", &decomposing)?,
-        [(12.0, vec![(2, 1.0), (3, 3.0), (4, 5.0), (5, 7.0)])]
+        [(12.0, vec![(2, 1.0), (3, 3.0), (4, 3.0), (5, 7.0)])]
     );
     Ok(())
 }

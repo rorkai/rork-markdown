@@ -283,9 +283,10 @@ impl std::error::Error for Error {}
 /// Tagalog moves 5.44 points and keeps its advance of 3.33, so the line is 25.5 points wide. The
 /// cluster's glyphs after the mark keep their advances too, so U+0C00 and U+0C3E before U+0C15 in
 /// Telugu Sangam MN make a line 29.83 points wide. The exception is a later mark that Core Text
-/// stacks on the moved one, which has a combining class of 200 or more or is a Hebrew point. The
-/// advance of that mark's glyph then counts toward the reach, so two horns before `a` in Lucida
-/// Grande make a line 12.05 points wide. TextKit 2 keeps that advance in Courier New Bold Italic,
+/// stacks on the moved one, which has a combining class of 200 or more or of 1, encloses its base,
+/// or is a Hebrew point. The advance of that mark's glyph then counts toward the reach, so two
+/// horns before `a` in Lucida Grande make a line 12.05 points wide, and U+0338 and U+20D2 before
+/// `a` in Arial Unicode MS 20.98. TextKit 2 keeps that advance in Courier New Bold Italic,
 /// where U+0332 and U+0300 before `a` make a line 32.2 points wide, and the layout does not follow
 /// it there. Nor does it follow Core Text in Kailasa, which gives U+0F90 after U+0F7C no advance
 /// where shaping gives it 8.62 points, so that line before U+0F40 is 17.6 points wide in TextKit 2
@@ -1118,7 +1119,9 @@ fn is_visible(font: &Font, character: char) -> bool {
 /// that reach that the advances of some of the cluster's glyphs after the mark leave, as Core Text
 /// and TextKit 2 measure it. Those are the glyphs that [`nominal_glyphs`] gives each later
 /// character that [`is_stacked`] accepts. The mark's own glyphs after its first count too, because
-/// Core Text draws the mark with one glyph where shaping decomposes it.
+/// Core Text draws the mark with one glyph where shaping decomposes it. Core Text draws the glyphs
+/// that count on the moved mark, so their advances go to the cluster's last glyph instead and the
+/// glyphs after them keep their place.
 ///
 /// The font's substitutions can replace one of those glyphs. When the cluster lacks one, every
 /// glyph after the mark counts apart from those that [`nominal_glyphs`] gives the later characters
@@ -1139,14 +1142,17 @@ fn is_visible(font: &Font, character: char) -> bool {
 /// when shaping a run of right-to-left script in the other direction put the mark after the next
 /// character and merged their clusters.
 ///
-/// Nor does anything move when the font's own reordering drew a later character before the mark,
-/// because Core Text leaves the cluster in place then. After U+200D, Gujarati MT draws U+0ABF
+/// Core Text also leaves the cluster in place when the font's own reordering drew a later
+/// character before the mark, so nothing moves then either. After U+200D, Gujarati MT draws U+0ABF
 /// before U+0AC5 and its ink, so U+200D, U+0AC5, U+0ABF and U+0A95 make a line 11.66 points wide
-/// at 17 points (macOS 27.0.1, 2026-12-17). The sign of that is the first glyph that
-/// [`nominal_glyphs`] gives a later character whose [`leading_class`] is 0 coming before the
-/// mark's glyph, since sorting by combining class never moves such a character. The layout looks
-/// for it only in a left-to-right range, `direction`, of a `script` that [`shapes_right_to_left`]
-/// rejects, where the cluster's glyphs follow the text's order.
+/// at 17 points (macOS 27.0.1, 2026-12-17).
+///
+/// The layout finds such a reordering in the glyph order. There the first glyph that
+/// [`nominal_glyphs`] gives a later character comes before the mark's glyph, and the character's
+/// [`leading_class`] is 0. Sorting by combining class never moves such a character, so only the
+/// font can have put it there. The layout looks for this only in a left-to-right range,
+/// `direction`, of a `script` that [`shapes_right_to_left`] rejects, where the cluster's glyphs
+/// follow the text's order.
 fn place_leading_mark(
     instance: &FontInstance,
     cluster: &mut [ShapedGlyph],
@@ -1225,14 +1231,15 @@ fn place_leading_mark(
         let present: HashSet<u16> = cluster.iter().map(|glyph| glyph.id).collect();
         let replaced = stacked.iter().any(|glyph| !present.contains(glyph))
             && kept.iter().all(|glyph| present.contains(glyph));
-        let later = &cluster[index + 1..];
-        let after: f32 = later
-            .iter()
-            .filter(|glyph| stacked.contains(&glyph.id) || (replaced && !kept.contains(&glyph.id)))
-            .map(|glyph| glyph.x_advance)
-            .sum();
+        let mut after = 0.0;
+        for glyph in &mut cluster[index + 1..] {
+            if stacked.contains(&glyph.id) || (replaced && !kept.contains(&glyph.id)) {
+                after += glyph.x_advance;
+                glyph.x_advance = 0.0;
+            }
+        }
         if let Some(last) = cluster.last_mut() {
-            last.x_advance += (measured - pen - after).max(0.0);
+            last.x_advance += (measured - pen).max(after);
         }
     }
 }
@@ -1257,11 +1264,15 @@ fn leading_class(character: char) -> CanonicalCombiningClass {
 
 /// Returns whether Core Text stacks `character` on a mark before it in a cluster that starts a
 /// line, as [`place_leading_mark`] measures it. Such a mark has a combining class of 200 or more,
-/// which places it around its base, or is a Hebrew point, with a class from 10 to 26.
+/// which places it around its base, or of 1, which lays it over its base. It can also be a Hebrew
+/// point, with a class from 10 to 26, or a mark that encloses its base.
 fn is_stacked(character: char) -> bool {
     let class = CodePointMapData::<CanonicalCombiningClass>::new().get(character);
     class >= CanonicalCombiningClass::AttachedBelowLeft
+        || class == CanonicalCombiningClass::Overlay
         || (CanonicalCombiningClass::CCC10..=CanonicalCombiningClass::CCC26).contains(&class)
+        || CodePointMapData::<GeneralCategory>::new().get(character)
+            == GeneralCategory::EnclosingMark
 }
 
 /// Returns how far, in points, the ink of `glyph` reaches left of its origin where Core Text draws
