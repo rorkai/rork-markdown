@@ -11,6 +11,7 @@ repository = "https://github.com/rorkai/rork-markdown"
 publish = false
 
 [workspace.lints.rust]
+missing_debug_implementations = "deny"
 missing_docs = "deny"
 unsafe_op_in_unsafe_fn = "deny"
 

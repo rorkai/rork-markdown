@@ -52,6 +52,7 @@ impl Outcome {
 }
 
 /// What happened when a consumer received a patch.
+#[derive(Debug)]
 pub struct Delivery {
     /// What the consumer did with the patch.
     pub outcome: Outcome,
@@ -78,6 +79,7 @@ impl Delivery {
 }
 
 /// The platform side of the format, which holds the source text and the model of one reply.
+#[derive(Debug)]
 pub struct Consumer {
     source: Vec<u16>,
     generation: u64,

@@ -30,6 +30,7 @@ use crate::{
 /// most 1,024 bytes and the pool holds fewer than 4 sets. The pool therefore keeps at most 4 sets
 /// sized for such paragraphs, which took about 1.3 MB together in the largest case measured. A
 /// longer paragraph lays out with scratch memory that is freed before the call returns.
+#[derive(Debug)]
 pub struct RmdFontState {
     fonts: Mutex<Arc<Vec<FontInstance>>>,
     typesetters: Mutex<Vec<Typesetter>>,
@@ -55,11 +56,13 @@ const POOL_LIMIT: usize = 4;
 /// bytes, never changes and stays valid after the font state that laid it out is freed. Every
 /// call that takes a display list, except the free call, may run on any thread at the same time
 /// as others.
+#[derive(Debug)]
 pub struct RmdDisplayList {
     line_groups: Box<[LineGroup]>,
 }
 
 /// The bytes of one line group, kept in 4-byte words so that they start on a 4-byte boundary.
+#[derive(Debug)]
 struct LineGroup {
     words: Box<[u32]>,
     len: usize,
@@ -83,6 +86,7 @@ impl LineGroup {
 }
 
 /// One font table that a font source gives the core.
+#[derive(Debug)]
 #[repr(C)]
 pub struct RmdFontTable {
     /// The table's first byte, or null when the font has no such table.
@@ -122,6 +126,7 @@ pub type RmdReleaseCallback = Option<unsafe extern "C" fn(pointer: *mut c_void)>
 /// is never released, and either release callback may be null when there is nothing to
 /// release. The callbacks call no function of the core, because a layout inside `copy_table`
 /// that needs the table being copied would wait for that same call to return.
+#[derive(Debug)]
 #[repr(C)]
 pub struct RmdFontSource {
     /// What the callbacks read the tables from, such as a retained `CTFont`.
@@ -135,6 +140,7 @@ pub struct RmdFontSource {
 }
 
 /// The value of one variation axis of a font, such as its weight or its optical size.
+#[derive(Debug)]
 #[repr(C)]
 pub struct RmdVariation {
     /// The axis's four-character code as a big-endian integer, such as `0x6F70737A` for `opsz`.
@@ -156,6 +162,7 @@ pub const RMD_WRITING_DIRECTION_RIGHT_TO_LEFT: RmdWritingDirection = 1_u32;
 pub const RMD_WRITING_DIRECTION_NATURAL: RmdWritingDirection = 2_u32;
 
 /// How the lines of a paragraph fill its width and stack, as an `NSParagraphStyle` sets them.
+#[derive(Debug)]
 #[repr(C)]
 pub struct RmdParagraphStyle {
     /// The width in points that lines break to fit, or infinity for lines that end only where a
@@ -170,6 +177,7 @@ pub struct RmdParagraphStyle {
 }
 
 /// A stretch of a paragraph's text that takes one font and one text style.
+#[derive(Debug)]
 #[repr(C)]
 pub struct RmdStyleRun {
     /// The byte offset in the paragraph's UTF-8 text where the run starts.
