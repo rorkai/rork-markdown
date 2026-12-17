@@ -28,7 +28,7 @@ Approving this design approves the decisions in the first table and the budgets 
 | Shaper on iOS, HarfRust or Core Text, or a split by font | Advances for every sample and size, the pixel matrix, fallback differences, layout time and binary size for each | Step 2 |
 | What made TextKit break a Latin sample earlier than the core in a first check | The advance comparison with Core Text's axis values applied | Step 2 |
 | Whether analysis resumes before the change instead of reading the whole open paragraph | The cost of an append at the three paragraph sizes of the streaming budget | Step 2 |
-| How a code card follows its own sideways scroll, by drawing the surface's layer again in every frame or through a small Metal layer of its own while it scrolls | The measurements that [Code blocks](#code-blocks) lists | Step 3 |
+| How a code card follows its own sideways scroll, by drawing the surface's layer again in every frame or through a small Metal layer of its own while it scrolls | The measurements that [Code blocks](#code-blocks) lists | The code card step after step 3 |
 | The bound of the color atlas | The largest working set of one frame with emoji at the largest text size | Step 3 |
 | How the layer redraws a new part of the document without a frame apart from the views, for example into a second layer that it swaps in, and how it covers an animation that moves the content farther than the margin | The five motions with a quarter margin at 0 frames apart on a camera that films every refresh, the main-thread cost of presenting with the transaction, and five alternating pairs of the footprint run | Step 3 |
 | Whether a new width needs a cache of shaped words | Layout time of the 318 KB reply on all cores | Step 5 |
@@ -332,7 +332,7 @@ The surface's layer draws a block only when the runs and rectangles that the blo
 - A block with a background, such as a code span's, and a default-ignorable character, such as a zero-width space or a right-to-left mark. TextKit counted the font of a right-to-left mark after a code span in the background's height in a heading, and left it out in a heading inside a quote (iOS 27.2 simulator, 2026-12-16).
 - A block where TextKit ends a line with a hyphen that the text does not hold, as at a break after a soft hyphen. Its line is then wider than Core Text's line of the same characters, which is how the layout finds it.
 - A block longer than 2,048 UTF-16 code units, because the check and its first runs lay out its paragraphs again on the main thread.
-- The text of every built-in code card, until step 3 draws cards in the layer as [Code blocks](#code-blocks) describes.
+- The text of every built-in code card, until the step after step 3 draws cards in the layer as [Code blocks](#code-blocks) describes.
 
 The decision is made for each unit that the layout lays out on its own. A list has a unit for each item and a table for each row, so an item next to a task item can still draw with Metal. A paragraph, a heading and a quote are one unit each, so a task list inside a quote keeps the whole quote in tiles.
 
@@ -342,7 +342,7 @@ A whole view keeps its tiles when the layer cannot draw it. That happens at a di
 
 ### Code blocks
 
-Code cards draw with Metal, and the Core Graphics tile path for their text goes. A card scrolls sideways in its own scroll view, clips its text to its rounded corners and draws its border over the text. The surface's layer draws the whole card in its one Metal pass, in this order.
+Code cards draw with Metal, and the Core Graphics tile path for their text goes. They keep their tiles through step 3, which moves text onto the core's layout, and a step of their own right after it draws them in the shared layer. A card scrolls sideways in its own scroll view, clips its text to its rounded corners and draws its border over the text. The surface's layer draws the whole card in its one Metal pass, in this order.
 
 1. The card's background.
 2. The card's text, moved by the card's sideways offset and clipped to the rounded corners.
@@ -357,7 +357,7 @@ A vertical scroll moves the layer with the content, and the layer draws again on
 - The surface's layer draws again in every frame from the card's content offset. A pinned layer drew that way and often fell a refresh behind under touches, as [Staying in step with UIKit](#staying-in-step-with-uikit) records. Here only the card's text moves, so a late frame would leave the text a refresh behind the finger.
 - While the card scrolls sideways, it draws into a small Metal layer of its own from the same atlas, and it goes back to the surface's layer when the scroll ends. That layer needs drawables for the length of the scroll. If the two layers put a glyph on different pixels, the text visibly changes when the card switches.
 
-The prototype measures both ways before step 3, because the decision blocks it.
+The prototype measures both ways before the code card step, because the decision blocks that step and not step 3.
 
 - Frame times while a card scrolls sideways and while a reply full of cards scrolls.
 - The frames in which a card's text falls behind a sideways scroll.
@@ -553,7 +553,7 @@ The new renderer arrives in seven steps. Each step can be verified on its own an
 
 1. Dependencies. Each dependency arrives in a pull request of its own with the part of the layout crate that uses it, so this step is several pull requests. Each is verified by its build, its size and its license. Nothing links the crate yet.
 2. Layout. The display lists, the geometry queries, streaming, and the iOS font provider and break iterator land with their Rust tests. Engineering.md names the exception for the work of an append to an open paragraph, with its bound. The golden tests compare line ranges, advances and carets with TextKit, but no pixels, because nothing draws yet. The FFI crate links the crate, and the renderer does not call it.
-3. Drawing. The decisions that block this step close first. The Metal renderer, the Core Graphics path and the shaders land behind a runtime switch in SPI, `Markdown.drawsTextWithMetal` in the `TextEngine` SPI, which is off by default, together with the pixel goldens and the drawing baseline test.
+3. Drawing. The decisions that block this step close first. The Metal renderer, the Core Graphics path and the shaders land behind a runtime switch in SPI, `Markdown.drawsTextWithMetal` in the `TextEngine` SPI, which is off by default, together with the pixel goldens and the drawing baseline test. Code cards keep their tiles through this step. A step of its own right after it draws them in the shared layer, as [Code blocks](#code-blocks) describes, once the decision on how a card follows a sideways scroll closes.
 4. Interaction. Selection, hit testing and accessibility move to the core's geometry behind the same switch, and the embedding API lands as SPI. The selection tests run against both engines.
 5. Default. The new renderer becomes the default when the phone run passes the matrix and the budgets of [TextEngineMeasurements.md](TextEngineMeasurements.md) and each accessibility setting works with it. AGENTS.md and Engineering.md stop naming TextKit 2. One release ships with the new renderer as the default and TextKit behind the runtime switch, so an app can switch back without waiting for a library release.
 6. TextKit leaves. The comparison with TextKit becomes a report, and the engine's own goldens gate. The Core Text shaper stays as a runtime fallback if HarfRust shapes on iOS.

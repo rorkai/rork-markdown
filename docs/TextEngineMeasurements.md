@@ -289,10 +289,10 @@ The footprint while the reply scrolls includes this memory, so the bar counts it
 
 The path to the bar is a projection, not a measurement. Step 3 takes TextKit's 29.8 MB of layouts out of the Metal arm, and the memory budget caps the layouts of step 3 at a third of that, 9.9 MB. If they take the whole cap, the 61.7 MB gap of the second run ends at 41.8 MB, 1.8 MB over the bar. That is within the projection's uncertainty, because the cap is a limit and not an estimate. Two changes lower it, in this order.
 
-1. Code cards draw with Metal in the surface's text layer, as [Code blocks](TextEngine.md#code-blocks) describes. At rest and while the reply scrolls vertically, that takes the card's 8.0 MB tile out without drawables of its own and leaves 33.8 MB. How a card follows its own sideways scroll stays open until the prototype measures it before step 3, by drawing the shared layer again in every frame or through a small Metal layer of its own while it scrolls.
+1. The step after step 3 draws code cards with Metal in the surface's text layer, as [Code blocks](TextEngine.md#code-blocks) describes. At rest and while the reply scrolls vertically, that takes the card's 8.0 MB tile out without drawables of its own and leaves 33.8 MB. How a card follows its own sideways scroll stays open until the prototype measures it before that step, by drawing the shared layer again in every frame or through a small Metal layer of its own while it scrolls.
 2. A margin only on the side that the scroll moves toward saves a sixth of the drawables. That is about 5.7 MB with the two drawable surfaces that the capture found mapped at the end, or 8.3 MB if all three hold memory. It leaves 36.1 or 33.5 MB, and 28.1 or 25.5 MB together with the first. It also changes when the layer draws again, because with no margin behind the scroll, the layer has to draw again whenever the scroll reverses.
 
-The run of step 3 on the phone decides whether the bar needs the second.
+The phone runs of step 3 and of the code card step decide whether the bar needs the second.
 
 ## Prototype
 
