@@ -376,15 +376,16 @@ impl std::error::Error for Error {}
 /// The glyphs of `range` up to and including the cluster of a nonspacing or enclosing mark that
 /// starts it, after any characters that shaping hides, are always [unsafe to
 /// concatenate](ShapedGlyph::unsafe_to_concat), because the text before the range decides where
-/// they go. So are the glyphs of the characters that shaping hides at the start of `range` when no
-/// such mark follows them, because a character before the range can take one of them as its
-/// variation selector. When such a mark starts a right-to-left line, so are the glyphs of `range`
-/// after it up to and including the character that decides whether it moves. When such a mark
-/// follows a character inside `range` that ends a line, the glyphs whose clusters start from that
-/// line's start up to and including the mark's cluster are also [unsafe to
-/// break](ShapedGlyph::unsafe_to_break), because shaping from that line's start would move the
-/// mark. When shaping folds the line's start into the cluster of the character that ends the line,
-/// breaking there splits that cluster, which needs shaping again anyway.
+/// they go. So are the glyphs of the characters that shaping hides at the start of `range` when the
+/// first of them is a variation selector, because a character before the range can take it as its
+/// own. When such a mark starts a right-to-left line, so are the glyphs of `range` after it up to
+/// and including the character that decides whether it moves. When such a mark follows a
+/// character inside `range` that ends a line, after at most 255 characters that shaping hides, the
+/// glyphs whose clusters start from that line's start up to and including the mark's cluster are
+/// also [unsafe to break](ShapedGlyph::unsafe_to_break), because shaping from that line's start
+/// would move the mark. After more such characters, the layout leaves the mark in place, which
+/// TextKit 2 still moves. When shaping folds the line's start into the cluster of the character
+/// that ends the line, breaking there splits that cluster, which needs shaping again anyway.
 ///
 /// Each glyph's cluster counts bytes from the start of `text`, not of `range`. An empty range
 /// appends nothing, and so can a range of characters that HarfRust hides, such as a zero-width
@@ -723,7 +724,8 @@ fn keeps_leading_marks(script: Script) -> bool {
 
 /// Marks the glyphs of `range` that shaping appended to `glyphs` from `start` as unsafe to
 /// concatenate up to and including the cluster of the mark that starts the range after characters
-/// that [`shaping_hides`], and moves the cluster of the mark that [`leading_mark`] finds as
+/// that [`shaping_hides`], or up to the first other character when the range starts with a
+/// variation selector, and moves the cluster of the mark that [`leading_mark`] finds as
 /// [`place_leading_mark`] describes when that mark starts a line and `keeps` is not set. In a
 /// right-to-left range, it moves only when [`visible_text_follows`] the mark, and the glyphs up to
 /// the character that decides it are unsafe to concatenate too.
@@ -740,11 +742,16 @@ fn mark_leading_cluster(
     let font = &instance.font;
     let direction = properties.direction;
     let shaped = &text[range.clone()];
+    let starts_with_selector = shaped
+        .chars()
+        .next()
+        .is_some_and(|first| CodePointSetData::new::<VariationSelector>().contains(first));
     let prefix_end = match shaped
         .char_indices()
         .find(|&(_, character)| !shaping_hides(character))
     {
         Some((offset, character)) if is_mark(character) => offset + character.len_utf8(),
+        _ if !starts_with_selector => 0,
         Some((offset, _)) => offset,
         None => shaped.len(),
     };

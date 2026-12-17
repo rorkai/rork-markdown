@@ -617,6 +617,33 @@ fn a_variation_selector_that_starts_a_range_is_unsafe_to_concatenate_up_to_a_mar
 }
 
 #[test]
+fn a_hidden_character_that_starts_a_range_before_a_letter_stays_safe_to_concatenate() {
+    let instance = FontInstance::with_point_size(
+        font(
+            character_map(&[(
+                (3, 10),
+                format_12(&[(u32::from('a'), 1), (u32::from(' '), 2)]),
+            )]),
+            Vec::new(),
+        )
+        .expect("the font has a character map"),
+        10.0,
+    );
+    let text = "\u{200B}a";
+    let mut glyphs = Vec::new();
+    shape(
+        &instance,
+        text,
+        0..text.len(),
+        &properties(WritingDirection::LeftToRight, *b"Latn"),
+        &mut glyphs,
+    )
+    .expect("the text shapes");
+    assert_eq!(glyphs.len(), 2);
+    assert!(glyphs.iter().all(|glyph| !glyph.unsafe_to_concat));
+}
+
+#[test]
 fn digits_around_a_fraction_slash_keep_their_glyphs() {
     let fractions = font(
         character_map(&[(
