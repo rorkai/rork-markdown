@@ -104,7 +104,7 @@ use crate::display_list::{
 };
 use crate::fallback::{
     Fallback, FallbackCache, FallbackProvider, FixedFonts, covers_character, covers_with_selectors,
-    fits, is_variation_selector, may_fit,
+    fits, is_variation_selector,
 };
 use crate::shape::{self, FontInstance, FontMatrix, SegmentProperties, ShapedGlyph};
 
@@ -322,9 +322,9 @@ impl Typesetter {
     /// font fixing gives them, and the [`fallback`](crate::fallback) module defines when a font
     /// covers a cluster or fits its presentation, and what more a font that a cluster keeps
     /// needs. A cluster keeps the font of its run when that font covers it. Otherwise it keeps the
-    /// font of the cluster before it, when both clusters have the same font in their runs and the
-    /// earlier cluster took a fallback font that covers this one and whose tables can fit its
-    /// presentation. Otherwise it takes the font for it on its own, which `cache` keeps for the
+    /// font of the cluster before it, when both clusters have the same font in their runs, and the
+    /// earlier cluster does not end with a variation selector and took a fallback font that covers
+    /// this one. Otherwise it takes the font for it on its own, which `cache` keeps for the
     /// run's font, `style.language` and the cluster's text. That font is the one that the
     /// provider picks when it covers the whole cluster or is a last-resort font, then the first
     /// font that covers it among the first 256 of the run font's cascade list, then the one that
@@ -334,7 +334,9 @@ impl Typesetter {
     /// presentation takes the font for it on its own, and keeps it whatever its glyphs in that
     /// font are. When that changes a font, the other clusters take their fonts again by the rules
     /// above, so that a cluster keeps a font from the cluster before it only when that cluster
-    /// ends up with it, and the text is shaped again. The glyph runs of the display list name the
+    /// ends up with it, and the text is shaped and checked again. Each check that changes a font
+    /// adds a cluster that keeps the font for it on its own from then on, so the checks end. The
+    /// glyph runs of the display list name the
     /// fonts that the clusters took, and a line box holds the metrics of those fonts.
     ///
     /// # Errors
@@ -410,7 +412,8 @@ impl Typesetter {
         }
         self.itemize(text, runs, length);
         self.shape_items(text, fallback.provider.fonts(), length)?;
-        if fallback.cache.is_some() && self.refit(text, given, fallback) {
+        self.refits.clear();
+        while fallback.cache.is_some() && self.refit(text, given, fallback) {
             runs.clear();
             self.fall_back(text, given, &self.refits, runs, fallback);
             self.itemize(text, runs, length);
@@ -523,11 +526,12 @@ impl Typesetter {
                 } else {
                     match previous {
                         Some((base, font))
-                            if base == run.font && {
-                                let kept = &fallback.instance(font).font;
-                                covers_with_selectors(kept, cluster)
-                                    && may_fit(kept, cluster, ends_with_selector(text, start))
-                            } =>
+                            if base == run.font
+                                && !ends_with_selector(text, start)
+                                && covers_with_selectors(
+                                    &fallback.instance(font).font,
+                                    cluster,
+                                ) =>
                         {
                             font
                         }
@@ -563,14 +567,14 @@ impl Typesetter {
         end
     }
 
-    /// Writes to `self.refits` each grapheme cluster whose glyphs hold the missing glyph or do
-    /// not fit its presentation, with the font for it on its own, and returns whether one of them
-    /// takes a font that it was not shaped in.
+    /// Adds to `self.refits` each grapheme cluster that it does not hold yet and whose glyphs
+    /// hold the missing glyph or do not fit its presentation, with the font for it on its own, and
+    /// returns whether one of them takes a font that it was not shaped in.
     ///
     /// Shaping can split a grapheme cluster, as it keeps a zero width non-joiner in a cluster of
     /// its own, so the glyphs of a grapheme cluster count together.
     fn refit(&mut self, text: &str, given: &[StyleRun], fallback: &mut Fallback<'_>) -> bool {
-        self.refits.clear();
+        let found = self.refits.len();
         let fonts = fallback.provider.fonts();
         let starts = GraphemeStarts::new(&self.analysis);
         for item in &self.items {
@@ -618,22 +622,25 @@ impl Typesetter {
                         .find(|&offset| self.analysis.is_grapheme_boundary(offset))
                         .unwrap_or(end);
                     let cluster = &text[bytes(&(grapheme..grapheme_end))];
-                    if missing || !fits(color, cluster, ends_with_selector(text, grapheme)) {
+                    let fixed = self.refits[..found]
+                        .binary_search_by_key(&grapheme, |(range, _)| range.start)
+                        .is_ok();
+                    if !fixed && (missing || !fits(color, cluster)) {
                         self.refits.push((grapheme..grapheme_end, item.font));
                     }
                     grapheme = grapheme_end;
                 }
             }
         }
-        self.refits.sort_unstable_by_key(|(range, _)| range.start);
-        self.refits.dedup_by_key(|(range, _)| range.start);
         let mut changed = false;
-        for (range, font) in &mut self.refits {
+        for (range, font) in &mut self.refits[found..] {
             let base = given[given.partition_point(|run| run.range.end <= range.start)].font;
             let alone = fallback.alone(base, &text[bytes(range)]);
             changed |= alone != *font;
             *font = alone;
         }
+        self.refits.sort_unstable_by_key(|(range, _)| range.start);
+        self.refits.dedup_by_key(|(range, _)| range.start);
         changed
     }
 

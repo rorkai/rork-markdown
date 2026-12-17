@@ -2753,41 +2753,87 @@ fn a_layout_takes_the_font_that_another_layout_kept_first_for_the_same_cluster()
 }
 
 #[test]
-fn an_emoji_does_not_keep_an_outline_font_from_the_cluster_before_it()
+fn a_cluster_keeps_the_fallback_font_before_it_unless_that_cluster_ends_with_a_variation_selector()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = vec![
         TestFont::new(&[("a", 500)]).instance()?,
-        TestFont::new(&[("😀✉☕\u{FE0E}", 1000)])
+        TestFont::new(&[("😀❤✉", 1000)])
             .table(*b"COLR", color_layers(1))
             .instance()?,
-        TestFont::new(&[("✉☕", 800)]).instance()?,
+        TestFont::new(&[("❤✉", 800)]).instance()?,
     ];
-    let picks = [("😀", 1), ("✉\u{FE0E}", 2), ("☕", 1)];
-    let mut provider = Provider::new(fonts, &picks, &[]);
-    assert_eq!(
-        provider.runs("😀✉\u{FE0E}☕", &[(13, 0)])?,
-        [(1, 0, 2), (2, 2, 2), (1, 4, 1)]
-    );
-    Ok(())
-}
-
-#[test]
-fn a_bare_symbol_keeps_the_emoji_font_before_it_unless_that_cluster_ends_with_a_selector()
--> Result<(), Box<dyn std::error::Error>> {
-    let fonts = vec![
-        TestFont::new(&[("a", 500)]).instance()?,
-        TestFont::new(&[("😀❤", 1000)])
-            .table(*b"COLR", color_layers(1))
-            .instance()?,
-        TestFont::new(&[("❤", 800)]).instance()?,
+    let picks = [
+        ("😀", 1),
+        ("❤\u{FE0F}", 1),
+        ("❤", 2),
+        ("✉\u{FE0E}", 2),
+        ("✉", 1),
     ];
-    let picks = [("😀", 1), ("❤\u{FE0F}", 1), ("❤", 2)];
     let mut provider = Provider::new(fonts, &picks, &[]);
     assert_eq!(provider.runs("😀❤", &[(7, 0)])?, [(1, 0, 3)]);
     assert_eq!(
         provider.runs("❤\u{FE0F}❤", &[(9, 0)])?,
         [(1, 0, 2), (2, 2, 1)]
     );
+    assert_eq!(
+        provider.runs("✉\u{FE0E}✉", &[(9, 0)])?,
+        [(2, 0, 2), (1, 2, 1)]
+    );
+    Ok(())
+}
+
+#[test]
+fn an_emoji_sequence_with_u_fe0f_after_a_later_character_asks_for_emoji_presentation()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = vec![
+        TestFont::new(&[("a🏋♀\u{FE0F}", 500)]).instance()?,
+        TestFont::new(&[("🏋♀", 1000)])
+            .table(*b"COLR", color_layers(1))
+            .instance()?,
+    ];
+    let mut provider = Provider::new(fonts, &[("🏋\u{200D}♀\u{FE0F}", 1)], &[]);
+    assert_eq!(
+        provider.runs("🏋\u{200D}♀\u{FE0F}", &[(13, 0)])?,
+        [(1, 0, 5)]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_cluster_that_keeps_a_refit_font_and_then_shapes_to_the_missing_glyph_takes_its_own_font()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = vec![
+        TestFont::new(&[("a😀", 500)]).instance()?,
+        TestFont::new(&[("😀กำ", 1000)])
+            .table(*b"COLR", color_layers(1))
+            .instance()?,
+        TestFont::new(&[("กำ\u{E4D}\u{E32}", 600)]).instance()?,
+    ];
+    let mut provider = Provider::new(fonts, &[("😀", 1), ("กำ", 2)], &[]);
+    assert_eq!(provider.runs("😀กำ", &[(10, 0)])?, [(1, 0, 2), (2, 2, 2)]);
+    Ok(())
+}
+
+#[test]
+fn a_cluster_longer_than_64_bytes_is_looked_up_each_time_instead_of_cached()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = || -> Result<Vec<FontInstance>, font::Error> {
+        Ok(vec![
+            TestFont::new(&[("a", 500)]).instance()?,
+            TestFont::new(&[("a\u{301}", 500)]).instance()?,
+        ])
+    };
+    let cache = FallbackCache::new();
+    let style = ParagraphStyle::default();
+    for (marks, asked) in [(31, 1), (32, 2)] {
+        let text = format!("a{}", "\u{301}".repeat(marks));
+        let length = u32::try_from(text.len())?;
+        let mut provider = Provider::new(fonts()?, &[], &[1]);
+        for _ in 0..2 {
+            provider.runs_with(&text, &[(length, 0)], &cache, &style)?;
+        }
+        assert_eq!(provider.asked.len(), asked, "{marks} marks");
+    }
     Ok(())
 }
 

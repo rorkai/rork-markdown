@@ -25,20 +25,18 @@
 //! Menlo has a glyph for ☺, and neither font maps U+FE0E or lists the sequence (iOS 27.2
 //! simulator, 2026-12-17).
 //!
-//! A cluster asks for emoji presentation when U+FE0F follows its first character or one of its
-//! characters has the `Emoji_Presentation` property, such as 😀 or a regional indicator. It asks
-//! for text presentation when U+FE0E follows its first character. A font fits emoji presentation
-//! when shaping gives the cluster a color glyph, and text presentation when shaping gives it only
-//! outline glyphs, as [`Font::is_color_glyph`](crate::font::Font::is_color_glyph) tells them
-//! apart. Any glyphs fit another cluster, such as ❤ or 1, unless the cluster before it ends with a
-//! variation selector, which leaves it only outline glyphs. TextKit's font fixing keeps ❤ after 😀
-//! in Apple Color Emoji, but it moves ❤ after ❤️ to Zapf Dingbats, and it treats ✉ and ☀ the same
-//! way (macOS 27.0.1, 2026-12-17).
+//! A cluster never keeps the fallback font of the cluster before it when that cluster ends with a
+//! variation selector. Font fixing gives ✉ after ✉︎ Apple Color Emoji where ✉︎ takes Menlo,
+//! although Menlo covers ✉ (iOS 27.2 simulator, 2026-12-17). It gives 漢 after ☀︎ the font for 漢
+//! on its own where ☀︎ takes Hiragino, and it keeps 漢 after a bare ☀ in Hiragino (macOS 27.0.1,
+//! 2026-12-17).
 //!
-//! Before shaping, only the tables tell whether a font can fit. A cluster keeps the fallback font
-//! of the cluster before it only when that font has color tables, if the cluster asks for emoji
-//! presentation, or has none, if it asks for text presentation. So in 😀✉☕ with U+FE0E after ✉,
-//! ☕ does not keep the outline font that ✉ takes.
+//! A cluster asks for text presentation when U+FE0E follows its first character. Otherwise it asks
+//! for emoji presentation when it holds U+FE0F or a character with the `Emoji_Presentation`
+//! property, such as 😀 or a regional indicator. A font fits emoji presentation when shaping gives
+//! the cluster a color glyph, and text presentation when shaping gives it only outline glyphs, as
+//! [`Font::is_color_glyph`](crate::font::Font::is_color_glyph) tells them apart. Any glyphs fit a
+//! cluster that asks for neither, such as ❤ or 1.
 
 use std::collections::HashMap;
 use std::sync::{PoisonError, RwLock};
@@ -55,6 +53,9 @@ use crate::typesetter::ends_line;
 /// Core Text's cascade list for the system font held 43 fonts on the iOS 27.2 simulator
 /// (2026-12-17), so the limit only stops a provider that never reports the end of the list.
 const CASCADE_LIMIT: usize = 256;
+
+/// The length in bytes of the longest grapheme cluster that a [`FallbackCache`] keeps a font for.
+const LONGEST_CACHED_CLUSTER: usize = 64;
 
 /// The platform's choices of fonts for grapheme clusters that the font of their style run cannot
 /// show, and the font instances that style runs and those choices name by index.
@@ -96,8 +97,12 @@ pub trait FallbackProvider {
 /// the same provider can share.
 ///
 /// The cache keeps a font for each base font, language and cluster text that a layout looked up,
-/// and it keeps them until it is dropped. Several threads can use it at the same time. A cache
-/// belongs to one provider, because the indices it holds are that provider's.
+/// and it keeps them until it is dropped. It keeps none for a cluster longer than 64 bytes of
+/// UTF-8, which the provider answers each time instead. A cluster that grows one character at a
+/// time while text streams in would otherwise leave a copy of each of its beginnings in the
+/// cache. An emoji sequence as long as 🧑🏻‍❤️‍💋‍🧑🏼 takes 35 bytes. Several threads can use the cache at
+/// the same time. A cache belongs to one provider, because the indices it holds are that
+/// provider's.
 #[derive(Debug, Default)]
 pub struct FallbackCache {
     fonts: RwLock<FontsByBase>,
@@ -116,6 +121,9 @@ impl FallbackCache {
 
     /// Returns the font that the cache holds for `cluster` on its own.
     fn get(&self, base: u16, language: Option<&str>, cluster: &str) -> Option<u16> {
+        if cluster.len() > LONGEST_CACHED_CLUSTER {
+            return None;
+        }
         self.fonts
             .read()
             .unwrap_or_else(PoisonError::into_inner)
@@ -126,8 +134,11 @@ impl FallbackCache {
     }
 
     /// Keeps `font` for `cluster` on its own, unless another layout kept a font first, and
-    /// returns the font that the cache then holds.
+    /// returns the font that the cache then holds, or `font` when it keeps none for the cluster.
     fn insert(&self, base: u16, language: Option<&str>, cluster: &str, font: u16) -> u16 {
+        if cluster.len() > LONGEST_CACHED_CLUSTER {
+            return font;
+        }
         *self
             .fonts
             .write()
@@ -296,29 +307,18 @@ pub(crate) fn is_variation_selector(character: char) -> bool {
         && CodePointSetData::new::<VariationSelector>().contains(character)
 }
 
-/// Returns whether the tables of `font` let it fit the presentation of a grapheme cluster before
-/// shaping, as the module's documentation defines it. `after_selector` tells whether the cluster
-/// before it ends with a variation selector.
-pub(crate) fn may_fit(font: &Font, cluster: &str, after_selector: bool) -> bool {
-    wants_color(cluster, after_selector).is_none_or(|color| color == font.has_color_tables())
-}
-
 /// Returns whether glyphs that hold a color glyph, when `color` is true, or only outline glyphs
-/// fit the presentation of a grapheme cluster. `after_selector` tells whether the cluster before
-/// it ends with a variation selector.
-pub(crate) fn fits(color: bool, cluster: &str, after_selector: bool) -> bool {
-    wants_color(cluster, after_selector).is_none_or(|wanted| wanted == color)
-}
-
-/// Returns `Some(true)` when a grapheme cluster asks for a color glyph, `Some(false)` when it asks
-/// for outline glyphs only, and `None` when any glyphs fit it, as the module's documentation
-/// defines them.
-fn wants_color(cluster: &str, after_selector: bool) -> Option<bool> {
-    match cluster.chars().nth(1) {
-        Some('\u{FE0E}') => Some(false),
-        Some('\u{FE0F}') => Some(true),
-        _ if cluster.chars().any(has_emoji_presentation) => Some(true),
-        _ => after_selector.then_some(false),
+/// fit the presentation of a grapheme cluster, as the module's documentation defines it.
+pub(crate) fn fits(color: bool, cluster: &str) -> bool {
+    if cluster.chars().nth(1) == Some('\u{FE0E}') {
+        !color
+    } else if cluster
+        .chars()
+        .any(|character| character == '\u{FE0F}' || has_emoji_presentation(character))
+    {
+        color
+    } else {
+        true
     }
 }
 

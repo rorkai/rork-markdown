@@ -615,6 +615,12 @@ struct FallbackSample: CustomTestStringConvertible, Sendable {
         FallbackSample(name: "a bare heart after a flag", text: "🇯🇵❤"),
         FallbackSample(name: "a coffee cup after an envelope after an emoji", text: "😀✉☕"),
         FallbackSample(
+            name: "an envelope after an envelope in text presentation",
+            text: "✉︎✉",
+            shapesLikeCoreText: false
+        ),
+        FallbackSample(name: "a coffee cup in Menlo", text: "☕", font: "Menlo-Regular"),
+        FallbackSample(
             name: "a coffee cup after an envelope in text presentation after an emoji",
             text: "😀✉︎☕",
             shapesLikeCoreText: false
