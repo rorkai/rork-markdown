@@ -557,6 +557,7 @@ name = "rork-markdown-layout"
 version = "0.1.0"
 dependencies = [
  "harfrust",
+ "icu_normalizer",
  "icu_properties",
  "parley_engine",
  "read-fonts",

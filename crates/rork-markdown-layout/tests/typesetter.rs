@@ -18,12 +18,16 @@ fn bytes(parts: &[&[u8]]) -> Vec<u8> {
     parts.concat()
 }
 
+/// A glyph with the reach of its ink across and up from its origin, in font units.
+type Outline = (u16, (i16, i16), (i16, i16));
+
 /// A font whose glyph `n` is the `n`th entry of `glyphs`, counting from 1, with the characters
 /// that map to it and its advance in font units.
 struct TestFont {
     glyphs: Vec<(&'static str, u16)>,
     line: (i16, i16, i16),
-    ink: Vec<(u16, i16, i16)>,
+    ink: Vec<Outline>,
+    side_bearings: Vec<(u16, i16)>,
     tables: Vec<([u8; 4], Vec<u8>)>,
 }
 
@@ -33,6 +37,7 @@ impl TestFont {
             glyphs: glyphs.to_vec(),
             line: (800, -200, 0),
             ink: Vec::new(),
+            side_bearings: Vec::new(),
             tables: Vec::new(),
         }
     }
@@ -43,9 +48,28 @@ impl TestFont {
         self
     }
 
-    /// Gives glyph `glyph` an outline whose ink reaches from `lowest` to `highest`.
-    fn ink(mut self, glyph: u16, lowest: i16, highest: i16) -> Self {
-        self.ink.push((glyph, lowest, highest));
+    /// Gives glyph `glyph` an outline whose ink reaches from `lowest` to `highest`, and from its
+    /// origin to 100 units right of it.
+    fn ink(self, glyph: u16, lowest: i16, highest: i16) -> Self {
+        self.outline(glyph, (0, 100), (lowest, highest))
+    }
+
+    /// Gives glyph `glyph` an outline whose ink reaches across `left..right` and up across
+    /// `lowest..highest`, in font units from its origin.
+    fn outline(
+        mut self,
+        glyph: u16,
+        (left, right): (i16, i16),
+        (lowest, highest): (i16, i16),
+    ) -> Self {
+        self.ink.push((glyph, (left, right), (lowest, highest)));
+        self
+    }
+
+    /// Gives glyph `glyph` a side bearing of `left` font units in `hmtx`, wherever its outline
+    /// starts.
+    fn side_bearing(mut self, glyph: u16, left: i16) -> Self {
+        self.side_bearings.push((glyph, left));
         self
     }
 
@@ -108,7 +132,22 @@ impl TestFont {
         hhea[34..36].copy_from_slice(&count.to_be_bytes());
         let hmtx: Vec<u8> = std::iter::once(0)
             .chain(self.glyphs.iter().map(|(_, advance)| *advance))
-            .flat_map(|advance| bytes(&[&advance.to_be_bytes(), &0_i16.to_be_bytes()]))
+            .zip(0..)
+            .flat_map(|(advance, glyph)| {
+                let left = self
+                    .side_bearings
+                    .iter()
+                    .find(|(id, _)| *id == glyph)
+                    .map(|(_, left)| *left)
+                    .or_else(|| {
+                        self.ink
+                            .iter()
+                            .find(|(id, ..)| *id == glyph)
+                            .map(|(_, (left, _), _)| *left)
+                    })
+                    .unwrap_or(0);
+                bytes(&[&advance.to_be_bytes(), &left.to_be_bytes()])
+            })
             .collect();
         let maxp = bytes(&[&0x0000_5000_u32.to_be_bytes(), &count.to_be_bytes()]);
         let mut tables: HashMap<[u8; 4], TableData> = [
@@ -131,8 +170,8 @@ impl TestFont {
         })
     }
 
-    /// Returns `glyf` and `loca` tables in which each glyph that [`Self::ink`] names is a line
-    /// from its lowest to its highest point, or nothing when it names none.
+    /// Returns `glyf` and `loca` tables in which each glyph that [`Self::outline`] names is a line
+    /// from its lowest left to its highest right point, or nothing when it names none.
     fn outlines(&self) -> Vec<([u8; 4], Vec<u8>)> {
         if self.ink.is_empty() {
             return Vec::new();
@@ -141,18 +180,20 @@ impl TestFont {
         let mut loca = Vec::new();
         for glyph in 0..self.glyph_count() {
             loca.extend(u32::try_from(glyf.len()).unwrap_or(0).to_be_bytes());
-            if let Some(&(_, lowest, highest)) = self.ink.iter().find(|(id, ..)| *id == glyph) {
+            if let Some(&(_, (left, right), (lowest, highest))) =
+                self.ink.iter().find(|(id, ..)| *id == glyph)
+            {
                 glyf.extend(bytes(&[
                     &1_i16.to_be_bytes(),
-                    &0_i16.to_be_bytes(),
+                    &left.to_be_bytes(),
                     &lowest.to_be_bytes(),
-                    &100_i16.to_be_bytes(),
+                    &right.to_be_bytes(),
                     &highest.to_be_bytes(),
                     &1_u16.to_be_bytes(),
                     &0_u16.to_be_bytes(),
                     &[1, 1],
-                    &0_i16.to_be_bytes(),
-                    &100_i16.to_be_bytes(),
+                    &left.to_be_bytes(),
+                    &(right - left).to_be_bytes(),
                     &lowest.to_be_bytes(),
                     &(highest - lowest).to_be_bytes(),
                 ]));
@@ -339,6 +380,23 @@ fn raising(glyph: u16, raise: i16) -> Vec<u8> {
         &coverage(glyph),
     ]);
     lookups(*b"kern", 1, &subtable)
+}
+
+/// Returns a `GDEF` table that classes `glyph` as a base glyph, so that shaping keeps its advance
+/// even when its character is a mark.
+fn base_glyph(glyph: u16) -> Vec<u8> {
+    bytes(&[
+        &1_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &12_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &glyph.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+    ])
 }
 
 /// Returns a `GPOS` table whose `kern` feature moves `glyph` right by `shift`.
@@ -907,6 +965,10 @@ fn layout_takes_time_linear_in_the_length_of_grapheme_clusters()
     assert_linear(&substituted, 80.0, 4_000, |count| {
         format!("z{}", "a".repeat(count))
     })?;
+    let tabbed = [TestFont::new(&[("\u{5D0}\t", 500), ("\u{591}", 0)]).instance()?];
+    assert_linear(&tabbed, 1.0e6, 1_000, |count| {
+        format!("\u{5D0}{}", "\t\u{591}".repeat(count))
+    })?;
     Ok(())
 }
 
@@ -1064,6 +1126,226 @@ fn a_point_size_too_large_for_finite_ink_cannot_be_laid_out()
     let laid_out = laid_out("a", &one_run("a"), &fonts, &ParagraphStyle::default());
     assert_eq!(laid_out, Err(Error::InvalidPointSize));
     Ok(())
+}
+
+#[test]
+fn a_mark_that_starts_a_line_moves_right_until_its_ink_starts_at_the_pen()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[
+        ("\u{301}", 0),
+        ("a", 500),
+        ("\u{591}", 0),
+        ("\u{5D0}", 600),
+        ("\t", 500),
+        ("\u{323}", 0),
+        ("\u{E34}", 0),
+        ("\u{E01}", 500),
+        ("\u{17DD}", 300),
+        ("\u{1780}", 500),
+        ("\u{915}", 500),
+        ("\u{4E00}", 1000),
+        ("\u{341}", 0),
+        ("\u{340}", 0),
+        ("\u{300}", 0),
+    ])
+    .outline(1, (-300, -100), (500, 700))
+    .outline(3, (-150, 150), (-200, -100))
+    .outline(6, (-500, -400), (-200, -100))
+    .outline(7, (-400, -100), (500, 700))
+    .outline(9, (-100, 200), (500, 700))
+    .outline(14, (-300, -100), (500, 700))
+    .outline(15, (-200, -100), (500, 700))
+    .instance()?];
+    let lines = |text: &str| placements(text, &fonts);
+    assert_eq!(lines("\u{301}a")?, [(8.0, vec![(1, 3.0), (2, 3.0)])]);
+    assert_eq!(
+        lines("a\n\u{301}a")?,
+        [(5.0, vec![(2, 0.0)]), (8.0, vec![(1, 3.0), (2, 3.0)])]
+    );
+    assert_eq!(lines("\u{591}\u{5D0}")?, [(7.5, vec![(4, 0.0), (3, 7.5)])]);
+    assert_eq!(
+        lines("\u{301}\u{323}a")?,
+        [(8.0, vec![(6, 3.0), (1, 3.0), (2, 3.0)])]
+    );
+    let widths = |text: &str| {
+        lines(text).map(|lines| lines.iter().map(|(width, _)| *width).collect::<Vec<_>>())
+    };
+    assert_eq!(widths("a\u{301}")?, [5.0]);
+    assert_eq!(widths("\u{301}\u{341}a")?, [8.0]);
+    assert_eq!(widths("\u{341}\u{301}a")?, [5.0]);
+    assert_eq!(widths("\u{340}a")?, [8.0]);
+    assert_eq!(widths("\u{340}\u{200D}a")?, [8.0]);
+    assert_eq!(widths("\u{340}\u{FE0E}a")?, [8.0]);
+    assert_eq!(
+        lines("\u{340}\u{301}a")?,
+        [(8.0, vec![(15, 2.0), (1, 2.0), (2, 3.0)])]
+    );
+    assert_eq!(widths("a\t\u{301}a")?, [15.0]);
+    assert_eq!(widths("\u{E34}\u{E01}")?, [5.0]);
+    assert_eq!(widths("\u{301}\u{E01}")?, [5.0]);
+    assert_eq!(widths("\u{17DD}\u{1780}")?, [8.0]);
+    assert_eq!(widths("\u{301}\u{915}")?, [5.0]);
+    assert_eq!(widths("\u{301}\u{4E00}")?, [13.0]);
+    assert_eq!(widths("\u{E34}a")?, [5.0]);
+    assert_eq!(widths("\u{301}\u{E34}a")?, [5.0]);
+    assert_eq!(widths("\u{E01}\u{2028}\u{301}a")?, [5.0, 5.0]);
+    assert_eq!(widths("\u{5D0}\u{2028}\u{591}")?, [6.0, 0.0]);
+    assert_eq!(widths("\u{5D0}\u{2028}\u{591}\u{8}")?, [6.0, 0.0]);
+    Ok(())
+}
+
+#[test]
+fn a_leading_mark_moves_by_where_its_outline_starts_not_by_its_side_bearing()
+-> Result<(), Box<dyn std::error::Error>> {
+    let font = |left: i16, right: i16, side_bearing: i16| {
+        TestFont::new(&[("\u{301}", 0), ("a", 500)])
+            .outline(1, (left, right), (500, 700))
+            .side_bearing(1, side_bearing)
+            .instance()
+    };
+    assert_eq!(
+        placements("\u{301}a", &[font(100, 300, -300)?])?,
+        [(5.0, vec![(1, 0.0), (2, 0.0)])]
+    );
+    assert_eq!(
+        placements("\u{301}a", &[font(-300, -100, 100)?])?,
+        [(8.0, vec![(1, 3.0), (2, 3.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_leading_mark_whose_cluster_holds_another_character_or_a_missing_glyph_does_not_move()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[
+        ("\u{301}", 0),
+        ("\u{302}", 0),
+        ("a", 500),
+        ("x", 500),
+        ("b", 500),
+    ])
+    .outline(1, (-300, -100), (500, 700))
+    .table(*b"GSUB", ligature(2, 3, 4))
+    .instance()?];
+    assert_eq!(
+        placements("\u{301}\u{302}ab", &fonts)?,
+        [(10.0, vec![(1, 0.0), (4, 0.0), (5, 5.0)])]
+    );
+    assert_eq!(
+        placements("\u{301}\u{20DD}a", &fonts)?,
+        [(5.0, vec![(1, 0.0), (0, 0.0), (3, 0.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_leading_mark_that_a_ligature_takes_does_not_move() -> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [
+        TestFont::new(&[("\u{301}", 0), ("\u{302}", 0), ("a", 500), ("x", 0)])
+            .outline(1, (-300, -100), (500, 700))
+            .table(*b"GSUB", ligature(1, 2, 4))
+            .instance()?,
+    ];
+    assert_eq!(
+        placements("\u{301}\u{302}\u{301}a", &fonts)?,
+        [(5.0, vec![(4, 0.0), (1, 0.0), (3, 0.0)])]
+    );
+    assert_eq!(
+        placements("\u{301}\u{302}\u{341}a", &fonts)?,
+        [(5.0, vec![(4, 0.0), (1, 0.0), (3, 0.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_right_to_left_leading_mark_moves_whatever_the_styles_after_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("\u{591}", 0), ("\u{5D0}", 600)])
+        .outline(1, (-150, 150), (-200, -100))
+        .instance()?];
+    let runs = [
+        StyleRun {
+            range: 0..2,
+            font: 0,
+            style: 0,
+        },
+        StyleRun {
+            range: 2..4,
+            font: 0,
+            style: 1,
+        },
+    ];
+    let groups = laid_out("\u{591}\u{5D0}", &runs, &fonts, &ParagraphStyle::default())?;
+    let widths: Vec<f32> = groups
+        .iter()
+        .flat_map(|group| group.lines.iter().map(|line| line.right - line.left))
+        .collect();
+    assert_eq!(widths, [7.5]);
+    Ok(())
+}
+
+#[test]
+fn a_leading_mark_widens_its_line_by_its_own_overhang_wherever_shaping_puts_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let font = || {
+        TestFont::new(&[("\u{301}", 0), ("a", 500), ("\u{31B}", 100)]).outline(
+            1,
+            (-300, -100),
+            (500, 700),
+        )
+    };
+    let attached = [font().table(*b"GPOS", shifting(1, -200)).instance()?];
+    assert_eq!(
+        placements("\u{301}a", &attached)?,
+        [(8.0, vec![(1, 3.0), (2, 3.0)])]
+    );
+    let after_a_spacing_mark = [font()
+        .outline(3, (-200, -100), (500, 700))
+        .table(*b"GDEF", base_glyph(3))
+        .instance()?];
+    assert_eq!(
+        placements("\u{301}\u{31B}a", &after_a_spacing_mark)?,
+        [(8.0, vec![(3, 2.0), (1, 3.0), (2, 3.0)])]
+    );
+    assert_eq!(
+        placements("\u{31B}\u{31B}a", &after_a_spacing_mark)?,
+        [(8.0, vec![(3, 2.0), (3, 3.0), (2, 3.0)])]
+    );
+    let before_a_visarga = [
+        TestFont::new(&[("\u{F72}", 0), ("\u{F7F}", 300), ("\u{F40}", 500)])
+            .outline(1, (-400, -100), (500, 700))
+            .instance()?,
+    ];
+    assert_eq!(
+        placements("\u{F72}\u{F7F}\u{F40}", &before_a_visarga)?,
+        [(12.0, vec![(1, 4.0), (2, 4.0), (3, 7.0)])]
+    );
+    Ok(())
+}
+
+/// A line's width and the glyphs that it shows with their positions.
+type Placement = (f32, Vec<(u16, f32)>);
+
+/// Returns the placement of each line of `text`.
+fn placements(text: &str, fonts: &[FontInstance]) -> Result<Vec<Placement>, Error> {
+    let groups = laid_out(text, &one_run(text), fonts, &ParagraphStyle::default())?;
+    Ok(groups
+        .iter()
+        .flat_map(|group| {
+            group.lines.iter().map(|line| {
+                let runs = &group.runs[line.first_run as usize..][..line.run_count as usize];
+                let glyphs = runs
+                    .iter()
+                    .flat_map(|run| {
+                        group.glyphs[run.first_glyph as usize..][..run.glyph_count as usize]
+                            .iter()
+                            .map(|glyph| (glyph.id, run.x + glyph.x))
+                    })
+                    .collect();
+                (line.right - line.left, glyphs)
+            })
+        })
+        .collect())
 }
 
 #[test]

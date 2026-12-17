@@ -412,26 +412,74 @@ fn lookups_past_harfrust_limits_fail_to_shape() {
     assert_eq!(shaped(&instance, "a", 0..1), Err(Error::Shaping));
 }
 
-#[test]
-fn a_combining_accent_that_starts_the_paragraph_gets_no_dotted_circle() {
-    let marks = font(
+/// A font with an acute accent, `a` and a dotted circle at 10 points.
+fn marks() -> Result<FontInstance, font::Error> {
+    let font = font(
         character_map(&[(
             (3, 10),
             format_12(&[(0x0301, 1), (u32::from('a'), 2), (0x25CC, 3)]),
         )]),
         Vec::new(),
-    )
-    .expect("the font has a character map");
-    let instance = FontInstance {
-        font: marks,
+    )?;
+    Ok(FontInstance {
+        font,
         point_size: 10.0,
-    };
+    })
+}
+
+#[test]
+fn a_combining_accent_that_starts_the_paragraph_gets_no_dotted_circle() {
+    let instance = marks().expect("the font has a character map");
     let ids: Vec<u16> = shaped(&instance, "\u{301}a", 0..3)
         .expect("the text shapes")
         .iter()
         .map(|glyph| glyph.id)
         .collect();
     assert_eq!(ids, [1, 2]);
+}
+
+#[test]
+fn a_mark_that_starts_the_range_is_unsafe_to_concatenate() {
+    let instance = marks().expect("the font has a character map");
+    let flags: Vec<bool> = shaped(&instance, "\t\u{301}a", 1..4)
+        .expect("the text shapes")
+        .iter()
+        .map(|glyph| glyph.unsafe_to_concat)
+        .collect();
+    assert_eq!(flags, [true, false]);
+}
+
+#[test]
+fn a_right_to_left_mark_that_starts_a_line_is_unsafe_to_concatenate_up_to_visible_text() {
+    let instance = marks().expect("the font has a character map");
+    let flags = |text: &str| {
+        let mut glyphs = Vec::new();
+        shape(
+            &instance,
+            text,
+            0..text.len(),
+            &properties(WritingDirection::RightToLeft, *b"Hebr"),
+            &mut glyphs,
+        )
+        .expect("the text shapes");
+        glyphs.sort_by_key(|glyph| glyph.cluster);
+        glyphs
+            .iter()
+            .map(|glyph| (glyph.cluster, glyph.unsafe_to_concat))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        flags("\u{301}  a a"),
+        [
+            (0, true),
+            (2, true),
+            (3, true),
+            (4, true),
+            (5, false),
+            (6, false)
+        ]
+    );
+    assert_eq!(flags("\u{301}  "), [(0, true), (2, true), (3, true)]);
 }
 
 #[test]

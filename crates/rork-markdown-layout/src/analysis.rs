@@ -558,7 +558,7 @@ fn paragraph_end(text: &str, start: usize) -> usize {
 
 /// Whether a line must end after `character` when `next` follows it, by UAX #14's classes BK,
 /// CR, LF and NL.
-fn ends_line(character: char, next: Option<char>) -> bool {
+pub(crate) fn ends_line(character: char, next: Option<char>) -> bool {
     match character {
         '\r' => next != Some('\n'),
         '\n' | '\u{B}' | '\u{C}' | '\u{85}' | '\u{2028}' | '\u{2029}' => true,
