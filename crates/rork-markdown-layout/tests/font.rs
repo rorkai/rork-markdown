@@ -21,6 +21,9 @@ const GLYPH_COUNT: u16 = 12;
 
 type Tables = Vec<([u8; 4], Vec<u8>)>;
 
+/// A glyph and its `CBDT` image, given as the image format and the image data.
+type Bitmap = (u16, (u16, Vec<u8>));
+
 fn bytes(parts: &[&[u8]]) -> Vec<u8> {
     parts.concat()
 }
@@ -201,6 +204,8 @@ fn maxp() -> Vec<u8> {
 
 const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
 
+const JPEG_SIGNATURE: [u8; 3] = [0xFF, 0xD8, 0xFF];
+
 fn length(data: &[u8]) -> u32 {
     u32::try_from(data.len()).unwrap_or(u32::MAX)
 }
@@ -253,45 +258,60 @@ fn composite_image(glyphs: &[u16]) -> (u16, Vec<u8>) {
 
 /// Returns a `CBLC` table and a `CBDT` table with one strike that holds `images`, given in glyph
 /// order with each image's format.
-fn bitmaps(images: &[(u16, (u16, Vec<u8>))]) -> (Vec<u8>, Vec<u8>) {
-    let count = u32::try_from(images.len()).unwrap_or(0);
+fn bitmaps(images: &[Bitmap]) -> (Vec<u8>, Vec<u8>) {
+    bitmap_strikes(&[images])
+}
+
+/// Returns a `CBLC` table and a `CBDT` table with a strike for each item of `strikes`, which
+/// holds its images in glyph order with each image's format.
+fn bitmap_strikes(strikes: &[&[Bitmap]]) -> (Vec<u8>, Vec<u8>) {
+    let strike_count = u32::try_from(strikes.len()).unwrap_or(0);
     let mut cbdt = bytes(&[&3_u16.to_be_bytes(), &0_u16.to_be_bytes()]);
-    let mut array = Vec::new();
-    let mut subtables = Vec::new();
-    for (glyph, (format, image)) in images {
-        let subtable_offset = 8 * count + length(&subtables);
-        array.extend(bytes(&[
-            &glyph.to_be_bytes(),
-            &glyph.to_be_bytes(),
-            &subtable_offset.to_be_bytes(),
-        ]));
-        subtables.extend(bytes(&[
-            &1_u16.to_be_bytes(),
-            &format.to_be_bytes(),
-            &length(&cbdt).to_be_bytes(),
+    let mut sizes = Vec::new();
+    let mut index = Vec::new();
+    for images in strikes {
+        let count = u32::try_from(images.len()).unwrap_or(0);
+        let mut array = Vec::new();
+        let mut subtables = Vec::new();
+        for (glyph, (format, image)) in *images {
+            let subtable_offset = 8 * count + length(&subtables);
+            array.extend(bytes(&[
+                &glyph.to_be_bytes(),
+                &glyph.to_be_bytes(),
+                &subtable_offset.to_be_bytes(),
+            ]));
+            subtables.extend(bytes(&[
+                &1_u16.to_be_bytes(),
+                &format.to_be_bytes(),
+                &length(&cbdt).to_be_bytes(),
+                &0_u32.to_be_bytes(),
+                &length(image).to_be_bytes(),
+            ]));
+            cbdt.extend(image);
+        }
+        let first = images.first().map_or(0, |image| image.0);
+        let last = images.last().map_or(0, |image| image.0);
+        let line_metrics = [0_u8; 12];
+        sizes.extend(bytes(&[
+            &(8 + 48 * strike_count + length(&index)).to_be_bytes(),
+            &(24 * count).to_be_bytes(),
+            &count.to_be_bytes(),
             &0_u32.to_be_bytes(),
-            &length(image).to_be_bytes(),
+            &line_metrics,
+            &line_metrics,
+            &first.to_be_bytes(),
+            &last.to_be_bytes(),
+            &[109, 109, 32, 1],
         ]));
-        cbdt.extend(image);
+        index.extend(array);
+        index.extend(subtables);
     }
-    let first = images.first().map_or(0, |image| image.0);
-    let last = images.last().map_or(0, |image| image.0);
-    let line_metrics = [0_u8; 12];
     let cblc = bytes(&[
         &3_u16.to_be_bytes(),
         &0_u16.to_be_bytes(),
-        &1_u32.to_be_bytes(),
-        &56_u32.to_be_bytes(),
-        &(24 * count).to_be_bytes(),
-        &count.to_be_bytes(),
-        &0_u32.to_be_bytes(),
-        &line_metrics,
-        &line_metrics,
-        &first.to_be_bytes(),
-        &last.to_be_bytes(),
-        &[109, 109, 32, 1],
-        &array,
-        &subtables,
+        &strike_count.to_be_bytes(),
+        &sizes,
+        &index,
     ]);
     (cblc, cbdt)
 }
@@ -337,6 +357,40 @@ fn translate(child: &[u8]) -> Vec<u8> {
         &0_i16.to_be_bytes(),
         child,
     ])
+}
+
+/// Returns a `PaintTransform` paint, which draws `child` with the identity matrix, or with a
+/// matrix that lies past the end of the table when `has_matrix` is false.
+fn transform(child: &[u8], has_matrix: bool) -> Vec<u8> {
+    let matrix = [0x0001_0000_u32, 0, 0, 0x0001_0000, 0, 0];
+    let matrix_offset = if has_matrix {
+        7 + length(child)
+    } else {
+        0xFF_FFFF
+    };
+    let mut paint = bytes(&[&[12], &u24(7), &u24(matrix_offset), child]);
+    if has_matrix {
+        paint.extend(matrix.iter().flat_map(|value| value.to_be_bytes()));
+    }
+    paint
+}
+
+/// Returns a `PaintLinearGradient` paint followed by its color line with `stops` stops, or with a
+/// color line that lies past the end of the table when `stops` is `None`.
+fn linear_gradient(stops: Option<u16>) -> Vec<u8> {
+    let line_offset = if stops.is_some() { 16 } else { 0xFF_FFFF };
+    let mut paint = bytes(&[&[4], &u24(line_offset), &[0; 12]]);
+    if let Some(stops) = stops {
+        paint.extend(bytes(&[&[0], &stops.to_be_bytes()]));
+        for _ in 0..stops {
+            paint.extend(bytes(&[
+                &0_u16.to_be_bytes(),
+                &0_u16.to_be_bytes(),
+                &0x4000_u16.to_be_bytes(),
+            ]));
+        }
+    }
+    paint
 }
 
 /// Returns a `PaintColrGlyph` paint, which paints the color glyph of `glyph`.
@@ -668,39 +722,84 @@ fn a_color_glyph_can_use_other_glyphs_artwork() {
 }
 
 #[test]
+fn color_artwork_counts_in_the_formats_that_core_text_draws() {
+    let font = font_replacing(vec![
+        (
+            *b"sbix",
+            sbix(&[
+                (1, *b"jpg ", JPEG_SIGNATURE.to_vec()),
+                (2, *b"tiff", b"MM\0*".to_vec()),
+                (3, *b"tiff", b"II*\0".to_vec()),
+                (10, *b"emjc", b"emj1".to_vec()),
+                (11, *b"flip", 10_u16.to_be_bytes().to_vec()),
+            ]),
+        ),
+        (
+            *b"COLR",
+            colr_v1(
+                &[
+                    (4, glyph_paint(&linear_gradient(Some(0)))),
+                    (6, transform(&glyph_paint(&solid()), true)),
+                ],
+                &[],
+            ),
+        ),
+    ])
+    .expect("the font has a character map");
+    let color: Vec<u16> = (0..GLYPH_COUNT)
+        .filter(|glyph| font.is_color_glyph(*glyph))
+        .collect();
+    assert_eq!(color, [1, 2, 3, 4, 5, 6, 7, 10, 11]);
+}
+
+#[test]
 fn color_tables_without_artwork_mark_no_glyph() {
     let (cblc, cbdt) = bitmaps(&[(5, png_image())]);
     let (composite_cblc, composite_cbdt) = bitmaps(&[(9, composite_image(&[4]))]);
     let (cycle_cblc, cycle_cbdt) = bitmaps(&[(9, composite_image(&[9]))]);
+    let cycle_then_image: [&[Bitmap]; 2] = [&[(9, composite_image(&[9]))], &[(9, png_image())]];
+    let (strikes_cblc, strikes_cbdt) = bitmap_strikes(&cycle_then_image);
+    let sbix_entry =
+        |kind: &[u8; 4], data: Vec<u8>| (vec![(*b"sbix", sbix(&[(3, *kind, data)]))], 3);
     let cases: Vec<(Tables, u16)> = vec![
-        (vec![(*b"sbix", sbix(&[(3, *b"png ", Vec::new())]))], 3),
-        (
-            vec![(
-                *b"sbix",
-                sbix(&[(3, *b"dupe", 9_u16.to_be_bytes().to_vec())]),
-            )],
-            3,
-        ),
-        (
-            vec![(
-                *b"sbix",
-                sbix(&[(3, *b"dupe", 3_u16.to_be_bytes().to_vec())]),
-            )],
-            3,
-        ),
-        (
-            vec![(
-                *b"sbix",
-                sbix(&[(3, *b"flip", 9_u16.to_be_bytes().to_vec())]),
-            )],
-            3,
-        ),
+        sbix_entry(b"png ", Vec::new()),
+        sbix_entry(b"dupe", 9_u16.to_be_bytes().to_vec()),
+        sbix_entry(b"dupe", 3_u16.to_be_bytes().to_vec()),
+        sbix_entry(b"flip", 9_u16.to_be_bytes().to_vec()),
         (vec![(*b"CBLC", cblc), (*b"CBDT", cbdt[..4].to_vec())], 5),
         (
             vec![(*b"CBLC", composite_cblc), (*b"CBDT", composite_cbdt)],
             9,
         ),
         (vec![(*b"CBLC", cycle_cblc), (*b"CBDT", cycle_cbdt)], 9),
+        (vec![(*b"CBLC", strikes_cblc), (*b"CBDT", strikes_cbdt)], 9),
+        sbix_entry(b"zzzz", PNG_SIGNATURE.to_vec()),
+        sbix_entry(b"png ", JPEG_SIGNATURE.to_vec()),
+        sbix_entry(b"emjc", PNG_SIGNATURE.to_vec()),
+        (
+            vec![(
+                *b"sbix",
+                sbix(&[
+                    (2, *b"zzzz", PNG_SIGNATURE.to_vec()),
+                    (3, *b"dupe", 2_u16.to_be_bytes().to_vec()),
+                ]),
+            )],
+            3,
+        ),
+        (
+            vec![(
+                *b"COLR",
+                colr_v1(&[(6, glyph_paint(&linear_gradient(None)))], &[]),
+            )],
+            6,
+        ),
+        (
+            vec![(
+                *b"COLR",
+                colr_v1(&[(6, transform(&glyph_paint(&solid()), false))], &[]),
+            )],
+            6,
+        ),
         (vec![(*b"COLR", colr(0))], 6),
         (
             vec![(*b"COLR", colr_v1(&[(6, layers(0, 0))], &[solid()]))],

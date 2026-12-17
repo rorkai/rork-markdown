@@ -292,9 +292,27 @@ impl Font {
     /// whose image, layers or document is empty or missing does not count. Artwork that uses other
     /// glyphs' artwork counts when that artwork is there, such as an `sbix` entry that names
     /// another glyph's image, a `CBDT` image built from other glyphs' images, or `COLR` layers
-    /// that paint another color glyph. Only the first 64 images and paints that such references
-    /// reach count, so references that form a cycle add no artwork. A color font such as Apple
-    /// Color Emoji also holds glyphs that are not color glyphs.
+    /// that paint another color glyph. The `CBDT` table reads at most 64 images for one glyph
+    /// across all of its strikes, and the `COLR` table at most 64 paints, so references that form
+    /// a cycle add no artwork. A color font such as Apple Color Emoji also holds glyphs that are
+    /// not color glyphs.
+    ///
+    /// Core Text draws the outline instead of some artwork, so that artwork does not count here
+    /// either.
+    ///
+    /// - An `sbix` image counts only in the PNG, JPEG or TIFF format, tagged `png `, `jpg ` or
+    ///   `tiff`, or in the format tagged `emjc`, and only when its data starts with that format's
+    ///   signature, which is `emj1` for `emjc`. The layout does not decode the image, so an image
+    ///   that is damaged after its signature still counts, where Core Text draws the outline.
+    ///   Apple Color Emoji on iOS stores its images as `emjc`, although Core Text on macOS drew
+    ///   the outline for such an image in another font.
+    /// - A `COLR` gradient counts only when the header of its color line can be read. A color line
+    ///   without stops still counts, and Core Text draws nothing for it.
+    /// - A `COLR` transform counts only when its whole matrix can be read.
+    ///
+    /// Core Text draws no `CBDT` image at all, so a `CBDT` color glyph matters only to a platform
+    /// that draws them, such as Android. Every behavior of Core Text here is that of macOS
+    /// 27.0.1, and the emoji font is that of iOS 26.5, both observed on 2026-12-17.
     #[must_use]
     pub fn is_color_glyph(&self, glyph: u16) -> bool {
         self.has_bitmap(glyph)
@@ -480,8 +498,8 @@ fn has_sbix_image(sbix: &Sbix<'_>, glyph: GlyphId) -> bool {
                 .get(..2)
                 .and_then(|id| <[u8; 2]>::try_from(id).ok())
                 .and_then(|id| sbix_entry(&strike, GlyphId::from(u16::from_be_bytes(id))))
-                .is_some_and(|(kind, _)| !names_glyph(kind)),
-            Some(_) => true,
+                .is_some_and(|(kind, data)| is_sbix_image(kind, data)),
+            Some((kind, data)) => is_sbix_image(kind, data),
             None => false,
         })
     })
@@ -493,14 +511,26 @@ fn sbix_entry<'a>(strike: &Strike<'a>, glyph: GlyphId) -> Option<(Tag, &'a [u8])
     (!data.is_empty()).then(|| (entry.graphic_type(), data))
 }
 
+/// Returns whether an `sbix` entry holds an image in a format that Core Text draws, judged by its
+/// graphic type and the signature at the start of its data.
+fn is_sbix_image(kind: Tag, data: &[u8]) -> bool {
+    match &kind.to_be_bytes() {
+        b"png " => data.starts_with(&[0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1A, b'\n']),
+        b"jpg " => data.starts_with(&[0xFF, 0xD8, 0xFF]),
+        b"tiff" => data.starts_with(b"II*\0") || data.starts_with(b"MM\0*"),
+        b"emjc" => data.starts_with(b"emj1"),
+        _ => false,
+    }
+}
+
 fn has_cbdt_image(cblc: &Cblc<'_>, cbdt: &Cbdt<'_>, glyph: GlyphId) -> bool {
+    let mut budget = REFERENCE_LIMIT;
     cblc.bitmap_sizes().iter().any(|size| {
         let bitmap = |glyph: GlyphId| {
             size.location(cblc.offset_data(), glyph)
                 .and_then(|location| cbdt.data(&location))
                 .ok()
         };
-        let mut budget = REFERENCE_LIMIT;
         has_pixels(&bitmap, glyph, &mut budget)
     })
 }
@@ -572,8 +602,12 @@ fn has_paint(colr: &Colr<'_>, paint: &Paint<'_>, budget: &mut u8) -> bool {
             .is_some_and(|(base, _)| has_paint(colr, &base, budget)),
         Paint::Glyph(paint) => has_child(colr, paint.paint(), budget),
         Paint::Glyph2(paint) => has_child(colr, paint.paint(), budget),
-        Paint::Transform(paint) => has_child(colr, paint.paint(), budget),
-        Paint::VarTransform(paint) => has_child(colr, paint.paint(), budget),
+        Paint::Transform(paint) => {
+            paint.transform().is_ok() && has_child(colr, paint.paint(), budget)
+        }
+        Paint::VarTransform(paint) => {
+            paint.transform().is_ok() && has_child(colr, paint.paint(), budget)
+        }
         Paint::Translate(paint) => has_child(colr, paint.paint(), budget),
         Paint::VarTranslate(paint) => has_child(colr, paint.paint(), budget),
         Paint::Scale(paint) => has_child(colr, paint.paint(), budget),
@@ -596,14 +630,13 @@ fn has_paint(colr: &Colr<'_>, paint: &Paint<'_>, budget: &mut u8) -> bool {
             has_child(colr, composite.source_paint(), budget)
                 || has_child(colr, composite.backdrop_paint(), budget)
         }
-        Paint::Solid(_)
-        | Paint::VarSolid(_)
-        | Paint::LinearGradient(_)
-        | Paint::VarLinearGradient(_)
-        | Paint::RadialGradient(_)
-        | Paint::VarRadialGradient(_)
-        | Paint::SweepGradient(_)
-        | Paint::VarSweepGradient(_) => true,
+        Paint::LinearGradient(paint) => paint.color_line().is_ok(),
+        Paint::VarLinearGradient(paint) => paint.color_line().is_ok(),
+        Paint::RadialGradient(paint) => paint.color_line().is_ok(),
+        Paint::VarRadialGradient(paint) => paint.color_line().is_ok(),
+        Paint::SweepGradient(paint) => paint.color_line().is_ok(),
+        Paint::VarSweepGradient(paint) => paint.color_line().is_ok(),
+        Paint::Solid(_) | Paint::VarSolid(_) => true,
     }
 }
 
