@@ -1656,6 +1656,69 @@ fn the_empty_line_takes_the_font_before_the_line_end_only_where_textkit_does()
     Ok(())
 }
 
+/// Returns a character map whose one subtable, a symbol subtable in format 4, lists each code of
+/// `entries` with its glyph.
+fn symbol_character_map(entries: &[(u16, u16)]) -> Vec<u8> {
+    let segments = u16::try_from(entries.len() + 1).unwrap_or(u16::MAX);
+    let codes = |pick: fn(&(u16, u16)) -> u16| -> Vec<u8> {
+        entries
+            .iter()
+            .map(pick)
+            .chain([0xFFFF])
+            .flat_map(u16::to_be_bytes)
+            .collect()
+    };
+    let deltas: Vec<u8> = entries
+        .iter()
+        .map(|&(code, glyph)| glyph.wrapping_sub(code))
+        .chain([1])
+        .flat_map(u16::to_be_bytes)
+        .collect();
+    let length = 16 + 8 * segments;
+    bytes(&[
+        &0_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &3_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &12_u32.to_be_bytes(),
+        &4_u16.to_be_bytes(),
+        &length.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &(2 * segments).to_be_bytes(),
+        &[0; 6],
+        &codes(|entry| entry.0),
+        &0_u16.to_be_bytes(),
+        &codes(|entry| entry.0),
+        &deltas,
+        &vec![0; 2 * usize::from(segments)],
+    ])
+}
+
+#[test]
+fn the_empty_line_keeps_no_font_whose_symbol_subtable_lists_a_stand_in_only_0xf000_higher()
+-> Result<(), Box<dyn std::error::Error>> {
+    let heights = |character: char| -> Result<Vec<f32>, Box<dyn std::error::Error>> {
+        let symbols = TestFont::new(&[("a", 500)])
+            .table(*b"cmap", symbol_character_map(&[(0xF02D, 1)]))
+            .instance()?;
+        let text = format!("{character}\n");
+        let split = u32::try_from(character.len_utf8())?;
+        let runs = [(0..split, 0), (split..split + 1, 1)].map(|(range, font)| StyleRun {
+            range,
+            font,
+            style: 0,
+        });
+        let lines = line_boxes_with(symbols, &text, &runs, &width(30.0))?;
+        Ok(lines.iter().map(|line| line.1).collect())
+    };
+    let own = heights('-')?;
+    assert_eq!(own[1], own[0]);
+    for stand_in in ['\u{2010}', '\u{2011}'] {
+        assert_eq!(heights(stand_in)?[1], 20.0, "{stand_in:?}");
+    }
+    Ok(())
+}
+
 #[test]
 fn the_empty_line_takes_the_font_before_the_line_end_only_from_8_points_high()
 -> Result<(), Box<dyn std::error::Error>> {
