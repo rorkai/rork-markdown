@@ -85,6 +85,22 @@ package final class StripRenderer {
     /// How far a strip reaches past a side of the view when ink crosses that side, in points.
     package nonisolated static let horizontalMargin: CGFloat = 64
 
+    /// The widest texture in pixels that Metal creates on every device that the package
+    /// supports, which the simulator's limit sets.
+    package nonisolated static let maximumPixelWidth: CGFloat = 8_192
+
+    /// Returns whether strips can draw a view.
+    ///
+    /// - Parameters:
+    ///   - width: The view's width in points.
+    ///   - scale: The number of pixels in a point.
+    /// - Returns: Whether the glyph renderer draws at `scale` and a strip that reaches past both
+    ///   sides of the view fits ``maximumPixelWidth``.
+    package nonisolated static func draws(width: CGFloat, scale: CGFloat) -> Bool {
+        GlyphRenderer.draws(atScale: scale)
+            && ((width + 2 * horizontalMargin) * scale).rounded(.up) <= maximumPixelWidth
+    }
+
     /// The renderer that draws the glyphs.
     package let glyphRenderer: GlyphRenderer
 

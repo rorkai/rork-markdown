@@ -115,6 +115,29 @@ func stripReachesPastASideThatInkCrosses() async throws {
 }
 
 @MainActor
+@Test("A surface too wide for a strip's texture keeps its tiles")
+func surfaceTooWideForAStripKeepsItsTiles() async throws {
+    try await loadStripRenderer()
+    let window = try makeWindow()
+    window.isHidden = false
+    let width: CGFloat = 6_000
+    let document = ReplyDocument(width: width, style: TextSize.standard.style)
+    document.update(text: "A short paragraph.", isComplete: true)
+    await document.layout.laidOut()
+    let surface = MarkdownSurfaceView(
+        frame: CGRect(x: 0, y: 0, width: width, height: document.layout.height)
+    )
+    surface.drawsTextWithMetal = true
+    surface.traitOverrides.displayScale = 3
+    window.addSubview(surface)
+    surface.reply = document.layout
+    surface.layoutIfNeeded()
+    await StripCache.shared.rendersFinished()
+    #expect(surface.stripFrames.isEmpty)
+    #expect(countTiles(of: surface) >= 1)
+}
+
+@MainActor
 @Test("A surface that draws text in strips renders it into a context as its tiles do")
 func surfaceRendersStripsLikeTiles() async throws {
     try await loadStripRenderer()
@@ -273,6 +296,46 @@ func hiddenStripIsPurgeable() async throws {
     #expect(cache.contains(key, of: reply, signature: signature))
 }
 
+@MainActor
+@Test(
+    "The strip cache draws a strip that a view waits for before the strips that only a host asked for"
+)
+func waitedForStripDrawsFirst() async throws {
+    try await loadStripRenderer()
+    let cache = StripCache()
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    let reply = document.layout
+    let signature = StripSignature(units: [StripUnit(serial: 1, top: 0)], height: 128)
+    func request(_ index: Int, completion: ((StripImage) -> Void)? = nil) {
+        cache.request(
+            StripKey(
+                reply: ObjectIdentifier(reply),
+                width: 100,
+                scale: 2,
+                style: .light,
+                contrast: .normal,
+                level: .base,
+                index: index
+            ),
+            of: reply,
+            signature: signature,
+            content: { emptyStrip(width: 100, height: 128, scale: 2) },
+            owner: completion == nil ? nil : ObjectIdentifier(document),
+            completion: completion
+        )
+    }
+    for index in 0..<6 {
+        request(index)
+    }
+    var renderedWhenShown: Int?
+    request(6) { _ in
+        renderedWhenShown = cache.statistics.stripsRendered
+    }
+    await cache.rendersFinished()
+    #expect(cache.statistics.stripsRendered == 7)
+    #expect(try #require(renderedWhenShown) <= 3)
+}
+
 private func emptyStrip(width: CGFloat, height: CGFloat, scale: CGFloat) -> StripContent {
     StripContent(
         runs: [],
@@ -341,12 +404,17 @@ private struct HostedSurface {
         return pixels
     }
 
-    /// The number of tiles, which are the surface's own sublayers apart from the first, which
-    /// holds the block backgrounds, the strips and the layers of subviews.
     var tileCount: Int {
-        (surface.layer.sublayers ?? []).dropFirst().count {
-            !($0 is StripLayer) && !($0.delegate is UIView)
-        }
+        countTiles(of: surface)
+    }
+}
+
+/// Returns the number of a surface's tiles, which are its own sublayers apart from the first,
+/// which holds the block backgrounds, the strips and the layers of subviews.
+@MainActor
+private func countTiles(of surface: MarkdownSurfaceView) -> Int {
+    (surface.layer.sublayers ?? []).dropFirst().count {
+        !($0 is StripLayer) && !($0.delegate is UIView)
     }
 }
 

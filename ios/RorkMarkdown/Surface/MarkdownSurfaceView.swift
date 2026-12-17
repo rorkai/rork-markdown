@@ -659,10 +659,12 @@ package final class MarkdownSurfaceView: UIView {
     /// It asks the cache for each strip whose units changed or that it lacks. A strip that is not
     /// ready yet leaves its area blank, or shows the strip's earlier pixels until the new ones are
     /// ready. A strip without units to draw gets no layer, and layers of strips outside that range
-    /// go. Until the strip renderer is ready, or if it does not draw at the display scale, the view
-    /// keeps its tiles.
+    /// go. Until the strip renderer is ready, or if ``StripRenderer/draws(width:scale:)`` returns
+    /// false for the view, the view keeps its tiles.
     private func updateStrips(visible: CGRect, of reply: ReplyLayout, scale: CGFloat) -> Bool {
-        guard drawsTextWithMetal, GlyphRenderer.draws(atScale: scale), reply.height > 0 else {
+        guard drawsTextWithMetal, StripRenderer.draws(width: bounds.width, scale: scale),
+            reply.height > 0
+        else {
             removeStrips()
             return false
         }
@@ -802,7 +804,8 @@ package final class MarkdownSurfaceView: UIView {
     ) {
         let scale = max(1, traits.displayScale)
         guard drawsTextWithMetalByDefault, StripCache.shared.isRendererReady,
-            GlyphRenderer.draws(atScale: scale), reply.height > 0, !reply.waitsForFirstScreen
+            StripRenderer.draws(width: width, scale: scale), reply.height > 0,
+            !reply.waitsForFirstScreen
         else {
             return
         }

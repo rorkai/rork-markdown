@@ -174,7 +174,22 @@ package final class StripCache {
     private var isLoading = false
     private var isUnavailable = false
     private var applicationObservers: [any NSObjectProtocol] = []
+    /// A strip that waits for one of the renders that the cache allows at once.
+    private struct PendingRender {
+        var key: StripKey
+        var entry: Entry
+        var signature: StripSignature
+        var content: StripContent
+    }
+
+    private var pendingRenders: [PendingRender] = []
     private var rendersInFlight = 0
+
+    /// The most strips that the render actor draws at once.
+    ///
+    /// The actor starts the next strip while it waits for the GPU, so without a limit every strip
+    /// that views asked for would hold a surface that is not purgeable until it finished.
+    private static let maximumRendersInFlight = 2
 
     /// The number of layers that show each strip, by the strips' serials.
     private var showCounts: [UInt64: Int] = [:]
@@ -349,7 +364,13 @@ package final class StripCache {
             return
         }
         if entry.rendering != nil {
-            entry.queued = (signature, content())
+            if let index = pendingRenders.firstIndex(where: { $0.entry === entry }) {
+                entry.rendering = signature
+                pendingRenders[index].signature = signature
+                pendingRenders[index].content = content()
+            } else {
+                entry.queued = (signature, content())
+            }
             return
         }
         render(content(), signature: signature, for: key, in: entry)
@@ -406,7 +427,7 @@ package final class StripCache {
 
     /// Returns once the render actor has finished every strip that the cache asked it for.
     package func rendersFinished() async {
-        guard rendersInFlight > 0 else {
+        guard rendersInFlight > 0 || !pendingRenders.isEmpty else {
             return
         }
         await withCheckedContinuation { idleWaiters.append($0) }
@@ -429,10 +450,23 @@ package final class StripCache {
         in entry: Entry
     ) {
         entry.rendering = signature
-        rendersInFlight += 1
-        Task {
-            let image = await StripRenderer.shared?.render(content)
-            finish(key, entry: entry, signature: signature, image: image)
+        pendingRenders.append(
+            PendingRender(key: key, entry: entry, signature: signature, content: content)
+        )
+        startPendingRenders()
+    }
+
+    /// Starts the pending strips that the limit on renders allows, those that a view waits for
+    /// first and then in the order that views asked for them.
+    private func startPendingRenders() {
+        while rendersInFlight < Self.maximumRendersInFlight, !pendingRenders.isEmpty {
+            let index = pendingRenders.firstIndex { !$0.entry.waiters.isEmpty } ?? 0
+            let next = pendingRenders.remove(at: index)
+            rendersInFlight += 1
+            Task {
+                let image = await StripRenderer.shared?.render(next.content)
+                finish(next.key, entry: next.entry, signature: next.signature, image: image)
+            }
         }
     }
 
@@ -445,13 +479,8 @@ package final class StripCache {
         entry.rendering = nil
         rendersInFlight -= 1
         defer {
-            if rendersInFlight == 0 {
-                let waiters = idleWaiters
-                idleWaiters = []
-                for waiter in waiters {
-                    waiter.resume()
-                }
-            }
+            startPendingRenders()
+            resumeIdleWaiters()
         }
         guard entries[key] === entry else {
             return
@@ -499,6 +528,20 @@ package final class StripCache {
             return
         }
         bytes -= entry.image?.0.bytes ?? 0
+        pendingRenders.removeAll { $0.entry === entry }
+        resumeIdleWaiters()
+    }
+
+    /// Resumes the callers of ``rendersFinished()`` once no strip draws or waits to draw.
+    private func resumeIdleWaiters() {
+        guard rendersInFlight == 0, pendingRenders.isEmpty else {
+            return
+        }
+        let waiters = idleWaiters
+        idleWaiters = []
+        for waiter in waiters {
+            waiter.resume()
+        }
     }
 
     /// Drops the strips of replies that no longer exist, then the least recently used strips
