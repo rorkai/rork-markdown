@@ -122,7 +122,7 @@ pub struct Font {
     /// checked, by the offset of the image in the table, which its variations share. Any number of
     /// glyphs and strikes can lead to one offset, through `dupe` and `flip` entries or offsets that
     /// repeat, with entries of any length.
-    images: Arc<Mutex<HashMap<usize, ImageHeader>>>,
+    images: Arc<Mutex<ImageHeaders>>,
 }
 
 /// The tables that the platform gives a font. Each read-fonts model of the font reads them here,
@@ -1351,11 +1351,7 @@ const SOURCES_WITHOUT_BITMAPS: GlyphSourceOrder = GlyphSourceOrder::new(&[
     GlyphSource::Type1,
 ]);
 
-fn has_sbix_image(
-    sbix: &Sbix<'_>,
-    glyph: GlyphId,
-    images: &Mutex<HashMap<usize, ImageHeader>>,
-) -> bool {
+fn has_sbix_image(sbix: &Sbix<'_>, glyph: GlyphId, images: &Mutex<ImageHeaders>) -> bool {
     let names_glyph = |kind: Tag| kind == Tag::new(b"dupe") || kind == Tag::new(b"flip");
     let table = sbix.offset_data().as_bytes();
     let is_image = |(kind, data): (Tag, &[u8])| is_sbix_image(table, kind, data, images);
@@ -1379,6 +1375,15 @@ fn sbix_entry<'a>(strike: &Strike<'a>, glyph: GlyphId) -> Option<(Tag, &'a [u8])
     (!data.is_empty()).then(|| (entry.graphic_type(), data))
 }
 
+/// What a font has read of the headers of the images in its `sbix` table.
+#[derive(Debug, Default)]
+struct ImageHeaders {
+    /// What the font has read at each offset in the table.
+    at: HashMap<usize, ImageHeader>,
+    /// How many bytes the font has read at all the offsets together.
+    read: usize,
+}
+
 /// What a font has read of the header of an `sbix` image at one offset in the table.
 #[derive(Clone, Copy, Debug, Default)]
 struct ImageHeader {
@@ -1396,24 +1401,27 @@ struct ImageHeader {
 /// a header for an offset, it answers every entry there without reading. Until then, an entry no
 /// longer than the bytes already read there does not count either, and a longer one has the bytes
 /// read again, at least twice as many as the last time. The reads at one offset so take fewer than
-/// four times as many bytes as its longest entry holds.
-fn is_sbix_image(
-    table: &[u8],
-    kind: Tag,
-    data: &[u8],
-    images: &Mutex<HashMap<usize, ImageHeader>>,
-) -> bool {
+/// four times as many bytes as its longest entry holds, and the reads in a table where no entry
+/// overlaps an entry at another offset fewer than four times as many as the table holds. Entries
+/// at different offsets that overlap can make the reads take more, so once the reads reach that
+/// bound, an entry that would need more is judged by the signature at its start alone.
+fn is_sbix_image(table: &[u8], kind: Tag, data: &[u8], images: &Mutex<ImageHeaders>) -> bool {
     let offset = data.as_ptr().addr().wrapping_sub(table.as_ptr().addr());
     let Some(rest) = table.get(offset..).filter(|rest| data.len() <= rest.len()) else {
         return sbix_header_length(kind, data).is_some();
     };
     let mut images = images.lock().unwrap_or_else(PoisonError::into_inner);
-    let header = images.entry(offset).or_default();
+    let ImageHeaders { at, read: total } = &mut *images;
+    let header = at.entry(offset).or_default();
     if header.length.is_none() && header.read < data.len() {
         let read = data
             .len()
             .max(header.read.saturating_mul(2))
             .min(rest.len());
+        if total.saturating_add(read) > table.len().saturating_mul(4) {
+            return has_sbix_signature(kind, data);
+        }
+        *total += read;
         *header = ImageHeader {
             read,
             length: rest
@@ -1422,6 +1430,20 @@ fn is_sbix_image(
         };
     }
     header.length.is_some_and(|length| length <= data.len())
+}
+
+/// Returns whether `data` starts with the signature of the image format of the `sbix` graphic
+/// type `kind`.
+fn has_sbix_signature(kind: Tag, data: &[u8]) -> bool {
+    match &kind.to_be_bytes() {
+        b"png " => data.starts_with(&[0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1A, b'\n']),
+        b"jpg " => data.starts_with(&[0xFF, 0xD8, 0xFF]),
+        b"tiff" => [b"II*\0", b"MM\0*", b"II+\0", b"MM\0+"]
+            .iter()
+            .any(|signature| data.starts_with(*signature)),
+        b"emjc" => data.starts_with(b"emj1"),
+        _ => false,
+    }
 }
 
 /// Returns the length of the header of the image at the start of `data` in the format of the
