@@ -600,6 +600,23 @@ fn a_format_4_symbol_subtable_lists_latin_1_only_0xf000_higher() {
 }
 
 #[test]
+fn a_symbol_subtable_gives_latin_1_its_own_entry_before_a_variation_selector() {
+    let symbol = font_with_character_map(character_map(&[(
+        (3, 0),
+        format_4_entries(&[(0x41, 2), (0x42, 4), (0xF042, 3)]),
+    )]))
+    .expect("the font has a character map");
+    let selectors = ['\u{FE0E}', '\u{FE00}', '\u{E0100}', '\u{FE0F}'];
+    let glyphs: Vec<Option<u16>> = selectors
+        .iter()
+        .map(|selector| symbol.variation_glyph('A', *selector))
+        .collect();
+    assert_eq!(glyphs, [Some(2), Some(2), Some(2), None]);
+    assert_eq!(symbol.variation_glyph('B', '\u{FE0E}'), None);
+    assert_eq!(symbol.glyph('B'), Some(3));
+}
+
+#[test]
 fn a_ranked_format_0_subtable_gives_no_glyphs() {
     for record in [(3, 1), (3, 0), (0, 3)] {
         let font = font_with_character_map(character_map(&[

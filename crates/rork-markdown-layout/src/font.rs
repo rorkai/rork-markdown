@@ -190,16 +190,16 @@ impl Font {
     /// The order ignores the format, so a Unicode subtable answers even when a symbol subtable also
     /// lists the character, and a subtable in format 8 or 10, or in a format that the specification
     /// does not define, gives no character a glyph, even one that a later subtable lists. So does a
-    /// subtable in format 0 under a record that the order ranks. Only a record whose format number
-    /// lies past the end of the table is passed over. A subtable whose entries reach past the end
-    /// gives no glyph here, although Core Text reads the entries that are there. Only a format 2
-    /// subtable and the glyph array at the end of a format 4 subtable are read as far as they go. A
-    /// format 2 subtable is read the way Core Text reads it, through the subheader that the key of
-    /// the character's high byte selects, with the subheader's delta added even to an entry of 0. A
-    /// symbol subtable in format 4 gives a character from U+0000 to U+00FF the glyph that it lists
-    /// 0xF000 higher and not the one it lists for the character itself, as a Core Text line draws
-    /// it, though `CTFontGetGlyphsForCharacters` reads the character's own entry first. A stand-in
-    /// from the table below reads its own entry first.
+    /// subtable in format 0 under one of the first five records of the order. Only a record whose
+    /// format number lies past the end of the table is passed over. A subtable whose entries reach
+    /// past the end gives no glyph here, although Core Text reads the entries that are there. Only
+    /// a format 2 subtable and the glyph array at the end of a format 4 subtable are read as far as
+    /// they go. A format 2 subtable is read the way Core Text reads it, through the subheader that
+    /// the key of the character's high byte selects, with the subheader's delta added even to an
+    /// entry of 0. A symbol subtable in format 4 gives a character from U+0000 to U+00FF the glyph
+    /// that it lists 0xF000 higher and not the one it lists for the character itself, as a Core
+    /// Text line draws it, though `CTFontGetGlyphsForCharacters` reads the character's own entry
+    /// first. A stand-in from the table below reads its own entry first.
     ///
     /// Core Text reads all Macintosh subtables together. It first tries the first of the Chinese,
     /// Japanese or Korean ones, or else the last Roman one, or else the first of the others, and
@@ -333,14 +333,33 @@ impl Font {
     /// A font lists its variation sequences in a format 14 or format 15 subtable of its
     /// character map. When it has both, the format 15 subtable answers. A sequence listed as the
     /// default form gets the glyph that [`Font::glyph`] gives `character`. As there, a glyph
-    /// above 65,535 counts as none.
+    /// above 65,535 counts as none. Before any selector other than U+FE0F, a Core Text line also
+    /// draws a character up to U+00FF that a symbol subtable lists only under its own code, which
+    /// [`Font::glyph`] leaves out, so this method gives that glyph too, even for a sequence that
+    /// the font does not list.
     #[must_use]
     pub fn variation_glyph(&self, character: char, selector: char) -> Option<u16> {
-        let (_, sequences) = self.font.tables().cmap().ok()?.uvs_subtable()?;
-        match sequences.map_variant(character, selector)? {
-            MapVariant::UseDefault => self.glyph(character),
-            MapVariant::Variant(glyph) => glyph_id(glyph).filter(|glyph| *glyph != 0),
+        let cmap = self.font.tables().cmap().ok()?;
+        let listed = cmap
+            .uvs_subtable()
+            .and_then(|(_, sequences)| sequences.map_variant(character, selector));
+        match listed {
+            Some(MapVariant::Variant(glyph)) => glyph_id(glyph).filter(|glyph| *glyph != 0),
+            Some(MapVariant::UseDefault) => self.glyph_before(character, selector),
+            None if self.glyph(character).is_none() => self.glyph_before(character, selector),
+            None => None,
         }
+    }
+
+    /// Returns the glyph that a Core Text line draws for `character` before the variation
+    /// selector `selector`, which a symbol subtable can list under the character's own code.
+    fn glyph_before(&self, character: char, selector: char) -> Option<u16> {
+        self.glyph(character).or_else(|| {
+            let own_code = matches!(self.subtable, Subtable::Symbol(_))
+                && u32::from(character) <= 0xFF
+                && selector != '\u{FE0F}';
+            own_code.then(|| self.mapped_glyph(character)).flatten()
+        })
     }
 
     /// Returns whether `glyph` is a color glyph, which a renderer draws in its own colors.
