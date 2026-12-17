@@ -71,6 +71,7 @@ func textLayerFollowsTheVisibleArea() async throws {
     hosted.surface.removeFromSuperview()
     #expect(hosted.surface.textLayer == nil)
     #expect(layer.superlayer == nil)
+    CATransaction.flush()
     hosted.scrollView.addSubview(hosted.surface)
     hosted.surface.layoutIfNeeded()
     #expect(hosted.surface.textLayer != nil)
@@ -247,6 +248,26 @@ func repliesSharingTheScreenTakeTheirPart(
     #expect(second.height == visibleHeight * 1.5)
     #expect(abs(first.maxY - documents[0].layout.height) < 1)
     #expect(second.minY == 0)
+}
+
+@MainActor
+@Test("A text layer that goes into the pool clears its drawable and stays for the transaction")
+func pooledTextLayerClearsItsDrawable() async throws {
+    try await loadSharedGlyphRenderer()
+    let hosted = try await HostedSurface(text: LayoutSamples.latin, drawsTextWithMetal: true)
+    let layer = try #require(hosted.surface.textLayer)
+    CATransaction.flush()
+    for _ in 0..<2 {
+        _ = MetalTextLayer.dequeueReusableLayer(height: 0)
+    }
+    let clearCount = layer.clearCount
+
+    hosted.surface.removeFromSuperview()
+    #expect(layer.clearCount == clearCount + 1)
+    #expect(MetalTextLayer.dequeueReusableLayer(height: layer.bounds.height) !== layer)
+
+    CATransaction.flush()
+    #expect(MetalTextLayer.dequeueReusableLayer(height: layer.bounds.height) === layer)
 }
 
 @MainActor

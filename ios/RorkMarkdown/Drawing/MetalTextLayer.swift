@@ -139,7 +139,8 @@ package enum SharedGlyphRenderer {
 ///
 /// A layer that leaves the screen goes back to a small pool with ``addReusableLayer(_:)``, and
 /// ``dequeueReusableLayer(height:)`` takes it out again with its drawables, so a view that
-/// comes on screen rarely creates a layer.
+/// comes on screen rarely creates a layer. A layer in the pool presents a transparent drawable,
+/// so a late first drawable in its next view shows a blank instead of the earlier view's text.
 package final class MetalTextLayer: CAMetalLayer {
     /// The step in points that ``height(covering:)`` rounds a height up to.
     ///
@@ -226,6 +227,11 @@ package final class MetalTextLayer: CAMetalLayer {
         state?.drawCount ?? 0
     }
 
+    /// The number of transparent drawables that the layer presented when it went into the pool.
+    @MainActor package var clearCount: Int {
+        state?.clearCount ?? 0
+    }
+
     /// The frame that the layer takes when it presents its next drawable, which is ``frame`` if
     /// no new frame waits.
     @MainActor package var targetFrame: CGRect {
@@ -243,7 +249,8 @@ package final class MetalTextLayer: CAMetalLayer {
     /// Returns a layer from the pool, preferring one whose height is `height`, or a new layer.
     ///
     /// A layer of the same height keeps the size of its drawables if its width and scale stay
-    /// the same too.
+    /// the same too. A layer that presented in the current transaction stays in the pool, because
+    /// Core Animation would drop the first drawable that it draws for its new view.
     ///
     /// - Parameter height: The height in points that the layer will have.
     /// - Returns: A layer without content, or `nil` until ``SharedGlyphRenderer`` is ready.
@@ -252,9 +259,12 @@ package final class MetalTextLayer: CAMetalLayer {
         guard let renderer = SharedGlyphRenderer.renderer else {
             return nil
         }
+        let available = reusableLayers.indices.filter {
+            reusableLayers[$0].state?.presentedInTransaction == false
+        }
         let index =
-            reusableLayers.firstIndex { $0.bounds.height == height }
-            ?? reusableLayers.indices.last
+            available.first { reusableLayers[$0].bounds.height == height }
+            ?? available.last
         if let index {
             return reusableLayers.remove(at: index)
         }
@@ -266,6 +276,12 @@ package final class MetalTextLayer: CAMetalLayer {
 
     /// Removes a layer from its superlayer, drops its content, hides it until it presents a
     /// drawable again and keeps it for ``dequeueReusableLayer(height:)`` if the pool has room.
+    ///
+    /// A layer that goes into the pool presents a transparent drawable. A drawable that reaches
+    /// the screen a refresh after its transaction then leaves the layer blank for that refresh,
+    /// rather than showing the text of the view that used the layer before. On an iPhone, a
+    /// drawable that a hidden or detached layer presented became the layer's content although its
+    /// presented handler reported that it was never shown (2026-12-17).
     @MainActor
     package static func addReusableLayer(_ layer: MetalTextLayer) {
         layer.removeFromSuperlayer()
@@ -273,9 +289,11 @@ package final class MetalTextLayer: CAMetalLayer {
         layer.state?.pendingFrame = nil
         layer.state?.pendingContent = nil
         layer.isHidden = true
-        if reusableLayers.count < reusableLayerLimit {
-            reusableLayers.append(layer)
+        guard reusableLayers.count < reusableLayerLimit else {
+            return
         }
+        reusableLayers.append(layer)
+        layer.state?.clear()
     }
 
     /// Returns the height of a layer that covers an area of the given height.
@@ -412,6 +430,15 @@ package final class MetalTextLayer: CAMetalLayer {
         var pendingContent: Content?
         lazy var presentedKey = "MetalTextLayer \(ObjectIdentifier(self)) presented"
         var drawCount = 0
+        var clearCount = 0
+
+        /// Whether the last drawable that the layer presented has content.
+        var presentsContent = false
+
+        /// Whether the layer presented a drawable in the current transaction.
+        var presentedInTransaction: Bool {
+            CATransaction.value(forKey: presentedKey) != nil
+        }
 
         init(glyphRenderer: GlyphRenderer, commandQueue: any MTLCommandQueue) {
             self.glyphRenderer = glyphRenderer
@@ -422,7 +449,7 @@ package final class MetalTextLayer: CAMetalLayer {
             guard let layer, pixelSize.width > 0, pixelSize.height > 0 else {
                 return
             }
-            guard CATransaction.value(forKey: presentedKey) == nil else {
+            guard !presentedInTransaction else {
                 Task { [weak layer] in
                     layer?.setNeedsDisplay()
                 }
@@ -484,7 +511,47 @@ package final class MetalTextLayer: CAMetalLayer {
             commandBuffer.waitUntilScheduled()
             drawable.present()
             CATransaction.setValue(true, forKey: presentedKey)
+            presentsContent = true
             drawCount += 1
+        }
+
+        /// Presents a transparent drawable if the layer's last drawable has content and the layer
+        /// is still in the pool.
+        ///
+        /// If the layer already presented in this transaction, the clear waits for the next one,
+        /// because Core Animation would drop a second drawable.
+        func clear() {
+            guard let layer, presentsContent, pixelSize.width > 0, pixelSize.height > 0,
+                MetalTextLayer.reusableLayers.contains(where: { $0 === layer })
+            else {
+                return
+            }
+            guard !presentedInTransaction else {
+                Task { [weak self] in
+                    self?.clear()
+                }
+                return
+            }
+            guard let drawable = layer.nextDrawable(),
+                let commandBuffer = commandQueue.makeCommandBuffer()
+            else {
+                return
+            }
+            let pass = MTLRenderPassDescriptor()
+            pass.colorAttachments[0].texture = drawable.texture
+            pass.colorAttachments[0].loadAction = .clear
+            pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+            pass.colorAttachments[0].storeAction = .store
+            guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else {
+                return
+            }
+            encoder.endEncoding()
+            commandBuffer.commit()
+            commandBuffer.waitUntilScheduled()
+            drawable.present()
+            CATransaction.setValue(true, forKey: presentedKey)
+            presentsContent = false
+            clearCount += 1
         }
     }
 }
