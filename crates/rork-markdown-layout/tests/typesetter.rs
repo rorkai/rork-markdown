@@ -388,6 +388,24 @@ fn kernings(first: u16, pairs: &[(u16, i16)]) -> Vec<u8> {
     lookups(*b"kern", 2, &subtable)
 }
 
+/// Returns a `GPOS` table whose `kern` feature adds `adjustment` to the advance of `second` after
+/// `first`, as shaping adds part of the kerning of a pair from a `kern` table to its second glyph.
+fn kerning_on_second(first: u16, second: u16, adjustment: i16) -> Vec<u8> {
+    let subtable = bytes(&[
+        &1_u16.to_be_bytes(),
+        &18_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &4_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &12_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &second.to_be_bytes(),
+        &adjustment.to_be_bytes(),
+        &coverage(first),
+    ]);
+    lookups(*b"kern", 2, &subtable)
+}
+
 /// Returns a `GPOS` table whose `kern` feature moves `glyph` up by `raise`.
 fn raising(glyph: u16, raise: i16) -> Vec<u8> {
     let subtable = bytes(&[
@@ -2035,6 +2053,11 @@ fn a_tab_keeps_the_kerning_before_it_but_never_joins_the_glyphs_before_it()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [TestFont::new(&[("a", 710), (" ", 500), ("b", 500)])
         .table(*b"GPOS", kerning(1, 2, -50))
+        .instance()?];
+    let placed = placements("aaaa\tb", &fonts)?;
+    assert_eq!(placed[0].1.last(), Some(&(3, 28.0)));
+    let fonts = [TestFont::new(&[("a", 710), (" ", 500), ("b", 500)])
+        .table(*b"GPOS", kerning_on_second(1, 2, -50))
         .instance()?];
     let placed = placements("aaaa\tb", &fonts)?;
     assert_eq!(placed[0].1.last(), Some(&(3, 28.0)));

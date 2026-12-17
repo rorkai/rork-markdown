@@ -3472,9 +3472,15 @@ fn shape_alone(
 /// which the line that holds the tab gives it.
 ///
 /// A tab, which ends the item that holds it, shapes with the glyphs before it, so that they keep
-/// their kerning against the tab's glyph, as in TextKit 2. When shaping joins the tab to those
-/// glyphs, as a ligature of a letter and a space would, the text before the tab and the tab are
-/// shaped apart, so that the tab keeps a glyph of its own to move the pen to its tab stop.
+/// their kerning against the tab's glyph, as in TextKit 2. Shaping can give part of that kerning
+/// to the tab's own advance, as it gives half of the kerning of `A` and a space in Times New Roman
+/// to the space, and the glyph before the tab takes that part, so that the tab's stop counts from
+/// where the kerned glyphs end. TextKit 2 puts the `b` of `AA\tb` in 20-point Times New Roman at
+/// 28 points, where the glyphs before the tab end 0.552 point before the stop after the space's
+/// share and 0.335 point past it without that share, as observed on macOS 27.0.1 (2026-12-17).
+/// When shaping joins the tab to the glyphs before it, as a ligature of a letter and a space
+/// would, the text before the tab and the tab are shaped apart, so that the tab keeps a glyph of
+/// its own to move the pen to its tab stop.
 fn shape_text(
     instance: &FontInstance,
     text: &str,
@@ -3495,9 +3501,20 @@ fn shape_text(
                 .map_err(shaping_error)?;
         }
     }
-    for glyph in &mut glyphs[first..] {
-        if text.as_bytes().get(index(glyph.cluster)) == Some(&b'\t') {
-            glyph.x_advance = 0.0;
+    let right_to_left = properties.direction == WritingDirection::RightToLeft;
+    for at in first..glyphs.len() {
+        if text.as_bytes().get(index(glyphs[at].cluster)) != Some(&b'\t') {
+            continue;
+        }
+        let kerning = glyphs[at].x_advance - shape::nominal_advance(instance, glyphs[at].id);
+        glyphs[at].x_advance = 0.0;
+        let before = if right_to_left {
+            Some(at + 1).filter(|&before| before < glyphs.len())
+        } else {
+            at.checked_sub(1).filter(|&before| before >= first)
+        };
+        if let Some(before) = before {
+            glyphs[before].x_advance += kerning;
         }
     }
     Ok(())

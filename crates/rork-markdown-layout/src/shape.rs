@@ -1274,6 +1274,22 @@ fn character_glyphs(font: &Font, character: char, decomposing: bool) -> Vec<u16>
 /// a variable font are not rounded to whole font units.
 const SUBUNITS: i32 = 256;
 
+/// Returns the advance in points that shaping gives `glyph` of `instance` when nothing positions
+/// it, which is its advance in the font, rounded to [`SUBUNITS`] as HarfRust rounds it, scaled by
+/// the point size and by the matrix's a.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    reason = "f32 holds 256 exactly, and an advance of up to 65,535 font units stays far inside \
+              i32 in subunits"
+)]
+pub(crate) fn nominal_advance(instance: &FontInstance, glyph: u16) -> f32 {
+    let model = instance.font.model();
+    let units = model.glyph_metrics().h_advance(GlyphId::from(glyph));
+    let scale = instance.point_size / f32::from(model.units_per_em().max(1));
+    instance.matrix.a * points((units * SUBUNITS as f32).round() as i32, scale)
+}
+
 /// Converts a distance in subunits, [`SUBUNITS`] to a font unit, to points, with `scale` points
 /// to a font unit.
 #[expect(
