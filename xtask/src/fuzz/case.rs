@@ -117,6 +117,11 @@ pub fn catch_panics() {
     }));
 }
 
+/// Returns the last panic that the hook kept on this thread and forgets it.
+pub fn forget_panic() -> Option<String> {
+    PANIC.with_borrow_mut(Option::take)
+}
+
 /// Runs the steps of a case on a parser that reads the TeX delimiters in `math` as math and
 /// returns the first thing that went wrong, including a panic.
 pub fn run(steps: &[Step], math: MathDelimiters) -> Result<(), Failure> {

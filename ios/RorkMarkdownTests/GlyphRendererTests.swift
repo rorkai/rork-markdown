@@ -160,6 +160,7 @@ func largeVertexBuffersAreReleasedWhenTheirFramesComplete() async throws {
             viewportSize: canvas.size,
             scale: canvas.scale,
             commandBuffer: commandBuffer,
+            turn: 1,
             renderCommandEncoder: encoder
         )
         encoder.endEncoding()
@@ -207,6 +208,7 @@ func commandBuffersKeepTheRendererAlive() async throws {
             viewportSize: canvas.size,
             scale: canvas.scale,
             commandBuffer: commandBuffer,
+            turn: 1,
             renderCommandEncoder: encoder
         )
         encoder.endEncoding()
@@ -371,6 +373,7 @@ private struct RenderCanvas {
             viewportSize: size,
             scale: scale,
             commandBuffer: commandBuffer,
+            turn: 1,
             renderCommandEncoder: encoder
         )
         encoder.endEncoding()

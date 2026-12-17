@@ -1,0 +1,146 @@
+$x^2 + y^2 = z^2$
+$a_1, a_2, \ldots, a_n$
+$f'(x) = \lim_{h \to 0} \frac{f(x + h) - f(x)}{h}$
+$f''(x) + f'''(x) - g''''(x)$
+$x_{i,j}^{2k+1} - {}_{n}C_{k}$
+$-x + (-y) - +z$
+$a + b \times c \div d \pm e \mp f \cdot g * h$
+$3.14159 + 2.5^{2} - 10_{8} + 0.5.$
+$p \in A \cup B,\ q \notin A \cap B$
+$\frac{1}{2} + \dfrac{a}{b} - \tfrac{c}{d}$
+$\cfrac{1}{1 + \cfrac{1}{1 + \cfrac{1}{x}}}$
+$\binom{n}{k} = \dbinom{n}{k} = \tbinom{n}{k}$
+$\genfrac{(}{)}{0pt}{}{n}{k} + \genfrac{[}{]}{1pt}{1}{a}{b} + \genfrac{}{}{}{0}{p}{q}$
+${a \over b} + {n \choose k} + {x \atop y} + {m \brace n} + {p \brack q}$
+$\sqrt{2} + \sqrt[3]{x^2 + 1} + \sqrt[n]{\frac{a}{b}}$
+$\sum_{i=1}^{n} i^2 = \frac{n(n+1)(2n+1)}{6}$
+$\prod_{p \text{ prime}} \frac{1}{1 - p^{-s}} = \zeta(s)$
+$\int_0^1 x\,dx + \iint_D f\,dA + \iiint_V g\,dV + \oint_C \mathbf{F} \cdot d\mathbf{r}$
+$\sum\limits_{k=0}^{\infty} x^k + \int\nolimits_a^b f + \lim\displaylimits_{x \to 0} g$
+$\sin x + \cos y - \tan z + \arcsin a + \arccos b + \arctan c$
+$\sinh x + \cosh x + \tanh x + \coth x + \sec x + \csc x + \cot x$
+$\log_2 n + \ln x + \lg y + \exp(z) + \deg p + \dim V + \ker f + \hom(A, B)$
+$\max_{i} a_i - \min_{j} b_j + \sup S - \inf T + \limsup_{n} x_n + \liminf_{n} y_n$
+$\det A + \gcd(a, b) + \Pr[X] + \arg z$
+$\operatorname{rank}(A) + \operatorname*{arg\,max}_{x} f(x)$
+$\left( \frac{a}{b} \right)^2 + \left[ x \right] + \left\{ y \right\} + \left| z \right|$
+$\left\langle u, v \right\rangle + \left\lfloor x \right\rfloor + \left\lceil y \right\rceil$
+$\left. \frac{df}{dx} \right|_{x=0} + \left\{ x \;\middle|\; x > 0 \right\}$
+$\bigl( \Bigl( \biggl( \Biggl( x \Biggr) \biggr) \Bigr) \bigr) + \big| \Big\| \bigg/ \Bigg\backslash$
+$a \bigm| b \Bigm| c \biggm| d \Biggm| e$
+$\hat{a} \check{b} \tilde{c} \acute{d} \grave{e} \dot{f} \ddot{g} \dddot{h} \breve{i} \bar{j} \vec{k} \mathring{l}$
+$\widehat{xyz} + \widetilde{abc} + \widecheck{pq}$
+$\overline{AB} + \underline{CD} + \overbrace{a + b}^{2} + \underbrace{c + d}_{3}$
+$\overrightarrow{AB} + \overleftarrow{CD} + \overleftrightarrow{EF} + \Overrightarrow{GH}$
+$\overrightharpoon{u} + \overleftharpoon{v} + \underrightarrow{w} + \underleftarrow{x} + \underleftrightarrow{y} + \utilde{z}$
+$\overset{\text{def}}{=} \quad \underset{n \to \infty}{\longrightarrow} \quad \stackrel{?}{=}$
+$a \not= b,\ c \not< d,\ e \not\in F,\ g \not\equiv h,\ i \not\parallel j$
+$A \xrightarrow{f} B \xleftarrow[g]{h} C \xleftrightarrow{} D \xRightarrow{p} E \xLeftarrow{q} F \xLeftrightarrow{r} G$
+$a \xmapsto{x} b \xhookrightarrow{i} c \xhookleftarrow{j} d \xtwoheadrightarrow{s} e \xtwoheadleftarrow{t} f$
+$a \xrightharpoonup{u} b \xrightharpoondown{v} c \xleftharpoonup{w} d \xleftharpoondown{x} e \xrightleftharpoons{y} f \xleftrightharpoons{z} g \xlongequal{\text{def}} h$
+$\mathbb{R} + \mathbb{C} + \mathbb{N} + \mathbb{Z} + \mathbb{Q} + \mathbb{H} + \mathbb{P} + \Bbb{1}$
+$\mathcal{L} + \mathcal{B} + \mathscr{E} + \mathscr{F} + \mathscr{H} + \mathscr{I} + \mathscr{M} + \mathscr{R}$
+$\mathfrak{g} + \mathfrak{C} + \mathfrak{H} + \mathfrak{I} + \mathfrak{R} + \mathfrak{Z}$
+$\mathbf{v} + \mathit{eff} + \mathrm{d}x + \mathsf{T} + \mathtt{code} + \mathnormal{x} + \mathup{A}$
+$\boldsymbol{\alpha} + \bm{x} + \boldsymbol{\Gamma} + \mathbf{\Omega} + \boldsymbol{\mathcal{A}}$
+$\varGamma, \varDelta, \varTheta, \varLambda, \varXi, \varPi, \varSigma, \varUpsilon, \varPhi, \varPsi, \varOmega$
+${\rm d}x + {\bf v} + {\it f} + {\sf T} + {\tt m} + {\cal L} + {\mit\Gamma}$
+$\text{for all } x \text{ in } \mathbb{R},\ \textbf{bold} + \textit{italic} + \textrm{roman}$
+$\textsf{sans} + \texttt{mono} + \textnormal{normal} + \textup{up} + \emph{emphasis} + \mbox{box} + \hbox{h}$
+$\text{price: \$5, 50\%, A\&B, \#1, a\_b, \{x\}, \textbackslash}$
+$\text{see \textdegree, \textellipsis, \textendash, \textemdash, \copyright, \pounds, \S, \P, \dag, \ddag}$
+$\text{where $x > 0$ and $y < 1$}$
+$\displaystyle \sum_{n=1}^\infty \frac{1}{n^2} \textstyle \sum_{n=1}^\infty \frac{1}{n^2} \scriptstyle x^2 \scriptscriptstyle y^2$
+$a\,b\:c\;d\!e\ f~g\quad h\qquad i$
+$a\enspace b\thinspace c\medspace d\thickspace e\negthinspace f\negmedspace g\negthickspace h\nobreakspace i\space j$
+$a\hspace{1em}b\kern2pt c\mkern18mu d\hskip3pt e\mskip6mu f\hspace{-0.5em}g$
+$1\hspace{1ex}2\hspace{1pc}3\hspace{0.1in}4\hspace{1bp}5\hspace{0.1cm}6\hspace{1mm}7\hspace{1dd}8\hspace{1cc}9\hspace{65536sp}0$
+$\begin{matrix} a & b \\ c & d \end{matrix} \begin{pmatrix} 1 & 0 \\ 0 & 1 \end{pmatrix} \begin{bmatrix} x \\ y \end{bmatrix}$
+$\begin{Bmatrix} p & q \end{Bmatrix} \begin{vmatrix} a & b \\ c & d \end{vmatrix} \begin{Vmatrix} u \\ v \end{Vmatrix}$
+$\left( \begin{smallmatrix} a & b \\ c & d \end{smallmatrix} \right)$
+$|x| = \begin{cases} x & \text{if } x \ge 0 \\ -x & \text{otherwise} \end{cases}$
+$\begin{dcases} \frac{1}{2} & n = 0 \\ \frac{1}{n} & n > 0 \end{dcases} + \begin{rcases} a & b \\ c & d \end{rcases}$
+$\begin{array}{l|c|r} \hline a & b & c \\ \hline d & e & f \\ \hdashline \end{array}$
+$\begin{array}{||cc||} 1 & 2 \\ 3 & 4 \end{array}$
+$\begin{aligned} f(x) &= (x + 1)^2 \\ &= x^2 + 2x + 1 \end{aligned}$
+$\begin{gathered} a = b \\ c = d \end{gathered}$
+$\begin{alignedat}{2} x &= 1 & y &= 2 \\ z &= 3 & w &= 4 \end{alignedat}$
+$$\begin{align} a &= b + c \tag{1} \\ d &= e \label{eq:d} \notag \end{align}$$
+$$\begin{align*} x &= y \\ &= z \end{align*}$$
+$$\begin{alignat}{2} a &= b & c &= d \nonumber \end{alignat}$$
+$$\begin{alignat*}{1} p &= q \end{alignat*}$$
+$$\begin{equation} E = mc^2 \tag*{(E)} \end{equation}$$
+$$\begin{equation*} F = ma \end{equation*}$$
+$$\begin{gather} a = 1 \\ b = 2 \tag{2} \end{gather}$$
+$$\begin{gather*} c = 3 \cr d = 4 \end{gather*}$$
+$$\begin{split} a &= b \\ &= c \end{split}$$
+$$E = mc^2 \tag{3.1}$$
+$$a = b \\ c = d$$
+$\boxed{x = 42}$
+$a \equiv b \pmod{n} + a \bmod b + x \mod m + y \pod{k}$
+$\phantom{x} + \hphantom{yy} + \vphantom{\frac{1}{2}} z$
+$\color{red} x + \textcolor{blue}{y} + \colorbox{yellow}{z} + \fcolorbox{red}{white}{w}$
+$\mathord{+} \mathop{x} \mathbin{\star} \mathrel{\sim} \mathopen{[} \mathclose{]} \mathpunct{;} \mathinner{\cdots}$
+$P \iff Q,\ P \implies Q,\ P \impliedby Q$
+$\langle x \rangle + \lvert y \rvert + \lVert z \rVert + \vert a \vert + \Vert b \Vert + \| c \|$
+$\lfloor x \rfloor + \lceil y \rceil + \lgroup z \rgroup + \lmoustache w \rmoustache$
+$\ulcorner a \urcorner + \llcorner b \lrcorner + \lbrace c \rbrace + \lbrack d \rbrack + \lparen e \rparen$
+$\uparrow \downarrow \updownarrow \Uparrow \Downarrow \Updownarrow \arrowvert \Arrowvert \bracevert$
+$\dots, \cdots$
+$≤ ≥ ≠ ∣ ∈ ∑ ∫ → ∞ ± × · ∘ ⊕ ⟨ ⟩ ‖ ∂ ∇ ℏ ℝ$
+$h \imath \jmath \hbar \ell \wp \Re \Im \partial \nabla \eth$
+$ℎ ℬ ℰ ℱ ℋ ℐ ℒ ℳ ℛ ℯ ℊ ℴ ℭ ℌ ℑ ℜ ℨ ℂ ℍ ℕ ℙ ℚ ℝ ℤ$
+$\mathcal{BEFHILMR} + \mathscr{ego} + \mathfrak{CHIRZ} + \mathbb{CHNPQRZ} + \mathit{h}$
+$\text{日本語} + \text{עברית} + \text{العربية} + x_{\text{ü}} + 😀$
+$\# \$ \% \& \Alpha \Arrowvert \Bbbk \Beta \Box \Chi \Delta \Diamond$
+$\Epsilon \Eta \Finv \Game \Gamma \Im \Iota \Kappa \Lambda \Mu \Nu \Omega$
+$\Omicron \Phi \Pi \Psi \Re \Rho \Sigma \Tau \Theta \Upsilon \Vert \Xi$
+$\Zeta \_ \aleph \alpha \angle \arrowvert \backprime \backslash \beta \beth \bigstar \blacklozenge$
+$\blacksquare \blacktriangle \blacktriangledown \bot \bracevert \checkmark \chi \circledR \circledS \clubsuit \complement \dag$
+$\daleth \ddag \degree \delta \diagdown \diagup \diamondsuit \digamma \ell \emptyset \epsilon \eta$
+$\eth \exists \flat \forall \gamma \gimel \hbar \heartsuit \hslash \imath \infty \iota$
+$\jmath \kappa \lambda \lnot \lozenge \maltese \mathdollar \mathparagraph \mathsection \mathsterling \measuredangle \mho$
+$\mu \nabla \natural \neg \nexists \nu \omega \omicron \partial \phi \pi \pounds$
+$\prime \psi \rho \sharp \sigma \spadesuit \sphericalangle \square \surd \tau \theta \top$
+$\triangle \triangledown \upsilon \varDelta \varGamma \varLambda \varOmega \varPhi \varPi \varPsi \varSigma \varTheta$
+$\varUpsilon \varXi \varepsilon \varkappa \varnothing \varphi \varpi \varrho \varsigma \vartheta \varvdots \vdots$
+$\vert \wp \xi \yen \zeta \|$
+$\bigcap_{i} x \bigcup_{i} x \bigodot_{i} x \bigoplus_{i} x \bigotimes_{i} x \bigsqcup_{i} x \biguplus_{i} x \bigvee_{i} x \bigwedge_{i} x \coprod_{i} x \iiint_{i} x \iint_{i} x$
+$\int_{i} x \intop_{i} x \oiiint_{i} x \oiint_{i} x \oint_{i} x \ointop_{i} x \prod_{i} x \smallint_{i} x \sum_{i} x$
+$a \And b \Cap c \Cup d \amalg e \ast f \barwedge g \bigcirc h \bigtriangledown i \bigtriangleup j \boxdot k$
+$a \boxminus b \boxplus c \boxtimes d \bullet e \cap f \cdot g \centerdot h \circ i \circledast j \circledcirc k$
+$a \circleddash b \cup c \curlyvee d \curlywedge e \dagger f \ddagger g \diamond h \div i \divideontimes j \dotplus k$
+$a \doublebarwedge b \doublecap c \doublecup d \gtrdot e \intercal f \land g \leftthreetimes h \lessdot i \lhd j \lor k$
+$a \ltimes b \mp c \odot d \ominus e \oplus f \oslash g \otimes h \pm i \rhd j \rightthreetimes k$
+$a \rtimes b \setminus c \smallsetminus d \sqcap e \sqcup f \star g \times h \triangleleft i \triangleright j \unlhd k$
+$a \unrhd b \uplus c \varbigtriangledown d \varbigtriangleup e \vee f \veebar g \wedge h \wr i$
+$a \Bumpeq b \Doteq c \Downarrow d \Join e \Leftarrow f \Leftrightarrow g \Lleftarrow h \Longleftarrow i \Longleftrightarrow j \Longrightarrow k$
+$a \Lsh b \Rightarrow c \Rrightarrow d \Rsh e \Subset f \Supset g \Uparrow h \Updownarrow i \Vdash j \Vvdash k$
+$a \approx b \approxeq c \asymp d \backepsilon e \backsim f \backsimeq g \because h \between i \blacktriangleleft j \blacktriangleright k$
+$a \bowtie b \bumpeq c \circeq d \circlearrowleft e \circlearrowright f \cong g \curlyeqprec h \curlyeqsucc i \curvearrowleft j \curvearrowright k$
+$a \dashleftarrow b \dashrightarrow c \dashv d \doteq e \doteqdot f \downarrow g \downdownarrows h \downharpoonleft i \downharpoonright j \eqcirc k$
+$a \eqsim b \eqslantgtr c \eqslantless d \equiv e \fallingdotseq f \frown g \ge h \geq i \geqq j \geqslant k$
+$a \gets b \gg c \ggg d \gggtr e \gnapprox f \gneq g \gneqq h \gnsim i \gt j \gtrapprox k$
+$a \gtreqless b \gtreqqless c \gtrless d \gtrsim e \gvertneqq f \hookleftarrow g \hookrightarrow h \imageof i \in j \le k$
+$a \leadsto b \leftarrow c \leftarrowtail d \leftharpoondown e \leftharpoonup f \leftleftarrows g \leftrightarrow h \leftrightarrows i \leftrightharpoons j \leftrightsquigarrow k$
+$a \leq b \leqq c \leqslant d \lessapprox e \lesseqgtr f \lesseqqgtr g \lessgtr h \lesssim i \ll j \lll k$
+$a \llless b \lnapprox c \lneq d \lneqq e \lnsim f \longleftarrow g \longleftrightarrow h \longmapsto i \longrightarrow j \looparrowleft k$
+$a \looparrowright b \lt c \lvertneqq d \mapsto e \mid f \models g \multimap h \nLeftarrow i \nLeftrightarrow j \nRightarrow k$
+$a \nVDash b \nVdash c \ncong d \ne e \nearrow f \neq g \ngeq h \ngeqq i \ngeqslant j \ngtr k$
+$a \ni b \nleftarrow c \nleftrightarrow d \nleq e \nleqq f \nleqslant g \nless h \nmid i \notin j \nparallel k$
+$a \nprec b \npreceq c \nrightarrow d \nshortmid e \nshortparallel f \nsim g \nsubseteq h \nsubseteqq i \nsucc j \nsucceq k$
+$a \nsupseteq b \nsupseteqq c \ntriangleleft d \ntrianglelefteq e \ntriangleright f \ntrianglerighteq g \nvDash h \nvdash i \nwarrow j \origof k$
+$a \owns b \parallel c \perp d \pitchfork e \prec f \precapprox g \preccurlyeq h \preceq i \precnapprox j \precneqq k$
+$a \precnsim b \precsim c \propto d \restriction e \rightarrow f \rightarrowtail g \rightharpoondown h \rightharpoonup i \rightleftarrows j \rightleftharpoons k$
+$a \rightrightarrows b \rightsquigarrow c \risingdotseq d \searrow e \shortmid f \shortparallel g \sim h \simeq i \smallfrown j \smallsmile k$
+$a \smile b \sqsubset c \sqsubseteq d \sqsupset e \sqsupseteq f \subset g \subseteq h \subseteqq i \subsetneq j \subsetneqq k$
+$a \succ b \succapprox c \succcurlyeq d \succeq e \succnapprox f \succneqq g \succnsim h \succsim i \supset j \supseteq k$
+$a \supseteqq b \supsetneq c \supsetneqq d \swarrow e \therefore f \thickapprox g \thicksim h \to i \trianglelefteq j \triangleq k$
+$a \trianglerighteq b \twoheadleftarrow c \twoheadrightarrow d \uparrow e \updownarrow f \upharpoonleft g \upharpoonright h \upuparrows i \vDash j \varpropto k$
+$a \varsubsetneq b \varsubsetneqq c \varsupsetneq d \varsupsetneqq e \vartriangle f \vartriangleleft g \vartriangleright h \vdash i$
+$\lVert x \langle x \lbrace x \lbrack x \lceil x \lfloor x \lgroup x \llcorner x \lmoustache x \lparen x$
+$\lvert x \ulcorner x \{ x$
+$x \lrcorner x \rVert x \rangle x \rbrace x \rbrack x \rceil x \rfloor x \rgroup x \rmoustache x \rparen$
+$x \rvert x \urcorner x \}$
+$a \cdotp b a \colon b a \ldotp b$
+$a \cdots b a \ddots b a \dots b a \dotsb b a \dotsc b a \dotsi b a \dotsm b a \dotso b a \ldots b a \mathellipsis b$

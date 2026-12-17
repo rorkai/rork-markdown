@@ -19,8 +19,8 @@ These budgets are set before the prototype runs, so that the numbers judge the d
 | Text against a UIKit view beside it | 0 frames apart |
 | Time to the first text of a reply, end to end | No later than today's renderer |
 | Font setup, as the first layout after launch minus the same layout repeated | At most 2 ms |
-| Gray atlas | At most 4 MB, in pages of 512 by 512 pixels, and above it only while frames in flight pin pages |
-| Color atlas | Set before step 3 from the largest working set of one frame with emoji at the largest text size |
+| Gray atlas | 4 MB, in pages of 512 by 512 pixels. The atlas stays above it only with pages that a frame drew from in the last 120 rendered frames or that a frame in flight samples. |
+| Color atlas | 8 MB, in pages of 512 by 512 pixels, above which the gray atlas's rule applies. The [measurement](#atlas-page-age) sets the age. |
 | Layout of a reply on one core | No slower than TextKit |
 
 ### Streaming sizes
@@ -205,6 +205,24 @@ In every mode except the control, the Metal frames reached the phone's screen 2 
 
 On an iOS 27.2 simulator at 60 Hz, recorded with `simctl io recordVideo` (2026-12-15), the pinned layer and the layer with a margin were 0 frames apart in all five motions moved by code. Presenting without the transaction was apart in 177 of 441 drag frames there, so the simulator shows that lag and the phone does not.
 
+Touch runs of the current layer on the iPhone 17 Pro counted the captured frames apart by cause (2026-12-17). The layer had a quarter margin, took a new frame only with a drawable for it and waited for the GPU before a move. Each run sent drags and flings through XCTest for about 70 seconds over a chat of short replies and one long reply. Only the long replies carried markers, so a check for text that is blank in one captured frame and back in the next two also counted blanks in the short replies. The builds logged every layout, draw and present, which tied each frame apart to its cause.
+
+| Build | Runs | Moving frames checked | Long reply moved without its drawable | Short reply moved without its drawable | New reply showing another reply's text | Whole layer a refresh behind | Layer moved before its cell moved |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `main` at 0264091 | 3 | 5,406 | 7 | 0 blank, shifts not measured | 0 | 2 | Not traced |
+| Current layer | 3 | 5,174 | 5 | 0 | 1 | 0 | 0 |
+| Current layer, also drawing at the first scroll turn and moving at rest | 6 | 10,826 | 5 | 4 | 0 | 0 | 0 |
+
+In all three causes left on the current layer, a drawable reached the screen a refresh after the layer change of its transaction, as [Staying in step with UIKit](TextEngine.md#staying-in-step-with-uikit) describes. Before the surface updated in its layout pass, 9 traced runs showed 7 frames where the layer moved with the content offset before the collection view moved its cell. Drawing once at the first scroll turn after a rest, and moving the layer to the middle of the visible area at rest, gave no clear gain.
+
+Waiting for the GPU before a move costs the main thread. In a drag moved by code, a draw that moved the layer waited 1.5 ms at the median and 2.9 ms at most, against 0.3 ms and 1.5 ms on `main`, which waited only until the command buffer was scheduled. Under touches, every one of the 68 to 71 draws in a run moved or showed a layer, and they waited 1.5 to 1.7 ms at the median and 8.5 ms at most.
+
+The layers of a transaction stop waiting for the GPU after 1/60 s in total, and the benchmark counts the waits that time out. In three more touch runs on the iPhone 17 Pro, none of the 212 draws that moved or showed a layer reached that limit, and the longest wait was 12.2 ms. Two passes of `scroll-transcript`, `scroll-transcript-cold`, `scroll-long` and `stream-long` reached it in no draw either (2026-12-17).
+
+A capture build held back the first drawable of every layer taken from the pool by 0.5 s, long enough to read in a recording, and scrolled `scroll-transcript` 500 points a second in 41 steps (2026-12-17). A script compared the frame 0.25 s after each step with the frame 0.85 s after it, and sorted each band of changed rows by what the earlier frame showed there. Before a layer cleared its drawable on its way into the pool, new replies showed another reply's text in 15 bands in each of two runs. With the clear, they showed it in none and were blank in 20 bands in each run, both when the clear ran in the caller's transaction and when it ran in a later turn of the main actor. A surface does not take a layer that presented in the current transaction, so these runs created 25 layers against 20.
+
+Clearing costs the main thread. In a 20-second `scroll-transcript` on the iPhone 17 Pro, 63 layers went into the pool. With the clear in a later turn, a clear took 0.52 ms at the median and 4.0 ms at the 95th percentile, 93 to 95 ms in all, and most of it went to waiting for the next drawable. Clears in the caller's transaction took as long. In three alternating pairs against `main` at 57ea971, the clear created as many layers as `main`, 35 in each `scroll-transcript` run and 31 or 32 against 31 to 33 in `scroll-transcript-cold`. In `scroll-transcript`, hitch time had a median of 2.52 against 2.35 ms per second, and periods over one frame at 120 Hz had a median of 76 against 73. In `scroll-transcript-cold`, those periods had a median of 95 against 91 (2026-12-17).
+
 The margin makes the layers larger. At the end of a 15-second scroll through the 318 KB reply, the drawables took 34.1 MB pinned, 51.2 MB with a margin of a quarter of the visible height and 68.2 MB with half, on the simulator and on the phone alike. On the iPhone 17 Pro, three runs of that scroll in each mode gave these process footprints, with the peak read from the kernel's footprint ledger (2026-12-16). The base is the prototype's tile mode at a042c03, which draws its tiles synchronously as `main` does from #77 on. The Metal modes used 3 drawables for each layer and the prototype's growing atlas, which holds at most 4 MB of gray and 4 MB of color glyphs. The columns above the base compare the medians of the three runs. Three runs are fewer than the five alternating pairs that [Benchmarks](Testing.md#benchmarks) asks for, so these numbers are preliminary. Five pairs against `main` follow in [Footprint on the phone](#footprint-on-the-phone).
 
 | Mode | Footprint at the end | Above the base | Peak | Above the base |
@@ -292,9 +310,11 @@ The first render pass of a process adds 25.7 MB with the small target and 26.1 M
 
 Two outside reports measured the same driver memory on Macs. In [an issue of December 5, 2026](https://github.com/anomalyco/rune/issues/3806), the first render pass of a process reserved 25 regions of 2 MiB, and the first blit encoder reserved 20 more in a separate pool. In that report's own probe, shared textures written with `replace(region:)` and clears through the load action never allocated the blit pool. In [a pull request of December 9, 2026](https://github.com/Gaurav-Gosain/mygo/pull/10), the render pass pool stayed as long as a command queue of the process lived. After the GPU went idle, the driver gave it back in steps over 5 to 20 seconds, and releasing the queue gave it back within a second. The [Asahi Linux notes on the Apple GPU](https://asahilinux.org/docs/hw/soc/agx/) describe a heap that the kernel allocates for the tiler's vertex and primitive data (read 2026-12-17). That heap is a likely owner of the render pass pool. A compute or blit pass does not use the tiler. On a Mac, the first report found its pool in addition to the render pass pool, but the phone probe ran each kind of work alone, so it does not show whether the two pools add up on the phone.
 
-The renderer never opens a blit encoder. Each frame encodes one render pass and clears its drawable through the load action. The atlas pages are shared textures that `replace(region:)` writes, and eviction drops whole pages without copying them. The CPU fills the vertex buffers, which are shared buffers too. The renderer keeps one command queue for the life of the process, so the render pass pool can stay after the last frame.
+The renderer never opens a blit encoder. Each frame encodes one render pass and clears its drawable through the load action. The atlas pages are shared textures that `replace(region:)` writes, and eviction drops whole pages without copying them. The CPU fills the vertex buffers, which are shared buffers too. The renderer keeps one command queue for the life of the process. Unlike the second report, the phone does not keep the render pass pool for as long as that queue lives.
 
-The footprint while the reply scrolls includes this memory, so the bar counts it. A reply at rest stops drawing, and the driver should then give the memory back. The next run on the phone reads the graphics ledger every second for 30 seconds after the scroll stops, to show how long that takes while the renderer's queue lives. If it takes much longer than a second, the change to measure is releasing the queue at rest.
+The footprint while the reply scrolls includes this memory, so the bar counts it. When a reply comes to rest, the layer stops drawing and the driver gives the memory back while the renderer's queue lives. In five runs on the phone, the graphics ledger read 29.4 MB one second after the scroll stopped and 3.1 MB one second later (2026-12-17). The drop of 26.3 MB matches the probe's first render pass, and it came back without releasing the queue.
+
+After the release, the next draw waits longer for the GPU. On the phone, the first redraw of a scroll that began after 3 seconds at rest waited 2.5 to 3.3 ms at the median until the GPU completed it. If the layer drew once at the touch that began the scroll, the wait fell to 1.3 to 1.5 ms. An empty render pass that cleared a 64 by 64 texture at the touch did not shorten the wait, and neither did a blit (2026-12-17). These runs therefore do not show which part of the draw the GPU prepares again.
 
 The path to the bar is a projection, not a measurement, and it covers step 6, where the bar is judged. Three changes before then move the 61.7 MB gap of the second run.
 
@@ -311,6 +331,36 @@ At the whole cap, the gap ends at 33.8 MB, within the bar. A margin only on the 
 | Only ahead of the scroll, with all three holding memory | 25.5 MB |
 
 The phone runs before step 6 decide whether the bar needs the margin change.
+
+## Color atlas
+
+A test on the iOS 27.2 simulator laid out replies at the largest accessibility text size, where body text is 53 points, and looked for the stretch of each reply with the most color glyphs (2026-12-17). The stretch was as tall as the layer on each device, which covers the visible area and a quarter of its height above and below. It reached 1.5 times the body size further at each end, so that glyphs on lines cut by an edge counted. The renderer drew that stretch three times into a texture of the layer's size, and the test waited for each frame to complete. Color pages take 1 MB each.
+
+| Reply | iPhone 17 Pro, 370 by 1,311 points at 3x | iPhone 17 Pro Max, 408 by 1,434 points at 3x | 13-inch iPad Pro, 1,000 by 2,064 points at 2x |
+| --- | --- | --- | --- |
+| Drawable | 16.7 MB | 20.1 MB | 31.5 MB |
+| Each emoji with emoji presentation from U+1F300 to U+1FAFF once, in one paragraph | 144 glyphs, 13.3 MB of bitmaps in 19 pages | 182 glyphs, 16.7 MB in 24 pages | 597 glyphs, 24.8 MB in 37 pages |
+| The same with a space after each emoji | 118 glyphs, 10.6 MB in 15 pages | 154 glyphs, 13.8 MB in 20 pages | 502 glyphs, 20.7 MB in 31 pages |
+| A list with an emoji in each item, and after each list a paragraph with a family, flags, skin tones and keycaps | 15 glyphs, 1.3 MB in 2 pages | 16 glyphs, 1.3 MB in 2 pages | 25 glyphs, 1.0 MB in 2 pages |
+
+Every glyph in the first two replies is a distinct emoji, so a reply that repeats emoji or puts words between them needs fewer pages. A dense frame at the largest text size therefore needs 19 to 37 color pages, two to five times the color budget. With the fixed bound of 8 MB that `main` had, each later frame of the densest reply evicted 11 to 29 pages and rasterized their glyphs again. The atlas now keeps every page that frames keep drawing from, so no frame evicted a page.
+
+The pages hold more than the bitmaps. The atlas fills each page in rows, and a bitmap goes into a row that is at most a third taller than the bitmap. Space stays empty above shorter bitmaps, at the end of each row and below the last row that fits. In the first two replies that left 29 to 33 percent of the pages' area empty, which is why 13.3 MB of bitmaps needed 19 pages. The renderer places glyphs in the order of the text, so the counts above come out the same in every run.
+
+## Atlas page age
+
+A build of the benchmark app logged, for each page that a frame drew from, how many rendered frames had passed since a frame last drew from it, on the iOS 26.1 simulator (2026-12-17). It ran the five motions that [Staying in step with UIKit](TextEngine.md#staying-in-step-with-uikit) lists, the benchmark's scrolls and two of its streamed replies. A last run scrolled down and back up through 40 paragraphs of 108 distinct emoji each. On `main`, a block that holds an emoji keeps its tiles, so for that run only, the build let such blocks draw from runs.
+
+| Run | Rendered frames | Pages drawn from again | Longest gap in rendered frames |
+| --- | --- | --- | --- |
+| The five motions | 89 | 150 | 8 |
+| Scroll through the conversation | 288 | 490 | 25 |
+| Scroll through the 318 KB reply | 265 | 593 | 50 |
+| The 318 KB reply streamed | 245 | 573 | 29 |
+| Japanese and Burmese streamed | 176 | 351 | 156 |
+| The emoji reply scrolled | 76 | 1,201 | 6 |
+
+A page in use came back within 50 rendered frames in every run. The one longer gap was a single page among 351 that the Japanese and Burmese stream returned to after 156 frames. The atlas waits 120 rendered frames, more than twice the longest gap of a page in use. That is one second when every refresh at 120 Hz draws. In the drag on the phone the layer drew 39 times in 2 seconds, so a page lasts about 6 seconds of dragging. The emoji reply held 19 MB of color pages and evicted none. A memory warning brought it to 8.0 MB, and so did a move to the background in another run.
 
 ## Prototype
 

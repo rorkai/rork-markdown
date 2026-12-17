@@ -4,6 +4,9 @@ extend-exclude = [
   ".git",
   "*.pbxproj",
   "**/crates/rork-markdown-core/src/characters/tables.rs",
+  "**/crates/rork-markdown-math/src/symbols/tables.rs",
+  "**/crates/rork-markdown-math/symbol-differences.txt",
+  "**/crates/rork-markdown-math/symbols.txt",
   "**/NOTICE",
 ]
 
@@ -18,6 +21,7 @@ isCancelled = "isCancelled"
 caf = "caf"
 falt = "falt"
 hel = "hel"
+hom = "hom"
 loca = "loca"
 trak = "trak"
 udid = "udid"

@@ -36,46 +36,43 @@ func surfaceDrawsPlainUnitsWithMetal() async throws {
 }
 
 @MainActor
-@Test("A text layer follows the visible area through a reply and goes back to the pool off screen")
+@Test(
+    "A text layer follows the visible area through a reply at one size and goes back to the pool off screen"
+)
 func textLayerFollowsTheVisibleArea() async throws {
     try await loadSharedGlyphRenderer()
     let text = Array(repeating: LayoutSamples.latin, count: 40).joined(separator: "\n\n")
     let hosted = try await HostedSurface(text: text, drawsTextWithMetal: true)
     let layer = try #require(hosted.surface.textLayer)
-    CATransaction.flush()
     let drawCount = layer.drawCount
+    let resizeCount = MetalTextLayer.drawableResizeCount
     let height = hosted.document.layout.height
     #expect(layer.frame.minY == 0)
-    #expect(layer.frame.height == 1_024)
-
-    hosted.scrollView.contentOffset.y = 100
-    CATransaction.flush()
-    #expect(layer.drawCount == drawCount)
+    #expect(layer.frame.height == 1_200)
 
     hosted.scrollView.contentOffset.y = 200
     CATransaction.flush()
-    #expect(layer.drawCount == drawCount + 1)
-    #expect(layer.frame.minY == 0)
-    #expect(layer.frame.height == 1_200)
+    #expect(layer.drawCount == drawCount)
 
-    let resizeCount = MetalTextLayer.drawableResizeCount
     hosted.scrollView.contentOffset.y = 600
     CATransaction.flush()
-    #expect(layer.drawCount == drawCount + 2)
+    #expect(layer.drawCount == drawCount + 1)
     #expect(layer.frame.minY == 400)
     #expect(layer.frame.height == 1_200)
-    #expect(MetalTextLayer.drawableResizeCount == resizeCount)
 
     hosted.scrollView.contentOffset.y = height - 800
     CATransaction.flush()
-    #expect(layer.drawCount == drawCount + 3)
-    #expect(layer.frame.height == 1_024)
-    #expect(abs(layer.frame.minY - (height - 1_000)) < 1)
+    #expect(layer.drawCount == drawCount + 2)
+    #expect(layer.frame.height == 1_200)
+    #expect(abs(layer.frame.maxY - height) < 1)
+    #expect(MetalTextLayer.drawableResizeCount == resizeCount)
 
     let created = MetalTextLayer.creationCount
     hosted.surface.removeFromSuperview()
     #expect(hosted.surface.textLayer == nil)
     #expect(layer.superlayer == nil)
+    MetalTextLayer.clearReusableLayers()
+    CATransaction.flush()
     hosted.scrollView.addSubview(hosted.surface)
     hosted.surface.layoutIfNeeded()
     #expect(hosted.surface.textLayer != nil)
@@ -83,19 +80,132 @@ func textLayerFollowsTheVisibleArea() async throws {
 }
 
 @MainActor
+@Test("A scroll moves the reply's anchor before the layout pass")
+func scrollMovesTheAnchorBeforeTheLayoutPass() async throws {
+    let text = Array(repeating: LayoutSamples.latin, count: 40).joined(separator: "\n\n")
+    let hosted = try await HostedSurface(text: text, drawsTextWithMetal: false)
+    hosted.scrollView.contentOffset.y = 900
+    #expect(hosted.document.layout.anchor == 900)
+    hosted.scrollView.contentOffset.y = 0
+    #expect(hosted.document.layout.anchor == 0)
+}
+
+@MainActor
 @Test(
-    "Two long replies that share the screen each get a text layer of their part of it",
-    arguments: [
-        (800.0, 400.0, [768.0, 768.0]),
-        (320.0, 160.0, [256.0, 256.0]),
-        (800.0, 600.0, [1_024.0, 512.0]),
-        (800.0, 800.0, [1_024.0, 256.0]),
-    ]
+    "A text layer stays in place if a move of its view cancels an offset change in one transaction"
+)
+func textLayerFollowsTheVisibleAreaAfterItsViewMoves() async throws {
+    try await loadSharedGlyphRenderer()
+    let text = Array(repeating: LayoutSamples.latin, count: 40).joined(separator: "\n\n")
+    let hosted = try await HostedSurface(text: text, drawsTextWithMetal: true)
+    let layer = try #require(hosted.surface.textLayer)
+    let frame = layer.frame
+    let drawCount = layer.drawCount
+
+    hosted.scrollView.contentOffset.y = 600
+    hosted.surface.frame.origin.y = 600
+    CATransaction.flush()
+    #expect(layer.frame == frame)
+    #expect(layer.drawCount == drawCount)
+}
+
+@MainActor
+@Test(
+    "A text layer moves only with a drawable at its new frame and draws again after a missed one"
+)
+func textLayerMovesOnlyWithADrawable() async throws {
+    try await loadSharedGlyphRenderer()
+    let text = Array(repeating: LayoutSamples.latin, count: 40).joined(separator: "\n\n")
+    let hosted = try await HostedSurface(text: text, drawsTextWithMetal: true)
+    let layer = try #require(hosted.surface.textLayer)
+    let drawCount = layer.drawCount
+    try #require(layer.frame.minY == 0)
+
+    let device = layer.device
+    layer.device = nil
+    hosted.scrollView.contentOffset.y = 600
+    CATransaction.flush()
+    #expect(layer.drawCount == drawCount)
+    #expect(layer.frame.minY == 0)
+    #expect(layer.targetFrame.minY == 400)
+
+    layer.device = device
+    hosted.scrollView.contentOffset.y = 620
+    hosted.surface.layoutIfNeeded()
+    CATransaction.flush()
+    #expect(layer.drawCount == drawCount + 1)
+    #expect(layer.frame.minY > 0)
+    #expect(layer.frame == layer.targetFrame)
+}
+
+@MainActor
+@Test("A text layer presents a moved drawable after waiting one refresh for a busy GPU")
+func textLayerPresentsWhileTheGPUIsBusy() async throws {
+    try await loadSharedGlyphRenderer()
+    let text = Array(repeating: LayoutSamples.latin, count: 40).joined(separator: "\n\n")
+    let hosted = try await HostedSurface(text: text, drawsTextWithMetal: true)
+    let layer = try #require(hosted.surface.textLayer)
+    let commandQueue = try #require(SharedGlyphRenderer.renderer?.commandQueue)
+    let busyWork = try makeBusyWork(on: commandQueue, fills: 4_000)
+    let (busyWorkCompletion, continuation) = AsyncStream<Never>.makeStream()
+    busyWork.addCompletedHandler { @Sendable _ in
+        continuation.finish()
+    }
+    let drawCount = layer.drawCount
+    let timeoutCount = MetalTextLayer.gpuWaitTimeoutCount
+
+    let clock = ContinuousClock()
+    let start = clock.now
+    busyWork.commit()
+    hosted.scrollView.contentOffset.y = 600
+    CATransaction.flush()
+    let wait = clock.now - start
+    #expect(busyWork.status != .completed)
+    #expect(wait < .milliseconds(100))
+    #expect(layer.drawCount == drawCount + 1)
+    #expect(layer.frame.minY == 400)
+    #expect(MetalTextLayer.gpuWaitTimeoutCount == timeoutCount + 1)
+    for await _ in busyWorkCompletion {}
+}
+
+@MainActor
+@Test("A text layer presents once in a transaction and moves again in the next one")
+func textLayerPresentsOncePerTransaction() async throws {
+    try await loadSharedGlyphRenderer()
+    let text = Array(repeating: LayoutSamples.latin, count: 40).joined(separator: "\n\n")
+    let hosted = try await HostedSurface(text: text, drawsTextWithMetal: true)
+    let layer = try #require(hosted.surface.textLayer)
+    let drawCount = layer.drawCount
+
+    hosted.scrollView.contentOffset.y = 600
+    hosted.surface.layoutIfNeeded()
+    layer.displayIfNeeded()
+    #expect(layer.drawCount == drawCount + 1)
+    #expect(layer.frame.minY == 400)
+
+    hosted.scrollView.contentOffset.y = 1_200
+    hosted.surface.layoutIfNeeded()
+    layer.displayIfNeeded()
+    let target = layer.targetFrame
+    #expect(target.minY > 400)
+    #expect(layer.drawCount == drawCount + 1)
+    #expect(layer.frame.minY == 400)
+
+    CATransaction.flush()
+    await Task.yield()
+    CATransaction.flush()
+    #expect(layer.drawCount == drawCount + 2)
+    #expect(layer.frame == target)
+}
+
+@MainActor
+@Test(
+    "Two long replies that share the screen each get a full-height text layer inside the reply",
+    arguments: [(800.0, 400.0), (320.0, 160.0), (800.0, 600.0), (800.0, 800.0)]
 )
 func repliesSharingTheScreenTakeTheirPart(
     visibleHeight: CGFloat,
-    shownHeightOfFirst: CGFloat,
-    layerHeights: [CGFloat]
+    shownHeightOfFirst: CGFloat
 ) async throws {
     try await loadSharedGlyphRenderer()
     let window = try makeWindow()
@@ -133,8 +243,41 @@ func repliesSharingTheScreenTakeTheirPart(
         surface.layoutIfNeeded()
     }
     CATransaction.flush()
-    let heights = try surfaces.map { try #require($0.textLayer).frame.height }
-    #expect(heights == layerHeights)
+    let first = try #require(surfaces[0].textLayer).frame
+    let second = try #require(surfaces[1].textLayer).frame
+    #expect(first.height == visibleHeight * 1.5)
+    #expect(second.height == visibleHeight * 1.5)
+    #expect(abs(first.maxY - documents[0].layout.height) < 1)
+    #expect(second.minY == 0)
+}
+
+@MainActor
+@Test(
+    "A pooled text layer clears outside the caller's transaction and stays pooled until it commits"
+)
+func pooledTextLayerClearsItsDrawable() async throws {
+    try await loadSharedGlyphRenderer()
+    let hosted = try await HostedSurface(text: LayoutSamples.latin, drawsTextWithMetal: true)
+    let layer = try #require(hosted.surface.textLayer)
+    MetalTextLayer.clearReusableLayers()
+    CATransaction.flush()
+    for _ in 0..<2 {
+        _ = MetalTextLayer.dequeueReusableLayer(height: 0)
+    }
+    let clearCount = layer.clearCount
+
+    CATransaction.begin()
+    hosted.surface.removeFromSuperview()
+    CATransaction.commit()
+    #expect(layer.clearCount == clearCount)
+    #expect(MetalTextLayer.dequeueReusableLayer(height: layer.bounds.height) !== layer)
+
+    MetalTextLayer.clearReusableLayers()
+    #expect(layer.clearCount == clearCount + 1)
+    #expect(MetalTextLayer.dequeueReusableLayer(height: layer.bounds.height) !== layer)
+
+    CATransaction.flush()
+    #expect(MetalTextLayer.dequeueReusableLayer(height: layer.bounds.height) === layer)
 }
 
 @MainActor
@@ -160,6 +303,7 @@ func shortReplyInAShortScrollViewTakesItsHeight() async throws {
     scrollView.addSubview(surface)
     scrollView.contentSize = surface.frame.size
     surface.layoutIfNeeded()
+    CATransaction.flush()
     #expect(try #require(surface.textLayer).frame.height == 256)
 }
 
@@ -196,6 +340,7 @@ func textLayerKeepsItsHeightWhileItsViewGrows(inScrollView: Bool) async throws {
         scrollView.frame.size.height = document.layout.height
         scrollView.contentSize = surface.frame.size
         surface.layoutIfNeeded()
+        CATransaction.flush()
         viewHeights.append(surface.bounds.height)
         layerHeights.append(try #require(surface.textLayer).frame.height)
     }
@@ -287,7 +432,7 @@ func surfaceThatADrawableCanHoldDrawsWithMetal() async throws {
     surface.frame.size.height = document.layout.height
     surface.reply = document.layout
     surface.layoutIfNeeded()
-    #expect(try #require(surface.textLayer).frame.height == maximumSide)
+    #expect(try #require(surface.textLayer).targetFrame.height == maximumSide)
 }
 
 @MainActor
@@ -348,6 +493,7 @@ func textLayerOutsideAScrollViewDrawsOnlyNearItsView() async throws {
     window.addSubview(surface)
     surface.reply = document.layout
     surface.layoutIfNeeded()
+    CATransaction.flush()
     let reply = document.layout
     let units = reply.units(in: CGRect(x: 0, y: 0, width: 1, height: reply.height))
     let secondTop = try #require(units.dropFirst().first).top
@@ -497,6 +643,7 @@ private struct HostedSurface {
         surface.frame.size.height = document.layout.height
         scrollView.contentSize = surface.frame.size
         surface.layoutIfNeeded()
+        CATransaction.flush()
     }
 
     /// Returns the RGBA pixels, premultiplied and from the top row down, that `render(in:)` of
@@ -544,4 +691,22 @@ private func loadSharedGlyphRenderer() async throws {
             continuation.resume()
         }
     }
+}
+
+@MainActor
+private func makeBusyWork(
+    on commandQueue: any MTLCommandQueue,
+    fills: Int
+) throws -> any MTLCommandBuffer {
+    let length = 64 << 20
+    let buffer = try #require(
+        commandQueue.device.makeBuffer(length: length, options: .storageModePrivate)
+    )
+    let commandBuffer = try #require(commandQueue.makeCommandBuffer())
+    let encoder = try #require(commandBuffer.makeBlitCommandEncoder())
+    for index in 0..<fills {
+        encoder.fill(buffer: buffer, range: 0..<length, value: UInt8(truncatingIfNeeded: index))
+    }
+    encoder.endEncoding()
+    return commandBuffer
 }

@@ -21,6 +21,9 @@ const GLYPH_COUNT: u16 = 12;
 
 type Tables = Vec<([u8; 4], Vec<u8>)>;
 
+/// A glyph and its `CBDT` image, given as the image format and the image data.
+type Bitmap = (u16, (u16, Vec<u8>));
+
 fn bytes(parts: &[&[u8]]) -> Vec<u8> {
     parts.concat()
 }
@@ -48,6 +51,82 @@ fn format_12(groups: &[(u32, u32)]) -> Vec<u8> {
     }
     subtable
 }
+
+fn format_13(groups: &[(u32, u32)]) -> Vec<u8> {
+    let mut subtable = format_12(groups);
+    subtable[..2].copy_from_slice(&13_u16.to_be_bytes());
+    subtable
+}
+
+fn format_8(groups: &[(u32, u32)]) -> Vec<u8> {
+    let count = u32::try_from(groups.len()).unwrap_or(0);
+    let mut subtable = bytes(&[
+        &8_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &(8208 + 12 * count).to_be_bytes(),
+        &0_u32.to_be_bytes(),
+        &[0; 8192],
+        &count.to_be_bytes(),
+    ]);
+    for (character, glyph) in groups {
+        subtable.extend(bytes(&[
+            &character.to_be_bytes(),
+            &character.to_be_bytes(),
+            &glyph.to_be_bytes(),
+        ]));
+    }
+    subtable
+}
+
+/// Returns a format 2 subtable with the given keys for high bytes and these two subheaders.
+///
+/// | Subheader | Low bytes | Entries | Delta |
+/// | --- | --- | --- | --- |
+/// | First, at byte 0 | A, N, 0x8E, 0xE9 | 1, 2, 7, 8 | 0 |
+/// | Second, at byte 8 | 0x40, 0x41, 0x42 | 3, 4, 0 | 2 |
+///
+/// Low byte 0x42 in the second subheader gives glyph 2 only to a reading that adds the delta to
+/// its entry of 0, and no glyph to one that takes that entry as no glyph.
+fn format_2(keys: &[(u8, u16)]) -> Vec<u8> {
+    let mut key_of_byte = [0_u16; 256];
+    for (high, key) in keys {
+        key_of_byte[usize::from(*high)] = *key;
+    }
+    let mut single = [0_u16; 256];
+    single[0x41] = 1;
+    single[0x4E] = 2;
+    single[0x8E] = 7;
+    single[0xE9] = 8;
+    let mut subtable = bytes(&[
+        &2_u16.to_be_bytes(),
+        &1052_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+    ]);
+    subtable.extend(key_of_byte.iter().flat_map(|key| key.to_be_bytes()));
+    subtable.extend(bytes(&[
+        &0_u16.to_be_bytes(),
+        &256_u16.to_be_bytes(),
+        &0_i16.to_be_bytes(),
+        &10_u16.to_be_bytes(),
+        &0x40_u16.to_be_bytes(),
+        &3_u16.to_be_bytes(),
+        &2_i16.to_be_bytes(),
+        &514_u16.to_be_bytes(),
+    ]));
+    subtable.extend(single.iter().flat_map(|glyph| glyph.to_be_bytes()));
+    subtable.extend(bytes(&[
+        &3_u16.to_be_bytes(),
+        &4_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+    ]));
+    subtable
+}
+
+/// The byte at which the first subheader of [`format_2`] keeps its delta.
+const FIRST_DELTA: usize = 6 + 512 + 4;
+
+/// The byte at which the second subheader of [`format_2`] keeps its range offset.
+const SECOND_RANGE_OFFSET: usize = 6 + 512 + 8 + 6;
 
 fn format_4(character: u16, glyph: u16) -> Vec<u8> {
     let delta = glyph.wrapping_sub(character);
@@ -145,6 +224,8 @@ fn maxp() -> Vec<u8> {
 
 const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
 
+const JPEG_SIGNATURE: [u8; 3] = [0xFF, 0xD8, 0xFF];
+
 fn length(data: &[u8]) -> u32 {
     u32::try_from(data.len()).unwrap_or(u32::MAX)
 }
@@ -197,45 +278,60 @@ fn composite_image(glyphs: &[u16]) -> (u16, Vec<u8>) {
 
 /// Returns a `CBLC` table and a `CBDT` table with one strike that holds `images`, given in glyph
 /// order with each image's format.
-fn bitmaps(images: &[(u16, (u16, Vec<u8>))]) -> (Vec<u8>, Vec<u8>) {
-    let count = u32::try_from(images.len()).unwrap_or(0);
+fn bitmaps(images: &[Bitmap]) -> (Vec<u8>, Vec<u8>) {
+    bitmap_strikes(&[images])
+}
+
+/// Returns a `CBLC` table and a `CBDT` table with a strike for each item of `strikes`, which
+/// holds its images in glyph order with each image's format.
+fn bitmap_strikes(strikes: &[&[Bitmap]]) -> (Vec<u8>, Vec<u8>) {
+    let strike_count = u32::try_from(strikes.len()).unwrap_or(0);
     let mut cbdt = bytes(&[&3_u16.to_be_bytes(), &0_u16.to_be_bytes()]);
-    let mut array = Vec::new();
-    let mut subtables = Vec::new();
-    for (glyph, (format, image)) in images {
-        let subtable_offset = 8 * count + length(&subtables);
-        array.extend(bytes(&[
-            &glyph.to_be_bytes(),
-            &glyph.to_be_bytes(),
-            &subtable_offset.to_be_bytes(),
-        ]));
-        subtables.extend(bytes(&[
-            &1_u16.to_be_bytes(),
-            &format.to_be_bytes(),
-            &length(&cbdt).to_be_bytes(),
+    let mut sizes = Vec::new();
+    let mut index = Vec::new();
+    for images in strikes {
+        let count = u32::try_from(images.len()).unwrap_or(0);
+        let mut array = Vec::new();
+        let mut subtables = Vec::new();
+        for (glyph, (format, image)) in *images {
+            let subtable_offset = 8 * count + length(&subtables);
+            array.extend(bytes(&[
+                &glyph.to_be_bytes(),
+                &glyph.to_be_bytes(),
+                &subtable_offset.to_be_bytes(),
+            ]));
+            subtables.extend(bytes(&[
+                &1_u16.to_be_bytes(),
+                &format.to_be_bytes(),
+                &length(&cbdt).to_be_bytes(),
+                &0_u32.to_be_bytes(),
+                &length(image).to_be_bytes(),
+            ]));
+            cbdt.extend(image);
+        }
+        let first = images.first().map_or(0, |image| image.0);
+        let last = images.last().map_or(0, |image| image.0);
+        let line_metrics = [0_u8; 12];
+        sizes.extend(bytes(&[
+            &(8 + 48 * strike_count + length(&index)).to_be_bytes(),
+            &(24 * count).to_be_bytes(),
+            &count.to_be_bytes(),
             &0_u32.to_be_bytes(),
-            &length(image).to_be_bytes(),
+            &line_metrics,
+            &line_metrics,
+            &first.to_be_bytes(),
+            &last.to_be_bytes(),
+            &[109, 109, 32, 1],
         ]));
-        cbdt.extend(image);
+        index.extend(array);
+        index.extend(subtables);
     }
-    let first = images.first().map_or(0, |image| image.0);
-    let last = images.last().map_or(0, |image| image.0);
-    let line_metrics = [0_u8; 12];
     let cblc = bytes(&[
         &3_u16.to_be_bytes(),
         &0_u16.to_be_bytes(),
-        &1_u32.to_be_bytes(),
-        &56_u32.to_be_bytes(),
-        &(24 * count).to_be_bytes(),
-        &count.to_be_bytes(),
-        &0_u32.to_be_bytes(),
-        &line_metrics,
-        &line_metrics,
-        &first.to_be_bytes(),
-        &last.to_be_bytes(),
-        &[109, 109, 32, 1],
-        &array,
-        &subtables,
+        &strike_count.to_be_bytes(),
+        &sizes,
+        &index,
     ]);
     (cblc, cbdt)
 }
@@ -281,6 +377,40 @@ fn translate(child: &[u8]) -> Vec<u8> {
         &0_i16.to_be_bytes(),
         child,
     ])
+}
+
+/// Returns a `PaintTransform` paint, which draws `child` with the identity matrix, or with a
+/// matrix that lies past the end of the table when `has_matrix` is false.
+fn transform(child: &[u8], has_matrix: bool) -> Vec<u8> {
+    let matrix = [0x0001_0000_u32, 0, 0, 0x0001_0000, 0, 0];
+    let matrix_offset = if has_matrix {
+        7 + length(child)
+    } else {
+        0xFF_FFFF
+    };
+    let mut paint = bytes(&[&[12], &u24(7), &u24(matrix_offset), child]);
+    if has_matrix {
+        paint.extend(matrix.iter().flat_map(|value| value.to_be_bytes()));
+    }
+    paint
+}
+
+/// Returns a `PaintLinearGradient` paint followed by its color line with `stops` stops, or with a
+/// color line that lies past the end of the table when `stops` is `None`.
+fn linear_gradient(stops: Option<u16>) -> Vec<u8> {
+    let line_offset = if stops.is_some() { 16 } else { 0xFF_FFFF };
+    let mut paint = bytes(&[&[4], &u24(line_offset), &[0; 12]]);
+    if let Some(stops) = stops {
+        paint.extend(bytes(&[&[0], &stops.to_be_bytes()]));
+        for _ in 0..stops {
+            paint.extend(bytes(&[
+                &0_u16.to_be_bytes(),
+                &0_u16.to_be_bytes(),
+                &0x4000_u16.to_be_bytes(),
+            ]));
+        }
+    }
+    paint
 }
 
 /// Returns a `PaintColrGlyph` paint, which paints the color glyph of `glyph`.
@@ -438,6 +568,268 @@ fn a_format_10_subtable_gives_no_glyphs() {
 }
 
 #[test]
+fn the_best_ranked_subtable_answers_whatever_its_format() {
+    let windows = || ((3, 1), format_4(0x41, 1));
+    let in_format_8 = font_with_character_map(character_map(&[
+        ((0, 4), format_8(&[(0x41, 2)])),
+        windows(),
+    ]))
+    .expect("the font has a character map");
+    assert_eq!(in_format_8.glyph('A'), None);
+    let unknown_format = font_with_character_map(character_map(&[
+        ((0, 4), bytes(&[&99_u16.to_be_bytes(), &[0; 30]])),
+        windows(),
+    ]))
+    .expect("the font has a character map");
+    assert_eq!(unknown_format.glyph('A'), None);
+    let cut_short = font_with_character_map(character_map(&[
+        windows(),
+        ((0, 4), 12_u16.to_be_bytes().to_vec()),
+    ]))
+    .expect("the font has a character map");
+    assert_eq!(cut_short.glyph('A'), None);
+    let past_the_end = font_with_character_map(character_map(&[windows(), ((0, 4), Vec::new())]))
+        .expect("the font has a character map");
+    assert_eq!(past_the_end.glyph('A'), Some(1));
+    let ranked_lower = font_with_character_map(character_map(&[
+        ((0, 1), format_8(&[(0x41, 2)])),
+        windows(),
+    ]))
+    .expect("the font has a character map");
+    assert_eq!(ranked_lower.glyph('A'), Some(1));
+}
+
+#[test]
+fn a_format_2_subtable_maps_through_the_subheader_of_the_high_byte() {
+    let glyphs = format_2_glyphs(
+        (0, 3),
+        format_2(&[(0x4E, 8)]),
+        &[
+            'A', 'N', '\u{4E40}', '\u{4E41}', '\u{4E42}', '\u{4E43}', '\u{4F41}', 'B',
+        ],
+    )
+    .expect("the font has a character map");
+    assert_eq!(
+        glyphs,
+        [
+            Some(1),
+            Some(2),
+            Some(5),
+            Some(6),
+            Some(2),
+            None,
+            None,
+            None
+        ]
+    );
+}
+
+#[test]
+fn a_format_2_key_selects_a_subheader_for_a_single_byte_too() {
+    let glyphs = format_2_glyphs(
+        (0, 3),
+        format_2(&[(0, 8), (0x4E, 4)]),
+        &['A', '@', 'N', '\u{4E40}'],
+    )
+    .expect("the font has a character map");
+    assert_eq!(glyphs, [Some(6), Some(5), None, None]);
+}
+
+#[test]
+fn a_format_2_subtable_reads_keys_and_offsets_in_whole_words() {
+    let mut subtable = format_2(&[(0, 7), (0x4E, 9), (0x4F, 10)]);
+    subtable[SECOND_RANGE_OFFSET..SECOND_RANGE_OFFSET + 2].copy_from_slice(&515_u16.to_be_bytes());
+    let glyphs = format_2_glyphs(
+        (0, 3),
+        subtable,
+        &['A', '@', 'N', '\u{4E40}', '\u{4E41}', '\u{4F40}'],
+    )
+    .expect("the font has a character map");
+    assert_eq!(glyphs, [Some(3), Some(3), None, Some(5), Some(6), None]);
+}
+
+#[test]
+fn macintosh_roman_subtables_answer_last_one_first_then_in_order() {
+    let mut format_2_with_delta = format_2(&[(0x4E, 8)]);
+    format_2_with_delta[FIRST_DELTA..FIRST_DELTA + 2].copy_from_slice(&2_i16.to_be_bytes());
+    let font = font_with_character_map(character_map(&[
+        ((1, 0), format_2_with_delta),
+        ((1, 0), format_4(0x41, 5)),
+        ((1, 0), format_4(0x09, 10)),
+        ((1, 0), format_4(0x42, 6)),
+        ((1, 0), format_4(0x42, 9)),
+    ]))
+    .expect("the font has a character map");
+    let glyphs: Vec<Option<u16>> = ['A', 'C', 'N', '\u{E9}', 'B', '\t', '\u{4E40}']
+        .iter()
+        .map(|character| font.glyph(*character))
+        .collect();
+    assert_eq!(glyphs, [Some(3), None, None, Some(9), Some(9), None, None]);
+}
+
+/// Returns `subtable`, a subtable in format 4 or 6, with `language` in its language field.
+fn with_language(mut subtable: Vec<u8>, language: u16) -> Vec<u8> {
+    subtable[4..6].copy_from_slice(&language.to_be_bytes());
+    subtable
+}
+
+/// Returns the glyph that a font with `records` as its character map gives each of `characters`.
+fn glyphs_in(
+    records: &[((u16, u16), Vec<u8>)],
+    characters: &[char],
+) -> Result<Vec<Option<u16>>, Error> {
+    let font = font_with_character_map(character_map(records))?;
+    Ok(characters
+        .iter()
+        .map(|character| font.glyph(*character))
+        .collect())
+}
+
+#[test]
+fn macintosh_subtables_answer_by_script_each_in_its_own_encoding() -> Result<(), Error> {
+    let roman_then_japanese = [((1, 0), format_4(0x41, 5)), ((1, 1), format_4(0x41, 7))];
+    assert_eq!(glyphs_in(&roman_then_japanese, &['A'])?, [Some(7)]);
+    let roman_then_cyrillic = [((1, 0), format_4(0x41, 5)), ((1, 7), format_4(0x41, 7))];
+    assert_eq!(glyphs_in(&roman_then_cyrillic, &['A'])?, [Some(5)]);
+    let arabic_then_hebrew = [((1, 4), format_4(0x41, 5)), ((1, 5), format_4(0x41, 7))];
+    assert_eq!(glyphs_in(&arabic_then_hebrew, &['A'])?, [Some(5)]);
+    let two_romans_then_japanese = [
+        ((1, 0), format_4(0x41, 5)),
+        ((1, 0), format_4(0x41, 6)),
+        ((1, 1), format_4(0x42, 7)),
+    ];
+    assert_eq!(
+        glyphs_in(&two_romans_then_japanese, &['A', 'B'])?,
+        [Some(5), Some(7)]
+    );
+    let japanese = [
+        ((1, 1), format_4(0x41, 9)),
+        ((1, 1), format_4(0x5C, 7)),
+        ((1, 1), format_4(0x80, 10)),
+    ];
+    assert_eq!(
+        glyphs_in(&japanese, &['A', '\u{A5}', '\\'])?,
+        [Some(9), Some(7), Some(10)]
+    );
+    let roman_then_turkish = [
+        ((1, 0), format_4(0xDB, 5)),
+        ((1, 0), with_language(format_4(0xDB, 9), 18)),
+    ];
+    assert_eq!(
+        glyphs_in(&roman_then_turkish, &['\u{20AC}', '\u{11F}'])?,
+        [Some(5), Some(9)]
+    );
+    let tamil = [((1, 14), format_4(0x41, 3))];
+    assert_eq!(glyphs_in(&tamil, &['A'])?, [None]);
+    let tamil_then_thai = [((1, 14), format_4(0x41, 5)), ((1, 21), format_4(0x42, 7))];
+    assert_eq!(glyphs_in(&tamil_then_thai, &['A', 'B'])?, [None, None]);
+    let turkish_then_cyrillic = [
+        ((1, 35), format_4(0x41, 5)),
+        ((1, 35), format_4(0xDB, 6)),
+        ((1, 7), format_4(0x41, 8)),
+    ];
+    assert_eq!(
+        glyphs_in(&turkish_then_cyrillic, &['A', '\u{11F}'])?,
+        [Some(5), Some(6)]
+    );
+    let arabic = [
+        ((1, 4), format_4(0x21, 2)),
+        ((1, 4), format_4(0xA1, 3)),
+        ((1, 5), format_4(0xA8, 4)),
+    ];
+    assert_eq!(
+        glyphs_in(&arabic, &['!', ')', '('])?,
+        [Some(3), Some(4), None]
+    );
+    let controls = [
+        ((1, 0), format_4(0x09, 2)),
+        ((1, 0), with_language(format_4(0x7F, 3), 18)),
+        ((1, 7), format_4(0x0A, 4)),
+    ];
+    assert_eq!(
+        glyphs_in(&controls, &['\t', '\u{7F}', '\n'])?,
+        [None, Some(3), Some(4)]
+    );
+    Ok(())
+}
+
+#[test]
+fn macintosh_subtables_take_the_other_platforms_in_record_order() -> Result<(), Error> {
+    let with_windows_korean = [
+        ((1, 0), format_4(0x42, 5)),
+        ((3, 5), format_4(0x41, 7)),
+        ((1, 7), format_4(0x41, 8)),
+    ];
+    assert_eq!(
+        glyphs_in(&with_windows_korean, &['A', 'B'])?,
+        [Some(7), Some(5)]
+    );
+    let with_windows_big5_and_korean = [
+        ((1, 0), format_4(0x42, 5)),
+        ((3, 4), format_4(0xA0, 7)),
+        ((3, 5), format_4(0x28, 8)),
+    ];
+    assert_eq!(
+        glyphs_in(&with_windows_big5_and_korean, &[' ', '('])?,
+        [Some(7), None]
+    );
+    let unparsed_japanese = [
+        ((1, 0), format_4(0x41, 5)),
+        ((1, 0), format_4(0x41, 8)),
+        ((1, 1), vec![0, 99, 0, 0, 0, 0, 0, 0]),
+    ];
+    assert_eq!(glyphs_in(&unparsed_japanese, &['A'])?, [Some(5)]);
+    let with_iso_and_custom = [
+        ((1, 0), format_4(0x42, 5)),
+        ((2, 0), format_4(0x41, 7)),
+        ((3, 2), format_4(0x41, 9)),
+        ((4, 0), format_4(0x43, 8)),
+    ];
+    assert_eq!(
+        glyphs_in(&with_iso_and_custom, &['A', 'B', 'C'])?,
+        [Some(7), Some(5), Some(8)]
+    );
+    let mut unreadable_japanese = character_map(&[
+        ((1, 0), format_4(0x41, 5)),
+        ((1, 1), format_4(0x41, 6)),
+        ((1, 2), format_4(0x41, 7)),
+    ]);
+    unreadable_japanese[16..20].copy_from_slice(&u32::MAX.to_be_bytes());
+    let font = font_with_character_map(unreadable_japanese)?;
+    assert_eq!(font.glyph('A'), Some(7));
+    Ok(())
+}
+
+fn format_2_glyphs(
+    encoding: (u16, u16),
+    subtable: Vec<u8>,
+    characters: &[char],
+) -> Result<Vec<Option<u16>>, Error> {
+    let font = font_with_character_map(character_map(&[(encoding, subtable)]))?;
+    Ok(characters
+        .iter()
+        .map(|character| font.glyph(*character))
+        .collect())
+}
+
+#[test]
+fn glyph_65535_in_a_format_12_or_13_subtable_is_no_glyph() {
+    for subtable in [format_12, format_13] {
+        let font = font_with_character_map(character_map(&[(
+            (3, 10),
+            subtable(&[(0x20, 1), (0x41, 0xFFFF), (0x42, 0xFFFE), (0xA0, 0xFFFF)]),
+        )]))
+        .expect("the font has a character map");
+        assert_eq!(font.glyph('A'), None);
+        assert_eq!(font.glyph('B'), Some(0xFFFE));
+        assert_eq!(font.glyph('\u{A0}'), Some(1));
+    }
+    let in_format_4 = font_with_character_map(character_map(&[((3, 1), format_4(0x41, 0xFFFF))]))
+        .expect("the font has a character map");
+    assert_eq!(in_format_4.glyph('A'), Some(0xFFFF));
+}
+
+#[test]
 fn a_missing_character_takes_the_glyph_of_its_stand_in() {
     let font = font_with_character_map(character_map(&[(
         (3, 10),
@@ -547,39 +939,103 @@ fn a_color_glyph_can_use_other_glyphs_artwork() {
 }
 
 #[test]
+fn color_artwork_counts_in_the_formats_that_core_text_draws() {
+    let font = font_replacing(vec![
+        (
+            *b"sbix",
+            sbix(&[
+                (1, *b"jpg ", JPEG_SIGNATURE.to_vec()),
+                (2, *b"tiff", b"MM\0*".to_vec()),
+                (3, *b"tiff", b"II*\0".to_vec()),
+                (8, *b"tiff", b"II+\0".to_vec()),
+                (9, *b"tiff", b"MM\0+".to_vec()),
+                (10, *b"emjc", b"emj1".to_vec()),
+                (11, *b"flip", 10_u16.to_be_bytes().to_vec()),
+            ]),
+        ),
+        (
+            *b"COLR",
+            colr_v1(
+                &[
+                    (4, glyph_paint(&linear_gradient(Some(0)))),
+                    (6, transform(&glyph_paint(&solid()), true)),
+                ],
+                &[],
+            ),
+        ),
+    ])
+    .expect("the font has a character map");
+    let color: Vec<u16> = (0..GLYPH_COUNT)
+        .filter(|glyph| font.is_color_glyph(*glyph))
+        .collect();
+    assert_eq!(color, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+}
+
+#[test]
+fn a_cbdt_image_counts_whatever_the_other_strikes_hold() {
+    let other_glyph: &[Bitmap] = &[(4, png_image())];
+    let cycle: &[Bitmap] = &[(9, composite_image(&[9]))];
+    let image: &[Bitmap] = &[(9, png_image())];
+    let mut after_other_glyphs = vec![other_glyph; 64];
+    after_other_glyphs.push(image);
+    for strikes in [after_other_glyphs, vec![cycle, image]] {
+        let (cblc, cbdt) = bitmap_strikes(&strikes);
+        let font = font_replacing(vec![(*b"CBLC", cblc), (*b"CBDT", cbdt)])
+            .expect("the font has a character map");
+        assert!(font.is_color_glyph(9));
+    }
+}
+
+#[test]
 fn color_tables_without_artwork_mark_no_glyph() {
     let (cblc, cbdt) = bitmaps(&[(5, png_image())]);
     let (composite_cblc, composite_cbdt) = bitmaps(&[(9, composite_image(&[4]))]);
     let (cycle_cblc, cycle_cbdt) = bitmaps(&[(9, composite_image(&[9]))]);
+    let (strikes_cblc, strikes_cbdt) = bitmap_strikes(&[
+        &[(9, composite_image(&[9]))],
+        &[(5, png_image()), (9, composite_image(&[5]))],
+    ]);
+    let sbix_entry =
+        |kind: &[u8; 4], data: Vec<u8>| (vec![(*b"sbix", sbix(&[(3, *kind, data)]))], 3);
     let cases: Vec<(Tables, u16)> = vec![
-        (vec![(*b"sbix", sbix(&[(3, *b"png ", Vec::new())]))], 3),
-        (
-            vec![(
-                *b"sbix",
-                sbix(&[(3, *b"dupe", 9_u16.to_be_bytes().to_vec())]),
-            )],
-            3,
-        ),
-        (
-            vec![(
-                *b"sbix",
-                sbix(&[(3, *b"dupe", 3_u16.to_be_bytes().to_vec())]),
-            )],
-            3,
-        ),
-        (
-            vec![(
-                *b"sbix",
-                sbix(&[(3, *b"flip", 9_u16.to_be_bytes().to_vec())]),
-            )],
-            3,
-        ),
+        sbix_entry(b"png ", Vec::new()),
+        sbix_entry(b"dupe", 9_u16.to_be_bytes().to_vec()),
+        sbix_entry(b"dupe", 3_u16.to_be_bytes().to_vec()),
+        sbix_entry(b"flip", 9_u16.to_be_bytes().to_vec()),
         (vec![(*b"CBLC", cblc), (*b"CBDT", cbdt[..4].to_vec())], 5),
         (
             vec![(*b"CBLC", composite_cblc), (*b"CBDT", composite_cbdt)],
             9,
         ),
         (vec![(*b"CBLC", cycle_cblc), (*b"CBDT", cycle_cbdt)], 9),
+        (vec![(*b"CBLC", strikes_cblc), (*b"CBDT", strikes_cbdt)], 9),
+        sbix_entry(b"zzzz", PNG_SIGNATURE.to_vec()),
+        sbix_entry(b"png ", JPEG_SIGNATURE.to_vec()),
+        sbix_entry(b"emjc", PNG_SIGNATURE.to_vec()),
+        (
+            vec![(
+                *b"sbix",
+                sbix(&[
+                    (2, *b"zzzz", PNG_SIGNATURE.to_vec()),
+                    (3, *b"dupe", 2_u16.to_be_bytes().to_vec()),
+                ]),
+            )],
+            3,
+        ),
+        (
+            vec![(
+                *b"COLR",
+                colr_v1(&[(6, glyph_paint(&linear_gradient(None)))], &[]),
+            )],
+            6,
+        ),
+        (
+            vec![(
+                *b"COLR",
+                colr_v1(&[(6, transform(&glyph_paint(&solid()), false))], &[]),
+            )],
+            6,
+        ),
         (vec![(*b"COLR", colr(0))], 6),
         (
             vec![(*b"COLR", colr_v1(&[(6, layers(0, 0))], &[solid()]))],
