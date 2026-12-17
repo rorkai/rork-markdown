@@ -1119,6 +1119,7 @@ fn a_mark_that_starts_a_line_moves_right_until_its_ink_starts_at_the_pen()
         ("\u{17DD}", 300),
         ("\u{1780}", 500),
         ("\u{915}", 500),
+        ("\u{4E00}", 1000),
     ])
     .outline(1, (-300, -100), (500, 700))
     .outline(3, (-150, 150), (-200, -100))
@@ -1146,6 +1147,36 @@ fn a_mark_that_starts_a_line_moves_right_until_its_ink_starts_at_the_pen()
     assert_eq!(widths("\u{301}\u{E01}")?, [5.0]);
     assert_eq!(widths("\u{17DD}\u{1780}")?, [8.0]);
     assert_eq!(widths("\u{301}\u{915}")?, [5.0]);
+    assert_eq!(widths("\u{301}\u{4E00}")?, [13.0]);
+    Ok(())
+}
+
+#[test]
+fn a_leading_mark_moves_before_thai_in_another_font() -> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [
+        TestFont::new(&[("\u{301}", 0)])
+            .outline(1, (-300, -100), (500, 700))
+            .instance()?,
+        TestFont::new(&[("\u{E01}", 500)]).instance()?,
+    ];
+    let runs = [
+        StyleRun {
+            range: 0..2,
+            font: 0,
+            style: 0,
+        },
+        StyleRun {
+            range: 2..5,
+            font: 1,
+            style: 0,
+        },
+    ];
+    let groups = laid_out("\u{301}\u{E01}", &runs, &fonts, &ParagraphStyle::default())?;
+    let widths: Vec<f32> = groups
+        .iter()
+        .flat_map(|group| group.lines.iter().map(|line| line.right - line.left))
+        .collect();
+    assert_eq!(widths, [8.0]);
     Ok(())
 }
 
@@ -1164,10 +1195,17 @@ fn a_leading_mark_widens_its_line_by_its_own_overhang_wherever_shaping_puts_it()
         placements("\u{301}a", &attached)?,
         [(8.0, vec![(1, 3.0), (2, 3.0)])]
     );
-    let after_a_spacing_mark = [font().table(*b"GDEF", base_glyph(3)).instance()?];
+    let after_a_spacing_mark = [font()
+        .outline(3, (-200, -100), (500, 700))
+        .table(*b"GDEF", base_glyph(3))
+        .instance()?];
     assert_eq!(
         placements("\u{301}\u{31B}a", &after_a_spacing_mark)?,
         [(8.0, vec![(3, 2.0), (1, 3.0), (2, 3.0)])]
+    );
+    assert_eq!(
+        placements("\u{31B}\u{31B}a", &after_a_spacing_mark)?,
+        [(8.0, vec![(3, 2.0), (3, 3.0), (2, 3.0)])]
     );
     Ok(())
 }
