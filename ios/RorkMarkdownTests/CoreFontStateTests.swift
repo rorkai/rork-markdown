@@ -503,6 +503,35 @@ func featureSettingShapesLikeCoreText(sample: FeatureSample) throws {
     try expectCoreShapesLikeCoreText(font, sample.text)
 }
 
+@Test("A setting that Core Text reports keeps its value unless a selector turns it on or off")
+func reportedSettingKeepsItsValue() {
+    func converted(
+        _ tag: String,
+        _ value: Int,
+        selector: (type: Int, selector: Int)? = nil
+    ) -> [CoreFontState.OpenTypeFeature] {
+        var setting: [String: Any] = [
+            kCTFontOpenTypeFeatureTag as String: tag,
+            kCTFontOpenTypeFeatureValue as String: value,
+        ]
+        if let selector {
+            setting[kCTFontFeatureTypeIdentifierKey as String] = selector.type
+            setting[kCTFontFeatureSelectorIdentifierKey as String] = selector.selector
+        }
+        return CoreFontState.openTypeSettings(setting)
+    }
+    #expect(converted("swsh", 2) == [.init(tag: "swsh", value: 2)])
+    #expect(converted("cswh", 3) == [.init(tag: "cswh", value: 3)])
+    #expect(
+        converted("swsh", 4, selector: (kContextualAlternatesType, kSwashAlternatesOnSelector))
+            == [.init(tag: "swsh", value: 1)]
+    )
+    #expect(
+        converted("aalt", 2, selector: (kCharacterAlternativesType, 2))
+            == [.init(tag: "aalt", value: 2)]
+    )
+}
+
 @Test(
     "A line box holds the ascent and descent that Core Text computes for its font, rounded",
     arguments: [
