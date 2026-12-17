@@ -470,3 +470,356 @@ $\stackrel{a}{=}$	bottom of glyph 1	-0.1152	limit gaps
 $$\bigcup_{n} A$$	x of glyph 1	-0.0311	script alternates
 $$\bigcup_{n} A$$	x of glyph 2	+0.0311	script alternates
 $$\bigcup_{n} A$$	top of glyph 1	-0.0266	script alternates
+$\left( a \right)$	y of glyph 0	+0.1873	delimiter axis
+$\left( a \right)$	y of glyph 2	+0.1873	delimiter axis
+$\left( \frac{a}{b} \right)$	width	-0.0082	delimiter size, script alternates
+$\left( \frac{a}{b} \right)$	x of glyph 1	-0.0230	delimiter size
+$\left( \frac{a}{b} \right)$	left of rule 0	-0.0230	delimiter size
+$\left( \frac{a}{b} \right)$	right of rule 0	+0.0148	delimiter size, script alternates
+$\left( \frac{a}{b} \right)$	top of glyph 0	+0.1200	delimiter size
+$\left( \frac{a}{b} \right)$	bottom of glyph 0	-0.1200	delimiter size
+$\left( \frac{a}{b} \right)$	top of glyph 3	+0.1200	delimiter size
+$\left( \frac{a}{b} \right)$	bottom of glyph 3	-0.1200	delimiter size
+$\left( \frac{a}{b} \right)$	x of glyph 2	-0.0069	script alternates
+$\left( \frac{a}{b} \right)$	x of glyph 3	+0.0448	script alternates
+$\left( \frac{a}{b} \right)$	top of glyph 1	-0.0266	script alternates
+$\left( \frac{a}{b} \right)$	top of glyph 2	-0.0287	script alternates
+$$\left( \frac{a}{b} \right)$$	width	-0.0460	delimiter size
+$$\left( \frac{a}{b} \right)$$	x of glyph 1	-0.0230	delimiter size
+$$\left( \frac{a}{b} \right)$$	x of glyph 2	-0.0025	italic correction
+$$\left( \frac{a}{b} \right)$$	x of glyph 3	+0.0025	italic correction
+$$\left( \frac{a}{b} \right)$$	left of rule 0	-0.0230	delimiter size
+$$\left( \frac{a}{b} \right)$$	right of rule 0	-0.0230	delimiter size
+$$\left( \frac{a}{b} \right)$$	top of glyph 0	+0.1200	delimiter size
+$$\left( \frac{a}{b} \right)$$	bottom of glyph 0	-0.1200	delimiter size
+$$\left( \frac{a}{b} \right)$$	top of glyph 3	+0.1200	delimiter size
+$$\left( \frac{a}{b} \right)$$	bottom of glyph 3	-0.1200	delimiter size
+$$\left[ \frac{\frac{a}{b}}{c} \right]$$	x of glyph 1	-0.0190	delimiter size, script alternates
+$$\left[ \frac{\frac{a}{b}}{c} \right]$$	left of rule 0	-0.0190	delimiter size, script alternates
+$$\left[ \frac{\frac{a}{b}}{c} \right]$$	right of rule 0	+0.0188	delimiter size, script alternates
+$$\left[ \frac{\frac{a}{b}}{c} \right]$$	left of rule 1	-0.0190	delimiter size, script alternates
+$$\left[ \frac{\frac{a}{b}}{c} \right]$$	right of rule 1	+0.0188	delimiter size, script alternates
+$$\left[ \frac{\frac{a}{b}}{c} \right]$$	top of glyph 0	+0.1200	delimiter size, script alternates
+$$\left[ \frac{\frac{a}{b}}{c} \right]$$	bottom of glyph 0	-0.1200	delimiter size, script alternates
+$$\left[ \frac{\frac{a}{b}}{c} \right]$$	top of glyph 4	+0.1200	delimiter size, script alternates
+$$\left[ \frac{\frac{a}{b}}{c} \right]$$	bottom of glyph 4	-0.1200	delimiter size, script alternates
+$$\left[ \frac{\frac{a}{b}}{c} \right]$$	x of glyph 2	-0.0069	script alternates
+$$\left[ \frac{\frac{a}{b}}{c} \right]$$	x of glyph 3	+0.0259	script alternates
+$$\left[ \frac{\frac{a}{b}}{c} \right]$$	x of glyph 4	+0.0189	script alternates
+$$\left[ \frac{\frac{a}{b}}{c} \right]$$	top of glyph 1	-0.0273	script alternates
+$$\left[ \frac{\frac{a}{b}}{c} \right]$$	top of glyph 2	-0.0294	script alternates
+$$\left\{ \frac{\frac{\frac{a}{b}}{c}}{d} \right\}$$	width	+0.0906	glyph assembly, script alternates
+$$\left\{ \frac{\frac{\frac{a}{b}}{c}}{d} \right\}$$	x of glyph 1	+0.0120	glyph assembly
+$$\left\{ \frac{\frac{\frac{a}{b}}{c}}{d} \right\}$$	x of glyph 4	+0.0131	italic correction, script alternates
+$$\left\{ \frac{\frac{\frac{a}{b}}{c}}{d} \right\}$$	x of glyph 5	+0.0433	italic correction, script alternates
+$$\left\{ \frac{\frac{\frac{a}{b}}{c}}{d} \right\}$$	left of rule 0	+0.0120	glyph assembly
+$$\left\{ \frac{\frac{\frac{a}{b}}{c}}{d} \right\}$$	right of rule 0	+0.0786	glyph assembly, script alternates
+$$\left\{ \frac{\frac{\frac{a}{b}}{c}}{d} \right\}$$	left of rule 1	+0.0120	glyph assembly
+$$\left\{ \frac{\frac{\frac{a}{b}}{c}}{d} \right\}$$	right of rule 1	+0.0786	glyph assembly, script alternates
+$$\left\{ \frac{\frac{\frac{a}{b}}{c}}{d} \right\}$$	left of rule 2	+0.0120	glyph assembly
+$$\left\{ \frac{\frac{\frac{a}{b}}{c}}{d} \right\}$$	right of rule 2	+0.0786	glyph assembly, script alternates
+$$\left\{ \frac{\frac{\frac{a}{b}}{c}}{d} \right\}$$	top of glyph 0	-0.1330	glyph assembly, script alternates
+$$\left\{ \frac{\frac{\frac{a}{b}}{c}}{d} \right\}$$	bottom of glyph 0	+0.1330	glyph assembly, script alternates
+$$\left\{ \frac{\frac{\frac{a}{b}}{c}}{d} \right\}$$	top of glyph 5	-0.1330	glyph assembly, script alternates
+$$\left\{ \frac{\frac{\frac{a}{b}}{c}}{d} \right\}$$	bottom of glyph 5	+0.1330	glyph assembly, script alternates
+$$\left\{ \frac{\frac{\frac{a}{b}}{c}}{d} \right\}$$	x of glyph 2	-0.0042	script alternates
+$$\left\{ \frac{\frac{\frac{a}{b}}{c}}{d} \right\}$$	x of glyph 3	+0.0144	script alternates
+$$\left\{ \frac{\frac{\frac{a}{b}}{c}}{d} \right\}$$	top of rule 2	-0.0025	script alternates
+$$\left\{ \frac{\frac{\frac{a}{b}}{c}}{d} \right\}$$	bottom of rule 2	-0.0025	script alternates
+$$\left\{ \frac{\frac{\frac{a}{b}}{c}}{d} \right\}$$	top of glyph 1	-0.0416	script alternates
+$$\left\{ \frac{\frac{\frac{a}{b}}{c}}{d} \right\}$$	top of glyph 2	-0.0433	script alternates
+$$\left\{ \frac{\frac{\frac{a}{b}}{c}}{d} \right\}$$	top of glyph 3	-0.0280	script alternates
+$$\left( \frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f} \right)$$	x of glyph 4	-0.0033	italic correction, script alternates
+$$\left( \frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f} \right)$$	x of glyph 5	+0.0195	italic correction, script alternates
+$$\left( \frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f} \right)$$	x of glyph 6	+0.0107	italic correction, script alternates
+$$\left( \frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f} \right)$$	x of glyph 7	+0.0433	italic correction, script alternates
+$$\left( \frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f} \right)$$	top of glyph 0	+0.1841	delimiter size, script alternates
+$$\left( \frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f} \right)$$	bottom of glyph 0	-0.1842	delimiter size, script alternates
+$$\left( \frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f} \right)$$	top of glyph 7	+0.1841	delimiter size, script alternates
+$$\left( \frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f} \right)$$	bottom of glyph 7	-0.1842	delimiter size, script alternates
+$$\left( \frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f} \right)$$	width	+0.0666	script alternates
+$$\left( \frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f} \right)$$	x of glyph 2	-0.0042	script alternates
+$$\left( \frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f} \right)$$	right of rule 0	+0.0666	script alternates
+$$\left( \frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f} \right)$$	right of rule 1	+0.0666	script alternates
+$$\left( \frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f} \right)$$	top of rule 2	-0.0030	script alternates
+$$\left( \frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f} \right)$$	right of rule 2	+0.0666	script alternates
+$$\left( \frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f} \right)$$	bottom of rule 2	-0.0030	script alternates
+$$\left( \frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f} \right)$$	top of rule 3	-0.0047	script alternates
+$$\left( \frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f} \right)$$	right of rule 3	+0.0666	script alternates
+$$\left( \frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f} \right)$$	bottom of rule 3	-0.0048	script alternates
+$$\left( \frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f} \right)$$	top of rule 4	-0.0268	script alternates
+$$\left( \frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f} \right)$$	right of rule 4	+0.0666	script alternates
+$$\left( \frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f} \right)$$	bottom of rule 4	-0.0268	script alternates
+$$\left( \frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f} \right)$$	top of glyph 1	-0.0658	script alternates
+$$\left( \frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f} \right)$$	bottom of glyph 1	-0.0251	script alternates
+$$\left( \frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f} \right)$$	top of glyph 2	-0.0466	script alternates
+$$\left( \frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f} \right)$$	bottom of glyph 2	-0.0048	script alternates
+$$\left( \frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f} \right)$$	top of glyph 3	-0.0438	script alternates
+$$\left( \frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f} \right)$$	bottom of glyph 3	-0.0031	script alternates
+$$\left( \frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f} \right)$$	top of glyph 4	-0.0438	script alternates
+$$\left( \frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f} \right)$$	top of glyph 5	-0.0280	script alternates
+$\left. \frac{a}{b} \right|$	top of glyph 2	-0.3041	glyph assembly
+$\left. \frac{a}{b} \right|$	bottom of glyph 2	+0.3041	glyph assembly
+$\left. \frac{a}{b} \right|$	width	+0.0378	script alternates
+$\left. \frac{a}{b} \right|$	x of glyph 1	-0.0070	script alternates
+$\left. \frac{a}{b} \right|$	x of glyph 2	+0.0447	script alternates
+$\left. \frac{a}{b} \right|$	right of rule 0	+0.0378	script alternates
+$\left. \frac{a}{b} \right|$	top of glyph 0	-0.0266	script alternates
+$\left. \frac{a}{b} \right|$	top of glyph 1	-0.0287	script alternates
+$\left( a \middle| b \right)$	width	+0.0050	italic correction
+$\left( a \middle| b \right)$	x of glyph 4	+0.0050	italic correction
+$\left( a \middle| b \right)$	y of glyph 0	+0.0110	delimiter axis
+$\left( a \middle| b \right)$	y of glyph 2	+0.0092	delimiter axis
+$\left( a \middle| b \right)$	y of glyph 4	+0.0110	delimiter axis
+$$\left\langle \frac{a}{b} \middle| c \right\rangle$$	width	-0.0560	delimiter size
+$$\left\langle \frac{a}{b} \middle| c \right\rangle$$	x of glyph 1	-0.0280	delimiter size
+$$\left\langle \frac{a}{b} \middle| c \right\rangle$$	x of glyph 2	-0.0025	italic correction
+$$\left\langle \frac{a}{b} \middle| c \right\rangle$$	x of glyph 3	+0.0025	italic correction
+$$\left\langle \frac{a}{b} \middle| c \right\rangle$$	left of rule 0	-0.0280	delimiter size
+$$\left\langle \frac{a}{b} \middle| c \right\rangle$$	right of rule 0	-0.0280	delimiter size
+$$\left\langle \frac{a}{b} \middle| c \right\rangle$$	top of glyph 0	+0.1200	delimiter size
+$$\left\langle \frac{a}{b} \middle| c \right\rangle$$	bottom of glyph 0	-0.1200	delimiter size
+$$\left\langle \frac{a}{b} \middle| c \right\rangle$$	top of glyph 3	-0.3569	glyph assembly
+$$\left\langle \frac{a}{b} \middle| c \right\rangle$$	bottom of glyph 3	+0.3569	glyph assembly
+$$\left\langle \frac{a}{b} \middle| c \right\rangle$$	top of glyph 5	+0.1200	delimiter size
+$$\left\langle \frac{a}{b} \middle| c \right\rangle$$	bottom of glyph 5	-0.1200	delimiter size
+$\left( a \right)^2$	y of glyph 0	+0.1873	delimiter axis
+$\left( a \right)^2$	y of glyph 2	+0.1873	delimiter axis
+$\left( a \right)^2$	width	+0.0203	script alternates
+$\left( a \right)^2$	top of glyph 3	+0.0994	delimiter axis, drop size, script alternates
+$\left( a \right)^2$	bottom of glyph 3	+0.1183	delimiter axis, drop size
+$\left( a, \right)$	y of glyph 0	+0.0503	delimiter axis
+$\left( a, \right)$	y of glyph 3	+0.0503	delimiter axis
+$\left( \scriptstyle a \middle| b \right)$	width	+0.0896	italic correction, script alternates
+$\left( \scriptstyle a \middle| b \right)$	x of glyph 4	+0.0518	italic correction, script alternates
+$\left( \scriptstyle a \middle| b \right)$	y of glyph 0	+0.1933	delimiter axis
+$\left( \scriptstyle a \middle| b \right)$	y of glyph 2	+0.1904	delimiter axis
+$\left( \scriptstyle a \middle| b \right)$	y of glyph 4	+0.1933	delimiter axis
+$\left( \scriptstyle a \middle| b \right)$	x of glyph 2	+0.0378	script alternates
+$\left( \scriptstyle a \middle| b \right)$	top of glyph 1	-0.0266	script alternates
+$\left( \scriptstyle a \middle| b \right)$	top of glyph 3	-0.0287	script alternates
+$\bigl( a \bigr)$	y of glyph 0	+0.3153	delimiter axis
+$\bigl( a \bigr)$	y of glyph 2	+0.3153	delimiter axis
+$\Bigl[ a \Bigr]$	y of glyph 0	+0.6020	delimiter axis
+$\Bigl[ a \Bigr]$	y of glyph 2	+0.6020	delimiter axis
+$\biggl\{ a \biggr\}$	y of glyph 0	+0.8887	delimiter axis
+$\biggl\{ a \biggr\}$	y of glyph 2	+0.8887	delimiter axis
+$\Biggl( a \Biggr)$	y of glyph 0	+1.1753	delimiter axis
+$\Biggl( a \Biggr)$	y of glyph 2	+1.1753	delimiter axis
+$\big| a$	top of glyph 0	+0.1783	glyph assembly, delimiter axis
+$\big| a$	bottom of glyph 0	+0.4523	glyph assembly, delimiter axis
+$\binom{n}{k}$	width	+0.0148	fraction delimiters, script alternates
+$\binom{n}{k}$	x of glyph 1	-0.0237	fraction delimiters
+$\binom{n}{k}$	top of glyph 0	+0.1200	fraction delimiters
+$\binom{n}{k}$	bottom of glyph 0	-0.1200	fraction delimiters
+$\binom{n}{k}$	top of glyph 3	+0.1200	fraction delimiters
+$\binom{n}{k}$	bottom of glyph 3	-0.1200	fraction delimiters
+$\binom{n}{k}$	x of glyph 2	+0.0024	script alternates
+$\binom{n}{k}$	x of glyph 3	+0.0590	script alternates
+$\binom{n}{k}$	top of glyph 1	-0.0266	script alternates
+$\binom{n}{k}$	top of glyph 2	-0.0287	script alternates
+$\binom{n}{k}$	bottom of glyph 2	+0.0028	script alternates
+$$\binom{n}{k}$$	width	+0.0905	fraction delimiters
+$$\binom{n}{k}$$	x of glyph 1	+0.0453	fraction delimiters
+$$\binom{n}{k}$$	x of glyph 2	-0.0025	italic correction
+$$\binom{n}{k}$$	top of glyph 0	-0.2400	fraction delimiters
+$$\binom{n}{k}$$	bottom of glyph 0	+0.2400	fraction delimiters
+$$\binom{n}{k}$$	top of glyph 3	-0.2400	fraction delimiters
+$$\binom{n}{k}$$	bottom of glyph 3	+0.2400	fraction delimiters
+$\dbinom{n}{k}$	width	+0.0905	fraction delimiters
+$\dbinom{n}{k}$	x of glyph 1	+0.0453	fraction delimiters
+$\dbinom{n}{k}$	x of glyph 2	-0.0025	italic correction
+$\dbinom{n}{k}$	top of glyph 0	-0.2400	fraction delimiters
+$\dbinom{n}{k}$	bottom of glyph 0	+0.2400	fraction delimiters
+$\dbinom{n}{k}$	top of glyph 3	-0.2400	fraction delimiters
+$\dbinom{n}{k}$	bottom of glyph 3	+0.2400	fraction delimiters
+$$\sqrt{\frac{\frac{\frac{a}{b}}{c}}{d}}$$	x of glyph 3	+0.0131	italic correction, script alternates
+$$\sqrt{\frac{\frac{\frac{a}{b}}{c}}{d}}$$	width	+0.0666	script alternates
+$$\sqrt{\frac{\frac{\frac{a}{b}}{c}}{d}}$$	x of glyph 1	-0.0041	script alternates
+$$\sqrt{\frac{\frac{\frac{a}{b}}{c}}{d}}$$	x of glyph 2	+0.0143	script alternates
+$$\sqrt{\frac{\frac{\frac{a}{b}}{c}}{d}}$$	top of rule 0	-0.0416	script alternates
+$$\sqrt{\frac{\frac{\frac{a}{b}}{c}}{d}}$$	right of rule 0	+0.0666	script alternates
+$$\sqrt{\frac{\frac{\frac{a}{b}}{c}}{d}}$$	bottom of rule 0	-0.0416	script alternates
+$$\sqrt{\frac{\frac{\frac{a}{b}}{c}}{d}}$$	right of rule 1	+0.0666	script alternates
+$$\sqrt{\frac{\frac{\frac{a}{b}}{c}}{d}}$$	right of rule 2	+0.0666	script alternates
+$$\sqrt{\frac{\frac{\frac{a}{b}}{c}}{d}}$$	top of rule 3	-0.0025	script alternates
+$$\sqrt{\frac{\frac{\frac{a}{b}}{c}}{d}}$$	right of rule 3	+0.0666	script alternates
+$$\sqrt{\frac{\frac{\frac{a}{b}}{c}}{d}}$$	bottom of rule 3	-0.0025	script alternates
+$$\sqrt{\frac{\frac{\frac{a}{b}}{c}}{d}}$$	top of glyph 0	-0.0416	script alternates
+$$\sqrt{\frac{\frac{\frac{a}{b}}{c}}{d}}$$	top of glyph 1	-0.0433	script alternates
+$$\sqrt{\frac{\frac{\frac{a}{b}}{c}}{d}}$$	top of glyph 2	-0.0280	script alternates
+$$\sqrt{\frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f}}$$	x of glyph 3	-0.0032	italic correction, script alternates
+$$\sqrt{\frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f}}$$	x of glyph 4	+0.0195	italic correction, script alternates
+$$\sqrt{\frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f}}$$	x of glyph 5	+0.0107	italic correction, script alternates
+$$\sqrt{\frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f}}$$	width	+0.0666	script alternates
+$$\sqrt{\frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f}}$$	x of glyph 1	-0.0041	script alternates
+$$\sqrt{\frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f}}$$	top of rule 0	-0.0658	script alternates
+$$\sqrt{\frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f}}$$	right of rule 0	+0.0666	script alternates
+$$\sqrt{\frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f}}$$	bottom of rule 0	-0.0658	script alternates
+$$\sqrt{\frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f}}$$	right of rule 1	+0.0666	script alternates
+$$\sqrt{\frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f}}$$	right of rule 2	+0.0666	script alternates
+$$\sqrt{\frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f}}$$	top of rule 3	-0.0030	script alternates
+$$\sqrt{\frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f}}$$	right of rule 3	+0.0666	script alternates
+$$\sqrt{\frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f}}$$	bottom of rule 3	-0.0030	script alternates
+$$\sqrt{\frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f}}$$	top of rule 4	-0.0047	script alternates
+$$\sqrt{\frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f}}$$	right of rule 4	+0.0666	script alternates
+$$\sqrt{\frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f}}$$	bottom of rule 4	-0.0048	script alternates
+$$\sqrt{\frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f}}$$	top of rule 5	-0.0268	script alternates
+$$\sqrt{\frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f}}$$	right of rule 5	+0.0666	script alternates
+$$\sqrt{\frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f}}$$	bottom of rule 5	-0.0268	script alternates
+$$\sqrt{\frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f}}$$	top of glyph 0	-0.0658	script alternates
+$$\sqrt{\frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f}}$$	bottom of glyph 0	-0.0251	script alternates
+$$\sqrt{\frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f}}$$	top of glyph 1	-0.0466	script alternates
+$$\sqrt{\frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f}}$$	bottom of glyph 1	-0.0049	script alternates
+$$\sqrt{\frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f}}$$	top of glyph 2	-0.0438	script alternates
+$$\sqrt{\frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f}}$$	bottom of glyph 2	-0.0032	script alternates
+$$\sqrt{\frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f}}$$	top of glyph 3	-0.0438	script alternates
+$$\sqrt{\frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f}}$$	top of glyph 4	-0.0280	script alternates
+$\widehat{ab}$	width	-0.4170	wide accent
+$\widehat{ab}$	x of glyph 0	-0.2110	wide accent
+$\widehat{ab}$	x of glyph 2	+0.2490	wide accent
+$\widehat{ab}$	top of glyph 2	-0.0540	wide accent, accent height
+$\widehat{ab}$	bottom of glyph 2	+0.4800	wide accent, accent height
+$\widehat{abcdef}$	width	+0.0450	italic correction
+$\widehat{abcdef}$	x of glyph 2	+0.0050	italic correction
+$\widehat{abcdef}$	x of glyph 4	+0.0200	italic correction
+$\widehat{abcdef}$	x of glyph 6	-0.0025	wide accent, italic correction
+$\widehat{abcdef}$	top of glyph 6	-0.0560	wide accent, accent height
+$\widehat{abcdef}$	bottom of glyph 6	+0.4800	wide accent, accent height
+$\widetilde{xyz}$	width	+0.0350	italic correction
+$\widetilde{xyz}$	x of glyph 1	+0.0100	italic correction
+$\widetilde{xyz}$	x of glyph 2	+0.0150	italic correction
+$\widetilde{xyz}$	x of glyph 3	-0.7550	wide accent
+$\widetilde{xyz}$	top of glyph 3	-0.1720	wide accent, accent height
+$\widetilde{xyz}$	bottom of glyph 3	+0.4800	wide accent, accent height
+$\widecheck{ab}$	width	+0.0050	italic correction
+$\widecheck{ab}$	x of glyph 2	-0.4985	wide accent
+$\widecheck{ab}$	top of glyph 2	-0.1210	wide accent, accent height
+$\widecheck{ab}$	bottom of glyph 2	+0.4800	wide accent, accent height
+$\widehat{x}^2$	width	+0.0163	wide accent, italic correction, script alternates
+$\widehat{x}^2$	x of glyph 0	-0.0070	wide accent
+$\widehat{x}^2$	x of glyph 1	+0.5820	mark origin, accent attachment
+$\widehat{x}^2$	x of glyph 2	-0.5790	mark origin, accent attachment
+$\widehat{x}^2$	top of glyph 1	+0.0240	wide accent, accent height
+$\widehat{x}^2$	bottom of glyph 1	+0.4800	wide accent, accent height
+$\widehat{x}^2$	top of glyph 2	+0.1571	accent scripts, script alternates
+$\widehat{x}^2$	bottom of glyph 2	+0.1760	accent scripts
+$\overrightarrow{AB}$	width	+0.0300	italic correction
+$\overrightarrow{AB}$	x of glyph 2	+0.2060	accent character, wide accent
+$\overrightarrow{AB}$	top of glyph 2	+0.0970	accent character, accent height
+$\overrightarrow{AB}$	bottom of glyph 2	+0.4800	accent character, accent height
+$\overrightarrow{ABCDEFGH}$	width	+0.2650	italic correction
+$\overrightarrow{ABCDEFGH}$	x of glyph 2	+0.0300	italic correction
+$\overrightarrow{ABCDEFGH}$	x of glyph 3	+0.0500	italic correction
+$\overrightarrow{ABCDEFGH}$	x of glyph 4	+0.0200	italic correction
+$\overrightarrow{ABCDEFGH}$	x of glyph 5	+0.0300	italic correction
+$\overrightarrow{ABCDEFGH}$	x of glyph 6	+0.0650	italic correction
+$\overrightarrow{ABCDEFGH}$	x of glyph 7	+0.0250	italic correction
+$\overrightarrow{ABCDEFGH}$	x of glyph 8	-0.2200	accent character, wide accent
+$\overrightarrow{ABCDEFGH}$	top of glyph 8	+0.0970	accent character, accent height
+$\overrightarrow{ABCDEFGH}$	bottom of glyph 8	+0.4800	accent character, accent height
+$\frac{\overrightarrow{AB}}{c}$	width	+0.1827	script alternates
+$\frac{\overrightarrow{AB}}{c}$	x of glyph 1	+0.0777	script alternates
+$\frac{\overrightarrow{AB}}{c}$	x of glyph 2	-0.0091	accent character, wide accent, script alternates
+$\frac{\overrightarrow{AB}}{c}$	right of rule 0	+0.1827	script alternates
+$\frac{\overrightarrow{AB}}{c}$	top of glyph 0	-0.0336	script alternates
+$\frac{\overrightarrow{AB}}{c}$	top of glyph 1	-0.0322	script alternates
+$\frac{\overrightarrow{AB}}{c}$	top of glyph 2	+0.0343	accent character, accent height
+$\frac{\overrightarrow{AB}}{c}$	bottom of glyph 2	+0.3024	accent character, accent height
+$\frac{\overrightarrow{AB}}{c}$	top of glyph 3	-0.0266	script alternates
+$\overleftarrow{AB}$	width	+0.0300	italic correction
+$\overleftarrow{AB}$	x of glyph 2	+0.2060	accent character, wide accent
+$\overleftarrow{AB}$	top of glyph 2	+0.0970	accent character, accent height
+$\overleftarrow{AB}$	bottom of glyph 2	+0.4800	accent character, accent height
+$\overleftrightarrow{AB}$	width	+0.0300	italic correction
+$\overleftrightarrow{AB}$	top of glyph 2	+0.0970	accent character, accent height
+$\overleftrightarrow{AB}$	bottom of glyph 2	+0.4800	accent character, accent height
+$\overleftrightarrow{x}$	width	-0.3790	wide accent
+$\overleftrightarrow{x}$	x of glyph 0	-0.1945	wide accent
+$\overleftrightarrow{x}$	x of glyph 1	-0.0025	accent character, assembly overlap
+$\overleftrightarrow{x}$	top of glyph 1	+0.0390	accent character, accent height
+$\overleftrightarrow{x}$	bottom of glyph 1	+0.4800	accent character, accent height
+$\Overrightarrow{GH}$	width	+0.0700	italic correction
+$\Overrightarrow{GH}$	x of glyph 1	+0.0250	italic correction
+$\Overrightarrow{GH}$	x of glyph 2	-0.0250	italic correction
+$\underrightarrow{AB}$	width	+0.0300	italic correction
+$\underrightarrow{AB}$	x of glyph 2	+0.2060	accent character, wide accent
+$\underrightarrow{AB}$	bottom of glyph 2	-0.1750	accent character, wide accent
+$\underleftarrow{x}$	width	-0.3790	wide accent
+$\underleftarrow{x}$	x of glyph 0	-0.1945	wide accent
+$\underleftarrow{x}$	x of glyph 1	+0.7195	accent character, mark origin, wide accent
+$\underleftarrow{x}$	bottom of glyph 1	-0.1160	accent character
+$\underleftrightarrow{AB}$	width	+0.0300	italic correction
+$\underleftrightarrow{AB}$	x of glyph 2	-0.0510	assembly overlap, italic correction
+$\utilde{AB}$	width	+0.0300	italic correction
+$\utilde{AB}$	x of glyph 2	-0.4860	wide accent
+$\utilde{AB}$	bottom of glyph 2	+0.1670	wide accent
+$\utilde{f}^i$	width	+0.0704	italic correction, script alternates
+$\utilde{f}^i$	x of glyph 1	-0.2765	wide accent
+$\utilde{f}^i$	x of glyph 2	+0.2965	wide accent, italic correction
+$\utilde{f}^i$	bottom of glyph 1	+0.1670	wide accent
+$\utilde{f}^i$	top of glyph 2	+0.0832	accent scripts, script alternates
+$\utilde{f}^i$	bottom of glyph 2	+0.1210	accent scripts
+$\utilde{i}$	width	+0.0200	italic correction
+$\utilde{i}$	x of glyph 1	+0.2455	wide accent
+$\utilde{i}$	bottom of glyph 1	+0.0500	wide accent
+$\overbrace{a+b+c}$	width	+0.0051	italic correction
+$\overbrace{a+b+c}$	x of glyph 3	+0.0050	italic correction
+$\overbrace{a+b+c}$	x of glyph 5	-0.0051	italic correction
+$\overbrace{a+b+c}$	y of glyph 5	+0.4800	accent height
+$\overbrace{SCCA}$	width	+0.0570	italic correction
+$\overbrace{SCCA}$	x of glyph 0	-0.0365	wide accent
+$\overbrace{SCCA}$	x of glyph 1	+0.0300	italic correction
+$\overbrace{SCCA}$	x of glyph 2	+0.0500	italic correction
+$\overbrace{SCCA}$	x of glyph 3	+0.0500	italic correction
+$\overbrace{SCCA}$	x of glyph 4	-0.0920	italic correction, wide accent
+$\overbrace{SCCA}$	top of glyph 4	-0.2430	accent height
+$\overbrace{SCCA}$	bottom of glyph 4	+0.4800	accent height
+$$\overbrace{a+b+c}^{n}$$	width	+0.0051	italic correction
+$$\overbrace{a+b+c}^{n}$$	x of glyph 3	+0.0050	italic correction
+$$\overbrace{a+b+c}^{n}$$	x of glyph 5	-0.0051	italic correction
+$$\overbrace{a+b+c}^{n}$$	x of glyph 6	-0.0286	italic correction, script alternates
+$$\overbrace{a+b+c}^{n}$$	y of glyph 5	+0.4800	accent height
+$$\overbrace{a+b+c}^{n}$$	top of glyph 6	+0.4034	accent height, limit gaps, script alternates
+$$\overbrace{a+b+c}^{n}$$	bottom of glyph 6	+0.4300	accent height, limit gaps
+$$\underbrace{a+b+c}_{n}$$	width	+0.0051	italic correction
+$$\underbrace{a+b+c}_{n}$$	x of glyph 3	+0.0050	italic correction
+$$\underbrace{a+b+c}_{n}$$	x of glyph 5	-0.0051	italic correction
+$$\underbrace{a+b+c}_{n}$$	x of glyph 6	-0.0286	italic correction, script alternates
+$$\underbrace{a+b+c}_{n}$$	top of glyph 6	+0.0651	limit gaps, script alternates
+$$\underbrace{a+b+c}_{n}$$	bottom of glyph 6	+0.0917	limit gaps
+$a \xrightarrow{n} b$	width	+0.1580	italic correction, script alternates
+$a \xrightarrow{n} b$	x of glyph 2	+0.0454	script alternates
+$a \xrightarrow{n} b$	x of glyph 3	+0.1076	script alternates
+$a \xrightarrow{n} b$	top of glyph 2	+0.4724	stretch stack, script alternates
+$a \xrightarrow{n} b$	bottom of glyph 2	+0.4990	stretch stack
+$a \xrightarrow[m]{n} b$	width	+0.3266	assembly overlap, italic correction
+$a \xrightarrow[m]{n} b$	x of glyph 2	+0.1177	assembly overlap, script alternates
+$a \xrightarrow[m]{n} b$	x of glyph 4	+0.1919	assembly overlap, script alternates
+$a \xrightarrow[m]{n} b$	x of glyph 3	+0.0120	script alternates
+$a \xrightarrow[m]{n} b$	top of glyph 2	+0.0534	stretch stack, script alternates
+$a \xrightarrow[m]{n} b$	bottom of glyph 2	+0.0800	stretch stack
+$a \xrightarrow[m]{n} b$	top of glyph 3	+0.4734	stretch stack, script alternates
+$a \xrightarrow[m]{n} b$	bottom of glyph 3	+0.5000	stretch stack
+$a \xleftarrow{a+c} b$	width	+0.1254	italic correction, script alternates
+$a \xleftarrow{a+c} b$	x of glyph 3	+0.0378	script alternates
+$a \xleftarrow{a+c} b$	x of glyph 4	+0.0364	script alternates
+$a \xleftarrow{a+c} b$	x of glyph 5	+0.0462	script alternates
+$a \xleftarrow{a+c} b$	top of glyph 2	+0.4734	stretch stack, script alternates
+$a \xleftarrow{a+c} b$	bottom of glyph 2	+0.5014	stretch stack
+$a \xleftarrow{a+c} b$	top of glyph 3	+0.4853	stretch stack, script alternates
+$a \xleftarrow{a+c} b$	bottom of glyph 3	+0.5042	stretch stack, script alternates
+$a \xleftarrow{a+c} b$	top of glyph 4	+0.4734	stretch stack, script alternates
+$a \xleftarrow{a+c} b$	bottom of glyph 4	+0.5014	stretch stack
+$a \xrightarrow{} b$	width	+0.0050	italic correction
+$$a \xRightarrow{n} b$$	width	+0.1851	glyph assembly, italic correction
+$$a \xRightarrow{n} b$$	x of glyph 1	-0.0265	glyph assembly
+$$a \xRightarrow{n} b$$	x of glyph 2	+0.0854	glyph assembly, script alternates
+$$a \xRightarrow{n} b$$	x of glyph 3	+0.1212	glyph assembly, script alternates
+$$a \xRightarrow{n} b$$	top of glyph 2	+0.4734	stretch stack, script alternates
+$$a \xRightarrow{n} b$$	bottom of glyph 2	+0.5000	stretch stack
+$a \xmapsto{n} b$	width	+0.1340	italic correction, script alternates
+$a \xmapsto{n} b$	x of glyph 2	+0.0334	script alternates
+$a \xmapsto{n} b$	x of glyph 3	+0.0956	script alternates
+$a \xmapsto{n} b$	top of glyph 2	+0.4734	stretch stack, script alternates
+$a \xmapsto{n} b$	bottom of glyph 2	+0.5000	stretch stack

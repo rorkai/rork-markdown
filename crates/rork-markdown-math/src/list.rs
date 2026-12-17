@@ -409,6 +409,15 @@ impl Atom {
         self.superscript.is_some() || self.subscript.is_some()
     }
 
+    /// Returns whether the atom is an arrow that grows under or over its labels, as
+    /// `\xrightarrow` makes, which the list holds as a rel atom whose nucleus is an accent
+    /// without a base.
+    #[must_use]
+    pub fn is_extensible_arrow(&self) -> bool {
+        self.class == Class::Rel
+            && matches!(&self.nucleus, Nucleus::Accent(accent) if accent.base.items.is_empty())
+    }
+
     /// Returns whether the atom is a function name such as `sin`, an op atom whose name is in
     /// upright letters and whose scripts never go above and below.
     pub(crate) fn is_function(&self) -> bool {

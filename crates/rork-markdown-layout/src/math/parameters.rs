@@ -3,14 +3,11 @@
 use std::fmt;
 
 use read_fonts::TableProvider;
-use read_fonts::tables::math::{MathConstant, StretchAxis};
+use read_fonts::tables::math::{MathConstant, PartFlags, StretchAxis};
 use read_fonts::types::GlyphId;
 
 use super::{Error, MathSize};
 use crate::font::Font;
-
-/// How many font units a length may fall short of the table's whole units and still reach them.
-const ROUNDING: f64 = 1.0 / 1024.0;
 
 /// A math font, with the constants of its `MATH` table read once.
 ///
@@ -45,6 +42,33 @@ pub struct MathFont {
     constants: Vec<i32>,
     units_per_em: f64,
     x_height: f64,
+}
+
+/// How the `MATH` table grows a glyph along one axis, with lengths in font units.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct GlyphConstruction {
+    /// The variants of the glyph with their lengths along the axis, from the glyph itself to the
+    /// largest.
+    pub(super) variants: Vec<(u16, f64)>,
+    /// The parts of the glyph assembly, from the bottom or the left, which are empty when the
+    /// table gives no assembly.
+    pub(super) parts: Vec<GlyphPart>,
+    /// The italic correction of the glyph assembly.
+    pub(super) italic_correction: f64,
+}
+
+/// One part of a glyph assembly, with lengths in font units.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct GlyphPart {
+    pub(super) glyph: u16,
+    /// The length of the connector at the start of the part, which may overlap the part before.
+    pub(super) start_connector: f64,
+    /// The length of the connector at the end of the part, which may overlap the part after.
+    pub(super) end_connector: f64,
+    /// The length of the part along the axis.
+    pub(super) full_advance: f64,
+    /// Whether the assembly may repeat the part as many times as it needs.
+    pub(super) extender: bool,
 }
 
 /// The ink of a glyph from its origin, in font units.
@@ -183,24 +207,55 @@ impl MathFont {
             .map(f64::from)
     }
 
-    /// Returns the first vertical variant of a glyph whose height and depth together reach
-    /// `minimum` font units, or its largest variant when none does, or `None` when the table
-    /// gives the glyph no variants.
-    ///
-    /// A variant within [`ROUNDING`] of `minimum` reaches it, because a length that comes back
-    /// from points is a little off the whole units that the table holds.
-    pub(super) fn vertical_variant(&self, glyph: u16, minimum: f64) -> Option<u16> {
+    /// Returns how the table grows a glyph along `axis`, or `None` when it gives the glyph neither
+    /// variants nor an assembly.
+    pub(super) fn construction(&self, glyph: u16, axis: StretchAxis) -> Option<GlyphConstruction> {
         let model = self.font.model();
         let math = model.tables().math().ok()?;
         let variants = math.math_variants().ok()?;
-        let construction =
-            variants.glyph_construction(GlyphId::from(glyph), StretchAxis::Vertical)?;
-        let records = construction.math_glyph_variant_records();
-        records
-            .iter()
-            .find(|record| f64::from(record.advance_measurement().to_u16()) >= minimum - ROUNDING)
-            .or_else(|| records.last())
-            .map(|record| record.variant_glyph().to_u16())
+        let construction = variants.glyph_construction(GlyphId::from(glyph), axis)?;
+        let assembly = construction.glyph_assembly().and_then(Result::ok);
+        Some(GlyphConstruction {
+            variants: construction
+                .math_glyph_variant_records()
+                .iter()
+                .map(|record| {
+                    (
+                        record.variant_glyph().to_u16(),
+                        f64::from(record.advance_measurement().to_u16()),
+                    )
+                })
+                .collect(),
+            parts: assembly.as_ref().map_or_default(|assembly| {
+                assembly
+                    .part_records()
+                    .iter()
+                    .map(|part| GlyphPart {
+                        glyph: part.glyph_id().to_u16(),
+                        start_connector: f64::from(part.start_connector_length().to_u16()),
+                        end_connector: f64::from(part.end_connector_length().to_u16()),
+                        full_advance: f64::from(part.full_advance().to_u16()),
+                        extender: part.part_flags().contains(PartFlags::EXTENDER_FLAG),
+                    })
+                    .collect()
+            }),
+            italic_correction: assembly.map_or(0.0, |assembly| {
+                f64::from(assembly.italics_correction().value.get().to_i16())
+            }),
+        })
+    }
+
+    /// Returns the least overlap of two connected parts of a glyph assembly in font units.
+    pub(super) fn min_connector_overlap(&self) -> f64 {
+        self.font
+            .model()
+            .tables()
+            .math()
+            .ok()
+            .and_then(|math| math.math_variants().ok())
+            .map_or(0.0, |variants| {
+                f64::from(variants.min_connector_overlap().to_u16())
+            })
     }
 }
 

@@ -18,42 +18,68 @@
 //! superscript after a character with a subscript moves right by that correction instead. Scripts
 //! follow rule 18 with the table's parameters in place of TeX's, and they shift by the baseline
 //! drops, taken at the size of the scripts, only when the nucleus is not a single character. An
-//! operator from a single character takes its first variant at least as tall as
-//! `DisplayOperatorMinHeight`, or its largest when none is, in display style and is centered on the
-//! math axis in every style, as rule 13 asks, which also makes it a box whose scripts shift by the
-//! drops. It takes no italic correction after it, as `XeTeX` sets an operator of an OpenType font,
-//! so its subscript moves left by the correction and a superscript over a subscript stays right of
-//! it by the correction. Primes at the start of a superscript beside the nucleus stay on the
-//! baseline after it, because Unicode's prime characters already sit high, and the rest of the
-//! superscript and the subscript attach to the nucleus and its primes together, as the math crate's
-//! MathML writes them, so the subscript of an operator with primes keeps its place after them. The
-//! name of an operator shapes each run of letters as one text with the font's `math` script. The
-//! module reads no math kerning. An item that the math list marks as misplaced or undefined shows
-//! its source in upright letters of the math font, which a renderer draws in the error style.
+//! operator from a single character grows in display style to the larger of
+//! `DisplayOperatorMinHeight` and 1.25 times its own height and depth, as `XeTeX` grows it, and is
+//! centered on the math axis in every style, as rule 13 asks, which also makes it a box whose
+//! scripts shift by the drops. It takes no italic correction after it, as `XeTeX` sets an operator
+//! of an OpenType font, so its subscript moves left by the correction and a superscript over a
+//! subscript stays right of it by the correction. Primes at the start of a superscript beside the
+//! nucleus stay on the baseline after it, because Unicode's prime characters already sit high, and
+//! the rest of the superscript and the subscript attach to the nucleus and its primes together, as
+//! the math crate's MathML writes them, so the subscript of an operator with primes keeps its place
+//! after them. The name of an operator shapes each run of letters as one text with the font's
+//! `math` script. The module reads no math kerning. An item that the math list marks as misplaced
+//! or undefined shows its source in upright letters of the math font, which a renderer draws in the
+//! error style.
 //!
-//! A fraction follows rule 15 with the table's fraction and stack parameters, puts its bar on the
-//! math axis and has TeX's null delimiter space on each side. A radical follows rule 11 with the
-//! table's radical parameters. It takes the first variant of the radical sign that is as tall as
-//! the radicand, the gap and the rule together, or the largest one, and puts the radicand in the
-//! middle of the room that a taller sign leaves, as `XeTeX` does. Its degree sits at
-//! `RadicalDegreeBottomRaisePercent` of the sign. An accent follows rule 12 with `AccentBaseHeight`
-//! in place of the x-height and puts its top accent attachment over that of a character it accents.
-//! A spacing accent such as U+005E draws as its combining mark, such as U+0302, as unicode-math
-//! draws it, because a math font gives its combining marks attachment points. An accented character
-//! takes its `dtls` form, so `\dot{i}` has one dot, and an accent over a base taller than
+//! A delimiter or a radical sign that grows takes the first of the font's variants that reaches its
+//! size, or else the font's glyph assembly, or else the largest variant, as `XeTeX`'s
+//! `var_delimiter` does. An assembly repeats its extenders the fewest times that reach the size and
+//! overlaps its parts by no more than their connectors allow, as `XeTeX` builds it, so it can come
+//! out larger than the size.
+//!
+//! A fraction follows rule 15 with the table's fraction and stack parameters and puts its bar on
+//! the math axis. A side of it without a delimiter has TeX's null delimiter space, and the
+//! delimiters of a fraction such as `\binom` grow to the `delim1` of Computer Modern in display
+//! style and to its `delim2` otherwise, which the table has no counterpart of. A radical follows
+//! rule 11 with the table's radical parameters. Its sign grows to the radicand, the gap and the
+//! rule together, and the radicand sits in the middle of the room that a taller sign leaves, as
+//! `XeTeX` does. Its degree sits at `RadicalDegreeBottomRaisePercent` of the sign.
+//!
+//! An accent follows rule 12 with `AccentBaseHeight` in place of the x-height and puts its top
+//! accent attachment over that of a character it accents. A spacing accent such as U+005E draws as
+//! its combining mark, such as U+0302, and the arrow of `\overrightarrow` as the combining arrow
+//! U+20D7, as unicode-math draws them, because a math font gives its combining marks attachment
+//! points. A wide accent such as `\widehat` takes the widest variant of its mark that is no wider
+//! than its base, or the glyph assembly when every variant is narrower, as `XeTeX`'s
+//! `make_math_accent` does. A stretchy accent whose combining mark the font cannot grow keeps its
+//! own character, as `\underleftrightarrow` keeps U+2194. An accent under its base, such as
+//! `\underrightarrow`, sits right below the base. A mark that the font does not design to sit over
+//! or under a base, such as the double arrow of `\Overrightarrow`, sits right on the base as
+//! amsmath's `\overarrow@` stacks an arrow. A character with an accent over it takes its `dtls`
+//! form, so `\dot{i}` has one dot, and an accent that does not stretch over a base taller than
 //! `FlattenedAccentBaseHeight` takes its `flac` form. The scripts of an accented character attach
-//! to the character before the accent, as in TeX, also when a group holds the accent, as in
+//! to the character before the accent, as in `XeTeX`, also when a group holds the accent, as in
 //! `{\hat{a}}^2`. Rules 9 and 10 draw overlines and underlines with the table's overbar and
-//! underbar parameters. Rule 13a puts limits above and below their nucleus with the table's limit
-//! parameters, for an op atom and for the base of `\overset`, `\underset` and `\stackrel` alike,
-//! and primes go into the limit above with the rest of the superscript.
+//! underbar parameters.
+//!
+//! Rule 13a puts limits above and below their nucleus with the table's limit parameters, for an op
+//! atom and for the base of `\overset`, `\underset` and `\stackrel` alike, and primes go into the
+//! limit above with the rest of the superscript. `\overbrace` and `\underbrace` are op atoms with
+//! limits around a wide accent, as unicode-math makes them. An extensible arrow such as
+//! `\xrightarrow` grows to its wider label with amsmath's padding and carries its labels as limits.
+//!
+//! The delimiters of `\left`, `\middle` and `\right` follow rule 19 and grow to twice the
+//! subformula's larger extent from the math axis, less the smaller of 9.9% of that and half an
+//! em, as plain TeX's `\delimiterfactor` and `\delimitershortfall` set them. `\big` and its
+//! relatives grow to 1.2, 1.8, 2.4 and 3 ems, the sizes that plain TeX gives them in a 10 point
+//! font. Every delimiter is centered on the math axis.
 //!
 //! [`MathFont::lay_out`] returns [`Error::Unsupported`] for a formula that holds something that
 //! the module does not typeset yet.
 //!
-//! - Fractions between delimiters, such as `\binom`
-//! - Accents that stretch and accents under a subformula
-//! - Delimiters that grow
+//! - An extensible arrow whose labels are wider than its glyph when the font cannot grow the
+//!   glyph, as STIX Two Math cannot grow the equals sign of `\xlongequal{n}`
 //! - Text, frames, alignments and tags
 //! - A character that the math font lacks, which needs fallback to other fonts
 
@@ -155,6 +181,12 @@ pub enum Error {
     Unsupported(Range<usize>),
     /// The math font could not shape a character, as [`shape::shape`] describes.
     Shaping(shape::Error),
+    /// Typesetting the formula would produce more than 65,536 boxes, glyphs and rules, the bound
+    /// on the work of one formula, so the formula shows as its source as a formula past one of
+    /// the math crate's bounds does. The count takes a box for each item of a math list, and it
+    /// includes the glyphs that a phantom hides and those that the typesetter tries and drops,
+    /// such as an accent's mark that the font cannot grow.
+    TooLarge,
 }
 
 impl fmt::Display for Error {
@@ -168,6 +200,8 @@ impl fmt::Display for Error {
                 range.start, range.end
             ),
             Self::Shaping(error) => write!(formatter, "the math font cannot shape text: {error}"),
+            Self::TooLarge => formatter
+                .write_str("typesetting would produce more than 65,536 boxes, glyphs and rules"),
         }
     }
 }
@@ -223,7 +257,9 @@ impl MathFont {
     /// Returns [`Error::InvalidPointSize`] when `point_size` is negative or not finite, or a
     /// length of the layout overflows `f32`,
     /// [`Error::Unsupported`] when the formula holds an item that this module does not typeset
-    /// yet, and [`Error::Shaping`] when the math font cannot shape one of its characters.
+    /// yet, [`Error::Shaping`] when the math font cannot shape one of its characters, and
+    /// [`Error::TooLarge`] when typesetting would produce more than 65,536 boxes, glyphs and
+    /// rules.
     pub fn lay_out(&self, formula: &Formula, point_size: f32) -> Result<FormulaLayout, Error> {
         if !point_size.is_finite() || point_size < 0.0 {
             return Err(Error::InvalidPointSize);
