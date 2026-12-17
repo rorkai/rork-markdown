@@ -118,11 +118,11 @@ pub struct Font {
     /// What [`Self::has_bitmap`] has found for each glyph so far, which its variations share, or
     /// `None` for a font without an `sbix` or `CBLC` table.
     bitmaps: Arc<OnceLock<Option<Box<[AtomicU8]>>>>,
-    /// Whether each `sbix` image that [`Self::has_bitmap`] has read counts, by the offset and
-    /// length of the image in the table, which its variations share. Any number of glyphs and
-    /// strikes can lead to one image, through `dupe` and `flip` entries or offsets that repeat,
-    /// and the font reads its header once for all of them.
-    images: Arc<Mutex<HashMap<(usize, usize), bool>>>,
+    /// What the font has read of the header of each `sbix` image that [`Self::has_bitmap`] has
+    /// checked, by the offset of the image in the table, which its variations share. Any number of
+    /// glyphs and strikes can lead to one offset, through `dupe` and `flip` entries or offsets that
+    /// repeat, with entries of any length.
+    images: Arc<Mutex<HashMap<usize, ImageHeader>>>,
 }
 
 /// The tables that the platform gives a font. Each read-fonts model of the font reads them here,
@@ -1349,18 +1349,11 @@ const SOURCES_WITHOUT_BITMAPS: GlyphSourceOrder = GlyphSourceOrder::new(&[
 fn has_sbix_image(
     sbix: &Sbix<'_>,
     glyph: GlyphId,
-    images: &Mutex<HashMap<(usize, usize), bool>>,
+    images: &Mutex<HashMap<usize, ImageHeader>>,
 ) -> bool {
     let names_glyph = |kind: Tag| kind == Tag::new(b"dupe") || kind == Tag::new(b"flip");
-    let table = sbix.offset_data().as_bytes().as_ptr().addr();
-    let is_image = |(kind, data): (Tag, &[u8])| {
-        let offset = data.as_ptr().addr().wrapping_sub(table);
-        *images
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .entry((offset, data.len()))
-            .or_insert_with(|| is_sbix_image(kind, data))
-    };
+    let table = sbix.offset_data().as_bytes();
+    let is_image = |(kind, data): (Tag, &[u8])| is_sbix_image(table, kind, data, images);
     sbix.strikes().iter().any(|strike| {
         strike.is_ok_and(|strike| {
             let image = match sbix_entry(&strike, glyph) {
@@ -1381,15 +1374,61 @@ fn sbix_entry<'a>(strike: &Strike<'a>, glyph: GlyphId) -> Option<(Tag, &'a [u8])
     (!data.is_empty()).then(|| (entry.graphic_type(), data))
 }
 
-/// Returns whether an `sbix` entry holds an image that Core Text draws, judged by its graphic
-/// type and the header of its data.
-fn is_sbix_image(kind: Tag, data: &[u8]) -> bool {
+/// What a font has read of the header of an `sbix` image at one offset in the table.
+#[derive(Clone, Copy, Debug, Default)]
+struct ImageHeader {
+    /// How many bytes from the offset the font has read.
+    read: usize,
+    /// The length of the header that those bytes start with, or `None` when they do not start
+    /// with a header that Core Text accepts.
+    length: Option<usize>,
+}
+
+/// Returns whether `data`, the data of an entry of the graphic type `kind` in the `sbix` table
+/// whose bytes are `table`, holds an image that Core Text draws, judged by its header.
+///
+/// An entry counts when it holds the whole header that starts at its offset. Once `images` holds
+/// a header for an offset, it answers every entry there without reading. Until then, an entry no
+/// longer than the bytes already read there does not count either, and a longer one has the bytes
+/// read again, at least twice as many as the last time. The reads at one offset so take fewer than
+/// four times as many bytes as its longest entry holds.
+fn is_sbix_image(
+    table: &[u8],
+    kind: Tag,
+    data: &[u8],
+    images: &Mutex<HashMap<usize, ImageHeader>>,
+) -> bool {
+    let offset = data.as_ptr().addr().wrapping_sub(table.as_ptr().addr());
+    let Some(rest) = table.get(offset..).filter(|rest| data.len() <= rest.len()) else {
+        return sbix_header_length(kind, data).is_some();
+    };
+    let mut images = images.lock().unwrap_or_else(PoisonError::into_inner);
+    let header = images.entry(offset).or_default();
+    if header.length.is_none() && header.read < data.len() {
+        let read = data
+            .len()
+            .max(header.read.saturating_mul(2))
+            .min(rest.len());
+        *header = ImageHeader {
+            read,
+            length: rest
+                .get(..read)
+                .and_then(|bytes| sbix_header_length(kind, bytes)),
+        };
+    }
+    header.length.is_some_and(|length| length <= data.len())
+}
+
+/// Returns the length of the header of the image at the start of `data` in the format of the
+/// `sbix` graphic type `kind`, or `None` when Core Text does not draw it. The answer depends on no
+/// byte past that length, so data shorter than the header gives `None`.
+fn sbix_header_length(kind: Tag, data: &[u8]) -> Option<usize> {
     match &kind.to_be_bytes() {
-        b"png " => images::is_png(data),
-        b"jpg " => images::is_jpeg(data),
-        b"tiff" => images::is_tiff(data),
-        b"emjc" => data.starts_with(b"emj1"),
-        _ => false,
+        b"png " => images::png_header_length(data),
+        b"jpg " => images::jpeg_header_length(data),
+        b"tiff" => images::tiff_header_length(data),
+        b"emjc" => data.starts_with(b"emj1").then_some(4),
+        _ => None,
     }
 }
 

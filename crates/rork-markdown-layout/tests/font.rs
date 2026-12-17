@@ -1780,6 +1780,49 @@ fn a_repeated_tiff_size_counts_by_its_first_field() {
     }
 }
 
+/// Returns an `sbix` table whose glyphs 1, 3 and 9 have entries that start at one PNG image and
+/// hold the first `lengths` bytes of `image`, in that order. Glyphs 2 and 8 have entries that end
+/// before they start, and the other glyphs have none.
+fn sbix_at_one_offset(image: &[u8], lengths: [usize; 3]) -> Vec<u8> {
+    let start = 4 + 4 * (u32::from(GLYPH_COUNT) + 1);
+    let [a, b, c] = lengths.map(|length| start + 8 + u32::try_from(length).unwrap_or(u32::MAX));
+    let offsets: Vec<u8> = [start, start, a, start, b, b, b, b, b, start, c, c, c]
+        .into_iter()
+        .flat_map(u32::to_be_bytes)
+        .collect();
+    bytes(&[
+        &1_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &1_u32.to_be_bytes(),
+        &12_u32.to_be_bytes(),
+        &160_u16.to_be_bytes(),
+        &72_u16.to_be_bytes(),
+        &offsets,
+        &0_i16.to_be_bytes(),
+        &0_i16.to_be_bytes(),
+        b"png ",
+        image,
+    ])
+}
+
+#[test]
+fn entries_at_one_image_count_when_they_hold_its_header_in_any_order() -> Result<(), Error> {
+    let image = sbix_png();
+    let header = PNG_SIGNATURE.len() + png_header(1, 2).len() + 8;
+    for lengths in [
+        [header - 1, header, image.len()],
+        [image.len(), header, header - 1],
+    ] {
+        let font = font_replacing(vec![(*b"sbix", sbix_at_one_offset(&image, lengths))])?;
+        assert_eq!(
+            [1, 3, 9].map(|glyph| font.is_color_glyph(glyph)),
+            lengths.map(|length| length >= header),
+            "{lengths:?}"
+        );
+    }
+    Ok(())
+}
+
 #[test]
 fn a_font_without_color_tables_has_no_color_glyphs() {
     let tables = tables();

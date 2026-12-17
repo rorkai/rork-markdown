@@ -8,33 +8,32 @@ const PNG_LIMIT: u32 = 0x7FFF_FFFF;
 
 const PNG_INDEXED_COLOR: u8 = 3;
 
-/// Returns whether `data` is a PNG image whose chunks before its first `IDAT` chunk Core Text
-/// accepts, as [`Font::is_color_glyph`](super::Font::is_color_glyph) describes.
-pub(super) fn is_png(data: &[u8]) -> bool {
-    let Some(mut rest) = data.strip_prefix(PNG_SIGNATURE.as_slice()) else {
-        return false;
-    };
+/// Returns the length of the header of a PNG image at the start of `data`, from the signature to
+/// the end of the 8 bytes that start its first `IDAT` chunk, when Core Text accepts the chunks
+/// before that one, as [`Font::is_color_glyph`](super::Font::is_color_glyph) describes. Returns
+/// `None` when Core Text refuses the image.
+///
+/// The answer depends on no byte past that length, so data that starts with the same header
+/// gives the same answer, and data shorter than the header gives `None`.
+pub(super) fn png_header_length(data: &[u8]) -> Option<usize> {
+    let mut rest = data.strip_prefix(PNG_SIGNATURE.as_slice())?;
     let mut color_type = None;
     let mut has_palette = false;
     while let Some((&[l0, l1, l2, l3, k0, k1, k2, k3], tail)) = rest.split_first_chunk::<8>() {
         let length = u32::from_be_bytes([l0, l1, l2, l3]);
         let kind = [k0, k1, k2, k3];
         if length > PNG_LIMIT || !kind.iter().all(u8::is_ascii_alphabetic) {
-            return false;
+            return None;
         }
         if &kind == b"IDAT" {
             return color_type
-                .is_some_and(|color_type| color_type != PNG_INDEXED_COLOR || has_palette);
+                .is_some_and(|color_type| color_type != PNG_INDEXED_COLOR || has_palette)
+                .then(|| data.len() - tail.len());
         }
-        let Some((contents, tail)) = usize::try_from(length)
+        let (contents, tail) = usize::try_from(length)
             .ok()
-            .and_then(|length| tail.split_at_checked(length))
-        else {
-            return false;
-        };
-        let Some((crc, tail)) = tail.split_first_chunk::<4>() else {
-            return false;
-        };
+            .and_then(|length| tail.split_at_checked(length))?;
+        let (crc, tail) = tail.split_first_chunk::<4>()?;
         let is_critical = k0.is_ascii_uppercase();
         let is_accepted = match (&kind, color_type) {
             (b"CgBI", _) | (b"cICP", None) => contents.len() == 4,
@@ -52,11 +51,11 @@ pub(super) fn is_png(data: &[u8]) -> bool {
             (_, None) => false,
         };
         if !is_accepted || (is_critical && crc32(&[&kind, contents]) != u32::from_be_bytes(*crc)) {
-            return false;
+            return None;
         }
         rest = tail;
     }
-    false
+    None
 }
 
 /// Returns the color type of a PNG image from the contents of its `IHDR` chunk, or `None` when
@@ -134,12 +133,15 @@ fn crc32(parts: &[&[u8]]) -> u32 {
 /// The length of the contents of a JFIF `APP0` segment without a thumbnail.
 const JFIF_HEADER_LENGTH: usize = 14;
 
-/// Returns whether `data` is a JPEG image whose marker segments before its first scan Core Text
-/// accepts, as [`Font::is_color_glyph`](super::Font::is_color_glyph) describes.
-pub(super) fn is_jpeg(data: &[u8]) -> bool {
-    let Some(mut rest) = data.strip_prefix(&[0xFF, 0xD8]) else {
-        return false;
-    };
+/// Returns the length of the header of a JPEG image at the start of `data`, from the start of
+/// image marker to the end of the header of its first scan, when Core Text accepts the marker
+/// segments before that scan, as [`Font::is_color_glyph`](super::Font::is_color_glyph) describes.
+/// Returns `None` when Core Text refuses the image.
+///
+/// The answer depends on no byte past that length, so data that starts with the same header
+/// gives the same answer, and data shorter than the header gives `None`.
+pub(super) fn jpeg_header_length(data: &[u8]) -> Option<usize> {
+    let mut rest = data.strip_prefix(&[0xFF, 0xD8])?;
     let mut has_frame = false;
     let mut has_app0 = false;
     loop {
@@ -147,24 +149,19 @@ pub(super) fn is_jpeg(data: &[u8]) -> bool {
             let stray = rest.iter().take_while(|byte| **byte != 0xFF).count();
             rest = rest.get(stray..).unwrap_or_default();
         }
-        let Some((&marker, tail)) = rest
+        let (&marker, tail) = rest
             .strip_prefix(&[0xFF])
             .and_then(|fill| fill.get(fill.iter().take_while(|byte| **byte == 0xFF).count()..))
-            .and_then(<[u8]>::split_first)
-        else {
-            return false;
-        };
+            .and_then(<[u8]>::split_first)?;
         if marker == 0xD8 && has_app0 {
             rest = tail;
             continue;
         }
-        let Some((length, tail)) = tail.split_first_chunk::<2>() else {
-            return false;
-        };
+        let (length, tail) = tail.split_first_chunk::<2>()?;
         let length = usize::from(u16::from_be_bytes(*length));
         let is_first_app0 = marker == 0xE0 && !has_app0;
-        if is_first_app0 && tail.starts_with(b"JFIF") && length < 2 + JFIF_HEADER_LENGTH {
-            return false;
+        if is_first_app0 && length < 2 + JFIF_HEADER_LENGTH && tail.first_chunk::<4>()? == b"JFIF" {
+            return None;
         }
         has_app0 |= is_first_app0;
         let contents = if has_app0 {
@@ -172,16 +169,15 @@ pub(super) fn is_jpeg(data: &[u8]) -> bool {
         } else {
             length.checked_sub(2)
         };
-        let Some((segment, tail)) = contents.and_then(|contents| tail.split_at_checked(contents))
-        else {
-            return false;
-        };
+        let (segment, tail) = contents.and_then(|contents| tail.split_at_checked(contents))?;
         match marker {
             0xC0..=0xC3 if is_jpeg_frame(segment) => has_frame = true,
-            0xC0..=0xC3 => return false,
+            0xC0..=0xC3 => return None,
             0xC9 | 0xCA => has_frame |= is_jpeg_frame(segment),
-            0xDA => return has_frame && is_jpeg_scan(segment),
-            0xDD if segment.len() != 2 => return false,
+            0xDA => {
+                return (has_frame && is_jpeg_scan(segment)).then(|| data.len() - tail.len());
+            }
+            0xDD if segment.len() != 2 => return None,
             _ => {}
         }
         rest = tail;
@@ -209,16 +205,21 @@ fn is_jpeg_scan(segment: &[u8]) -> bool {
     *count > 0 && rest.len() == 2 * usize::from(*count) + 3
 }
 
-/// Returns whether `data` is a TIFF image, with 32-bit or 64-bit offsets, whose first image file
-/// directory lies whole within the data and gives a width and a height as single integers above
-/// 0, as [`Font::is_color_glyph`](super::Font::is_color_glyph) describes.
-pub(super) fn is_tiff(data: &[u8]) -> bool {
-    let (is_little_endian, is_big) = match data.get(..4) {
-        Some(b"II*\0") => (true, false),
-        Some(b"MM\0*") => (false, false),
-        Some(b"II+\0") => (true, true),
-        Some(b"MM\0+") => (false, true),
-        _ => return false,
+/// Returns the length of the header of a TIFF image at the start of `data`, with 32-bit or 64-bit
+/// offsets, when its first image file directory lies whole within the data and gives a width and
+/// a height as single integers above 0, as [`Font::is_color_glyph`](super::Font::is_color_glyph)
+/// describes. The header ends with the offset of the next directory, or with a width or height
+/// stored past it. Returns `None` when Core Text refuses the image.
+///
+/// The answer depends on no byte past that length, so data that starts with the same header
+/// gives the same answer, and data shorter than the header gives `None`.
+pub(super) fn tiff_header_length(data: &[u8]) -> Option<usize> {
+    let (is_little_endian, is_big) = match data.get(..4)? {
+        b"II*\0" => (true, false),
+        b"MM\0*" => (false, false),
+        b"II+\0" => (true, true),
+        b"MM\0+" => (false, true),
+        _ => return None,
     };
     let number = |bytes: &[u8], at: usize, size: usize| {
         let digits = bytes.get(at..at.checked_add(size)?)?.iter().copied();
@@ -230,32 +231,22 @@ pub(super) fn is_tiff(data: &[u8]) -> bool {
         })
     };
     if is_big && (number(data, 4, 2) != Some(8) || number(data, 6, 2) != Some(0)) {
-        return false;
+        return None;
     }
     let (directory_at, offset_size, count_size, entry_size) =
         if is_big { (8, 8, 8, 20) } else { (4, 4, 2, 12) };
-    let Some(directory) =
-        number(data, directory_at, offset_size).and_then(|offset| usize::try_from(offset).ok())
-    else {
-        return false;
-    };
-    let Some(count) =
-        number(data, directory, count_size).and_then(|count| usize::try_from(count).ok())
-    else {
-        return false;
-    };
-    let Some(entries) = directory
-        .checked_add(count_size)
-        .and_then(|start| data.get(start..))
-        .filter(|entries| {
-            count
-                .checked_mul(entry_size)
-                .and_then(|length| length.checked_add(offset_size))
-                .is_some_and(|length| length <= entries.len())
-        })
-    else {
-        return false;
-    };
+    let directory =
+        number(data, directory_at, offset_size).and_then(|offset| usize::try_from(offset).ok())?;
+    let count =
+        number(data, directory, count_size).and_then(|count| usize::try_from(count).ok())?;
+    let entries_at = directory.checked_add(count_size)?;
+    let entries_end = count
+        .checked_mul(entry_size)
+        .and_then(|length| entries_at.checked_add(length))?;
+    let directory_end = entries_end
+        .checked_add(offset_size)
+        .filter(|end| *end <= data.len())?;
+    let entries = data.get(entries_at..entries_end)?;
     let dimension = |entry: &[u8]| {
         let (size, is_signed) = match number(entry, 2, 2)? {
             1 => (1, false),
@@ -271,20 +262,19 @@ pub(super) fn is_tiff(data: &[u8]) -> bool {
         if number(entry, 4, offset_size)? != 1 {
             return None;
         }
-        let value = if size > offset_size {
+        let (value, header_end) = if size > offset_size {
             let at = usize::try_from(number(entry, 4 + offset_size, offset_size)?).ok()?;
-            number(data, at, size)?
+            (number(data, at, size)?, directory_end.max(at + size))
         } else {
-            number(entry, 4 + offset_size, size)?
+            (number(entry, 4 + offset_size, size)?, directory_end)
         };
-        (value > 0 && !(is_signed && value >> (8 * size - 1) == 1)).then_some(value)
+        (value > 0 && !(is_signed && value >> (8 * size - 1) == 1)).then_some(header_end)
     };
-    let size = |tag: u64| {
+    let header_end = |tag: u64| {
         entries
             .chunks_exact(entry_size)
-            .take(count)
             .find(|entry| number(entry, 0, 2) == Some(tag))
             .and_then(dimension)
     };
-    size(256).is_some() && size(257).is_some()
+    Some(header_end(256)?.max(header_end(257)?))
 }
