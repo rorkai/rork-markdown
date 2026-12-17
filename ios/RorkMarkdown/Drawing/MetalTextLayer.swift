@@ -420,8 +420,8 @@ package final class MetalTextLayer: CAMetalLayer {
     /// context, so without this method a snapshot through `render(in:)` would hold none of the
     /// text. The method draws the newest content, even before the layer draws it, so a snapshot
     /// after a layout pass shows the text of that pass. The drawing clips to the layer's bounds,
-    /// as the drawable does. If a new frame waits and the layer has a superlayer, the drawing
-    /// moves to that frame and clips to it instead. A snapshot of the superlayer then shows the
+    /// as the drawable does. If a new frame waits, the drawing moves to that frame and clips to
+    /// it instead. A snapshot of the superlayer then shows the
     /// text where the next drawable puts it, and a context that covers only the layer's bounds
     /// can miss the text.
     package override func render(in ctx: CGContext) {
@@ -430,15 +430,31 @@ package final class MetalTextLayer: CAMetalLayer {
         }
         ctx.saveGState()
         defer { ctx.restoreGState() }
-        var area = bounds
-        if let pendingFrame, let superlayer {
-            area = convert(pendingFrame, from: superlayer)
-        }
+        let area = pendingFrame.map(convertFromSuperlayer) ?? bounds
         ctx.clip(to: area)
         ctx.translateBy(x: area.minX - bounds.minX, y: area.minY - bounds.minY)
         content.traits.performAsCurrent {
             GlyphRenderer.draw(content.runs, rectangles: content.rectangles, in: ctx)
         }
+    }
+
+    /// Converts a rectangle from the superlayer's coordinates into the layer's, as ``frame``
+    /// relates them.
+    ///
+    /// Unlike `convert(_:from:)`, the conversion leaves out the superlayer's `sublayerTransform`,
+    /// which ``frame`` does not include either.
+    ///
+    /// - Parameter rect: A rectangle in the superlayer's coordinates.
+    /// - Returns: The rectangle in the layer's coordinates.
+    private func convertFromSuperlayer(_ rect: CGRect) -> CGRect {
+        let anchor = CGPoint(
+            x: bounds.minX + anchorPoint.x * bounds.width,
+            y: bounds.minY + anchorPoint.y * bounds.height
+        )
+        let superlayerToLayer = CGAffineTransform(translationX: -position.x, y: -position.y)
+            .concatenating(affineTransform().inverted())
+            .concatenating(CGAffineTransform(translationX: anchor.x, y: anchor.y))
+        return rect.applying(superlayerToLayer)
     }
 
     /// Draws the content into the next drawable and presents it with the transaction.

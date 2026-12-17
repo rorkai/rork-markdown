@@ -653,21 +653,39 @@ func textLayerCopiesRenderTheLayersText() async throws {
 }
 
 @MainActor
-@Test("A scaled text layer renders all of its text into a context while a new frame waits")
-func scaledTextLayerRendersItsTextWhileAFrameWaits() async throws {
+@Test("A transformed text layer renders the same snapshot while a new frame waits as after it")
+func transformedTextLayerRendersTheSameSnapshotWhileAFrameWaits() async throws {
     try await loadSharedGlyphRenderer()
     let text = "A paragraph that wraps onto a second line, because it is longer than the view."
     let hosted = try await HostedSurface(text: text, drawsTextWithMetal: true)
     CATransaction.flush()
     let layer = try #require(hosted.surface.textLayer)
-    layer.transform = CATransform3DMakeScale(0.5, 0.5, 1)
-    let original = BoundedRendering(of: layer)
+    let size = layer.bounds.size
+    layer.setAffineTransform(
+        CGAffineTransform(scaleX: 0.5, y: 0.5).translatedBy(x: -size.width / 2, y: -size.height / 2)
+    )
+    hosted.surface.layer.sublayerTransform = CATransform3DMakeTranslation(10, 0, 0)
+    defer {
+        layer.transform = CATransform3DIdentity
+        hosted.surface.layer.sublayerTransform = CATransform3DIdentity
+    }
+    let pixels = hosted.renderedPixels()
+    #expect(stride(from: 3, to: pixels.count, by: 4).count { pixels[$0] > 0 } > 1_000)
 
     layer.setFrame(layer.frame, scale: layer.contentsScale + 1)
     #expect(layer.waitsForDrawable)
-    let rendering = BoundedRendering(of: layer)
-    #expect(original.ink > 1_000)
-    #expect(rendering.pixels == original.pixels)
+    #expect(hosted.renderedPixels() == pixels)
+    CATransaction.flush()
+    #expect(!layer.waitsForDrawable)
+    #expect(hosted.renderedPixels() == pixels)
+
+    layer.setFrame(layer.frame.offsetBy(dx: 0, dy: 32), scale: layer.contentsScale)
+    #expect(layer.waitsForDrawable)
+    let waitingPixels = hosted.renderedPixels()
+    CATransaction.flush()
+    #expect(!layer.waitsForDrawable)
+    #expect(waitingPixels != pixels)
+    #expect(hosted.renderedPixels() == waitingPixels)
 }
 
 /// The pixels that `render(in:)` of a layer draws at a scale of 1 into a context with room
