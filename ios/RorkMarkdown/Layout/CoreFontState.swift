@@ -256,13 +256,16 @@ package final class CoreFontState: Sendable {
     /// <https://developer.apple.com/fonts/TrueType-Reference-Manual/RM09/AppendixF.html>
     /// describes each feature type and selector, and pairs the stylistic alternatives with `ss01`
     /// through `ss20`. A character alternative's selector is the number of the alternate, which
-    /// `aalt` takes as its value. The other pairs follow what Core Text did for each selector on
+    /// `aalt` takes as its value, and selector 0 turns `aalt` off. The other pairs follow what Core Text did for each selector on
     /// the iOS 27.2 simulator (2026-12-17). A test font with a substitution under each OpenType
     /// feature showed which features a selector turns on, and proportional text turns on both
     /// `pwid` and `pkna` and historical ligatures both `hlig` and `hist`. The selectors that turn
     /// required ligatures on or off and old small caps on changed nothing in that font, so their
-    /// pairs follow Sathu from macOS 27, Geeza Pro and Hoefler Text. Core Text also turns `hist`
-    /// on for type 40 selector 0, which the registry and the SDK's headers do not name.
+    /// pairs follow Sathu from macOS 27, Geeza Pro and Hoefler Text. Core Text also reports and
+    /// applies selectors that neither the registry nor the SDK's headers name, which the table
+    /// pairs by number. It reports historical ligatures in an OpenType font as type 1 selector 22
+    /// for `hlig` and type 40 selector 0 for `hist`, and it keeps type 3 selector 14 for `unic`
+    /// and type 4 selector 2 for `vrtr`.
     static let openTypeFeatures: [FeatureSelector: [OpenTypeFeature]] = {
         var features: [FeatureSelector: [OpenTypeFeature]] = [:]
         func pair(_ type: Int, _ selector: Int, _ tag: String, _ value: UInt32) {
@@ -277,6 +280,7 @@ package final class CoreFontState: Sendable {
         pair(kLigaturesType, kRareLigaturesOnSelector, "dlig", 1)
         pair(kLigaturesType, kHistoricalLigaturesOnSelector, "hlig", 1)
         pair(kLigaturesType, kHistoricalLigaturesOnSelector, "hist", 1)
+        pair(kLigaturesType, 22, "hlig", 1)
         pair(40, 0, "hist", 1)
         pair(kLigaturesType, kContextualLigaturesOffSelector, "clig", 0)
         pair(kNumberSpacingType, kMonospacedNumbersSelector, "tnum", 1)
@@ -320,11 +324,13 @@ package final class CoreFontState: Sendable {
         pair(kContextualAlternatesType, kSwashAlternatesOnSelector, "swsh", 1)
         pair(kContextualAlternatesType, kContextualSwashAlternatesOnSelector, "cswh", 1)
         pair(kLetterCaseType, kSmallCapsSelector, "smcp", 1)
+        pair(kLetterCaseType, 14, "unic", 1)
+        pair(kVerticalSubstitutionType, 2, "vrtr", 1)
         pair(kLowerCaseType, kLowerCaseSmallCapsSelector, "smcp", 1)
         pair(kLowerCaseType, kLowerCasePetiteCapsSelector, "pcap", 1)
         pair(kUpperCaseType, kUpperCaseSmallCapsSelector, "c2sc", 1)
         pair(kUpperCaseType, kUpperCasePetiteCapsSelector, "c2pc", 1)
-        for alternate in 1...255 {
+        for alternate in 0...255 {
             pair(kCharacterAlternativesType, alternate, "aalt", UInt32(alternate))
         }
         for set in 1...20 {
