@@ -711,6 +711,65 @@ fn the_best_ranked_subtable_answers_whatever_its_format() {
 }
 
 #[test]
+fn a_subtable_cut_short_gives_the_glyphs_of_the_entries_that_the_character_map_holds()
+-> Result<(), Error> {
+    let format_6 = bytes(&[
+        &6_u16.to_be_bytes(),
+        &14_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &0x41_u16.to_be_bytes(),
+        &4_u16.to_be_bytes(),
+        &5_u16.to_be_bytes(),
+        &6_u16.to_be_bytes(),
+    ]);
+    assert_eq!(
+        glyphs_in(&[((3, 1), format_6)], &['A', 'B', 'C'])?,
+        [Some(5), Some(6), None]
+    );
+    let past_the_plane = bytes(&[
+        &6_u16.to_be_bytes(),
+        &14_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &0xFFFF_u16.to_be_bytes(),
+        &3_u16.to_be_bytes(),
+        &5_u16.to_be_bytes(),
+        &6_u16.to_be_bytes(),
+    ]);
+    assert_eq!(
+        glyphs_in(&[((3, 1), past_the_plane)], &['\u{FFFF}', '\u{10000}'])?,
+        [Some(5), None]
+    );
+    let mut format_12_cut_short = format_12(&[(0x41, 1)]);
+    format_12_cut_short[12..16].copy_from_slice(&3_u32.to_be_bytes());
+    let group = bytes(&[
+        &0x42_u32.to_be_bytes(),
+        &0x42_u32.to_be_bytes(),
+        &2_u32.to_be_bytes(),
+    ]);
+    assert_eq!(
+        glyphs_in(
+            &[((3, 10), format_12_cut_short), ((1, 0), group)],
+            &['A', 'B', 'C']
+        )?,
+        [Some(1), Some(2), None]
+    );
+    let mut out_of_order = format_12(&[(0x41, 1), (0x42, 2), (0x43, 3), (0x44, 4), (0, 0)]);
+    out_of_order[12..16].copy_from_slice(&6_u32.to_be_bytes());
+    assert_eq!(
+        glyphs_in(&[((3, 10), out_of_order)], &['A', 'B', 'C', 'D'])?,
+        [Some(1), Some(2), None, None]
+    );
+    let mut past_the_last_glyph = format_12(&[(0x41, u32::MAX)]);
+    past_the_last_glyph[20..24].copy_from_slice(&0x43_u32.to_be_bytes());
+    past_the_last_glyph[12..16].copy_from_slice(&2_u32.to_be_bytes());
+    assert_eq!(
+        glyphs_in(&[((3, 10), past_the_last_glyph)], &['A', 'B', 'C'])?,
+        [None, None, Some(1)]
+    );
+    Ok(())
+}
+
+#[test]
 fn a_format_2_subtable_maps_through_the_subheader_of_the_high_byte() {
     let glyphs = format_2_glyphs(
         (0, 3),
@@ -882,6 +941,34 @@ fn macintosh_symbol_dingbats_and_keyboard_glyphs_read_their_own_encodings() -> R
 }
 
 #[test]
+fn macintosh_single_byte_subtables_read_every_byte_of_their_encoding() -> Result<(), Error> {
+    let cyrillic = [((1, 7), format_4(0x80, 5))];
+    assert_eq!(glyphs_in(&cyrillic, &['\u{410}'])?, [Some(5)]);
+    let arabic = [((1, 4), format_4_entries(&[(0x30, 3), (0xC2, 6), (0xEE, 7)]))];
+    assert_eq!(
+        glyphs_in(
+            &arabic,
+            &['0', '\u{660}', '\u{6F0}', '\u{622}', '\u{FE82}', '\u{64E}']
+        )?,
+        [Some(3), Some(3), None, Some(6), Some(6), Some(7)]
+    );
+    let farsi = [((1, 4), with_language(format_4(0x30, 3), 32))];
+    assert_eq!(
+        glyphs_in(&farsi, &['0', '\u{660}', '\u{6F0}'])?,
+        [Some(3), None, Some(3)]
+    );
+    let thai = [(
+        (1, 21),
+        format_4_entries(&[(0xD2, 2), (0xD3, 4), (0xE8, 7)]),
+    )];
+    assert_eq!(
+        glyphs_in(&thai, &['\u{E32}', '\u{E33}', '\u{E48}'])?,
+        [Some(2), Some(4), Some(7)]
+    );
+    Ok(())
+}
+
+#[test]
 fn macintosh_subtables_take_the_other_platforms_in_record_order() -> Result<(), Error> {
     let with_windows_korean = [
         ((1, 0), format_4(0x42, 5)),
@@ -958,7 +1045,7 @@ fn glyph_65535_in_a_format_12_or_13_subtable_is_no_glyph() {
 }
 
 #[test]
-fn a_missing_character_takes_the_glyph_of_its_stand_in() {
+fn a_missing_character_takes_the_glyph_of_its_stand_in() -> Result<(), Error> {
     let font = font_with_character_map(character_map(&[(
         (3, 10),
         format_12(&[
@@ -988,6 +1075,27 @@ fn a_missing_character_takes_the_glyph_of_its_stand_in() {
     assert_eq!(hyphen.glyph('\u{2011}'), Some(7));
     assert_eq!(hyphen.glyph('\u{202F}'), Some(9));
     assert_eq!(hyphen.glyph('\u{2060}'), Some(5));
+    let roman_then_arabic = [
+        ((1, 0), format_4_entries(&[(0x20, 5), (0x3A, 6)])),
+        ((1, 4), format_4_entries(&[(0xA0, 7), (0xBA, 8)])),
+    ];
+    assert_eq!(
+        glyphs_in(&roman_then_arabic, &['\u{85}', '\u{A789}'])?,
+        [Some(5), Some(6)]
+    );
+    let arabic_colons = [((1, 4), format_4(0x3A, 6)), ((1, 5), format_4(0xBA, 8))];
+    assert_eq!(
+        glyphs_in(&arabic_colons, &[':', '\u{A789}'])?,
+        [Some(6), Some(8)]
+    );
+    let arabic_colon = [((1, 4), format_4(0x3A, 6))];
+    assert_eq!(glyphs_in(&arabic_colon, &['\u{A789}'])?, [None]);
+    let roman_then_devanagari = [((1, 0), format_4(0x2D, 5)), ((1, 9), format_4(0x2D, 7))];
+    assert_eq!(
+        glyphs_in(&roman_then_devanagari, &['-', '\u{2010}'])?,
+        [Some(5), Some(7)]
+    );
+    Ok(())
 }
 
 #[test]
