@@ -54,10 +54,10 @@
 //! whole point, and its line gap. Each value comes from the font's `hhea` table, where Core Text
 //! reads them, and a negative line gap counts as 0. A font without a readable `hhea` table takes
 //! the values from its `OS/2` table, then from the box around its glyphs, and otherwise rises one
-//! em above the baseline. Each value in points is the value in font units times the point size
-//! over the units per em times the magnitude of the d of the font's matrix, computed in `f64` in
-//! that order, as Core Text computes it. The point size and d are first read as the shortest
-//! decimals that round to their `f32` values. TextKit 2 rounds the result, so an ascender of 750
+//! em above the baseline. Each value in points is u × ((s / e) × |d|), computed in `f64` with
+//! that grouping as Core Text computes it, where u is the value in font units, s the point size, e
+//! the units per em and d the d of the font's matrix. The point size and d are first read as the
+//! shortest decimals that round to their `f32` values. TextKit 2 rounds the result, so an ascender of 750
 //! units in a font of 1,000 units per em rounds to 13 at 18 points, because the product falls
 //! just below 13.5.
 //! A line lower than the paragraph's minimum line height grows to it, and the added height lies

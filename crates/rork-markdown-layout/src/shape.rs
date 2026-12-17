@@ -80,7 +80,8 @@ pub struct FeatureSetting {
 ///
 /// Shaping cannot see which glyphs the font's `GPOS` or `kerx` table attaches, so it takes a
 /// mark that one of them moves to be attached, and a mark attached exactly where it would sit
-/// unattached keeps its place scaled by a. In two more cases Core Text places slanted glyphs
+/// unattached keeps its place scaled by a. It also measures each attached mark from its base,
+/// where Core Text measures a mark attached to an unattached mark from that mark. In two more cases Core Text places slanted glyphs
 /// where shaping does not, as the checks record. In a font with neither table, such as Bodoni 72
 /// or Helvetica Neue, it keeps the center of each mark's ink where it is in upright text. In a
 /// font that joins letters through cursive attachment, such as Noto Nastaliq Urdu, it scales
