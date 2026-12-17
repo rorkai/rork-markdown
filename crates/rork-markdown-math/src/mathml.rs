@@ -778,8 +778,8 @@ impl Writer<'_> {
     /// An alignment with a tagged row has a cell after each row for its tag. When the alignment is
     /// the whole display, the table spans the width of the display with an empty cell before each
     /// row, as Temml writes it, so that the rows stay centered and the tags sit at the right edge.
-    /// WebKit, the engine of every iOS web view, lays out no CSS grid or flex on MathML, so the
-    /// layout has to be a table.
+    /// WebKit, the engine of every iOS web view, lays out no CSS grid or flex on MathML (WebKit
+    /// 22625, 2026-12-17), so the layout has to be a table.
     fn alignment(&mut self, alignment: &Alignment) {
         let tagged = is_tagged(alignment);
         let spans = std::mem::take(&mut self.spans_display) && tagged;
