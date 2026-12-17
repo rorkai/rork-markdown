@@ -254,8 +254,13 @@ The commands that KaTeX supports are the reference, from its [function list](htt
 - Accents and wide accents, `\overline`, `\underline`, `\overbrace`, `\underbrace`, arrows over and under content, `\overset`, `\underset`, `\stackrel` and `\not`.
 - Alphabets and text, such as `\mathbb`, `\mathcal`, `\mathfrak`, `\mathbf`, `\boldsymbol`, `\mathrm`, `\text` and `\textbf`, and the style commands from `\displaystyle` to `\scriptscriptstyle`.
 - Spacing, such as `\,`, `\;`, `\!`, `\quad` and `\qquad`.
-- The `matrix` family, `cases`, `array`, `aligned`, `align`, `gathered`, `gather`, `split` and `equation`, with `\\`, `&`, `\hline` and `\tag`. `\label` is accepted and has no effect, so formulas copied from papers typeset.
+- The `matrix` family and `array`.
+- amsmath's `cases` and mathtools' `dcases`, `rcases` and `drcases`.
+- amsmath's alignments of lines, which are `aligned`, `align`, `split`, `gathered` and `gather`, and its `equation`.
+- `\\`, `&`, `\hline` and `\tag` in these environments. `\label` is accepted and has no effect, so formulas copied from papers typeset.
 - `\boxed`, `\pmod`, `\bmod` and `\mod`.
+
+amsmath's `equation` is a display of its own rather than an alignment. When an `equation` with one line is the whole of a display formula, that line is the formula's list, as if the environment were not there, and the line's `\tag` becomes the formula's tag. Anywhere else, and when `\\` splits it, the environment is set as `gathered`, as the lines of a display are.
 
 The second tier adds `\newcommand` and `\def`, the `\cancel` family, colors and chemistry with `\ce` and `\pu`. A macro lives only in the formula that defines it, so each formula typesets without the formulas before it, as streaming and reuse of a closed formula need. A named color maps to a color role that the platform resolves, so `red` follows dark mode and Increase Contrast, and `black` and `white` take the text color. A hex color has no role, so its content takes the text color. Until the second tier, a color command typesets its content in the text color. KaTeX's commands that link or load content, `\href`, `\url` and `\includegraphics`, and its commands that write HTML stay out.
 
@@ -471,7 +476,10 @@ The web keeps its text in the DOM, so it draws no display list. The math crate, 
 The MathML follows TeX where the two differ. Each `mo` carries its `form` and the `lspace` and `rspace` that TeX's table gives it, and an element deeper than scriptscript carries `scriptlevel="2"`, so the browser stops shrinking where TeX does. MathML Core has no `menclose`, `mlabeledtr`, `columnalign` or `rowlines` (2026-12-15), so the writer uses the CSS that Core allows on its elements.
 
 - `\boxed` is an `mrow` with a border and padding.
-- `\hline` and the rules of an `array` are borders of its `mtd` cells, and a column's alignment is the `text-align` of its cells.
+- `\hline` and the rules of an `array` are borders of its `mtd` cells, and a column's alignment is the `text-align` of its cells. Two rules side by side are a double border as wide as LaTeX's pair. A vertical rule is a border of the cell before it, or of the first cell for a rule before the first column, so a row without that cell has no such rule, as in LaTeX.
+- Each row of an alignment other than `smallmatrix` starts with an `mspace` as tall and as deep as LaTeX's strut, 0.84 em above the baseline and 0.36 em below it, so a row is at least that tall. The strut of `cases` is 1.2 times that, 1.008 em above and 0.432 em below, because amsmath sets its `\arraystretch` to 1.2. amsmath's alignments of lines and mathtools' cases add `\jot`, 0.3 em, of padding under each row but the last and a row above a horizontal rule. The `mtable` has a `line-height` of 0, because Firefox gives each cell a line box as tall as the line height of the cell's font, which made a row taller than its strut and its cells and put the rows of `smallmatrix` 1.4 em apart (Firefox 162, 2026-12-17).
+- The cells of an alignment in a script carry `scriptlevel="0"`, because TeX sets each cell at the text size, while the `mtable` stays centered on the axis of the script.
+- `smallmatrix` sets its cells in an `mstyle` of script level 1 and has a thin space on each side, as amsmath does. Its rows have no strut, and each row right below another row starts with an `mspace` 0.45 em tall instead, which with a row gap of 0.15 em keeps its baselines at least 0.6 em apart, as amsmath's 6 points are at a 10 point size.
 - `\overline` and `\underline` are borders over and under their base, with the overbar and underbar gap and thickness of the font.
 - A fraction has TeX's null delimiter space of 0.12 em as padding on each side that has no delimiter.
 - The labels of an extensible arrow such as `\xrightarrow` have padding of 5.5 mu at the arrow's tail and 8.5 mu at its head, which makes the arrow as wide as amsmath makes it and puts each label where amsmath's kern puts it.
@@ -572,7 +580,7 @@ The Rust tests lay out a list of formulas with STIX Two Math build 171, which `m
 - The top and bottom of each token's ink, where a token is the MathML element that holds a glyph's character.
 - The edges of each rule that the page can work out.
 
-Each difference beyond that is listed in the test with its size and its reason, so a reviewer reads every new one. The reasons are the rows of the table in [Layout](#layout) that the browser decides and these seven others.
+Each difference beyond that is listed in the test with its size and its reason, so a reviewer reads every new one. The reasons are the rows of the table in [Layout](#layout) that the browser decides and these ten others.
 
 - Script styles take the font's `ssty` alternates, which WebKit does not apply.
 - A character with an accent over it takes the font's `dtls` form, such as `i` without its dot, which WebKit does not apply.
@@ -581,8 +589,11 @@ Each difference beyond that is listed in the test with its size and its reason, 
 - The MathML writes `\,` in an operator name as the thin space character U+2009, which STIX Two Math draws 0.042 em narrower than TeX's thin space.
 - The border that draws an overline in the MathML leaves the font's `OverbarExtraAscender` out of the overline's height.
 - WebKit fits the box of a combining mark, which has no advance, to its ink, so the page measures the left of the ink as the mark's origin.
+- A CSS double border draws each of its lines a third of its width, so each of two rules comes out 0.08 em thick rather than LaTeX's 0.04 em.
+- A cell's top or bottom border runs under the whole of its side border, where LaTeX ends an `\hline` at the middle of the outer vertical rules.
+- CSS has no `\lineskiplimit`. The padding under each row of amsmath's alignments and mathtools' cases matches their `\baselineskip` for rows no taller than the strut, but puts taller rows 0.1 em closer than amsmath's `\lineskip`, and a row of `smallmatrix` sits farther below a row with a descender than amsmath puts it.
 
-A rule has no element of its own, so the page works out its edges from the element that draws it, such as the border of an overline or the axis and thickness of a fraction's bar. WebKit measures a character that a glyph assembly draws as one glyph, so the test joins the parts of an assembly into one glyph whose ink spans them. The test leaves out the glyph of a radical sign, because TeX and MathML Core size and place it by different rules, which the rule over the radicand shows.
+A rule has no element of its own, so the page works out its edges from the element that draws it, such as the border of an overline, the axis and thickness of a fraction's bar, or the borders of a table's cells and of a frame, and it splits a double border into its two lines. WebKit measures a character that a glyph assembly draws as one glyph, so the test joins the parts of an assembly into one glyph whose ink spans them. The test leaves out the glyph of a radical sign, because TeX and MathML Core size and place it by different rules, which the rule over the radicand shows.
 
 The iOS pixel tests draw the corpus through the renderer that ships math and compare with references named by simulator and runtime, as [Testing.md](Testing.md#test-categories) requires. They hold the only image references.
 

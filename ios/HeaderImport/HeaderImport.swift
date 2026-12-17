@@ -68,6 +68,7 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
     let variations = [RmdVariation(tag: 0x7767_6874, value: 700)]
     let features = [RmdFeature(tag: 0x746E_756D, value: 1)]
     let matrix = RmdFontMatrix(a: 1, b: 0, c: 0.25, d: 1)
+    let characterSet = [RmdCodePointRange(first: 0x20, last: 0x7E)]
     let fallbackFont: RmdFallbackFontCallback = { _, baseFont, _, _, _, _, font in
         font?.pointee = baseFont
         return false
@@ -111,6 +112,8 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
                 features,
                 features.count,
                 matrix,
+                characterSet,
+                characterSet.count,
                 &index
             ),
             rmd_font_state_set_fallback_provider(state, &provider),

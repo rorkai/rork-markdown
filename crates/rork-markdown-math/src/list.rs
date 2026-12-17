@@ -267,24 +267,54 @@ pub struct Alignment {
     pub rules_after_rows: usize,
 }
 
+impl Alignment {
+    /// Returns how many vertical rules follow the column at `column` of an `array`.
+    ///
+    /// LaTeX's preamble puts the rules between two columns and those after the last column into
+    /// the template of the column before them, so a row draws them only when it has a cell in
+    /// that column.
+    #[must_use]
+    pub fn rules_after(&self, column: usize) -> usize {
+        let next = column.saturating_add(1);
+        match self.columns.get(next) {
+            Some(next) => next.rules_before,
+            None if next == self.columns.len() => self.rules_after_columns,
+            None => 0,
+        }
+    }
+}
+
 /// The family of environments that an alignment belongs to.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum AlignmentKind {
-    /// Centered columns, as in `matrix`, `pmatrix` and `smallmatrix`.
+    /// Centered columns, as in `matrix` and `pmatrix`.
     #[default]
     Matrix,
+    /// Centered columns of cells in script style, closer together than a matrix's, as in
+    /// `smallmatrix`.
+    SmallMatrix,
     /// The columns that an `array` declares.
     Array,
-    /// Two columns aligned to the left, as in `cases`.
+    /// Two columns aligned to the left with a quad after the first column, as in amsmath's
+    /// `cases`, which builds an `array` with an `\arraystretch` of 1.2.
     Cases,
+    /// Two columns aligned to the left with a quad at the start of the second column and the rows
+    /// spaced as those of `gathered`, as in mathtools' `dcases`, `rcases` and `drcases`.
+    MathtoolsCases,
     /// Pairs of columns, the first of each pair aligned to the right and the second to the left,
     /// as in `aligned`, `align` and `split`.
     Aligned,
     /// Pairs of columns as in `Aligned`, with no space between the pairs, as in `alignat` and
     /// `alignedat`.
     AlignedAt,
-    /// One centered column, as in `gathered`, `gather` and `equation`.
+    /// Centered columns, as in `gathered` and `gather`, in the lines of a display and in an
+    /// `equation` that `\\` or `&` splits. In an environment, each `&` starts another column.
     Gathered,
+    /// The one line of amsmath's `equation` or `equation*`, set as `gathered` sets a line.
+    ///
+    /// The math list keeps it only where the environment is not the whole of a display formula,
+    /// which LaTeX rejects, because the line of a whole display `equation` is the formula's list.
+    Equation,
 }
 
 /// A column that an `array` declares.

@@ -212,3 +212,27 @@ $a \xleftarrow{a+c} b$
 $a \xrightarrow{} b$
 $$a \xRightarrow{n} b$$
 $a \xmapsto{n} b$
+$$\begin{matrix} a & b \\ c & d \end{matrix}$$
+$\begin{pmatrix} 1 & 0 \\ 0 & 1 \end{pmatrix}$
+$$\begin{bmatrix} a & b & c \\ d & e & f \end{bmatrix}$$
+$x^{\begin{matrix} a \\ b \end{matrix}}$
+$\begin{smallmatrix} a & b \\ c & d \end{smallmatrix}$
+$\left( \begin{smallmatrix} 1 & x \\ y & 2 \end{smallmatrix} \right)$
+$\begin{smallmatrix} y \\ x \end{smallmatrix}$
+$$\begin{array}{c|c} a & b \\ \hline c & d \end{array}$$
+$$\begin{array}{|l|r|} \hline a & bb \\ \hline\hline ccc & d \\ \hline \end{array}$$
+$$\begin{array}{c||c} x & y \end{array}$$
+$\begin{array}{c|c|} a & b \\ c \end{array}$
+$$f(x) = \begin{cases} 0 & x < 0 \\ 1 & x \ge 0 \end{cases}$$
+$$\begin{aligned} a &= b + c \\ &= d \end{aligned}$$
+$$\begin{aligned} a &= b & c &= d \\ e &= \frac{f}{g} & h &= i \end{aligned}$$
+$$\begin{alignedat}{2} a &= b & c &= d \end{alignedat}$$
+$$\begin{gathered} a + b \\ c \end{gathered}$$
+$$\begin{gathered} a \\ \hline b \end{gathered}$$
+$\left( \begin{gathered} x \\ y \\ z \end{gathered} \right)$
+$\boxed{x^2}$
+$$\boxed{\frac{a}{b}}$$
+$$\begin{dcases} \frac{1}{2} & n = 0 \\ \frac{1}{n} & n > 0 \end{dcases}$$
+$\begin{rcases} a & b \\ c \end{rcases}$
+$\begin{rcases} a \\ b \end{rcases}$
+$$\begin{equation*} \frac{1}{2} \end{equation*}$$

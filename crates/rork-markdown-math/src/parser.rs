@@ -44,6 +44,7 @@ pub(crate) fn parse(source: &str, mode: Mode, open: bool) -> Result<Parsed, Limi
         open,
         tag: None,
         row_tag: RowTag::Outside,
+        top_equation: None,
         context: Context::Top,
         environment: "",
         error: None,
@@ -209,6 +210,9 @@ struct Parser<'a> {
     tag: Option<Tag>,
     /// The tag of the row of an alignment being read.
     row_tag: RowTag,
+    /// The source range of the last `equation` that the parser read at the top level of the
+    /// formula, the only one that may be the whole of a display.
+    top_equation: Option<Range<usize>>,
     /// The innermost list being read.
     context: Context,
     /// The name of the innermost environment being read, which only its own `\end` closes.
@@ -219,12 +223,13 @@ struct Parser<'a> {
 
 impl<'a> Parser<'a> {
     /// Reads the whole formula. A display formula whose top level holds `\\` becomes a
-    /// `gathered` alignment of its lines, as TeX's own display environments would set them.
+    /// `gathered` alignment of its lines, as TeX's own display environments would set them, and
+    /// the line of an `equation` that is the whole display formula becomes its list.
     fn top_level(&mut self) -> MathList {
         let start = self.position;
         let (list, end) = self.list(Context::Top, Font::default());
         if end != End::Row {
-            return list;
+            return alignment::whole_equation(self, list);
         }
         self.gathered_lines(list, start)
     }

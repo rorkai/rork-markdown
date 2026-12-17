@@ -107,6 +107,20 @@ struct Edges {
     right: bool,
 }
 
+/// What every row of an alignment's table shares.
+#[derive(Clone, Copy, Debug)]
+struct Table {
+    /// The number of columns of the table, which is that of its longest row.
+    columns: usize,
+    /// Whether the cells set the script level back to that of text, because the table sits in a
+    /// script.
+    full_size: bool,
+    /// Whether the alignment has a tagged row, so that each row has a cell for its tag.
+    tagged: bool,
+    /// Whether the table spans the width of the display.
+    spans: bool,
+}
+
 impl Writer<'_> {
     /// Appends text, unless the output would pass its limit.
     fn push(&mut self, text: &str) {
@@ -816,6 +830,15 @@ impl Writer<'_> {
     /// Writes an alignment as an `mtable`, with the CSS that MathML Core allows for what TeX's
     /// alignments do and Core has no attribute for.
     ///
+    /// TeX sets the cells of an alignment as lists of their own, so a matrix in a script keeps the
+    /// text size, and the table's lengths are in ems of the text size. The cells rather than the
+    /// table set the script level back, so the table stays centered on the math axis of the
+    /// script, as `\vcenter` centers it. A table whose outer columns have vertical rules reaches
+    /// past its box by half a rule, as LaTeX's rules take no width. `smallmatrix` has a thin space
+    /// on each side and sets its cells in script style, as amsmath does. The table's line height
+    /// is 0, because Firefox gives each cell a line box as tall as the line height of the cell's
+    /// font, which makes a row taller than its strut and its cells (Firefox 162, 2026-12-17).
+    ///
     /// An alignment with a tagged row has a cell after each row for its tag. When the alignment is
     /// the whole display, the table spans the width of the display with an empty cell before each
     /// row, as Temml writes it, so that the rows stay centered and the tags sit at the right edge.
@@ -825,76 +848,117 @@ impl Writer<'_> {
         let tagged = is_tagged(alignment);
         let spans = std::mem::take(&mut self.spans_display) && tagged;
         let depth = self.depth;
+        let small = alignment.kind == AlignmentKind::SmallMatrix;
         let columns = alignment
             .rows
             .iter()
             .map(|row| row.cells.len())
             .max()
             .unwrap_or(0);
+        if small {
+            self.push("<mrow>");
+            self.space(Dimension::mu(3));
+        }
         let mut element = String::new();
         let _ = write!(
             element,
             "<mtable displaystyle=\"{}\"",
             alignment.style == Style::Display
         );
-        if alignment.style == Style::Script && depth == 0 {
-            element.push_str(" scriptlevel=\"1\"");
-            self.depth = 1;
-        }
+        self.depth = 0;
+        let mut css = vec!["line-height:0"];
         if spans {
-            element.push_str(" style=\"width:100%\"");
+            css.push("width:100%");
         }
-        element.push('>');
+        if alignment.kind == AlignmentKind::Array {
+            if alignment
+                .columns
+                .first()
+                .is_some_and(|column| column.rules_before > 0)
+            {
+                css.push("margin-left:-0.02em");
+            }
+            if columns > 0 && alignment.rules_after(columns - 1) > 0 {
+                css.push("margin-right:-0.02em");
+            }
+        }
+        let _ = write!(element, " style=\"{}\">", css.join(";"));
         self.push(&element);
-        let last = alignment.rows.len().saturating_sub(1);
+        let table = Table {
+            columns,
+            full_size: depth != 0,
+            tagged,
+            spans,
+        };
         for (index, row) in alignment.rows.iter().enumerate() {
             if self.full {
                 break;
             }
-            let rules_after = if index == last {
-                alignment.rules_after_rows
-            } else {
-                0
-            };
-            self.alignment_row(alignment, row, columns, rules_after, tagged, spans);
+            self.alignment_row(alignment, index, row, table);
         }
         self.push("</mtable>");
         self.depth = depth;
+        if small {
+            self.space(Dimension::mu(3));
+            self.push("</mrow>");
+        }
     }
 
-    /// Writes one row of an alignment as an `mtr`, with a cell for its tag when `tagged` is set and
-    /// an empty cell before it when `spans` is set.
-    fn alignment_row(
-        &mut self,
-        alignment: &Alignment,
-        row: &Row,
-        columns: usize,
-        rules_after: usize,
-        tagged: bool,
-        spans: bool,
-    ) {
+    /// Writes `row`, which sits at `index` in an alignment, as an `mtr`, with the strut that
+    /// [`strut`] gives it in its first cell, a cell for its tag when the alignment is tagged and an
+    /// empty cell before it when it spans the display.
+    fn alignment_row(&mut self, alignment: &Alignment, index: usize, row: &Row, table: Table) {
+        let last = index + 1 == alignment.rows.len();
         self.push("<mtr>");
-        if spans {
+        if table.spans {
             self.push(SPACER_CELL);
         }
-        for column in 0..columns {
-            let mut css = cell_style(alignment, column, columns);
+        let small = alignment.kind == AlignmentKind::SmallMatrix;
+        let gap = if alignment
+            .rows
+            .get(index + 1)
+            .is_none_or(|next| next.rules_before > 0)
+        {
+            "0"
+        } else {
+            row_gap(alignment.kind)
+        };
+        for column in 0..table.columns {
+            let mut css = cell_style(alignment, column, table.columns, row.cells.len());
+            let _ = write!(css, ";padding-top:0;padding-bottom:{gap}");
             if let Some(rule) = rule(row.rules_before) {
                 let _ = write!(css, ";border-top:{rule}");
             }
-            if let Some(rule) = rule(rules_after) {
+            if last && let Some(rule) = rule(alignment.rules_after_rows) {
                 let _ = write!(css, ";border-bottom:{rule}");
             }
-            self.push("<mtd style=\"");
+            self.push(if table.full_size {
+                "<mtd scriptlevel=\"0\" style=\""
+            } else {
+                "<mtd style=\""
+            });
             self.push(&css);
             self.push("\">");
+            if column == 0
+                && let Some(strut) = strut(alignment.kind, index > 0 && row.rules_before == 0)
+            {
+                self.push(strut);
+            }
             if let Some(cell) = row.cells.get(column) {
+                if small {
+                    self.push("<mstyle scriptlevel=\"1\">");
+                    self.depth = 1;
+                }
                 self.row(cell, alignment.style);
+                if small {
+                    self.push("</mstyle>");
+                    self.depth = 0;
+                }
             }
             self.push("</mtd>");
         }
-        if tagged {
-            self.tag_cell(row.tag.as_ref(), spans);
+        if table.tagged {
+            self.tag_cell(row.tag.as_ref(), table.spans);
         }
         self.push("</mtr>");
     }
@@ -1103,42 +1167,101 @@ fn text_style(variant: Variant) -> &'static str {
     }
 }
 
-/// Returns the CSS border of `count` rules, which are 0.4 points wide and 2 points apart as in
-/// LaTeX, or `None` for no rule.
+/// Returns the CSS border of `count` rules, or `None` for no rule.
+///
+/// One rule is LaTeX's `\arrayrulewidth`, 0.4 points. Two or more draw as a double border as
+/// wide as LaTeX's two rules with `\doublerulesep`, 2 points, between their centers, whose two
+/// lines CSS makes a third of the border's width each.
 fn rule(count: usize) -> Option<&'static str> {
     match count {
         0 => None,
         1 => Some("0.04em solid"),
-        _ => Some("0.28em double"),
+        _ => Some("0.24em double"),
     }
 }
 
-/// Returns the CSS of a cell of an alignment, which sets how it aligns, the space on each side and
-/// its vertical rules.
+/// Returns the strut at the start of a row of an alignment, which is as tall and as deep as
+/// LaTeX's strut of a 12 point `\baselineskip` times the `\arraystretch` of the alignment.
+///
+/// amsmath sets the rows of `smallmatrix` without a strut, 6 points from baseline to baseline
+/// unless they come closer than 1.5 points. Each row right below another row has a strut of 4.5
+/// points above its baseline instead, so that with the row gap it keeps rows without descenders
+/// 6 points apart and taller rows 1.5 points apart. A row below a horizontal rule needs none,
+/// because TeX puts no glue next to a rule.
+fn strut(kind: AlignmentKind, below_row: bool) -> Option<&'static str> {
+    match kind {
+        AlignmentKind::SmallMatrix if !below_row => None,
+        AlignmentKind::SmallMatrix => Some("<mspace height=\"0.45em\"/>"),
+        AlignmentKind::Cases => Some("<mspace height=\"1.008em\" depth=\"0.432em\"/>"),
+        _ => Some("<mspace height=\"0.84em\" depth=\"0.36em\"/>"),
+    }
+}
+
+/// Returns the space below a row of an alignment that another row follows with no horizontal
+/// rule between them, which is amsmath's `\jot` in the alignments of lines and mathtools' cases
+/// and the `\lineskip` of `smallmatrix`, 3 and 1.5 points. The rows of an array touch, as LaTeX
+/// stacks them, and TeX puts no glue next to a rule.
+fn row_gap(kind: AlignmentKind) -> &'static str {
+    match kind {
+        AlignmentKind::Aligned
+        | AlignmentKind::AlignedAt
+        | AlignmentKind::Gathered
+        | AlignmentKind::Equation
+        | AlignmentKind::MathtoolsCases => "0.3em",
+        AlignmentKind::SmallMatrix => "0.15em",
+        AlignmentKind::Matrix | AlignmentKind::Array | AlignmentKind::Cases => "0",
+    }
+}
+
+/// Returns the CSS of the cell at `column` of a row with `cells` cells, which sets how it aligns,
+/// the space on each side and its vertical rules.
 ///
 /// The space follows LaTeX. An `array` puts `\arraycolsep`, 5 points, on each side of every
-/// column. A matrix drops it at the outer edges, and `cases` puts a quad between its two columns.
-/// An `aligned` alignment puts 1em before each pair of columns after the first, and `alignedat`
-/// puts nothing between its pairs.
-fn cell_style(alignment: &Alignment, column: usize, columns: usize) -> String {
+/// column, and a vertical rule sits on the middle of the space between two columns and takes no
+/// width, so the padding beside a rule leaves out half of its border. A matrix drops the space at
+/// the outer edges, `smallmatrix` puts amsmath's `\thickspace` between its columns, and `cases`
+/// puts a quad after its first column, whose template holds it. mathtools' cases put the quad at
+/// the start of the second column instead, so cases without a second column have none. An `aligned`
+/// alignment puts 1em before each pair of columns after the first, and `alignedat` puts nothing
+/// between its pairs.
+///
+/// A rule is a border of the cell whose template LaTeX's preamble puts it in, which is the
+/// first cell for the rules before the first column and the cell before the rules otherwise,
+/// so a row without that cell has no such rule.
+fn cell_style(alignment: &Alignment, column: usize, columns: usize, cells: usize) -> String {
     let first = column == 0;
     let last = column + 1 == columns;
     let outer = |edge: bool, width: &'static str| if edge { "0" } else { width };
+    let first_rules = alignment
+        .columns
+        .first()
+        .map_or(0, |column| column.rules_before);
+    let beside_rule = |rules: usize| if rules > 0 { "0.48em" } else { "0.5em" };
     let (align, left, right) = match alignment.kind {
-        AlignmentKind::Matrix | AlignmentKind::Gathered => (
+        AlignmentKind::Matrix | AlignmentKind::Gathered | AlignmentKind::Equation => (
             ColumnAlignment::Center,
             outer(first, "0.5em"),
             outer(last, "0.5em"),
         ),
+        AlignmentKind::SmallMatrix => (ColumnAlignment::Center, outer(first, "0.2777em"), "0"),
         AlignmentKind::Array => (
             alignment
                 .columns
                 .get(column)
                 .map_or(ColumnAlignment::Center, |column| column.alignment),
-            "0.5em",
-            "0.5em",
+            beside_rule(if first {
+                first_rules
+            } else {
+                alignment.rules_after(column - 1)
+            }),
+            beside_rule(alignment.rules_after(column)),
         ),
-        AlignmentKind::Cases => (ColumnAlignment::Left, "0", outer(last, "1em")),
+        AlignmentKind::Cases => (ColumnAlignment::Left, "0", if first { "1em" } else { "0" }),
+        AlignmentKind::MathtoolsCases => (
+            ColumnAlignment::Left,
+            if column == 1 { "1em" } else { "0" },
+            "0",
+        ),
         AlignmentKind::Aligned if column.is_multiple_of(2) => {
             (ColumnAlignment::Right, outer(first, "1em"), "0")
         }
@@ -1151,15 +1274,11 @@ fn cell_style(alignment: &Alignment, column: usize, columns: usize) -> String {
         ColumnAlignment::Center => "center",
     };
     let mut css = format!("text-align:{align};padding-left:{left};padding-right:{right}");
-    if alignment.kind == AlignmentKind::Array {
-        let before = alignment
-            .columns
-            .get(column)
-            .map_or(0, |column| column.rules_before);
-        if let Some(rule) = rule(before) {
+    if alignment.kind == AlignmentKind::Array && column < cells {
+        if first && let Some(rule) = rule(first_rules) {
             let _ = write!(css, ";border-left:{rule}");
         }
-        if last && let Some(rule) = rule(alignment.rules_after_columns) {
+        if let Some(rule) = rule(alignment.rules_after(column)) {
             let _ = write!(css, ";border-right:{rule}");
         }
     }

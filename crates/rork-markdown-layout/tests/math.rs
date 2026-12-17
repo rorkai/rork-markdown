@@ -136,6 +136,18 @@ enum Reason {
     /// TeX places the labels of an extensible arrow as the limits of an operator, and MathML
     /// Core with the `MATH` table's parameters for a stack around a stretched operator.
     StretchStack,
+    /// LaTeX draws two rules side by side 0.4 points thick and starts the second 2 points after
+    /// the first, and a CSS double border draws each of its two lines a third of its width.
+    DoubleRule,
+    /// A horizontal rule of an `array` ends at the middle of the outer vertical rules, as LaTeX
+    /// draws it, and the top or bottom border of a cell runs under the whole of its side border.
+    RuleCorners,
+    /// amsmath sets the rows of its alignments 15 points apart unless they come closer than its
+    /// `\lineskiplimit` of 3 points, and then puts its `\lineskip` of 4 points between them. The
+    /// MathML pads each row with `\jot`, 3 points, so tall rows sit a point closer. It keeps the
+    /// rows of `smallmatrix` apart with a strut above each row, so a row sits farther below a row
+    /// with a descender than TeX's 6 points.
+    LineSkip,
 }
 
 impl Reason {
@@ -167,6 +179,9 @@ impl Reason {
             "assembly overlap" => Self::AssemblyOverlap,
             "wide accent" => Self::WideAccent,
             "stretch stack" => Self::StretchStack,
+            "double rule" => Self::DoubleRule,
+            "rule corners" => Self::RuleCorners,
+            "line skip" => Self::LineSkip,
             _ => return Err(format!("{name:?} names no reason")),
         })
     }
@@ -957,4 +972,40 @@ fn empty_groups_count_against_the_bound() -> Result<(), String> {
             "4,000 empty groups after a long arrow give {other:?}"
         )),
     }
+}
+
+#[test]
+fn empty_cells_count_against_the_bound() -> Result<(), String> {
+    let fonts = fonts()?;
+    let tex = format!(
+        r"\begin{{array}}{{{}cccccc}}{}\end{{array}}",
+        "|".repeat(64),
+        r"&&&&&\\".repeat(1023)
+    );
+    let formula = Formula::parse(&tex, Mode::Display).map_err(|error| error.to_string())?;
+    match fonts.math.lay_out(&formula, 16.0) {
+        Err(Error::TooLarge) => Ok(()),
+        other => Err(format!(
+            "1,023 rows of six empty cells after 64 rules give {other:?}"
+        )),
+    }
+}
+
+#[test]
+fn vertical_boxes_are_never_narrower_than_nothing() -> Result<(), String> {
+    let fonts = fonts()?;
+    for (tex, rules) in [
+        (r"\boxed{\kern-1em}", 4),
+        (r"\begin{gathered}\!\end{gathered}", 0),
+    ] {
+        let formula = Formula::parse(tex, Mode::Inline).map_err(|error| error.to_string())?;
+        let layout = fonts
+            .math
+            .lay_out(&formula, 16.0)
+            .map_err(|error| format!("{tex} gives {error}"))?;
+        if layout.width < 0.0 || layout.rules.len() != rules {
+            return Err(format!("{tex} gives {layout:?}"));
+        }
+    }
+    Ok(())
 }
