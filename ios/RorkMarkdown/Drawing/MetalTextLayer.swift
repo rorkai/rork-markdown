@@ -82,6 +82,9 @@ package enum SharedGlyphRenderer {
 
     /// Evicts the atlas down to its budgets when the system warns that memory is low and when
     /// the app moves to the background.
+    ///
+    /// Both observers deliver their notifications on the main operation queue, so the callback
+    /// runs on the main actor.
     private static func evictAtlasOnLowMemoryAndBackground(_ atlas: GlyphAtlas) {
         for name in [
             UIApplication.didReceiveMemoryWarningNotification,

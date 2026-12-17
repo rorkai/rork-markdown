@@ -86,7 +86,7 @@ func reusedVerticesKeepTheirPagesRecent() throws {
     first.noteCompleted()
     second.noteCompleted()
     third.noteCompleted()
-    atlas.drawEmptyFrames(GlyphAtlas.unusedFrameLimit - 1)
+    atlas.drawEmptyFrames(GlyphAtlas.unusedFrameLimit - 2)
     let fourth = atlas.beginFrameInNextTurn()
     #expect(pages.count > 1)
     #expect(atlas.atlas.evictionCount == 1)
@@ -197,6 +197,34 @@ func releasedAtlasesReturnTheirGlyphsToPrefetching() throws {
     }
     cache.prefetch(keys)
     #expect(cache.prefetchedCount == keys.count)
+}
+
+@MainActor
+@Test("After low memory, the atlas evicts the pages of frames in flight once they complete")
+func lowMemoryEvictsPagesOfFramesInFlightLater() async throws {
+    let device = try #require(MTLCreateSystemDefaultDevice())
+    let queue = try #require(device.makeCommandQueue())
+    let atlas = try TestAtlas(pageBudget: 0)
+    let commandBuffer = try #require(queue.makeCommandBuffer())
+    let frame = atlas.atlas.beginFrame(commandBuffer: commandBuffer, turn: 1)
+    _ = try atlas.entries(for: "abcdefghijklmnopqrstuvwxyz", in: frame)
+    atlas.atlas.evictToBudget()
+    #expect(atlas.atlas.evictionCount == 0)
+    let (completed, continuation) = AsyncStream<Void>.makeStream()
+    commandBuffer.addCompletedHandler { _ in continuation.finish() }
+    commandBuffer.commit()
+    for await _ in completed {}
+    await runJobsEnqueuedOnMainActor()
+    #expect(atlas.atlas.grayAllocatedSize == 0)
+}
+
+/// Returns once the main actor has run every job that was enqueued on it before the call.
+///
+/// The main actor's executor is the main dispatch queue, which runs jobs in the order they are
+/// enqueued. A task that this function enqueues therefore runs after them.
+@MainActor
+private func runJobsEnqueuedOnMainActor() async {
+    await Task { @MainActor in }.value
 }
 
 @MainActor
