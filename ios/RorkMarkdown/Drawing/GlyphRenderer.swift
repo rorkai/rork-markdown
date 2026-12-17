@@ -76,8 +76,8 @@ package struct TextRectangle: Sendable {
 /// The renderer draws backgrounds first, then glyphs in the order of their runs, then rules. It
 /// makes one draw call for each stretch of glyphs on the same atlas page and one for each kind of
 /// rectangle. Each call to
-/// ``render(_:rectangles:viewportSize:scale:commandBuffer:renderCommandEncoder:)`` is one frame
-/// of the atlas.
+/// ``render(_:rectangles:viewportSize:scale:commandBuffer:turn:renderCommandEncoder:)`` is one
+/// frame of the atlas.
 /// The command buffer keeps the renderer, the pages the frame samples and its vertex buffer alive
 /// until the GPU completes it. Create one renderer for each atlas and share it, because creating
 /// one compiles the shaders.
@@ -152,8 +152,8 @@ package final class GlyphRenderer {
     }
 
     /// Draws the glyphs of `runs` and the rectangles into a Core Graphics context, in the order
-    /// that ``render(_:rectangles:viewportSize:scale:commandBuffer:renderCommandEncoder:)`` draws
-    /// them.
+    /// that ``render(_:rectangles:viewportSize:scale:commandBuffer:turn:renderCommandEncoder:)``
+    /// draws them.
     ///
     /// Use this method where Metal cannot draw, such as in the context that `render(in:)` of a
     /// layer tree draws into. Glyphs draw with `CTFontDrawGlyphs`, as TextKit draws them, so a
@@ -277,6 +277,8 @@ package final class GlyphRenderer {
     ///     ``draws(atScale:)`` returns false for it, the renderer draws nothing.
     ///   - commandBuffer: The command buffer that `renderCommandEncoder` belongs to. Commit it, or
     ///     the atlas pages that the frame samples and its vertex buffer stay in use for good.
+    ///   - turn: The number of the main run loop turn that the frame draws in. The atlas counts
+    ///     the frames of one turn as one rendered frame when it ages its pages.
     ///   - renderCommandEncoder: The encoder of a render pass whose attachments have the
     ///     renderer's pixel formats and sample count.
     package func render(
@@ -285,13 +287,14 @@ package final class GlyphRenderer {
         viewportSize: CGSize,
         scale: CGFloat,
         commandBuffer: any MTLCommandBuffer,
+        turn: UInt64,
         renderCommandEncoder: any MTLRenderCommandEncoder
     ) {
         guard Self.draws(atScale: scale), let pixelsPerPoint = UInt8(exactly: scale) else {
             return
         }
         recycleVertexBuffers()
-        let frame = atlas.beginFrame(commandBuffer: commandBuffer)
+        let frame = atlas.beginFrame(commandBuffer: commandBuffer, turn: turn)
         var batches: [QuadBatch] = []
         appendQuads(of: rectangles, kind: .background, scale: scale, to: &batches)
         for run in runs {
@@ -383,8 +386,8 @@ package final class GlyphRenderer {
     ///
     /// The extent holds the ink of each glyph's bitmap, without its clear padding, and every pixel
     /// that a rectangle covers, where
-    /// ``render(_:rectangles:viewportSize:scale:commandBuffer:renderCommandEncoder:)`` puts them
-    /// at the same scale. It ignores color, so a transparent run or rectangle still counts. It
+    /// ``render(_:rectangles:viewportSize:scale:commandBuffer:turn:renderCommandEncoder:)`` puts
+    /// them at the same scale. It ignores color, so a transparent run or rectangle still counts. It
     /// leaves out the glyphs that the atlas cannot hold, which the render does not draw. Glyphs
     /// that the atlas lacks are copied into it, so the next render usually finds them there. If
     /// the atlas evicts them first, the render rasterizes them again. Because the extent comes

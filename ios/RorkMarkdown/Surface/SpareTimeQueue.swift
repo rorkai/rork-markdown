@@ -92,6 +92,16 @@ package final class SpareTimeQueue {
         turnStart = now()
     }
 
+    /// The number of the current turn.
+    ///
+    /// Core Animation displays every layer of a commit in the same turn, so all layers that draw
+    /// in one commit read the same number. The first read installs the queue's run loop
+    /// observers, and the count starts from there.
+    var currentTurn: UInt64 {
+        observeRunLoop()
+        return turn
+    }
+
     /// Whether work waits in the queue.
     package var hasWaitingWork: Bool {
         !waiting.isEmpty
