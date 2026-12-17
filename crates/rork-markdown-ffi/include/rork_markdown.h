@@ -342,7 +342,7 @@ typedef uint32_t RmdWritingDirection;
 typedef struct {
   /**
    * The width in points that lines break to fit, or infinity for lines that end only where a
-   * line must end, such as after a line feed.
+   * line must end, such as after a line feed, or before a tab past the last tab stop.
    */
   float width;
   /**

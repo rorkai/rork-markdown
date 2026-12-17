@@ -1,9 +1,15 @@
 //! Text analysis with `parley_engine`, which finds where the lines of a text can break, the bidi
 //! level and script of each character, and the text's grapheme clusters.
 //!
-//! Break opportunities follow UAX #14 through ICU4X's line segmenter, with one change that keeps
+//! Break opportunities follow UAX #14 through ICU4X's line segmenter, with two changes. One keeps
 //! a Korean word whole, as TextKit's Hangul word priority does. A Hangul character has no
-//! opportunity before it when the grapheme cluster before it starts with a Hangul character.
+//! opportunity before it when the grapheme cluster before it starts with a Hangul character. The
+//! other follows TextKit 2 around tabs. After a tab, a line can break wherever UAX #14 lets a
+//! line break after a character of the class Break After. That holds even after a Hebrew letter,
+//! where UAX #14 keeps a tab with the text after it, and after the combining marks that follow a
+//! tab, such as a right-to-left mark, which take the tab's class by UAX #14. Before a tab where
+//! UAX #14 has no opportunity, the analysis adds one that a line takes only when the tab's stop
+//! does not fit, as [`BreakOpportunity::before_tab`] tells.
 //!
 //! UAX #14 leaves the words of scripts such as Thai, Lao, Khmer and Myanmar to a dictionary, and
 //! gives their letters and marks the class SA. The analysis carries no dictionary, so two
@@ -28,7 +34,8 @@
 //!
 //! Every behavior of `parley_engine` and ICU4X that this module describes is that of
 //! `parley_engine` 0.14.0 and `icu_segmenter` 2.4.0, and TextKit's paragraphs are those that
-//! `NSString` finds on macOS 27.0.1, all observed on 2026-12-16.
+//! `NSString` finds on macOS 27.0.1, all observed on 2026-12-16. TextKit 2's breaks around tabs
+//! are those of macOS 27.0.1, observed on 2026-12-17.
 
 use std::fmt;
 use std::ops::Range;
@@ -46,6 +53,9 @@ pub struct BreakOpportunity {
     pub offset: u32,
     /// Whether the line before it must end there, as after a line feed.
     pub mandatory: bool,
+    /// Whether it lies before a tab where UAX #14 has no opportunity, so that a line ends there
+    /// only when the tab's stop does not fit after the line, as in TextKit 2.
+    pub before_tab: bool,
 }
 
 /// A paragraph of a text and the direction that it takes.
@@ -221,7 +231,11 @@ impl Analysis {
 /// let mut analyzer = Analyzer::new();
 /// let mut analysis = Analysis::new();
 /// analyzer.analyze("Hello, world", None, &mut analysis)?;
-/// let opportunity = BreakOpportunity { offset: 7, mandatory: false };
+/// let opportunity = BreakOpportunity {
+///     offset: 7,
+///     mandatory: false,
+///     before_tab: false,
+/// };
 /// assert_eq!(analysis.break_opportunities(), [opportunity]);
 /// # Ok::<(), rork_markdown_layout::analysis::Error>(())
 /// ```
@@ -330,6 +344,7 @@ impl Analyzer {
             analysis.break_opportunities.push(BreakOpportunity {
                 offset: byte_offset(range.start),
                 mandatory: true,
+                before_tab: false,
             });
         }
         let line_breaks = CodePointMapData::<LineBreak>::new();
@@ -338,6 +353,7 @@ impl Analyzer {
         let mut mandatory_at = None;
         let mut after_hangul_cluster = false;
         let mut after_complex_context = false;
+        let mut after_tab = false;
         let mut characters = paragraph.char_indices().peekable();
         let mut cluster_start = 0;
         let mut cluster_has_script = false;
@@ -348,23 +364,25 @@ impl Analyzer {
             let info = self.analysis.char_info().get(index);
             let grapheme_start = info.is_none_or(|info| info.is_grapheme_start());
             let hangul = info.is_some_and(|info| info.script == Script::Hangul);
-            let complex_context = line_breaks.get(character) == LineBreak::ComplexContext;
+            let class = line_breaks.get(character);
+            let complex_context = class == LineBreak::ComplexContext;
             if start > 0 {
-                let soft = grapheme_start
-                    && !(after_hangul_cluster && hangul)
-                    && !(after_complex_context && complex_context)
-                    && info.is_some_and(|info| info.is_soft_wrap_opportunity());
+                let kept_together =
+                    after_hangul_cluster && hangul || after_complex_context && complex_context;
+                let wraps = grapheme_start
+                    && (after_tab && breaks_after_tab(character, class)
+                        || !kept_together
+                            && info.is_some_and(|info| info.is_soft_wrap_opportunity()));
                 let mandatory = mandatory_at == Some(offset);
-                if mandatory || soft {
-                    analysis
-                        .break_opportunities
-                        .push(BreakOpportunity { offset, mandatory });
-                }
+                let tab = grapheme_start && character == '\t';
+                let opportunity = break_opportunity(offset, mandatory, wraps, tab);
+                analysis.break_opportunities.extend(opportunity);
             }
             if grapheme_start {
                 after_hangul_cluster = hangul;
             }
             after_complex_context = complex_context;
+            after_tab = character == '\t' || after_tab && class == LineBreak::CombiningMark;
             let next = characters.peek().map(|&(_, next)| next);
             if ends_line(character, next) {
                 mandatory_at = Some(end);
@@ -554,6 +572,56 @@ fn paragraph_end(text: &str, start: usize) -> usize {
             };
             start + index + length
         })
+}
+
+/// Returns the opportunity to break a line at `offset`, given whether a line must break there,
+/// whether a line can break there by UAX #14 or after a tab, and whether a tab starts there.
+fn break_opportunity(
+    offset: u32,
+    mandatory: bool,
+    wraps: bool,
+    tab: bool,
+) -> Option<BreakOpportunity> {
+    let before_tab = tab && !wraps && !mandatory;
+    (mandatory || wraps || before_tab).then_some(BreakOpportunity {
+        offset,
+        mandatory,
+        before_tab,
+    })
+}
+
+/// Returns whether a line can break between a tab and `character` after it, whose class is
+/// `class`. That is where UAX #14 lets a line break after a character of the class Break After,
+/// and before the opening quotation marks U+2018 and U+201C, where TextKit 2 also breaks a line
+/// after a tab, though not before other opening quotation marks such as guillemets.
+fn breaks_after_tab(character: char, class: LineBreak) -> bool {
+    if class == LineBreak::Quotation {
+        return matches!(character, '\u{2018}' | '\u{201C}');
+    }
+    !matches!(
+        class,
+        LineBreak::MandatoryBreak
+            | LineBreak::CarriageReturn
+            | LineBreak::LineFeed
+            | LineBreak::NextLine
+            | LineBreak::Space
+            | LineBreak::ZWSpace
+            | LineBreak::CombiningMark
+            | LineBreak::ZWJ
+            | LineBreak::WordJoiner
+            | LineBreak::ClosePunctuation
+            | LineBreak::CloseParenthesis
+            | LineBreak::Exclamation
+            | LineBreak::InfixNumeric
+            | LineBreak::BreakSymbols
+            | LineBreak::Quotation
+            | LineBreak::BreakAfter
+            | LineBreak::Hyphen
+            | LineBreak::UnambiguousHyphen
+            | LineBreak::Nonstarter
+            | LineBreak::ConditionalJapaneseStarter
+            | LineBreak::Inseparable
+    )
 }
 
 /// Whether a line must end after `character` when `next` follows it, by UAX #14's classes BK,

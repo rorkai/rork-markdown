@@ -40,7 +40,7 @@ package final class CoreFontState: Sendable {
     /// How the lines of a paragraph fill its width and stack, as `NSParagraphStyle` names them.
     package struct ParagraphStyle: Equatable, Sendable {
         /// The width in points that lines break to fit, or infinity for lines that end only where
-        /// a line must end.
+        /// a line must end or before a tab past the last tab stop.
         package var width: Float
 
         /// The direction of the paragraph.
