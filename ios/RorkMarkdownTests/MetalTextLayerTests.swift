@@ -698,11 +698,22 @@ func transformedTextLayerRendersTheSameSnapshotWhileAFrameWaits(
 
     layer.setFrame(layer.frame.offsetBy(dx: 0, dy: 32), scale: layer.contentsScale)
     #expect(layer.waitsForDrawable)
-    let waitingPixels = hosted.renderedPixels()
+    let movedPixels = hosted.renderedPixels()
     CATransaction.flush()
     #expect(!layer.waitsForDrawable)
-    #expect(waitingPixels != pixels)
-    #expect(hosted.renderedPixels() == waitingPixels)
+    #expect(movedPixels != pixels)
+    #expect(hosted.renderedPixels() == movedPixels)
+
+    let frame = layer.frame
+    layer.setFrame(
+        CGRect(x: frame.minX, y: frame.minY, width: frame.width * 0.6, height: frame.height - 64),
+        scale: layer.contentsScale
+    )
+    #expect(layer.waitsForDrawable)
+    let resizedPixels = hosted.renderedPixels()
+    CATransaction.flush()
+    #expect(!layer.waitsForDrawable)
+    #expect(hosted.renderedPixels() == resizedPixels)
 }
 
 /// The pixels that `render(in:)` of a layer draws at a scale of 1 into a context with room

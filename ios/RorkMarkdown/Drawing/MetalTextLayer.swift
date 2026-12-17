@@ -441,27 +441,61 @@ package final class MetalTextLayer: CAMetalLayer {
     /// Returns the area in the layer's current coordinates that the layer covers once its frame
     /// becomes `frame`.
     ///
-    /// The area is the bounds, moved by the change of the frame's origin through the inverse of
-    /// the layer's transform, and resized by the ratio of the frames' sizes. If the transform
-    /// rotates or shears the layer, ``frame`` is the box around the transformed bounds, and
-    /// mapping that box back through the transform would give a larger area than the bounds.
+    /// ``frame`` is the box around the transformed bounds. Setting it gives the bounds the size
+    /// whose transformed box has the frame's size, and moves the layer so that the box starts at
+    /// the frame's origin. The method finds the same size and position. If no size fits, as for
+    /// a turn of 45 degrees, it keeps the current size.
     ///
     /// - Parameter frame: The frame in the superlayer's coordinates.
     /// - Returns: The area, which is the bounds if `frame` is the current frame.
     private func area(at frame: CGRect) -> CGRect {
+        let transform = affineTransform()
+        let size = boundsSize(forFrameSize: frame.size, transform: transform) ?? bounds.size
         let currentFrame = self.frame
-        let offset = CGSize(
-            width: frame.minX - currentFrame.minX,
-            height: frame.minY - currentFrame.minY
-        ).applying(affineTransform().inverted())
+        let currentBoxOrigin = boxOrigin(ofBoundsSize: bounds.size, transform: transform)
+        let boxOrigin = boxOrigin(ofBoundsSize: size, transform: transform)
+        let move = CGSize(
+            width: frame.minX - currentFrame.minX - (boxOrigin.x - currentBoxOrigin.x),
+            height: frame.minY - currentFrame.minY - (boxOrigin.y - currentBoxOrigin.y)
+        ).applying(transform.inverted())
         return CGRect(
-            x: bounds.minX + offset.width,
-            y: bounds.minY + offset.height,
-            width: currentFrame.width > 0
-                ? bounds.width * frame.width / currentFrame.width : frame.width,
-            height: currentFrame.height > 0
-                ? bounds.height * frame.height / currentFrame.height : frame.height
+            x: bounds.minX + anchorPoint.x * (bounds.width - size.width) + move.width,
+            y: bounds.minY + anchorPoint.y * (bounds.height - size.height) + move.height,
+            width: size.width,
+            height: size.height
         )
+    }
+
+    /// Returns the bounds size whose box after the transform has the given size, or `nil` if no
+    /// size has.
+    private func boundsSize(
+        forFrameSize frameSize: CGSize,
+        transform: CGAffineTransform
+    ) -> CGSize? {
+        let (a, b, c, d) = (abs(transform.a), abs(transform.b), abs(transform.c), abs(transform.d))
+        let determinant = a * d - b * c
+        guard abs(determinant) > 1e-9 else {
+            return nil
+        }
+        return CGSize(
+            width: max(0, (d * frameSize.width - c * frameSize.height) / determinant),
+            height: max(0, (a * frameSize.height - b * frameSize.width) / determinant)
+        )
+    }
+
+    /// Returns the origin of the box around bounds of the given size after the transform,
+    /// relative to the layer's position.
+    private func boxOrigin(ofBoundsSize size: CGSize, transform: CGAffineTransform) -> CGPoint {
+        let rect = CGRect(
+            x: -anchorPoint.x * size.width,
+            y: -anchorPoint.y * size.height,
+            width: size.width,
+            height: size.height
+        )
+        var linear = transform
+        linear.tx = 0
+        linear.ty = 0
+        return rect.applying(linear).origin
     }
 
     /// Draws the content into the next drawable and presents it with the transaction.
