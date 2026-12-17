@@ -87,6 +87,11 @@ package final class CoreFontState: Sendable {
 
     /// A font that two fonts equal by `CFEqual` share as a dictionary key.
     ///
+    /// It hashes the font's PostScript name and size instead of its `CFHash`, because two fonts
+    /// equal by `CFEqual` can have different values of `CFHash`. Fonts from the cascade list and
+    /// from `CTFontCreateForStringWithLanguage` showed that for PingFang SC, Hiragino Sans and Menlo
+    /// on macOS 27.0.1 (2026-12-17), and a dictionary that holds two such keys stops the process.
+    ///
     /// It is `@unchecked Sendable` because a `CTFont` never changes once it is created, and Core
     /// Text lets several threads use one font at once, which the core relies on already when it
     /// reads tables through `CTFontCopyTable` on any thread.
@@ -98,7 +103,8 @@ package final class CoreFontState: Sendable {
         }
 
         func hash(into hasher: inout Hasher) {
-            hasher.combine(CFHash(font))
+            hasher.combine(CTFontCopyPostScriptName(font) as String)
+            hasher.combine(CTFontGetSize(font))
         }
     }
 
