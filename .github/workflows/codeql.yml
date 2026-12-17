@@ -22,7 +22,7 @@ jobs:
       contents: read
       security-events: write
     outputs:
-      docs_only: ${{ steps.paths.outputs.docs_only }}
+      swift: ${{ steps.paths.outputs.swift }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -45,7 +45,7 @@ jobs:
   swift:
     name: Scan Swift
     needs: actions
-    if: "(success() || failure()) && needs.actions.outputs.docs_only != 'true'"
+    if: "(success() || failure()) && (github.event_name != 'pull_request' || needs.actions.outputs.swift != 'false')"
     runs-on: macos-26
     timeout-minutes: 60
     permissions:
@@ -67,10 +67,15 @@ jobs:
           build-mode: manual
           db-location: ${{ runner.temp }}/databases
       - name: Build the package and its tests
+        env:
+          XCODE_XCCONFIG_FILE: ${{ github.workspace }}/ios/CodeQL.xcconfig
         run: make -o xcframework test-build DESTINATION='generic/platform=iOS Simulator'
       - name: Build the checker and its tests
         run: xcrun swift build --package-path ios/CheckSwift --build-tests
       - name: Build the example apps
+        if: github.event_name != 'pull_request'
+        env:
+          XCODE_XCCONFIG_FILE: ${{ github.workspace }}/ios/CodeQL.xcconfig
         run: make -o xcframework benchmark-build demo-build
       - name: Analyze Swift
         id: analysis
