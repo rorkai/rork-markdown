@@ -998,3 +998,37 @@ $\begin{rcases} a & b \\ c \end{rcases}$	bottom of glyph 3	-0.1200	delimiter siz
 $\begin{rcases} a \\ b \end{rcases}$	width	-0.0210	delimiter size
 $\begin{rcases} a \\ b \end{rcases}$	top of glyph 2	+0.1200	delimiter size
 $\begin{rcases} a \\ b \end{rcases}$	bottom of glyph 2	-0.1200	delimiter size
+$\begin{matrix} a \\[1em] b \end{matrix}$	x of glyph 1	-0.0025	italic correction
+$\begin{matrix} \vphantom{\dfrac{1}{2}} a \\[0.1em] b \end{matrix}$	x of glyph 1	-0.0025	italic correction
+$\begin{aligned} a &= b \\[1ex] c &= d \end{aligned}$	width	+0.0200	italic correction
+$\begin{matrix} a \\[-0.5em] b \end{matrix}$	x of glyph 1	-0.0025	italic correction
+$\begin{matrix} a \\[-0.5em] b \end{matrix}$	y of glyph 0	+0.2500	negative padding
+$\begin{matrix} a \\[-0.5em] b \end{matrix}$	y of glyph 1	-0.2500	negative padding
+$$a \\[0.5em] b$$	x of glyph 1	-0.0025	italic correction
+$\begin{array}{|c|} a \\[0.4em] \hline b \end{array}$	x of glyph 1	-0.0025	italic correction
+$\begin{array}{|c|} a \\[0.4em] \hline b \end{array}$	left of rule 2	+0.0200	rule corners
+$\begin{array}{|c|} a \\[0.4em] \hline b \end{array}$	right of rule 2	-0.0195	rule corners
+$\begin{gathered} a \\[-0.2em] b \end{gathered}$	x of glyph 1	-0.0025	italic correction
+$\begin{gathered} a \\[-0.5em] b \end{gathered}$	x of glyph 1	-0.0025	italic correction
+$\begin{gathered} a \\[-0.5em] b \end{gathered}$	y of glyph 0	+0.1000	negative padding
+$\begin{gathered} a \\[-0.5em] b \end{gathered}$	y of glyph 1	-0.1000	negative padding
+$\begin{cases} a & b \\[0.5em] c & d \end{cases}$	width	-0.0230	delimiter size, italic correction
+$\begin{cases} a & b \\[0.5em] c & d \end{cases}$	x of glyph 1	-0.0430	delimiter size, glyph assembly
+$\begin{cases} a & b \\[0.5em] c & d \end{cases}$	top of glyph 0	+0.2400	delimiter size, glyph assembly
+$\begin{cases} a & b \\[0.5em] c & d \end{cases}$	bottom of glyph 0	-0.2400	delimiter size, glyph assembly
+$\begin{smallmatrix} a \\[0.3em] b \end{smallmatrix}$	width	+0.0377	italic correction, script alternates
+$\begin{smallmatrix} a \\[0.3em] b \end{smallmatrix}$	x of glyph 1	-0.0070	italic correction, script alternates
+$\begin{smallmatrix} a \\[0.3em] b \end{smallmatrix}$	top of glyph 0	-0.0287	script alternates
+$\begin{smallmatrix} a \\[0.3em] b \end{smallmatrix}$	bottom of glyph 1	+0.0287	script alternates
+$\begin{pmatrix} \dfrac{1}{2} \\[-0.3em] \end{pmatrix}$	width	-0.0920	delimiter size, negative padding
+$\begin{pmatrix} \dfrac{1}{2} \\[-0.3em] \end{pmatrix}$	x of glyph 1	-0.0460	delimiter size, negative padding
+$\begin{pmatrix} \dfrac{1}{2} \\[-0.3em] \end{pmatrix}$	left of rule 0	-0.0460	delimiter size, negative padding
+$\begin{pmatrix} \dfrac{1}{2} \\[-0.3em] \end{pmatrix}$	top of rule 0	+0.1500	negative padding
+$\begin{pmatrix} \dfrac{1}{2} \\[-0.3em] \end{pmatrix}$	right of rule 0	-0.0460	delimiter size, negative padding
+$\begin{pmatrix} \dfrac{1}{2} \\[-0.3em] \end{pmatrix}$	bottom of rule 0	+0.1500	negative padding
+$\begin{pmatrix} \dfrac{1}{2} \\[-0.3em] \end{pmatrix}$	top of glyph 0	+0.2390	delimiter size, negative padding
+$\begin{pmatrix} \dfrac{1}{2} \\[-0.3em] \end{pmatrix}$	bottom of glyph 0	-0.2390	delimiter size, negative padding
+$\begin{pmatrix} \dfrac{1}{2} \\[-0.3em] \end{pmatrix}$	y of glyph 1	+0.1500	negative padding
+$\begin{pmatrix} \dfrac{1}{2} \\[-0.3em] \end{pmatrix}$	y of glyph 2	+0.1500	negative padding
+$\begin{pmatrix} \dfrac{1}{2} \\[-0.3em] \end{pmatrix}$	top of glyph 3	+0.2390	delimiter size, negative padding
+$\begin{pmatrix} \dfrac{1}{2} \\[-0.3em] \end{pmatrix}$	bottom of glyph 3	-0.2390	delimiter size, negative padding

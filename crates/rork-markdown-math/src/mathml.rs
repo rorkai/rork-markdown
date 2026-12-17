@@ -60,7 +60,7 @@ pub(crate) fn write(formula: &Formula) -> Result<String, LimitError> {
             writer.push("<mtd style=\"padding:0\">");
             writer.row(list, style);
             writer.push("</mtd>");
-            writer.tag_cell(Some(tag), true);
+            writer.tag_cell(Some(tag), true, "0", false);
             writer.push("</mtr></mtable>");
         }
         None => writer.row(list, style),
@@ -805,22 +805,27 @@ impl Writer<'_> {
     }
 
     /// Writes the `mtd` that holds a tag after a row, which takes half the width of the display
-    /// and puts the tag at its right edge when `spans` is set.
+    /// and puts the tag at its right edge when `spans` is set, with the row's padding `below`. The
+    /// cell sets the script level back to that of the text when `full_size` is set, as the other
+    /// cells of an alignment in a script do.
     ///
     /// The cell aligns with `-webkit-right`, because Chrome lays out a table of full width as if it
     /// were narrow when one of its cells sets `text-align:right`, and the plain `right` before it
     /// is for engines without the prefixed value. The tag inside resets the alignment, because
     /// WebKit spreads the `mtext` elements of a row apart when they inherit it (Chrome 159 and
     /// WebKit 22625, 2026-12-17).
-    fn tag_cell(&mut self, tag: Option<&Tag>, spans: bool) {
+    fn tag_cell(&mut self, tag: Option<&Tag>, spans: bool, below: &str, full_size: bool) {
+        let level = if full_size { " scriptlevel=\"0\"" } else { "" };
+        let mut cell = format!("<mtd{level} style=\"padding:0 0 {below} 0.5em");
         if spans {
-            self.push(
-                "<mtd style=\"padding:0 0 0 0.5em;width:50%;text-align:right;\
-                 text-align:-webkit-right\"><mrow style=\"text-align:left\">",
+            cell.push_str(
+                ";width:50%;text-align:right;text-align:-webkit-right\">\
+                 <mrow style=\"text-align:left\">",
             );
         } else {
-            self.push("<mtd style=\"padding:0 0 0 0.5em\">");
+            cell.push_str("\">");
         }
+        self.push(&cell);
         if let Some(tag) = tag {
             self.tag(tag);
         }
@@ -919,13 +924,20 @@ impl Writer<'_> {
             .get(index + 1)
             .is_none_or(|next| next.rules_before > 0)
         {
-            "0"
+            None
         } else {
             row_gap(alignment.kind)
         };
+        let space = row.space_after;
+        let deepens = space.scaled > 0
+            && matches!(
+                alignment.kind,
+                AlignmentKind::Matrix | AlignmentKind::Array | AlignmentKind::Cases
+            );
+        let below = padding_below(gap, if deepens { Dimension::default() } else { space });
         for column in 0..table.columns {
             let mut css = cell_style(alignment, column, table.columns, row.cells.len());
-            let _ = write!(css, ";padding-top:0;padding-bottom:{gap}");
+            let _ = write!(css, ";padding-top:0;padding-bottom:{below}");
             if let Some(rule) = rule(row.rules_before) {
                 let _ = write!(css, ";border-top:{rule}");
             }
@@ -940,9 +952,13 @@ impl Writer<'_> {
             self.push(&css);
             self.push("\">");
             if column == 0
-                && let Some(strut) = strut(alignment.kind, index > 0 && row.rules_before == 0)
+                && let Some(strut) = strut(
+                    alignment.kind,
+                    index > 0 && row.rules_before == 0,
+                    deepens.then_some(space),
+                )
             {
-                self.push(strut);
+                self.push(&strut);
             }
             if let Some(cell) = row.cells.get(column) {
                 if small {
@@ -958,7 +974,7 @@ impl Writer<'_> {
             self.push("</mtd>");
         }
         if table.tagged {
-            self.tag_cell(row.tag.as_ref(), table.spans);
+            self.tag_cell(row.tag.as_ref(), table.spans, &below, table.full_size);
         }
         self.push("</mtr>");
     }
@@ -1181,35 +1197,59 @@ fn rule(count: usize) -> Option<&'static str> {
 }
 
 /// Returns the strut at the start of a row of an alignment, which is as tall and as deep as
-/// LaTeX's strut of a 12 point `\baselineskip` times the `\arraystretch` of the alignment.
+/// LaTeX's strut of a 12 point `\baselineskip` times the `\arraystretch` of the alignment, and
+/// `deeper` deeper than that, as LaTeX's `array` makes a row whose `\\` has a positive length.
 ///
 /// amsmath sets the rows of `smallmatrix` without a strut, 6 points from baseline to baseline
 /// unless they come closer than 1.5 points. Each row right below another row has a strut of 4.5
 /// points above its baseline instead, so that with the row gap it keeps rows without descenders
 /// 6 points apart and taller rows 1.5 points apart. A row below a horizontal rule needs none,
 /// because TeX puts no glue next to a rule.
-fn strut(kind: AlignmentKind, below_row: bool) -> Option<&'static str> {
-    match kind {
-        AlignmentKind::SmallMatrix if !below_row => None,
-        AlignmentKind::SmallMatrix => Some("<mspace height=\"0.45em\"/>"),
-        AlignmentKind::Cases => Some("<mspace height=\"1.008em\" depth=\"0.432em\"/>"),
-        _ => Some("<mspace height=\"0.84em\" depth=\"0.36em\"/>"),
+fn strut(kind: AlignmentKind, below_row: bool, deeper: Option<Dimension>) -> Option<String> {
+    let mut strut = match kind {
+        AlignmentKind::SmallMatrix if !below_row => return None,
+        AlignmentKind::SmallMatrix => "<mspace height=\"0.45em\"".to_owned(),
+        AlignmentKind::Cases => "<mspace height=\"1.008em\" depth=\"0.432em\"".to_owned(),
+        _ => "<mspace height=\"0.84em\" depth=\"0.36em\"".to_owned(),
+    };
+    if let Some(deeper) = deeper {
+        let _ = write!(strut, " style=\"padding-bottom:{}\"", length(deeper));
     }
+    strut.push_str("/>");
+    Some(strut)
 }
 
 /// Returns the space below a row of an alignment that another row follows with no horizontal
 /// rule between them, which is amsmath's `\jot` in the alignments of lines and mathtools' cases
 /// and the `\lineskip` of `smallmatrix`, 3 and 1.5 points. The rows of an array touch, as LaTeX
 /// stacks them, and TeX puts no glue next to a rule.
-fn row_gap(kind: AlignmentKind) -> &'static str {
+fn row_gap(kind: AlignmentKind) -> Option<&'static str> {
     match kind {
         AlignmentKind::Aligned
         | AlignmentKind::AlignedAt
         | AlignmentKind::Gathered
         | AlignmentKind::Equation
-        | AlignmentKind::MathtoolsCases => "0.3em",
-        AlignmentKind::SmallMatrix => "0.15em",
-        AlignmentKind::Matrix | AlignmentKind::Array | AlignmentKind::Cases => "0",
+        | AlignmentKind::MathtoolsCases => Some("0.3em"),
+        AlignmentKind::SmallMatrix => Some("0.15em"),
+        AlignmentKind::Matrix | AlignmentKind::Array | AlignmentKind::Cases => None,
+    }
+}
+
+/// Returns the CSS padding under a row from its row gap and the space after it. CSS padding
+/// cannot be negative, so a negative space takes off no more than the gap.
+fn padding_below(gap: Option<&str>, space: Dimension) -> String {
+    let magnitude = length(Dimension::new(space.scaled.saturating_abs(), space.unit));
+    let sign = if magnitude == "0" {
+        0
+    } else {
+        space.scaled.signum()
+    };
+    match (gap, sign) {
+        (Some(gap), 0) => gap.to_owned(),
+        (Some(gap), 1) => format!("calc({gap} + {magnitude})"),
+        (Some(gap), _) => format!("calc({gap} - {magnitude})"),
+        (None, 1) => magnitude,
+        (None, _) => "0".to_owned(),
     }
 }
 

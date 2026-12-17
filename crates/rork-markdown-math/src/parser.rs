@@ -89,8 +89,9 @@ enum End {
     Right,
     /// `&`.
     Tab,
-    /// `\\` or `\cr`, which the parser has read.
-    Row,
+    /// `\\` or `\cr`, which the parser has read, with the length in brackets after `\\`, or zero
+    /// without one.
+    Row(Dimension),
     /// `\end`, which the parser has read but not its name.
     Environment,
     /// A dollar sign.
@@ -228,10 +229,10 @@ impl<'a> Parser<'a> {
     fn top_level(&mut self) -> MathList {
         let start = self.position;
         let (list, end) = self.list(Context::Top, Font::default());
-        if end != End::Row {
+        let End::Row(space) = end else {
             return alignment::whole_equation(self, list);
-        }
-        self.gathered_lines(list, start)
+        };
+        alignment::gathered_lines(self, list, space, start)
     }
 
     /// Returns the remaining source.
@@ -387,6 +388,8 @@ impl<'a> Parser<'a> {
         let mut items = items;
         let mut font = font;
         let mut numerator: Option<(Vec<Item>, Infix, Range<usize>)> = None;
+        let ends_rows =
+            context == Context::Cell || context == Context::Top && self.mode == Mode::Display;
         let end = loop {
             let Some((token, range)) = self.token() else {
                 break End::Source;
@@ -411,13 +414,8 @@ impl<'a> Parser<'a> {
                     }
                     misplaced(&mut items, range.start..self.position);
                 }
-                Token::ControlSymbol('\\') | Token::Word("cr")
-                    if context == Context::Cell
-                        || context == Context::Top && self.mode == Mode::Display =>
-                {
-                    self.row_spacing();
-                    break End::Row;
-                }
+                Token::ControlSymbol('\\') if ends_rows => break End::Row(self.row_spacing()),
+                Token::Word("cr") if ends_rows => break End::Row(Dimension::default()),
                 Token::Superscript | Token::Subscript => {
                     self.script(&mut items, token, range, font);
                 }
@@ -710,21 +708,23 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Reads the optional spacing in brackets after `\\`, which this crate does not keep.
-    fn row_spacing(&mut self) {
+    /// Reads the length in brackets after `\\` and returns it, or zero when no length in brackets
+    /// follows.
+    fn row_spacing(&mut self) -> Dimension {
         let position = self.position;
         self.skip_spaces();
         if self.peek() == Some('[') {
             self.bump();
-            if self.dimension().is_some() {
+            if let Some(length) = self.dimension() {
                 self.skip_spaces();
                 if self.peek() == Some(']') {
                     self.bump();
-                    return;
+                    return length;
                 }
             }
         }
         self.position = position;
+        Dimension::default()
     }
 
     /// Reads a length such as `3pt` or `-0.5em`, after any spaces. A length in scaled points comes
@@ -827,12 +827,6 @@ impl<'a> Parser<'a> {
             self.bump();
         }
         Some(start..self.position)
-    }
-
-    /// Turns a top-level list that ended at `\\` into a `gathered` alignment of all the lines of
-    /// the formula.
-    fn gathered_lines(&mut self, first: MathList, start: usize) -> MathList {
-        alignment::gathered_lines(self, first, start)
     }
 }
 
