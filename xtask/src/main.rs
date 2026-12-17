@@ -11,6 +11,9 @@ mod conventional_commit;
 mod finding;
 mod fuzz;
 mod markdown;
+mod math_font;
+mod math_references;
+mod math_svg;
 mod math_symbols;
 mod math_tables;
 mod notices;
@@ -57,9 +60,10 @@ Commands:
                             its examples too, --seed to repeat a run, one of --cases, --seconds
                             or --case to choose the cases, and --output with a directory for the
                             failing case.
-  fuzz-math                 Read seeded random TeX with the math crate and check that it never
-                            panics and that its limits hold. It takes the options of fuzz apart
-                            from --spec.
+  fuzz-math                 Read seeded random TeX with the math crate, lay it out with the math
+                            font that --font names, and check that neither panics, that the
+                            crate's limits hold and that each layout is finite. It takes the
+                            options of fuzz apart from --spec.
   tables <categories> <case-folding> <entities> <grapheme-breaks>
                             Write the core's character tables from DerivedGeneralCategory.txt,
                             CaseFolding.txt and GraphemeBreakProperty.txt of the Unicode
@@ -75,6 +79,17 @@ Commands:
                             Write the math crate's symbol tables from its symbols.txt and from
                             Unicode's MathClass-15.txt to the file that --output names, as make
                             math-tables does after it downloads the pinned data.
+  math-references <formulas> <browser> [browser arguments...]
+                            Render the formulas of a list as the math crate's MathML in a
+                            browser with the math font that --font names, and write where the
+                            browser draws each glyph to the file that --output names, as make
+                            math-references does. The browser starts with the page's URL after
+                            its arguments.
+  math-svg <formulas> <references>
+                            Draw the math module's layout of the formulas of a list with the
+                            math font that --font names, over where the reference file of make
+                            math-references places each glyph, as an SVG image in the file that
+                            --output names.
   notices <notice>          Write the notice file to the file that --output names, keeping the
                             part of <notice> that is written by hand and adding the license
                             files of every crate that the C library compiles in, as make
@@ -108,6 +123,7 @@ impl Arguments {
                     | "--case"
                     | "--spec"
                     | "--output"
+                    | "--font"
             ) {
                 options.insert(argument, arguments.next()?);
             } else {
@@ -168,6 +184,8 @@ fn run(arguments: &Arguments) -> Result<u8, String> {
         "tables" => write_tables(arguments),
         "math-symbols" => write_math_symbols(arguments),
         "math-tables" => write_math_tables(arguments),
+        "math-references" => math_references::run(&arguments.options, paths),
+        "math-svg" => math_svg::run(&arguments.options, paths),
         "notices" => write_notices(arguments),
         "fuzz" => fuzz::run(&arguments.options, paths),
         "fuzz-math" => fuzz::run_math(&arguments.options),

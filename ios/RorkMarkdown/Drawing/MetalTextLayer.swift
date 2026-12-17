@@ -119,7 +119,12 @@ package enum SharedGlyphRenderer {
 /// drawable is available, the layer keeps its frame and its last drawable until it next draws.
 /// The layer presents at most one drawable in a transaction, because Core Animation keeps the
 /// first and drops the rest. If Core Animation displays the layer again in the same
-/// transaction, the layer draws its new frame and content in the next one.
+/// transaction, the layer draws its new frame and content in the next one. The layer marks each
+/// present in the transaction, and a value that a nested transaction stores is gone when that
+/// transaction commits. A caller can draw the layer inside such a transaction with
+/// ``displayIfNeeded()``, and the layer cannot tell when that drawable commits. So the next
+/// time Core Animation displays the layer in a commit, the layer draws in the commit after it
+/// instead, and until then the layer does not go into the pool.
 ///
 /// When a transaction moves or shows the layer, the layer waits until the GPU finishes the
 /// drawable before it presents it. The render server does not wait for that work, and on an
@@ -143,8 +148,8 @@ package enum SharedGlyphRenderer {
 /// A layer that leaves the screen goes back to a small pool with ``addReusableLayer(_:)``, and
 /// ``dequeueReusableLayer(height:)`` takes it out again with its drawables, so a view that
 /// comes on screen rarely creates a layer. A layer in the pool presents a transparent drawable
-/// before it leaves the pool, so a late first drawable in its next view shows a blank instead of
-/// the earlier view's text.
+/// and leaves the pool only after the GPU finishes it, so a late first drawable in its next view
+/// shows a blank instead of the earlier view's text.
 package final class MetalTextLayer: CAMetalLayer {
     /// The step in points that ``height(covering:)`` rounds a height up to.
     ///
@@ -182,10 +187,11 @@ package final class MetalTextLayer: CAMetalLayer {
     /// makes to animate the layer.
     private let state: MainActorState?
 
-    /// The runs, rectangles and traits that the layer draws.
+    /// The content that the layer last drew, and the frame and content that wait for its next
+    /// drawable.
     ///
     /// The lock lets ``render(in:)`` read them on the thread that renders the layer tree.
-    private let content: Mutex<Content>
+    private let drawing: Mutex<Drawing>
 
     /// Creates a layer that draws with a renderer and sends its frames to a command queue.
     ///
@@ -196,7 +202,7 @@ package final class MetalTextLayer: CAMetalLayer {
     package init(glyphRenderer: GlyphRenderer, commandQueue: any MTLCommandQueue) {
         let state = MainActorState(glyphRenderer: glyphRenderer, commandQueue: commandQueue)
         self.state = state
-        content = Mutex(Content())
+        drawing = Mutex(Drawing())
         super.init()
         state.layer = self
         isHidden = true
@@ -213,11 +219,14 @@ package final class MetalTextLayer: CAMetalLayer {
 
     /// Creates a copy that Core Animation shows while it animates the layer.
     ///
-    /// The copy never draws with Metal. It keeps the content that the layer had, so
-    /// ``render(in:)`` of the copy draws the same text.
+    /// The copy never draws with Metal. It keeps the content that the layer last drew, so
+    /// ``render(in:)`` of the copy draws that text. If new content waits for the layer's next
+    /// drawable, ``render(in:)`` of the layer draws that content instead, unless the layer also
+    /// waits to move and has a transform or flipped geometry.
     package override init(layer: Any) {
         state = nil
-        content = Mutex((layer as? MetalTextLayer)?.content.withLock { $0 } ?? Content())
+        let content = (layer as? MetalTextLayer)?.drawing.withLock { $0.content }
+        drawing = Mutex(Drawing(content: content ?? Content()))
         super.init(layer: layer)
     }
 
@@ -239,7 +248,7 @@ package final class MetalTextLayer: CAMetalLayer {
     /// The frame that the layer takes when it presents its next drawable, which is ``frame`` if
     /// no new frame waits.
     @MainActor package var targetFrame: CGRect {
-        state?.pendingFrame?.frame ?? frame
+        drawing.withLock { $0.pendingFrame?.frame } ?? frame
     }
 
     /// Whether a new frame or new content waits for the layer's next drawable.
@@ -247,7 +256,7 @@ package final class MetalTextLayer: CAMetalLayer {
     /// They keep waiting if the layer got no drawable when it last drew, so a view that sees this
     /// sets them again in its next layout pass.
     @MainActor package var waitsForDrawable: Bool {
-        state?.pendingFrame != nil || state?.pendingContent != nil
+        drawing.withLock { $0.pendingFrame != nil || $0.pendingContent != nil }
     }
 
     /// Returns a layer from the pool, preferring one whose height is `height`, or a new layer.
@@ -255,7 +264,10 @@ package final class MetalTextLayer: CAMetalLayer {
     /// A layer of the same height keeps the size of its drawables if its width and scale stay
     /// the same too. A layer stays in the pool while it waits for its transparent drawable, and in
     /// the transaction that presents it, because Core Animation would drop the first drawable that
-    /// the layer draws for its new view.
+    /// the layer draws for its new view. It also stays until the GPU finishes that drawable.
+    /// Otherwise, if the first drawable for the new view missed the transaction's wait for the
+    /// GPU, the layer would show the earlier view's text at its new frame. A layer whose clear
+    /// failed on the GPU leaves the pool.
     ///
     /// - Parameter height: The height in points that the layer will have.
     /// - Returns: A layer without content, or `nil` until ``SharedGlyphRenderer`` is ready.
@@ -264,17 +276,17 @@ package final class MetalTextLayer: CAMetalLayer {
         guard let renderer = SharedGlyphRenderer.renderer else {
             return nil
         }
+        reusableLayers.removeAll { $0.state?.clearCommandBuffer?.status == .error }
         let available = reusableLayers.indices.filter {
-            guard let state = reusableLayers[$0].state else {
-                return false
-            }
-            return !state.needsClear && !state.presentedInTransaction
+            reusableLayers[$0].state?.isReusable ?? false
         }
         let index =
             available.first { reusableLayers[$0].bounds.height == height }
             ?? available.last
         if let index {
-            return reusableLayers.remove(at: index)
+            let layer = reusableLayers.remove(at: index)
+            layer.state?.clearCommandBuffer = nil
+            return layer
         }
         return MetalTextLayer(
             glyphRenderer: renderer.glyphRenderer,
@@ -290,15 +302,17 @@ package final class MetalTextLayer: CAMetalLayer {
     /// then leaves the layer blank for that refresh, rather than showing the text of the view that
     /// used the layer before. On an iPhone, a drawable that a hidden or detached layer presented
     /// became the layer's content although its presented handler reported that it was never
-    /// shown (2026-12-17). If the layer gets no drawable for the clear, it leaves the pool.
+    /// shown (2026-12-17). If the layer gets no drawable for the clear, it leaves the pool. A layer
+    /// that drew from ``displayIfNeeded()`` and that Core Animation has not displayed in a commit
+    /// since stays out of the pool, because its clear could present in the commit of that draw.
     @MainActor
     package static func addReusableLayer(_ layer: MetalTextLayer) {
         layer.removeFromSuperlayer()
-        layer.content.withLock { $0 = Content() }
-        layer.state?.pendingFrame = nil
-        layer.state?.pendingContent = nil
+        layer.drawing.withLock { $0 = Drawing() }
         layer.isHidden = true
-        guard reusableLayers.count < reusableLayerLimit else {
+        guard reusableLayers.count < reusableLayerLimit,
+            layer.state?.presentedOutsideCommit == false
+        else {
             return
         }
         reusableLayers.append(layer)
@@ -306,14 +320,16 @@ package final class MetalTextLayer: CAMetalLayer {
     }
 
     /// Presents now the transparent drawables that layers in the pool wait for, instead of in a
-    /// later turn of the main actor.
+    /// later turn of the main actor, and waits until the GPU finishes them.
     ///
     /// Call this outside any transaction that you began, so that the mark of each present lasts
-    /// until Core Animation commits it.
+    /// until Core Animation commits it. If a layer already presented a drawable in the current
+    /// transaction, its clear still waits for a later turn, so commit that transaction first.
     @MainActor
     package static func clearReusableLayers() {
         for layer in reusableLayers {
             layer.state?.clear()
+            layer.state?.clearCommandBuffer?.waitUntilCompleted()
         }
     }
 
@@ -361,10 +377,10 @@ package final class MetalTextLayer: CAMetalLayer {
             return
         }
         if frame != self.frame || scale != contentsScale {
-            state.pendingFrame = (frame, scale)
+            drawing.withLock { $0.pendingFrame = (frame, scale) }
             setNeedsDisplay()
         } else {
-            state.pendingFrame = nil
+            drawing.withLock { $0.pendingFrame = nil }
         }
         let size = CGSize(
             width: min((frame.width * scale).rounded(), Self.maximumPixelSide),
@@ -393,20 +409,43 @@ package final class MetalTextLayer: CAMetalLayer {
         rectangles: [TextRectangle],
         traits: UITraitCollection
     ) {
-        state?.pendingContent = Content(runs: runs, rectangles: rectangles, traits: traits)
+        let content = Content(runs: runs, rectangles: rectangles, traits: traits)
+        drawing.withLock { $0.pendingContent = content }
         setNeedsDisplay()
     }
 
-    /// Draws the content with Core Graphics into the context that a layer tree renders into.
+    /// Draws the text of the layer's next drawable with Core Graphics into the context that a
+    /// layer tree renders into.
     ///
     /// Core Animation cannot read a Metal layer's drawables when it renders a layer tree into a
     /// context, so without this method a snapshot through `render(in:)` would hold none of the
-    /// text. The drawing clips to the layer's bounds, as the drawable does.
+    /// text. The method draws the newest content, even before the layer draws it, so a snapshot
+    /// after a layout pass shows the text of that pass. The drawing clips to the layer's bounds,
+    /// as the drawable does. If a new frame waits, the drawing moves to that frame and clips to
+    /// it instead. A snapshot of the superlayer then shows the text where the next drawable puts
+    /// it, and a context that covers only the layer's bounds can miss the text.
+    ///
+    /// If the layer has a transform or flipped geometry, where its content lands after setting
+    /// ``frame`` depends on them. So while a frame other than ``frame`` waits, the method draws
+    /// the content that the layer last drew, at the bounds.
     package override func render(in ctx: CGContext) {
-        let content = content.withLock { $0 }
+        let drawing = drawing.withLock { $0 }
+        var content = drawing.pendingContent ?? drawing.content
+        var area = bounds
+        let frame = frame
+        if let pendingFrame = drawing.pendingFrame?.frame, pendingFrame != frame {
+            if CATransform3DIsIdentity(transform), !isGeometryFlipped {
+                area.origin.x += pendingFrame.minX - frame.minX
+                area.origin.y += pendingFrame.minY - frame.minY
+                area.size = pendingFrame.size
+            } else {
+                content = drawing.content
+            }
+        }
         ctx.saveGState()
         defer { ctx.restoreGState() }
-        ctx.clip(to: bounds)
+        ctx.clip(to: area)
+        ctx.translateBy(x: area.minX - bounds.minX, y: area.minY - bounds.minY)
         content.traits.performAsCurrent {
             GlyphRenderer.draw(content.runs, rectangles: content.rectangles, in: ctx)
         }
@@ -429,6 +468,36 @@ package final class MetalTextLayer: CAMetalLayer {
         }
     }
 
+    /// Draws now if the layer needs display, unless it presented a drawable that Core Animation
+    /// has not committed yet.
+    ///
+    /// A caller can call this method inside a transaction of its own, such as before it renders
+    /// a snapshot. The mark of a drawable presented there is gone when that transaction commits,
+    /// and a second drawable could then present in the same commit, which Core Animation drops.
+    /// So if this call presents a drawable, the next time Core Animation displays the layer in a
+    /// commit, the layer leaves the frame and content that wait for the following commit. Until
+    /// that display, the layer stays out of the pool, and a second call presents nothing.
+    /// Meanwhile ``render(in:)`` draws the frame and content that wait, unless the layer has a
+    /// transform or flipped geometry, as that method describes. Core Animation calls
+    /// ``display()`` itself while it commits. In a scroll and a stream in the benchmark app on
+    /// the simulator, it displayed the layer 92 times and never called this method (2026-12-17).
+    ///
+    /// If the layer needs display, call this method on the main thread, as ``display()``
+    /// requires.
+    package override func displayIfNeeded() {
+        guard let state, needsDisplay() else {
+            super.displayIfNeeded()
+            return
+        }
+        MainActor.assumeIsolated {
+            state.drawsOutsideCommit = true
+        }
+        super.displayIfNeeded()
+        MainActor.assumeIsolated {
+            state.drawsOutsideCommit = false
+        }
+    }
+
     /// Returns no action for any change, so the layer never animates its frame or contents.
     package override func action(forKey event: String) -> (any CAAction)? {
         nil
@@ -440,6 +509,18 @@ package final class MetalTextLayer: CAMetalLayer {
         var traits = UITraitCollection()
     }
 
+    private struct Drawing: Sendable {
+        /// The content that the layer last drew.
+        var content = Content()
+
+        /// The frame in the superlayer's coordinates and the scale that the layer takes when it
+        /// presents its next drawable, or `nil` if they stay.
+        var pendingFrame: (frame: CGRect, scale: CGFloat)?
+
+        /// The content of the next drawable, or `nil` if it stays.
+        var pendingContent: Content?
+    }
+
     /// The renderer that draws a layer and the size of its drawables.
     @MainActor
     private final class MainActorState {
@@ -447,8 +528,6 @@ package final class MetalTextLayer: CAMetalLayer {
         let glyphRenderer: GlyphRenderer
         let commandQueue: any MTLCommandQueue
         var pixelSize = CGSize.zero
-        var pendingFrame: (frame: CGRect, scale: CGFloat)?
-        var pendingContent: Content?
         lazy var presentedKey = "MetalTextLayer \(ObjectIdentifier(self)) presented"
         var drawCount = 0
         var clearCount = 0
@@ -458,6 +537,23 @@ package final class MetalTextLayer: CAMetalLayer {
 
         /// Whether the layer waits in the pool for the transparent drawable of ``clear()``.
         var needsClear = false
+
+        /// The command buffer of the layer's last clear while the layer is in the pool.
+        var clearCommandBuffer: (any MTLCommandBuffer)?
+
+        /// Whether the layer can leave the pool, because its clear ran, the GPU finished that
+        /// clear, and the layer presented no drawable in the current transaction.
+        var isReusable: Bool {
+            !needsClear && !presentedInTransaction
+                && (clearCommandBuffer.map { $0.status == .completed } ?? true)
+        }
+
+        /// Whether ``draw()`` runs because a caller called ``displayIfNeeded()``.
+        var drawsOutsideCommit = false
+
+        /// Whether the layer presented a drawable from ``displayIfNeeded()`` and Core Animation has
+        /// not displayed the layer in a commit since.
+        var presentedOutsideCommit = false
 
         /// Whether the layer presented a drawable in the current transaction.
         var presentedInTransaction: Bool {
@@ -473,9 +569,16 @@ package final class MetalTextLayer: CAMetalLayer {
             guard let layer, pixelSize.width > 0, pixelSize.height > 0 else {
                 return
             }
-            guard !presentedInTransaction else {
+            if presentedOutsideCommit || presentedInTransaction {
+                if presentedOutsideCommit, !drawsOutsideCommit {
+                    presentedOutsideCommit = false
+                    CATransaction.setValue(true, forKey: presentedKey)
+                }
                 Task { [weak layer] in
-                    layer?.setNeedsDisplay()
+                    guard let layer, layer.waitsForDrawable else {
+                        return
+                    }
+                    layer.setNeedsDisplay()
                 }
                 return
             }
@@ -492,19 +595,20 @@ package final class MetalTextLayer: CAMetalLayer {
             guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else {
                 return
             }
+            let pendingFrame = layer.drawing.withLock { $0.pendingFrame }
             let movesOrShowsLayer = layer.isHidden || pendingFrame != nil
             if let pendingFrame {
                 layer.frame = pendingFrame.frame
                 layer.contentsScale = pendingFrame.scale
-                self.pendingFrame = nil
             }
-            if let pendingContent {
-                layer.content.withLock { $0 = pendingContent }
-                self.pendingContent = nil
+            let content = layer.drawing.withLock { drawing in
+                drawing.content = drawing.pendingContent ?? drawing.content
+                drawing.pendingContent = nil
+                drawing.pendingFrame = nil
+                return drawing.content
             }
             layer.isHidden = false
             let scale = layer.contentsScale
-            let content = layer.content.withLock { $0 }
             content.traits.performAsCurrent {
                 glyphRenderer.render(
                     content.runs,
@@ -535,6 +639,7 @@ package final class MetalTextLayer: CAMetalLayer {
             commandBuffer.waitUntilScheduled()
             drawable.present()
             CATransaction.setValue(true, forKey: presentedKey)
+            presentedOutsideCommit = drawsOutsideCommit
             presentsContent = true
             drawCount += 1
         }
@@ -589,6 +694,7 @@ package final class MetalTextLayer: CAMetalLayer {
             }
             encoder.endEncoding()
             commandBuffer.commit()
+            clearCommandBuffer = commandBuffer
             commandBuffer.waitUntilScheduled()
             drawable.present()
             CATransaction.setValue(true, forKey: presentedKey)

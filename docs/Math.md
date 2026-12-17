@@ -359,19 +359,27 @@ It is a crate of its own because the web's WebAssembly build needs it without th
 
 A `math` module of the layout crate typesets math lists by TeX's rules in Appendix G. The OpenType MATH table supplies the font parameters that TeX reads from its math fonts, glyph variants and assemblies, and leaves classes, spacing and line breaking to the engine ([OpenType 1.9.1](https://learn.microsoft.com/en-us/typography/opentype/spec/math), read 2026-12-15). Where TeX's rules need a parameter that has a MATH counterpart, the module takes the mapping that MathML Core uses for fractions, radicals, scripts, limits and stretched operators ([MathML Core](https://w3c.github.io/mathml-core/), Editor's Draft of 2026-11-30, read 2026-12-15).
 
-TeX and MathML Core differ, and TeX decides each difference for native layout.
+TeX and MathML Core differ, and TeX decides each difference for native layout. Where TeX's rules assume the metric files of its own fonts, the module sets an OpenType font as XeTeX does ([xetex.web](https://github.com/TeX-Live/xetex/blob/master/source/texk/web2c/xetexdir/xetex.web), read 2026-12-17) and draws each accent with the character that unicode-math gives it ([unicode-math-table.tex](https://github.com/latex3/unicode-math/blob/main/unicode-math-table.tex), read 2026-12-17).
 
 | Difference | TeX, which the native layout follows | MathML Core |
 | --- | --- | --- |
 | Script sizes | Stop at scriptscript, 55% in STIX Two Math | Shrink by 0.71 again past the second level, to 39% at the third |
 | Space between atoms | TeX's table of thin, medium and thick spaces by atom class in chapter 18 of The TeXbook, with the entries that it puts in parentheses dropped in scripts | The operator dictionary's `lspace` and `rspace` |
 | Line breaks in inline math | After a bin or rel atom at the top level, but not before another rel atom and not at the end | None |
+| Italic correction | Added after a character that has no subscript, and a superscript moves right by its character's correction. An operator character takes none after it, and its subscript moves left by it, as XeTeX sets OpenType fonts | Never added after a character. Only the subscript of a large operator in display style moves left by it, and WebKit moves no superscript by it |
+| Baseline drops of scripts | Only for a nucleus that is not a single character, taken from the font at the size of the scripts | For every nucleus, taken in WebKit from the font at the size of the nucleus |
+| Operator characters | Centered on the math axis in every style | Centered only as a large operator in display style |
+| Radical signs | A sign taller than the radicand needs splits its extra room above and below the radicand, so the rule sits at the sign's top | The rule sits the gap above the radicand, and the sign reaches below it |
+| Accent height | Lowered by the smaller of the base's height and `AccentBaseHeight`, so an accent sits just over a lowercase letter | On top of the base |
+| Accent position | The accent's top accent attachment over its character's, with a spacing accent such as `^` drawn as its combining mark, such as U+0302, as unicode-math draws it | Centered over the base, in the character that the MathML holds |
+| Scripts of an accented character | Attached to the character, so the accent does not raise a superscript | Attached to the accented base |
+| Limits | The font's limit gaps under and over every op atom, such as `lim` and the base of `\overset` | The limit gaps under and over a large operator, and the underbar and overbar gaps elsewhere |
 
-The web's MathML follows TeX where the difference shows, as [Drawing](#drawing) describes.
+The web's MathML follows TeX in the first three rows, as [Drawing](#drawing) describes. The browser decides the other rows, which MathML has no attribute for. The web and the native platforms can therefore place a script or the letter after an italic one a few hundredths of an em apart, a limit or a radical's rule up to half an em apart, and an accent half an em apart. WebKit showed each of the other rows on 2026-12-17, as [Tests](#tests) describes.
 
 ### Fonts and glyphs
 
-read-fonts parses the MATH table since version 0.45.0, including constants, italics correction, top accent attachment, math kerning and glyph assemblies, and the engine design already brings it into the layout crate (read-fonts 0.47.0, read 2026-12-15). HarfRust has no math API (HarfRust 0.16.2, read 2026-12-15), so the module picks size variants and builds assemblies itself. It still uses HarfRust for the `ssty`, `dtls` and `flac` features and for the text of `\text`, which shapes with the paragraph's text font and its fallback, so `\text{если}` reads like the text around it. The text of a `\text` is an isolate of its own inside the formula, whose direction comes from its first strong character.
+read-fonts parses the MATH table since version 0.45.0, including constants, italics correction, top accent attachment, math kerning and glyph assemblies, and the engine design already brings it into the layout crate (read-fonts 0.47.0, read 2026-12-15). The module reads no math kerning, because TeX's rules have no step for it and MathML Core's layout of scripts does not read it either (2026-12-17). HarfRust has no math API (HarfRust 0.16.2, read 2026-12-15), so the module picks size variants and builds assemblies itself. It still uses HarfRust for the `ssty`, `dtls` and `flac` features, for the name of an operator such as `\sin`, whose letters shape as one run with the font's `math` script, and for the text of `\text`, which shapes with the paragraph's text font and its fallback, so `\text{если}` reads like the text around it. The text of a `\text` is an isolate of its own inside the formula, whose direction comes from its first strong character.
 
 A Latin letter or a lowercase Greek letter maps to its italic character in the Mathematical Alphanumeric Symbols, and digits and uppercase Greek stay upright, as in TeX. `\mathbb`, `\mathbf` and the other alphabets map to theirs. The holes in that block map to Letterlike Symbols, as Unicode assigns them, such as U+210E for an italic h and U+211D for `\mathbb{R}`. The eight styles of TeX, display, text, script and scriptscript, each normal or cramped, set the size. The script sizes come from the font's `ScriptPercentScaleDown` and `ScriptScriptPercentScaleDown`, which are 70 and 55 percent in STIX Two Math, with `ssty` variants. Each size is a font instance of the math font, which the font provider serves like any other font.
 
@@ -379,7 +387,7 @@ Math sits at the size of its text times the ratio of the text font's x-height to
 
 ### Output
 
-Layout gives a box with a width, a height above the baseline, a depth below it and an italics correction, and the glyphs, rules and strokes inside it.
+Layout gives a box with a width, a height above the baseline and a depth below it, and the glyphs, rules and strokes inside it.
 
 - The glyphs of each font instance and text style form a run whose glyphs have vertical offsets.
 - Fraction bars, the bars of radicals, `\overline`, `\underline`, rules in arrays and the frame of `\boxed` are rectangles of the rule kind.
@@ -455,7 +463,14 @@ iOS draws a formula with no path of its own. Its glyphs come from the shared atl
 
 The web keeps its text in the DOM, so it draws no display list. The math crate, compiled to WebAssembly with the core, writes MathML Core for each formula, with `display="block"` for display math and the TeX source in an `annotation` with the encoding `application/x-tex`, as KaTeX writes it (KaTeX 0.19.1, 2026-12-15). Chrome, Edge, Firefox and Safari render MathML Core (2026-12-15).
 
-The MathML follows TeX where the two differ. Each `mo` carries its `form` and the `lspace` and `rspace` that TeX's table gives it, and an element deeper than scriptscript carries `scriptlevel="2"`, so the browser stops shrinking where TeX does. MathML Core has no `menclose`, `mlabeledtr`, `columnalign` or `rowlines` (2026-12-15), so the writer uses the CSS that Core allows on its elements. `\boxed` is an `mrow` with a border and padding, `\hline` and the rules of an `array` are borders of its `mtd` cells, a column's alignment is the `text-align` of its cells, and `\overline` is a border over its base. A display with a tag is an `mtable` as wide as the display, with an empty cell of half its width before each row and the tag in a cell of half its width after it, as Temml writes it ([`buildMathML.js`](https://github.com/ronkok/Temml/blob/abf3a71247c3b7a7469f533da7025c5dfa6b7056/src/buildMathML.js), read 2026-12-17). WebKit lays out no CSS grid or flex on MathML, and Chrome stretches the table only when the `math` element is a CSS block (Chrome 159 and WebKit 22625, 2026-12-17). Inside a flex or grid item WebKit keeps the table narrow, so there the tag sits right after the formula. Temml draws `\overline` as a border in Chrome and WebKit too, because WebKit leaves a gap between a stretched `mo` and its base. A prime stays on the baseline after its base, because Unicode's prime characters already sit high, and a wide accent such as `\widehat` is the combining mark that math fonts give wider variants.
+The MathML follows TeX where the two differ. Each `mo` carries its `form` and the `lspace` and `rspace` that TeX's table gives it, and an element deeper than scriptscript carries `scriptlevel="2"`, so the browser stops shrinking where TeX does. MathML Core has no `menclose`, `mlabeledtr`, `columnalign` or `rowlines` (2026-12-15), so the writer uses the CSS that Core allows on its elements.
+
+- `\boxed` is an `mrow` with a border and padding.
+- `\hline` and the rules of an `array` are borders of its `mtd` cells, and a column's alignment is the `text-align` of its cells.
+- `\overline` and `\underline` are borders over and under their base, with the overbar and underbar gap and thickness of the font.
+- A fraction has TeX's null delimiter space of 0.12 em as padding on each side.
+
+A display with a tag is an `mtable` as wide as the display, with an empty cell of half its width before each row and the tag in a cell of half its width after it, as Temml writes it ([`buildMathML.js`](https://github.com/ronkok/Temml/blob/abf3a71247c3b7a7469f533da7025c5dfa6b7056/src/buildMathML.js), read 2026-12-17). WebKit lays out no CSS grid or flex on MathML, and Chrome stretches the table only when the `math` element is a CSS block (Chrome 159 and WebKit 22625, 2026-12-17). Inside a flex or grid item WebKit keeps the table narrow, so there the tag sits right after the formula. Temml draws `\overline` as a border in Chrome and WebKit too, because WebKit leaves a gap between a stretched `mo` and its base. A prime stays on the baseline after its base, because Unicode's prime characters already sit high, and a wide accent such as `\widehat` is the combining mark that math fonts give wider variants.
 
 MathML Core never breaks a line of math ([MathML Core](https://w3c.github.io/mathml-core/), read 2026-12-15), so the web splits an inline formula into one `math` element for each piece, as MathJax 4 does (2026-12-15). A `wbr` between pieces marks each break opportunity, the explicit `form` keeps an operator at the edge of a piece infix, and one left-to-right isolate holds all the pieces. The pieces are hidden from assistive technology. One complete `math` element for the formula, which only assistive technology reads, stands beside them, outside the selection, so a copy never holds the formula twice. A display formula sits in a container that scrolls sideways. The web tests copy across formulas and the text around them in Chrome, Firefox and Safari.
 
@@ -541,11 +556,40 @@ Every example also streams in every split into appends and must give the model o
 
 A corpus of formulas written for the repository uses every command of each tier, the letters that map to Letterlike Symbols, and letters that the math font lacks. For each formula, every prefix must parse and lay out without a panic, and the layout of the whole formula while open must equal its layout once closed when nothing was missing, apart from a trailing bin atom and the position of an open display. A generator of TeX tokens fuzzes the math crate and the layout module at each limit and one past it, and checks that a formula past a limit shows as its source and stays so. A shorter prefix can go past a limit that a longer one stays within, because a later character can change what an earlier one means, as `\e` in a subscript is a command and `\end` is not, so the core keeps the formula as its source rather than relying on the crate to stay past the limit. `make fuzz-math` holds the crate's half and runs every night.
 
-Golden tests check layout in three ways.
+Golden tests check layout in two ways.
 
-- The Rust tests lay out the corpus with STIX Two Math build 171, which `make` downloads at its pinned SHA-256, and compare the box of every part that MathML gives an element of its own, such as a token, a fraction, a radical or a script, with committed reference boxes, within one hundredth of an em. A script creates the references from the boxes that Firefox and Chromium give to the matching elements of the math crate's MathML in the same font, and a reviewer checks each difference between the two browsers before it is committed. The MathML follows TeX where the two differ, so a difference beyond the tolerance is a defect on one side.
-- The Rust tests also draw each display list into an image with a rasterizer that only tests use, and compare it with a committed reference that a reviewer checked against both browsers' rendering of the same MathML. This comparison covers what has no element of its own, such as a fraction bar, the parts of an assembly and a diagonal stroke.
-- The iOS pixel tests draw the corpus through the renderer that ships math and compare with references named by simulator and runtime, as [Testing.md](Testing.md#test-categories) requires.
+The Rust tests lay out a list of formulas with STIX Two Math build 171, which `make` downloads at its pinned SHA-256, and compare each with WebKit's rendering of the math crate's MathML in the same font. They compare these measurements, each within 0.002 em.
+
+- The width of each formula.
+- The size of every glyph.
+- The horizontal step from each glyph's origin to the next one's.
+- The top and bottom of each token's ink, where a token is the MathML element that holds a glyph's character.
+- The edges of each rule that the page can work out.
+
+Each difference beyond that is listed in the test with its size and its reason, so a reviewer reads every new one. The reasons are the rows of the table in [Layout](#layout) that the browser decides and these seven others.
+
+- Script styles take the font's `ssty` alternates, which WebKit does not apply.
+- An accented character takes the font's `dtls` form, such as `i` without its dot, which WebKit does not apply.
+- An accent over a base taller than the font's `FlattenedAccentBaseHeight` takes its `flac` form, which WebKit does not apply.
+- The module shapes an operator name with the `math` script, without WebKit's Latin kerning.
+- The MathML writes `\,` in an operator name as the thin space character U+2009, which STIX Two Math draws 0.042 em narrower than TeX's thin space.
+- The border that draws an overline in the MathML leaves the font's `OverbarExtraAscender` out of the overline's height.
+- WebKit fits the box of a combining mark, which has no advance, to its ink, so the page measures the left of the ink as the mark's origin.
+
+A rule has no element of its own, so the page works out its edges from the element that draws it, such as the border of an overline or the axis and thickness of a fraction's bar. The test leaves out the glyph of a radical sign, because TeX and MathML Core size and place it by different rules, which the rule over the radicand shows.
+
+The iOS pixel tests draw the corpus through the renderer that ships math and compare with references named by simulator and runtime, as [Testing.md](Testing.md#test-categories) requires. They hold the only image references.
+
+`make math-references` measures the same page in three builds of Playwright 1.66.0, which are WebKit build 2405 with WebKit 627.1.10, Firefox build 1586 with Firefox 162 and the Chromium headless shell build 1259 with Chrome 160 (2026-12-17). The test holds the layout to WebKit and prints what Gecko and Chromium measure beside each difference that is not listed yet, so a difference where Gecko draws a glyph apart from WebKit gets a look before it is listed. TeX's rule decides either way. Firefox started from a terminal on macOS 27 cannot open its folder in Application Support and exits with "Could not find profile folder" ([bug 2078511](https://bugzilla.mozilla.org/show_bug.cgi?id=2078511), open on 2026-12-17), so the target gives it folders of its own through `MOZ_APP_DATA` and `MOZ_LOCAL_APP_DATA`.
+
+The engines box a token differently. WebKit fits the box to the ink, Gecko stretches it over the font's ascent and descent, and Chromium's box of 𝑓 ends on the baseline though the glyph descends below it, so the test leaves Chromium's vertical positions out. Chromium also draws an operator's `lspace` outside its box, which the page allows for. Beyond the boxes, the engines part in these ways (2026-12-17).
+
+- The layout and Gecko shape scripts with the font's `ssty` alternates and WebKit does not, so WebKit's scripts are narrower. Gecko leaves out the alternate of `=` and every alternate under `\scriptstyle` and `\scriptscriptstyle`.
+- Gecko adds a sixth of an em before a fraction, even at the start of a formula, and after an upright letter or an operator name, beyond the spacing that the MathML gives.
+- Gecko adds after 𝑉 about the italic correction that TeX adds, but none after 𝑓, and moves 𝐴 right by 0.062 em.
+- Gecko agrees with WebKit on most rules where TeX and MathML Core part, such as the baseline drops of scripts and the operator axis. It follows TeX where WebKit does not in the gap above the limit under `\lim` in display style, the height of the label over `\xrightarrow`, and the size of the delimiters around an inline fraction or `\binom`.
+- Chromium draws `\sqrt{a}` 0.418 em wider than WebKit and Gecko do, and puts 0.276 em more before the a of `\left( a \right)`.
+- Gecko and Chromium give a combining mark, such as the slash of `\not V`, the left of its whole cluster, so the page cannot place the mark in them.
 
 The geometry tests cover these cases.
 

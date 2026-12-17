@@ -26,7 +26,7 @@
 //!     })
 //!     .collect();
 //! assert_eq!(classes, [Class::Ord, Class::Bin, Class::Ord]);
-//! assert!(formula.to_mathml()?.contains("<mfrac>"));
+//! assert!(formula.to_mathml()?.contains("<mfrac"));
 //! # Ok::<(), rork_markdown_math::LimitError>(())
 //! ```
 

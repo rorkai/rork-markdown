@@ -1,0 +1,164 @@
+$a$
+$amn$
+$f$
+$fa$
+$Vg$
+$a + c$
+$a - c \times e$
+$a = c$
+$a \le c \ge e$
+$a, c; e$
+$(a)$
+$[a] \{c\}$
+$-a$
+$a + -c$
+$a = +c$
+$(-a)$
+$a, -c$
+$a \to c$
+$a : c$
+$3.14$
+$1{,}000$
+$123 + 45$
+$\alpha\gamma\mu\pi$
+$\Gamma\Delta\Omega$
+$\mathbf{a}\mathrm{c}\mathit{e}$
+$\mathbb{R}\mathcal{A}\mathfrak{g}$
+$\boldsymbol{\alpha}$
+$\mathrm{d}a$
+$a^2$
+$a_n$
+$a_n^2$
+$a^{mn}_{pq}$
+$a^{m+n}$
+$a_{m=n}$
+$a^{2^m}$
+$a_{n_m}$
+$a_{n^2}$
+$a^{-1}$
+$e^{-a^2}$
+$f^2$
+$f_n$
+$f_n^2$
+$V^2$
+$P_n$
+$(a)^2$
+${a+c}^2$
+${a}^2$
+$a'$
+$a''$
+$a'''$
+$f'$
+$f''(a)$
+$a'^2$
+$a'_n$
+$\sum a$
+$\sum_n a$
+$\sum_{n=1}^m a$
+$\int a$
+$\int_0^1 a$
+$\oint_C a$
+$\prod_m p$
+$\sin a$
+$\sin^2 a$
+$\log_2 n$
+$\lim_n a$
+$\max_{m} a$
+$\operatorname{rank} A$
+$\operatorname{arg\,max} a$
+$a\,c\:e\;g\!m\ n~o$
+$a\quad c\qquad e$
+$a\hspace{1em}c\kern2pt e\mkern18mu g$
+$1\hspace{1ex}2\hspace{1pc}3\hspace{0.1in}4\hspace{1cm}5$
+$a\phantom{mn}c$
+$a\hphantom{mn}c$
+$a\vphantom{\int}c$
+$a \neq c$
+$a \not= c$
+$a \notin A$
+$\displaystyle a^2 + c$
+$a + \scriptstyle c + e$
+$\scriptscriptstyle a + c$
+$a^{\displaystyle m}$
+$a \foo c$
+$a } c$
+$$a$$
+$$a^2_n$$
+$$\int a$$
+$$\int'_i a$$
+$$\int_0^1 a$$
+$$\oint_C a$$
+$$\sum\nolimits_{n=1}^m a$$
+$$\textstyle\int_0^1 a$$
+${f}^2$
+${{f}}^2$
+$\not V^2$
+${V}_n$
+$a^{}c$
+$V_n$
+$\frac{a}{c}$
+$$\frac{a}{c}$$
+$\frac{a+c}{m}$
+$$\frac{a+c}{m}$$
+$\tfrac{a}{c}$
+$\dfrac{a}{c}$
+$\frac{1}{2}$
+$a^{\frac{1}{2}}$
+$\frac{\frac{a}{c}}{e}$
+$$\frac{a^2}{c_n}$$
+$\frac{a}{c}^2$
+$a \over c$
+$\genfrac{}{}{0pt}{}{a}{c}$
+$$\genfrac{}{}{0pt}{}{a}{c}$$
+$\genfrac{}{}{2pt}{}{a}{c}$
+$\sqrt{a}$
+$$\sqrt{a}$$
+$\sqrt{A}$
+$\sqrt{g}$
+$\sqrt{a+c}$
+$\sqrt{\frac{a}{c}}$
+$$\sqrt{\frac{a}{c}}$$
+$\sqrt[3]{a}$
+$\sqrt[n]{a}$
+$a^{\sqrt{c}}$
+$\sqrt{\sqrt{a}}$
+$\hat{a}$
+$\bar{a}$
+$\vec{a}$
+$\dot{a}$
+$\ddot{a}$
+$\tilde{a}$
+$\check{a}$
+$\breve{a}$
+$\acute{a}$
+$\grave{a}$
+$\mathring{a}$
+$\dddot{a}$
+$\hat{A}$
+$\hat{f}$
+$\dot{i}$
+$\hat{a}^2$
+${\hat{a}}^2$
+$\hat{a}_n$
+$\bar{a+c}$
+$\vec{AL}$
+$\frac{\vec{AB}}{c}$
+$\overline{a}$
+$\overline{A}$
+$\overline{a+c}$
+$\overline{a}^2$
+$\underline{a}$
+$\underline{g}$
+$$\sum_{n=1}^{m} a$$
+$$\sum_{n} a$$
+$$\sum^{m} a$$
+$\sum\limits_{n=1}^{m} a$
+$$\prod_{n} a$$
+$$\int\limits_0^1 a$$
+$$\lim_{n \to \infty} a$$
+$$\max_{n} a$$
+$\overset{a}{=}$
+$\overset{1}{V}$
+$\underset{a}{=}$
+$\stackrel{a}{=}$
+$$\bigcup_{n} A$$
