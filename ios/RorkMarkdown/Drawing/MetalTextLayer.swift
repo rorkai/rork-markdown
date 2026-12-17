@@ -221,7 +221,8 @@ package final class MetalTextLayer: CAMetalLayer {
     ///
     /// The copy never draws with Metal. It keeps the content that the layer last drew, so
     /// ``render(in:)`` of the copy draws that text. If new content waits for the layer's next
-    /// drawable, ``render(in:)`` of the layer draws that content instead.
+    /// drawable, ``render(in:)`` of the layer draws that content instead, unless a new frame
+    /// waits too and the layer has a transform or flipped geometry.
     package override init(layer: Any) {
         state = nil
         let content = (layer as? MetalTextLayer)?.drawing.withLock { $0.content }
@@ -424,15 +425,15 @@ package final class MetalTextLayer: CAMetalLayer {
     /// it instead. A snapshot of the superlayer then shows the text where the next drawable puts
     /// it, and a context that covers only the layer's bounds can miss the text.
     ///
-    /// If the layer has a transform, where setting ``frame`` puts it depends on the transform.
-    /// So while a new frame waits, the method draws the content that the layer last drew, at
-    /// the bounds.
+    /// If the layer has a transform or flipped geometry, where its content lands after setting
+    /// ``frame`` depends on them. So while a new frame waits, the method draws the content that
+    /// the layer last drew, at the bounds.
     package override func render(in ctx: CGContext) {
         let drawing = drawing.withLock { $0 }
         var content = drawing.pendingContent ?? drawing.content
         var area = bounds
         if let pendingFrame = drawing.pendingFrame?.frame {
-            if CATransform3DIsIdentity(transform) {
+            if CATransform3DIsIdentity(transform), !isGeometryFlipped {
                 let frame = frame
                 area.origin.x += pendingFrame.minX - frame.minX
                 area.origin.y += pendingFrame.minY - frame.minY
@@ -476,9 +477,10 @@ package final class MetalTextLayer: CAMetalLayer {
     /// So if this call presents a drawable, the next time Core Animation displays the layer in a
     /// commit, the layer leaves the frame and content that wait for the following commit. Until
     /// that display, the layer stays out of the pool, and a second call presents nothing.
-    /// ``render(in:)`` still draws the frame and content that wait. Core Animation calls ``display()`` itself while it commits. In a scroll and a
-    /// stream in the benchmark app on the simulator, it displayed the layer 92 times and never
-    /// called this method (2026-12-17).
+    /// Meanwhile ``render(in:)`` draws the frame and content that wait, unless the layer has a
+    /// transform or flipped geometry, as that method describes. Core Animation calls
+    /// ``display()`` itself while it commits. In a scroll and a stream in the benchmark app on
+    /// the simulator, it displayed the layer 92 times and never called this method (2026-12-17).
     ///
     /// If the layer needs display, call this method on the main thread, as ``display()``
     /// requires.
