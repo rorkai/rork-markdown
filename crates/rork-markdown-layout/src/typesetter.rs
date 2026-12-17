@@ -780,7 +780,7 @@ impl Typesetter {
                 index = self.endable[index];
                 continue;
             }
-            if self.ends_before_fitting_tab(text, fonts, start, index, style.width)? {
+            if self.ends_before_fitting_tab(text, fonts, start, (index, length), style.width)? {
                 index += 1;
                 continue;
             }
@@ -845,15 +845,16 @@ impl Typesetter {
     }
 
     /// Returns whether the line from `start` ends at the break opportunity at `index` before a
-    /// tab whose stop fits `width` after the line, where TextKit 2 does not end a line unless
-    /// UAX #14 lets it. A line whose measured width is not exact is checked again with its own
-    /// glyphs, as [`Self::fits_by_own_glyphs`] checks it.
+    /// tab whose stop fits `width` after the line, together with the marks that stay with the tab,
+    /// as [`Analysis::keeps_with_tab`] tells, where TextKit 2 does not end a line unless UAX #14
+    /// lets it. The text is `length` long. A line whose measured width is not exact is checked
+    /// again with its own glyphs, as [`Self::fits_by_own_glyphs`] checks it.
     fn ends_before_fitting_tab(
         &mut self,
         text: &str,
         fonts: &[FontInstance],
         start: u32,
-        index: usize,
+        (index, length): (usize, u32),
         width: f32,
     ) -> Result<bool, Error> {
         let Some(&opportunity) = self.analysis.break_opportunities().get(index) else {
@@ -862,9 +863,13 @@ impl Typesetter {
         if !opportunity.before_tab || width == f32::INFINITY {
             return Ok(false);
         }
+        let mut content_end = opportunity.offset + 1;
+        if self.analysis.keeps_with_tab(content_end) {
+            content_end = self.next_grapheme_boundary(content_end, length);
+        }
         let through = LineEnd {
-            end: opportunity.offset + 1,
-            content_end: opportunity.offset + 1,
+            end: content_end,
+            content_end,
         };
         let (fit, exact) = self.fits(text, fonts, start, through, width)?;
         if exact {
@@ -1879,7 +1884,7 @@ impl Typesetter {
                     .boundaries
                     .get(next)
                     .map_or(limit, |boundary| boundary.offset.min(limit));
-            } else if self.analysis.is_grapheme_boundary(offset) {
+            } else if self.ends_cluster(offset) {
                 break;
             } else {
                 offset = self.next_grapheme_boundary(offset, limit);
@@ -1888,12 +1893,19 @@ impl Typesetter {
         offset
     }
 
-    /// Returns the first grapheme cluster boundary after `offset`, or `limit` when none comes
-    /// before it.
+    /// Returns the first grapheme cluster boundary after `offset` that [`Self::ends_cluster`]
+    /// lets a line end at, or `limit` when none comes before it.
     fn next_grapheme_boundary(&self, offset: u32, limit: u32) -> u32 {
         (offset + 1..limit)
-            .find(|&offset| self.analysis.is_grapheme_boundary(offset))
+            .find(|&offset| self.ends_cluster(offset))
             .unwrap_or(limit)
+    }
+
+    /// Returns whether a line that breaks inside a word can end at `offset`, which it can at a
+    /// grapheme cluster boundary other than one before a mark that stays with a tab, as
+    /// [`Analysis::keeps_with_tab`] tells.
+    fn ends_cluster(&self, offset: u32) -> bool {
+        self.analysis.is_grapheme_boundary(offset) && !self.analysis.keeps_with_tab(offset)
     }
 
     /// Returns whether the line from `start` to `end` draws the soft hyphen before `end` as a

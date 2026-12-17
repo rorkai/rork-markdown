@@ -112,6 +112,7 @@ pub struct Analysis {
     level_runs: Vec<LevelRun>,
     script_runs: Vec<ScriptRun>,
     grapheme_boundaries: Vec<u64>,
+    tab_marks: Vec<u64>,
 }
 
 impl Analysis {
@@ -167,10 +168,15 @@ impl Analysis {
     /// no grapheme clusters and so no boundaries.
     #[must_use]
     pub fn is_grapheme_boundary(&self, offset: u32) -> bool {
-        let word = usize::try_from(offset / 64).unwrap_or(usize::MAX);
-        self.grapheme_boundaries
-            .get(word)
-            .is_some_and(|bits| bits & (1 << (offset % 64)) != 0)
+        has_bit(&self.grapheme_boundaries, offset)
+    }
+
+    /// Whether a mark that UAX #14 keeps with the tab before it starts at `offset`, as U+17B6
+    /// after a tab does. A grapheme cluster starts there, but Core Text holds the mark in the
+    /// tab's cluster, and TextKit 2 never ends a line before it, even where the tab and the mark
+    /// overflow the line together.
+    pub(crate) fn keeps_with_tab(&self, offset: u32) -> bool {
+        has_bit(&self.tab_marks, offset)
     }
 
     /// Adds the character in `character`, of the paragraph that starts at `paragraph_start`, to
@@ -213,11 +219,28 @@ impl Analysis {
         }
     }
 
-    fn mark_grapheme_boundary(&mut self, offset: u32) {
-        let word = usize::try_from(offset / 64).unwrap_or(usize::MAX);
-        if let Some(bits) = self.grapheme_boundaries.get_mut(word) {
-            *bits |= 1 << (offset % 64);
+    /// Marks the start of a grapheme cluster at `offset`, and of a mark that stays with the tab
+    /// before it when `with_tab` is set, as [`Self::keeps_with_tab`] reads it.
+    fn mark_grapheme_boundary(&mut self, offset: u32, with_tab: bool) {
+        set_bit(&mut self.grapheme_boundaries, offset);
+        if with_tab {
+            set_bit(&mut self.tab_marks, offset);
         }
+    }
+}
+
+/// Returns whether `bits`, a bit for each byte offset of the text, has the bit of `offset` set.
+fn has_bit(bits: &[u64], offset: u32) -> bool {
+    let word = usize::try_from(offset / 64).unwrap_or(usize::MAX);
+    bits.get(word)
+        .is_some_and(|bits| bits & (1 << (offset % 64)) != 0)
+}
+
+/// Sets the bit of `offset` in `bits`, a bit for each byte offset of the text.
+fn set_bit(bits: &mut [u64], offset: u32) {
+    let word = usize::try_from(offset / 64).unwrap_or(usize::MAX);
+    if let Some(bits) = bits.get_mut(word) {
+        *bits |= 1 << (offset % 64);
     }
 }
 
@@ -292,8 +315,10 @@ impl Analyzer {
         analysis.level_runs.clear();
         analysis.script_runs.clear();
         analysis.grapheme_boundaries.clear();
+        analysis.tab_marks.clear();
         if !text.is_empty() {
             analysis.grapheme_boundaries.resize(text.len() / 64 + 1, 0);
+            analysis.tab_marks.resize(text.len() / 64 + 1, 0);
         }
         let mut start = 0;
         while start < text.len() {
@@ -301,7 +326,7 @@ impl Analyzer {
             self.analyze_paragraph(text, start..end, &options, analysis);
             start = end;
         }
-        analysis.mark_grapheme_boundary(byte_offset(text.len()));
+        analysis.mark_grapheme_boundary(byte_offset(text.len()), false);
         Ok(())
     }
 
@@ -367,12 +392,13 @@ impl Analyzer {
             let class = line_breaks.get(character);
             let complex_context = class == LineBreak::ComplexContext;
             let resolved = resolved_class(character, class);
+            let with_tab = after_tab && resolved == LineBreak::CombiningMark;
             if start > 0 {
                 let kept_together =
                     after_hangul_cluster && hangul || after_complex_context && complex_context;
                 let wraps = grapheme_start
                     && (after_tab && breaks_after_tab(character, resolved)
-                        || !(kept_together || after_tab && resolved == LineBreak::CombiningMark)
+                        || !(kept_together || with_tab)
                             && info.is_some_and(|info| info.is_soft_wrap_opportunity()));
                 let mandatory = mandatory_at == Some(offset);
                 let tab = grapheme_start && character == '\t';
@@ -383,14 +409,14 @@ impl Analyzer {
                 after_hangul_cluster = hangul;
             }
             after_complex_context = complex_context;
-            after_tab = character == '\t' || after_tab && resolved == LineBreak::CombiningMark;
+            after_tab = character == '\t' || with_tab;
             let next = characters.peek().map(|&(_, next)| next);
             if ends_line(character, next) {
                 mandatory_at = Some(end);
             }
 
             if grapheme_start {
-                analysis.mark_grapheme_boundary(offset);
+                analysis.mark_grapheme_boundary(offset, with_tab);
                 cluster_start = offset;
                 cluster_has_script = false;
             }
