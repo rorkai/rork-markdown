@@ -1,7 +1,8 @@
 //! Math typesetting, which turns the math list of a formula into placed glyphs by the rules of
 //! Appendix G of The `TeXbook`.
 //!
-//! [`MathFont`] reads a math font's OpenType `MATH` table once, and [`MathFont::lay_out`]
+//! [`MathFont`] reads a math font's OpenType `MATH` table once when it converts from a
+//! [`Font`], and [`MathFont::lay_out`]
 //! typesets one [`Formula`] at a point size into a [`FormulaLayout`]. The table supplies the font
 //! parameters that TeX reads from its math fonts, the italic corrections and the larger variants
 //! of operators. Each glyph sits at one of three sizes, which [`MathSize`] names, so a renderer
@@ -27,9 +28,15 @@
 //! kerning. An item that the math list marks as misplaced or undefined shows its source in
 //! upright letters of the math font, which a renderer draws in the error style.
 //!
-//! Fractions, radicals, accents, rules over and under a subformula, delimiters that grow, text,
-//! frames, alignments, tags and scripts above and below an operator are not typeset yet, so
-//! [`MathFont::lay_out`] returns [`Error::Unsupported`] for a formula that holds one.
+//! [`MathFont::lay_out`] returns [`Error::Unsupported`] for a formula that holds something that
+//! the module does not typeset yet.
+//!
+//! - Fractions, radicals and accents
+//! - Rules over and under a subformula
+//! - Scripts above and below an operator
+//! - Delimiters that grow
+//! - Text, frames, alignments and tags
+//! - A character that the math font lacks, which needs fallback to other fonts
 
 mod boxes;
 mod parameters;
@@ -101,10 +108,12 @@ pub struct MathGlyph {
 pub enum Error {
     /// The font has no `MATH` table that can be read.
     MissingMathTable,
-    /// The point size is negative or not finite.
+    /// The point size is negative or not finite, or so large that a length of the layout
+    /// overflows `f32`.
     InvalidPointSize,
     /// The formula holds an item that this module does not typeset yet, whose range of the source
-    /// in bytes this gives.
+    /// in bytes this gives. A tag gives the range of the whole formula, because the math list
+    /// keeps no range for it.
     Unsupported(Range<usize>),
     /// The math font could not shape a character, as [`shape::shape`] describes.
     Shaping(shape::Error),
@@ -140,17 +149,21 @@ impl From<shape::Error> for Error {
     }
 }
 
-impl MathFont {
-    /// Reads the `MATH` table of `font`, which every formula that this value typesets uses.
+impl TryFrom<Font> for MathFont {
+    type Error = Error;
+
+    /// Reads the `MATH` table of `font`, which every formula that the math font typesets uses.
     ///
     /// # Errors
     ///
     /// Returns [`Error::MissingMathTable`] when the font has no `MATH` table or its constants
     /// cannot be read.
-    pub fn new(font: Font) -> Result<Self, Error> {
+    fn try_from(font: Font) -> Result<Self, Error> {
         Self::read(font)
     }
+}
 
+impl MathFont {
     /// Returns the point size of the instance of the math font that draws glyphs of `size`, for
     /// formulas that [`MathFont::lay_out`] typesets at `point_size`.
     #[must_use]
@@ -166,7 +179,8 @@ impl MathFont {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::InvalidPointSize`] when `point_size` is negative or not finite,
+    /// Returns [`Error::InvalidPointSize`] when `point_size` is negative or not finite, or a
+    /// length of the layout overflows `f32`,
     /// [`Error::Unsupported`] when the formula holds an item that this module does not typeset
     /// yet, and [`Error::Shaping`] when the math font cannot shape one of its characters.
     pub fn lay_out(&self, formula: &Formula, point_size: f32) -> Result<FormulaLayout, Error> {

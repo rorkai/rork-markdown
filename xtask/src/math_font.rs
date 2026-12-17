@@ -41,7 +41,7 @@ pub fn read(path: &str) -> Result<MathFontFile, String> {
         .units_per_em();
     let font = Font::from_tables(move |tag| tables.get(&tag).cloned())
         .map_err(|error| format!("{path} cannot be read as a font: {error}"))?;
-    let math = MathFont::new(font).map_err(|error| format!("{path}: {error}"))?;
+    let math = MathFont::try_from(font).map_err(|error| format!("{path}: {error}"))?;
     let model =
         model::Font::new(bytes, 0).ok_or_else(|| format!("{path} cannot be read as a font"))?;
     Ok(MathFontFile {

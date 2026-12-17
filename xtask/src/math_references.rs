@@ -3,15 +3,18 @@
 //!
 //! The run serves one page and the math font from a local HTTP server, starts the browser on the
 //! page and waits for the page to send back its measurements. The page renders each formula with
-//! the font at 1,000 pixels to the em, so a layout unit of the browser is far below the precision
-//! that the file keeps. A display formula renders inline in display style, which leaves its
-//! baseline on the line of a marker that measures it.
+//! the font at 1,000 points, so a layout unit of the browser is far below the precision that the
+//! file keeps. A display formula renders inline in display style, which leaves its baseline on
+//! the line of a marker that measures it.
 //!
 //! The file that the run writes starts with the browser's user agent. Each formula follows as its
-//! line of the formula list, then its box and one line for each character that the browser draws.
-//! A box line holds the width, height and depth of the `math` element, and a glyph line holds the
-//! character's code point, the x of its origin from the left edge of the box, the y of its
-//! baseline below the formula's baseline and its font size, all in ems of the formula's font
+//! line of the formula list, then a `box` line with the width, height and depth of the `math`
+//! element. Each token element that draws characters, such as an `mi` or an `mo`, follows with a
+//! `glyph` line for each of its characters and then an `ink` line. A `glyph` line holds the
+//! character's code point, the x of its origin from the left edge of the box and its font size.
+//! An `ink` line holds the top and the bottom of the token's box, measured downward from the
+//! formula's baseline, which WebKit fits to the token's ink and for some tokens stretches to the
+//! baseline. Every length is in ems of the formula's font
 //! size. The invisible operators U+2061 to U+2064 draw nothing, so they have no line.
 
 use std::collections::HashMap;

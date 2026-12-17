@@ -70,3 +70,6 @@ $$\textstyle\int_0^1 a$$	x of glyph 2	+0.2300	italic correction
 $$\textstyle\int_0^1 a$$	y of glyph 0	-0.0075	operator axis
 $$\textstyle\int_0^1 a$$	y of glyph 1	-0.0555	drop size, operator axis
 $$\textstyle\int_0^1 a$$	y of glyph 2	-0.0765	drop size, operator axis
+${f}^2$	width	+0.0200	italic correction
+${f}^2$	x of glyph 1	+0.0200	italic correction
+${f}^2$	y of glyph 1	+0.1210	character drops

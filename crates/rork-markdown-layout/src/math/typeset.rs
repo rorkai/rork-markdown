@@ -1,10 +1,11 @@
 //! The rules of Appendix G of The `TeXbook` that turn a math list into a box.
 
+use std::collections::HashMap;
 use std::ops::Range;
 
 use read_fonts::tables::math::MathConstant;
 use rork_markdown_math::{
-    Atom, Class, Dimension, Formula, Item, ItemKind, Limits, Mode, Nucleus, Phantom,
+    Atom, Class, Dimension, Formula, Item, ItemKind, Limits, MathList, Mode, Nucleus, Phantom,
     PhantomDimensions, Style, Symbol, Unit,
 };
 
@@ -44,14 +45,29 @@ pub(super) fn typeset(
         source: formula.source(),
         point_size,
         shaped: Vec::new(),
+        texts: Default::default(),
     };
     let formula_box = typesetter.items(&formula.list().items, style)?;
-    Ok(FormulaLayout {
+    let layout = FormulaLayout {
         width: narrow(formula_box.width),
         height: narrow(formula_box.height),
         depth: narrow(formula_box.depth),
         glyphs: formula_box.into_glyphs(),
-    })
+    };
+    let finite = [layout.width, layout.height, layout.depth]
+        .into_iter()
+        .chain(
+            layout
+                .glyphs
+                .iter()
+                .flat_map(|glyph| [glyph.x, glyph.y, glyph.advance]),
+        )
+        .all(f32::is_finite);
+    if finite {
+        Ok(layout)
+    } else {
+        Err(Error::InvalidPointSize)
+    }
 }
 
 /// One of TeX's eight styles, which is one of its four styles, cramped or not.
@@ -95,6 +111,27 @@ struct Typesetter<'a> {
     source: &'a str,
     point_size: f64,
     shaped: Vec<ShapedGlyph>,
+    /// The texts that the formula shaped, for each of the three sizes, so a symbol that repeats
+    /// shapes once.
+    texts: [HashMap<String, ShapedText>; 3],
+}
+
+/// A text that the math font shaped at one size, without the sources of its glyphs.
+struct ShapedText {
+    glyphs: Vec<TextGlyph>,
+    width: f64,
+    height: f64,
+    depth: f64,
+    italic_correction: f64,
+}
+
+/// A glyph of a [`ShapedText`], placed from the text's origin.
+struct TextGlyph {
+    id: u16,
+    cluster: usize,
+    x: f64,
+    y: f64,
+    advance: f32,
 }
 
 impl Typesetter<'_> {
@@ -165,7 +202,7 @@ impl Typesetter<'_> {
         });
         let rest = superscript
             .and_then(|items| items.get(primes..))
-            .filter(|items| !items.is_empty());
+            .filter(|items| primes == 0 || !items.is_empty());
         if atom.subscript.is_none() || primes > 0 {
             nucleus.width += nucleus.italic_correction;
             nucleus.italic_correction = 0.0;
@@ -255,26 +292,38 @@ impl Typesetter<'_> {
         }
         let base_width = base.width;
         let italic_correction = base.italic_correction;
-        let mut scripted = MathBox::default();
+        let space = self.length(MathConstant::SpaceAfterScript, style);
+        let scripts_width = match (&subscript, &superscript) {
+            (Some(subscript), None) => subscript.width + space,
+            (None, Some(superscript)) => italic_correction + superscript.width + space,
+            (Some(subscript), Some(superscript)) => (subscript.width + space)
+                .max(italic_correction + superscript.width + space)
+                .max(0.0),
+            (None, None) => 0.0,
+        };
+        let mut scripted = MathBox::kern(base_width + scripts_width);
         scripted.place(base, 0.0, 0.0);
-        let mut width = base_width;
         if let Some(subscript) = subscript {
-            width = width.max(base_width + subscript.width);
             scripted.place(subscript, base_width, down);
         }
         if let Some(superscript) = superscript {
-            width = width.max(base_width + italic_correction + superscript.width);
             scripted.place(superscript, base_width + italic_correction, -up);
         }
-        scripted.width = width + self.length(MathConstant::SpaceAfterScript, style);
         Ok(scripted)
     }
 
     /// Typesets the nucleus of an atom, whose width leaves out its italic correction.
+    ///
+    /// A group that holds one ord atom of one symbol without scripts is that symbol, as TeX's
+    /// `math_group` makes it, so the symbol keeps its italic correction and its scripts shift as
+    /// a character's do.
     fn nucleus(&mut self, atom: &Atom, item: &Item, style: MathStyle) -> Result<MathBox, Error> {
         match &atom.nucleus {
             Nucleus::Symbol(symbol) => self.symbol(*symbol, atom.class, item.range.clone(), style),
-            Nucleus::List(list) => self.items(&list.items, style),
+            Nucleus::List(list) => match lone_character(list) {
+                Some((symbol, range)) => self.symbol(symbol, atom.class, range.clone(), style),
+                None => self.items(&list.items, style),
+            },
             Nucleus::Operator(list) => self.operator_name(&list.items, style),
             Nucleus::Phantom(phantom) => self.phantom(phantom, style),
             Nucleus::Undefined(range) => self.error(range.clone(), style),
@@ -430,8 +479,13 @@ impl Typesetter<'_> {
     /// Shapes `text` with the math font at `size` into a box whose height and depth are its ink.
     ///
     /// `sources` pairs the byte offset in `text` where each item's characters start with the
-    /// item's range of the formula's source, in increasing order. The box's italic correction is
-    /// that of its last glyph.
+    /// item's range of the formula's source, in increasing order. Each glyph takes the ranges of
+    /// every item that its cluster covers. The box's italic correction is that of its last glyph.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Unsupported`] with the item's range when the math font has no glyph for
+    /// one of the item's characters, because fallback to other fonts comes in a later step.
     fn text(
         &mut self,
         text: &str,
@@ -439,6 +493,82 @@ impl Typesetter<'_> {
         size: MathSize,
         error: bool,
     ) -> Result<MathBox, Error> {
+        let shaped = self.shaped_text(text, size)?;
+        let mut run = MathBox {
+            width: shaped.width,
+            height: shaped.height,
+            depth: shaped.depth,
+            italic_correction: shaped.italic_correction,
+            ..MathBox::default()
+        };
+        let glyphs = &shaped.glyphs;
+        let mut start = 0;
+        let mut first = 0;
+        while start < glyphs.len() {
+            let cluster = glyphs[start].cluster;
+            let end = glyphs[start..]
+                .iter()
+                .position(|glyph| glyph.cluster != cluster)
+                .map_or(glyphs.len(), |offset| start + offset);
+            let cluster_end = glyphs.get(end).map_or(text.len(), |glyph| glyph.cluster);
+            while sources
+                .get(first + 1)
+                .is_some_and(|(offset, _)| *offset <= cluster)
+            {
+                first += 1;
+            }
+            let mut last = first;
+            while sources
+                .get(last + 1)
+                .is_some_and(|(offset, _)| *offset < cluster_end)
+            {
+                last += 1;
+            }
+            let source = match (sources.get(first), sources.get(last)) {
+                (Some((_, first)), Some((_, last))) => first.start..last.end,
+                _ => Range::default(),
+            };
+            for glyph in &glyphs[start..end] {
+                if glyph.id == 0 {
+                    return Err(Error::Unsupported(source));
+                }
+                run.glyphs.push(PlacedGlyph {
+                    glyph: MathGlyph {
+                        id: glyph.id,
+                        size,
+                        x: 0.0,
+                        y: 0.0,
+                        advance: glyph.advance,
+                        error,
+                        source: source.clone(),
+                    },
+                    x: glyph.x,
+                    y: glyph.y,
+                });
+            }
+            start = end;
+        }
+        Ok(run)
+    }
+
+    /// Returns `text` shaped with the math font at `size`, which it shapes only the first time.
+    fn shaped_text(&mut self, text: &str, size: MathSize) -> Result<&ShapedText, Error> {
+        let index = match size {
+            MathSize::Text => 0,
+            MathSize::Script => 1,
+            MathSize::ScriptScript => 2,
+        };
+        if !self.texts[index].contains_key(text) {
+            let shaped = self.shape(text, size)?;
+            self.texts[index].insert(text.to_owned(), shaped);
+        }
+        self.texts[index]
+            .get(text)
+            .ok_or(Error::Unsupported(Range::default()))
+    }
+
+    /// Shapes `text` with the math font at `size`, with the font's `math` script.
+    fn shape(&mut self, text: &str, size: MathSize) -> Result<ShapedText, Error> {
         let points = self.points(size);
         let instance = FontInstance {
             font: self.font.font().clone(),
@@ -457,47 +587,35 @@ impl Typesetter<'_> {
             &properties,
             &mut self.shaped,
         )?;
-        let mut run = MathBox::default();
         let mut height = f64::NEG_INFINITY;
         let mut depth = f64::NEG_INFINITY;
         let mut pen = 0.0;
+        let mut glyphs = Vec::with_capacity(self.shaped.len());
         for shaped in &self.shaped {
             let ink = self.font.ink(shaped.id);
             let y = -f64::from(shaped.y_offset);
             height = height.max(self.font.points(ink.height, points) - y);
             depth = depth.max(self.font.points(ink.depth, points) + y);
-            let cluster = usize::try_from(shaped.cluster).unwrap_or(usize::MAX);
-            let source = sources
-                .iter()
-                .rev()
-                .find(|(start, _)| *start <= cluster)
-                .or(sources.first())
-                .map_or_default(|(_, range)| range.clone());
-            run.glyphs.push(PlacedGlyph {
-                glyph: MathGlyph {
-                    id: shaped.id,
-                    size,
-                    x: 0.0,
-                    y: 0.0,
-                    advance: shaped.x_advance,
-                    error,
-                    source,
-                },
+            glyphs.push(TextGlyph {
+                id: shaped.id,
+                cluster: usize::try_from(shaped.cluster).unwrap_or(usize::MAX),
                 x: pen + f64::from(shaped.x_offset),
                 y,
+                advance: shaped.x_advance,
             });
             pen += f64::from(shaped.x_advance);
         }
-        run.width = pen;
-        if height.is_finite() {
-            run.height = height;
-            run.depth = depth;
-        }
-        run.italic_correction = self.shaped.last().map_or(0.0, |shaped| {
+        let italic_correction = self.shaped.last().map_or(0.0, |shaped| {
             self.font
                 .points(self.font.italic_correction(shaped.id), points)
         });
-        Ok(run)
+        Ok(ShapedText {
+            glyphs,
+            width: pen,
+            height: if height.is_finite() { height } else { 0.0 },
+            depth: if depth.is_finite() { depth } else { 0.0 },
+            italic_correction,
+        })
     }
 
     /// Returns the width of an explicit space in `style`.
@@ -536,6 +654,27 @@ fn script_style(style: Style) -> Style {
 /// Returns whether an item is a prime without scripts, as `'` makes.
 fn is_prime(item: &Item) -> bool {
     bare_symbol(item).is_some_and(|symbol| matches!(symbol.character, '′' | '″' | '‴' | '⁗'))
+}
+
+/// Returns the symbol of a list that holds one ord atom whose nucleus is a symbol without scripts,
+/// with the symbol's range of the source.
+fn lone_character(list: &MathList) -> Option<(Symbol, &Range<usize>)> {
+    match list.items.as_slice() {
+        [
+            Item {
+                kind:
+                    ItemKind::Atom(Atom {
+                        class: Class::Ord,
+                        nucleus: Nucleus::Symbol(symbol),
+                        superscript: None,
+                        subscript: None,
+                        ..
+                    }),
+                range,
+            },
+        ] => Some((*symbol, range)),
+        _ => None,
+    }
 }
 
 /// Returns the symbol of an atom that is one symbol without scripts and not crossed out.

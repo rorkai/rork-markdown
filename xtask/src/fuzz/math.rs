@@ -329,7 +329,7 @@ pub fn report(
     let _ = writeln!(text, "{:?}", case.tex);
     let _ = write!(
         text,
-        "Run cargo xtask fuzz-math --seed {seed} --case {number} to run it again."
+        "Run make fuzz-math FUZZ_ARGUMENTS=\"--seed {seed} --case {number}\" to run it again."
     );
     if let Some(directory) = output {
         let path = Path::new(directory).join(format!("math-seed-{seed}-case-{number}.txt"));

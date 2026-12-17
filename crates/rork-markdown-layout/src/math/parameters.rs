@@ -10,6 +10,32 @@ use super::{Error, MathSize};
 use crate::font::Font;
 
 /// A math font, with the constants of its `MATH` table read once.
+///
+/// # Examples
+///
+/// A font whose `MATH` table holds only constants, all of them zero, typesets a quad as one em
+/// at any point size, because the width of a quad does not depend on the font.
+///
+/// ```
+/// use rork_markdown_layout::font::{Font, TableData};
+/// use rork_markdown_layout::math::MathFont;
+/// use rork_markdown_math::{Formula, Mode};
+///
+/// let mut math = vec![0_u8, 1, 0, 0, 0, 10, 0, 0, 0, 0];
+/// math.resize(224, 0);
+/// let math = TableData::from_owner(math);
+/// let cmap = TableData::from_owner(vec![0_u8, 0, 0, 0]);
+/// let font = Font::from_tables(move |tag| match &tag {
+///     b"MATH" => Some(math.clone()),
+///     b"cmap" => Some(cmap.clone()),
+///     _ => None,
+/// })?;
+/// let font = MathFont::try_from(font)?;
+/// let layout = font.lay_out(&Formula::parse(r"\quad", Mode::Inline)?, 20.0)?;
+/// assert_eq!(layout.width, 20.0);
+/// assert!(layout.glyphs.is_empty());
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Clone)]
 pub struct MathFont {
     font: Font,

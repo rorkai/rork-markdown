@@ -157,7 +157,7 @@ fn fonts() -> Result<Fonts, String> {
     let font = Font::from_tables(move |tag| tables.get(&tag).cloned())
         .map_err(|error| error.to_string())?;
     Ok(Fonts {
-        math: MathFont::new(font).map_err(|error| error.to_string())?,
+        math: MathFont::try_from(font).map_err(|error| error.to_string())?,
         model: model::Font::new(bytes, 0).ok_or("STIX Two Math cannot be read")?,
         units_per_em,
     })
