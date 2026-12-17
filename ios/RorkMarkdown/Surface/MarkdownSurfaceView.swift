@@ -682,8 +682,9 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// The layer covers the part of the reply within a quarter of the visible height above and
     /// below the visible area. Its height is that part's height rounded up to a multiple of
-    /// ``MetalTextLayer/heightStep``, so a view that grows with its reply resizes its drawables
-    /// once for each step. In a scroll view, if the reply is at least as tall as the visible area
+    /// ``MetalTextLayer/heightStep``, so a view that grows with its reply changes the height of
+    /// its drawables once for each step. Their width changes only when ink past a side of the
+    /// view comes into the part that the layer covers or leaves it. In a scroll view, if the reply is at least as tall as the visible area
     /// and both quarters, the layer is also at most that full height. Inside a long reply the
     /// layer therefore takes the full height and keeps it while the reader scrolls. Where the
     /// visible area and the quarters run past an end of the reply, the layer covers only the
