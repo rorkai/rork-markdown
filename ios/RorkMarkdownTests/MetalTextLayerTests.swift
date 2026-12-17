@@ -179,13 +179,13 @@ func textLayerPresentsOncePerTransaction() async throws {
 
     hosted.scrollView.contentOffset.y = 600
     hosted.surface.layoutIfNeeded()
-    layer.displayIfNeeded()
+    layer.display()
     #expect(layer.drawCount == drawCount + 1)
     #expect(layer.frame.minY == 400)
 
     hosted.scrollView.contentOffset.y = 1_200
     hosted.surface.layoutIfNeeded()
-    layer.displayIfNeeded()
+    layer.display()
     let target = layer.targetFrame
     #expect(target.minY > 400)
     #expect(layer.drawCount == drawCount + 1)
@@ -196,6 +196,104 @@ func textLayerPresentsOncePerTransaction() async throws {
     CATransaction.flush()
     #expect(layer.drawCount == drawCount + 2)
     #expect(layer.frame == target)
+}
+
+@MainActor
+@Test("A text layer that a caller displays inside its own transaction draws once in the commit")
+func textLayerDrawsOnceWhenDisplayedInANestedTransaction() async throws {
+    try await loadSharedGlyphRenderer()
+    let text = Array(repeating: LayoutSamples.latin, count: 40).joined(separator: "\n\n")
+    let hosted = try await HostedSurface(text: text, drawsTextWithMetal: true)
+    let layer = try #require(hosted.surface.textLayer)
+    let drawCount = layer.drawCount
+
+    hosted.scrollView.contentOffset.y = 600
+    hosted.surface.layoutIfNeeded()
+    CATransaction.begin()
+    layer.displayIfNeeded()
+    CATransaction.commit()
+    hosted.scrollView.contentOffset.y = 1_200
+    hosted.surface.layoutIfNeeded()
+    let target = layer.targetFrame
+    layer.display()
+    layer.display()
+    #expect(layer.drawCount == drawCount + 1)
+    #expect(layer.frame.minY == 400)
+    #expect(layer.waitsForDrawable)
+
+    CATransaction.flush()
+    await Task.yield()
+    CATransaction.flush()
+    #expect(layer.drawCount == drawCount + 2)
+    #expect(layer.frame == target)
+}
+
+@MainActor
+@Test("A text layer that a caller displays before each snapshot renders its newest text into it")
+func textLayerDisplayedBeforeASnapshotRendersItsNewText() async throws {
+    try await loadSharedGlyphRenderer()
+    let text = "A paragraph that wraps onto a second line, because it is longer than the view."
+    let hosted = try await HostedSurface(text: text, drawsTextWithMetal: true)
+    let layer = try #require(hosted.surface.textLayer)
+    let pixels = hosted.renderedPixels()
+    let drawCount = layer.drawCount
+
+    hosted.document.update(text: text + " It grew.", isComplete: true)
+    hosted.surface.layoutIfNeeded()
+    CATransaction.begin()
+    layer.displayIfNeeded()
+    CATransaction.commit()
+    let grownPixels = hosted.renderedPixels()
+    #expect(grownPixels != pixels)
+    #expect(layer.drawCount == drawCount + 1)
+
+    hosted.document.update(text: text + " It grew again.", isComplete: true)
+    hosted.surface.layoutIfNeeded()
+    CATransaction.begin()
+    layer.displayIfNeeded()
+    CATransaction.commit()
+    let grownAgainPixels = hosted.renderedPixels()
+    #expect(grownAgainPixels != grownPixels)
+    #expect(layer.drawCount == drawCount + 1)
+
+    CATransaction.flush()
+    #expect(layer.drawCount == drawCount + 1)
+    #expect(layer.waitsForDrawable)
+    await Task.yield()
+    CATransaction.flush()
+    #expect(layer.drawCount == drawCount + 2)
+    #expect(!layer.waitsForDrawable)
+    #expect(hosted.renderedPixels() == grownAgainPixels)
+}
+
+@MainActor
+@Test("A text layer that waits after a snapshot renders the waiting text and then stays idle")
+func textLayerWaitingAfterASnapshotRendersItsTextAndStaysIdle() async throws {
+    try await loadSharedGlyphRenderer()
+    let text = "A paragraph that wraps onto a second line, because it is longer than the view."
+    let hosted = try await HostedSurface(text: text, drawsTextWithMetal: true)
+    let layer = try #require(hosted.surface.textLayer)
+
+    hosted.document.update(text: text + " It grew.", isComplete: true)
+    hosted.surface.layoutIfNeeded()
+    CATransaction.begin()
+    layer.displayIfNeeded()
+    CATransaction.commit()
+    let grownPixels = hosted.renderedPixels()
+    hosted.document.update(text: text + " It grew again.", isComplete: true)
+    hosted.surface.layoutIfNeeded()
+    CATransaction.flush()
+    #expect(layer.waitsForDrawable)
+    #expect(hosted.renderedPixels() != grownPixels)
+
+    hosted.document.update(text: text + " It grew once more.", isComplete: true)
+    hosted.surface.layoutIfNeeded()
+    CATransaction.flush()
+    #expect(!layer.waitsForDrawable)
+    let drawCount = layer.drawCount
+    await Task.yield()
+    CATransaction.flush()
+    #expect(layer.drawCount == drawCount)
 }
 
 @MainActor
@@ -559,6 +657,51 @@ func textLayerCopiesRenderTheLayersText() async throws {
     #expect(different == 0)
     #expect(original.ink > 10_000)
     #expect(original.inkOutsideBounds == 0)
+}
+
+@MainActor
+@Test(
+    "A text layer's snapshot while a new frame waits matches the commit, or the screen if transformed",
+    arguments: [(1.0, 0.0), (0.5, 0.0), (1.0, 0.5)]
+)
+func textLayerSnapshotWhileAFrameWaits(scale: CGFloat, shear: CGFloat) async throws {
+    try await loadSharedGlyphRenderer()
+    let text = "A paragraph that wraps onto a second line, because it is longer than the view."
+    let hosted = try await HostedSurface(text: text, drawsTextWithMetal: true)
+    CATransaction.flush()
+    let layer = try #require(hosted.surface.textLayer)
+    let corner = CGPoint(x: -layer.bounds.width / 2, y: -layer.bounds.height / 2)
+    let linear = CGAffineTransform(a: scale, b: 0, c: shear, d: scale, tx: 0, ty: 0)
+    let movedCorner = corner.applying(linear)
+    layer.setAffineTransform(
+        linear.concatenating(
+            CGAffineTransform(translationX: corner.x - movedCorner.x, y: corner.y - movedCorner.y)
+        )
+    )
+    hosted.surface.layer.sublayerTransform = CATransform3DMakeTranslation(10, 0, 0)
+    defer {
+        layer.transform = CATransform3DIdentity
+        hosted.surface.layer.sublayerTransform = CATransform3DIdentity
+    }
+    let isTransformed = !CATransform3DIsIdentity(layer.transform)
+    let pixels = hosted.renderedPixels()
+    #expect(stride(from: 3, to: pixels.count, by: 4).count { pixels[$0] > 0 } > 1_000)
+
+    let frames: [(CGRect) -> CGRect] = [
+        { $0 },
+        { $0.offsetBy(dx: 0, dy: 32) },
+        { CGRect(x: $0.minX, y: $0.minY, width: $0.width * 0.6, height: $0.height - 64) },
+    ]
+    for (index, nextFrame) in frames.enumerated() {
+        let shownPixels = hosted.renderedPixels()
+        let scale = layer.contentsScale + (index == 0 ? 1 : 0)
+        layer.setFrame(nextFrame(layer.frame), scale: scale)
+        #expect(layer.waitsForDrawable)
+        let waitingPixels = hosted.renderedPixels()
+        CATransaction.flush()
+        #expect(!layer.waitsForDrawable)
+        #expect(waitingPixels == (isTransformed ? shownPixels : hosted.renderedPixels()))
+    }
 }
 
 /// The pixels that `render(in:)` of a layer draws at a scale of 1 into a context with room
