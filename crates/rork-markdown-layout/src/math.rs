@@ -1,5 +1,5 @@
-//! Math typesetting, which turns the math list of a formula into placed glyphs by the rules of
-//! Appendix G of The `TeXbook`.
+//! Math typesetting, which turns the math list of a formula into placed glyphs and rules by the
+//! rules of Appendix G of The `TeXbook`.
 //!
 //! [`MathFont`] reads a math font's OpenType `MATH` table once when it converts from a
 //! [`Font`], and [`MathFont::lay_out`] typesets one [`Formula`] at a point size into a
@@ -23,20 +23,36 @@
 //! math axis in every style, as rule 13 asks, which also makes it a box whose scripts shift by the
 //! drops. It takes no italic correction after it, as `XeTeX` sets an operator of an OpenType font,
 //! so its subscript moves left by the correction and a superscript over a subscript stays right of
-//! it by the correction. Primes at the start of a superscript stay on the baseline after the
-//! nucleus, because Unicode's prime characters already sit high, and the rest of the superscript
-//! and the subscript attach to the nucleus and its primes together, as the math crate's MathML
-//! writes them, so the subscript of an operator with primes keeps its place after them. The name of
-//! an operator shapes each run of letters as one text with the font's `math` script. The module
-//! reads no math kerning. An item that the math list marks as misplaced or undefined shows its
-//! source in upright letters of the math font, which a renderer draws in the error style.
+//! it by the correction. Primes at the start of a superscript beside the nucleus stay on the
+//! baseline after it, because Unicode's prime characters already sit high, and the rest of the
+//! superscript and the subscript attach to the nucleus and its primes together, as the math crate's
+//! MathML writes them, so the subscript of an operator with primes keeps its place after them. The
+//! name of an operator shapes each run of letters as one text with the font's `math` script. The
+//! module reads no math kerning. An item that the math list marks as misplaced or undefined shows
+//! its source in upright letters of the math font, which a renderer draws in the error style.
+//!
+//! A fraction follows rule 15 with the table's fraction and stack parameters, puts its bar on the
+//! math axis and has TeX's null delimiter space on each side. A radical follows rule 11 with the
+//! table's radical parameters. It takes the first variant of the radical sign that is as tall as
+//! the radicand, the gap and the rule together, or the largest one, and puts the radicand in the
+//! middle of the room that a taller sign leaves, as `XeTeX` does. Its degree sits at
+//! `RadicalDegreeBottomRaisePercent` of the sign. An accent follows rule 12 with `AccentBaseHeight`
+//! in place of the x-height and puts its top accent attachment over that of a character it accents.
+//! A spacing accent such as U+005E draws as its combining mark, such as U+0302, as unicode-math
+//! draws it, because a math font gives its combining marks attachment points. An accented character
+//! takes its `dtls` form, so `\dot{i}` has one dot, and an accent over a base taller than
+//! `FlattenedAccentBaseHeight` takes its `flac` form. The scripts of an accented character attach
+//! to the character before the accent, as in TeX, also when a group holds the accent, as in
+//! `{\hat{a}}^2`. Rules 9 and 10 draw overlines and underlines with the table's overbar and
+//! underbar parameters. Rule 13a puts limits above and below their nucleus with the table's limit
+//! parameters, for an op atom and for the base of `\overset`, `\underset` and `\stackrel` alike,
+//! and primes go into the limit above with the rest of the superscript.
 //!
 //! [`MathFont::lay_out`] returns [`Error::Unsupported`] for a formula that holds something that
 //! the module does not typeset yet.
 //!
-//! - Fractions, radicals and accents
-//! - Rules over and under a subformula
-//! - Scripts above and below an operator
+//! - Fractions between delimiters, such as `\binom`
+//! - Accents that stretch and accents under a subformula
 //! - Delimiters that grow
 //! - Text, frames, alignments and tags
 //! - A character that the math font lacks, which needs fallback to other fonts
@@ -85,6 +101,9 @@ pub struct FormulaLayout {
     /// The glyphs, in the order of the elements that the math crate's MathML writes for them, so
     /// each base comes before its subscript and its superscript.
     pub glyphs: Vec<MathGlyph>,
+    /// The rules, such as fraction bars, in the order of the elements that the math crate's
+    /// MathML writes for them, so a fraction's bar comes before the rules of its numerator.
+    pub rules: Vec<MathRule>,
 }
 
 /// A glyph of a typeset formula.
@@ -105,6 +124,20 @@ pub struct MathGlyph {
     pub error: bool,
     /// The range of the formula's source, in bytes, of the item that the glyph shows.
     pub source: Range<usize>,
+}
+
+/// A rule of a typeset formula, such as a fraction bar or the bar of a radical, which a renderer
+/// fills as a rectangle of the rule kind.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MathRule {
+    /// The x of the left edge from the left edge of the formula's box.
+    pub x: f32,
+    /// The y of the top edge below the formula's baseline, which is negative above it.
+    pub y: f32,
+    /// The width, at least 0.
+    pub width: f32,
+    /// The height, which is the rule's thickness, at least 0.
+    pub height: f32,
 }
 
 /// Why a formula cannot be typeset.

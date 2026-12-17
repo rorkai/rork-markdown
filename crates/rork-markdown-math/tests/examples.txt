@@ -1212,7 +1212,7 @@ a + b
 ```````````````````````````````` example mathml
 \left( \frac{a}{b} \right)
 .
-<math><semantics><mrow><mo form="prefix" fence="true" stretchy="true" symmetric="true" lspace="0" rspace="0">(</mo><mfrac><mi>a</mi><mi>b</mi></mfrac><mo form="postfix" fence="true" stretchy="true" symmetric="true" lspace="0" rspace="0">)</mo></mrow><annotation encoding="application/x-tex">\left( \frac{a}{b} \right)</annotation></semantics></math>
+<math><semantics><mrow><mo form="prefix" fence="true" stretchy="true" symmetric="true" lspace="0" rspace="0">(</mo><mfrac style="padding-inline:0.12em"><mi>a</mi><mi>b</mi></mfrac><mo form="postfix" fence="true" stretchy="true" symmetric="true" lspace="0" rspace="0">)</mo></mrow><annotation encoding="application/x-tex">\left( \frac{a}{b} \right)</annotation></semantics></math>
 ````````````````````````````````
 
 ```````````````````````````````` example mathml
@@ -1281,12 +1281,18 @@ An alignment with a tag is a table as wide as the display, with an empty cell be
 <math display="block" style="display:block;width:100%"><semantics style="display:block;width:100%"><mtable displaystyle="true" style="width:100%"><mtr><mtd style="padding:0;width:50%"></mtd><mtd style="text-align:right;padding-left:0;padding-right:0"><mi>a</mi></mtd><mtd style="text-align:left;padding-left:0;padding-right:0"><mrow><mrow></mrow><mo form="infix" stretchy="false" lspace="0.2778em" rspace="0.2778em">=</mo><mi>b</mi></mrow></mtd><mtd style="padding:0 0 0 0.5em;width:50%;text-align:right;text-align:-webkit-right"><mrow style="text-align:left"><mrow><mtext>(</mtext><mtext>1</mtext><mtext>)</mtext></mrow></mrow></mtd></mtr><mtr><mtd style="padding:0;width:50%"></mtd><mtd style="text-align:right;padding-left:0;padding-right:0"><mi>c</mi></mtd><mtd style="text-align:left;padding-left:0;padding-right:0"><mrow><mrow></mrow><mo form="infix" stretchy="false" lspace="0.2778em" rspace="0.2778em">=</mo><mi>d</mi></mrow></mtd><mtd style="padding:0 0 0 0.5em;width:50%;text-align:right;text-align:-webkit-right"><mrow style="text-align:left"></mrow></mtd></mtr></mtable><annotation encoding="application/x-tex">\begin{align} a &amp;= b \tag{1} \\ c &amp;= d \end{align}</annotation></semantics></math>
 ````````````````````````````````
 
-`\overline` draws a border over its base and hides its `mo`, as Temml does in Chrome and WebKit, because WebKit leaves a gap of about half an em between the `mo` and the base (Chrome 159 and WebKit 22625, 2026-12-17).
+`\overline` draws a border over its base and hides its `mo`, as Temml does in Chrome and WebKit, because WebKit leaves a gap of about half an em between the `mo` and the base (Chrome 159 and WebKit 22625, 2026-12-17). The padding and the border take the overbar gap and thickness of STIX Two Math, the web's math font. `\underline` draws its border under its base the same way, with the underbar gap and thickness and the underbar's extra descender as a margin.
 
 ```````````````````````````````` example mathml
 \overline{AB}
 .
-<math><semantics><mover accent="true" style="padding-top:0.1em;border-top:0.065em solid"><mrow><mi>A</mi><mi>B</mi></mrow><mo form="postfix" stretchy="true" lspace="0" rspace="0" style="display:none">‾</mo></mover><annotation encoding="application/x-tex">\overline{AB}</annotation></semantics></math>
+<math><semantics><mover accent="true" style="padding-top:0.175em;border-top:0.068em solid"><mrow><mi>A</mi><mi>B</mi></mrow><mo form="postfix" stretchy="true" lspace="0" rspace="0" style="display:none">‾</mo></mover><annotation encoding="application/x-tex">\overline{AB}</annotation></semantics></math>
+````````````````````````````````
+
+```````````````````````````````` example mathml
+\underline{AB}
+.
+<math><semantics><munder accentunder="true" style="padding-bottom:0.175em;border-bottom:0.068em solid;margin-bottom:0.068em"><mrow><mi>A</mi><mi>B</mi></mrow><mo form="postfix" stretchy="true" lspace="0" rspace="0" style="display:none">_</mo></munder><annotation encoding="application/x-tex">\underline{AB}</annotation></semantics></math>
 ````````````````````````````````
 
 ```````````````````````````````` example mathml
@@ -1316,7 +1322,7 @@ An alignment with a tag is a table as wide as the display, with an empty cell be
 ```````````````````````````````` example mathml display
 \text{ratio $\frac12$} x^{\boxed{y}}
 .
-<math display="block"><semantics><mrow><mrow><mtext>ratio </mtext><mrow displaystyle="false"><mfrac><mn>1</mn><mn>2</mn></mfrac></mrow></mrow><msup><mi>x</mi><mrow displaystyle="true" scriptlevel="0" style="border:0.04em solid;padding:0.3em"><mi>y</mi></mrow></msup></mrow><annotation encoding="application/x-tex">\text{ratio $\frac12$} x^{\boxed{y}}</annotation></semantics></math>
+<math display="block"><semantics><mrow><mrow><mtext>ratio </mtext><mrow displaystyle="false"><mfrac style="padding-inline:0.12em"><mn>1</mn><mn>2</mn></mfrac></mrow></mrow><msup><mi>x</mi><mrow displaystyle="true" scriptlevel="0" style="border:0.04em solid;padding:0.3em"><mi>y</mi></mrow></msup></mrow><annotation encoding="application/x-tex">\text{ratio $\frac12$} x^{\boxed{y}}</annotation></semantics></math>
 ````````````````````````````````
 
 ```````````````````````````````` example mathml

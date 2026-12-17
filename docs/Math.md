@@ -359,7 +359,7 @@ It is a crate of its own because the web's WebAssembly build needs it without th
 
 A `math` module of the layout crate typesets math lists by TeX's rules in Appendix G. The OpenType MATH table supplies the font parameters that TeX reads from its math fonts, glyph variants and assemblies, and leaves classes, spacing and line breaking to the engine ([OpenType 1.9.1](https://learn.microsoft.com/en-us/typography/opentype/spec/math), read 2026-12-15). Where TeX's rules need a parameter that has a MATH counterpart, the module takes the mapping that MathML Core uses for fractions, radicals, scripts, limits and stretched operators ([MathML Core](https://w3c.github.io/mathml-core/), Editor's Draft of 2026-11-30, read 2026-12-15).
 
-TeX and MathML Core differ, and TeX decides each difference for native layout. Where TeX's rules assume the metric files of its own fonts, the module sets an OpenType font as XeTeX does ([xetex.web](https://github.com/TeX-Live/xetex/blob/master/source/texk/web2c/xetexdir/xetex.web), read 2026-12-17).
+TeX and MathML Core differ, and TeX decides each difference for native layout. Where TeX's rules assume the metric files of its own fonts, the module sets an OpenType font as XeTeX does ([xetex.web](https://github.com/TeX-Live/xetex/blob/master/source/texk/web2c/xetexdir/xetex.web), read 2026-12-17) and draws each accent with the character that unicode-math gives it ([unicode-math-table.tex](https://github.com/latex3/unicode-math/blob/main/unicode-math-table.tex), read 2026-12-17).
 
 | Difference | TeX, which the native layout follows | MathML Core |
 | --- | --- | --- |
@@ -369,8 +369,13 @@ TeX and MathML Core differ, and TeX decides each difference for native layout. W
 | Italic correction | Added after a character that has no subscript, and a superscript moves right by its character's correction. An operator character takes none after it, and its subscript moves left by it, as XeTeX sets OpenType fonts | Never added after a character. Only the subscript of a large operator in display style moves left by it, and WebKit moves no superscript by it |
 | Baseline drops of scripts | Only for a nucleus that is not a single character, taken from the font at the size of the scripts | For every nucleus, taken in WebKit from the font at the size of the nucleus |
 | Operator characters | Centered on the math axis in every style | Centered only as a large operator in display style |
+| Radical signs | A sign taller than the radicand needs splits its extra room above and below the radicand, so the rule sits at the sign's top | The rule sits the gap above the radicand, and the sign reaches below it |
+| Accent height | Lowered by the smaller of the base's height and `AccentBaseHeight`, so an accent sits just over a lowercase letter | On top of the base |
+| Accent position | The accent's top accent attachment over its character's, with a spacing accent such as `^` drawn as its combining mark, such as U+0302, as unicode-math draws it | Centered over the base, in the character that the MathML holds |
+| Scripts of an accented character | Attached to the character, so the accent does not raise a superscript | Attached to the accented base |
+| Limits | The font's limit gaps under and over every op atom, such as `lim` and the base of `\overset` | The limit gaps under and over a large operator, and the underbar and overbar gaps elsewhere |
 
-The web's MathML follows TeX in the first three rows, as [Drawing](#drawing) describes. The browser decides the last three, which MathML has no attribute for, so a script or the letter after an italic one can sit a few hundredths of an em apart on the web and on the native platforms. WebKit showed each of the last three on 2026-12-17, as [Tests](#tests) describes.
+The web's MathML follows TeX in the first three rows, as [Drawing](#drawing) describes. The browser decides the other rows, which MathML has no attribute for. The web and the native platforms can therefore place a script or the letter after an italic one a few hundredths of an em apart, a limit or a radical's rule up to half an em apart, and an accent half an em apart. WebKit showed each of the other rows on 2026-12-17, as [Tests](#tests) describes.
 
 ### Fonts and glyphs
 
@@ -458,7 +463,14 @@ iOS draws a formula with no path of its own. Its glyphs come from the shared atl
 
 The web keeps its text in the DOM, so it draws no display list. The math crate, compiled to WebAssembly with the core, writes MathML Core for each formula, with `display="block"` for display math and the TeX source in an `annotation` with the encoding `application/x-tex`, as KaTeX writes it (KaTeX 0.19.1, 2026-12-15). Chrome, Edge, Firefox and Safari render MathML Core (2026-12-15).
 
-The MathML follows TeX where the two differ. Each `mo` carries its `form` and the `lspace` and `rspace` that TeX's table gives it, and an element deeper than scriptscript carries `scriptlevel="2"`, so the browser stops shrinking where TeX does. MathML Core has no `menclose`, `mlabeledtr`, `columnalign` or `rowlines` (2026-12-15), so the writer uses the CSS that Core allows on its elements. `\boxed` is an `mrow` with a border and padding, `\hline` and the rules of an `array` are borders of its `mtd` cells, a column's alignment is the `text-align` of its cells, and `\overline` is a border over its base. A display with a tag is an `mtable` as wide as the display, with an empty cell of half its width before each row and the tag in a cell of half its width after it, as Temml writes it ([`buildMathML.js`](https://github.com/ronkok/Temml/blob/abf3a71247c3b7a7469f533da7025c5dfa6b7056/src/buildMathML.js), read 2026-12-17). WebKit lays out no CSS grid or flex on MathML, and Chrome stretches the table only when the `math` element is a CSS block (Chrome 159 and WebKit 22625, 2026-12-17). Inside a flex or grid item WebKit keeps the table narrow, so there the tag sits right after the formula. Temml draws `\overline` as a border in Chrome and WebKit too, because WebKit leaves a gap between a stretched `mo` and its base. A prime stays on the baseline after its base, because Unicode's prime characters already sit high, and a wide accent such as `\widehat` is the combining mark that math fonts give wider variants.
+The MathML follows TeX where the two differ. Each `mo` carries its `form` and the `lspace` and `rspace` that TeX's table gives it, and an element deeper than scriptscript carries `scriptlevel="2"`, so the browser stops shrinking where TeX does. MathML Core has no `menclose`, `mlabeledtr`, `columnalign` or `rowlines` (2026-12-15), so the writer uses the CSS that Core allows on its elements.
+
+- `\boxed` is an `mrow` with a border and padding.
+- `\hline` and the rules of an `array` are borders of its `mtd` cells, and a column's alignment is the `text-align` of its cells.
+- `\overline` and `\underline` are borders over and under their base, with the overbar and underbar gap and thickness of the font.
+- A fraction has TeX's null delimiter space of 0.12 em as padding on each side.
+
+A display with a tag is an `mtable` as wide as the display, with an empty cell of half its width before each row and the tag in a cell of half its width after it, as Temml writes it ([`buildMathML.js`](https://github.com/ronkok/Temml/blob/abf3a71247c3b7a7469f533da7025c5dfa6b7056/src/buildMathML.js), read 2026-12-17). WebKit lays out no CSS grid or flex on MathML, and Chrome stretches the table only when the `math` element is a CSS block (Chrome 159 and WebKit 22625, 2026-12-17). Inside a flex or grid item WebKit keeps the table narrow, so there the tag sits right after the formula. Temml draws `\overline` as a border in Chrome and WebKit too, because WebKit leaves a gap between a stretched `mo` and its base. A prime stays on the baseline after its base, because Unicode's prime characters already sit high, and a wide accent such as `\widehat` is the combining mark that math fonts give wider variants.
 
 MathML Core never breaks a line of math ([MathML Core](https://w3c.github.io/mathml-core/), read 2026-12-15), so the web splits an inline formula into one `math` element for each piece, as MathJax 4 does (2026-12-15). A `wbr` between pieces marks each break opportunity, the explicit `form` keeps an operator at the edge of a piece infix, and one left-to-right isolate holds all the pieces. The pieces are hidden from assistive technology. One complete `math` element for the formula, which only assistive technology reads, stands beside them, outside the selection, so a copy never holds the formula twice. A display formula sits in a container that scrolls sideways. The web tests copy across formulas and the text around them in Chrome, Firefox and Safari.
 
@@ -552,14 +564,19 @@ The Rust tests lay out a list of formulas with STIX Two Math build 171, which `m
 - The size of every glyph.
 - The horizontal step from each glyph's origin to the next one's.
 - The top and bottom of each token's ink, where a token is the MathML element that holds a glyph's character.
+- The edges of each rule that the page can work out.
 
-Each difference beyond that is listed in the test with its size and its reason, so a reviewer reads every new one. The reasons are the last three rows of the table in [Layout](#layout) and these three others.
+Each difference beyond that is listed in the test with its size and its reason, so a reviewer reads every new one. The reasons are the rows of the table in [Layout](#layout) that the browser decides and these seven others.
 
 - Script styles take the font's `ssty` alternates, which WebKit does not apply.
+- An accented character takes the font's `dtls` form, such as `i` without its dot, which WebKit does not apply.
+- An accent over a base taller than the font's `FlattenedAccentBaseHeight` takes its `flac` form, which WebKit does not apply.
 - The module shapes an operator name with the `math` script, without WebKit's Latin kerning.
 - The MathML writes `\,` in an operator name as the thin space character U+2009, which STIX Two Math draws 0.042 em narrower than TeX's thin space.
+- The border that draws an overline in the MathML leaves the font's `OverbarExtraAscender` out of the overline's height.
+- WebKit fits the box of a combining mark, which has no advance, to its ink, so the page measures the left of the ink as the mark's origin.
 
-A rule or a stroke has no element of its own, so its test checks it against TeX's rule for it and the boxes that WebKit measured around it.
+A rule has no element of its own, so the page works out its edges from the element that draws it, such as the border of an overline or the axis and thickness of a fraction's bar. The test leaves out the glyph of a radical sign, because TeX and MathML Core size and place it by different rules, which the rule over the radicand shows.
 
 The iOS pixel tests draw the corpus through the renderer that ships math and compare with references named by simulator and runtime, as [Testing.md](Testing.md#test-categories) requires. They hold the only image references.
 

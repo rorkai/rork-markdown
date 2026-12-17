@@ -3,17 +3,18 @@
 //!
 //! Each row shows a formula's source and its layout at the size that the browser measures, drawn at
 //! 48 pixels to the em, so lengths in absolute units such as `1cm` keep their share of the em that
-//! the browser gives them. The module's glyphs are black, its box is gray with the baseline through
-//! it, and a red bar marks the origin of each glyph that WebKit draws, from the top to the bottom
-//! of the ink of the glyph's token, as the reference file that `make math-references` writes
-//! records it.
+//! the browser gives them. The module's glyphs and rules are black, its box is gray with the
+//! baseline through it, and a red bar marks the origin of each glyph that WebKit draws, from the
+//! top to the bottom of the ink of the glyph's token, as the reference file that
+//! `make math-references` writes records it. A red outline marks each rule that WebKit draws, and
+//! an edge that the reference file leaves out takes the edge of the module's rule.
 
 use std::fmt::Write as _;
 use std::fs;
 
 use read_fonts::model::glyph::outline::{DrawMemory, DrawOptions, SvgSink};
 use read_fonts::types::GlyphId;
-use rork_markdown_layout::math::{FormulaLayout, MathGlyph};
+use rork_markdown_layout::math::{FormulaLayout, MathGlyph, MathRule};
 use rork_markdown_math::{Formula, Mode};
 
 use crate::math_font::{self, MathFontFile};
@@ -37,6 +38,8 @@ struct Reference {
     origins: Vec<f32>,
     /// The top and bottom of the ink of each glyph's token.
     inks: Vec<(f32, f32)>,
+    /// The left, top, right and bottom edges of each rule, where the reference file gives them.
+    rules: Vec<[Option<f32>; 4]>,
 }
 
 /// Writes the image for the formulas in the file `formulas` and the reference file `references`
@@ -119,6 +122,20 @@ fn parse_references(text: &str) -> Result<Vec<(String, Reference)>, String> {
                     .origins
                     .push(x);
             }
+            Some("rule") => {
+                let mut edges = [None; 4];
+                for (index, edge) in edges.iter_mut().enumerate() {
+                    if fields.get(index + 1) != Some(&"-") {
+                        *edge = Some(number(index + 1)?);
+                    }
+                }
+                references
+                    .last_mut()
+                    .ok_or("The reference file starts without a formula.")?
+                    .1
+                    .rules
+                    .push(edges);
+            }
             Some("ink") => {
                 let ink = (number(1)?, number(2)?);
                 let reference = &mut references
@@ -134,7 +151,7 @@ fn parse_references(text: &str) -> Result<Vec<(String, Reference)>, String> {
     Ok(references)
 }
 
-/// Returns `layout` with its box and glyph positions multiplied by `factor`.
+/// Returns `layout` with its box, glyph positions and rules multiplied by `factor`.
 fn scaled(layout: FormulaLayout, factor: f32) -> FormulaLayout {
     FormulaLayout {
         width: layout.width * factor,
@@ -148,6 +165,16 @@ fn scaled(layout: FormulaLayout, factor: f32) -> FormulaLayout {
                 y: glyph.y * factor,
                 advance: glyph.advance * factor,
                 ..glyph
+            })
+            .collect(),
+        rules: layout
+            .rules
+            .into_iter()
+            .map(|rule| MathRule {
+                x: rule.x * factor,
+                y: rule.y * factor,
+                width: rule.width * factor,
+                height: rule.height * factor,
             })
             .collect(),
     }
@@ -215,19 +242,64 @@ fn row(
             width = width.max(f64::from(LABEL_WIDTH + glyph.x) + right);
         }
     }
+    for rule in &layout.rules {
+        width = width.max(f64::from(LABEL_WIDTH + rule.x + rule.width.max(0.0)));
+        write!(
+            row,
+            "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"black\"/>",
+            LABEL_WIDTH + rule.x,
+            baseline + rule.y,
+            rule.width.max(0.0),
+            rule.height.max(0.0),
+        )
+        .map_err(|error| error.to_string())?;
+    }
     if let Some(reference) = reference {
-        for (x, ink) in reference.origins.iter().zip(&reference.inks) {
-            let x = LABEL_WIDTH + x * EM;
-            width = width.max(f64::from(x));
-            write!(
-        row,
-                    "<rect x=\"{}\" y=\"{}\" width=\"1.5\" height=\"{}\" fill=\"#ff0000\" fill-opacity=\"0.6\"/>",
-                    x - 0.75,
-                    baseline + ink.0 * EM,
-                    (ink.1 - ink.0) * EM,
-            )
-            .map_err(|error| error.to_string())?;
-        }
+        width = width.max(draw_reference(&mut row, reference, layout, baseline)?);
     }
     Ok((row, baseline + below + PADDING, width + f64::from(PADDING)))
+}
+
+/// Draws where the reference places the rules and glyphs of a row in red, and returns the
+/// rightmost x that it draws at.
+fn draw_reference(
+    row: &mut String,
+    reference: &Reference,
+    layout: &FormulaLayout,
+    baseline: f32,
+) -> Result<f64, String> {
+    let mut width = 0.0_f64;
+    for (edges, rule) in reference.rules.iter().zip(&layout.rules) {
+        let ours = [
+            rule.x / EM,
+            rule.y / EM,
+            (rule.x + rule.width) / EM,
+            (rule.y + rule.height) / EM,
+        ];
+        let [left, top, right, bottom] =
+            [0, 1, 2, 3].map(|index| edges[index].unwrap_or(ours[index]) * EM);
+        width = width.max(f64::from(LABEL_WIDTH + left.max(right)));
+        write!(
+            row,
+            "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"none\" stroke=\"#ff0000\" stroke-width=\"0.75\"/>",
+            LABEL_WIDTH + left,
+            baseline + top,
+            (right - left).max(0.0),
+            (bottom - top).max(0.0),
+        )
+        .map_err(|error| error.to_string())?;
+    }
+    for (x, ink) in reference.origins.iter().zip(&reference.inks) {
+        let x = LABEL_WIDTH + x * EM;
+        width = width.max(f64::from(x));
+        write!(
+            row,
+            "<rect x=\"{}\" y=\"{}\" width=\"1.5\" height=\"{}\" fill=\"#ff0000\" fill-opacity=\"0.6\"/>",
+            x - 0.75,
+            baseline + ink.0 * EM,
+            (ink.1 - ink.0) * EM,
+        )
+        .map_err(|error| error.to_string())?;
+    }
+    Ok(width)
 }

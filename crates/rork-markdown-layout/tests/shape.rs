@@ -441,6 +441,47 @@ fn shaping_maps_characters_as_the_font_does() {
     assert_eq!(ids, [0, 2]);
 }
 
+/// Without layout tables, HarfRust puts a presentation form in place of a Hebrew letter and its
+/// point, of lam and alef, or of an Arabic letter where it joins, whenever the character map gives
+/// the form a glyph.
+#[test]
+fn macintosh_subtables_shape_presentation_forms_as_a_core_text_line_does() {
+    let macintosh = font(
+        character_map(&[
+            ((1, 4), format_4(0xE4, 5)),
+            ((1, 4), format_4(0xC7, 9)),
+            ((1, 4), format_4(0xCE, 10)),
+            ((1, 4), format_4(0xEC, 11)),
+            ((1, 5), format_4(0xE1, 3)),
+            ((1, 5), format_4(0xC6, 4)),
+            ((1, 5), format_4(0xCC, 7)),
+            ((1, 5), format_4(0xE5, 6)),
+            ((1, 5), format_4(0xC8, 8)),
+            ((1, 5), format_4(0xE9, 1)),
+            ((1, 5), format_4(0x81, 2)),
+        ]),
+        Vec::new(),
+    )
+    .expect("the font has a character map");
+    let instance = FontInstance::with_point_size(macintosh, 10.0);
+    let ids = |text: &str, script| {
+        let mut glyphs = Vec::new();
+        shape(
+            &instance,
+            text,
+            0..text.len(),
+            &properties(WritingDirection::RightToLeft, script),
+            &mut glyphs,
+        )
+        .map(|()| glyphs.iter().map(|glyph| glyph.id).collect::<Vec<u16>>())
+    };
+    assert_eq!(ids("لا", *b"Arab"), Ok(vec![9, 5]));
+    assert_eq!(ids("خ", *b"Arab"), Ok(vec![10]));
+    assert_eq!(ids("בּ", *b"Hebr"), Ok(vec![4, 3]));
+    assert_eq!(ids("וּ", *b"Hebr"), Ok(vec![8]));
+    assert_eq!(ids("יַ", *b"Hebr"), Ok(vec![7, 1]));
+}
+
 #[test]
 fn the_point_size_picks_the_tracking() {
     let tracked = font(

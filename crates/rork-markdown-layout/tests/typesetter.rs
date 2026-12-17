@@ -725,7 +725,12 @@ fn a_line_box_takes_the_largest_rounded_metrics_of_its_fonts()
         minimum_line_height: 15.0,
         ..style
     };
-    assert_eq!(boxes(&style)?, [(0.0, 17.0, 12.0), (21.0, 15.0, 34.0)]);
+    assert_eq!(boxes(&style)?, [(0.0, 18.0, 13.0), (22.0, 15.0, 35.0)]);
+    let style = ParagraphStyle {
+        minimum_line_height: 30.1,
+        ..style
+    };
+    assert_eq!(boxes(&style)?[1].1, 30.1);
     Ok(())
 }
 
@@ -775,7 +780,7 @@ fn line_groups_hold_at_most_32_lines_and_4096_glyphs() -> Result<(), Box<dyn std
     let text = "a\n".repeat(40);
     let groups = laid_out(&text, &one_run(&text), &fonts, &ParagraphStyle::default())?;
     let counts: Vec<_> = groups.iter().map(|group| group.lines.len()).collect();
-    assert_eq!(counts, [32, 8]);
+    assert_eq!(counts, [32, 9]);
 
     let text = "a".repeat(5000);
     let groups = laid_out(&text, &one_run(&text), &fonts, &ParagraphStyle::default())?;
@@ -1736,6 +1741,220 @@ fn a_grapheme_cluster_longer_than_a_glyph_run_continues_across_line_groups()
     Ok(())
 }
 
+/// A line's top, height and baseline.
+type LineBox = (f32, f32, f32);
+
+/// Lays out `text` with its bytes before `split` in a font 10 points high and the rest in one 20
+/// points high, and returns each line's top, height and baseline.
+fn split_line_boxes(
+    text: &str,
+    split: u32,
+    style: &ParagraphStyle,
+) -> Result<Vec<LineBox>, Box<dyn std::error::Error>> {
+    let length = u32::try_from(text.len()).unwrap_or(u32::MAX);
+    let runs = [(0..split, 0), (split..length, 1)].map(|(range, font)| StyleRun {
+        range,
+        font,
+        style: 0,
+    });
+    styled_line_boxes(text, &runs, style)
+}
+
+/// Lays out `text` with `runs` over a font 10 points high and one 20 points high, and returns
+/// each line's top, height and baseline.
+fn styled_line_boxes(
+    text: &str,
+    runs: &[StyleRun],
+    style: &ParagraphStyle,
+) -> Result<Vec<LineBox>, Box<dyn std::error::Error>> {
+    line_boxes_with(latin_and_hebrew()?, text, runs, style)
+}
+
+/// Lays out `text` as [`styled_line_boxes`] does, with `first` as the font 10 points high.
+fn line_boxes_with(
+    first: FontInstance,
+    text: &str,
+    runs: &[StyleRun],
+    style: &ParagraphStyle,
+) -> Result<Vec<LineBox>, Box<dyn std::error::Error>> {
+    let fonts = [
+        first,
+        TestFont::new(&[("ab", 500)])
+            .line(1500, -500, 0)
+            .instance()?,
+    ];
+    let groups = laid_out(text, runs, &fonts, style)?;
+    Ok(groups
+        .iter()
+        .flat_map(|group| &group.lines)
+        .map(|line| (line.top, line.height, line.baseline))
+        .collect())
+}
+
+#[test]
+fn text_that_ends_with_a_line_end_ends_with_an_empty_line() -> Result<(), Box<dyn std::error::Error>>
+{
+    let boxes = |text: &str, split: u32| split_line_boxes(text, split, &width(30.0));
+    for end in ["\n", "\r", "\u{C}", "\u{85}", "\u{2028}", "\u{2029}"] {
+        let text = format!("a{end}");
+        let lines = boxes(&text, 1)?;
+        assert_eq!(lines, [(0.0, 10.0, 8.0), (10.0, 10.0, 18.0)], "{end:?}");
+    }
+    assert_eq!(boxes("a\u{B}", 1)?, [(0.0, 20.0, 15.0)]);
+    assert_eq!(boxes("ab\n", 1)?, [(0.0, 20.0, 15.0), (20.0, 20.0, 35.0)]);
+    assert_eq!(
+        boxes("a\n\n", 1)?,
+        [(0.0, 10.0, 8.0), (10.0, 20.0, 25.0), (30.0, 20.0, 45.0)]
+    );
+    let fonts = [latin_and_hebrew()?];
+    let empty_line = |text: &str, style: &ParagraphStyle| {
+        laid_out(text, &one_run(text), &fonts, style).map(|groups| {
+            let lines: Vec<_> = groups.iter().flat_map(|group| &group.lines).collect();
+            lines
+                .last()
+                .map(|line| (line.left, line.run_count, line.direction))
+        })
+    };
+    let right_to_left = ParagraphStyle {
+        direction: Some(WritingDirection::RightToLeft),
+        ..width(30.0)
+    };
+    assert_eq!(
+        empty_line("a\n", &right_to_left)?,
+        Some((30.0, 0, WritingDirection::RightToLeft))
+    );
+    for end in ["\n", "\r", "\u{C}", "\u{85}", "\u{2028}", "\u{2029}"] {
+        assert_eq!(
+            empty_line(&format!("\u{5D0}{end}"), &width(30.0))?,
+            Some((0.0, 0, WritingDirection::RightToLeft)),
+            "{end:?}"
+        );
+    }
+    let ranges = |text: &str| {
+        laid_out(text, &one_run(text), &fonts, &width(30.0)).map(|groups| line_ranges(&groups))
+    };
+    assert_eq!(ranges("a\u{2028}\u{2028}")?, [(0, 2), (2, 1), (3, 0)]);
+    assert_eq!(ranges("a\u{2028}b")?, [(0, 2), (2, 1)]);
+    assert_eq!(laid_out("", &[], &fonts, &width(30.0))?, []);
+    Ok(())
+}
+
+#[test]
+fn the_empty_line_takes_the_font_before_the_line_end_only_where_textkit_does()
+-> Result<(), Box<dyn std::error::Error>> {
+    let boxes = |text: &str, split: u32| split_line_boxes(text, split, &width(30.0));
+    let font_before = [(0.0, 10.0, 8.0), (10.0, 10.0, 18.0)];
+    let own_font = [(0.0, 10.0, 8.0), (10.0, 20.0, 25.0)];
+    assert_eq!(boxes("abcdef\n", 6)?, font_before);
+    assert_eq!(boxes("a\r\n", 1)?, own_font);
+    assert_eq!(split_line_boxes("a\n", 1, &width(3.0))?, own_font);
+    let mapping_each = |text: &str| -> Result<Vec<LineBox>, Box<dyn std::error::Error>> {
+        let font = TestFont::new(&[
+            ("a\u{8}\t\u{5D0}\u{61F}\u{200B}\u{202F}", 500),
+            ("\u{3000}\u{6771}\u{A4D0}\u{A4FE}\u{A700}", 500),
+            ("\u{D788}\u{E000}\u{FEFF}\u{10100}\u{16F51}", 500),
+            ("\u{A48C}\u{A48D}", 500),
+            ("\u{301}", 0),
+        ])
+        .instance()?;
+        let split = u32::try_from(text.len() - 1).unwrap_or(u32::MAX);
+        let length = u32::try_from(text.len()).unwrap_or(u32::MAX);
+        let runs = [(0..split, 0), (split..length, 1)].map(|(range, font)| StyleRun {
+            range,
+            font,
+            style: 0,
+        });
+        line_boxes_with(font, text, &runs, &width(30.0))
+    };
+    for text in [
+        "\u{61F}a\n",
+        "\u{A4FE}\n",
+        "\u{A700}\n",
+        "a\u{8}\n",
+        "a\u{7}\n",
+        "a\u{AD}a\n",
+        "\u{A48C}\n",
+    ] {
+        assert_eq!(mapping_each(text)?, font_before, "{text:?}");
+    }
+    for text in [
+        "a\u{301}\n",
+        "a\t\n",
+        "\u{5D0}\n",
+        "a\u{200B}\n",
+        "a\u{202F}\n",
+        "\u{6771}\u{3000}\n",
+        "\u{A4D0}\n",
+        "\u{D788}\n",
+        "\u{E000}\n",
+        "a\u{FEFF}\n",
+        "\u{10100}\n",
+        "a\u{16F51}\n",
+        "\u{A48D}\n",
+        "b\n",
+    ] {
+        assert_eq!(mapping_each(text)?, own_font, "{text:?}");
+    }
+    let right_to_left = ParagraphStyle {
+        direction: Some(WritingDirection::RightToLeft),
+        ..width(30.0)
+    };
+    assert_eq!(split_line_boxes("a\n", 1, &right_to_left)?, own_font);
+    let minimum = ParagraphStyle {
+        minimum_line_height: 5.0,
+        ..width(30.0)
+    };
+    assert_eq!(split_line_boxes("a\n", 1, &minimum)?, own_font);
+    let wide = width(10_000.0);
+    let long = |count: usize| format!("{}\n", "a".repeat(count));
+    assert_eq!(split_line_boxes(&long(512), 512, &wide)?, font_before);
+    assert_eq!(split_line_boxes(&long(513), 513, &wide)?, own_font);
+    let wrapped = [(0.0, 10.0, 8.0), (10.0, 10.0, 18.0), (20.0, 20.0, 35.0)];
+    assert_eq!(boxes("abcdefg\n", 7)?, wrapped);
+    assert_eq!(boxes("a b c d\n", 7)?, wrapped);
+    assert_eq!(boxes("a\u{2028}b\n", 5)?, wrapped);
+    let styles = [(0..1, 0), (1..2, 1), (2..3, 0)].map(|(range, font)| StyleRun {
+        range,
+        font,
+        style: 0,
+    });
+    assert_eq!(
+        styled_line_boxes("ab\n", &styles, &width(30.0))?,
+        [(0.0, 20.0, 15.0), (20.0, 10.0, 28.0)]
+    );
+    Ok(())
+}
+
+#[test]
+fn the_empty_line_takes_the_font_before_the_line_end_only_from_8_points_high()
+-> Result<(), Box<dyn std::error::Error>> {
+    let heights = |point_size: f32, d: f32| -> Result<Vec<f32>, Box<dyn std::error::Error>> {
+        let first = FontInstance {
+            point_size,
+            matrix: FontMatrix {
+                d,
+                ..FontMatrix::IDENTITY
+            },
+            ..latin_and_hebrew()?
+        };
+        let runs = [(0..1, 0), (1..2, 1)].map(|(range, font)| StyleRun {
+            range,
+            font,
+            style: 0,
+        });
+        let lines = line_boxes_with(first, "a\n", &runs, &width(30.0))?;
+        Ok(lines.iter().map(|line| line.1).collect())
+    };
+    for (point_size, d) in [(8.0, 1.0), (16.0, 0.5), (32.0, 0.25)] {
+        let lines = heights(point_size, d)?;
+        assert_eq!(lines[1], lines[0], "{point_size} {d}");
+    }
+    for (point_size, d) in [(7.99, 1.0), (8.0008, 0.9999), (16.0, 0.49), (32.0, 0.24)] {
+        assert_eq!(heights(point_size, d)?[1], 20.0, "{point_size} {d}");
+    }
+    Ok(())
+}
+
 #[test]
 fn line_tops_add_up_without_drifting_in_a_long_paragraph() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -1749,7 +1968,7 @@ fn line_tops_add_up_without_drifting_in_a_long_paragraph() -> Result<(), Box<dyn
         .last()
         .and_then(|group| group.lines.last())
         .ok_or("the paragraph has lines")?;
-    let drift = f64::from(last.top) - 19_999.0 * 11.2;
+    let drift = f64::from(last.top) - 20_000.0 * 11.2;
     assert!(drift.abs() < 0.05, "the last line is {drift} points off");
     Ok(())
 }
@@ -2437,7 +2656,8 @@ fn text_after_a_line_feed_leaves_the_lines_before_it_in_place()
         &fonts,
         &width(380.0),
     )?);
-    assert_eq!(after[..before.len()], before);
+    let kept = before.len() - 1;
+    assert_eq!(after[..kept], before[..kept]);
     Ok(())
 }
 

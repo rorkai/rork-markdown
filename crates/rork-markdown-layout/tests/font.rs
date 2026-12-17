@@ -129,24 +129,52 @@ const FIRST_DELTA: usize = 6 + 512 + 4;
 const SECOND_RANGE_OFFSET: usize = 6 + 512 + 8 + 6;
 
 fn format_4(character: u16, glyph: u16) -> Vec<u8> {
-    let delta = glyph.wrapping_sub(character);
+    format_4_entries(&[(character, glyph)])
+}
+
+/// Returns a format 4 subtable with one segment for each character and its glyph, in the order of
+/// the characters.
+fn format_4_entries(entries: &[(u16, u16)]) -> Vec<u8> {
+    let segments = u16::try_from(entries.len() + 1).unwrap_or(u16::MAX);
+    let selector = segments.ilog2();
+    let search_range = 2_u16 << selector;
+    let mut subtable = bytes(&[
+        &4_u16.to_be_bytes(),
+        &(16 + 8 * segments).to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &(2 * segments).to_be_bytes(),
+        &search_range.to_be_bytes(),
+        &u16::try_from(selector).unwrap_or(0).to_be_bytes(),
+        &(2 * segments - search_range).to_be_bytes(),
+    ]);
+    let codes = entries.iter().map(|&(character, _)| character);
+    subtable.extend(codes.clone().chain([0xFFFF]).flat_map(u16::to_be_bytes));
+    subtable.extend(0_u16.to_be_bytes());
+    subtable.extend(codes.chain([0xFFFF]).flat_map(u16::to_be_bytes));
+    let deltas = entries
+        .iter()
+        .map(|&(character, glyph)| glyph.wrapping_sub(character));
+    subtable.extend(deltas.chain([1]).flat_map(u16::to_be_bytes));
+    subtable.extend(
+        entries
+            .iter()
+            .chain([&(0, 0)])
+            .flat_map(|_| 0_u16.to_be_bytes()),
+    );
+    subtable
+}
+
+/// Returns a format 0 subtable that gives each byte the glyph that `glyphs` lists for it.
+fn format_0(glyphs: &[(u8, u8)]) -> Vec<u8> {
+    let mut array = [0_u8; 256];
+    for &(byte, glyph) in glyphs {
+        array[usize::from(byte)] = glyph;
+    }
     bytes(&[
-        &4_u16.to_be_bytes(),
-        &32_u16.to_be_bytes(),
         &0_u16.to_be_bytes(),
-        &4_u16.to_be_bytes(),
-        &4_u16.to_be_bytes(),
-        &1_u16.to_be_bytes(),
+        &262_u16.to_be_bytes(),
         &0_u16.to_be_bytes(),
-        &character.to_be_bytes(),
-        &0xFFFF_u16.to_be_bytes(),
-        &0_u16.to_be_bytes(),
-        &character.to_be_bytes(),
-        &0xFFFF_u16.to_be_bytes(),
-        &delta.to_be_bytes(),
-        &1_u16.to_be_bytes(),
-        &0_u16.to_be_bytes(),
-        &0_u16.to_be_bytes(),
+        &array,
     ])
 }
 
@@ -190,6 +218,20 @@ fn format_14() -> Vec<u8> {
         &1_u32.to_be_bytes(),
         &u24(0x53D8),
         &8_u16.to_be_bytes(),
+    ])
+}
+
+fn format_14_default(character: u32, selector: u32) -> Vec<u8> {
+    bytes(&[
+        &14_u16.to_be_bytes(),
+        &29_u32.to_be_bytes(),
+        &1_u32.to_be_bytes(),
+        &u24(selector),
+        &21_u32.to_be_bytes(),
+        &0_u32.to_be_bytes(),
+        &1_u32.to_be_bytes(),
+        &u24(character),
+        &[0],
     ])
 }
 
@@ -550,6 +592,75 @@ fn only_a_format_4_symbol_subtable_maps_ascii_to_private_use() {
 }
 
 #[test]
+fn a_format_4_symbol_subtable_lists_latin_1_only_0xf000_higher() {
+    let entries = [(0x20, 4), (0x41, 2), (0x2010, 6), (0xF020, 5), (0xF042, 3)];
+    let symbol = font_with_character_map(character_map(&[((3, 0), format_4_entries(&entries))]))
+        .expect("the font has a character map");
+    let characters = ['A', 'B', '\u{F042}', ' ', '\u{A0}', '\u{2010}'];
+    let glyphs: Vec<Option<u16>> = characters.iter().map(|c| symbol.glyph(*c)).collect();
+    assert_eq!(glyphs, [None, Some(3), Some(3), Some(5), Some(4), Some(6)]);
+    let with_roman = font_with_character_map(character_map(&[
+        ((1, 0), format_4(0x41, 7)),
+        ((3, 0), format_4(0x41, 2)),
+    ]))
+    .expect("the font has a character map");
+    assert_eq!(with_roman.glyph('A'), None);
+    let missing = font_with_character_map(character_map(&[(
+        (3, 0),
+        format_4_entries(&[(0x2D, 0), (0xF02D, 12)]),
+    )]))
+    .expect("the font has a character map");
+    assert_eq!(missing.glyph('\u{2010}'), Some(12));
+}
+
+#[test]
+fn a_symbol_subtable_gives_latin_1_its_own_entry_before_a_variation_selector() {
+    let entries = [(0x0C, 6), (0x41, 2), (0x42, 4), (0xF042, 3)];
+    let symbol = font_with_character_map(character_map(&[((3, 0), format_4_entries(&entries))]))
+        .expect("the font has a character map");
+    let selectors = [
+        '\u{FE0E}',
+        '\u{FE00}',
+        '\u{E0100}',
+        '\u{FE0F}',
+        '\u{180B}',
+        'B',
+    ];
+    let glyphs: Vec<Option<u16>> = selectors
+        .iter()
+        .map(|selector| symbol.variation_glyph('A', *selector))
+        .collect();
+    assert_eq!(glyphs, [Some(2), Some(2), Some(2), Some(2), None, None]);
+    assert_eq!(symbol.variation_glyph('B', '\u{FE0E}'), None);
+    assert_eq!(symbol.variation_glyph('\u{C}', '\u{FE0E}'), Some(6));
+    assert_eq!((symbol.glyph('A'), symbol.glyph('B')), (None, Some(3)));
+    let listed = |character: u32, selector: u32| {
+        font_with_character_map(character_map(&[
+            ((0, 5), format_14_default(character, selector)),
+            ((3, 0), format_4_entries(&entries)),
+        ]))
+        .expect("the font has a character map")
+    };
+    assert_eq!(
+        listed(0x42, 0xFE0F).variation_glyph('B', '\u{FE0F}'),
+        Some(4)
+    );
+    assert_eq!(listed(0x41, 0x180B).variation_glyph('A', '\u{180B}'), None);
+}
+
+#[test]
+fn a_ranked_format_0_subtable_gives_no_glyphs() {
+    for record in [(3, 1), (3, 0), (0, 3)] {
+        let font = font_with_character_map(character_map(&[
+            (record, format_0(&[(0x41, 50)])),
+            ((1, 0), format_4(0x41, 60)),
+        ]))
+        .expect("the font has a character map");
+        assert_eq!(font.glyph('A'), None, "{record:?}");
+    }
+}
+
+#[test]
 fn a_format_10_subtable_gives_no_glyphs() {
     let preferred = font_with_character_map(character_map(&[
         ((0, 4), format_10(0x1F600, 5)),
@@ -597,6 +708,65 @@ fn the_best_ranked_subtable_answers_whatever_its_format() {
     ]))
     .expect("the font has a character map");
     assert_eq!(ranked_lower.glyph('A'), Some(1));
+}
+
+#[test]
+fn a_subtable_cut_short_gives_the_glyphs_of_the_entries_that_the_character_map_holds()
+-> Result<(), Error> {
+    let format_6 = bytes(&[
+        &6_u16.to_be_bytes(),
+        &14_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &0x41_u16.to_be_bytes(),
+        &4_u16.to_be_bytes(),
+        &5_u16.to_be_bytes(),
+        &6_u16.to_be_bytes(),
+    ]);
+    assert_eq!(
+        glyphs_in(&[((3, 1), format_6)], &['A', 'B', 'C'])?,
+        [Some(5), Some(6), None]
+    );
+    let past_the_plane = bytes(&[
+        &6_u16.to_be_bytes(),
+        &14_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &0xFFFF_u16.to_be_bytes(),
+        &3_u16.to_be_bytes(),
+        &5_u16.to_be_bytes(),
+        &6_u16.to_be_bytes(),
+    ]);
+    assert_eq!(
+        glyphs_in(&[((3, 1), past_the_plane)], &['\u{FFFF}', '\u{10000}'])?,
+        [Some(5), None]
+    );
+    let mut format_12_cut_short = format_12(&[(0x41, 1)]);
+    format_12_cut_short[12..16].copy_from_slice(&3_u32.to_be_bytes());
+    let group = bytes(&[
+        &0x42_u32.to_be_bytes(),
+        &0x42_u32.to_be_bytes(),
+        &2_u32.to_be_bytes(),
+    ]);
+    assert_eq!(
+        glyphs_in(
+            &[((3, 10), format_12_cut_short), ((1, 0), group)],
+            &['A', 'B', 'C']
+        )?,
+        [Some(1), Some(2), None]
+    );
+    let mut out_of_order = format_12(&[(0x41, 1), (0x42, 2), (0x43, 3), (0x44, 4), (0, 0)]);
+    out_of_order[12..16].copy_from_slice(&6_u32.to_be_bytes());
+    assert_eq!(
+        glyphs_in(&[((3, 10), out_of_order)], &['A', 'B', 'C', 'D'])?,
+        [Some(1), Some(2), None, None]
+    );
+    let mut past_the_last_glyph = format_12(&[(0x41, u32::MAX)]);
+    past_the_last_glyph[20..24].copy_from_slice(&0x43_u32.to_be_bytes());
+    past_the_last_glyph[12..16].copy_from_slice(&2_u32.to_be_bytes());
+    assert_eq!(
+        glyphs_in(&[((3, 10), past_the_last_glyph)], &['A', 'B', 'C'])?,
+        [None, None, Some(1)]
+    );
+    Ok(())
 }
 
 #[test]
@@ -754,6 +924,51 @@ fn macintosh_subtables_answer_by_script_each_in_its_own_encoding() -> Result<(),
 }
 
 #[test]
+fn macintosh_symbol_dingbats_and_keyboard_glyphs_read_their_own_encodings() -> Result<(), Error> {
+    let symbol = [((1, 33), format_4(0x41, 5))];
+    assert_eq!(glyphs_in(&symbol, &['\u{391}', 'A'])?, [Some(5), None]);
+    let dingbats = [((1, 34), format_4(0x8A, 6))];
+    assert_eq!(
+        glyphs_in(&dingbats, &['\u{2772}', '\u{3014}', '\u{8A}'])?,
+        [Some(6), Some(6), None]
+    );
+    let keyboard_glyphs = [((1, 41), format_4(0x0D, 7))];
+    assert_eq!(
+        glyphs_in(&keyboard_glyphs, &['\r', '\u{2028}', '\u{2029}'])?,
+        [Some(7), Some(7), Some(7)]
+    );
+    Ok(())
+}
+
+#[test]
+fn macintosh_single_byte_subtables_read_every_byte_of_their_encoding() -> Result<(), Error> {
+    let cyrillic = [((1, 7), format_4(0x80, 5))];
+    assert_eq!(glyphs_in(&cyrillic, &['\u{410}'])?, [Some(5)]);
+    let arabic = [((1, 4), format_4_entries(&[(0x30, 3), (0xC2, 6), (0xEE, 7)]))];
+    assert_eq!(
+        glyphs_in(
+            &arabic,
+            &['0', '\u{660}', '\u{6F0}', '\u{622}', '\u{FE82}', '\u{64E}']
+        )?,
+        [Some(3), Some(3), None, Some(6), Some(6), Some(7)]
+    );
+    let farsi = [((1, 4), with_language(format_4(0x30, 3), 32))];
+    assert_eq!(
+        glyphs_in(&farsi, &['0', '\u{660}', '\u{6F0}'])?,
+        [Some(3), None, Some(3)]
+    );
+    let thai = [(
+        (1, 21),
+        format_4_entries(&[(0xD2, 2), (0xD3, 4), (0xE8, 7)]),
+    )];
+    assert_eq!(
+        glyphs_in(&thai, &['\u{E32}', '\u{E33}', '\u{E48}'])?,
+        [Some(2), Some(4), Some(7)]
+    );
+    Ok(())
+}
+
+#[test]
 fn macintosh_subtables_take_the_other_platforms_in_record_order() -> Result<(), Error> {
     let with_windows_korean = [
         ((1, 0), format_4(0x42, 5)),
@@ -830,7 +1045,7 @@ fn glyph_65535_in_a_format_12_or_13_subtable_is_no_glyph() {
 }
 
 #[test]
-fn a_missing_character_takes_the_glyph_of_its_stand_in() {
+fn a_missing_character_takes_the_glyph_of_its_stand_in() -> Result<(), Error> {
     let font = font_with_character_map(character_map(&[(
         (3, 10),
         format_12(&[
@@ -845,13 +1060,13 @@ fn a_missing_character_takes_the_glyph_of_its_stand_in() {
     )]))
     .expect("the font has a character map");
     let characters = [
-        '\t', '\n', '\r', '\u{A0}', '\u{2028}', '\u{2029}', '\u{2010}', '\u{2011}', '\u{A789}',
-        '\u{2060}', '\u{FEFF}', '\u{202F}', '\u{2012}',
+        '\t', '\n', '\u{B}', '\u{C}', '\r', '\u{85}', '\u{A0}', '\u{2028}', '\u{2029}', '\u{2010}',
+        '\u{2011}', '\u{A789}', '\u{2060}', '\u{FEFF}', '\u{202F}', '\u{2012}',
     ];
     let glyphs: Vec<Option<u16>> = characters.iter().map(|c| font.glyph(*c)).collect();
-    let expected = [6, 1, 1, 1, 1, 1, 2, 2, 3, 4, 5, 8].map(Some);
-    assert_eq!(glyphs[..12], expected);
-    assert_eq!(glyphs[12], None);
+    let expected = [6, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 3, 4, 5, 8].map(Some);
+    assert_eq!(glyphs[..15], expected);
+    assert_eq!(glyphs[15], None);
     let hyphen = font_with_character_map(character_map(&[(
         (3, 10),
         format_12(&[(0x2D, 2), (0x2005, 9), (0x2010, 7), (0xFEFF, 5)]),
@@ -860,6 +1075,27 @@ fn a_missing_character_takes_the_glyph_of_its_stand_in() {
     assert_eq!(hyphen.glyph('\u{2011}'), Some(7));
     assert_eq!(hyphen.glyph('\u{202F}'), Some(9));
     assert_eq!(hyphen.glyph('\u{2060}'), Some(5));
+    let roman_then_arabic = [
+        ((1, 0), format_4_entries(&[(0x20, 5), (0x3A, 6)])),
+        ((1, 4), format_4_entries(&[(0xA0, 7), (0xBA, 8)])),
+    ];
+    assert_eq!(
+        glyphs_in(&roman_then_arabic, &['\u{85}', '\u{A789}'])?,
+        [Some(5), Some(6)]
+    );
+    let arabic_colons = [((1, 4), format_4(0x3A, 6)), ((1, 5), format_4(0xBA, 8))];
+    assert_eq!(
+        glyphs_in(&arabic_colons, &[':', '\u{A789}'])?,
+        [Some(6), Some(8)]
+    );
+    let arabic_colon = [((1, 4), format_4(0x3A, 6))];
+    assert_eq!(glyphs_in(&arabic_colon, &['\u{A789}'])?, [None]);
+    let roman_then_devanagari = [((1, 0), format_4(0x2D, 5)), ((1, 9), format_4(0x2D, 7))];
+    assert_eq!(
+        glyphs_in(&roman_then_devanagari, &['-', '\u{2010}'])?,
+        [Some(5), Some(7)]
+    );
+    Ok(())
 }
 
 #[test]
