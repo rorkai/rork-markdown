@@ -4,7 +4,6 @@
 //! The fonts have 1,000 units to the em and are laid out at 10 points, so 100 units are a point.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::time::Duration;
 
 use rork_markdown_layout::display_list::{LineGroup, LineGroupContents, WritingDirection};
@@ -122,7 +121,7 @@ impl TestFont {
         .into_iter()
         .chain(self.outlines())
         .chain(self.tables)
-        .map(|(tag, data)| (tag, Arc::new(data) as TableData))
+        .map(|(tag, data)| (tag, TableData::from_owner(data)))
         .collect();
         tables.shrink_to_fit();
         let font = Font::from_tables(move |tag| tables.get(&tag).cloned())?;
