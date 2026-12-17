@@ -63,7 +63,7 @@ fn format_8(groups: &[(u32, u32)]) -> Vec<u8> {
     let mut subtable = bytes(&[
         &8_u16.to_be_bytes(),
         &0_u16.to_be_bytes(),
-        &(8204 + 12 * count).to_be_bytes(),
+        &(8208 + 12 * count).to_be_bytes(),
         &0_u32.to_be_bytes(),
         &[0; 8192],
         &count.to_be_bytes(),
@@ -78,35 +78,52 @@ fn format_8(groups: &[(u32, u32)]) -> Vec<u8> {
     subtable
 }
 
-/// Returns a format 2 subtable. Its first subheader maps the single bytes A to glyph 1 and N to
-/// glyph 2. The byte 0x4E selects its second subheader, which maps the low bytes 0x40 and 0x41
-/// to glyphs 3 and 4 and adds 2 to them.
-fn format_2() -> Vec<u8> {
-    let mut keys = [0_u16; 256];
-    keys[0x4E] = 8;
+/// Returns a format 2 subtable with the given keys for high bytes and these two subheaders.
+///
+/// | Subheader | Low bytes | Entries | Delta |
+/// | --- | --- | --- | --- |
+/// | First, at byte 0 | A, N, 0x8E, 0xE9 | 1, 2, 7, 8 | 0 |
+/// | Second, at byte 8 | 0x40, 0x41, 0x42 | 3, 4, 0 | 2 |
+///
+/// Low byte 0x42 in the second subheader gives glyph 2 only to a reading that adds the delta to
+/// its entry of 0, and no glyph to one that takes that entry as no glyph.
+fn format_2(keys: &[(u8, u16)]) -> Vec<u8> {
+    let mut key_of_byte = [0_u16; 256];
+    for (high, key) in keys {
+        key_of_byte[usize::from(*high)] = *key;
+    }
     let mut single = [0_u16; 256];
     single[0x41] = 1;
     single[0x4E] = 2;
+    single[0x8E] = 7;
+    single[0xE9] = 8;
     let mut subtable = bytes(&[
         &2_u16.to_be_bytes(),
-        &1050_u16.to_be_bytes(),
+        &1052_u16.to_be_bytes(),
         &0_u16.to_be_bytes(),
     ]);
-    subtable.extend(keys.iter().flat_map(|key| key.to_be_bytes()));
+    subtable.extend(key_of_byte.iter().flat_map(|key| key.to_be_bytes()));
     subtable.extend(bytes(&[
         &0_u16.to_be_bytes(),
         &256_u16.to_be_bytes(),
         &0_i16.to_be_bytes(),
         &10_u16.to_be_bytes(),
         &0x40_u16.to_be_bytes(),
-        &2_u16.to_be_bytes(),
+        &3_u16.to_be_bytes(),
         &2_i16.to_be_bytes(),
         &514_u16.to_be_bytes(),
     ]));
     subtable.extend(single.iter().flat_map(|glyph| glyph.to_be_bytes()));
-    subtable.extend(bytes(&[&3_u16.to_be_bytes(), &4_u16.to_be_bytes()]));
+    subtable.extend(bytes(&[
+        &3_u16.to_be_bytes(),
+        &4_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+    ]));
     subtable
 }
+
+/// The byte at which the second subheader of [`format_2`] keeps its range offset.
+const SECOND_RANGE_OFFSET: usize = 6 + 512 + 8 + 6;
 
 fn format_4(character: u16, glyph: u16) -> Vec<u8> {
     let delta = glyph.wrapping_sub(character);
@@ -581,18 +598,74 @@ fn the_best_ranked_subtable_answers_whatever_its_format() {
 
 #[test]
 fn a_format_2_subtable_maps_through_the_subheader_of_the_high_byte() {
-    let font = font_with_character_map(character_map(&[((0, 3), format_2())]))
-        .expect("the font has a character map");
-    let glyphs: Vec<Option<u16>> = [
-        'A', 'N', '\u{4E40}', '\u{4E41}', '\u{4E42}', '\u{4F41}', 'B',
-    ]
-    .iter()
-    .map(|character| font.glyph(*character))
-    .collect();
+    let glyphs = format_2_glyphs(
+        (0, 3),
+        format_2(&[(0x4E, 8)]),
+        &[
+            'A', 'N', '\u{4E40}', '\u{4E41}', '\u{4E42}', '\u{4E43}', '\u{4F41}', 'B',
+        ],
+    )
+    .expect("the font has a character map");
     assert_eq!(
         glyphs,
-        [Some(1), Some(2), Some(5), Some(6), None, None, None]
+        [
+            Some(1),
+            Some(2),
+            Some(5),
+            Some(6),
+            Some(2),
+            None,
+            None,
+            None
+        ]
     );
+}
+
+#[test]
+fn a_format_2_key_selects_a_subheader_for_a_single_byte_too() {
+    let glyphs = format_2_glyphs(
+        (0, 3),
+        format_2(&[(0, 8), (0x4E, 4)]),
+        &['A', '@', 'N', '\u{4E40}'],
+    )
+    .expect("the font has a character map");
+    assert_eq!(glyphs, [Some(6), Some(5), None, None]);
+}
+
+#[test]
+fn a_format_2_subtable_reads_keys_and_offsets_in_whole_words() {
+    let mut subtable = format_2(&[(0, 7), (0x4E, 9), (0x4F, 10)]);
+    subtable[SECOND_RANGE_OFFSET..SECOND_RANGE_OFFSET + 2].copy_from_slice(&515_u16.to_be_bytes());
+    let glyphs = format_2_glyphs(
+        (0, 3),
+        subtable,
+        &['A', '@', 'N', '\u{4E40}', '\u{4E41}', '\u{4F40}'],
+    )
+    .expect("the font has a character map");
+    assert_eq!(glyphs, [Some(3), Some(3), None, Some(5), Some(6), None]);
+}
+
+#[test]
+fn a_macintosh_roman_format_2_subtable_maps_the_bytes_of_that_encoding() {
+    let glyphs = format_2_glyphs(
+        (1, 0),
+        format_2(&[(0x4E, 8)]),
+        &['A', '\u{E9}', '\u{C4}', '\u{4E40}'],
+    )
+    .expect("the font has a character map");
+    assert_eq!(glyphs, [Some(1), Some(7), None, None]);
+}
+
+fn format_2_glyphs(
+    encoding: (u16, u16),
+    subtable: Vec<u8>,
+    characters: &[char],
+) -> Result<Vec<Option<u16>>, Error> {
+    let font = font_with_character_map(character_map(&[(encoding, subtable)]))?;
+    Ok(characters
+        .iter()
+        .map(|character| font.glyph(*character))
+        .collect())
 }
 
 #[test]
