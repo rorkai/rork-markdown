@@ -689,8 +689,8 @@ package final class MarkdownSurfaceView: UIView {
     /// visible area and the quarters run past an end of the reply, the layer covers only the
     /// reply's part. The height is at most what a drawable can hold. The layer spans the view's
     /// width, and it reaches ``textLayerHorizontalMargin`` past a side if the ink that it draws
-    /// crosses that side. In a scroll view the layer draws all of its height. Outside one, where
-    /// nothing clips the layer, it draws only the reply's part.
+    /// crosses that side. The layer draws only the reply's part, because the enclosing views
+    /// might not clip it.
     ///
     /// The layer keeps what it drew, and its height, while the visible area, grown by a sixteenth
     /// of its height, stays inside the part of the reply that it covers and its units have the
@@ -733,8 +733,9 @@ package final class MarkdownSurfaceView: UIView {
             releaseTextLayer()
             return false
         }
-        let grownArea = CGRect(x: bounds.minX, y: top, width: bounds.width, height: bottom - top)
-        guard !drawnUnits(in: grownArea, of: reply, scale: scale).isEmpty else {
+        let area = CGRect(x: bounds.minX, y: top, width: bounds.width, height: bottom - top)
+        let units = drawnUnits(in: area, of: reply, scale: scale)
+        guard !units.isEmpty else {
             releaseTextLayer()
             return true
         }
@@ -746,16 +747,6 @@ package final class MarkdownSurfaceView: UIView {
                 return true
             }
         }
-        let area =
-            scrollView == nil
-            ? grownArea
-            : CGRect(
-                x: bounds.minX,
-                y: top,
-                width: bounds.width,
-                height: min(top + height, reply.height) - top
-            )
-        let units = drawnUnits(in: area, of: reply, scale: scale)
         var unitRuns: [UInt64: UnitRuns] = [:]
         var inkMinX = bounds.minX
         var inkMaxX = bounds.maxX

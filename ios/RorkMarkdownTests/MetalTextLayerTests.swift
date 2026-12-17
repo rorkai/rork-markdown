@@ -36,9 +36,7 @@ func surfaceDrawsPlainUnitsWithMetal() async throws {
 }
 
 @MainActor
-@Test(
-    "A text layer covers its reply's part at the ends of the reply, keeps its height while it scrolls inside, draws again near the edge of its area and goes back to the pool off screen"
-)
+@Test("A text layer follows the visible area through a reply and goes back to the pool off screen")
 func textLayerFollowsTheVisibleArea() async throws {
     try await loadSharedGlyphRenderer()
     let text = Array(repeating: LayoutSamples.latin, count: 40).joined(separator: "\n\n")
