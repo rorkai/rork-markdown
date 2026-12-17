@@ -15,7 +15,14 @@ func describe(_ status: RmdStatus) -> String {
 
 func callEveryExport(text: [UInt8], generation: UInt64, start: UInt32, end: UInt32) -> [RmdStatus] {
     let version: UInt32 = rmd_abi_version()
-    let flags: UInt32 = 0
+    let options: [UInt32] = [
+        RMD_PARSER_MATH_DOLLAR,
+        RMD_PARSER_MATH_DOUBLE_DOLLAR,
+        RMD_PARSER_MATH_PARENTHESES,
+        RMD_PARSER_MATH_BRACKETS,
+        RMD_PARSER_MATH_FENCE,
+    ]
+    let flags: UInt32 = options.reduce(0, |) == RMD_PARSER_MATH_ALL ? RMD_PARSER_MATH_ALL : 0
     let textCount: Int = text.count
     var parser: OpaquePointer?
     var buffer: OpaquePointer?

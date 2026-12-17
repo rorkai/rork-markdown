@@ -53,10 +53,12 @@ CATEGORIES := .build/tables/unicode-$(UNICODE_VERSION)/DerivedGeneralCategory.tx
 CATEGORIES_SHA256 := d6b151d2d40ee9b1876d26f417980f45ffae47b6055ccf7203cb31f07a030f94
 CASE_FOLDING := .build/tables/unicode-$(UNICODE_VERSION)/CaseFolding.txt
 CASE_FOLDING_SHA256 := a004797658a457bec4dc11683e39f69249ea3b595b752dbea6721c4c9f587b0d
+GRAPHEME_BREAKS := .build/tables/unicode-$(UNICODE_VERSION)/GraphemeBreakProperty.txt
+GRAPHEME_BREAKS_SHA256 := 0839dcb79e4ac639ecd538b1abf7c9d22e3f9dd265b7e182d33627aa4d75b45a
 ENTITIES_COMMIT := 0e5eabb91d82edb925bfc55f7106082d8bf807ba
 ENTITIES := .build/tables/html-build-$(ENTITIES_COMMIT)/entities.json
 ENTITIES_SHA256 := d741d877ac77c4194c4ad526b5b4a19aef8dfe411ab840a466891cdbb9f362e6
-TABLE_DATA := $(CATEGORIES) $(CASE_FOLDING) $(ENTITIES)
+TABLE_DATA := $(CATEGORIES) $(CASE_FOLDING) $(ENTITIES) $(GRAPHEME_BREAKS)
 TABLES := crates/rork-markdown-core/src/characters/tables.rs
 NOTICES_BUILD := .build/notices
 VERIFY_SPEC = @echo "$(SPEC_SHA256)  $(SPEC)" | shasum -a 256 --check --status || { rm -f "$(SPEC)"; echo "$(SPEC) did not match the pinned CommonMark spec, so it was removed. Run make $@ again to download it." >&2; exit 1; }
@@ -179,6 +181,9 @@ $(CATEGORIES):
 
 $(CASE_FOLDING):
 	$(call download,$(UNICODE_URL)/CaseFolding.txt,$(CASE_FOLDING_SHA256))
+
+$(GRAPHEME_BREAKS):
+	$(call download,$(UNICODE_URL)/auxiliary/GraphemeBreakProperty.txt,$(GRAPHEME_BREAKS_SHA256))
 
 $(ENTITIES):
 	$(call download,https://raw.githubusercontent.com/whatwg/html-build/$(ENTITIES_COMMIT)/entities/out/entities.json,$(ENTITIES_SHA256))

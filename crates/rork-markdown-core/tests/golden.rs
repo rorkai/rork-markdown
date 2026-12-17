@@ -352,6 +352,66 @@ fn line_endings_and_partly_stripped_tabs_keep_their_segments() {
 }
 
 #[test]
+fn a_formula_that_closes_takes_an_update_of_its_flags() {
+    let mut case = Case::new("streaming-formulas");
+    let isolate = case.document.strings.intern("\u{2066}");
+    let pop = case.document.strings.intern("\u{2069}");
+    let inline_math = |size, end, flags| {
+        with_flags(
+            with_values(rec(RecordKind::InlineMath, 1, size, 4, end), [1, 0, 0, 0]),
+            flags,
+        )
+    };
+    let closed = [
+        rec(RecordKind::Paragraph, 0, 7, 0, 11),
+        rec(RecordKind::Text, 1, 1, 0, 4),
+        inline_math(4, 7, 0),
+        with_values(rec(RecordKind::Replaced, 2, 1, 4, 5), [isolate, 0, 0, 0]),
+        rec(RecordKind::Text, 2, 1, 5, 6),
+        with_values(rec(RecordKind::Replaced, 2, 1, 6, 7), [pop, 0, 0, 0]),
+        rec(RecordKind::Text, 1, 1, 7, 11),
+    ];
+    let math = |end, flags, text_end| {
+        block(
+            2,
+            &[
+                with_flags(
+                    with_values(rec(RecordKind::Math, 0, 2, 13, end), [2, 0, 0, 0]),
+                    flags,
+                ),
+                rec(RecordKind::Text, 1, 1, 16, text_end),
+            ],
+        )
+    };
+    case.write(
+        vec![block(
+            1,
+            &[
+                rec(RecordKind::Paragraph, 0, 4, 0, 6),
+                rec(RecordKind::Text, 1, 1, 0, 4),
+                inline_math(2, 6, 2),
+                rec(RecordKind::Text, 2, 1, 4, 6),
+            ],
+        )],
+        RecordPosition::START,
+    )
+    .write(
+        vec![block(1, &closed), math(19, 1, 19)],
+        RecordPosition {
+            block: 0,
+            record: 2,
+        },
+    )
+    .write(
+        vec![block(1, &closed), math(22, 0, 20)],
+        RecordPosition {
+            block: 1,
+            record: 0,
+        },
+    );
+}
+
+#[test]
 fn blocks_go_in_after_the_block_before_them() {
     let heading = |level| {
         [

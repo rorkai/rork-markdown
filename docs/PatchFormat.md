@@ -175,7 +175,7 @@ The records section is an array of 36-byte records. An Insert names the records 
 | 4 | `list` | Bit 0 marks an ordered list and bit 1 a loose list | Value 0 is the start number of an ordered list, and value 1 is the ASCII code of its delimiter |
 | 5 | `item` | Bit 0 marks a task and bit 1 a checked task | |
 | 6 | `code` | Bit 0 marks a fenced block | Values 0 and 1 reference the info string |
-| 7 | `math` | | |
+| 7 | `math` | Bit 0 marks a formula that is still open | Value 0 is the opening delimiter, which is 2 for `$$`, 4 for `\[` and 5 for a math fence |
 | 8 | `table` | | Value 0 is the number of columns |
 | 9 | `row` | Bit 0 marks the header row | |
 | 10 | `cell` | | Value 0 is the alignment, which is 0 for none, 1 for left, 2 for center and 3 for right |
@@ -189,10 +189,12 @@ The records section is an array of 36-byte records. An Insert names the records 
 | 37 | `code-span` | | |
 | 38 | `link` | Bit 0 marks an autolink | Values 0 and 1 reference the destination, and values 2 and 3 reference the title |
 | 39 | `image` | | Values 0 and 1 reference the destination, and values 2 and 3 reference the title |
-| 40 | `inline-math` | | |
+| 40 | `inline-math` | Bit 0 marks a formula that is still open, and bit 1 a single `$` that still waits | Value 0 is the opening delimiter, which is 1 for `$` and 3 for `\(` |
 | 41 | `inline-html` | | |
 
 The `text` and `replaced` kinds are segments, so their subtree size is 1. A `thematic-break` has no children. An `html` block holds its lines as segments, like `code`, and an `inline-html` record holds the segments of the tag it covers. The destination and title that a `link` or an `image` references come with their backslash escapes and character references resolved. A URI autolink has no backslash escapes, so only its character references resolve, and the destination of an email autolink is `mailto:` followed by the address. A reference is an offset and a length in bytes into the string pool, and the bytes it covers are valid UTF-8. A value that the table does not name is reserved. The bounds in the table bind the writer, and a reader does not reject a patch for a value outside them. A reader keeps a record of a kind that it does not know in its model, together with the record's subtree, because a later Update can give it a known kind. When it renders, it skips that subtree and shows the record's source range as plain text.
+
+A `math` record is a display formula, which can stand wherever a `code` record can, as the root of its block or as a child of a `quote` or an `item`. Its lines have segments as the content lines of a `code` block do, except that its first line starts after the opening delimiter and its last line ends before the closing one. No segment covers either delimiter or the fence lines of a math fence. An `inline-math` record holds a `replaced` segment that covers its opening delimiter and shows U+2066 LEFT-TO-RIGHT ISOLATE, the segments of its content and, once it closes, a `replaced` segment that covers its closing delimiter and shows U+2069 POP DIRECTIONAL ISOLATE. A line ending inside it stays in a `text` segment, and in a table cell each `\|` in it is a `replaced` segment that shows `|`. While a single `$` waits, its record instead holds `text` segments over its whole source, the `$` included. The source that the core holds back at the end of an open formula, such as a control word that may still grow, has no segment until the core lets it show. [Math.md](Math.md) describes when each flag changes.
 
 ### String pool and diagnostics
 

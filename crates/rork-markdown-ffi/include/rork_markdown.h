@@ -15,6 +15,40 @@
 #define RMD_ABI_VERSION 1u
 
 /**
+ * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
+ * math, as in `$x^2$`.
+ */
+#define RMD_PARSER_MATH_DOLLAR (1u << 0)
+
+/**
+ * The option of `rmd_parser_create` that reads `$$` at the start of a line as the opening
+ * delimiter of a display formula that `$$` closes.
+ */
+#define RMD_PARSER_MATH_DOUBLE_DOLLAR (1u << 1)
+
+/**
+ * The option of `rmd_parser_create` that reads `\(` and `\)` around an inline formula as math.
+ */
+#define RMD_PARSER_MATH_PARENTHESES (1u << 2)
+
+/**
+ * The option of `rmd_parser_create` that reads `\[` at the start of a line as the opening
+ * delimiter of a display formula that `\]` closes.
+ */
+#define RMD_PARSER_MATH_BRACKETS (1u << 3)
+
+/**
+ * The option of `rmd_parser_create` that reads a fenced code block whose info string is `math`
+ * as a display formula.
+ */
+#define RMD_PARSER_MATH_FENCE (1u << 4)
+
+/**
+ * Every math option of `rmd_parser_create`, as one number that Swift can import.
+ */
+#define RMD_PARSER_MATH_ALL 31u
+
+/**
  * Bytes that a parser returns, such as a patch or an export.
  *
  * The buffer owns its bytes. Read them with `rmd_buffer_bytes` and free the buffer with
@@ -292,9 +326,11 @@ uint32_t rmd_abi_version(void);
  * Creates a parser at generation 1.
  *
  * On `RMD_OK`, `*out_parser` holds a parser that the caller owns and destroys with
- * `rmd_parser_free`. No option flags are defined yet, so `flags` must be 0. A flag that this
- * build does not know returns `RMD_UNSUPPORTED`. A null `out_parser` returns
- * `RMD_INVALID_ARGUMENT`. A panic leaves `*out_parser` null, and there is nothing to free.
+ * `rmd_parser_free`. `flags` holds the `RMD_PARSER_MATH_` options of the TeX delimiters that the
+ * parser reads as math, and 0 keeps math off. The parser keeps them for its whole life,
+ * `rmd_parser_reset` included. A flag that this build does not know returns `RMD_UNSUPPORTED`. A
+ * null `out_parser` returns `RMD_INVALID_ARGUMENT`. A panic leaves `*out_parser` null, and there
+ * is nothing to free.
  *
  * # Safety
  *

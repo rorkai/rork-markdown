@@ -1,5 +1,7 @@
 //! Builds the replies of a case and cuts them into the steps that a host takes.
 
+use rork_markdown_core::MathDelimiters;
+
 use super::case::{Case, Step};
 use super::random::Random;
 
@@ -21,7 +23,7 @@ const CONTAINERS: [&str; 14] = [
 ];
 
 /// Text that may turn a line into a leaf block of its own, or close one.
-const LEADERS: [&str; 56] = [
+const LEADERS: [&str; 61] = [
     "# ",
     "## ",
     "###### ",
@@ -78,10 +80,15 @@ const LEADERS: [&str; 56] = [
     "\\[",
     "\\]",
     "\\",
+    "$$$",
+    "$$ x",
+    "\\[x\\]",
+    "```math",
+    "~~~ math x",
 ];
 
 /// Words and inline syntax, with text that UTF-8 and UTF-16 encode in more than one unit.
-const WORDS: [&str; 63] = [
+const WORDS: [&str; 79] = [
     "word",
     "alpha beta",
     "`code`",
@@ -145,6 +152,22 @@ const WORDS: [&str; 63] = [
     "$",
     "\\(",
     "$5",
+    "$5.99",
+    "US$",
+    "a$b$",
+    "$x$th",
+    "$$$",
+    "$HOME",
+    "$?",
+    "\\$",
+    "\\)",
+    "\\|",
+    "\\fr",
+    "\\frac{a}{b}",
+    "\\begin{ali",
+    "\\begin{align}",
+    "\\color{red}",
+    "\u{600}",
 ];
 
 /// Line ends, weighted toward LF, with a hard break and a missing end among them.
@@ -173,7 +196,7 @@ const SYNTAX: &[u8] = b" \t\r\n>-*+#`~<[]!|\\=_0123456789";
 
 /// Returns one case, which turns TeX formulas on half of the time.
 pub fn case(random: &mut Random, corpus: &Corpus) -> Case {
-    let math = random.one_in(2);
+    let math = math(random);
     let chunks = Chunks::pick(random);
     let mut steps = Vec::new();
     let replies = if random.one_in(6) { 2 } else { 1 };
@@ -200,6 +223,30 @@ pub fn case(random: &mut Random, corpus: &Corpus) -> Case {
         }
     }
     Case { math, steps }
+}
+
+/// Returns the TeX delimiters of a case, which are none half of the time, all of them a quarter
+/// of the time and otherwise a random set.
+fn math(random: &mut Random) -> MathDelimiters {
+    if random.one_in(2) {
+        return MathDelimiters::default();
+    }
+    if random.one_in(2) {
+        return MathDelimiters::ALL;
+    }
+    let mut math = MathDelimiters::default();
+    for delimiter in [
+        MathDelimiters::DOLLAR,
+        MathDelimiters::DOUBLE_DOLLAR,
+        MathDelimiters::PARENTHESES,
+        MathDelimiters::BRACKETS,
+        MathDelimiters::FENCE,
+    ] {
+        if random.one_in(2) {
+            math = math | delimiter;
+        }
+    }
+    math
 }
 
 /// How a case cuts its replies into chunks.

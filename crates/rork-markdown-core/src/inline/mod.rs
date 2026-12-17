@@ -36,11 +36,13 @@ use crate::characters;
 use crate::definition::LABEL_LIMIT;
 use crate::document::RecordKind;
 use crate::escape::{self, Reference, Step};
+use crate::math::{MathDelimiters, Opener};
 use crate::model::{DEPTH_LIMIT, Model, Run, Wrap, at, record, text};
 use crate::reference::{References, normalize};
 use crate::source::Source;
 use bare::{Email, Mail, Read, Url, character_before, joins, mailbox_byte, mailbox_character};
 use delimiters::{Delimiters, Match};
+use formula::{Formula, Shown};
 use tag::{Found, Tag};
 use tail::Tail;
 
@@ -105,8 +107,11 @@ pub struct Inlines {
     cursor: usize,
     /// The run that shows the text before the cursor.
     run: Run,
-    /// The run that shows the text after the cursor while a construct holds the cursor.
+    /// The run that shows the text after the cursor while a construct holds the cursor, or the
+    /// text after a formula's record when a formula holds it.
     tail: Option<Run>,
+    /// What the model shows of a formula that holds the cursor.
+    shown: Option<Shown>,
     /// The construct at the cursor that waits for more bytes.
     pending: Pending,
     /// Whether the backslash before the cursor's line ending makes it a hard break.
@@ -190,10 +195,8 @@ enum Pending {
         at: At,
         count: usize,
     },
-    Formula {
-        delimiter: formula::Delimiter,
-        pos: At,
-    },
+    /// An inline formula that opens at the cursor.
+    Formula(Formula),
     /// An autolink or a piece of raw HTML whose `<` is at the cursor.
     Tag {
         tag: Tag,
@@ -254,8 +257,9 @@ enum Act {
         length: usize,
         end: At,
     },
+    /// A formula that the delimiter at the cursor opens and that ends at `end`.
     Formula {
-        length: usize,
+        opener: Opener,
         end: At,
     },
     Tag {
@@ -318,6 +322,8 @@ struct Terminators {
     cdata: Option<usize>,
     /// Where the `>` of the last `?>` is.
     instruction: Option<usize>,
+    /// Where the `)` of the last `\)` is that no backslash escapes.
+    formula: Option<usize>,
 }
 
 impl Inlines {
@@ -331,6 +337,7 @@ impl Inlines {
             cursor: first,
             run: Run::new(first),
             tail: None,
+            shown: None,
             pending: Pending::None,
             hard: false,
             delimiters: Delimiters::new(),
@@ -370,6 +377,7 @@ impl Inlines {
             cursor,
             run,
             tail,
+            shown,
             pending,
             hard,
             delimiters,
@@ -392,6 +400,7 @@ impl Inlines {
         *cursor = first;
         *run = Run::new(first);
         *tail = None;
+        *shown = None;
         *pending = Pending::None;
         *hard = false;
         delimiters.clear();
@@ -425,11 +434,6 @@ impl Inlines {
             + self.terminators.as_ref().map_or(0, |terminators| {
                 terminators.ticks.capacity() * size_of::<(usize, usize)>()
             })
-    }
-
-    /// Returns whether a formula before the cursor waits for its closing delimiter.
-    pub fn in_formula(&self) -> bool {
-        matches!(self.pending, Pending::Formula { .. })
     }
 
     /// Reads the current line up to `to` and lets the model show it.
@@ -515,20 +519,22 @@ impl Inlines {
                 Outcome::Idle | Outcome::Blocked => break,
                 Outcome::Moved => {}
                 Outcome::Act(act) => {
-                    if self.tail.take().is_some() {
+                    if self.tail.take().is_some() | self.shown.take().is_some() {
                         model.cut(at(source, self.cursor));
                     }
                     self.act(model, source, act);
                 }
             }
         }
-        if !matches!(self.pending, Pending::None) {
-            self.show_tail(model, source);
+        match self.pending {
+            Pending::None => {}
+            Pending::Formula(formula) => self.show_waiting_formula(model, source, formula),
+            _ => self.show_tail(model, source),
         }
     }
 
     /// Reads the byte at the cursor when no construct waits there.
-    fn start(&mut self, source: &Source, math: bool) -> Outcome {
+    fn start(&mut self, source: &Source, math: MathDelimiters) -> Outcome {
         let bytes = source.text().as_bytes();
         let limit = self.limit();
         if self.cursor >= limit {
@@ -539,7 +545,8 @@ impl Inlines {
             };
         }
         match bytes[self.cursor] {
-            b'$' | b'\\' if math => self.begin_formula(source),
+            b'$' if math.contains(MathDelimiters::DOLLAR) => self.begin_formula(source),
+            b'\\' if math.contains(MathDelimiters::PARENTHESES) => self.begin_formula(source),
             b'\\' | b'!' | b'&' | b']' => {
                 self.pending = Pending::Again;
                 Outcome::Moved
@@ -568,7 +575,11 @@ impl Inlines {
                 {
                     return self.start_bare(bytes, first);
                 }
-                let classes = if math { &WITH_MATH } else { &CLASSES };
+                let classes = if math.contains(MathDelimiters::DOLLAR) {
+                    &WITH_MATH
+                } else {
+                    &CLASSES
+                };
                 let mut end = self.cursor + 1;
                 for &byte in &bytes[end..limit] {
                     let class = classes[usize::from(byte)];
@@ -698,14 +709,14 @@ impl Inlines {
         source: &Source,
         references: &mut References,
         pending: Pending,
-        math: bool,
+        math: MathDelimiters,
     ) -> Outcome {
         let bytes = source.text().as_bytes();
         match pending {
             Pending::None => Outcome::Idle,
-            Pending::Formula { delimiter, pos } => self.formula(source, delimiter, pos),
+            Pending::Formula(formula) => self.formula(source, formula),
             Pending::Again => match bytes[self.cursor] {
-                b'$' | b'\\' if math => self.begin_formula(source),
+                b'\\' if math.contains(MathDelimiters::PARENTHESES) => self.begin_formula(source),
                 b'\\' => self.backslash(bytes),
                 b'!' => self.bang(bytes),
                 b'&' => self.entity(source),
@@ -1054,8 +1065,8 @@ impl Inlines {
                 self.delimiters.note(1);
                 self.advance(source, At::on_cursor_line(end));
             }
-            Act::Formula { length, end } => {
-                self.show_formula(model, source, length, end);
+            Act::Formula { opener, end } => {
+                self.show_formula(model, source, opener, end);
                 self.run = Run::new(end.offset);
                 self.delimiters.note(2);
                 self.advance(source, end);
@@ -1435,6 +1446,7 @@ impl Inlines {
         let mut at = At::on_cursor_line(self.cursor);
         let mut ticks: Option<(usize, usize)> = None;
         let mut previous = [0; 2];
+        let mut backslashes = 0;
         loop {
             let offset = at.offset;
             let Some(byte) = self.next_byte(bytes, &mut at) else {
@@ -1448,7 +1460,12 @@ impl Inlines {
             match byte {
                 b'"' => terminators.double = Some(offset),
                 b'\'' => terminators.single = Some(offset),
-                b')' => terminators.parenthesis = Some(offset),
+                b')' => {
+                    terminators.parenthesis = Some(offset);
+                    if backslashes % 2 == 1 {
+                        terminators.formula = Some(offset);
+                    }
+                }
                 b'>' => {
                     terminators.angle = Some(offset);
                     if previous == *b"--" {
@@ -1464,6 +1481,7 @@ impl Inlines {
                 _ => {}
             }
             previous = [previous[1], byte];
+            backslashes = if byte == b'\\' { backslashes + 1 } else { 0 };
         }
         if let Some((start, count)) = ticks {
             terminators.ticks.insert(count, start);

@@ -28,7 +28,7 @@ impl Shape {
 }
 
 /// The shapes of the shared documents, in the order the benchmark reports them.
-pub const SHAPES: [Shape; 6] = [
+pub const SHAPES: [Shape; 7] = [
     Shape {
         name: "mixed",
         generate: mixed,
@@ -36,6 +36,10 @@ pub const SHAPES: [Shape; 6] = [
     Shape {
         name: "steps",
         generate: steps,
+    },
+    Shape {
+        name: "math",
+        generate: math,
     },
     Shape {
         name: "code-400",
@@ -174,6 +178,40 @@ fn paragraph(random: &mut Random) -> String {
     sentences.join(" ")
 }
 
+const INLINE_FORMULAS: &[&str] = &[
+    "$x$",
+    "$x^2 + y^2 = r^2$",
+    "$\\frac{a}{b}$",
+    "$O(n \\log n)$",
+    "$\\sum_{i=1}^{n} i$",
+    "$\\sqrt{2}$",
+    "\\(\\alpha + \\beta\\)",
+    "\\(e^{i\\pi} + 1 = 0\\)",
+];
+
+const PRICES_AND_VARIABLES: &[&str] = &["$5", "$12.99", "US$40", "$1,200", "$HOME", "$PATH"];
+
+const DISPLAY_FORMULAS: &[&str] = &[
+    "\\int_0^1 x^2 \\, dx = \\frac{1}{3}",
+    "\\sum_{k=0}^{n} \\binom{n}{k} = 2^n",
+    "\\lim_{n \\to \\infty} \\left(1 + \\frac{1}{n}\\right)^n = e",
+    "\\mathbf{A} \\mathbf{x} = \\mathbf{b}",
+    "\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}",
+];
+
+/// Returns a sentence whose words include inline formulas, prices and shell variables.
+fn math_sentence(random: &mut Random) -> String {
+    let count = random.between(6, 16);
+    let words: Vec<&str> = (0..count)
+        .map(|_| match random.between(0, 19) {
+            0 | 1 => random.pick(INLINE_FORMULAS),
+            2 => random.pick(PRICES_AND_VARIABLES),
+            _ => random.pick(WORDS),
+        })
+        .collect();
+    words.join(" ") + "."
+}
+
 fn code_lines(random: &mut Random, lines: usize, indent: &str) -> String {
     let mut text = String::new();
     for index in 0..lines {
@@ -295,6 +333,47 @@ fn steps(scale: usize) -> String {
         text += &paragraph(&mut random);
         text += "\n\n";
         number += 1;
+    }
+    text
+}
+
+/// A reply of many short sections, each with a heading, paragraphs whose prose holds inline
+/// formulas, prices and shell variables, and one display formula, math fence, list or quote.
+fn math(scale: usize) -> String {
+    let mut random = Random::new(0x2F69_3B1C_7D45_A8E3);
+    let mut text = String::new();
+    let mut section = 1;
+    while text.len() < LONG_REPLY * scale {
+        let _ = write!(text, "## Section {section}\n\n");
+        section += 1;
+        for _ in 0..random.between(1, 3) {
+            let count = random.between(2, 5);
+            let sentences: Vec<String> = (0..count).map(|_| math_sentence(&mut random)).collect();
+            text += &sentences.join(" ");
+            text += "\n\n";
+        }
+        let formula = random.pick(DISPLAY_FORMULAS);
+        match random.between(0, 4) {
+            0 => {
+                let _ = writeln!(text, "$$\n{formula}\n$$");
+            }
+            1 => {
+                let _ = writeln!(text, "\\[\n{formula}\n\\]");
+            }
+            2 => {
+                let _ = writeln!(text, "```math\n{formula}\n```");
+            }
+            3 => {
+                for _ in 0..random.between(3, 7) {
+                    let _ = writeln!(text, "- {}", math_sentence(&mut random));
+                }
+            }
+            _ => {
+                let sentence = math_sentence(&mut random);
+                let _ = writeln!(text, "> {sentence}\n>\n> $$\n> {formula}\n> $$");
+            }
+        }
+        text.push('\n');
     }
     text
 }

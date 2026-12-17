@@ -26,9 +26,11 @@ use crate::document::{Document, RecordKind};
 use crate::html::{self, Start as HtmlStart};
 use crate::inline::{Inlines, Span};
 use crate::leaf::{self, Begin, CODE_INDENT, Context, Pending, Verdict};
-use crate::math::{Display, Scan};
+use crate::math::{Closer, Hold, MathDelimiters, Opener, SOURCE_LIMIT};
 use crate::memory;
-use crate::model::{Cursor, DEPTH_LIMIT, Model, Run, at, count, next_stop, record, text};
+use crate::model::{
+    Checkpoint, Cursor, DEPTH_LIMIT, Model, Run, at, count, next_stop, record, text,
+};
 use crate::reference::{self, Definition, References};
 use crate::source::Source;
 use crate::writer::RecordPosition;
@@ -39,6 +41,11 @@ const DIGIT_LIMIT: usize = 9;
 /// The levels of records that a table adds below its container, which are the table, a row, a
 /// cell, an inline record and a text segment.
 const TABLE_LEVELS: usize = 5;
+
+/// The levels of records that the line of a display formula may add below its container, which
+/// are those of the paragraph that text after its closing delimiter starts, an inline record and
+/// a text segment.
+const DISPLAY_LEVELS: usize = 3;
 
 /// The number of empty cells that short table rows may add to a reply, unless the reply has
 /// more bytes up to the row, which then bound the cells instead.
@@ -56,7 +63,6 @@ const PADDING_FLOOR: usize = 10_000;
 #[derive(Clone, Debug)]
 pub struct Blocks {
     model: Model,
-    display: Option<Display>,
     line: Line,
     /// The open quotes, lists and list items, from the outermost.
     stack: Vec<Container>,
@@ -69,6 +75,24 @@ pub struct Blocks {
     references: References,
     /// The number of empty cells that short table rows added to the reply so far.
     padded: usize,
+    /// For `$$` and then `\[`, the offset before which a line that starts with the delimiter
+    /// reads as text, because a display formula that one of them opened there fell back.
+    text_before: [usize; 2],
+    /// The start of a line whose display formula is known to close, while the lines from there
+    /// are read again.
+    closes: Option<usize>,
+    /// What the open display formula asks the read loop to do before it reads on.
+    redo: Option<Redo>,
+}
+
+/// Why the lines from the start of the open display formula's line are read again.
+#[derive(Clone, Copy, Debug)]
+enum Redo {
+    /// The formula falls back, and its delimiter reads as text before this offset.
+    FallBack(usize),
+    /// The formula closed after it interrupted a paragraph or a table, which has to close before
+    /// it.
+    Close,
 }
 
 /// An open quote, list or list item.
@@ -277,6 +301,11 @@ enum Role {
     Lines(Run),
     /// A row of the open table, which tracks the line itself.
     Row,
+    /// A line of the content of a display formula or a math fence.
+    Formula(Run),
+    /// The rest of a line after a display formula's closing delimiter, whose bytes before this
+    /// offset are spaces and tabs.
+    After(usize),
 }
 
 /// The kind that a line settles as at its end.
@@ -305,9 +334,48 @@ enum Open {
         marker: u8,
         length: usize,
         indent: usize,
+        /// The formula of a math fence.
+        math: Option<Content>,
     },
     Html(u8),
     Table(Table),
+    Display(Display),
+}
+
+/// A display formula that `$$` or `\[` opened.
+#[derive(Clone, Debug)]
+struct Display {
+    opener: Opener,
+    /// The columns of indentation before the opening delimiter, which each line of the content
+    /// loses.
+    indent: usize,
+    closer: Closer,
+    content: Content,
+    /// What the parser held when the formula opened, which it restores when the formula falls
+    /// back. A formula that is known to close holds nothing.
+    suspended: Option<Box<Suspended>>,
+}
+
+/// The current line of a formula's content, which shows up to what the core holds back.
+#[derive(Clone, Copy, Debug)]
+struct Content {
+    /// The first byte of the formula's opening delimiter.
+    start: usize,
+    hold: Hold,
+    /// The bytes of the line before this offset went through `hold`.
+    read: usize,
+}
+
+/// The state of the parser at the start of a line whose display formula may still fall back.
+#[derive(Clone, Debug)]
+struct Suspended {
+    line: usize,
+    model: Checkpoint,
+    stack: Vec<Container>,
+    /// The paragraph or table that the formula interrupted, which goes on if the formula falls
+    /// back.
+    open: Open,
+    padded: usize,
 }
 
 /// A table whose rows the next line may continue.
@@ -466,44 +534,39 @@ impl Blocks {
     /// Starts with an empty reply.
     #[must_use]
     pub fn new() -> Self {
+        Self::with_math(MathDelimiters::default())
+    }
+
+    /// Starts an empty reply that reads the TeX delimiters in `math` as math.
+    ///
+    /// `$` and `\(` open an inline formula. `$$`, `\[` and a fenced code block whose info string
+    /// is `math` open a display formula, which is a block of its own in any container.
+    ///
+    /// A blank line, the end of the container or the end of the reply can come before the
+    /// closing delimiter of a display formula that `$$` or `\[` opened. The formula then falls
+    /// back. Its opening delimiter becomes text, or the escape of a bracket for `\[`, and its
+    /// lines are read again as Markdown, so an unclosed `$$*x*` shows x in emphasis.
+    /// `docs/Math.md` describes each rule, and `docs/PatchFormat.md` the records.
+    #[must_use]
+    pub fn with_math(math: MathDelimiters) -> Self {
+        let mut model = Model::new();
+        model.math = math;
         Self {
-            model: Model::new(),
-            display: None,
+            model,
             line: Line::new(0, Stage::Open),
             stack: Vec::new(),
             open: Open::None,
             plain: false,
             references: References::default(),
             padded: 0,
+            text_before: [0; 2],
+            closes: None,
+            redo: None,
         }
     }
 
-    /// Starts an empty reply that recognizes TeX formulas.
-    ///
-    /// `$...$` and `\(...\)` delimit an inline formula, and inside a paragraph so does
-    /// `$$...$$`. A single dollar cannot touch whitespace inside a formula or close before a
-    /// digit, so prices stay text. Code keeps the delimiters as text.
-    ///
-    /// A line that starts with `$$` or `\[` at the top level of the reply opens a display formula
-    /// in a block of its own, unless a formula that the paragraph above opened still waits for
-    /// its closing delimiter. The display formula can span blank lines and ends at the matching
-    /// `$$` or `\]` at the end of a line. When other text follows that delimiter on its line, the
-    /// formula is inline instead. Only the top level has display formulas. Inside a block quote or a list
-    /// item, the same delimiters make an inline formula in the paragraph, and the formula keeps
-    /// the line breaks between them.
-    #[must_use]
-    pub fn with_math() -> Self {
-        let mut blocks = Self::new();
-        blocks.model.math = true;
-        blocks
-    }
-
     pub(crate) fn restart(&mut self) {
-        *self = if self.model.math {
-            Self::with_math()
-        } else {
-            Self::new()
-        };
+        *self = Self::with_math(self.model.math);
     }
 
     /// Returns the document that shows the reply so far.
@@ -514,22 +577,11 @@ impl Blocks {
 
     /// Returns the bytes that the model and the state of the open blocks reserve on the heap.
     pub(crate) fn memory(&self) -> usize {
-        let open = match &self.open {
-            Open::Paragraph(paragraph) => {
-                memory::reserved(&paragraph.hidden)
-                    + paragraph.inlines.as_ref().map_or(0, Inlines::memory)
-                    + memory::reserved(&paragraph.starts)
-            }
-            Open::Heading(inlines) => inlines.as_ref().map_or(0, Inlines::memory),
-            Open::Indented { blanks } => memory::reserved(blanks),
-            Open::Table(table) => memory::reserved(&table.alignments) + table.scanner.memory(),
-            _ => 0,
-        };
         self.model.memory()
             + self.references.memory()
             + memory::reserved(&self.line.started)
             + memory::reserved(&self.stack)
-            + open
+            + self.open.memory()
     }
 
     /// Returns and clears the position from which to check for changes since the last call.
@@ -578,27 +630,18 @@ impl Blocks {
     ///
     /// May panic if the source lost text or changed any text already read.
     pub fn advance(&mut self, source: &Source) {
-        self.read_lines(source, false);
+        self.read_lines(source);
     }
 
-    fn read_lines(&mut self, source: &Source, finished: bool) {
+    fn read_lines(&mut self, source: &Source) {
         let bytes = source.text().as_bytes();
         while !self.plain {
-            if self.model.math && self.line.start == self.line.read && self.display_may_open() {
-                match self.display_line(source, finished) {
-                    Scan::Waiting => return,
-                    Scan::Closed { next, end } => {
-                        self.close_leaf(source);
-                        Display::show(&mut self.model, source, self.line.start, end);
-                        self.begin_line(next);
-                        continue;
-                    }
-                    Scan::Text => {}
-                }
-            }
             let from = self.line.read;
             let Some(offset) = line_ending(&bytes[from..]) else {
                 self.read(source, bytes.len());
+                if self.redo() {
+                    continue;
+                }
                 return;
             };
             let start = from + offset;
@@ -608,52 +651,68 @@ impl Blocks {
                 1
             };
             self.read(source, start);
+            if self.redo() {
+                continue;
+            }
             self.end_line(source, start..start + length);
+            if self.redo() {
+                continue;
+            }
             self.begin_line(start + length);
         }
     }
 
-    /// Returns whether a display formula may open at the start of the current line.
+    /// Goes back to the start of the open display formula's line when the formula asks for it,
+    /// and returns whether the lines from there are read again.
     ///
-    /// A line that starts with a delimiter continues no container and no indented code, and
-    /// only a paragraph lets it continue lazily. A formula that waits for its closing delimiter
-    /// in the paragraph above takes that delimiter.
-    fn display_may_open(&self) -> bool {
-        match &self.open {
-            Open::None | Open::Indented { .. } => true,
-            Open::Paragraph(paragraph) => {
-                self.stack.is_empty()
-                    && !paragraph.inlines.as_ref().is_some_and(Inlines::in_formula)
+    /// A formula that falls back turns its delimiter into text up to where it ended, so every
+    /// line is read at most once more for each kind of delimiter. A formula that closed after it
+    /// interrupted a paragraph is read once more, so that the paragraph closes before it.
+    fn redo(&mut self) -> bool {
+        let Some(redo) = self.redo.take() else {
+            return false;
+        };
+        let Open::Display(display) = std::mem::replace(&mut self.open, Open::None) else {
+            return false;
+        };
+        let Some(suspended) = display.suspended else {
+            return false;
+        };
+        let Suspended {
+            line,
+            model,
+            stack,
+            open,
+            padded,
+        } = *suspended;
+        self.model.rewind(&model);
+        self.stack = stack;
+        self.open = open;
+        self.padded = padded;
+        match redo {
+            Redo::FallBack(before) => {
+                self.text_before[display_kind(display.opener)] =
+                    before.max(display.content.start + 1);
             }
-            _ => false,
+            Redo::Close => self.closes = Some(line),
         }
+        self.begin_line(line);
+        true
     }
 
-    fn display_line(&mut self, source: &Source, finished: bool) -> Scan {
-        let start = self.line.start;
-        if self.display.is_none() {
-            let bytes = &source.text().as_bytes()[start..];
-            if !finished && matches!(bytes, [b'$' | b'\\']) {
-                return Scan::Waiting;
+    /// Returns the delimiters that are math on the current line, which leaves out a display
+    /// delimiter that has to read as text there.
+    fn line_math(&self) -> MathDelimiters {
+        let mut math = self.model.math;
+        for (opener, delimiter) in [
+            (Opener::DoubleDollar, MathDelimiters::DOUBLE_DOLLAR),
+            (Opener::Bracket, MathDelimiters::BRACKETS),
+        ] {
+            if self.line.first < self.text_before[display_kind(opener)] {
+                math = math.difference(delimiter);
             }
-            let Some(display) = Display::new(bytes, start) else {
-                return Scan::Text;
-            };
-            if !self.stack.is_empty() || matches!(self.open, Open::Indented { .. }) {
-                self.close_leaf(source);
-                self.close_containers(0);
-            }
-            self.display = Some(display);
         }
-        let hidden = matches!(&self.open, Open::Paragraph(paragraph) if !paragraph.shown());
-        let Some(display) = &mut self.display else {
-            return Scan::Text;
-        };
-        let result = display.scan(&mut self.model, source, start, finished, hidden);
-        if !matches!(result, Scan::Waiting) {
-            self.display = None;
-        }
-        result
+        math
     }
 
     /// Ends the reply, so that its last line ends and every open block closes.
@@ -680,11 +739,23 @@ impl Blocks {
 
     /// Reads the rest of the reply and closes every open block.
     fn close_all(&mut self, source: &Source) {
-        self.read_lines(source, true);
         let end = source.text().len();
-        if !self.plain && self.line.start < end {
-            self.end_line(source, end..end);
-            self.begin_line(end);
+        loop {
+            self.read_lines(source);
+            if !self.plain && self.line.start < end {
+                self.end_line(source, end..end);
+                if self.redo() {
+                    continue;
+                }
+                self.begin_line(end);
+            }
+            if matches!(&self.open, Open::Display(display) if display.suspended.is_some()) {
+                self.redo = Some(Redo::FallBack(end));
+                if self.redo() {
+                    continue;
+                }
+            }
+            break;
         }
         if !self.plain {
             self.close_leaf(source);
@@ -702,7 +773,10 @@ impl Blocks {
     fn after_match(&self) -> Stage {
         if self.line.matched < self.stack.len() {
             Stage::Continue
-        } else if matches!(self.open, Open::Fenced { .. } | Open::Html(_)) {
+        } else if matches!(
+            self.open,
+            Open::Fenced { .. } | Open::Html(_) | Open::Display(_)
+        ) {
             Stage::Leaf
         } else {
             Stage::Open
@@ -712,13 +786,16 @@ impl Blocks {
     /// Reads the current line up to `to`, which lies before its line ending.
     fn read(&mut self, source: &Source, to: usize) {
         let bytes = source.text().as_bytes();
-        while self.line.read < to && !matches!(self.line.status, Status::Settled(_)) && !self.plain
+        while self.line.read < to
+            && !matches!(self.line.status, Status::Settled(_))
+            && !self.plain
+            && self.redo.is_none()
         {
             let at = self.line.read;
             self.line.read += 1;
             self.feed(source, bytes, at);
         }
-        if self.plain {
+        if self.plain || self.redo.is_some() {
             return;
         }
         self.line.read = self.line.read.max(to);
@@ -759,6 +836,9 @@ impl Blocks {
         let mut column = self.line.column;
         while let Next::Again(next) = self.stage(source, bytes, at, column, end_column) {
             column = next;
+        }
+        if self.redo.is_some() {
+            return;
         }
         self.line.column = if space {
             end_column
@@ -888,7 +968,7 @@ impl Blocks {
         let space = byte == b' ' || byte == b'\t';
         match self.stack.get(item).map(|container| container.frame) {
             Some(Frame::Quote) if space => {
-                if end_column - self.line.base >= CODE_INDENT {
+                if end_column - self.line.base >= CODE_INDENT && !self.ends_display() {
                     self.line.stage = Stage::Open;
                 }
                 Next::Done
@@ -918,11 +998,23 @@ impl Blocks {
                     Next::Done
                 }
             }
+            _ if self.ends_display() => Next::Done,
             _ => {
                 self.line.stage = Stage::Open;
                 Next::Again(column)
             }
         }
+    }
+
+    /// Ends a display formula that may still fall back once the line leaves one of the containers
+    /// that hold it, and returns whether it did, so that the line is read again once the formula
+    /// has fallen back.
+    fn ends_display(&mut self) -> bool {
+        let ends = matches!(&self.open, Open::Display(display) if display.suspended.is_some());
+        if ends {
+            self.redo = Some(Redo::FallBack(self.line.start));
+        }
+        ends
     }
 
     /// Reads a byte that is not a space or a tab where a new container may start.
@@ -998,7 +1090,7 @@ impl Blocks {
                 self.line.first = at;
                 self.line.first_column = column - self.line.base;
                 self.start_delimiter(&bytes[at..=at]);
-                match leaf::begin(context, byte, self.line.first_column) {
+                match leaf::begin(context, byte, self.line.first_column, self.line_math()) {
                     Begin::Known(verdict) => self.settle(source, verdict),
                     Begin::Pending(pending) => self.line.status = Status::Pending(pending),
                 }
@@ -1032,7 +1124,12 @@ impl Blocks {
         self.line.first_column = column - self.line.base;
         self.start_delimiter(&bytes[offset..to]);
         let context = self.context();
-        match leaf::begin(context, bytes[offset], self.line.first_column) {
+        match leaf::begin(
+            context,
+            bytes[offset],
+            self.line.first_column,
+            self.line_math(),
+        ) {
             Begin::Known(verdict) => return self.settle(source, verdict),
             Begin::Pending(pending) => self.line.status = Status::Pending(pending),
         }
@@ -1121,6 +1218,9 @@ impl Blocks {
 
     /// Applies what a line settles as before its end, and lets the model show it.
     fn apply(&mut self, source: &Source, verdict: Verdict) {
+        if let Verdict::Display(opener) = verdict {
+            return self.open_display(source, opener);
+        }
         let first = self.line.first;
         if matches!(verdict, Verdict::Text)
             && self.line.started.is_empty()
@@ -1138,6 +1238,7 @@ impl Blocks {
                 (Verdict::Text, Open::Paragraph(_) | Open::Table(_))
                     | (Verdict::Code, Open::Indented { .. } | Open::Fenced { .. })
                     | (Verdict::Html, Open::Html(_))
+                    | (Verdict::Formula, Open::Display(_))
             );
         let below = match verdict {
             _ if continues => 0,
@@ -1178,7 +1279,20 @@ impl Blocks {
                     read: first + level,
                 }
             }
-            Verdict::Code => Role::Lines(Run::new(self.code_line(source))),
+            Verdict::Code => {
+                let start = self.code_line(source);
+                if let Open::Fenced {
+                    math: Some(content),
+                    ..
+                } = &mut self.open
+                {
+                    content.line(start);
+                    Role::Formula(Run::new(start))
+                } else {
+                    Role::Lines(Run::new(start))
+                }
+            }
+            Verdict::Formula => Role::Formula(Run::new(self.formula_line(source))),
             Verdict::HtmlStart(kind) => {
                 self.close_leaf(source);
                 let start = at(source, content.offset);
@@ -1189,8 +1303,124 @@ impl Blocks {
             Verdict::Html => {
                 Role::Lines(Run::new(self.model.strip(source, content, content.column)))
             }
+            Verdict::Display(_) => return,
         };
         self.line.status = Status::Settled(role);
+    }
+
+    /// Opens a display formula whose opening delimiter starts the line.
+    ///
+    /// Unless the formula is known to close, the parser keeps what it needs to read the line
+    /// again as text. An open paragraph or table that the line would continue as text waits
+    /// instead of closing, because a formula that falls back lets that block go on, and any other
+    /// leaf block closes, because the line ends it either way.
+    fn open_display(&mut self, source: &Source, opener: Opener) {
+        let known = self
+            .closes
+            .take_if(|line| *line == self.line.start)
+            .is_some();
+        let kept = self.line.started.len();
+        if self.depth_after(kept).1 + DISPLAY_LEVELS > DEPTH_LIMIT + 1 {
+            self.plain_text(source);
+            return;
+        }
+        let resumes = self.line.started.is_empty()
+            && match self.open {
+                Open::Paragraph(_) => true,
+                Open::Table(_) => self.line.matched == self.stack.len(),
+                _ => false,
+            };
+        if !known && !resumes {
+            self.close_leaf(source);
+        }
+        let suspended = (!known).then(|| {
+            Box::new(Suspended {
+                line: self.line.start,
+                model: self.model.checkpoint(),
+                stack: self.stack.clone(),
+                open: std::mem::replace(&mut self.open, Open::None),
+                padded: self.padded,
+            })
+        });
+        if suspended.is_some() {
+            self.model.close(self.stack.len());
+        }
+        if !self.enter(source, kept, DISPLAY_LEVELS, Child::Block, false) {
+            return;
+        }
+        self.close_leaf(source);
+        let first = self.line.first;
+        let mut root = record(RecordKind::Math, at(source, first), at(source, first + 2));
+        root.flags = 1;
+        root.values[0] = opener as u32;
+        self.model.open(root);
+        let start = first + 2;
+        self.open = Open::Display(Display {
+            opener,
+            indent: self.line.first_column,
+            closer: Closer::new(opener),
+            content: Content {
+                start: first,
+                hold: Hold::new(),
+                read: start,
+            },
+            suspended,
+        });
+        self.line.status = Status::Settled(Role::Formula(Run::new(start)));
+    }
+
+    /// Starts a line of the open display formula's content and returns where it starts.
+    fn formula_line(&mut self, source: &Source) -> usize {
+        let cursor = self.line.content;
+        let Open::Display(display) = &mut self.open else {
+            return cursor.offset;
+        };
+        let start = self
+            .model
+            .strip(source, cursor, cursor.column + display.indent);
+        display.closer.line();
+        display.content.line(start);
+        start
+    }
+
+    /// Closes the open display formula at its closing delimiter, which starts at `closer`, and
+    /// reads the rest of its line up to `to`.
+    fn close_display(&mut self, source: &Source, closer: usize, to: usize) {
+        let Open::Display(display) = &self.open else {
+            return;
+        };
+        if let Some(suspended) = &display.suspended
+            && !matches!(suspended.open, Open::None)
+        {
+            self.redo = Some(Redo::Close);
+            return;
+        }
+        let depth = self.stack.len();
+        self.model.change(depth, |root| root.flags &= !1);
+        self.model.raise(at(source, closer + 2));
+        self.model.close(depth);
+        self.open = Open::None;
+        self.line.status = Status::Settled(Role::After(closer + 2));
+        self.after_display(source, to);
+    }
+
+    /// Reads the rest of a line after a display formula's closing delimiter up to `to`, and
+    /// starts a paragraph at its first byte that is not a space or a tab.
+    fn after_display(&mut self, source: &Source, to: usize) {
+        let Status::Settled(Role::After(read)) = self.line.status else {
+            return;
+        };
+        let bytes = source.text().as_bytes();
+        let Some(offset) = bytes[read.min(to)..to]
+            .iter()
+            .position(|&byte| byte != b' ' && byte != b'\t')
+        else {
+            self.line.status = Status::Settled(Role::After(read.max(to)));
+            return;
+        };
+        self.open_paragraph(read + offset);
+        self.line.status = Status::Settled(Role::Text);
+        self.extend(source, to);
     }
 
     /// Opens a paragraph whose first line starts at `first`.
@@ -1210,21 +1440,9 @@ impl Blocks {
         first.then_some(item)
     }
 
-    /// Closes the containers that the line does not continue and opens the first `kept` of the
-    /// containers that it starts.
-    ///
-    /// `below` counts the levels of records that the line adds under those containers, and
-    /// `child` says what it adds to the innermost one. `blank` says that nothing follows the
-    /// markers of the containers that it starts. Returns false when the records would nest deeper
-    /// than the model allows, once the rest of the reply shows as plain text.
-    fn enter(
-        &mut self,
-        source: &Source,
-        kept: usize,
-        below: usize,
-        child: Child,
-        blank: bool,
-    ) -> bool {
+    /// Returns how many of the open containers the line keeps, and the depth below the
+    /// containers that it keeps and the first `kept` of those it starts.
+    fn depth_after(&self, kept: usize) -> (usize, usize) {
         let matched = self.line.matched;
         let reuse = kept > 0
             && matches!(
@@ -1243,10 +1461,30 @@ impl Blocks {
                 _ => 1,
             })
             .sum();
-        if keep + added + below > DEPTH_LIMIT + 1 {
+        (keep, keep + added)
+    }
+
+    /// Closes the containers that the line does not continue and opens the first `kept` of the
+    /// containers that it starts.
+    ///
+    /// `below` counts the levels of records that the line adds under those containers, and
+    /// `child` says what it adds to the innermost one. `blank` says that nothing follows the
+    /// markers of the containers that it starts. Returns false when the records would nest deeper
+    /// than the model allows, once the rest of the reply shows as plain text.
+    fn enter(
+        &mut self,
+        source: &Source,
+        kept: usize,
+        below: usize,
+        child: Child,
+        blank: bool,
+    ) -> bool {
+        let (keep, depth) = self.depth_after(kept);
+        if depth + below > DEPTH_LIMIT + 1 {
             self.plain_text(source);
             return false;
         }
+        let reuse = keep > self.line.matched;
         if keep < self.stack.len() || kept > 0 {
             self.close_leaf(source);
             self.close_containers(keep);
@@ -1407,6 +1645,7 @@ impl Blocks {
         let reach = self.hidden_reach();
         let depth = self.stack.len();
         let mut revealed = false;
+        let mut closer = None;
         let Self {
             model,
             line,
@@ -1452,9 +1691,16 @@ impl Blocks {
                     row.feed(model, source, references, &mut cells, depth, to);
                 }
             }
+            Role::Formula(run) => closer = show_formula(model, source, open, run, to),
+            Role::After(_) => {}
         }
         if revealed {
             self.add_child();
+        }
+        if let Some(closer) = closer {
+            self.close_display(source, closer, to);
+        } else if let Status::Settled(Role::After(_)) = self.line.status {
+            self.after_display(source, to);
         }
     }
 
@@ -1463,13 +1709,11 @@ impl Blocks {
         if self.plain {
             return;
         }
-        if !matches!(self.line.status, Status::Settled(_)) {
-            if !self.resolve_line(source, ending.clone())
-                || !matches!(self.line.status, Status::Settled(_))
-            {
-                return;
-            }
-            self.extend(source, ending.start);
+        if !matches!(self.line.status, Status::Settled(_)) && !self.settle_line(source, &ending) {
+            return;
+        }
+        if !self.close_at_line_end(source, ending.start) {
+            return;
         }
         let mut revealed = false;
         let mut empty = None;
@@ -1515,6 +1759,12 @@ impl Blocks {
                     }
                 }
             }
+            Status::Settled(Role::Formula(run)) => {
+                if !matches!(open, Open::Display(display) if display.holds_only_opener(ending.start))
+                {
+                    show_line(model, source, run, ending.end);
+                }
+            }
             Status::Settled(Role::Lines(run)) => {
                 show_line(model, source, run, ending.end);
                 let bytes = source.text().as_bytes();
@@ -1550,6 +1800,35 @@ impl Blocks {
             self.extend(source, ending.start);
             self.end_line(source, ending);
         }
+    }
+
+    /// Closes the open display formula when its closing delimiter ends the line at `line_end`,
+    /// and returns false when the lines from the start of the formula's line are read again.
+    fn close_at_line_end(&mut self, source: &Source, line_end: usize) -> bool {
+        if let Open::Display(display) = &mut self.open
+            && let Status::Settled(Role::Formula(run)) = &mut self.line.status
+            && let Some(closer) = display.closer.end()
+        {
+            show_line(&mut self.model, source, run, closer);
+            self.close_display(source, closer, line_end);
+        }
+        self.redo.is_none()
+    }
+
+    /// Settles the current line, which did not settle before its line ending, and returns false
+    /// when the line stays unsettled or the open display formula falls back.
+    fn settle_line(&mut self, source: &Source, ending: &Range<usize>) -> bool {
+        if matches!(&self.open, Open::Display(display) if display.suspended.is_some()) {
+            self.redo = Some(Redo::FallBack(self.line.start));
+            return false;
+        }
+        if !self.resolve_line(source, ending.clone())
+            || !matches!(self.line.status, Status::Settled(_))
+        {
+            return false;
+        }
+        self.extend(source, ending.start);
+        self.redo.is_none()
     }
 
     /// Turns the open paragraph into a paragraph of the lines before its latest one and a table,
@@ -1674,8 +1953,7 @@ impl Blocks {
             }
             Ending::Close => {
                 self.model.raise(at(source, ending.start));
-                self.open = Open::None;
-                self.model.close(self.stack.len());
+                self.close_leaf(source);
                 return false;
             }
             Ending::Setext(level) => {
@@ -1794,7 +2072,11 @@ impl Blocks {
                         _ => Ending::Settle(Verdict::Text),
                     }
                 }
-                Pending::Fence { .. } | Pending::Marks { .. } => Ending::Settle(Verdict::Text),
+                Pending::Dollars(2) => Ending::Settle(Verdict::Display(Opener::DoubleDollar)),
+                Pending::Fence { .. }
+                | Pending::Marks { .. }
+                | Pending::Dollars(_)
+                | Pending::Backslash => Ending::Settle(Verdict::Text),
             },
             Status::Known(verdict) => Ending::Settle(*verdict),
             Status::Settled(_) => Ending::Settle(Verdict::Text),
@@ -1885,15 +2167,33 @@ impl Blocks {
         }
         self.close_leaf(source);
         let first = self.line.first;
-        let info = source.text()[first + length..end].trim_matches([' ', '\t']);
-        let mut root = record(RecordKind::Code, at(source, first), at(source, end));
+        let info = unescape(source.text()[first + length..end].trim_matches([' ', '\t']));
+        let math = self.model.math.contains(MathDelimiters::FENCE) && info == "math";
+        let mut root = record(
+            if math {
+                RecordKind::Math
+            } else {
+                RecordKind::Code
+            },
+            at(source, first),
+            at(source, end),
+        );
         root.flags = 1;
-        root.values[0] = self.model.intern(&unescape(info));
+        root.values[0] = if math {
+            Opener::Fence as u32
+        } else {
+            self.model.intern(&info)
+        };
         self.model.open(root);
         self.open = Open::Fenced {
             marker,
             length,
             indent: self.line.first_column,
+            math: math.then_some(Content {
+                start: first,
+                hold: Hold::new(),
+                read: end,
+            }),
         };
     }
 
@@ -1973,6 +2273,9 @@ impl Blocks {
                     depth,
                     &mut self.padded,
                 );
+            }
+            Open::Display(_) | Open::Fenced { math: Some(_), .. } => {
+                self.model.change(self.stack.len(), |root| root.flags &= !1);
             }
             _ => {}
         }
@@ -2073,6 +2376,30 @@ impl Rule {
 }
 
 impl Open {
+    /// Returns the bytes that the block's state reserves on the heap.
+    fn memory(&self) -> usize {
+        match self {
+            Self::Paragraph(paragraph) => {
+                memory::reserved(&paragraph.hidden)
+                    + paragraph.inlines.as_ref().map_or(0, Inlines::memory)
+                    + memory::reserved(&paragraph.starts)
+            }
+            Self::Heading(inlines) => inlines.as_ref().map_or(0, Inlines::memory),
+            Self::Indented { blanks } => memory::reserved(blanks),
+            Self::Table(table) => memory::reserved(&table.alignments) + table.scanner.memory(),
+            Self::Display(Display {
+                suspended: Some(suspended),
+                ..
+            }) => {
+                size_of::<Suspended>()
+                    + suspended.model.memory()
+                    + memory::reserved(&suspended.stack)
+                    + suspended.open.memory()
+            }
+            _ => 0,
+        }
+    }
+
     fn context(&self) -> Context {
         match self {
             Self::None | Self::Heading(_) | Self::Table(_) => Context::None,
@@ -2083,8 +2410,82 @@ impl Open {
                 length: *length,
             },
             Self::Html(kind) => Context::Html(*kind),
+            Self::Display(_) => Context::Display,
         }
     }
+}
+
+impl Display {
+    /// Returns whether the line that ends at `line_end` holds only the opening delimiter.
+    const fn holds_only_opener(&self, line_end: usize) -> bool {
+        self.content.start + 2 == line_end
+    }
+}
+
+impl Content {
+    /// Starts a line of the content at `start`.
+    fn line(&mut self, start: usize) {
+        self.hold = Hold::new();
+        self.read = start;
+    }
+
+    /// Reads the line's bytes up to `to` and returns where the part that shows ends, before
+    /// what the core holds back and before `partial`, the start of a closing delimiter that the
+    /// next byte may complete.
+    fn read(&mut self, source: &Source, to: usize, partial: Option<usize>) -> usize {
+        let bytes = source.text().as_bytes();
+        while self.read < to {
+            self.hold.step(bytes[self.read], self.read);
+            self.read += 1;
+        }
+        let held = (source.utf16_offset(to) - source.utf16_offset(self.start) <= SOURCE_LIMIT)
+            .then(|| self.hold.start())
+            .flatten();
+        [held, partial].into_iter().flatten().fold(to, usize::min)
+    }
+}
+
+/// Returns the index of a display delimiter in [`Blocks::text_before`].
+const fn display_kind(opener: Opener) -> usize {
+    match opener {
+        Opener::Bracket => 1,
+        _ => 0,
+    }
+}
+
+/// Shows the line of a formula's content up to `to`, and returns where the closing delimiter of
+/// a display formula starts once it arrives.
+fn show_formula(
+    model: &mut Model,
+    source: &Source,
+    open: &mut Open,
+    run: &mut Run,
+    to: usize,
+) -> Option<usize> {
+    let bytes = source.text().as_bytes();
+    let end = match open {
+        Open::Display(display) => {
+            let mut read = display.content.read;
+            while read < to {
+                if let Some(closer) = display.closer.step(bytes[read], read) {
+                    display.content.read(source, closer, None);
+                    show_line(model, source, run, closer);
+                    return Some(closer);
+                }
+                read += 1;
+            }
+            let partial = display.closer.partial(to);
+            display.content.read(source, to, partial)
+        }
+        Open::Fenced {
+            math: Some(content),
+            ..
+        } => content.read(source, to, None),
+        _ => to,
+    };
+    show_line(model, source, run, end);
+    model.raise(at(source, to));
+    None
 }
 
 /// Returns where the content of a list item starts when it takes only one column after its

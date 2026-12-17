@@ -63,6 +63,14 @@ pub fn is_word_part(character: char) -> bool {
     in_ranges(&tables::WORD_PARTS, character)
 }
 
+/// Returns whether a character is a prepended concatenation mark or another character whose
+/// `Grapheme_Cluster_Break` is Prepend, which joins the character after it into one grapheme
+/// cluster.
+#[must_use]
+pub fn is_prepend(character: char) -> bool {
+    in_ranges(&tables::PREPEND, character)
+}
+
 fn in_ranges(ranges: &[(char, char)], character: char) -> bool {
     ranges
         .binary_search_by(|&(first, last)| {

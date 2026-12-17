@@ -1,15 +1,17 @@
 //! Streams each shared document through the core parser and prints one `BENCHMARK` line of JSON
 //! for each, then checks the results against the budgets in `docs/Engineering.md`.
 //!
-//! `-document mixed,steps` picks the documents, and `-runs 5` sets how many times each one is
-//! streamed and parsed. The program exits with a failure when a document goes over a budget.
+//! `-document mixed,steps` picks the documents, `-runs 5` sets how many times each one is
+//! streamed and parsed, and `-math all` reads every TeX delimiter as math, which `-math none`, the
+//! default, leaves as Markdown. The program exits with a failure when a document goes over a
+//! budget.
 
 use std::hint::black_box;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use rork_markdown_benchmark::{SHAPES, Shape, appends};
-use rork_markdown_core::Parser;
+use rork_markdown_core::{MathDelimiters, Parser};
 
 /// The scales at which the benchmark parses each document, as multiples of its committed size.
 const SCALES: [usize; 5] = [1, 2, 4, 8, 16];
@@ -24,7 +26,7 @@ struct Budget {
 
 const BUDGETS: [Budget; 2] = [
     Budget {
-        documents: &["mixed", "steps"],
+        documents: &["mixed", "steps", "math"],
         append_p50: 50.0,
         append_p99: 250.0,
         one_shot: Some(10_000.0),
@@ -36,6 +38,13 @@ const BUDGETS: [Budget; 2] = [
         one_shot: None,
     },
 ];
+
+/// The options of a run.
+struct Options {
+    names: Vec<String>,
+    runs: usize,
+    math: MathDelimiters,
+}
 
 /// What one stream of a document measured.
 struct Stream {
@@ -62,7 +71,7 @@ struct Measurement {
 }
 
 fn main() -> ExitCode {
-    let (names, runs) = match options(std::env::args().skip(1)) {
+    let Options { names, runs, math } = match options(std::env::args().skip(1)) {
         Ok(options) => options,
         Err(message) => {
             eprintln!("{message}");
@@ -76,9 +85,9 @@ fn main() -> ExitCode {
         }
         let results: Vec<Measurement> = SCALES
             .iter()
-            .map(|&scale| measure(shape, scale, runs))
+            .map(|&scale| measure(shape, scale, runs, math))
             .collect();
-        println!("BENCHMARK {}", report(shape, &results));
+        println!("BENCHMARK {}", report(shape, &results, math));
         over.extend(check(shape, &results[0]));
     }
     if over.is_empty() {
@@ -92,9 +101,10 @@ fn main() -> ExitCode {
     }
 }
 
-fn options(mut arguments: impl Iterator<Item = String>) -> Result<(Vec<String>, usize), String> {
+fn options(mut arguments: impl Iterator<Item = String>) -> Result<Options, String> {
     let mut names = Vec::new();
     let mut runs = 5;
+    let mut math = MathDelimiters::default();
     while let Some(argument) = arguments.next() {
         let value = arguments
             .next()
@@ -115,21 +125,28 @@ fn options(mut arguments: impl Iterator<Item = String>) -> Result<(Vec<String>, 
                     .filter(|&runs| runs > 0)
                     .ok_or(format!("-runs needs a positive number, not {value}."))?;
             }
+            "-math" => {
+                math = match value.as_str() {
+                    "all" => MathDelimiters::ALL,
+                    "none" => MathDelimiters::default(),
+                    _ => return Err(format!("-math needs all or none, not {value}.")),
+                };
+            }
             _ => {
                 return Err(format!(
-                    "Unknown option {argument}. The options are -document and -runs."
+                    "Unknown option {argument}. The options are -document, -runs and -math."
                 ));
             }
         }
     }
-    Ok((names, runs))
+    Ok(Options { names, runs, math })
 }
 
-fn measure(shape: Shape, scale: usize, runs: usize) -> Measurement {
+fn measure(shape: Shape, scale: usize, runs: usize, math: MathDelimiters) -> Measurement {
     let text = shape.generate(scale);
     let pieces = appends(&text);
-    let streams: Vec<Stream> = (0..runs).map(|_| stream(&pieces)).collect();
-    let one_shot: Vec<Duration> = (0..runs).map(|_| parse(&text)).collect();
+    let streams: Vec<Stream> = (0..runs).map(|_| stream(&pieces, math)).collect();
+    let one_shot: Vec<Duration> = (0..runs).map(|_| parse(&text, math)).collect();
     Measurement {
         bytes: text.len(),
         appends: streams[0].appends,
@@ -143,8 +160,8 @@ fn measure(shape: Shape, scale: usize, runs: usize) -> Measurement {
     }
 }
 
-fn stream(pieces: &[&str]) -> Stream {
-    let mut parser = Parser::new();
+fn stream(pieces: &[&str], math: MathDelimiters) -> Stream {
+    let mut parser = Parser::with_math(math);
     let mut times = Vec::with_capacity(pieces.len());
     for piece in pieces {
         let start = Instant::now();
@@ -172,8 +189,8 @@ fn stream(pieces: &[&str]) -> Stream {
     }
 }
 
-fn parse(text: &str) -> Duration {
-    let mut parser = Parser::new();
+fn parse(text: &str, math: MathDelimiters) -> Duration {
+    let mut parser = Parser::with_math(math);
     let start = Instant::now();
     black_box(parser.push(text.as_bytes()));
     black_box(parser.finish());
@@ -195,7 +212,7 @@ fn median(times: impl Iterator<Item = Duration>) -> f64 {
         .map_or(0.0, |time| time.as_secs_f64() * 1e6)
 }
 
-fn report(shape: Shape, results: &[Measurement]) -> String {
+fn report(shape: Shape, results: &[Measurement], math: MathDelimiters) -> String {
     let base = &results[0];
     let scaling: Vec<String> = results
         .iter()
@@ -212,7 +229,7 @@ fn report(shape: Shape, results: &[Measurement]) -> String {
         })
         .collect();
     format!(
-        "{{\"append_max_us\":{:.3},\"append_p50_us\":{:.3},\"append_p99_us\":{:.3},\"appends\":{},\"bytes\":{},\"document\":\"{}\",\"finish_us\":{:.3},\"memory_bytes\":{},\"one_shot_ms\":{:.3},\"scaling\":[{}],\"snapshot_us\":{:.3},\"target\":\"{}-{}\"}}",
+        "{{\"append_max_us\":{:.3},\"append_p50_us\":{:.3},\"append_p99_us\":{:.3},\"appends\":{},\"bytes\":{},\"document\":\"{}\",\"finish_us\":{:.3},\"math\":{},\"memory_bytes\":{},\"one_shot_ms\":{:.3},\"scaling\":[{}],\"snapshot_us\":{:.3},\"target\":\"{}-{}\"}}",
         base.max,
         base.p50,
         base.p99,
@@ -220,6 +237,7 @@ fn report(shape: Shape, results: &[Measurement]) -> String {
         base.bytes,
         shape.name,
         base.finish,
+        !math.is_empty(),
         base.memory,
         base.one_shot / 1e3,
         scaling.join(","),

@@ -4,8 +4,8 @@ use crate::builder::{PatchBuilder, Rec, overwrite, rec};
 use crate::consumer::{Consumer, Outcome};
 use crate::format::{
     CODE, CODE_SPAN, DIAGNOSTIC_REPLACED_INPUT, EMPHASIS, FLAG_REPLACED_INPUT, HEADING, HTML,
-    INLINE_HTML, ITEM, LINK, LIST, OP_INSERT, PARAGRAPH, QUOTE, REPLACED, STRONG, TEXT,
-    THEMATIC_BREAK,
+    INLINE_HTML, INLINE_MATH, ITEM, LINK, LIST, MATH, OP_INSERT, PARAGRAPH, QUOTE, REPLACED,
+    STRONG, TEXT, THEMATIC_BREAK,
 };
 use crate::text::{quote, unquote};
 
@@ -231,6 +231,7 @@ fn golden_cases() -> Vec<Case> {
         thematic_break_and_html(),
         line_breaks(),
         code_lines(),
+        streaming_formulas(),
         item_grows_before_new_item(),
         generations(),
         revision_gap(),
@@ -613,6 +614,62 @@ fn code_lines() -> Case {
         )
         .append("\n- ```\n \tx\n  ```\n")
         .patch(&list, "applied");
+    case
+}
+
+fn streaming_formulas() -> Case {
+    let mut closes = patch(1, 2);
+    let isolate = closes.string("\u{2066}");
+    let pop = closes.string("\u{2069}");
+    closes
+        .update(1, 2, rec(INLINE_MATH, 0, 0, 0, 0).values([1, 0, 0, 0]))
+        .replace(
+            1,
+            3,
+            1,
+            &[
+                rec(REPLACED, 2, 1, 4, 5).values([isolate[0], isolate[1], 0, 0]),
+                rec(TEXT, 2, 1, 5, 6),
+                rec(REPLACED, 2, 1, 6, 7).values([pop[0], pop[1], 0, 0]),
+            ],
+            &[[0, 6, 7], [2, 4, 7]],
+        )
+        .replace(1, 6, 0, &[rec(TEXT, 1, 1, 7, 11)], &[[0, 7, 11]])
+        .insert(
+            2,
+            1,
+            &[
+                rec(MATH, 0, 2, 13, 19).flags(1).values([2, 0, 0, 0]),
+                rec(TEXT, 1, 1, 16, 19),
+            ],
+        );
+    let mut case = Case::new("streaming-formulas");
+    case.append("Pay $5")
+        .patch(
+            &with(patch(0, 1), |p| {
+                p.insert(
+                    1,
+                    0,
+                    &[
+                        rec(PARAGRAPH, 0, 4, 0, 6),
+                        rec(TEXT, 1, 1, 0, 4),
+                        rec(INLINE_MATH, 1, 2, 4, 6).flags(2).values([1, 0, 0, 0]),
+                        rec(TEXT, 2, 1, 4, 6),
+                    ],
+                );
+            }),
+            "applied",
+        )
+        .append("$ now\n\n$$\nx^2")
+        .patch(&closes, "applied")
+        .append("\n$$\n")
+        .patch(
+            &with(patch(2, 3), |p| {
+                p.update(2, 0, rec(MATH, 0, 0, 0, 0).values([2, 0, 0, 0]))
+                    .replace(2, 1, 1, &[rec(TEXT, 1, 1, 16, 20)], &[[0, 2, 22]]);
+            }),
+            "applied",
+        );
     case
 }
 

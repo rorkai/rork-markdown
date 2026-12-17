@@ -20,6 +20,8 @@ pub struct Sources<'a> {
     pub case_folding: &'a str,
     /// The text of the HTML Standard's `entities.json`.
     pub entities: &'a str,
+    /// The text of `auxiliary/GraphemeBreakProperty.txt`.
+    pub grapheme_breaks: &'a str,
 }
 
 /// Returns the Rust module that holds the tables, or a message that names the line it could not
@@ -28,6 +30,7 @@ pub fn module(sources: &Sources<'_>) -> Result<String, String> {
     let (punctuation, space_separators, word_parts) = categories(sources.categories)?;
     let case_folding = case_folding(sources.case_folding)?;
     let entities = entities(sources.entities)?;
+    let prepend = prepend(sources.grapheme_breaks)?;
     let mut module = String::from(
         "//! The tables behind `characters`, which `make tables` writes from the pinned data that\n\
          //! `NOTICE` names. Change the generator in `xtask/src/tables.rs` instead of this file.\n",
@@ -50,6 +53,12 @@ pub fn module(sources: &Sources<'_>) -> Result<String, String> {
         "The characters in the Unicode general categories Lt, N, M and Cf, as inclusive ranges in \
          order.",
         &word_parts,
+    );
+    write_ranges(
+        &mut module,
+        "PREPEND",
+        "The characters whose `Grapheme_Cluster_Break` is Prepend, as inclusive ranges in order.",
+        &prepend,
     );
     let _ = write!(
         module,
@@ -118,6 +127,31 @@ fn categories(text: &str) -> Result<(Ranges, Ranges, Ranges), String> {
         merged(space_separators),
         merged(word_parts),
     ))
+}
+
+/// Returns the ranges of the characters whose `Grapheme_Cluster_Break` is Prepend.
+fn prepend(text: &str) -> Result<Ranges, String> {
+    let mut ranges = Vec::new();
+    for (number, line) in data_lines(text) {
+        let problem =
+            || format!("GraphemeBreakProperty.txt line {number} is not a range and a value.");
+        let (range, value) = line.split_once(';').ok_or_else(problem)?;
+        if value.trim() != "Prepend" {
+            continue;
+        }
+        let (first, last) = range
+            .trim()
+            .split_once("..")
+            .unwrap_or((range.trim(), range.trim()));
+        ranges.push((
+            code_point(first).ok_or_else(problem)?,
+            code_point(last).ok_or_else(problem)?,
+        ));
+    }
+    if ranges.is_empty() {
+        return Err("GraphemeBreakProperty.txt lists no Prepend characters.".to_owned());
+    }
+    Ok(merged(ranges))
 }
 
 /// Returns the common and full case foldings, which the statuses C and F mark, in order.
@@ -289,6 +323,7 @@ mod tests {
             categories: "0021..0023    ; Po\n0020 ; Zs\nnot a range\n",
             case_folding: "0041; C; 0061;\n",
             entities: "\"&amp;\": { \"codepoints\": [38] }\n",
+            grapheme_breaks: "0600..0605    ; Prepend\n",
         };
         assert_eq!(
             module(&sources).unwrap_err(),

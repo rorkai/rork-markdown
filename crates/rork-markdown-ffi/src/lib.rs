@@ -52,7 +52,7 @@ use std::ptr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use rork_markdown_core::Parser;
+use rork_markdown_core::{MathDelimiters, Parser};
 
 #[cfg(feature = "panic-injection")]
 mod injection;
@@ -111,6 +111,37 @@ pub const RMD_LAYOUT_FAILED: RmdStatus = 8_u32;
 /// The version changes whenever an export's signature or meaning changes. It is never 0, because
 /// `rmd_abi_version` returns 0 only when it fails.
 pub const RMD_ABI_VERSION: u32 = 1_u32;
+
+/// The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
+/// math, as in `$x^2$`.
+pub const RMD_PARSER_MATH_DOLLAR: u32 = 1_u32 << 0;
+
+/// The option of `rmd_parser_create` that reads `$$` at the start of a line as the opening
+/// delimiter of a display formula that `$$` closes.
+pub const RMD_PARSER_MATH_DOUBLE_DOLLAR: u32 = 1_u32 << 1;
+
+/// The option of `rmd_parser_create` that reads `\(` and `\)` around an inline formula as math.
+pub const RMD_PARSER_MATH_PARENTHESES: u32 = 1_u32 << 2;
+
+/// The option of `rmd_parser_create` that reads `\[` at the start of a line as the opening
+/// delimiter of a display formula that `\]` closes.
+pub const RMD_PARSER_MATH_BRACKETS: u32 = 1_u32 << 3;
+
+/// The option of `rmd_parser_create` that reads a fenced code block whose info string is `math`
+/// as a display formula.
+pub const RMD_PARSER_MATH_FENCE: u32 = 1_u32 << 4;
+
+/// Every math option of `rmd_parser_create`, as one number that Swift can import.
+pub const RMD_PARSER_MATH_ALL: u32 = 0x1F_u32;
+
+const _: () = assert!(
+    RMD_PARSER_MATH_ALL
+        == RMD_PARSER_MATH_DOLLAR
+            | RMD_PARSER_MATH_DOUBLE_DOLLAR
+            | RMD_PARSER_MATH_PARENTHESES
+            | RMD_PARSER_MATH_BRACKETS
+            | RMD_PARSER_MATH_FENCE
+);
 
 /// A format that `rmd_parser_export` writes.
 pub type RmdExportFormat = u32;
@@ -195,9 +226,11 @@ pub extern "C" fn rmd_abi_version() -> u32 {
 /// Creates a parser at generation 1.
 ///
 /// On `RMD_OK`, `*out_parser` holds a parser that the caller owns and destroys with
-/// `rmd_parser_free`. No option flags are defined yet, so `flags` must be 0. A flag that this
-/// build does not know returns `RMD_UNSUPPORTED`. A null `out_parser` returns
-/// `RMD_INVALID_ARGUMENT`. A panic leaves `*out_parser` null, and there is nothing to free.
+/// `rmd_parser_free`. `flags` holds the `RMD_PARSER_MATH_` options of the TeX delimiters that the
+/// parser reads as math, and 0 keeps math off. The parser keeps them for its whole life,
+/// `rmd_parser_reset` included. A flag that this build does not know returns `RMD_UNSUPPORTED`. A
+/// null `out_parser` returns `RMD_INVALID_ARGUMENT`. A panic leaves `*out_parser` null, and there
+/// is nothing to free.
 ///
 /// # Safety
 ///
@@ -211,10 +244,10 @@ pub unsafe extern "C" fn rmd_parser_create(
         let Some(out_parser) = clear(out_parser, ptr::null_mut()) else {
             return RMD_INVALID_ARGUMENT;
         };
-        if flags != 0 {
+        let Some(math) = math_delimiters(flags) else {
             return RMD_UNSUPPORTED;
-        }
-        let parser = Box::new(RmdParser::new());
+        };
+        let parser = Box::new(RmdParser::new(math));
         panic_if_selected(Function::Create);
         *out_parser = Box::into_raw(parser);
         RMD_OK
@@ -547,11 +580,34 @@ pub unsafe extern "C" fn rmd_parser_free(parser: Option<&mut *mut RmdParser>) ->
     })
 }
 
+/// Returns the TeX delimiters that the options of `rmd_parser_create` turn on, or `None` when
+/// `flags` holds a bit that no option uses.
+fn math_delimiters(flags: u32) -> Option<MathDelimiters> {
+    if flags & !RMD_PARSER_MATH_ALL != 0 {
+        return None;
+    }
+    let options = [
+        (RMD_PARSER_MATH_DOLLAR, MathDelimiters::DOLLAR),
+        (RMD_PARSER_MATH_DOUBLE_DOLLAR, MathDelimiters::DOUBLE_DOLLAR),
+        (RMD_PARSER_MATH_PARENTHESES, MathDelimiters::PARENTHESES),
+        (RMD_PARSER_MATH_BRACKETS, MathDelimiters::BRACKETS),
+        (RMD_PARSER_MATH_FENCE, MathDelimiters::FENCE),
+    ];
+    Some(
+        options
+            .into_iter()
+            .filter(|&(flag, _)| flags & flag != 0)
+            .fold(MathDelimiters::default(), |math, (_, delimiter)| {
+                math | delimiter
+            }),
+    )
+}
+
 impl RmdParser {
-    fn new() -> Self {
+    fn new(math: MathDelimiters) -> Self {
         Self {
             state: State {
-                parser: Parser::new(),
+                parser: Parser::with_math(math),
                 buffer_out: Arc::new(AtomicBool::new(false)),
             },
             poisoned: Cell::new(false),

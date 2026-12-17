@@ -1,171 +1,401 @@
-//! Inline formulas keep TeX commands and punctuation as source text.
+//! Inline formulas, which open with a single `$` or with `\(`.
+//!
+//! A formula's content is opaque, as a code span's is, so a backslash only pairs with the byte
+//! after it. A single `$` opens only before a character other than whitespace and `$`, and after
+//! none of an ASCII letter, an ASCII digit, `$` and a Prepend character. It closes at the first
+//! `$` of its line that no backslash escapes, unless whitespace comes right before that `$` or a
+//! byte comes after it that a closing `$` may not have after it. The opening `$` then shows as
+//! text, and the cursor reads the bytes after it again. `\(` opens at once and closes at the
+//! first `\)`, or shows as an escaped parenthesis once its content ends without one.
+//!
+//! While a single `$` waits, its record shows its source and carries the waiting flag, until
+//! [`WAIT_LIMIT`] code units have arrived after it. The text after it then shows as it is, and a
+//! valid closing `$` later on the line still makes it a formula. A closing `$` that is the last
+//! byte to arrive closes the formula at once, which the bytes after it can still undo.
 
-use super::{Act, At, Inlines, Outcome, Pending, show_text};
+use super::{Act, At, Inlines, Outcome, Pending};
+use crate::characters;
 use crate::document::RecordKind;
+use crate::math::{Hold, Opener, SOURCE_LIMIT, WAIT_LIMIT};
 use crate::model::{Model, Run, at, record};
 use crate::source::Source;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Delimiter {
-    Dollar,
-    Double,
-    Parenthesis,
-    Bracket,
+/// The first character of an inline formula's rendered text, LEFT-TO-RIGHT ISOLATE.
+const ISOLATE: &str = "\u{2066}";
+
+/// The last character of a closed inline formula's rendered text, POP DIRECTIONAL ISOLATE.
+const POP_ISOLATE: &str = "\u{2069}";
+
+/// An inline formula at the cursor that waits for more bytes.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Formula {
+    opener: Opener,
+    /// Where reading resumes.
+    at: At,
+    /// Whether the byte before `at` is a backslash that no backslash before it escapes.
+    escaped: bool,
+    /// The closing `$` of a single `$` formula, while the bytes after it have not decided yet
+    /// whether it closes.
+    closer: Option<usize>,
+    hold: Hold,
 }
 
-impl Delimiter {
-    fn escaped(self) -> bool {
-        matches!(self, Self::Parenthesis | Self::Bracket)
-    }
-
-    fn length(self) -> usize {
-        if self == Self::Dollar { 1 } else { 2 }
-    }
+/// What the model shows of a formula that waits at the cursor.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Shown {
+    /// The record of a single `$` that waits, at this index, with the run of its text.
+    Waiting { record: usize, run: Run },
+    /// The record of a formula whose closing `$` at this offset waits for the bytes after it.
+    Closed(usize),
+    /// The record of an open formula, at this index, with the run of its content and the
+    /// position up to which the content shows.
+    Open { record: usize, run: Run, end: At },
 }
 
 impl Inlines {
+    /// Reads a `$` at the cursor, or a backslash that may open a formula with `\(`.
     pub(super) fn begin_formula(&mut self, source: &Source) -> Outcome {
-        let bytes = source.text().as_bytes();
-        let prefix = &bytes[self.cursor..self.limit()];
-        let delimiter = match prefix {
-            [b'$' | b'\\'] if !self.closed() => return self.wait(Pending::Again),
-            [b'\\', b'(', ..] => Delimiter::Parenthesis,
-            [b'\\', b'[', ..] if self.cursor == self.line_first() => Delimiter::Bracket,
-            [b'\\', ..] => return self.backslash(bytes),
-            [b'$', b'$', ..] => Delimiter::Double,
-            _ => {
-                let first = source.text()[self.cursor + 1..self.limit()].chars().next();
-                if first.is_none_or(char::is_whitespace) {
-                    return Outcome::Act(Act::Text(self.cursor + 1));
-                }
-                Delimiter::Dollar
-            }
-        };
-        let from = At::on_cursor_line(self.cursor + delimiter.length());
-        self.formula(source, delimiter, from)
+        let text = source.text();
+        let bytes = text.as_bytes();
+        if bytes[self.cursor] == b'\\' {
+            return if self.cursor + 1 < self.limit() && bytes[self.cursor + 1] == b'(' {
+                let at = At::on_cursor_line(self.cursor + 2);
+                self.parenthesis(source, Formula::new(Opener::Parenthesis, at))
+            } else {
+                self.backslash(bytes)
+            };
+        }
+        let first = self.line_first();
+        let joined = text[first..self.cursor]
+            .chars()
+            .next_back()
+            .is_some_and(|before| {
+                before.is_ascii_alphanumeric() || before == '$' || characters::is_prepend(before)
+            });
+        if joined {
+            return Outcome::Act(Act::Text(self.cursor + 1));
+        }
+        let at = At::on_cursor_line(self.cursor + 1);
+        self.dollar(source, Formula::new(Opener::Dollar, at))
     }
 
-    pub(super) fn formula(
-        &mut self,
-        source: &Source,
-        delimiter: Delimiter,
-        mut pos: At,
-    ) -> Outcome {
-        let bytes = source.text().as_bytes();
-        let fail = Outcome::Act(if delimiter.escaped() {
-            Act::Escape
+    /// Reads on in a formula that waits at the cursor.
+    pub(super) fn formula(&mut self, source: &Source, formula: Formula) -> Outcome {
+        if formula.opener == Opener::Dollar {
+            self.dollar(source, formula)
         } else {
-            Act::Text(self.cursor + delimiter.length())
-        });
-        loop {
-            let marker = pos;
-            let Some(byte) = self.next_byte(bytes, &mut pos) else {
-                break;
+            self.parenthesis(source, formula)
+        }
+    }
+
+    /// Reads on in a formula that a single `$` at the cursor opens.
+    fn dollar(&mut self, source: &Source, mut formula: Formula) -> Outcome {
+        let text = source.text();
+        let bytes = text.as_bytes();
+        let limit = self.limit();
+        let line_ended = self.closed();
+        let fail = Outcome::Act(Act::Text(self.cursor + 1));
+        if let Some(closer) = formula.closer {
+            return match closes(bytes, closer, limit, line_ended) {
+                Some(true) => closed_at(Opener::Dollar, closer + 1),
+                Some(false) => fail,
+                None => self.wait(Pending::Formula(formula)),
             };
-            if matches!(byte, b'\r' | b'\n') && delimiter == Delimiter::Dollar {
+        }
+        let mut offset = formula.at.offset;
+        if offset == self.cursor + 1 {
+            if offset == limit {
+                return if line_ended {
+                    fail
+                } else {
+                    self.wait(Pending::Formula(formula))
+                };
+            }
+            let next = text[offset..].chars().next();
+            if next.is_some_and(|next| next == '$' || next.is_whitespace()) {
                 return fail;
             }
+        }
+        while offset < limit {
+            let byte = bytes[offset];
+            offset += 1;
+            if std::mem::take(&mut formula.escaped) {
+                continue;
+            }
             if byte == b'\\' {
-                let Some(next) = self.next_byte(bytes, &mut pos) else {
-                    pos = marker;
-                    break;
+                formula.escaped = true;
+            } else if byte == b'$' {
+                let closer = offset - 1;
+                let spaced = text[..closer]
+                    .chars()
+                    .next_back()
+                    .is_some_and(char::is_whitespace);
+                return match closes(bytes, closer, limit, line_ended) {
+                    _ if spaced => fail,
+                    Some(true) => closed_at(Opener::Dollar, closer + 1),
+                    Some(false) => fail,
+                    None => {
+                        formula.closer = Some(closer);
+                        self.wait(Pending::Formula(formula))
+                    }
                 };
-                if delimiter == Delimiter::Dollar && matches!(next, b'\r' | b'\n') {
-                    return fail;
-                }
-                match (delimiter, next) {
-                    (Delimiter::Parenthesis, b'(') | (Delimiter::Bracket, b'[') => return fail,
-                    (Delimiter::Parenthesis, b')') | (Delimiter::Bracket, b']') => {
-                        return self.end_formula(delimiter, pos);
-                    }
-                    _ => {}
-                }
-            } else if byte == b'$' && !delimiter.escaped() {
-                if delimiter == Delimiter::Double {
-                    let after = pos;
-                    let Some(next) = self.next_byte(bytes, &mut pos) else {
-                        pos = marker;
-                        break;
-                    };
-                    if next != b'$' {
-                        pos = after;
-                        continue;
-                    }
-                } else {
-                    if pos.offset == self.limit() && !self.closed() {
-                        pos = marker;
-                        break;
-                    }
-                    if bytes.get(pos.offset).is_some_and(u8::is_ascii_digit) {
-                        let before = &bytes[self.cursor + 1..marker.offset];
-                        if price_range(before) {
-                            return Outcome::Act(Act::Text(pos.offset));
-                        }
-                        return fail;
-                    }
-                    if source.text()[..marker.offset]
-                        .chars()
-                        .next_back()
-                        .is_some_and(char::is_whitespace)
-                    {
-                        return fail;
-                    }
-                }
-                return self.end_formula(delimiter, pos);
             }
         }
-        if self.terminators.is_some() || (delimiter == Delimiter::Dollar && self.closed()) {
+        if line_ended {
             return fail;
         }
-        self.wait(Pending::Formula { delimiter, pos })
+        formula.at = At::on_cursor_line(offset);
+        self.wait(Pending::Formula(formula))
     }
 
-    fn end_formula(&self, delimiter: Delimiter, end: At) -> Outcome {
-        let length = delimiter.length();
-        if end.offset == self.cursor + 2 * length {
-            return Outcome::Act(if delimiter.escaped() {
-                Act::Escape
-            } else {
-                Act::Text(end.offset)
-            });
+    /// Reads on in a formula that `\(` at the cursor opens.
+    fn parenthesis(&mut self, source: &Source, mut formula: Formula) -> Outcome {
+        let bytes = source.text().as_bytes();
+        let fail = Outcome::Act(Act::Escape);
+        if let Some(terminators) = &self.terminators
+            && terminators
+                .formula
+                .is_none_or(|last| last < formula.at.offset)
+        {
+            return fail;
         }
-        Outcome::Act(Act::Formula { length, end })
+        loop {
+            let offset = formula.at.offset;
+            let Some(byte) = self.next_byte(bytes, &mut formula.at) else {
+                break;
+            };
+            formula.hold.step(byte, offset);
+            if std::mem::take(&mut formula.escaped) {
+                if byte == b')' {
+                    return Outcome::Act(Act::Formula {
+                        opener: Opener::Parenthesis,
+                        end: formula.at,
+                    });
+                }
+            } else if byte == b'\\' {
+                formula.escaped = true;
+            }
+        }
+        if self.terminators.is_some() {
+            return fail;
+        }
+        self.wait(Pending::Formula(formula))
     }
 
-    pub(super) fn show_formula(&self, model: &mut Model, source: &Source, length: usize, end: At) {
+    /// Shows the formula that waits at the cursor, and keeps what the model already shows of it
+    /// while its state stays the same.
+    pub(super) fn show_waiting_formula(
+        &mut self,
+        model: &mut Model,
+        source: &Source,
+        formula: Formula,
+    ) {
+        let waits =
+            source.utf16_offset(self.read) - source.utf16_offset(self.cursor + 1) < WAIT_LIMIT;
+        let same = match (self.shown, formula.opener, formula.closer) {
+            (Some(Shown::Closed(shown)), _, Some(closer)) => shown == closer,
+            (Some(Shown::Waiting { .. }), Opener::Dollar, None) => waits,
+            (Some(Shown::Open { .. }), Opener::Parenthesis, _) => true,
+            (None, Opener::Dollar, None) => self.tail.is_some() && !waits,
+            _ => false,
+        };
+        if !same {
+            if self.shown.take().is_some() | self.tail.take().is_some() {
+                model.cut(at(source, self.cursor));
+            }
+            self.shown = match (formula.opener, formula.closer) {
+                (_, Some(closer)) => {
+                    let end = At::on_cursor_line(closer + 1);
+                    self.show_formula(model, source, Opener::Dollar, end);
+                    self.tail = Some(Run::new(closer + 1));
+                    Some(Shown::Closed(closer))
+                }
+                (Opener::Dollar, None) if waits => Some(self.open_waiting(model, source)),
+                (Opener::Dollar, None) => None,
+                _ => Some(self.open_formula(model, source)),
+            };
+        }
+        match &mut self.shown {
+            Some(Shown::Waiting { record, run }) => {
+                let depth = model.depth();
+                model.reopen(*record);
+                model.show(source, run, self.read);
+                model.close(depth);
+            }
+            Some(Shown::Open { record, run, end }) => {
+                let target = formula.content_end(source, self.cursor);
+                let depth = model.depth();
+                model.reopen(*record);
+                let mut position = *end;
+                while position.line < target.line {
+                    let line = self.lines[position.line];
+                    show_content(model, source, run, line.end, self.pipes);
+                    model.show(source, run, line.ending_end);
+                    position = At {
+                        line: position.line + 1,
+                        offset: self
+                            .lines
+                            .get(position.line + 1)
+                            .map_or(self.first, |line| line.first),
+                    };
+                    *run = Run::new(position.offset);
+                }
+                if position.offset < target.offset {
+                    show_content(model, source, run, target.offset, self.pipes);
+                    position.offset = target.offset;
+                }
+                *end = position;
+                model.raise(at(source, formula.at.offset));
+                model.close(depth);
+            }
+            Some(Shown::Closed(_)) => {
+                if let Some(tail) = &mut self.tail {
+                    model.show(source, tail, self.read);
+                }
+            }
+            None => self.show_tail(model, source),
+        }
+    }
+
+    /// Opens the record of a single `$` that waits at the cursor.
+    fn open_waiting(&self, model: &mut Model, source: &Source) -> Shown {
+        let start = at(source, self.cursor);
+        let mut waiting = record(RecordKind::InlineMath, start, start);
+        waiting.flags = 2;
+        waiting.values[0] = Opener::Dollar as u32;
         let depth = model.depth();
-        model.open(record(
+        let index = model.open(waiting);
+        model.close(depth);
+        Shown::Waiting {
+            record: index,
+            run: Run::new(self.cursor),
+        }
+    }
+
+    /// Opens the record of a formula that `\(` at the cursor opens, with the segment that shows
+    /// its opening delimiter.
+    fn open_formula(&self, model: &mut Model, source: &Source) -> Shown {
+        let start = self.cursor + 2;
+        let mut open = record(
+            RecordKind::InlineMath,
+            at(source, self.cursor),
+            at(source, start),
+        );
+        open.flags = 1;
+        open.values[0] = Opener::Parenthesis as u32;
+        let depth = model.depth();
+        let index = model.open(open);
+        push_replaced(model, source, self.cursor, start, ISOLATE);
+        model.close(depth);
+        Shown::Open {
+            record: index,
+            run: Run::new(start),
+            end: At::on_cursor_line(start),
+        }
+    }
+
+    /// Shows a closed formula that the delimiter at the cursor opens and that ends at `end`.
+    pub(super) fn show_formula(&self, model: &mut Model, source: &Source, opener: Opener, end: At) {
+        let length = if opener == Opener::Dollar { 1 } else { 2 };
+        let mut closed = record(
             RecordKind::InlineMath,
             at(source, self.cursor),
             at(source, end.offset),
-        ));
-        let until = At {
+        );
+        closed.values[0] = opener as u32;
+        let depth = model.depth();
+        model.open(closed);
+        push_replaced(model, source, self.cursor, self.cursor + length, ISOLATE);
+        let content_end = At {
             offset: end.offset - length,
             ..end
         };
-        if until.line == 0 {
-            show_text(
-                model,
-                source,
-                &mut Run::new(self.cursor + length),
-                until.offset,
-                self.pipes,
-            );
-        } else {
-            for piece in self.pieces(self.cursor + length, until) {
-                let to = piece.ending.map_or(piece.end, |(_, after)| after);
-                show_text(model, source, &mut Run::new(piece.start), to, self.pipes);
+        for piece in self.pieces(self.cursor + length, content_end) {
+            let mut run = Run::new(piece.start);
+            show_content(model, source, &mut run, piece.end, self.pipes);
+            if let Some((_, ending_end)) = piece.ending {
+                model.show(source, &mut run, ending_end);
             }
         }
+        push_replaced(model, source, content_end.offset, end.offset, POP_ISOLATE);
         model.close(depth);
     }
 }
 
-fn price_range(before: &[u8]) -> bool {
-    before.strip_suffix(b"-").is_some_and(|amount| {
-        amount.first().is_some_and(u8::is_ascii_digit)
-            && amount
-                .iter()
-                .all(|b| b.is_ascii_digit() || matches!(b, b',' | b'.'))
+impl Formula {
+    const fn new(opener: Opener, at: At) -> Self {
+        Self {
+            opener,
+            at,
+            escaped: false,
+            closer: None,
+            hold: Hold::new(),
+        }
+    }
+
+    /// Returns where the content that shows ends while the formula is open, which leaves out
+    /// what the core holds back. Once the source from the opener at `start` on is past
+    /// [`SOURCE_LIMIT`], that is only a backslash that may begin the closing delimiter.
+    fn content_end(&self, source: &Source, start: usize) -> At {
+        let end = self.at;
+        let held = if source.utf16_offset(end.offset) - source.utf16_offset(start) <= SOURCE_LIMIT {
+            self.hold.start()
+        } else {
+            self.escaped.then(|| end.offset - 1)
+        };
+        held.map_or(end, |offset| At { offset, ..end })
+    }
+}
+
+/// Returns the act of a formula that the delimiter at the cursor opens and that ends at `end` on
+/// the cursor's line.
+fn closed_at(opener: Opener, end: usize) -> Outcome {
+    Outcome::Act(Act::Formula {
+        opener,
+        end: At::on_cursor_line(end),
     })
+}
+
+/// Returns whether a `$` at `closer` closes the formula before it, or `None` while the bytes
+/// after it that decide have not arrived.
+///
+/// A closing `$` cannot come right before an ASCII letter or digit, `_`, `{`, `(`, `@`, `#`,
+/// another `$` or a period followed by a digit.
+fn closes(bytes: &[u8], closer: usize, limit: usize, line_ended: bool) -> Option<bool> {
+    let next = closer + 1;
+    if next >= limit {
+        return line_ended.then_some(true);
+    }
+    match bytes[next] {
+        b'$' | b'_' | b'{' | b'(' | b'@' | b'#' => Some(false),
+        b'.' if next + 1 >= limit => line_ended.then_some(true),
+        b'.' => Some(!bytes[next + 1].is_ascii_digit()),
+        byte => Some(!byte.is_ascii_alphanumeric()),
+    }
+}
+
+/// Shows a formula's content from the end of `run` up to `to`. In a table cell, where `pipes`
+/// says so, each `\|` shows as the `|` that TeX reads.
+fn show_content(model: &mut Model, source: &Source, run: &mut Run, to: usize, pipes: bool) {
+    if pipes {
+        let bytes = source.text().as_bytes();
+        let mut from = run.end;
+        while let Some(pipe) = bytes[from..to].iter().position(|&byte| byte == b'|') {
+            let pipe = from + pipe;
+            if pipe > run.end && bytes[pipe - 1] == b'\\' {
+                model.show(source, run, pipe - 1);
+                push_replaced(model, source, pipe - 1, pipe + 1, "|");
+                *run = Run::new(pipe + 1);
+            }
+            from = pipe + 1;
+        }
+    }
+    model.show(source, run, to);
+}
+
+/// Adds a replaced segment that covers `start..end` and shows `shown`.
+fn push_replaced(model: &mut Model, source: &Source, start: usize, end: usize, shown: &str) {
+    let mut replaced = record(RecordKind::Replaced, at(source, start), at(source, end));
+    replaced.values[0] = model.intern(shown);
+    model.push(replaced);
 }
