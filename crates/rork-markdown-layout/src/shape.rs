@@ -15,6 +15,7 @@
 //! 27.0.1, observed from 2026-12-16 to 2026-12-17, apart from the placement under a font matrix,
 //! which [`FontMatrix`] dates.
 
+use std::collections::HashSet;
 use std::fmt;
 use std::ops::Range;
 use std::str::FromStr;
@@ -359,9 +360,11 @@ impl std::error::Error for Error {}
 /// also has a `GSUB` table, and there Core Text moves the mark in those scripts too, as it moves
 /// U+0941 in Devanagari MT, U+0E34 in Ayuthaya and U+0C41 in Telugu Sangam MN on macOS 27.0.1
 /// (2026-12-17). Core Text keeps the mark in place, though, where its substitutions replace the
-/// mark's glyph and shaping's do not. After U+200D in Ayuthaya, and before U+0E01 under a
-/// right-to-left override, it draws U+0E4A with a glyph that does not reach left of its origin,
-/// while the layout moves the mark.
+/// mark's glyph and shaping's do not. After U+200D in Ayuthaya, it draws U+0E4A with a glyph that
+/// does not reach left of its origin, while the layout moves the mark. Under a right-to-left
+/// override, the layout keeps the mark in place in those scripts whatever the font. Core Text keeps
+/// it there too when the font attaches it to the letter before it on the line, as Telugu Sangam MN
+/// attaches U+0C56 to U+0C15, and moves it otherwise, as it moves U+0E34 before U+0E01 in Ayuthaya.
 ///
 /// In a right-to-left range, a mark moves only when visible text follows it within 255 characters
 /// and before the next character that ends a line, as TextKit 2 leaves a right-to-left line that
@@ -373,12 +376,7 @@ impl std::error::Error for Error {}
 /// so a mark whose line wraps before the text after it keeps its overhang in the layout only. A
 /// mark that the font's substitutions replace or that the script's rules give a dotted circle as a
 /// base does not move either, and neither does a mark whose cluster holds visible text or the
-/// font's missing glyph, which would move into the text after it. Under a right-to-left override
-/// in a font with a `morx` table, Core Text and shaping can both attach the mark to the letter
-/// before it on the line, as they attach U+0C56 to U+0C15 in Telugu Sangam MN, and such a mark,
-/// which shaping gives no advance and draws over the glyph before it, stays in place. In a font
-/// without a `morx` table, Core Text does not attach the mark that way though shaping does, and it
-/// moves the mark, as it moves U+1712 before U+1703 in Noto Sans Tagalog.
+/// font's missing glyph, which would move into the text after it.
 ///
 /// Core Text decides some cases by the font of the text after the mark, which `shape` does not see.
 /// It moves a mark before Thai text in another font, which the layout keeps in place. After U+2028
@@ -739,13 +737,13 @@ impl Placement {
     }
 }
 
-/// Whether Core Text keeps a mark that starts a line in place when `font` shapes the mark with
-/// text of `script` after it.
+/// Whether the layout keeps a mark that starts a line in place when `font` shapes the mark in
+/// `direction` with text of `script` after it.
 ///
 /// These are the scripts where Core Text and TextKit 2 were seen to keep such a mark in place, in a
 /// font without a `morx` table. In a font with one, Core Text moves the mark in these scripts too,
-/// as [`shape`] describes.
-fn keeps_leading_marks(font: &Font, script: Script) -> bool {
+/// but the layout keeps it in place under a right-to-left override, as [`shape`] describes.
+fn keeps_leading_marks(font: &Font, script: Script, direction: WritingDirection) -> bool {
     matches!(
         script,
         Script::DEVANAGARI
@@ -760,13 +758,7 @@ fn keeps_leading_marks(font: &Font, script: Script) -> bool {
             | Script::THAI
             | Script::LAO
             | Script::KHMER
-    ) && !has_morx(font)
-}
-
-/// Returns whether `font` has a `morx` table, which Core Text and shaping apply instead of its
-/// `GSUB` table, as [`shape`] describes.
-fn has_morx(font: &Font) -> bool {
-    font.model().tables().morx().is_ok()
+    ) && (direction == WritingDirection::RightToLeft || font.model().tables().morx().is_err())
 }
 
 /// Marks the glyphs of `range` that shaping appended to `glyphs` from `start` as unsafe to
@@ -774,9 +766,9 @@ fn has_morx(font: &Font) -> bool {
 /// that [`shaping_hides`], or up to the first other character when the range starts with a mark
 /// that shaping hides, and moves the cluster of the mark that [`leading_mark`] finds as
 /// [`place_leading_mark`] describes when that mark starts a line and [`keeps_leading_marks`] does
-/// not hold for the instance's font and `script`. In a right-to-left range, it moves only when
-/// [`visible_text_follows`] the mark, and the glyphs up to the character that decides it are unsafe
-/// to concatenate too.
+/// not hold for the instance's font, `script` and the range's direction. In a right-to-left range,
+/// it moves only when [`visible_text_follows`] the mark, and the glyphs up to the character that
+/// decides it are unsafe to concatenate too.
 fn mark_leading_cluster(
     instance: &FontInstance,
     text: &str,
@@ -842,7 +834,7 @@ fn mark_leading_cluster(
             .count()
     });
     let moves = starts_line
-        && !keeps_leading_marks(font, script)
+        && !keeps_leading_marks(font, script, direction)
         && match direction {
             WritingDirection::LeftToRight => true,
             WritingDirection::RightToLeft => {
@@ -1122,12 +1114,12 @@ fn is_visible(font: &Font, character: char) -> bool {
 /// the offset that shaping gave the glyph.
 ///
 /// The distance that the glyphs move counts that offset, such as from attaching the glyph to
-/// another mark, and the advances of the glyphs before it. When a character of `source` after the
-/// mark is one that [`is_stacked`] accepts, the advance grows only by the part of that reach that
-/// the advances of the cluster's glyphs after it leave, as Core Text and TextKit 2 measure it. The
-/// glyphs that [`nominal_glyphs`] gives the other characters after the mark keep their advances
-/// then, and so do all of the glyphs after it otherwise. So a glyph that the font's substitutions
-/// put in place of a stacked mark counts toward the reach too.
+/// another mark, and the advances of the glyphs before it. The advance grows only by the part of
+/// that reach that the advances of the cluster's glyphs after it leave, as Core Text and TextKit 2
+/// measure it, but only the glyphs that [`nominal_glyphs`] gives the characters of `source` after
+/// the mark that [`is_stacked`] accepts count. When the cluster lacks one of those glyphs, as when
+/// the font's substitutions replaced it, the other glyphs after the mark count too, apart from the
+/// glyphs that [`nominal_glyphs`] gives the other characters after it.
 ///
 /// The mark is the character of `source`, the cluster's text, after the first `hidden` ones, which
 /// shaping hides and which are there because shaping folds them into the mark's cluster. Shaping
@@ -1141,9 +1133,7 @@ fn is_visible(font: &Font, character: char) -> bool {
 /// left comes from a later copy. Nothing moves either when the cluster holds a dotted circle that
 /// the script's rules added as a base for the mark, the font's missing glyph, or visible text, as
 /// when shaping a run of right-to-left script in the other direction put the mark after the next
-/// character and merged their clusters. Nor does anything move in a right-to-left cluster of a font
-/// with a `morx` table when shaping gave the mark's glyph no advance and put its origin left of the
-/// cluster's start, over the glyph before it, because Core Text attaches the mark there too.
+/// character and merged their clusters.
 fn place_leading_mark(
     instance: &FontInstance,
     cluster: &mut [ShapedGlyph],
@@ -1186,13 +1176,6 @@ fn place_leading_mark(
         return;
     };
     let pen: f32 = cluster[..index].iter().map(|glyph| glyph.x_advance).sum();
-    if direction == WritingDirection::RightToLeft
-        && cluster[index].x_advance == 0.0
-        && pen + cluster[index].x_offset < 0.0
-        && has_morx(&instance.font)
-    {
-        return;
-    }
     if let Some(drawn) = overhang(instance, id) {
         let shift = (drawn - pen - cluster[index].x_offset).max(0.0);
         for glyph in cluster.iter_mut() {
@@ -1200,20 +1183,22 @@ fn place_leading_mark(
         }
     }
     if let Some(measured) = overhang(instance, ink) {
-        let (stacked, kept): (Vec<_>, Vec<_>) = source
-            .chars()
-            .zip(&nominal)
-            .skip(hidden + 1)
-            .partition(|&(character, _)| is_stacked(character));
-        let after: f32 = if stacked.is_empty() {
-            0.0
-        } else {
-            cluster[index + 1..]
-                .iter()
-                .filter(|glyph| !kept.iter().any(|(_, glyphs)| glyphs.contains(&glyph.id)))
-                .map(|glyph| glyph.x_advance)
-                .sum()
-        };
+        let (mut stacked, mut kept) = (HashSet::new(), HashSet::new());
+        for (character, glyphs) in source.chars().zip(&nominal).skip(hidden + 1) {
+            if is_stacked(character) {
+                stacked.extend(glyphs.iter().copied());
+            } else {
+                kept.extend(glyphs.iter().copied());
+            }
+        }
+        let later = &cluster[index + 1..];
+        let present: HashSet<u16> = later.iter().map(|glyph| glyph.id).collect();
+        let replaced = stacked.iter().any(|glyph| !present.contains(glyph));
+        let after: f32 = later
+            .iter()
+            .filter(|glyph| stacked.contains(&glyph.id) || (replaced && !kept.contains(&glyph.id)))
+            .map(|glyph| glyph.x_advance)
+            .sum();
         if let Some(last) = cluster.last_mut() {
             last.x_advance += (measured - pen - after).max(0.0);
         }
