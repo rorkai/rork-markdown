@@ -1801,8 +1801,9 @@ impl Typesetter {
     ) -> Result<(), Error> {
         match glyphs {
             Glyphs::Measured => {
+                let window_end = self.start_window(text, fonts, start)?;
                 for (&cut, before) in cuts.iter().zip(before) {
-                    *before = self.advance_before(text, fonts, start, cut)?;
+                    *before = self.advance_before(start, window_end, cut);
                 }
             }
             Glyphs::Own => {
@@ -1856,35 +1857,31 @@ impl Typesetter {
             let own = self.own_width(text, fonts, start..end, content_end)?;
             return Ok(measure(own + hyphen, false, true));
         }
-        let width = hyphen + self.advance_before(text, fonts, start, content_end)?;
+        let width = hyphen + self.advance_before(start, window_end, content_end);
         let open_end = content_end > window_end && end > window_end && !self.is_safe(end);
         Ok(measure(width, open_end, window_joins))
     }
 
     /// Returns the advance of the glyphs of the line from `start` before `cut` while the line goes
     /// on past `cut`, so that those glyphs keep their kerning against the text after them, such
-    /// as a tab. The line's own glyphs in [`Self::start_window`] measure its start, the whole
-    /// text's glyphs measure the rest, and tabs advance by nothing.
-    fn advance_before(
-        &mut self,
-        text: &str,
-        fonts: &[FontInstance],
-        start: u32,
-        cut: u32,
-    ) -> Result<f64, Error> {
-        let window_end = self.start_window(text, fonts, start)?;
-        let before = self
-            .window_widths
-            .partition_point(|&(cluster, _)| cluster < cut);
-        let own = match before.checked_sub(1) {
-            Some(last) if window_end > start => self.window_widths[last].1,
-            _ => 0.0,
+    /// as a tab. The line's own glyphs in its [`Self::start_window`], which ends at `window_end`,
+    /// measure its start, the whole text's glyphs measure the rest, and tabs advance by nothing.
+    fn advance_before(&self, start: u32, window_end: u32, cut: u32) -> f64 {
+        let own = if window_end > start {
+            let before = self
+                .window_widths
+                .partition_point(|&(cluster, _)| cluster < cut);
+            before
+                .checked_sub(1)
+                .map_or(0.0, |last| self.window_widths[last].1)
+        } else {
+            0.0
         };
-        Ok(if cut <= window_end {
+        if cut <= window_end {
             own
         } else {
             own + self.content_advance(cut).since(self.advance_at(window_end))
-        })
+        }
     }
 
     /// Shapes the text at the end of the line from `start` to `end` again and returns the width
