@@ -451,6 +451,17 @@ fn a_mark_that_starts_the_range_is_unsafe_to_concatenate() {
 }
 
 #[test]
+fn the_cluster_after_a_mark_that_starts_a_line_is_unsafe_to_break() {
+    let instance = marks().expect("the font has a character map");
+    let flags: Vec<(bool, bool)> = shaped(&instance, "a\n\u{301}a", 2..5)
+        .expect("the text shapes")
+        .iter()
+        .map(|glyph| (glyph.unsafe_to_break, glyph.unsafe_to_concat))
+        .collect();
+    assert_eq!(flags, [(false, true), (true, true)]);
+}
+
+#[test]
 fn digits_around_a_fraction_slash_keep_their_glyphs() {
     let fractions = font(
         character_map(&[(

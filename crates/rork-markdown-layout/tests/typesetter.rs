@@ -1148,6 +1148,23 @@ fn a_mark_that_starts_a_line_moves_right_until_its_ink_starts_at_the_pen()
     assert_eq!(widths("\u{17DD}\u{1780}")?, [8.0]);
     assert_eq!(widths("\u{301}\u{915}")?, [5.0]);
     assert_eq!(widths("\u{301}\u{4E00}")?, [13.0]);
+    assert_eq!(widths("\u{E34}a")?, [5.0]);
+    assert_eq!(widths("\u{5D0}\u{2028}\u{591}")?, [6.0, 0.0]);
+    Ok(())
+}
+
+#[test]
+fn a_leading_mark_that_a_ligature_takes_does_not_move() -> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [
+        TestFont::new(&[("\u{301}", 0), ("\u{302}", 0), ("a", 500), ("x", 0)])
+            .outline(1, (-300, -100), (500, 700))
+            .table(*b"GSUB", ligature(1, 2, 4))
+            .instance()?,
+    ];
+    assert_eq!(
+        placements("\u{301}\u{302}\u{301}a", &fonts)?,
+        [(5.0, vec![(4, 0.0), (1, 0.0), (3, 0.0)])]
+    );
     Ok(())
 }
 
