@@ -420,9 +420,13 @@ package final class MetalTextLayer: CAMetalLayer {
     ///
     /// Core Animation cannot read a Metal layer's drawables when it renders a layer tree into a
     /// context, so without this method a snapshot through `render(in:)` would hold none of the
-    /// text. The drawing clips to the layer's bounds, as the drawable does. If a draw from
-    /// ``displayIfNeeded()`` waits for a later commit, the method draws the content and frame
-    /// that wait instead.
+    /// text. The drawing clips to the layer's bounds, as the drawable does.
+    ///
+    /// If a draw from ``displayIfNeeded()`` waits for a later commit, the method draws the
+    /// waiting content and clips it to the waiting frame in the layer's coordinates. A snapshot
+    /// of the superlayer then shows the text where the next drawable puts it. If the layer is
+    /// about to move, that frame can lie outside the bounds, so a context that covers only the
+    /// layer's bounds can miss the text.
     package override func render(in ctx: CGContext) {
         let (content, area) = snapshot.withLock { $0 } ?? (content.withLock { $0 }, bounds)
         ctx.saveGState()
@@ -546,10 +550,11 @@ package final class MetalTextLayer: CAMetalLayer {
                     presentedOutsideCommit = false
                     CATransaction.setValue(true, forKey: presentedKey)
                 }
-                if pendingFrame != nil || pendingContent != nil {
-                    Task { [weak layer] in
-                        layer?.setNeedsDisplay()
+                Task { [weak layer] in
+                    guard let layer, layer.waitsForDrawable else {
+                        return
                     }
+                    layer.setNeedsDisplay()
                 }
                 return
             }

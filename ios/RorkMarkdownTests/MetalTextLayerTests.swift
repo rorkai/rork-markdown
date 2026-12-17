@@ -260,6 +260,34 @@ func textLayerDisplayedBeforeASnapshotRendersItsNewText() async throws {
 }
 
 @MainActor
+@Test("A text layer stays idle once a commit draws the text that waited after a snapshot")
+func textLayerStaysIdleOnceItsWaitingTextDraws() async throws {
+    try await loadSharedGlyphRenderer()
+    let text = "A paragraph that wraps onto a second line, because it is longer than the view."
+    let hosted = try await HostedSurface(text: text, drawsTextWithMetal: true)
+    let layer = try #require(hosted.surface.textLayer)
+
+    hosted.document.update(text: text + " It grew.", isComplete: true)
+    hosted.surface.layoutIfNeeded()
+    CATransaction.begin()
+    layer.displayIfNeeded()
+    CATransaction.commit()
+    hosted.document.update(text: text + " It grew again.", isComplete: true)
+    hosted.surface.layoutIfNeeded()
+    CATransaction.flush()
+    #expect(layer.waitsForDrawable)
+
+    hosted.document.update(text: text + " It grew once more.", isComplete: true)
+    hosted.surface.layoutIfNeeded()
+    CATransaction.flush()
+    #expect(!layer.waitsForDrawable)
+    let drawCount = layer.drawCount
+    await Task.yield()
+    CATransaction.flush()
+    #expect(layer.drawCount == drawCount)
+}
+
+@MainActor
 @Test(
     "Two long replies that share the screen each get a full-height text layer inside the reply",
     arguments: [(800.0, 400.0), (320.0, 160.0), (800.0, 600.0), (800.0, 800.0)]
