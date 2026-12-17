@@ -64,7 +64,17 @@ enum LinkCheck {
         defer { _ = rmd_font_state_free(&state) }
         var source = systemFontSource()
         var index: UInt16 = 99
-        let added = rmd_font_state_add_font(state, &source, 17, nil, 0, &index)
+        let added = rmd_font_state_add_font(
+            state,
+            &source,
+            17,
+            nil,
+            0,
+            nil,
+            0,
+            RmdFontMatrix(a: 1, b: 0, c: 0, d: 1),
+            &index
+        )
         guard added == RMD_OK, index == 0 else {
             return ["rmd_font_state_add_font returned status \(added) and index \(index)"]
         }
@@ -74,7 +84,9 @@ enum LinkCheck {
             width: 320,
             direction: RMD_WRITING_DIRECTION_NATURAL,
             minimum_line_height: 0,
-            line_spacing: 0
+            line_spacing: 0,
+            language: nil,
+            language_len: 0
         )
         var displayList: OpaquePointer?
         let laidOut = rmd_display_list_create(
