@@ -406,6 +406,16 @@ fn glyph_class(glyph: u16, class: u16) -> Vec<u8> {
     ])
 }
 
+/// Returns a `morx` table without chains, so that shaping treats the font as one with a `morx`
+/// table, as Kokonor and Devanagari MT are, without changing a glyph.
+fn empty_morx() -> Vec<u8> {
+    bytes(&[
+        &2_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &0_u32.to_be_bytes(),
+    ])
+}
+
 /// Returns a `GPOS` table whose `kern` feature moves `glyph` right by `shift`.
 fn shifting(glyph: u16, shift: i16) -> Vec<u8> {
     let subtable = bytes(&[
@@ -1593,15 +1603,19 @@ fn a_leading_mark_widens_its_line_by_its_own_overhang_wherever_shaping_puts_it()
         placements("\u{31B}\u{31B}a", &after_a_spacing_mark)?,
         [(8.0, vec![(3, 2.0), (3, 3.0), (2, 3.0)])]
     );
-    let before_a_visarga = [
-        TestFont::new(&[("\u{F72}", 0), ("\u{F7F}", 300), ("\u{F40}", 500)])
-            .outline(1, (-400, -100), (500, 700))
-            .instance()?,
-    ];
-    assert_eq!(
-        placements("\u{F72}\u{F7F}\u{F40}", &before_a_visarga)?,
-        [(12.0, vec![(1, 4.0), (2, 4.0), (3, 7.0)])]
-    );
+    for follower in ["\u{F7F}", "\u{F90}"] {
+        let before_a_follower =
+            [
+                TestFont::new(&[("\u{F72}", 0), (follower, 300), ("\u{F40}", 500)])
+                    .outline(1, (-400, -100), (500, 700))
+                    .table(*b"morx", empty_morx())
+                    .instance()?,
+            ];
+        assert_eq!(
+            placements(&format!("\u{F72}{follower}\u{F40}"), &before_a_follower)?,
+            [(12.0, vec![(1, 4.0), (2, 4.0), (3, 7.0)])]
+        );
+    }
     Ok(())
 }
 
@@ -1634,12 +1648,7 @@ fn a_spacing_mark_that_starts_a_line_moves_and_keeps_its_advance()
         placements("\u{93E}\u{915}", &without_morx)?,
         [(8.0, vec![(3, 0.0), (4, 3.0)])]
     );
-    let morx = bytes(&[
-        &2_u16.to_be_bytes(),
-        &0_u16.to_be_bytes(),
-        &0_u32.to_be_bytes(),
-    ]);
-    let with_morx = [font().table(*b"morx", morx).instance()?];
+    let with_morx = [font().table(*b"morx", empty_morx()).instance()?];
     assert_eq!(
         placements("\u{93E}\u{915}", &with_morx)?,
         [(10.0, vec![(3, 2.0), (4, 5.0)])]

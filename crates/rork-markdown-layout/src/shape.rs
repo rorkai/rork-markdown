@@ -25,7 +25,8 @@ use harfrust::{
 };
 use icu_normalizer::properties::{CanonicalDecompositionBorrowed, Decomposed};
 use icu_properties::props::{
-    DefaultIgnorableCodePoint, GeneralCategory, GeneralCategoryGroup, VariationSelector, WhiteSpace,
+    CanonicalCombiningClass, DefaultIgnorableCodePoint, GeneralCategory, GeneralCategoryGroup,
+    VariationSelector, WhiteSpace,
 };
 use icu_properties::{CodePointMapData, CodePointSetData};
 use read_fonts::TableProvider;
@@ -276,13 +277,17 @@ impl std::error::Error for Error {}
 ///
 /// Instead, as Core Text and TextKit 2 do, a mark that starts a line moves right with its cluster
 /// until its ink starts at the pen, and the cluster's advance grows by how far the mark's ink
-/// reaches left of the cluster's start, less the advances of the cluster's glyphs after it. A
-/// cluster that holds a spacing mark keeps that mark's advance and grows by the whole reach, both
-/// when the spacing mark is the one that moves and when it follows the moved mark, as the Tibetan
-/// visarga does in Kokonor. An acute accent before `a` in Arial at 17 points takes 3.15 points, and
-/// the line is 12.61 points wide. The spacing mark U+1715 before U+1703 in Noto Sans Tagalog at 17
-/// points moves 5.44 points and keeps its advance of 3.33, so the line is 25.5 points wide on
-/// macOS 27.0.1 (2026-12-17).
+/// reaches left of the cluster's start. An acute accent before `a` in Arial at 17 points takes 3.15
+/// points, and the line is 12.61 points wide. The spacing mark U+1715 before U+1703 in Noto Sans
+/// Tagalog moves 5.44 points and keeps its advance of 3.33, so the line is 25.5 points wide. The
+/// cluster's glyphs after the mark keep their advances too, so U+0C00 and U+0C3E before U+0C15 in
+/// Telugu Sangam MN make a line 29.83 points wide. The exception is a mark after the moved one that
+/// Core Text stacks on it, which has a combining class of 200 or more or is a Hebrew point. The
+/// cluster then grows only by the part of the reach that the advances of its glyphs after the moved
+/// mark leave, so two horns before `a` in Lucida Grande make a line 12.05 points wide. TextKit 2
+/// keeps those advances in Courier New Bold Italic, where U+0332 and U+0300 before `a` make a line
+/// 32.2 points wide, and the layout does not follow it there. These widths are from macOS 27.0.1
+/// (2026-12-17).
 ///
 /// Only a mark that comes first in `range`, after nothing but characters that shaping hides, moves,
 /// and only when it starts a line. It starts a line when at most 255 characters that shaping hides,
@@ -352,7 +357,11 @@ impl std::error::Error for Error {}
 /// `morx` table. Core Text and HarfRust shape a font that has one with that table, even when it
 /// also has a `GSUB` table, and there Core Text moves the mark in those scripts too, as it moves
 /// U+0941 in Devanagari MT, U+0E34 in Ayuthaya and U+0C41 in Telugu Sangam MN on macOS 27.0.1
-/// (2026-12-17).
+/// (2026-12-17). Core Text keeps the mark in place, though, where it replaces or attaches the
+/// mark's glyph differently from shaping. After U+200D in Ayuthaya, it draws U+0E4A with a glyph
+/// that does not reach left of its origin. Under a right-to-left override, it draws U+0E4A before
+/// U+0E01 with that glyph too, and it attaches U+0C56 to U+0C15 in Telugu Sangam MN. Shaping does
+/// neither, so the layout moves those marks.
 ///
 /// In a right-to-left range, a mark moves only when visible text follows it within 255 characters
 /// and before the next character that ends a line, as TextKit 2 leaves a right-to-left line that
@@ -1103,9 +1112,9 @@ fn is_visible(font: &Font, character: char) -> bool {
 ///
 /// The distance that the glyphs move counts that offset, such as from attaching the glyph to
 /// another mark, and the advances of the glyphs before it. The advance grows only by the part of
-/// that reach that the advances of the cluster's glyphs after it leave, as Core Text and TextKit 2
-/// measure it, unless `source` holds a spacing mark, whose advance Core Text keeps, whether it is
-/// the moved mark or comes after it.
+/// that reach that the advances of the cluster's glyphs after it leave when a character of `source`
+/// after the mark is one that [`is_stacked`] accepts, as Core Text and TextKit 2 measure it, and by
+/// the whole reach otherwise.
 ///
 /// The mark is the character of `source`, the cluster's text, after the first `hidden` ones, which
 /// shaping hides and which are there because shaping folds them into the mark's cluster. Shaping
@@ -1169,22 +1178,27 @@ fn place_leading_mark(
         }
     }
     if let Some(measured) = overhang(instance, ink) {
-        let spacing = source.chars().any(|character| {
-            CodePointMapData::<GeneralCategory>::new().get(character)
-                == GeneralCategory::SpacingMark
-        });
-        let after: f32 = if spacing {
-            0.0
-        } else {
+        let after: f32 = if source.chars().skip(hidden + 1).any(is_stacked) {
             cluster[index + 1..]
                 .iter()
                 .map(|glyph| glyph.x_advance)
                 .sum()
+        } else {
+            0.0
         };
         if let Some(last) = cluster.last_mut() {
             last.x_advance += (measured - pen - after).max(0.0);
         }
     }
+}
+
+/// Returns whether Core Text stacks `character` on a mark before it in a cluster that starts a
+/// line, as [`place_leading_mark`] measures it. Such a mark has a combining class of 200 or more,
+/// which places it around its base, or is a Hebrew point, with a class from 10 to 26.
+fn is_stacked(character: char) -> bool {
+    let class = CodePointMapData::<CanonicalCombiningClass>::new().get(character);
+    class >= CanonicalCombiningClass::AttachedBelowLeft
+        || (CanonicalCombiningClass::CCC10..=CanonicalCombiningClass::CCC26).contains(&class)
 }
 
 /// Returns how far, in points, the ink of `glyph` reaches left of its origin where Core Text draws
