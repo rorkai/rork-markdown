@@ -151,7 +151,7 @@ impl std::error::Error for Error {}
 /// Instead, as Core Text and TextKit 2 do, a nonspacing or enclosing mark that starts a line
 /// moves right with its cluster until its ink starts at the pen, and the cluster's advance grows
 /// by how far the mark's ink reaches left of the cluster's start, less the advances of the
-/// cluster's other glyphs. A mark starts a line when it starts `range` and comes at the start of
+/// cluster's glyphs after it. A mark starts a line when it starts `range` and comes at the start of
 /// `text` or right after a character that ends a line, such as a line feed or U+2028. An acute
 /// accent before `a` in Arial at 17 points thus takes 3.15 points, and the line is 12.61 points
 /// wide. The ink that counts is that of the first mark in the text, even when shaping puts another
@@ -183,10 +183,12 @@ impl std::error::Error for Error {}
 /// combining class. Al Bayan thus forms no ligature of kasratan and shadda when sorting puts
 /// fathatan between them, and the kasratan moves where Core Text's ligature stays. Shaping also
 /// keeps an advance that Core Text drops for some marks, such as the cedilla in Cochin, so such a
-/// mark that starts a line takes its overhang on top of that advance. Core Text also places each
-/// later mark of the cluster by rules of its own, centering U+0323 under U+0301 but putting U+0301
-/// after U+0323, while the layout moves those marks with the first. Unlike in Core Text, a mark
-/// after an invisible character such as a zero-width space at the start of a line does not move.
+/// mark that starts a line takes its overhang on top of that advance, and such a mark after it in
+/// the cluster, such as U+0301 after U+0323, moves into the text after the cluster. Core Text also
+/// places each later mark of the cluster by rules of its own, centering U+0323 under U+0301 but
+/// putting U+0301 after U+0323, while the layout moves those marks with the first. Unlike in Core
+/// Text, a mark after an invisible character such as a zero-width space at the start of a line does
+/// not move.
 ///
 /// The glyphs of a cluster that starts the range with a nonspacing or enclosing mark are always
 /// [unsafe to concatenate](ShapedGlyph::unsafe_to_concat), because the text before the range
@@ -462,8 +464,8 @@ fn is_visible(character: char) -> bool {
 ///
 /// The distance that the glyphs move counts that offset, such as from attaching the glyph to
 /// another mark, and the advances of the glyphs before it. The advance grows only by the part of
-/// the glyph's own overhang that the advances of the cluster's other glyphs leave, as Core Text
-/// and TextKit 2 measure it.
+/// that reach that the advances of the cluster's glyphs after it leave, as Core Text and TextKit 2
+/// measure it.
 ///
 /// The mark is the first character of `source`, the cluster's text. Shaping can put the cluster's
 /// marks in another order than the text's, so the glyph of the mark is looked for in the cluster,
