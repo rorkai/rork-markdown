@@ -580,7 +580,9 @@ struct FallbackSample: CustomTestStringConvertible, Sendable {
     /// Whether the core shapes the text into the glyph ids of Core Text.
     ///
     /// HarfRust shapes U+FE0E into a blank glyph of its own in a font that lists no sequence for
-    /// it, where Core Text draws no glyph for it.
+    /// it, where Core Text draws no glyph for it. In PingFang HK it shapes 辻 followed by U+E0100
+    /// into the glyph of 辻 and a blank glyph, where Core Text draws the variant that the sequence
+    /// names (iOS 27.2 simulator, 2026-12-17).
     var shapesLikeCoreText = true
 
     var testDescription: String { name }
@@ -639,6 +641,17 @@ struct FallbackSample: CustomTestStringConvertible, Sendable {
             shapesLikeCoreText: false
         ),
         FallbackSample(name: "a bare smiling face in Menlo", text: "☺", font: "Menlo-Regular"),
+        FallbackSample(
+            name: "a gear in text presentation after a playing card",
+            text: "🂡⚙︎",
+            shapesLikeCoreText: false
+        ),
+        FallbackSample(
+            name: "Han with an ideographic variation selector after kana in Georgia",
+            text: "あ辻\u{E0100}",
+            font: "Georgia",
+            shapesLikeCoreText: false
+        ),
         FallbackSample(
             name: "a letter with a combining low line after kana in Georgia",
             text: "あe\u{332}",

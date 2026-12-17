@@ -3168,6 +3168,22 @@ fn a_run_font_without_a_glyph_for_a_variation_selector_gives_way_to_the_font_for
 }
 
 #[test]
+fn a_cluster_with_a_variation_selector_does_not_keep_the_fallback_font_before_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = vec![
+        TestFont::new(&[("a", 500)]).instance()?,
+        TestFont::new(&[("🂡⚙\u{FE0E}", 1000)]).instance()?,
+        TestFont::new(&[("⚙", 600)]).instance()?,
+    ];
+    let mut provider = Provider::new(fonts, &[("🂡", 1), ("⚙\u{FE0E}", 2)], &[]);
+    assert_eq!(
+        provider.runs("🂡⚙\u{FE0E}", &[(10, 0)])?,
+        [(1, 0, 2), (2, 2, 2)]
+    );
+    Ok(())
+}
+
+#[test]
 fn a_cluster_that_kept_the_font_before_it_takes_its_font_again_when_that_cluster_is_refit()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = vec![

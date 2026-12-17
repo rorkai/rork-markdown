@@ -305,9 +305,9 @@ typedef bool (*RmdCascadeFontCallback)(void *context,
  *
  * The core asks `fallback_font` about a grapheme cluster that the font of its run cannot show.
  * It does not ask when the cluster keeps the fallback font of the cluster before it. That needs
- * the run font to have no glyph for the cluster's first character, and the cluster before it to
- * have the same run font, to not end with a variation selector and to have taken a fallback font
- * that covers this cluster too. It also asks about a cluster whose glyphs, once shaped, hold the
+ * the cluster to hold no variation selector and the run font to have no glyph for its first
+ * character. It also needs the cluster before it to have the same run font, to not end with a
+ * variation selector and to have taken a fallback font that covers this cluster too. It also asks about a cluster whose glyphs, once shaped, hold the
  * missing glyph or do not fit the cluster's presentation. When the font that `fallback_font`
  * gives cannot show the whole cluster and is not a last-resort font, the core asks
  * `cascade_font` for the fonts of the list from position 0 until one can, the callback returns

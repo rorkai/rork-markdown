@@ -21,22 +21,27 @@
 //! it passes over a font of the list that maps a private-use character, such as STIX Two Math
 //! for U+E000 (iOS 27.2 simulator, 2026-12-17).
 //!
-//! The font of a style run, and the fallback font that a cluster keeps from the cluster before
-//! it, also need a glyph for each variation selector of the cluster, or must list the sequence
-//! that the selector ends. Core Text's font fixing moves ☺︎ from Menlo to Courier New, although
-//! Menlo has a glyph for ☺, and neither font maps U+FE0E or lists the sequence (iOS 27.2
+//! The font of a style run also needs a glyph for each variation selector of the cluster, or must
+//! list the sequence that the selector ends. Core Text's font fixing moves ☺︎ from Menlo to
+//! Courier New, although Menlo has a glyph for ☺, and neither font maps U+FE0E or lists the
+//! sequence. It keeps ⚙︎ in Apple Symbols, which maps U+FE0E and lists no sequence (iOS 27.2
 //! simulator, 2026-12-17).
 //!
-//! A cluster never keeps the fallback font of the cluster before it when that cluster ends with a
-//! variation selector. Font fixing gives ✉ after ✉︎ Apple Color Emoji where ✉︎ takes Menlo,
-//! although Menlo covers ✉ (iOS 27.2 simulator, 2026-12-17). It gives 漢 after ☀︎ the font for 漢
-//! on its own where ☀︎ takes Hiragino, and it keeps 漢 after a bare ☀ in Hiragino (macOS 27.0.1,
+//! A cluster never keeps the fallback font of the cluster before it when it holds a variation
+//! selector. Font fixing gives ⚙︎ after 🂡 Menlo, although Apple Symbols, which 🂡 takes, maps ⚙
+//! and U+FE0E. In Georgia it gives 辻 followed by U+E0100 after あ the font for that cluster on
+//! its own, although Hiragino Mincho, which あ takes, lists that sequence (iOS 27.2 simulator,
 //! 2026-12-17).
 //!
-//! Nor does a cluster keep that font when the font of its style run has a glyph for the cluster's
-//! first character. In Georgia, which has no glyph for U+0332, font fixing gives e followed by
-//! U+0332 after あ Times New Roman, although the font that あ takes covers both (iOS 27.2
-//! simulator, 2026-12-17).
+//! Nor does a cluster keep that font when the cluster before it ends with a variation selector.
+//! Font fixing gives ✉ after ✉︎ Apple Color Emoji where ✉︎ takes Menlo, although Menlo covers ✉
+//! (iOS 27.2 simulator, 2026-12-17). It gives 漢 after ☀︎ the font for 漢 on its own where ☀︎ takes
+//! Hiragino, and it keeps 漢 after a bare ☀ in Hiragino (macOS 27.0.1, 2026-12-17).
+//!
+//! A cluster also keeps no fallback font from the cluster before it when the font of its style run
+//! has a glyph for its first character. In Georgia, which has no glyph for U+0332, font fixing
+//! gives e followed by U+0332 after あ Times New Roman, although the font that あ takes covers both
+//! (iOS 27.2 simulator, 2026-12-17).
 //!
 //! A cluster asks for text presentation when U+FE0E follows its first character. Otherwise it asks
 //! for emoji presentation when it holds U+FE0F or a character with the `Emoji_Presentation`

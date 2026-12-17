@@ -162,8 +162,8 @@ use crate::display_list::{
     Glyph, Line, LineGroupContents, MAX_GLYPHS, MAX_LINES, Run, WritingDirection,
 };
 use crate::fallback::{
-    Fallback, FallbackCache, FallbackProvider, FixedFonts, covers_character, covers_with_selectors,
-    fits, is_variation_selector,
+    Fallback, FallbackCache, FallbackProvider, FixedFonts, covers, covers_character,
+    covers_with_selectors, fits, is_variation_selector,
 };
 use crate::font::Font;
 use crate::shape::{self, FontInstance, FontMatrix, SegmentProperties, ShapedGlyph};
@@ -387,7 +387,7 @@ impl Typesetter {
     ///
     /// - Both clusters have the same font in their runs.
     /// - The run's font has no glyph for the cluster's first character.
-    /// - The earlier cluster does not end with a variation selector.
+    /// - The cluster holds no variation selector, and the earlier cluster does not end with one.
     /// - The earlier cluster took a fallback font that covers this one.
     ///
     /// Otherwise the cluster takes the font for it on its own, which `cache` keeps for the run's
@@ -614,16 +614,14 @@ impl Typesetter {
                 let font = if covers_with_selectors(base_font, cluster) {
                     run.font
                 } else {
-                    let shows_first = cluster.chars().next().is_some_and(|c| base_font.shows(c));
+                    let may_keep = cluster.chars().next().is_some_and(|c| !base_font.shows(c))
+                        && !cluster.chars().any(is_variation_selector)
+                        && !ends_with_selector(text, start);
                     match previous {
                         Some((base, font))
                             if base == run.font
-                                && !shows_first
-                                && !ends_with_selector(text, start)
-                                && covers_with_selectors(
-                                    &fallback.instance(font).font,
-                                    cluster,
-                                ) =>
+                                && may_keep
+                                && covers(&fallback.instance(font).font, cluster) =>
                         {
                             font
                         }
