@@ -59,11 +59,64 @@
 //! units per em and d the d of the font's matrix. The point size and d are first read as the
 //! shortest decimals that round to their `f32` values. TextKit 2 rounds the result, so an ascender
 //! of 750 units in a font of 1,000 units per em rounds to 13 at 18 points, because the product
-//! falls just below 13.5. A line lower than the paragraph's minimum line height grows to it, and
-//! the added height lies above the glyphs. TextKit 2 stacks lines this way for most fonts, but it
-//! gives some fonts more height, such as Helvetica and Times. Core Text also scales the metrics and
-//! advances of Apple Color Emoji below 28 points, and from 28 points it sizes that font 0.0001
-//! point larger, so an ascent of 28.5 points rounds up. The layout does none of this.
+//! falls just below 13.5. When the largest ascent and the largest descent of a line add up to less
+//! than the paragraph's minimum line height, the line grows by the difference above the glyphs and
+//! keeps the rest of its space below the baseline. In STIX Two Text at 20 points, with 15 points
+//! above the baseline, a descent of 5 and a line gap of 5, a line is 30 points high under a minimum
+//! of 25. TextKit 2 stacks lines this way for most fonts, but it gives some fonts more height, such
+//! as Helvetica and Times. Core Text also scales the metrics and advances of Apple Color Emoji
+//! below 28 points, and from 28 points it sizes that font 0.0001 point larger, so an ascent of 28.5
+//! points rounds up. The layout does none of this.
+//!
+//! A line that holds more than the characters that end it takes no metrics from their fonts, as
+//! in TextKit 2. Text that ends with a line end ends with an empty line. A line feed, a carriage
+//! return and U+2029 end a paragraph as well as a line, while a form feed, U+0085 and U+2028 end
+//! only a line. The empty line has the direction of the paragraph before it. It starts at the
+//! right edge when the paragraph style makes the paragraph right to left and at the left edge
+//! otherwise, as in TextKit 2. As in TextKit 2 too, the empty line takes the metrics of the font
+//! of the character before the line end when all of these hold, and those of the line end's own
+//! font otherwise.
+//!
+//! - The text's last paragraph fits on one line.
+//! - The paragraph holds at most 512 characters before its line end, in one font and text style.
+//! - The font maps each of those characters, apart from U+00AD and the control characters.
+//! - None of them is a tab, a mark or an unassigned code point.
+//! - None of them lies above U+FFFF.
+//! - None of them lies from U+0590 to U+1CFF or from U+A4D0 to U+ABFF unless it is punctuation or
+//!   a symbol. These ranges hold Hebrew, Arabic and Thai letters, among others.
+//! - None of them is in one of these ranges.
+//!   - U+2000 to U+200F
+//!   - U+202A to U+202F
+//!   - U+205F to U+206F
+//!   - U+3000
+//!   - U+D780 to U+F8FF, which holds the last Hangul syllables, the Hangul Jamo Extended-B block
+//!     and the private use area
+//!   - U+FEFF
+//!   - U+FFF9 to U+FFFB
+//! - The paragraph style sets no minimum line height and does not make the paragraph right to
+//!   left.
+//! - The line end is not a carriage return and line feed pair.
+//!
+//! The rules for characters hold for each of the 44,380 characters tried alone before a line
+//! feed in another size on 2026-12-17, in 13 fonts that include Arial, Arial Unicode MS, Apple
+//! Symbols and the system font.
+//!
+//! TextKit 2 also takes the line end's font in these cases, which the layout does not reproduce.
+//!
+//! - A character before the line end is drawn as more than one glyph, as the system font draws
+//!   U+0132 and U+FB01.
+//! - The font lacks a character and draws a stand-in for it, as Wingdings draws U+2010 and U+2011
+//!   with the glyph of U+002D.
+//! - The font attaches a glyph to the one before it, as Arial attaches the glyph of U+02DE to that
+//!   of `a`.
+//! - The text is underlined or struck through, which a text style does not tell the layout.
+//! - The font is one of a few that always take it, such as Kokonor.
+//!
+//! When the last paragraph holds nothing but a line end of one character, TextKit 2 makes the
+//! empty line 14 points high instead, stacks it 14 points below the top of the line before it and
+//! starts it at the left edge in either direction, which the layout does not do either. TextKit 2
+//! does not end a line at U+000B, which ends a line here, so the layout adds no empty line after
+//! it and counts its font in the line's metrics.
 //!
 //! The ink of a line covers the outlines and images of its glyphs where the font places them,
 //! taken as the box around each glyph's bounds once the font's matrix transforms them, except
@@ -82,14 +135,17 @@
 //! Every behavior of TextKit and Core Text that this module describes is that of macOS 27.0.1,
 //! observed on 2026-12-16, except the behaviors under a font matrix, the grouping and rounding of
 //! line metrics and the size of Apple Color Emoji from 28 points. `docs/TextEngineMeasurements.md`
-//! records those for macOS 27.0.1 and the iOS 27.2 simulator on 2026-12-17.
+//! records those for macOS 27.0.1 and the iOS 27.2 simulator on 2026-12-17. The empty line after a
+//! line end and the minimum line height were observed on macOS 27.0.1 on 2026-12-17.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::ops::Range;
 
-use icu_properties::props::{BidiClass, DefaultIgnorableCodePoint};
+use icu_properties::props::{
+    BidiClass, DefaultIgnorableCodePoint, GeneralCategory, GeneralCategoryGroup,
+};
 use icu_properties::{CodePointMapData, CodePointSetData};
 use read_fonts::model;
 use read_fonts::types::{F48Dot16, GlyphId};
@@ -98,6 +154,7 @@ use crate::analysis::{Analysis, Analyzer};
 use crate::display_list::{
     Glyph, Line, LineGroupContents, MAX_GLYPHS, MAX_LINES, Run, WritingDirection,
 };
+use crate::font::Font;
 use crate::shape::{self, FontInstance, FontMatrix, SegmentProperties, ShapedGlyph};
 
 /// A stretch of a paragraph's text that has one font instance and one text style.
@@ -123,7 +180,7 @@ pub struct ParagraphStyle {
     /// The direction of every paragraph of the text, or `None` to give each paragraph the
     /// direction of its first strong character.
     pub direction: Option<WritingDirection>,
-    /// The least height of a line box, in points.
+    /// The least height of a line box without the space below its largest descent, in points.
     pub minimum_line_height: f32,
     /// The space in points between the bottom of one line box and the top of the next.
     pub line_spacing: f32,
@@ -259,8 +316,9 @@ impl Typesetter {
     /// `runs` gives each byte of `text` its font instance and text style, and each run's font is
     /// an index into `fonts`. `style` sets the width and how the lines stack. Lines stack from
     /// y = 0, and each one starts `style.line_spacing` below the bottom of the line before.
-    /// Empty text has no lines, and a line feed at the end of the text ends the last line
-    /// without adding an empty one.
+    /// Empty text has no lines, and text that ends with a character that ends a line, such as a
+    /// line feed, ends with an empty line, as in TextKit 2. U+000B ends a line too, but text that
+    /// ends with it ends with no empty line, as TextKit 2 ends no line there.
     ///
     /// Each line group holds at most 32 lines and 4,096 glyphs, and a line with more glyphs
     /// continues into the next line groups. The text ranges of its entries together cover the
@@ -340,11 +398,21 @@ impl Typesetter {
         };
         let mut top = 0.0_f64;
         let mut start = 0;
+        let mut last_line = (0, false);
         while start < length {
             let (end, hyphenated) = self.line_end(text, fonts, style, start, length)?;
-            let line = (start..end, hyphenated);
-            top = self.write_line(text, runs, fonts, style, line, top, &mut writer)?;
+            let line = (start..end, hyphenated, metrics_range(text, start..end));
+            let (next, width) =
+                self.write_line(text, runs, fonts, style, line, top, &mut writer)?;
+            last_line = (start, fits_width(width, style.width));
+            top = next;
             start = end;
+        }
+        if text.chars().next_back().is_some_and(adds_empty_line) {
+            let font_before =
+                self.empty_line_takes_font_before(text, runs, fonts, style, last_line);
+            let line = (length..length, false, empty_line_metrics(text, font_before));
+            self.write_line(text, runs, fonts, style, line, top, &mut writer)?;
         }
         Ok(())
     }
@@ -1408,7 +1476,8 @@ impl Typesetter {
     }
 
     /// Lays out the line in `range` at `top`, drawing the soft hyphen at its end as a hyphen
-    /// when it is `hyphenated`, writes it, and returns the top of the next line.
+    /// when it is `hyphenated` and taking its height from the fonts of the text in `metrics`,
+    /// writes it, and returns the top of the next line and the width of the line's content.
     #[expect(
         clippy::too_many_arguments,
         reason = "the line needs the paragraph's text, runs, fonts and style, and the writer"
@@ -1419,10 +1488,10 @@ impl Typesetter {
         runs: &[StyleRun],
         fonts: &[FontInstance],
         style: &ParagraphStyle,
-        (range, hyphenated): (Range<u32>, bool),
+        (range, hyphenated, metrics): (Range<u32>, bool, Range<u32>),
         top: f64,
         writer: &mut Writer<'_>,
-    ) -> Result<f64, Error> {
+    ) -> Result<(f64, f64), Error> {
         self.build_portions(text, fonts, range.clone())?;
         let content_end = if hyphenated {
             self.add_hyphen(fonts, range.end)?;
@@ -1437,14 +1506,14 @@ impl Typesetter {
         self.reorder();
         self.fill_utf16(text, range.clone());
 
-        let (ascent, below) = line_metrics(runs, fonts, range.clone());
+        let (ascent, descent, below) = line_metrics(runs, fonts, metrics);
         let (advance, content) = self.stage(fonts);
         let ink_top = self
             .staged_glyphs
             .iter()
             .filter_map(|glyph| glyph.ink)
             .fold(f32::INFINITY, |highest, (top, _)| highest.min(top));
-        let mut height = (ascent + below).max(style.minimum_line_height);
+        let mut height = (ascent + descent).max(style.minimum_line_height) + (below - descent);
         let mut baseline = top + f64::from(height - below);
         let overlap = self.lowest_ink - (baseline + f64::from(ink_top));
         if overlap > INK_TOLERANCE {
@@ -1460,11 +1529,16 @@ impl Typesetter {
                 *bottom = narrow(baseline + f64::from(*bottom));
             }
         }
-        let (content_left, content_right) = content.unwrap_or(match direction {
+        let alignment = if range.is_empty() {
+            style.direction.unwrap_or(WritingDirection::LeftToRight)
+        } else {
+            direction
+        };
+        let (content_left, content_right) = content.unwrap_or(match alignment {
             WritingDirection::LeftToRight => (0.0, 0.0),
             WritingDirection::RightToLeft => (advance, advance),
         });
-        let origin = if direction == WritingDirection::RightToLeft && style.width.is_finite() {
+        let origin = if alignment == WritingDirection::RightToLeft && style.width.is_finite() {
             f64::from(style.width) - content_right
         } else {
             -content_left
@@ -1509,7 +1583,10 @@ impl Typesetter {
             &self.utf16,
             range.start,
         )?;
-        Ok(top + f64::from(height) + f64::from(style.line_spacing))
+        Ok((
+            top + f64::from(height) + f64::from(style.line_spacing),
+            content_right - content_left,
+        ))
     }
 
     /// Draws the soft hyphen before `end`, where the line ends, as a hyphen, putting the
@@ -1551,12 +1628,49 @@ impl Typesetter {
         Ok(())
     }
 
-    /// Returns the direction of the paragraph that holds `offset`.
+    /// Returns whether the empty line at the end of `text` takes the font of the character before
+    /// the text's last line end, as the module docs describe, given where the last line starts
+    /// and whether its content fits the width.
+    fn empty_line_takes_font_before(
+        &self,
+        text: &str,
+        runs: &[StyleRun],
+        fonts: &[FontInstance],
+        style: &ParagraphStyle,
+        (last_start, fits): (u32, bool),
+    ) -> bool {
+        let paragraphs = self.analysis.paragraph_directions();
+        let index_of_last =
+            paragraphs.partition_point(|paragraph| paragraph.range.end <= last_start);
+        let content_end = text
+            .char_indices()
+            .next_back()
+            .map_or(0, |(offset, _)| offset);
+        let content = text.get(index(last_start)..content_end).unwrap_or_default();
+        let font = runs
+            .get(runs.partition_point(|run| run.range.end <= last_start))
+            .and_then(|run| fonts.get(usize::from(run.font)));
+        fits && paragraphs
+            .get(index_of_last)
+            .is_some_and(|paragraph| paragraph.range.start == last_start)
+            && style.minimum_line_height <= 0.0
+            && style.direction != Some(WritingDirection::RightToLeft)
+            && content.chars().nth(EMPTY_LINE_FONT_REACH).is_none()
+            && content.chars().all(|character| {
+                font.is_some_and(|instance| keeps_font_before_line_end(&instance.font, character))
+            })
+            && has_one_style(runs, last_start..offset_of(content_end))
+    }
+
+    /// Returns the direction of the paragraph that holds `offset`, or of the last paragraph at the
+    /// end of the text, as TextKit 2 gives the empty line after a line end the direction of the
+    /// text before it.
     fn direction_at(&self, offset: u32) -> WritingDirection {
         let paragraphs = self.analysis.paragraph_directions();
         let index = paragraphs.partition_point(|paragraph| paragraph.range.end <= offset);
         paragraphs
             .get(index)
+            .or(paragraphs.last())
             .map_or(WritingDirection::LeftToRight, |paragraph| {
                 paragraph.direction
             })
@@ -2676,11 +2790,91 @@ fn transformed_height(matrix: FontMatrix, x: [f32; 2], y: [f32; 2], scale: f32) 
     )
 }
 
-/// Returns the height above the baseline and the depth below it of the line in `range`, from
-/// the fonts of the style runs that it holds.
-fn line_metrics(runs: &[StyleRun], fonts: &[FontInstance], range: Range<u32>) -> (f32, f32) {
+/// Returns the text whose fonts give the line in `range` its metrics, which is the line without
+/// the characters at its end that end a line in TextKit 2, or the whole line when it holds nothing
+/// else. U+000B counts, as TextKit 2 does not end a line there.
+fn metrics_range(text: &str, range: Range<u32>) -> Range<u32> {
+    let line_ends: usize = text[bytes(&range)]
+        .chars()
+        .rev()
+        .take_while(|&character| adds_empty_line(character))
+        .map(char::len_utf8)
+        .sum();
+    let content_end = range.end - offset_of(line_ends);
+    if content_end > range.start {
+        range.start..content_end
+    } else {
+        range
+    }
+}
+
+/// Returns the character whose font gives the empty line at the end of `text` its metrics. That
+/// is the character before the text's last character when `font_before` is set and that
+/// character does not end a line in TextKit 2, and the last character otherwise, so a carriage
+/// return and line feed pair takes the line feed's font.
+fn empty_line_metrics(text: &str, font_before: bool) -> Range<u32> {
+    let mut characters = text.char_indices().rev();
+    let Some((last, _)) = characters.next() else {
+        return 0..0;
+    };
+    match characters.next() {
+        Some((before, character)) if font_before && !adds_empty_line(character) => {
+            offset_of(before)..offset_of(last)
+        }
+        _ => offset_of(last)..offset_of(text.len()),
+    }
+}
+
+/// How many characters the last paragraph can hold before its line end and still give the empty
+/// line after it the font of the last of them, as in TextKit 2.
+const EMPTY_LINE_FONT_REACH: usize = 512;
+
+/// Returns whether TextKit 2 can give the empty line after a paragraph that holds `character` in
+/// `font` the font of the character before the paragraph's line end, by the character rules in
+/// the module documentation.
+fn keeps_font_before_line_end(font: &Font, character: char) -> bool {
+    let category = CodePointMapData::<GeneralCategory>::new().get(character);
+    if character == '\u{AD}' || category == GeneralCategory::Control {
+        return character != '\t';
+    }
+    character <= '\u{FFFF}'
+        && font.glyph(character).is_some()
+        && !(GeneralCategoryGroup::Mark.contains(category)
+            || category == GeneralCategory::Unassigned
+            || matches!(
+                character,
+                '\u{2000}'..='\u{200F}'
+                    | '\u{202A}'..='\u{202F}'
+                    | '\u{205F}'..='\u{206F}'
+                    | '\u{3000}'
+                    | '\u{D780}'..='\u{F8FF}'
+                    | '\u{FEFF}'
+                    | '\u{FFF9}'..='\u{FFFB}'
+            )
+            || (matches!(character, '\u{0590}'..='\u{1CFF}' | '\u{A4D0}'..='\u{ABFF}')
+                && !GeneralCategoryGroup::Punctuation.contains(category)
+                && !GeneralCategoryGroup::Symbol.contains(category)))
+}
+
+/// Returns whether one font and one text style cover the text in `range`, however many style runs
+/// carry them.
+fn has_one_style(runs: &[StyleRun], range: Range<u32>) -> bool {
+    let first = runs.partition_point(|run| run.range.end <= range.start);
+    let mut covering = runs[first..]
+        .iter()
+        .take_while(|run| run.range.start < range.end)
+        .map(|run| (run.font, run.style));
+    covering
+        .next()
+        .is_none_or(|head| covering.all(|run| run == head))
+}
+
+/// Returns the height above the baseline, the largest descent and the depth below the baseline
+/// of the line in `range`, from the fonts of the style runs that it holds.
+fn line_metrics(runs: &[StyleRun], fonts: &[FontInstance], range: Range<u32>) -> (f32, f32, f32) {
     let first = runs.partition_point(|run| run.range.end <= range.start);
     let mut ascent = 0.0_f32;
+    let mut descent = 0.0_f32;
     let mut below = 0.0_f32;
     for run in runs[first..]
         .iter()
@@ -2693,11 +2887,12 @@ fn line_metrics(runs: &[StyleRun], fonts: &[FontInstance], range: Range<u32>) ->
         let scale = decimal(instance.point_size) / units_per_em * decimal(instance.matrix.d.abs());
         let points = |units: f64| units * scale;
         ascent = ascent.max(narrow(points(ascender).round()));
+        descent = descent.max(narrow(points(-descender).round()));
         below = below.max(narrow(
             points(-descender).round() + points(line_gap).max(0.0),
         ));
     }
-    (ascent, below)
+    (ascent, descent, below)
 }
 
 /// Returns the ascender, the descender and the line gap of a font in font units, from its `hhea`
@@ -2761,6 +2956,11 @@ fn ends_line(character: char) -> bool {
         character,
         '\n' | '\u{0B}' | '\u{0C}' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}'
     )
+}
+
+/// Whether TextKit 2 adds an empty line after `character` when it ends the text.
+fn adds_empty_line(character: char) -> bool {
+    ends_line(character) && character != '\u{0B}'
 }
 
 /// Returns where the characters that end a line start at the end of `range`, or the end of
