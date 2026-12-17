@@ -236,6 +236,7 @@ func textLayerDisplayedBeforeASnapshotRendersItsNewText() async throws {
     let hosted = try await HostedSurface(text: text, drawsTextWithMetal: true)
     let layer = try #require(hosted.surface.textLayer)
     let pixels = hosted.renderedPixels()
+    let drawCount = layer.drawCount
 
     hosted.document.update(text: text + " It grew.", isComplete: true)
     hosted.surface.layoutIfNeeded()
@@ -244,6 +245,7 @@ func textLayerDisplayedBeforeASnapshotRendersItsNewText() async throws {
     CATransaction.commit()
     let grownPixels = hosted.renderedPixels()
     #expect(grownPixels != pixels)
+    #expect(layer.drawCount == drawCount + 1)
 
     hosted.document.update(text: text + " It grew again.", isComplete: true)
     hosted.surface.layoutIfNeeded()
@@ -252,10 +254,15 @@ func textLayerDisplayedBeforeASnapshotRendersItsNewText() async throws {
     CATransaction.commit()
     let grownAgainPixels = hosted.renderedPixels()
     #expect(grownAgainPixels != grownPixels)
+    #expect(layer.drawCount == drawCount + 1)
 
     CATransaction.flush()
+    #expect(layer.drawCount == drawCount + 1)
+    #expect(layer.waitsForDrawable)
     await Task.yield()
     CATransaction.flush()
+    #expect(layer.drawCount == drawCount + 2)
+    #expect(!layer.waitsForDrawable)
     #expect(hosted.renderedPixels() == grownAgainPixels)
 }
 
@@ -653,16 +660,26 @@ func textLayerCopiesRenderTheLayersText() async throws {
 }
 
 @MainActor
-@Test("A transformed text layer renders the same snapshot while a new frame waits as after it")
-func transformedTextLayerRendersTheSameSnapshotWhileAFrameWaits() async throws {
+@Test(
+    "A transformed text layer renders the same snapshot while a new frame waits as after it",
+    arguments: [(0.5, 0.0), (1.0, 0.5)]
+)
+func transformedTextLayerRendersTheSameSnapshotWhileAFrameWaits(
+    scale: CGFloat,
+    shear: CGFloat
+) async throws {
     try await loadSharedGlyphRenderer()
     let text = "A paragraph that wraps onto a second line, because it is longer than the view."
     let hosted = try await HostedSurface(text: text, drawsTextWithMetal: true)
     CATransaction.flush()
     let layer = try #require(hosted.surface.textLayer)
-    let size = layer.bounds.size
+    let corner = CGPoint(x: -layer.bounds.width / 2, y: -layer.bounds.height / 2)
+    let linear = CGAffineTransform(a: scale, b: 0, c: shear, d: scale, tx: 0, ty: 0)
+    let movedCorner = corner.applying(linear)
     layer.setAffineTransform(
-        CGAffineTransform(scaleX: 0.5, y: 0.5).translatedBy(x: -size.width / 2, y: -size.height / 2)
+        linear.concatenating(
+            CGAffineTransform(translationX: corner.x - movedCorner.x, y: corner.y - movedCorner.y)
+        )
     )
     hosted.surface.layer.sublayerTransform = CATransform3DMakeTranslation(10, 0, 0)
     defer {
