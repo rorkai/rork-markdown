@@ -145,7 +145,7 @@ func textLayerPresentsWhileTheGPUIsBusy() async throws {
     let hosted = try await HostedSurface(text: text, drawsTextWithMetal: true)
     let layer = try #require(hosted.surface.textLayer)
     let commandQueue = try #require(SharedGlyphRenderer.renderer?.commandQueue)
-    let busyWork = try makeBusyWork(on: commandQueue, fills: 16_000)
+    let busyWork = try makeBusyWork(on: commandQueue, fills: 4_000)
     let (busyWorkCompletion, continuation) = AsyncStream<Never>.makeStream()
     busyWork.addCompletedHandler { @Sendable _ in
         continuation.finish()

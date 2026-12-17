@@ -124,11 +124,13 @@ package enum SharedGlyphRenderer {
 /// When a transaction moves or shows the layer, the layer waits until the GPU finishes the
 /// drawable before it presents it. The render server does not wait for that work, and on an
 /// iPhone it showed the earlier drawable at the new frame for one refresh (2026-12-17). The
-/// layers of a transaction wait ``gpuWaitTimeout`` at most in total, and then present their
-/// drawables anyway. A stalled GPU then costs one late frame and does not block the main thread
-/// for longer. The layer renders each drawable in the transaction that presents it. On an
-/// iPhone, a drawable rendered in an earlier transaction and presented later reached the screen
-/// one refresh after its frame, even when its GPU work had finished long before (2026-12-17).
+/// layers of a transaction wait ``gpuWaitTimeout`` at most in total for their command buffers
+/// to complete, and then present their drawables anyway. Only that wait has a limit. Taking the
+/// next drawable waits up to a second when all of the layer's drawables are in use, and the
+/// wait until a command buffer is scheduled has no limit. The layer renders each drawable in
+/// the transaction that presents it. On an iPhone, a drawable rendered in an earlier transaction
+/// and presented later reached the screen one refresh after its frame, even when its GPU work
+/// had finished long before (2026-12-17).
 ///
 /// If the layer's size changes and its earlier drawable is still on screen, Core Animation shows
 /// that drawable unscaled at the layer's top left. Core Animation names that corner bottom left,
