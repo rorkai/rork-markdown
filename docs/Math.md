@@ -553,7 +553,7 @@ The Rust tests lay out a list of formulas with STIX Two Math build 171, which `m
 - The horizontal step from each glyph's origin to the next one's.
 - The top and bottom of each token's ink, where a token is the MathML element that holds a glyph's character.
 
-Each difference beyond that is listed in the test with its size and its reason, so a reviewer reads every new one. The reasons are the last three rows of the table in [Layout](#layout), the `math` script that shapes an operator name without WebKit's Latin kerning, and the thin space character U+2009 that the MathML writes for `\,` in an operator name, which STIX Two Math draws 0.042 em narrower than TeX's thin space. A rule or a stroke has no element of its own, so its test checks it against TeX's rule for it and the boxes that WebKit measured around it.
+Each difference beyond that is listed in the test with its size and its reason, so a reviewer reads every new one. The reasons are the last three rows of the table in [Layout](#layout), the `ssty` alternates that script styles take and WebKit does not apply, the `math` script that shapes an operator name without WebKit's Latin kerning, and the thin space character U+2009 that the MathML writes for `\,` in an operator name, which STIX Two Math draws 0.042 em narrower than TeX's thin space. A rule or a stroke has no element of its own, so its test checks it against TeX's rule for it and the boxes that WebKit measured around it.
 
 The iOS pixel tests draw the corpus through the renderer that ships math and compare with references named by simulator and runtime, as [Testing.md](Testing.md#test-categories) requires. They hold the only image references.
 
@@ -561,7 +561,7 @@ The iOS pixel tests draw the corpus through the renderer that ships math and com
 
 The engines box a token differently. WebKit fits the box to the ink, Gecko stretches it over the font's ascent and descent, and Chromium's box of 𝑓 ends on the baseline though the glyph descends below it, so the test leaves Chromium's vertical positions out. Chromium also draws an operator's `lspace` outside its box, which the page allows for. Beyond the boxes, the engines part in these ways (2026-12-17).
 
-- Gecko shapes scripts with the font's `ssty` alternates and WebKit does not, so Gecko's scripts are wider.
+- The layout and Gecko shape scripts with the font's `ssty` alternates and WebKit does not, so WebKit's scripts are narrower. Gecko leaves out the alternate of `=` and every alternate under `\scriptstyle` and `\scriptscriptstyle`.
 - Gecko adds a sixth of an em before a fraction, even at the start of a formula, and after an upright letter or an operator name, beyond the spacing that the MathML gives.
 - Gecko adds after 𝑉 about the italic correction that TeX adds, but none after 𝑓, and moves 𝐴 right by 0.062 em.
 - Gecko agrees with WebKit on most rules where TeX and MathML Core part, such as the baseline drops of scripts and the operator axis. It follows TeX where WebKit does not in the gap above the limit under `\lim` in display style, the height of the label over `\xrightarrow`, and the size of the delimiters around an inline fraction or `\binom`.

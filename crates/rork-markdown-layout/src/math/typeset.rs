@@ -12,7 +12,9 @@ use rork_markdown_math::{
 use super::boxes::{MathBox, PlacedGlyph};
 use super::{Error, FormulaLayout, MathFont, MathGlyph, MathSize, narrow};
 use crate::display_list::WritingDirection;
-use crate::shape::{self, FontInstance, SegmentProperties, ShapedGlyph};
+use crate::shape::{
+    self, FeatureSetting, FontInstance, FontMatrix, SegmentProperties, ShapedGlyph,
+};
 
 /// The length of a TeX point in the points of the display list, which are big points.
 const TEX_POINT: f64 = 72.0 / 72.27;
@@ -575,12 +577,26 @@ impl Typesetter<'_> {
             .ok_or(Error::Unsupported(Range::default()))
     }
 
-    /// Shapes `text` with the math font at `size`, with the font's `math` script.
+    /// Shapes `text` with the math font at `size`, with the font's `math` script and the
+    /// alternate of `ssty` that the size takes, as `XeTeX` with unicode-math does.
     fn shape(&mut self, text: &str, size: MathSize) -> Result<ShapedText, Error> {
         let points = self.points(size);
+        let alternate = match size {
+            MathSize::Text => None,
+            MathSize::Script => Some(1),
+            MathSize::ScriptScript => Some(2),
+        };
         let instance = FontInstance {
             font: self.font.font().clone(),
             point_size: narrow(points),
+            features: alternate
+                .map(|value| FeatureSetting {
+                    tag: *b"ssty",
+                    value,
+                })
+                .into_iter()
+                .collect(),
+            matrix: FontMatrix::IDENTITY,
         };
         let properties = SegmentProperties {
             direction: WritingDirection::LeftToRight,

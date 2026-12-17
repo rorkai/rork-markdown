@@ -2,14 +2,14 @@
 //! Appendix G of The `TeXbook`.
 //!
 //! [`MathFont`] reads a math font's OpenType `MATH` table once when it converts from a
-//! [`Font`], and [`MathFont::lay_out`]
-//! typesets one [`Formula`] at a point size into a [`FormulaLayout`]. The table supplies the font
-//! parameters that TeX reads from its math fonts, the italic corrections and the larger variants
-//! of operators. Each glyph sits at one of three sizes, which [`MathSize`] names, so a renderer
-//! draws it with the math font's instance at that size, whose point size
-//! [`MathFont::point_size`] gives. The script sizes come from the table's
+//! [`Font`], and [`MathFont::lay_out`] typesets one [`Formula`] at a point size into a
+//! [`FormulaLayout`]. The table supplies the font parameters that TeX reads from its math fonts,
+//! the italic corrections and the larger variants of operators. Each glyph sits at one of three
+//! sizes, which [`MathSize`] names, so a renderer draws it with the math font's instance at that
+//! size, whose point size [`MathFont::point_size`] gives. The script sizes come from the table's
 //! `ScriptPercentScaleDown` and `ScriptScriptPercentScaleDown` and stop at the scriptscript size,
-//! as TeX's do.
+//! as TeX's do. Script style shapes with the first alternates of the font's `ssty` feature and
+//! scriptscript style with the second, as `XeTeX` with unicode-math does.
 //!
 //! The space between two atoms is TeX's table in chapter 18 of The `TeXbook`, which
 //! [`Class::spacing`](rork_markdown_math::Class::spacing) gives, at the size of the second atom. A

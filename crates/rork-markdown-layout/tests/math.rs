@@ -65,6 +65,9 @@ enum Reason {
     /// The math crate writes a thin space in an operator name as a space character, which the
     /// font draws narrower than TeX's thin space.
     OperatorSpace,
+    /// `XeTeX` with unicode-math shapes script style with the first alternates of the font's
+    /// `ssty` feature and scriptscript style with the second, which WebKit does not apply.
+    ScriptAlternates,
 }
 
 impl Reason {
@@ -78,6 +81,7 @@ impl Reason {
             "operator axis" => Self::OperatorAxis,
             "operator kerning" => Self::OperatorKerning,
             "operator space" => Self::OperatorSpace,
+            "script alternates" => Self::ScriptAlternates,
             _ => return Err(format!("{name:?} names no reason")),
         })
     }
