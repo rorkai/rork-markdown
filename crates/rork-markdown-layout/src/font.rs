@@ -122,9 +122,15 @@ enum Subtable {
     },
     /// A format 2 subtable at this index, which read-fonts does not map.
     HighByte(usize),
-    /// A Windows symbol subtable in format 4 at this index, which also lists the characters from
-    /// U+0000 to U+00FF 0xF000 higher.
-    Symbol(usize),
+    /// A Windows symbol subtable in format 4, which also lists the characters from U+0000 to
+    /// U+00FF 0xF000 higher.
+    Symbol {
+        /// The index of the subtable's encoding record.
+        index: usize,
+        /// Whether a character up to U+00FF also reads the entry under its own code, as a
+        /// TextKit 2 line reads it after a variation selector.
+        own_codes: bool,
+    },
     /// The glyph that the font's Macintosh subtables give each character, in the order of the
     /// characters, which Core Text reads when the font has no subtable of a better encoding.
     Macintosh(Arc<[(char, u16)]>),
@@ -198,8 +204,8 @@ impl Font {
     /// the key of the character's high byte selects, with the subheader's delta added even to an
     /// entry of 0. A symbol subtable in format 4 gives a character from U+0000 to U+00FF the glyph
     /// that it lists 0xF000 higher and not the one it lists for the character itself, as a Core
-    /// Text line draws it, though `CTFontGetGlyphsForCharacters` reads the character's own entry
-    /// first. A stand-in from the table below reads its own entry first.
+    /// Text line draws it before any variation selector, though `CTFontGetGlyphsForCharacters`
+    /// reads the character's own entry first. A stand-in from the table below reads its own entry first.
     ///
     /// Core Text reads all Macintosh subtables together. It first tries the first of the Chinese,
     /// Japanese or Korean ones, or else the last Roman one, or else the first of the others, and
@@ -245,14 +251,34 @@ impl Font {
     /// 2026-12-17.
     #[must_use]
     pub fn glyph(&self, character: char) -> Option<u16> {
-        let listed = match self.subtable {
-            Subtable::Symbol(_) if u32::from(character) <= 0xFF => {
-                char::from_u32(u32::from(character) | 0xF000)
+        let own_codes = matches!(
+            self.subtable,
+            Subtable::Symbol {
+                own_codes: true,
+                ..
             }
-            _ => Some(character),
+        );
+        self.read_glyph(character, own_codes)
+    }
+
+    /// Returns the glyph that [`Font::glyph`] gives `character`, reading the entry under the own
+    /// code of a character up to U+00FF in a symbol subtable after its alias when `own_codes` is
+    /// set.
+    fn read_glyph(&self, character: char, own_codes: bool) -> Option<u16> {
+        let code = u32::from(character);
+        let symbol = matches!(self.subtable, Subtable::Symbol { .. }) && code <= 0xFF;
+        let listed = if symbol {
+            char::from_u32(code | 0xF000)
+        } else {
+            Some(character)
         };
         listed
             .and_then(|listed| self.mapped_glyph(listed))
+            .or_else(|| {
+                (symbol && own_codes)
+                    .then(|| self.mapped_glyph(character))
+                    .flatten()
+            })
             .or_else(|| {
                 stand_ins(character)
                     .iter()
@@ -281,7 +307,7 @@ impl Font {
                 };
                 return high_byte_glyph(&subtable, u32::from(character));
             }
-            Subtable::Symbol(index) => {
+            Subtable::Symbol { index, .. } => {
                 let cmap = self.font.tables().cmap().ok()?;
                 let record = cmap.encoding_records().get(*index)?;
                 let subtable = record.subtable(cmap.offset_data()).ok()?;
@@ -333,33 +359,54 @@ impl Font {
     /// A font lists its variation sequences in a format 14 or format 15 subtable of its
     /// character map. When it has both, the format 15 subtable answers. A sequence listed as the
     /// default form gets the glyph that [`Font::glyph`] gives `character`. As there, a glyph
-    /// above 65,535 counts as none. Before any selector other than U+FE0F, a Core Text line also
-    /// draws a character up to U+00FF that a symbol subtable lists only under its own code, which
-    /// [`Font::glyph`] leaves out, so this method gives that glyph too, even for a sequence that
-    /// the font does not list.
+    /// above 65,535 counts as none. Before a selector from U+FE00 to U+FE0F or from U+E0100 to
+    /// U+E01EF, a character reads a symbol subtable as it does after one, as
+    /// [`Font::after_variation_selector`] describes, so this method gives the glyph listed under
+    /// its own code even for a sequence that the font does not list.
     #[must_use]
     pub fn variation_glyph(&self, character: char, selector: char) -> Option<u16> {
         let cmap = self.font.tables().cmap().ok()?;
         let listed = cmap
             .uvs_subtable()
             .and_then(|(_, sequences)| sequences.map_variant(character, selector));
+        let own_codes = matches!(selector, '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}')
+            && matches!(self.subtable, Subtable::Symbol { .. })
+            && u32::from(character) <= 0xFF;
         match listed {
             Some(MapVariant::Variant(glyph)) => glyph_id(glyph).filter(|glyph| *glyph != 0),
-            Some(MapVariant::UseDefault) => self.glyph_before(character, selector),
-            None if self.glyph(character).is_none() => self.glyph_before(character, selector),
+            Some(MapVariant::UseDefault) => self.read_glyph(character, own_codes),
+            None if own_codes => Some(self.read_glyph(character, true))
+                .filter(|glyph| *glyph != self.glyph(character))
+                .flatten(),
             None => None,
         }
     }
 
-    /// Returns the glyph that a Core Text line draws for `character` before the variation
-    /// selector `selector`, which a symbol subtable can list under the character's own code.
-    fn glyph_before(&self, character: char, selector: char) -> Option<u16> {
-        self.glyph(character).or_else(|| {
-            let own_code = matches!(self.subtable, Subtable::Symbol(_))
-                && u32::from(character) <= 0xFF
-                && selector != '\u{FE0F}';
-            own_code.then(|| self.mapped_glyph(character)).flatten()
-        })
+    /// Returns this font as a TextKit 2 line reads it after a variation selector, or `None` when
+    /// the font reads every character the same there.
+    ///
+    /// A symbol subtable gives a character from U+0000 to U+00FF the glyph that it lists 0xF000
+    /// higher, as [`Font::glyph`] describes. In a TextKit 2 paragraph, from the character before
+    /// the first variation selector from U+FE00 to U+FE0F or from U+E0100 to U+E01EF on, a
+    /// character that the subtable does not list there gets the glyph listed under its own code,
+    /// before any stand-in. A paragraph ends after a line feed, a carriage return or U+2029. The
+    /// returned font reads every character that way. This follows TextKit 2 on macOS 27.0.1,
+    /// observed on 2026-12-17.
+    #[must_use]
+    pub fn after_variation_selector(&self) -> Option<Self> {
+        match self.subtable {
+            Subtable::Symbol {
+                index,
+                own_codes: false,
+            } => Some(Self {
+                font: self.font.clone(),
+                subtable: Subtable::Symbol {
+                    index,
+                    own_codes: true,
+                },
+            }),
+            _ => None,
+        }
     }
 
     /// Returns whether `glyph` is a color glyph, which a renderer draws in its own colors.
@@ -559,7 +606,10 @@ fn subtable(cmap: &Cmap<'_>) -> Subtable {
         .best_subtable()
         .is_some_and(|(best, _, _)| usize::from(best) == index);
     if record.is_symbol() && matches!(read, Ok(CmapSubtable::Format4(_))) {
-        Subtable::Symbol(index)
+        Subtable::Symbol {
+            index,
+            own_codes: false,
+        }
     } else if chosen && !record.is_symbol() {
         Subtable::Chosen { last_glyph }
     } else {

@@ -468,6 +468,36 @@ fn sbix(glyph: u16, glyph_count: u16) -> Vec<u8> {
     ])
 }
 
+/// Returns a `cmap` table whose one subtable, a Windows symbol subtable in format 4, maps each
+/// character of `entries` to its glyph.
+fn symbol_character_map(entries: &[(u16, u16)]) -> Vec<u8> {
+    let segments: Vec<(u16, u16)> = entries.iter().copied().chain([(0xFFFF, 0)]).collect();
+    let count = u16::try_from(segments.len()).unwrap_or(0);
+    let column = |value: &dyn Fn(u16, u16) -> u16| -> Vec<u8> {
+        segments
+            .iter()
+            .flat_map(|&(character, glyph)| value(character, glyph).to_be_bytes())
+            .collect()
+    };
+    bytes(&[
+        &0_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &3_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &12_u32.to_be_bytes(),
+        &4_u16.to_be_bytes(),
+        &(16 + 8 * count).to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &(2 * count).to_be_bytes(),
+        &[0; 6],
+        &column(&|character, _| character),
+        &0_u16.to_be_bytes(),
+        &column(&|character, _| character),
+        &column(&|character, glyph| glyph.wrapping_sub(character)),
+        &column(&|_, _| 0),
+    ])
+}
+
 /// A font with 5-point letters, digits and spaces, and Hebrew letters.
 fn latin_and_hebrew() -> Result<FontInstance, font::Error> {
     TestFont::new(&[
@@ -537,6 +567,23 @@ fn line_glyphs(groups: &[LineGroupContents]) -> Vec<Vec<u16>> {
             })
         })
         .collect()
+}
+
+#[test]
+fn a_symbol_font_reads_latin_1_by_its_own_code_from_the_first_variation_selector_on()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("A", 500), ("\u{A9}", 600)])
+        .table(*b"cmap", symbol_character_map(&[(0x41, 1), (0xA9, 2)]))
+        .instance()?];
+    let glyphs = |text: &str| -> Result<Vec<Vec<u16>>, Error> {
+        let groups = laid_out(text, &one_run(text), &fonts, &ParagraphStyle::default())?;
+        Ok(line_glyphs(&groups))
+    };
+    assert_eq!(glyphs("A")?, [vec![0]]);
+    assert_eq!(glyphs("A\u{A9}\u{FE0E}A")?, [vec![0, 2, 1]]);
+    assert_eq!(glyphs("\u{A9}\u{FE0E}\u{2028}A")?, [vec![2], vec![1]]);
+    assert_eq!(glyphs("\u{A9}\u{FE0E}\nA")?, [vec![2], vec![0]]);
+    Ok(())
 }
 
 #[test]

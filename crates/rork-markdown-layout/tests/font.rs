@@ -221,6 +221,20 @@ fn format_14() -> Vec<u8> {
     ])
 }
 
+fn format_14_default(character: u32, selector: u32) -> Vec<u8> {
+    bytes(&[
+        &14_u16.to_be_bytes(),
+        &29_u32.to_be_bytes(),
+        &1_u32.to_be_bytes(),
+        &u24(selector),
+        &21_u32.to_be_bytes(),
+        &0_u32.to_be_bytes(),
+        &1_u32.to_be_bytes(),
+        &u24(character),
+        &[0],
+    ])
+}
+
 fn character_map(subtables: &[((u16, u16), Vec<u8>)]) -> Vec<u8> {
     let count = u16::try_from(subtables.len()).unwrap_or(0);
     let mut offset = 4 + 8 * u32::from(count);
@@ -600,20 +614,42 @@ fn a_format_4_symbol_subtable_lists_latin_1_only_0xf000_higher() {
 }
 
 #[test]
-fn a_symbol_subtable_gives_latin_1_its_own_entry_before_a_variation_selector() {
-    let symbol = font_with_character_map(character_map(&[(
-        (3, 0),
-        format_4_entries(&[(0x41, 2), (0x42, 4), (0xF042, 3)]),
-    )]))
-    .expect("the font has a character map");
-    let selectors = ['\u{FE0E}', '\u{FE00}', '\u{E0100}', '\u{FE0F}'];
+fn a_symbol_subtable_gives_latin_1_its_own_entry_from_a_variation_selector_on() {
+    let entries = [(0x41, 2), (0x42, 4), (0xF042, 3)];
+    let symbol = font_with_character_map(character_map(&[((3, 0), format_4_entries(&entries))]))
+        .expect("the font has a character map");
+    let selectors = [
+        '\u{FE0E}',
+        '\u{FE00}',
+        '\u{E0100}',
+        '\u{FE0F}',
+        '\u{180B}',
+        'B',
+    ];
     let glyphs: Vec<Option<u16>> = selectors
         .iter()
         .map(|selector| symbol.variation_glyph('A', *selector))
         .collect();
-    assert_eq!(glyphs, [Some(2), Some(2), Some(2), None]);
+    assert_eq!(glyphs, [Some(2), Some(2), Some(2), Some(2), None, None]);
     assert_eq!(symbol.variation_glyph('B', '\u{FE0E}'), None);
-    assert_eq!(symbol.glyph('B'), Some(3));
+    assert_eq!((symbol.glyph('A'), symbol.glyph('B')), (None, Some(3)));
+    let after = symbol
+        .after_variation_selector()
+        .expect("a symbol subtable reads Latin-1 differently there");
+    assert_eq!((after.glyph('A'), after.glyph('B')), (Some(2), Some(3)));
+    assert!(after.after_variation_selector().is_none());
+    let listed = font_with_character_map(character_map(&[
+        ((0, 5), format_14_default(0x41, 0xFE0F)),
+        ((3, 0), format_4_entries(&entries)),
+    ]))
+    .expect("the font has a character map");
+    assert_eq!(listed.variation_glyph('A', '\u{FE0F}'), Some(2));
+    assert!(
+        font()
+            .expect("the font has a character map")
+            .after_variation_selector()
+            .is_none()
+    );
 }
 
 #[test]
