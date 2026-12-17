@@ -1004,13 +1004,13 @@ fn rule(count: usize) -> Option<&'static str> {
     }
 }
 
-/// Returns the CSS of a cell, which sets how it aligns, the space on each side and its vertical
-/// rules.
+/// Returns the CSS of a cell of an alignment, which sets how it aligns, the space on each side and
+/// its vertical rules, for the cell of an `mtable` or, when `grid` is set, of a grid.
 ///
 /// The space follows LaTeX. An `array` puts `\arraycolsep`, 5 points, on each side of every
-/// column. A matrix drops it at the outer edges, `cases` puts a quad between its two columns,
-/// Returns the CSS of a cell of an alignment, which aligns and pads it as TeX's alignment does,
-/// as the cell of an `mtable` or, when `grid` is set, of a grid.
+/// column. A matrix drops it at the outer edges, and `cases` puts a quad between its two columns.
+/// An `aligned` alignment puts 1em before each pair of columns after the first, and `alignedat`
+/// puts nothing between its pairs.
 fn cell_style(alignment: &Alignment, column: usize, columns: usize, grid: bool) -> String {
     let first = column == 0;
     let last = column + 1 == columns;

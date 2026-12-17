@@ -471,6 +471,16 @@ ord radical 0..12
     ord y 10..11
 ````````````````````````````````
 
+```````````````````````````````` example
+\genfrac(){0pt}{}{n}{k}
+.
+ord fraction thickness=0pt ( ) 0..23
+  numerator
+    ord n 18..19
+  denominator
+    ord k 21..22
+````````````````````````````````
+
 ## Operators and limits
 
 Named operators are op atoms whose nucleus is the name in upright letters. `\sin` and its relatives take `\nolimits`, as plain TeX defines them.
@@ -1105,6 +1115,18 @@ ord alignment Matrix text 0..45
       ord c 27..28
     cell
       ord d 31..32
+````````````````````````````````
+
+```````````````````````````````` example
+\begin{matrix} a \end & b \end{matrix}
+.
+ord alignment Matrix text 0..38
+  row
+    cell
+      ord a 15..16
+      misplaced "\\end" 17..21
+    cell
+      ord b 24..25
 ````````````````````````````````
 
 ## Errors

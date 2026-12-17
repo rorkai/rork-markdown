@@ -481,14 +481,21 @@ impl<'a> Parser<'a> {
     }
 
     /// Returns whether the `\end` that the parser has read closes the environment being read, and
-    /// reads its argument when it does not. An argument that has not fully arrived closes it, so
-    /// an `\end` that is still streaming never shows as an error.
+    /// reads its argument when it does not. An argument that has not fully arrived at the end of
+    /// the source closes it, so an `\end` that is still streaming never shows as an error.
     fn closes_environment(&mut self) -> bool {
         let position = self.position;
-        let closes = self.raw_argument().is_none_or(|argument| {
-            self.source.as_bytes().get(argument.end) != Some(&b'}')
-                || self.source.get(argument).unwrap_or_default().trim() == self.environment
-        });
+        let closes = match self.raw_argument() {
+            None => {
+                let at_end = self.rest().is_empty();
+                self.position = position;
+                at_end
+            }
+            Some(argument) => {
+                self.source.as_bytes().get(argument.end) != Some(&b'}')
+                    || self.source.get(argument).unwrap_or_default().trim() == self.environment
+            }
+        };
         if closes {
             self.position = position;
         }

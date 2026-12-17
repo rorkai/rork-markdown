@@ -122,8 +122,12 @@ impl Parser<'_> {
         );
     }
 
-    /// Reads a delimiter in braces for `\genfrac`, where empty braces stand for none.
+    /// Reads a delimiter for `\genfrac`, alone or in braces, where empty braces stand for none.
     fn delimiter_argument(&mut self) -> Option<char> {
+        self.skip_spaces();
+        if self.peek() != Some('{') {
+            return self.delimiter();
+        }
         let argument = self.raw_argument()?;
         let position = self.position;
         self.position = argument.start;
