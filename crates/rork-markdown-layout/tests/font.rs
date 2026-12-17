@@ -122,6 +122,9 @@ fn format_2(keys: &[(u8, u16)]) -> Vec<u8> {
     subtable
 }
 
+/// The byte at which the first subheader of [`format_2`] keeps its delta.
+const FIRST_DELTA: usize = 6 + 512 + 4;
+
 /// The byte at which the second subheader of [`format_2`] keeps its range offset.
 const SECOND_RANGE_OFFSET: usize = 6 + 512 + 8 + 6;
 
@@ -646,14 +649,155 @@ fn a_format_2_subtable_reads_keys_and_offsets_in_whole_words() {
 }
 
 #[test]
-fn a_macintosh_roman_format_2_subtable_maps_the_bytes_of_that_encoding() {
-    let glyphs = format_2_glyphs(
-        (1, 0),
-        format_2(&[(0x4E, 8)]),
-        &['A', '\u{E9}', '\u{C4}', '\u{4E40}'],
-    )
+fn macintosh_roman_subtables_answer_last_one_first_then_in_order() {
+    let mut format_2_with_delta = format_2(&[(0x4E, 8)]);
+    format_2_with_delta[FIRST_DELTA..FIRST_DELTA + 2].copy_from_slice(&2_i16.to_be_bytes());
+    let font = font_with_character_map(character_map(&[
+        ((1, 0), format_2_with_delta),
+        ((1, 0), format_4(0x41, 5)),
+        ((1, 0), format_4(0x09, 10)),
+        ((1, 0), format_4(0x42, 6)),
+        ((1, 0), format_4(0x42, 9)),
+    ]))
     .expect("the font has a character map");
-    assert_eq!(glyphs, [Some(1), Some(7), None, None]);
+    let glyphs: Vec<Option<u16>> = ['A', 'C', 'N', '\u{E9}', 'B', '\t', '\u{4E40}']
+        .iter()
+        .map(|character| font.glyph(*character))
+        .collect();
+    assert_eq!(glyphs, [Some(3), None, None, Some(9), Some(9), None, None]);
+}
+
+/// Returns `subtable`, a subtable in format 4 or 6, with `language` in its language field.
+fn with_language(mut subtable: Vec<u8>, language: u16) -> Vec<u8> {
+    subtable[4..6].copy_from_slice(&language.to_be_bytes());
+    subtable
+}
+
+/// Returns the glyph that a font with `records` as its character map gives each of `characters`.
+fn glyphs_in(
+    records: &[((u16, u16), Vec<u8>)],
+    characters: &[char],
+) -> Result<Vec<Option<u16>>, Error> {
+    let font = font_with_character_map(character_map(records))?;
+    Ok(characters
+        .iter()
+        .map(|character| font.glyph(*character))
+        .collect())
+}
+
+#[test]
+fn macintosh_subtables_answer_by_script_each_in_its_own_encoding() -> Result<(), Error> {
+    let roman_then_japanese = [((1, 0), format_4(0x41, 5)), ((1, 1), format_4(0x41, 7))];
+    assert_eq!(glyphs_in(&roman_then_japanese, &['A'])?, [Some(7)]);
+    let roman_then_cyrillic = [((1, 0), format_4(0x41, 5)), ((1, 7), format_4(0x41, 7))];
+    assert_eq!(glyphs_in(&roman_then_cyrillic, &['A'])?, [Some(5)]);
+    let arabic_then_hebrew = [((1, 4), format_4(0x41, 5)), ((1, 5), format_4(0x41, 7))];
+    assert_eq!(glyphs_in(&arabic_then_hebrew, &['A'])?, [Some(5)]);
+    let two_romans_then_japanese = [
+        ((1, 0), format_4(0x41, 5)),
+        ((1, 0), format_4(0x41, 6)),
+        ((1, 1), format_4(0x42, 7)),
+    ];
+    assert_eq!(
+        glyphs_in(&two_romans_then_japanese, &['A', 'B'])?,
+        [Some(5), Some(7)]
+    );
+    let japanese = [
+        ((1, 1), format_4(0x41, 9)),
+        ((1, 1), format_4(0x5C, 7)),
+        ((1, 1), format_4(0x80, 10)),
+    ];
+    assert_eq!(
+        glyphs_in(&japanese, &['A', '\u{A5}', '\\'])?,
+        [Some(9), Some(7), Some(10)]
+    );
+    let roman_then_turkish = [
+        ((1, 0), format_4(0xDB, 5)),
+        ((1, 0), with_language(format_4(0xDB, 9), 18)),
+    ];
+    assert_eq!(
+        glyphs_in(&roman_then_turkish, &['\u{20AC}', '\u{11F}'])?,
+        [Some(5), Some(9)]
+    );
+    let tamil = [((1, 14), format_4(0x41, 3))];
+    assert_eq!(glyphs_in(&tamil, &['A'])?, [None]);
+    let tamil_then_thai = [((1, 14), format_4(0x41, 5)), ((1, 21), format_4(0x42, 7))];
+    assert_eq!(glyphs_in(&tamil_then_thai, &['A', 'B'])?, [None, None]);
+    let turkish_then_cyrillic = [
+        ((1, 35), format_4(0x41, 5)),
+        ((1, 35), format_4(0xDB, 6)),
+        ((1, 7), format_4(0x41, 8)),
+    ];
+    assert_eq!(
+        glyphs_in(&turkish_then_cyrillic, &['A', '\u{11F}'])?,
+        [Some(5), Some(6)]
+    );
+    let arabic = [
+        ((1, 4), format_4(0x21, 2)),
+        ((1, 4), format_4(0xA1, 3)),
+        ((1, 5), format_4(0xA8, 4)),
+    ];
+    assert_eq!(
+        glyphs_in(&arabic, &['!', ')', '('])?,
+        [Some(3), Some(4), None]
+    );
+    let controls = [
+        ((1, 0), format_4(0x09, 2)),
+        ((1, 0), with_language(format_4(0x7F, 3), 18)),
+        ((1, 7), format_4(0x0A, 4)),
+    ];
+    assert_eq!(
+        glyphs_in(&controls, &['\t', '\u{7F}', '\n'])?,
+        [None, Some(3), Some(4)]
+    );
+    Ok(())
+}
+
+#[test]
+fn macintosh_subtables_take_the_other_platforms_in_record_order() -> Result<(), Error> {
+    let with_windows_korean = [
+        ((1, 0), format_4(0x42, 5)),
+        ((3, 5), format_4(0x41, 7)),
+        ((1, 7), format_4(0x41, 8)),
+    ];
+    assert_eq!(
+        glyphs_in(&with_windows_korean, &['A', 'B'])?,
+        [Some(7), Some(5)]
+    );
+    let with_windows_big5_and_korean = [
+        ((1, 0), format_4(0x42, 5)),
+        ((3, 4), format_4(0xA0, 7)),
+        ((3, 5), format_4(0x28, 8)),
+    ];
+    assert_eq!(
+        glyphs_in(&with_windows_big5_and_korean, &[' ', '('])?,
+        [Some(7), None]
+    );
+    let unparsed_japanese = [
+        ((1, 0), format_4(0x41, 5)),
+        ((1, 0), format_4(0x41, 8)),
+        ((1, 1), vec![0, 99, 0, 0, 0, 0, 0, 0]),
+    ];
+    assert_eq!(glyphs_in(&unparsed_japanese, &['A'])?, [Some(5)]);
+    let with_iso_and_custom = [
+        ((1, 0), format_4(0x42, 5)),
+        ((2, 0), format_4(0x41, 7)),
+        ((3, 2), format_4(0x41, 9)),
+        ((4, 0), format_4(0x43, 8)),
+    ];
+    assert_eq!(
+        glyphs_in(&with_iso_and_custom, &['A', 'B', 'C'])?,
+        [Some(7), Some(5), Some(8)]
+    );
+    let mut unreadable_japanese = character_map(&[
+        ((1, 0), format_4(0x41, 5)),
+        ((1, 1), format_4(0x41, 6)),
+        ((1, 2), format_4(0x41, 7)),
+    ]);
+    unreadable_japanese[16..20].copy_from_slice(&u32::MAX.to_be_bytes());
+    let font = font_with_character_map(unreadable_japanese)?;
+    assert_eq!(font.glyph('A'), Some(7));
+    Ok(())
 }
 
 fn format_2_glyphs(
