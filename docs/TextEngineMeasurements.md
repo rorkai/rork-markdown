@@ -228,7 +228,7 @@ The second run also broke its footprint at the end into parts. The drawables are
 | TextKit layouts of the 318 KB reply | 29.8 MB | 29.8 MB |
 | The rest of the process | 26.8 MB | 53.6 MB |
 
-The rest of the Metal arm is 26.8 MB larger. This table counts three drawables. In the single run that [Where the Metal arm's memory goes](#where-the-metal-arms-memory-goes) describes, only two drawable surfaces were mapped when the scroll ended, and the GPU driver held 29.4 MB that this table puts in the rest. The smaller layer saved 28.8 MB of drawables in this table, but the gap shrank by 21.9 MB at the end. In that run, the two mapped surfaces explain most of the difference.
+The rest of the Metal arm is 26.8 MB larger. This table counts three drawables. In the single run that [Where the Metal arm's memory goes](#where-the-metal-arms-memory-goes) describes, only two drawable surfaces were mapped when the scroll ended. The graphics ledger held 29.4 MB that this table puts in the rest, and the probe in that section ties 25.7 to 26.1 MB of it to the GPU driver. The smaller layer saved 28.8 MB of drawables in this table, but the gap shrank by 21.9 MB at the end. In that run, the two mapped surfaces explain most of the difference.
 
 Why `main`'s tiles ended at 80.6 MB, while the prototype's tile mode at a042c03 ended at 116.6 to 117.1 MB, is not known. Pairs of the two builds would show it.
 
