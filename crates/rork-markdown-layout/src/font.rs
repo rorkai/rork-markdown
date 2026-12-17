@@ -16,7 +16,7 @@ use read_fonts::tables::cblc::Cblc;
 use read_fonts::tables::cmap::{Cmap, CmapSubtable, MapVariant, PlatformId};
 use read_fonts::tables::colr::{Colr, Paint};
 use read_fonts::tables::sbix::{Sbix, Strike};
-use read_fonts::types::{GlyphId, Tag};
+use read_fonts::types::{Fixed, GlyphId, Tag};
 use read_fonts::{ReadError, TableProvider};
 
 /// The bytes of one font table, which the platform can share without copying them.
@@ -278,6 +278,47 @@ impl Font {
                     .cbdt()
                     .is_ok_and(|cbdt| has_cbdt_image(&cblc, &cbdt, id))
             })
+    }
+
+    /// Returns the tracking in font units that shaping adds to the advance of the first glyph of
+    /// each grapheme cluster at `point_size` points.
+    ///
+    /// It is the normal track of the font's `trak` table, linearly interpolated between the two
+    /// sizes around `point_size` and held at the value of the nearest size outside them, with 12
+    /// points standing for a size that is not positive. A font without a `STAT` table, a `trak`
+    /// table or a track at 0 gets none, as HarfRust applies the table only with `STAT`.
+    pub(crate) fn tracking(&self, point_size: f32) -> f32 {
+        let tables = self.font.tables();
+        let (Ok(_), Ok(trak)) = (tables.stat(), tables.trak()) else {
+            return 0.0;
+        };
+        let Some(Ok(horizontal)) = trak.horiz() else {
+            return 0.0;
+        };
+        let data = trak.offset_data();
+        let normal = horizontal
+            .track_table()
+            .iter()
+            .find(|track| track.track() == Fixed::ZERO);
+        let (Some(sizes), Some(values)) = (
+            horizontal.size_table(data),
+            normal.and_then(|track| track.per_size_values(data, horizontal.n_sizes())),
+        ) else {
+            return 0.0;
+        };
+        let size = if point_size > 0.0 { point_size } else { 12.0 };
+        let count = sizes.len().min(values.len());
+        let size_at = |index: usize| sizes[index].get().to_f32();
+        let value_at = |index: usize| f32::from(values[index].get());
+        let above = sizes[..count].partition_point(|entry| entry.get().to_f32() < size);
+        match (above.checked_sub(1), (above < count).then_some(above)) {
+            (Some(low), Some(high)) if size_at(high) > size_at(low) => {
+                let share = (size - size_at(low)) / (size_at(high) - size_at(low));
+                share.mul_add(value_at(high) - value_at(low), value_at(low))
+            }
+            (_, Some(index)) | (Some(index), None) => value_at(index),
+            (None, None) => 0.0,
+        }
     }
 
     /// Returns whether the font has a document for `glyph` in its `SVG ` table that is not

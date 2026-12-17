@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use rork_markdown_layout::display_list::{LineGroup, LineGroupContents, WritingDirection};
 use rork_markdown_layout::font::{self, Font, TableData};
-use rork_markdown_layout::shape::FontInstance;
+use rork_markdown_layout::shape::{FontInstance, FontMatrix};
 use rork_markdown_layout::typesetter::{Error, ParagraphStyle, StyleRun, Typesetter};
 use thread_time::thread_time;
 
@@ -125,10 +125,7 @@ impl TestFont {
         .collect();
         tables.shrink_to_fit();
         let font = Font::from_tables(move |tag| tables.get(&tag).cloned())?;
-        Ok(FontInstance {
-            font,
-            point_size: 10.0,
-        })
+        Ok(FontInstance::new(font, 10.0))
     }
 
     /// Returns `glyf` and `loca` tables in which each glyph that [`Self::ink`] names is a line
@@ -1729,6 +1726,27 @@ fn directional_marks_at_the_end_of_a_line_hang() -> Result<(), Box<dyn std::erro
         let groups = laid_out(&text, &one_run(&text), &[latin_and_hebrew()?], &width(5.0))?;
         assert_eq!(line_ranges(&groups), [(0, 3)]);
     }
+    Ok(())
+}
+
+#[test]
+fn a_font_matrix_scales_line_metrics_by_the_size_of_d_and_transforms_ink()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [FontInstance {
+        matrix: FontMatrix {
+            a: 1.0,
+            b: 0.5,
+            c: 0.0,
+            d: -2.0,
+        },
+        ..TestFont::new(&[("a", 500)]).ink(1, -100, 500).instance()?
+    }];
+    let groups = laid_out("a", &one_run("a"), &fonts, &ParagraphStyle::default())?;
+    let line = groups[0].lines[0];
+    assert_eq!(
+        (line.height, line.baseline, line.ink_top, line.ink_bottom),
+        (20.0, 16.0, 13.5, 26.0)
+    );
     Ok(())
 }
 

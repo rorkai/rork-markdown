@@ -95,7 +95,9 @@ package final class CoreFontState: Sendable {
     /// `CTFontCopyVariation` reports. Core Text sets the optical size axis of the system font from
     /// the point size on its own, and `CTFontCopyVariation` reports that value too. It leaves out
     /// an axis at its default, which the core also keeps at its default (iOS 27.2 simulator,
-    /// 2026-12-17). The state retains the font until it is freed.
+    /// 2026-12-17). The instance also takes the feature settings that ``features(of:)`` reads and
+    /// the a, b, c and d of the font's `CTFontGetMatrix`. The state retains the font until it is
+    /// freed.
     ///
     /// - Throws: ``Failure/status(_:)`` if the font has no `cmap` table, or if the state already
     ///   holds 65,536 fonts.
@@ -128,6 +130,8 @@ package final class CoreFontState: Sendable {
             RmdVariation(tag: $0.key.uint32Value, value: $0.value.floatValue)
         }
         .sorted { $0.tag < $1.tag }
+        let features = Self.features(of: font)
+        let matrix = CTFontGetMatrix(font)
         var index: UInt16 = 0
         let status = rmd_font_state_add_font(
             state,
@@ -135,9 +139,14 @@ package final class CoreFontState: Sendable {
             Float(CTFontGetSize(font)),
             variations,
             variations.count,
-            nil,
-            0,
-            RmdFontMatrix(a: 1, b: 0, c: 0, d: 1),
+            features,
+            features.count,
+            RmdFontMatrix(
+                a: Float(matrix.a),
+                b: Float(matrix.b),
+                c: Float(matrix.c),
+                d: Float(matrix.d)
+            ),
             &index
         )
         guard status == RMD_OK else {
@@ -217,6 +226,115 @@ package final class CoreFontState: Sendable {
             }
         }
         return lineGroups
+    }
+
+    /// A feature type and one of its selectors in Apple's font feature registry, such as
+    /// `kNumberSpacingType` and `kMonospacedNumbersSelector`.
+    struct FeatureSelector: Hashable, Sendable {
+        /// The feature type, which `kCTFontFeatureTypeIdentifierKey` holds.
+        var type: Int
+
+        /// The selector, which `kCTFontFeatureSelectorIdentifierKey` holds.
+        var selector: Int
+    }
+
+    /// The setting of one OpenType feature, such as `tnum` at 1 for tabular digits.
+    struct OpenTypeFeature: Hashable, Sendable {
+        /// The feature's tag of four characters, which `kCTFontOpenTypeFeatureTag` holds.
+        var tag: String
+
+        /// The feature's value, 0 for off and 1 for on, which `kCTFontOpenTypeFeatureValue` holds.
+        var value: UInt32
+    }
+
+    /// The OpenType feature setting that each selector of Apple's font feature registry stands
+    /// for.
+    ///
+    /// The registry at
+    /// <https://developer.apple.com/fonts/TrueType-Reference-Manual/RM09/AppendixF.html>
+    /// describes each feature type and selector, and pairs the stylistic alternatives with `ss01`
+    /// through `ss20`. Each other selector in the table changed glyphs in a font of iOS 27.2, and
+    /// the core shaped that font with the paired OpenType setting to the glyphs and positions that
+    /// Core Text gave for the selector (iOS 27.2 simulator, 2026-12-17).
+    static let openTypeFeatures: [FeatureSelector: OpenTypeFeature] = {
+        var features: [FeatureSelector: OpenTypeFeature] = [:]
+        func pair(_ type: Int, _ selector: Int, _ tag: String, _ value: UInt32) {
+            features[FeatureSelector(type: type, selector: selector)] = OpenTypeFeature(
+                tag: tag,
+                value: value
+            )
+        }
+        pair(kLigaturesType, kCommonLigaturesOnSelector, "liga", 1)
+        pair(kLigaturesType, kCommonLigaturesOffSelector, "liga", 0)
+        pair(kLigaturesType, kRareLigaturesOnSelector, "dlig", 1)
+        pair(kLigaturesType, kHistoricalLigaturesOnSelector, "hlig", 1)
+        pair(kNumberSpacingType, kMonospacedNumbersSelector, "tnum", 1)
+        pair(kNumberSpacingType, kProportionalNumbersSelector, "pnum", 1)
+        pair(kVerticalPositionType, kSuperiorsSelector, "sups", 1)
+        pair(kVerticalPositionType, kInferiorsSelector, "subs", 1)
+        pair(kVerticalPositionType, kOrdinalsSelector, "ordn", 1)
+        pair(kVerticalPositionType, kScientificInferiorsSelector, "sinf", 1)
+        pair(kFractionsType, kVerticalFractionsSelector, "afrc", 1)
+        pair(kFractionsType, kDiagonalFractionsSelector, "frac", 1)
+        pair(kTypographicExtrasType, kSlashedZeroOnSelector, "zero", 1)
+        pair(kNumberCaseType, kLowerCaseNumbersSelector, "onum", 1)
+        pair(kNumberCaseType, kUpperCaseNumbersSelector, "lnum", 1)
+        pair(kTextSpacingType, kMonospacedTextSelector, "fwid", 1)
+        pair(kTextSpacingType, kHalfWidthTextSelector, "hwid", 1)
+        pair(kCaseSensitiveLayoutType, kCaseSensitiveLayoutOnSelector, "case", 1)
+        pair(kLowerCaseType, kLowerCaseSmallCapsSelector, "smcp", 1)
+        pair(kUpperCaseType, kUpperCaseSmallCapsSelector, "c2sc", 1)
+        for set in 1...20 {
+            let name = set < 10 ? "ss0\(set)" : "ss\(set)"
+            let on = kStylisticAltOneOnSelector + 2 * (set - 1)
+            pair(kStylisticAlternativesType, on, name, 1)
+            pair(kStylisticAlternativesType, on + 1, name, 0)
+        }
+        return features
+    }()
+
+    /// Returns the OpenType feature settings of a font, in the order that
+    /// `CTFontCopyFeatureSettings` reports them.
+    ///
+    /// A setting that names an OpenType feature keeps its tag and value. A setting with only a
+    /// feature type and selector, the form that `monospacedDigitSystemFont(ofSize:weight:)` and
+    /// `UIFontDescriptor.FeatureKey.type` give, becomes the setting that ``openTypeFeatures``
+    /// pairs it with. Any other setting is left out.
+    static func features(of font: CTFont) -> [RmdFeature] {
+        let settings = CTFontCopyFeatureSettings(font) as? [[String: Any]] ?? []
+        return settings.compactMap { setting in
+            guard let feature = openTypeFeature(setting), let tag = tag(feature.tag) else {
+                return nil
+            }
+            return RmdFeature(tag: tag, value: feature.value)
+        }
+    }
+
+    /// Returns the OpenType feature setting that one of the settings of
+    /// `CTFontCopyFeatureSettings` stands for, or nil when it stands for none.
+    private static func openTypeFeature(_ setting: [String: Any]) -> OpenTypeFeature? {
+        if let tag = setting[kCTFontOpenTypeFeatureTag as String] as? String {
+            let number = setting[kCTFontOpenTypeFeatureValue as String] as? NSNumber
+            return number.flatMap { UInt32(exactly: $0.int64Value) }.map {
+                OpenTypeFeature(tag: tag, value: $0)
+            }
+        }
+        guard let type = setting[kCTFontFeatureTypeIdentifierKey as String] as? Int,
+            let selector = setting[kCTFontFeatureSelectorIdentifierKey as String] as? Int
+        else {
+            return nil
+        }
+        return openTypeFeatures[FeatureSelector(type: type, selector: selector)]
+    }
+
+    /// Returns an OpenType tag as the number whose bytes, from the most significant, are its
+    /// characters, or nil when the tag is not four printable ASCII characters.
+    private static func tag(_ name: String) -> UInt32? {
+        let bytes = Array(name.utf8)
+        guard bytes.count == 4, bytes.allSatisfy({ $0 >= 0x20 && $0 <= 0x7E }) else {
+            return nil
+        }
+        return bytes.reduce(0) { $0 << 8 | UInt32($1) }
     }
 
     /// Returns the C ABI's value for a writing direction.

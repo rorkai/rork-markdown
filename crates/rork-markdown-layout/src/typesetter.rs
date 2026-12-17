@@ -54,13 +54,15 @@
 //! whole point, and its line gap. Each value comes from the font's `hhea` table, where Core Text
 //! reads them, and a negative line gap counts as 0. A font without a readable `hhea` table takes
 //! the values from its `OS/2` table, then from the box around its glyphs, and otherwise rises one
-//! em above the baseline. A line lower than the paragraph's minimum line height grows to it, and
+//! em above the baseline. Each value scales by the magnitude of the d of the font's matrix, as
+//! Core Text scales it. A line lower than the paragraph's minimum line height grows to it, and
 //! the added height lies above the glyphs. TextKit 2 stacks lines this way for most fonts, but it
 //! gives some fonts more height, such as Helvetica and Times, and Core Text scales the metrics and
 //! advances of Apple Color Emoji below 28 points. The layout does neither.
 //!
-//! The ink of a line covers the outlines and images of its glyphs where the font places them. A
-//! glyph that its font draws from an `SVG ` document covers the font's bounding box instead,
+//! The ink of a line covers the outlines and images of its glyphs where the font places them,
+//! taken as the box around each glyph's bounds once the font's matrix transforms them. A glyph
+//! that its font draws from an `SVG ` document covers the font's bounding box instead,
 //! because the layout does not measure SVG artwork. A glyph that its font draws from a bitmap also
 //! covers the font's ascent and descent, because Core Text can draw the bitmap elsewhere than the
 //! font places it, as it draws Apple Color Emoji 0.125 em lower. A line whose ink would reach
@@ -88,7 +90,7 @@ use crate::analysis::{Analysis, Analyzer};
 use crate::display_list::{
     Glyph, Line, LineGroupContents, MAX_GLYPHS, MAX_LINES, Run, WritingDirection,
 };
-use crate::shape::{self, FontInstance, SegmentProperties, ShapedGlyph};
+use crate::shape::{self, FontInstance, FontMatrix, SegmentProperties, ShapedGlyph};
 
 /// A stretch of a paragraph's text that has one font instance and one text style.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -148,6 +150,8 @@ pub enum Error {
     /// the layout is not finite, which a large point size, minimum line height or line spacing
     /// can cause.
     InvalidPointSize,
+    /// A font instance's matrix has a value that is not finite, or an a that is not positive.
+    InvalidMatrix,
     /// HarfRust could not shape the text with one of the fonts, as for
     /// [`shape::Error::Shaping`].
     Shaping,
@@ -167,6 +171,9 @@ impl fmt::Display for Error {
             }
             Self::InvalidPointSize => {
                 "a point size is negative or not finite, or a position in the layout is not finite"
+            }
+            Self::InvalidMatrix => {
+                "a font's matrix has a value that is not finite, or an a that is not positive"
             }
             Self::Shaping => "the text could not be shaped with one of the fonts",
         })
@@ -189,7 +196,7 @@ impl std::error::Error for Error {}
 ///
 /// let cmap = TableData::from_owner(vec![0_u8, 0, 0, 0]);
 /// let font = Font::from_tables(move |tag| (&tag == b"cmap").then(|| cmap.clone()))?;
-/// let fonts = [FontInstance { font, point_size: 10.0 }];
+/// let fonts = [FontInstance::new(font, 10.0)];
 /// let runs = [StyleRun { range: 0..5, font: 0, style: 0 }];
 /// let style = ParagraphStyle { width: 12.0, ..ParagraphStyle::default() };
 /// let mut line_groups = Vec::new();
@@ -267,9 +274,10 @@ impl Typesetter {
     /// `runs` leave a gap, split a grapheme cluster or name a missing font, and
     /// [`Error::InvalidStyle`] when `style` holds a width, height or spacing that cannot be laid
     /// out. Returns [`Error::InvalidPointSize`] when a point size is negative or not finite, or
-    /// a position or an advance in the layout is not finite, and [`Error::Shaping`] when a font
-    /// instance cannot shape the text, as [`shape::shape`] describes. `line_groups` is empty
-    /// after an error.
+    /// a position or an advance in the layout is not finite, [`Error::InvalidMatrix`] when a
+    /// font's matrix has a value that is not finite or an a that is not positive, and
+    /// [`Error::Shaping`] when a font instance cannot shape the text, as [`shape::shape`]
+    /// describes. `line_groups` is empty after an error.
     pub fn lay_out(
         &mut self,
         text: &str,
@@ -2604,22 +2612,33 @@ fn glyph_info(
                 model.glyph_metrics().extents(GlyphId::from(glyph))
             };
             let ink = match extents {
-                Some(extents) if extents.width > 0.0 || extents.height > 0.0 => Some((
-                    extents.y_bearing * scale,
-                    (extents.y_bearing - extents.height) * scale,
-                )),
+                Some(extents) if extents.width > 0.0 || extents.height > 0.0 => {
+                    Some(transformed_height(
+                        instance.matrix,
+                        [extents.x_bearing, extents.x_bearing + extents.width],
+                        [extents.y_bearing - extents.height, extents.y_bearing],
+                        scale,
+                    ))
+                }
                 Some(_) => None,
                 None => {
                     let bounds = model.metrics().bounds;
-                    Some((
-                        font_units(bounds.y_max) * scale,
-                        font_units(bounds.y_min) * scale,
+                    Some(transformed_height(
+                        instance.matrix,
+                        [font_units(bounds.x_min), font_units(bounds.x_max)],
+                        [font_units(bounds.y_min), font_units(bounds.y_max)],
+                        scale,
                     ))
                 }
             };
             let ink = if instance.font.has_bitmap(glyph) {
                 let (ascender, descender, _) = vertical_metrics(model);
-                let (ascent, descent) = (narrow(ascender) * scale, narrow(descender) * scale);
+                let (ascent, descent) = transformed_height(
+                    instance.matrix,
+                    [0.0, 0.0],
+                    [narrow(descender), narrow(ascender)],
+                    scale,
+                );
                 Some(ink.map_or((ascent, descent), |(highest, lowest)| {
                     (highest.max(ascent), lowest.min(descent))
                 }))
@@ -2631,6 +2650,18 @@ fn glyph_info(
                 color: instance.font.is_color_glyph(glyph),
             }
         })
+}
+
+/// Returns the highest and the lowest y, in points, of the box whose x and y in font units lie in
+/// `x` and `y`, once `matrix` transforms it and `scale` points to a font unit scale it.
+fn transformed_height(matrix: FontMatrix, x: [f32; 2], y: [f32; 2], scale: f32) -> (f32, f32) {
+    let heights = x
+        .into_iter()
+        .flat_map(|x| y.map(|y| matrix.apply(x, y).1 * scale));
+    heights.fold(
+        (f32::NEG_INFINITY, f32::INFINITY),
+        |(highest, lowest), height| (highest.max(height), lowest.min(height)),
+    )
 }
 
 /// Returns the height above the baseline and the depth below it of the line in `range`, from
@@ -2647,7 +2678,8 @@ fn line_metrics(runs: &[StyleRun], fonts: &[FontInstance], range: Range<u32>) ->
         let model = instance.font.model();
         let units_per_em = f64::from(model.units_per_em().max(1));
         let (ascender, descender, line_gap) = vertical_metrics(model);
-        let points = |units: f64| units * f64::from(instance.point_size) / units_per_em;
+        let size = f64::from(instance.point_size) * f64::from(instance.matrix.d.abs());
+        let points = |units: f64| units * size / units_per_em;
         ascent = ascent.max(narrow(points(ascender).round()));
         below = below.max(narrow(
             points(-descender).round() + points(line_gap).max(0.0),
@@ -2865,6 +2897,7 @@ fn shaping_error(error: shape::Error) -> Error {
     match error {
         shape::Error::InvalidRange => Error::InvalidRuns,
         shape::Error::InvalidPointSize => Error::InvalidPointSize,
+        shape::Error::InvalidMatrix => Error::InvalidMatrix,
         _ => Error::Shaping,
     }
 }

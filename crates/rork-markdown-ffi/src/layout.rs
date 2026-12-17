@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use rork_markdown_layout::display_list::WritingDirection;
 use rork_markdown_layout::font::{Font, TableData};
-use rork_markdown_layout::shape::FontInstance;
+use rork_markdown_layout::shape::{FeatureSetting, FontInstance, FontMatrix};
 use rork_markdown_layout::typesetter::{self, ParagraphStyle, StyleRun, Typesetter};
 
 use crate::{
@@ -341,23 +341,26 @@ pub unsafe extern "C" fn rmd_font_state_create(
 /// `variations` on its variation axes. Every other axis keeps its default. `features` sets the
 /// font's OpenType features, a later setting of a tag replaces an earlier one, and every other
 /// feature keeps the value that shaping gives it by default. `matrix` transforms the font's
-/// glyphs. On `RMD_OK`, `*out_index` holds the index that
-/// style runs and the display list's runs name the instance by. The state keeps the instance until
-/// it is freed.
+/// glyphs. On `RMD_OK`, `*out_index` holds the index that style runs and the display list's runs
+/// name the instance by. The state keeps the instance until it is freed.
 ///
-/// This version of the core checks the features and the matrix but does not apply them yet. A
-/// later version shapes with the features and places glyphs with the matrix.
+/// Shaping applies the features after its own defaults. As Core Text does, the matrix scales the
+/// advance that a glyph has in its font, with the font's tracking, by a, and what kerning adds to
+/// the advance or to the glyph's offset along the baseline by a + c. The baseline stays level. A
+/// mark's offset and each glyph's ink map through the matrix, and the font's ascent, descent and
+/// line gap scale by the magnitude of d. Core Text moves some marks of a slanted font elsewhere,
+/// differently from font to font.
 ///
 /// The call takes ownership of `source->context` as soon as it begins, whatever status it returns,
 /// and the core calls `source->release_context` once it no longer needs the context. When the call
 /// fails, that happens before it returns. The call borrows `state`, `source`, `variations` and
 /// `features` only while it runs. It returns `RMD_INVALID_ARGUMENT` when `state`, `source`,
 /// `source->copy_table` or `out_index` is null, when `variations` or `features` is null with a
-/// count that is not 0, when a value of `matrix` is not finite, when the source gives no `cmap`
-/// table or one whose list of subtables is cut short, and when the state already holds 65,536
-/// fonts. A point size that is negative or not finite fails each layout that uses the font with
-/// `RMD_LAYOUT_FAILED`. A panic leaves `*out_index` at 0, and the core still releases the context
-/// once it no longer needs it.
+/// count that is not 0, when a value of `matrix` is not finite or its a is not positive, when the
+/// source gives no `cmap` table or one whose list of subtables is cut short, and when the state
+/// already holds 65,536 fonts. A point size that is negative or not finite fails each layout that
+/// uses the font with `RMD_LAYOUT_FAILED`. A panic leaves `*out_index` at 0, and the core still
+/// releases the context once it no longer needs it.
 ///
 /// # Safety
 ///
@@ -399,7 +402,9 @@ pub unsafe extern "C" fn rmd_font_state_add_font(
         let is_finite = [matrix.a, matrix.b, matrix.c, matrix.d]
             .iter()
             .all(|value| value.is_finite());
-        let (Some(variations), Some(_), true) = (variations, features, is_finite) else {
+        let (Some(variations), Some(features), true) =
+            (variations, features, is_finite && matrix.a > 0.0)
+        else {
             return RMD_INVALID_ARGUMENT;
         };
         panic_if_selected(Function::FontStateAddFont);
@@ -414,6 +419,19 @@ pub unsafe extern "C" fn rmd_font_state_add_font(
         let instance = FontInstance {
             font: font.with_variation(&axes),
             point_size,
+            features: features
+                .iter()
+                .map(|feature| FeatureSetting {
+                    tag: feature.tag.to_be_bytes(),
+                    value: feature.value,
+                })
+                .collect(),
+            matrix: FontMatrix {
+                a: matrix.a,
+                b: matrix.b,
+                c: matrix.c,
+                d: matrix.d,
+            },
         };
         let mut fonts = state.fonts.lock().unwrap_or_else(PoisonError::into_inner);
         let Ok(index) = u16::try_from(fonts.len()) else {

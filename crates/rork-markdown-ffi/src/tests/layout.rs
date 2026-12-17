@@ -535,34 +535,6 @@ fn a_font_that_cannot_be_added_releases_its_context_before_the_call_returns() {
         // SAFETY: `rmd_font_state_add_font` writes its output before anything else.
         check((status, unsafe { index.assume_init() }));
     }
-    for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
-        for matrix in [
-            RmdFontMatrix {
-                a: value,
-                ..IDENTITY
-            },
-            RmdFontMatrix {
-                b: value,
-                ..IDENTITY
-            },
-            RmdFontMatrix {
-                c: value,
-                ..IDENTITY
-            },
-            RmdFontMatrix {
-                d: value,
-                ..IDENTITY
-            },
-        ] {
-            check(add_instance(
-                fonts.state(),
-                Some(&source.source()),
-                &[],
-                &[],
-                matrix,
-            ));
-        }
-    }
     // SAFETY: The source's callbacks keep the promises of `RmdFontSource`.
     let status = unsafe {
         rmd_font_state_add_font(
@@ -592,6 +564,57 @@ fn a_font_that_cannot_be_added_releases_its_context_before_the_call_returns() {
     assert_eq!(without_cmap.contexts_released(), 1);
     assert_eq!(add(fonts.state(), None, &[]), (RMD_INVALID_ARGUMENT, 0));
     assert_eq!(fonts.add(&source.source(), &[]), (RMD_OK, 0));
+}
+
+#[test]
+fn a_matrix_that_is_not_finite_or_runs_text_backward_is_rejected() {
+    let _exclusive = exclusive();
+    let source = TestSource::new(tables());
+    let fonts = Fonts::new();
+    let mut released = 0;
+    let mut check = |(status, index): (RmdStatus, u16)| {
+        released += 1;
+        assert_eq!((status, index), (RMD_INVALID_ARGUMENT, 0));
+        assert_eq!(source.contexts_released(), released);
+    };
+    for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        for matrix in [
+            RmdFontMatrix {
+                a: value,
+                ..IDENTITY
+            },
+            RmdFontMatrix {
+                b: value,
+                ..IDENTITY
+            },
+            RmdFontMatrix {
+                c: value,
+                ..IDENTITY
+            },
+            RmdFontMatrix {
+                d: value,
+                ..IDENTITY
+            },
+        ] {
+            check(add_instance(
+                fonts.state(),
+                Some(&source.source()),
+                &[],
+                &[],
+                matrix,
+            ));
+        }
+    }
+    for a in [0.0, -1.0] {
+        let backward = RmdFontMatrix { a, ..IDENTITY };
+        check(add_instance(
+            fonts.state(),
+            Some(&source.source()),
+            &[],
+            &[],
+            backward,
+        ));
+    }
 }
 
 #[test]
@@ -783,7 +806,7 @@ fn a_fallback_provider_is_released_once_when_it_is_replaced_cleared_or_freed() {
 }
 
 #[test]
-fn a_font_with_features_and_a_matrix_lays_out_a_paragraph_with_a_language() {
+fn a_font_matrix_scales_the_advances_of_a_paragraph_with_a_language() {
     let _exclusive = exclusive();
     let source = TestSource::new(tables());
     let fonts = Fonts::new();
@@ -791,27 +814,24 @@ fn a_font_with_features_and_a_matrix_lays_out_a_paragraph_with_a_language() {
         tag: u32::from_be_bytes(*b"tnum"),
         value: 1,
     }];
-    let slanted = RmdFontMatrix {
-        c: 0.25,
-        ..IDENTITY
-    };
-    let added = add_instance(
-        fonts.state(),
-        Some(&source.source()),
-        &[],
-        &features,
-        slanted,
-    );
+    let wide = RmdFontMatrix { a: 2.0, ..IDENTITY };
+    let added = add_instance(fonts.state(), Some(&source.source()), &[], &features, wide);
     assert_eq!(added, (RMD_OK, 0));
+    assert_eq!(fonts.add(&source.source(), &[]), (RMD_OK, 1));
     let language = "zh-Hans";
     let style = RmdParagraphStyle {
         language: language.as_ptr(),
         language_len: language.len(),
         ..STYLE
     };
-    let (status, display_list) = create(fonts.state(), b"abc", &[run(0..3, 0, 0)], Some(&style));
-    assert_eq!(status, RMD_OK);
-    assert_eq!(take_line_groups(display_list).len(), 1);
+    let right_edge = |font: u16| {
+        let (status, display_list) =
+            create(fonts.state(), b"abc", &[run(0..3, font, 0)], Some(&style));
+        assert_eq!(status, RMD_OK);
+        let line_groups = take_line_groups(display_list);
+        f32::from_bits(field(&line_groups[0], 56 + 24))
+    };
+    assert_eq!((right_edge(0), right_edge(1)), (30.0, 15.0));
 }
 
 #[cfg(feature = "panic-injection")]
