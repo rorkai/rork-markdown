@@ -364,6 +364,23 @@ fn raising(glyph: u16, raise: i16) -> Vec<u8> {
     lookups(*b"kern", 1, &subtable)
 }
 
+/// Returns a `GDEF` table that classes `glyph` as a base glyph, so that shaping keeps its advance
+/// even when its character is a mark.
+fn base_glyph(glyph: u16) -> Vec<u8> {
+    bytes(&[
+        &1_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &12_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &glyph.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+    ])
+}
+
 /// Returns a `GPOS` table whose `kern` feature moves `glyph` right by `shift`.
 fn shifting(glyph: u16, shift: i16) -> Vec<u8> {
     let subtable = bytes(&[
@@ -1099,34 +1116,17 @@ fn a_mark_that_starts_a_line_moves_right_until_its_ink_starts_at_the_pen()
         ("\u{323}", 0),
         ("\u{E34}", 0),
         ("\u{E01}", 500),
+        ("\u{17DD}", 300),
+        ("\u{1780}", 500),
+        ("\u{915}", 500),
     ])
     .outline(1, (-300, -100), (500, 700))
     .outline(3, (-150, 150), (-200, -100))
     .outline(6, (-500, -400), (-200, -100))
     .outline(7, (-400, -100), (500, 700))
+    .outline(9, (-100, 200), (500, 700))
     .instance()?];
-    let lines = |text: &str| {
-        laid_out(text, &one_run(text), &fonts, &ParagraphStyle::default()).map(|groups| {
-            groups
-                .iter()
-                .flat_map(|group| {
-                    group.lines.iter().map(|line| {
-                        let runs =
-                            &group.runs[line.first_run as usize..][..line.run_count as usize];
-                        let glyphs: Vec<(u16, f32)> = runs
-                            .iter()
-                            .flat_map(|run| {
-                                group.glyphs[run.first_glyph as usize..][..run.glyph_count as usize]
-                                    .iter()
-                                    .map(|glyph| (glyph.id, run.x + glyph.x))
-                            })
-                            .collect();
-                        (line.right - line.left, glyphs)
-                    })
-                })
-                .collect::<Vec<_>>()
-        })
-    };
+    let lines = |text: &str| placements(text, &fonts);
     assert_eq!(lines("\u{301}a")?, [(8.0, vec![(1, 3.0), (2, 3.0)])]);
     assert_eq!(
         lines("a\n\u{301}a")?,
@@ -1143,7 +1143,58 @@ fn a_mark_that_starts_a_line_moves_right_until_its_ink_starts_at_the_pen()
     assert_eq!(widths("a\u{301}")?, [5.0]);
     assert_eq!(widths("a\t\u{301}a")?, [15.0]);
     assert_eq!(widths("\u{E34}\u{E01}")?, [5.0]);
+    assert_eq!(widths("\u{301}\u{E01}")?, [5.0]);
+    assert_eq!(widths("\u{17DD}\u{1780}")?, [8.0]);
+    assert_eq!(widths("\u{301}\u{915}")?, [5.0]);
     Ok(())
+}
+
+#[test]
+fn a_leading_mark_widens_its_line_by_its_own_overhang_wherever_shaping_puts_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let font = || {
+        TestFont::new(&[("\u{301}", 0), ("a", 500), ("\u{31B}", 100)]).outline(
+            1,
+            (-300, -100),
+            (500, 700),
+        )
+    };
+    let attached = [font().table(*b"GPOS", shifting(1, -200)).instance()?];
+    assert_eq!(
+        placements("\u{301}a", &attached)?,
+        [(8.0, vec![(1, 3.0), (2, 3.0)])]
+    );
+    let after_a_spacing_mark = [font().table(*b"GDEF", base_glyph(3)).instance()?];
+    assert_eq!(
+        placements("\u{301}\u{31B}a", &after_a_spacing_mark)?,
+        [(8.0, vec![(3, 2.0), (1, 3.0), (2, 3.0)])]
+    );
+    Ok(())
+}
+
+/// A line's width and the glyphs that it shows with their positions.
+type Placement = (f32, Vec<(u16, f32)>);
+
+/// Returns the placement of each line of `text`.
+fn placements(text: &str, fonts: &[FontInstance]) -> Result<Vec<Placement>, Error> {
+    let groups = laid_out(text, &one_run(text), fonts, &ParagraphStyle::default())?;
+    Ok(groups
+        .iter()
+        .flat_map(|group| {
+            group.lines.iter().map(|line| {
+                let runs = &group.runs[line.first_run as usize..][..line.run_count as usize];
+                let glyphs = runs
+                    .iter()
+                    .flat_map(|run| {
+                        group.glyphs[run.first_glyph as usize..][..run.glyph_count as usize]
+                            .iter()
+                            .map(|glyph| (glyph.id, run.x + glyph.x))
+                    })
+                    .collect();
+                (line.right - line.left, glyphs)
+            })
+        })
+        .collect())
 }
 
 #[test]

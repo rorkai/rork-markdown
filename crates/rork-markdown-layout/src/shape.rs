@@ -6,9 +6,9 @@
 //! a character before that lookup, as it splits the Thai vowel U+0E33 into U+0E4D and U+0E32, so
 //! a character that the font maps can still shape to glyph 0, the missing glyph.
 //!
-//! Every behavior of HarfRust, HarfBuzz and Core Text that this module describes is that of
-//! HarfRust 0.16.2, the HarfBuzz code that it ports and Core Text on macOS 27.0.1, observed on
-//! 2026-12-16.
+//! Every behavior of HarfRust, HarfBuzz, Core Text and TextKit 2 that this module describes is
+//! that of HarfRust 0.16.2, the HarfBuzz code that it ports, and Core Text and TextKit 2 on macOS
+//! 27.0.1, observed from 2026-12-16 to 2026-12-17.
 
 use std::fmt;
 use std::ops::Range;
@@ -19,7 +19,7 @@ use harfrust::{
     ShaperFont, Tag,
 };
 use icu_properties::CodePointMapData;
-use icu_properties::props::{GeneralCategory, Script as CharacterScript};
+use icu_properties::props::GeneralCategory;
 
 use crate::analysis::ends_line;
 use crate::display_list::WritingDirection;
@@ -146,15 +146,18 @@ impl std::error::Error for Error {}
 ///
 /// Instead, as Core Text and TextKit 2 do, a nonspacing or enclosing mark that starts a line
 /// moves right with its cluster until its ink starts at the pen, and the cluster's advance grows
-/// by as much. A mark starts a line when it starts `range` and comes at the start of `text` or
-/// right after a character that ends a line, such as a line feed or U+2028. An acute accent before
-/// `a` in Arial at 17 points thus takes 3.15 points, and the line is 12.61 points wide. The ink
-/// that counts is that of the first mark in the text, even when shaping puts another mark of the
-/// cluster first. A mark whose ink starts at or right of its origin does not move, and neither
-/// does a Thai or Lao mark, as in Core Text. A mark that the font's substitutions replace or that
-/// the script's rules give a dotted circle as a base does not move either. Unlike in Core Text, a
-/// mark after an invisible character such as a zero-width space at the start of a line does not
-/// move. The glyphs of a cluster that starts the range with such a mark are always
+/// by how far the mark's ink reaches left of the cluster's start. A mark starts a line when it
+/// starts `range` and comes at the start of `text` or right after a character that ends a line,
+/// such as a line feed or U+2028. An acute accent before `a` in Arial at 17 points thus takes 3.15
+/// points, and the line is 12.61 points wide. The ink that counts is that of the first mark in the
+/// text, even when shaping puts another mark of the cluster first or attaches this mark to
+/// another, which moves the cluster but does not widen it. A mark whose ink starts at or right of
+/// its origin does not move. In a range of Thai, Lao, Khmer, Devanagari or Bengali no mark moves,
+/// whatever its own script, as in Core Text, and neither does a mark in a script where Core Text
+/// was not seen to move marks. A mark that the font's substitutions replace or that the script's
+/// rules give a dotted circle as a base does not move either. Unlike in Core Text, a mark after an
+/// invisible character such as a zero-width space at the start of a line does not move. The glyphs
+/// of a cluster that starts the range with such a mark are always
 /// [unsafe to concatenate](ShapedGlyph::unsafe_to_concat), because the text before the range
 /// decides where they go.
 ///
@@ -276,6 +279,9 @@ pub fn shape(
         glyphs.truncate(start);
         return appended;
     }
+    if !moves_leading_marks(script) {
+        return Ok(());
+    }
     mark_leading_cluster(
         instance,
         text,
@@ -283,6 +289,30 @@ pub fn shape(
         properties.direction,
         glyphs,
         start,
+    )
+}
+
+/// Whether Core Text moves a mark that starts a line in text of `script`.
+///
+/// These are the scripts where Core Text and TextKit 2 were seen to move such a mark. They keep it
+/// in place in Thai, Lao, Khmer, Devanagari and Bengali, and the layout moves none in a script
+/// that is not listed.
+fn moves_leading_marks(script: Script) -> bool {
+    matches!(
+        script,
+        Script::LATIN
+            | Script::GREEK
+            | Script::CYRILLIC
+            | Script::ARMENIAN
+            | Script::GEORGIAN
+            | Script::CHEROKEE
+            | Script::HEBREW
+            | Script::ARABIC
+            | Script::SYRIAC
+            | Script::TIBETAN
+            | Script::COMMON
+            | Script::INHERITED
+            | Script::UNKNOWN
     )
 }
 
@@ -297,11 +327,12 @@ fn mark_leading_cluster(
     glyphs: &mut Vec<ShapedGlyph>,
     start: usize,
 ) -> Result<(), Error> {
-    let Some(mark) = text[base..]
-        .chars()
-        .next()
-        .filter(|&first| is_movable_mark(first))
-    else {
+    let Some(mark) = text[base..].chars().next().filter(|&first| {
+        matches!(
+            CodePointMapData::<GeneralCategory>::new().get(first),
+            GeneralCategory::NonspacingMark | GeneralCategory::EnclosingMark
+        )
+    }) else {
         return Ok(());
     };
     let starts_line = text[..base]
@@ -336,21 +367,14 @@ fn mark_leading_cluster(
     Ok(())
 }
 
-/// Whether `character` is a nonspacing or an enclosing mark that Core Text moves when it starts a
-/// line, which it does for every script but Thai and Lao.
-fn is_movable_mark(character: char) -> bool {
-    matches!(
-        CodePointMapData::<GeneralCategory>::new().get(character),
-        GeneralCategory::NonspacingMark | GeneralCategory::EnclosingMark
-    ) && !matches!(
-        CodePointMapData::<CharacterScript>::new().get(character),
-        CharacterScript::Thai | CharacterScript::Lao
-    )
-}
-
 /// Moves the glyphs of `cluster`, which are in visual order, right until the ink of the glyph
-/// that the font maps `mark` to starts at the pen, and adds that distance to the advance of the
-/// cluster's last glyph.
+/// that the font maps `mark` to starts at the pen, and adds to the advance of the cluster's last
+/// glyph how far that ink would reach left of the cluster's start without the offset that shaping
+/// gave the glyph.
+///
+/// The distance that the glyphs move counts that offset, such as from attaching the glyph to
+/// another mark, and the advances of the glyphs before it. The advance grows only by the part of
+/// the glyph's own overhang that those advances leave, as Core Text and TextKit 2 measure it.
 ///
 /// Shaping can put the cluster's marks in another order than the text's, so the glyph of `mark`
 /// is looked for in the cluster, and the first one in logical order counts. Nothing moves when the
@@ -370,10 +394,10 @@ fn place_leading_mark(
         return;
     }
     let found = match direction {
-        WritingDirection::LeftToRight => cluster.iter().find(|glyph| glyph.id == id),
-        WritingDirection::RightToLeft => cluster.iter().rev().find(|glyph| glyph.id == id),
+        WritingDirection::LeftToRight => cluster.iter().position(|glyph| glyph.id == id),
+        WritingDirection::RightToLeft => cluster.iter().rposition(|glyph| glyph.id == id),
     };
-    let Some(&glyph) = found else {
+    let Some(index) = found else {
         return;
     };
     let model = instance.font.model();
@@ -381,15 +405,17 @@ fn place_leading_mark(
         return;
     };
     let scale = instance.point_size / f32::from(model.units_per_em().max(1));
-    let overhang = -(glyph.x_offset + extents.x_bearing * scale);
+    let overhang = -extents.x_bearing * scale;
     if extents.width <= 0.0 || overhang <= 0.0 {
         return;
     }
+    let pen: f32 = cluster[..index].iter().map(|glyph| glyph.x_advance).sum();
+    let shift = (overhang - pen - cluster[index].x_offset).max(0.0);
     for glyph in cluster.iter_mut() {
-        glyph.x_offset += overhang;
+        glyph.x_offset += shift;
     }
     if let Some(last) = cluster.last_mut() {
-        last.x_advance += overhang;
+        last.x_advance += (overhang - pen).max(0.0);
     }
 }
 
