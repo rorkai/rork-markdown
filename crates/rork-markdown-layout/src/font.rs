@@ -336,15 +336,17 @@ impl Font {
     ///
     /// A font lists its variation sequences in a format 14 or format 15 subtable of its
     /// character map. When it has both, the format 15 subtable answers. A sequence listed as the
-    /// default form gets the glyph that [`Font::glyph`] gives `character`. As there, a glyph
-    /// above 65,535 counts as none.
+    /// default form gets the glyph that [`Font::glyph`] gives `character`, apart from the symbol
+    /// subtable case below. As there, a glyph above 65,535 counts as none.
     ///
     /// Before a selector from U+FE00 to U+FE0F or from U+E0100 to U+E01EF, a character up to
-    /// U+00FF reads a symbol subtable as `CTFontGetGlyphsForCharacters` does, which a Core Text
-    /// line follows there. A sequence listed as the default form takes the entry under the
-    /// character's own code before the one 0xF000 higher, and a sequence that the font does not
-    /// list takes it when the subtable lists nothing 0xF000 higher. Core Text draws some sequences
-    /// with U+FE0F in Apple Color Emoji instead, which this method leaves out.
+    /// U+00FF reads a symbol subtable as `CTFontGetGlyphsForCharacters` does on macOS 27.0.1
+    /// (2026-12-17). A sequence listed as the default form takes the entry under the character's
+    /// own code before the one 0xF000 higher, and a sequence that the font does not list takes it
+    /// when the subtable lists nothing 0xF000 higher. A Core Text line draws the entry 0xF000
+    /// higher for a listed default form in a font without color glyphs, and it draws some
+    /// sequences with U+FE0F in Apple Color Emoji, which this method leaves out. None of the five
+    /// fonts with a symbol subtable that macOS 27.0.1 installs lists variation sequences.
     #[must_use]
     pub fn variation_glyph(&self, character: char, selector: char) -> Option<u16> {
         let cmap = self.font.tables().cmap().ok()?;
