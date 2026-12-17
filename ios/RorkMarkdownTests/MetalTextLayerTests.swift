@@ -78,6 +78,17 @@ func textLayerFollowsTheVisibleArea() async throws {
 }
 
 @MainActor
+@Test("A scroll moves the reply's anchor before the layout pass")
+func scrollMovesTheAnchorBeforeTheLayoutPass() async throws {
+    let text = Array(repeating: LayoutSamples.latin, count: 40).joined(separator: "\n\n")
+    let hosted = try await HostedSurface(text: text, drawsTextWithMetal: false)
+    hosted.scrollView.contentOffset.y = 900
+    #expect(hosted.document.layout.anchor == 900)
+    hosted.scrollView.contentOffset.y = 0
+    #expect(hosted.document.layout.anchor == 0)
+}
+
+@MainActor
 @Test(
     "A text layer stays in place if a move of its view cancels an offset change in one transaction"
 )
@@ -97,7 +108,9 @@ func textLayerFollowsTheVisibleAreaAfterItsViewMoves() async throws {
 }
 
 @MainActor
-@Test("A text layer moves only in a transaction that presents a drawable at its new frame")
+@Test(
+    "A text layer moves only with a drawable at its new frame and draws again after a missed one"
+)
 func textLayerMovesOnlyWithADrawable() async throws {
     try await loadSharedGlyphRenderer()
     let text = Array(repeating: LayoutSamples.latin, count: 40).joined(separator: "\n\n")
@@ -115,10 +128,12 @@ func textLayerMovesOnlyWithADrawable() async throws {
     #expect(layer.targetFrame.minY == 400)
 
     layer.device = device
-    layer.setNeedsDisplay()
+    hosted.scrollView.contentOffset.y = 620
+    hosted.surface.layoutIfNeeded()
     CATransaction.flush()
     #expect(layer.drawCount == drawCount + 1)
-    #expect(layer.frame.minY == 400)
+    #expect(layer.frame.minY > 0)
+    #expect(layer.frame == layer.targetFrame)
 }
 
 @MainActor

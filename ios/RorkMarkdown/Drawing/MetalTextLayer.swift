@@ -108,8 +108,10 @@ package enum SharedGlyphRenderer {
 /// needing display. An idle layer draws nothing. Each frame draws all of its content into a new
 /// drawable, because a drawable does not keep the pixels of an earlier frame.
 ///
-/// The layer presents each drawable with the Core Animation transaction, so its text reaches the
-/// screen in the same frame as the views beside it. A new frame, new content and the layer's
+/// The layer presents each drawable with the Core Animation transaction, so its text usually
+/// reaches the screen in the same frame as the views beside it. On an iPhone, Core Animation
+/// sometimes showed a drawable one refresh after the other changes of its transaction, even when
+/// its GPU work had finished (2026-12-17). A new frame, new content and the layer's
 /// first appearance take effect in the transaction that presents a drawable for them. If no
 /// drawable is available, the layer keeps its frame and its last drawable until it next draws.
 /// The layer presents at most one drawable in a transaction, because Core Animation keeps the
@@ -210,6 +212,14 @@ package final class MetalTextLayer: CAMetalLayer {
     /// no new frame waits.
     @MainActor package var targetFrame: CGRect {
         state?.pendingFrame?.frame ?? frame
+    }
+
+    /// Whether a new frame or new content waits for the layer's next drawable.
+    ///
+    /// They keep waiting if the layer got no drawable when it last drew, so a view that sees this
+    /// sets them again in its next layout pass.
+    @MainActor package var waitsForDrawable: Bool {
+        state?.pendingFrame != nil || state?.pendingContent != nil
     }
 
     /// Returns a layer from the pool, preferring one whose height is `height`, or a new layer.

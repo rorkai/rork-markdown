@@ -876,6 +876,7 @@ func viewMeasuredAheadKeepsItsHeight() async throws {
     height.points = 80
 
     reply.scrollView.contentOffset.y = 0
+    reply.surface.layoutIfNeeded()
     reply.scrollView.contentOffset.y = reply.offsetAboveBlock
     reply.takeTurns { !reply.queue.hasWaitingWork }
 

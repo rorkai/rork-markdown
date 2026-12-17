@@ -346,15 +346,16 @@ package final class MarkdownSurfaceView: UIView {
     private weak var scrollView: UIScrollView?
     private var cachedElements: [Any]?
 
-    /// Observes the enclosing scroll view's content offset and asks for a layout pass, which
-    /// updates the tiles and the text layer.
+    /// Observes the enclosing scroll view's content offset, moves the reply's anchor and asks for
+    /// a layout pass, which updates the tiles and the text layer.
     ///
-    /// The view does not update when the offset changes. A collection view that sizes a cell
-    /// above the visible area changes its content offset first and then moves the cells below in
-    /// the same transaction, and the view learns of no move of its cell. The layout pass runs
-    /// after both, so the view works from the visible area that the frame shows. On an iPhone,
-    /// updating at the offset change moved a text layer for one frame to where a long reply's
-    /// visible area would have been without the cell's move (2026-12-17).
+    /// The view does not draw when the offset changes. A collection view that sizes a cell above
+    /// the visible area changes its content offset first and then moves the cells below in the
+    /// same transaction, and the view learns of no move of its cell. The layout pass runs after
+    /// both, so the view works from the visible area that the frame shows. On an iPhone, updating
+    /// at the offset change moved a text layer for one frame to where a long reply's visible area
+    /// would have been without the cell's move (2026-12-17). The anchor moves at once, because a
+    /// layout job that completes before the layout pass reports its change from the anchor.
     ///
     /// UIKit changes a scroll view's content offset only on the main thread, so the observer runs
     /// on the main actor.
@@ -545,6 +546,7 @@ package final class MarkdownSurfaceView: UIView {
         offsetObservation = enclosing?.observe(\.contentOffset, options: []) {
             [weak self] _, _ in
             MainActor.assumeIsolated {
+                self?.updateAnchor()
                 self?.setNeedsLayout()
             }
         }
@@ -581,6 +583,17 @@ package final class MarkdownSurfaceView: UIView {
         return max(0, shown.minY)..<shown.maxY
     }
 
+    /// Sets the reply's anchor, visible height and scroll end area from the visible area.
+    private func updateAnchor() {
+        guard let reply, window != nil else {
+            return
+        }
+        let visible = visibleRect()
+        reply.anchor = visible.minY
+        reply.visibleHeight = visible.height
+        reply.scrollEndArea = scrollEndArea(of: reply)
+    }
+
     private func updateTiles() {
         guard let reply, window != nil else {
             removeAllLayers()
@@ -592,10 +605,8 @@ package final class MarkdownSurfaceView: UIView {
             reply.anchor = shown.minY
             reply.ensureLayout(in: shownHeights)
         }
+        updateAnchor()
         let visible = visibleRect()
-        reply.anchor = visible.minY
-        reply.visibleHeight = visible.height
-        reply.scrollEndArea = scrollEndArea(of: reply)
         if selection != nil, !selectionArea.contains(visible) {
             updateSelectionDisplay()
         }
@@ -750,7 +761,7 @@ package final class MarkdownSurfaceView: UIView {
             releaseTextLayer()
             return true
         }
-        if textLayer != nil, let drawn = textLayerContent {
+        if let textLayer, !textLayer.waitsForDrawable, let drawn = textLayerContent {
             let needed = visible.insetBy(dx: 0, dy: -verticalMargin / 4).intersection(replyArea)
             if needed.isNull || (drawn.area.minY <= needed.minY && drawn.area.maxY >= needed.maxY),
                 drawn.units == drawnUnits(in: drawn.area, of: reply, scale: scale).map(\.drawn)
