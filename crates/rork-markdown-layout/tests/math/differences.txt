@@ -823,3 +823,149 @@ $a \xmapsto{n} b$	x of glyph 2	+0.0334	script alternates
 $a \xmapsto{n} b$	x of glyph 3	+0.0956	script alternates
 $a \xmapsto{n} b$	top of glyph 2	+0.4734	stretch stack, script alternates
 $a \xmapsto{n} b$	bottom of glyph 2	+0.5000	stretch stack
+$$\begin{matrix} a & b \\ c & d \end{matrix}$$	width	+0.0200	italic correction
+$$\begin{matrix} a & b \\ c & d \end{matrix}$$	x of glyph 1	+0.0075	italic correction
+$$\begin{matrix} a & b \\ c & d \end{matrix}$$	x of glyph 2	-0.0075	italic correction
+$\begin{pmatrix} 1 & 0 \\ 0 & 1 \end{pmatrix}$	width	-0.0460	delimiter size
+$\begin{pmatrix} 1 & 0 \\ 0 & 1 \end{pmatrix}$	x of glyph 1	-0.0230	delimiter size
+$\begin{pmatrix} 1 & 0 \\ 0 & 1 \end{pmatrix}$	top of glyph 0	+0.1200	delimiter size
+$\begin{pmatrix} 1 & 0 \\ 0 & 1 \end{pmatrix}$	bottom of glyph 0	-0.1200	delimiter size
+$\begin{pmatrix} 1 & 0 \\ 0 & 1 \end{pmatrix}$	top of glyph 5	+0.1200	delimiter size
+$\begin{pmatrix} 1 & 0 \\ 0 & 1 \end{pmatrix}$	bottom of glyph 5	-0.1200	delimiter size
+$$\begin{bmatrix} a & b & c \\ d & e & f \end{bmatrix}$$	width	+0.0071	delimiter size, italic correction
+$$\begin{bmatrix} a & b & c \\ d & e & f \end{bmatrix}$$	x of glyph 1	-0.0090	delimiter size
+$$\begin{bmatrix} a & b & c \\ d & e & f \end{bmatrix}$$	x of glyph 2	+0.0100	italic correction
+$$\begin{bmatrix} a & b & c \\ d & e & f \end{bmatrix}$$	x of glyph 3	+0.0151	italic correction
+$$\begin{bmatrix} a & b & c \\ d & e & f \end{bmatrix}$$	x of glyph 4	-0.0351	italic correction
+$$\begin{bmatrix} a & b & c \\ d & e & f \end{bmatrix}$$	x of glyph 5	+0.0225	italic correction
+$$\begin{bmatrix} a & b & c \\ d & e & f \end{bmatrix}$$	x of glyph 6	+0.0026	italic correction
+$$\begin{bmatrix} a & b & c \\ d & e & f \end{bmatrix}$$	x of glyph 7	+0.0200	italic correction
+$$\begin{bmatrix} a & b & c \\ d & e & f \end{bmatrix}$$	top of glyph 0	+0.1200	delimiter size
+$$\begin{bmatrix} a & b & c \\ d & e & f \end{bmatrix}$$	bottom of glyph 0	-0.1200	delimiter size
+$$\begin{bmatrix} a & b & c \\ d & e & f \end{bmatrix}$$	top of glyph 7	+0.1200	delimiter size
+$$\begin{bmatrix} a & b & c \\ d & e & f \end{bmatrix}$$	bottom of glyph 7	-0.1200	delimiter size
+$x^{\begin{matrix} a \\ b \end{matrix}}$	width	+0.0100	italic correction
+$x^{\begin{matrix} a \\ b \end{matrix}}$	x of glyph 1	+0.0100	italic correction
+$x^{\begin{matrix} a \\ b \end{matrix}}$	x of glyph 2	-0.0025	italic correction
+$\begin{smallmatrix} a & b \\ c & d \end{smallmatrix}$	width	+0.0881	italic correction, script alternates
+$\begin{smallmatrix} a & b \\ c & d \end{smallmatrix}$	x of glyph 1	+0.0371	italic correction, script alternates
+$\begin{smallmatrix} a & b \\ c & d \end{smallmatrix}$	x of glyph 2	-0.0412	italic correction, script alternates
+$\begin{smallmatrix} a & b \\ c & d \end{smallmatrix}$	x of glyph 3	+0.0419	script alternates
+$\begin{smallmatrix} a & b \\ c & d \end{smallmatrix}$	top of glyph 0	-0.0280	script alternates
+$\begin{smallmatrix} a & b \\ c & d \end{smallmatrix}$	top of glyph 1	-0.0301	script alternates
+$\begin{smallmatrix} a & b \\ c & d \end{smallmatrix}$	top of glyph 2	+0.0021	script alternates
+$\begin{smallmatrix} a & b \\ c & d \end{smallmatrix}$	bottom of glyph 2	+0.0301	script alternates
+$\begin{smallmatrix} a & b \\ c & d \end{smallmatrix}$	bottom of glyph 3	+0.0301	script alternates
+$\left( \begin{smallmatrix} 1 & x \\ y & 2 \end{smallmatrix} \right)$	width	+0.0904	delimiter size, italic correction, script alternates
+$\left( \begin{smallmatrix} 1 & x \\ y & 2 \end{smallmatrix} \right)$	x of glyph 1	+0.0103	delimiter size, script alternates
+$\left( \begin{smallmatrix} 1 & x \\ y & 2 \end{smallmatrix} \right)$	x of glyph 2	+0.0430	italic correction, script alternates
+$\left( \begin{smallmatrix} 1 & x \\ y & 2 \end{smallmatrix} \right)$	x of glyph 3	-0.0763	italic correction, script alternates
+$\left( \begin{smallmatrix} 1 & x \\ y & 2 \end{smallmatrix} \right)$	x of glyph 4	+0.0962	italic correction, script alternates
+$\left( \begin{smallmatrix} 1 & x \\ y & 2 \end{smallmatrix} \right)$	x of glyph 5	+0.0402	italic correction, script alternates
+$\left( \begin{smallmatrix} 1 & x \\ y & 2 \end{smallmatrix} \right)$	top of glyph 0	+0.1200	delimiter size
+$\left( \begin{smallmatrix} 1 & x \\ y & 2 \end{smallmatrix} \right)$	bottom of glyph 0	-0.1200	delimiter size
+$\left( \begin{smallmatrix} 1 & x \\ y & 2 \end{smallmatrix} \right)$	top of glyph 5	+0.1200	delimiter size
+$\left( \begin{smallmatrix} 1 & x \\ y & 2 \end{smallmatrix} \right)$	bottom of glyph 5	-0.1200	delimiter size
+$\left( \begin{smallmatrix} 1 & x \\ y & 2 \end{smallmatrix} \right)$	top of glyph 1	-0.0186	script alternates
+$\left( \begin{smallmatrix} 1 & x \\ y & 2 \end{smallmatrix} \right)$	top of glyph 2	-0.0255	script alternates
+$\left( \begin{smallmatrix} 1 & x \\ y & 2 \end{smallmatrix} \right)$	top of glyph 3	-0.0060	script alternates
+$\left( \begin{smallmatrix} 1 & x \\ y & 2 \end{smallmatrix} \right)$	bottom of glyph 3	+0.0186	script alternates
+$\left( \begin{smallmatrix} 1 & x \\ y & 2 \end{smallmatrix} \right)$	bottom of glyph 4	+0.0200	script alternates
+$\begin{smallmatrix} y \\ x \end{smallmatrix}$	width	+0.0601	italic correction, script alternates
+$\begin{smallmatrix} y \\ x \end{smallmatrix}$	x of glyph 0	-0.0080	script alternates
+$\begin{smallmatrix} y \\ x \end{smallmatrix}$	x of glyph 1	+0.0080	script alternates
+$\begin{smallmatrix} y \\ x \end{smallmatrix}$	top of glyph 0	+0.0318	line skip, script alternates
+$\begin{smallmatrix} y \\ x \end{smallmatrix}$	bottom of glyph 0	+0.0563	line skip
+$\begin{smallmatrix} y \\ x \end{smallmatrix}$	top of glyph 1	-0.0584	line skip
+$\begin{smallmatrix} y \\ x \end{smallmatrix}$	bottom of glyph 1	-0.0318	line skip, script alternates
+$$\begin{array}{c|c} a & b \\ \hline c & d \end{array}$$	width	+0.0203	italic correction
+$$\begin{array}{c|c} a & b \\ \hline c & d \end{array}$$	x of glyph 1	+0.0078	italic correction
+$$\begin{array}{c|c} a & b \\ \hline c & d \end{array}$$	x of glyph 2	-0.0078	italic correction
+$$\begin{array}{c|c} a & b \\ \hline c & d \end{array}$$	right of rule 1	+0.0203	italic correction
+$$\begin{array}{|l|r|} \hline a & bb \\ \hline\hline ccc & d \\ \hline \end{array}$$	width	+0.0108	italic correction
+$$\begin{array}{|l|r|} \hline a & bb \\ \hline\hline ccc & d \\ \hline \end{array}$$	x of glyph 2	+0.0050	italic correction
+$$\begin{array}{|l|r|} \hline a & bb \\ \hline\hline ccc & d \\ \hline \end{array}$$	x of glyph 3	-0.0053	italic correction
+$$\begin{array}{|l|r|} \hline a & bb \\ \hline\hline ccc & d \\ \hline \end{array}$$	x of glyph 6	-0.0097	italic correction
+$$\begin{array}{|l|r|} \hline a & bb \\ \hline\hline ccc & d \\ \hline \end{array}$$	left of rule 0	+0.0200	rule corners
+$$\begin{array}{|l|r|} \hline a & bb \\ \hline\hline ccc & d \\ \hline \end{array}$$	right of rule 0	-0.0092	rule corners, italic correction
+$$\begin{array}{|l|r|} \hline a & bb \\ \hline\hline ccc & d \\ \hline \end{array}$$	left of rule 3	+0.0105	italic correction
+$$\begin{array}{|l|r|} \hline a & bb \\ \hline\hline ccc & d \\ \hline \end{array}$$	right of rule 3	+0.0108	italic correction
+$$\begin{array}{|l|r|} \hline a & bb \\ \hline\hline ccc & d \\ \hline \end{array}$$	left of rule 4	+0.0200	rule corners
+$$\begin{array}{|l|r|} \hline a & bb \\ \hline\hline ccc & d \\ \hline \end{array}$$	right of rule 4	-0.0092	rule corners, italic correction
+$$\begin{array}{|l|r|} \hline a & bb \\ \hline\hline ccc & d \\ \hline \end{array}$$	bottom of rule 4	-0.0400	double rule
+$$\begin{array}{|l|r|} \hline a & bb \\ \hline\hline ccc & d \\ \hline \end{array}$$	left of rule 5	+0.0200	rule corners
+$$\begin{array}{|l|r|} \hline a & bb \\ \hline\hline ccc & d \\ \hline \end{array}$$	top of rule 5	+0.0400	double rule
+$$\begin{array}{|l|r|} \hline a & bb \\ \hline\hline ccc & d \\ \hline \end{array}$$	right of rule 5	-0.0092	rule corners, italic correction
+$$\begin{array}{|l|r|} \hline a & bb \\ \hline\hline ccc & d \\ \hline \end{array}$$	left of rule 8	+0.0105	italic correction
+$$\begin{array}{|l|r|} \hline a & bb \\ \hline\hline ccc & d \\ \hline \end{array}$$	right of rule 8	+0.0108	italic correction
+$$\begin{array}{|l|r|} \hline a & bb \\ \hline\hline ccc & d \\ \hline \end{array}$$	left of rule 9	+0.0200	rule corners
+$$\begin{array}{|l|r|} \hline a & bb \\ \hline\hline ccc & d \\ \hline \end{array}$$	right of rule 9	-0.0092	rule corners, italic correction
+$$\begin{array}{c||c} x & y \end{array}$$	width	+0.0250	italic correction
+$$\begin{array}{c||c} x & y \end{array}$$	x of glyph 1	+0.0100	italic correction
+$$\begin{array}{c||c} x & y \end{array}$$	left of rule 0	+0.0100	italic correction
+$$\begin{array}{c||c} x & y \end{array}$$	right of rule 0	-0.0300	double rule, italic correction
+$$\begin{array}{c||c} x & y \end{array}$$	left of rule 1	+0.0500	double rule, italic correction
+$$\begin{array}{c||c} x & y \end{array}$$	right of rule 1	+0.0100	italic correction
+$\begin{array}{c|c|} a & b \\ c \end{array}$	width	+0.0055	italic correction
+$\begin{array}{c|c|} a & b \\ c \end{array}$	left of rule 1	+0.0053	italic correction
+$\begin{array}{c|c|} a & b \\ c \end{array}$	right of rule 1	+0.0055	italic correction
+$$f(x) = \begin{cases} 0 & x < 0 \\ 1 & x \ge 0 \end{cases}$$	width	-0.0031	delimiter size, italic correction
+$$f(x) = \begin{cases} 0 & x < 0 \\ 1 & x \ge 0 \end{cases}$$	x of glyph 1	+0.0200	italic correction
+$$f(x) = \begin{cases} 0 & x < 0 \\ 1 & x \ge 0 \end{cases}$$	x of glyph 3	+0.0100	italic correction
+$$f(x) = \begin{cases} 0 & x < 0 \\ 1 & x \ge 0 \end{cases}$$	x of glyph 6	-0.0430	delimiter size, glyph assembly
+$$f(x) = \begin{cases} 0 & x < 0 \\ 1 & x \ge 0 \end{cases}$$	x of glyph 8	+0.0100	italic correction
+$$f(x) = \begin{cases} 0 & x < 0 \\ 1 & x \ge 0 \end{cases}$$	x of glyph 10	-0.0100	italic correction
+$$f(x) = \begin{cases} 0 & x < 0 \\ 1 & x \ge 0 \end{cases}$$	x of glyph 12	+0.0100	italic correction
+$$f(x) = \begin{cases} 0 & x < 0 \\ 1 & x \ge 0 \end{cases}$$	top of glyph 5	+0.2380	delimiter size, glyph assembly
+$$f(x) = \begin{cases} 0 & x < 0 \\ 1 & x \ge 0 \end{cases}$$	bottom of glyph 5	-0.2380	delimiter size, glyph assembly
+$$\begin{aligned} a &= b + c \\ &= d \end{aligned}$$	width	+0.0050	italic correction
+$$\begin{aligned} a &= b + c \\ &= d \end{aligned}$$	x of glyph 3	+0.0050	italic correction
+$$\begin{aligned} a &= b + c \\ &= d \end{aligned}$$	x of glyph 5	-0.0050	italic correction
+$$\begin{aligned} a &= b & c &= d \\ e &= \frac{f}{g} & h &= i \end{aligned}$$	width	+0.0499	italic correction
+$$\begin{aligned} a &= b & c &= d \\ e &= \frac{f}{g} & h &= i \end{aligned}$$	x of glyph 3	+0.0300	italic correction
+$$\begin{aligned} a &= b & c &= d \\ e &= \frac{f}{g} & h &= i \end{aligned}$$	x of glyph 6	-0.0299	italic correction
+$$\begin{aligned} a &= b & c &= d \\ e &= \frac{f}{g} & h &= i \end{aligned}$$	x of glyph 9	+0.0100	italic correction
+$$\begin{aligned} a &= b & c &= d \\ e &= \frac{f}{g} & h &= i \end{aligned}$$	x of glyph 10	+0.0100	italic correction
+$$\begin{aligned} a &= b & c &= d \\ e &= \frac{f}{g} & h &= i \end{aligned}$$	x of glyph 11	+0.0100	italic correction
+$$\begin{aligned} a &= b & c &= d \\ e &= \frac{f}{g} & h &= i \end{aligned}$$	top of rule 0	+0.0500	line skip
+$$\begin{aligned} a &= b & c &= d \\ e &= \frac{f}{g} & h &= i \end{aligned}$$	right of rule 0	+0.0200	italic correction
+$$\begin{aligned} a &= b & c &= d \\ e &= \frac{f}{g} & h &= i \end{aligned}$$	bottom of rule 0	+0.0500	line skip
+$$\begin{aligned} a &= b & c &= d \\ e &= \frac{f}{g} & h &= i \end{aligned}$$	y of glyph 0	-0.0500	line skip
+$$\begin{aligned} a &= b & c &= d \\ e &= \frac{f}{g} & h &= i \end{aligned}$$	y of glyph 1	-0.0500	line skip
+$$\begin{aligned} a &= b & c &= d \\ e &= \frac{f}{g} & h &= i \end{aligned}$$	y of glyph 2	-0.0500	line skip
+$$\begin{aligned} a &= b & c &= d \\ e &= \frac{f}{g} & h &= i \end{aligned}$$	y of glyph 3	-0.0500	line skip
+$$\begin{aligned} a &= b & c &= d \\ e &= \frac{f}{g} & h &= i \end{aligned}$$	y of glyph 4	-0.0500	line skip
+$$\begin{aligned} a &= b & c &= d \\ e &= \frac{f}{g} & h &= i \end{aligned}$$	y of glyph 5	-0.0500	line skip
+$$\begin{aligned} a &= b & c &= d \\ e &= \frac{f}{g} & h &= i \end{aligned}$$	y of glyph 6	+0.0500	line skip
+$$\begin{aligned} a &= b & c &= d \\ e &= \frac{f}{g} & h &= i \end{aligned}$$	y of glyph 7	+0.0500	line skip
+$$\begin{aligned} a &= b & c &= d \\ e &= \frac{f}{g} & h &= i \end{aligned}$$	y of glyph 8	+0.0500	line skip
+$$\begin{aligned} a &= b & c &= d \\ e &= \frac{f}{g} & h &= i \end{aligned}$$	y of glyph 9	+0.0500	line skip
+$$\begin{aligned} a &= b & c &= d \\ e &= \frac{f}{g} & h &= i \end{aligned}$$	y of glyph 10	+0.0500	line skip
+$$\begin{aligned} a &= b & c &= d \\ e &= \frac{f}{g} & h &= i \end{aligned}$$	y of glyph 11	+0.0500	line skip
+$$\begin{aligned} a &= b & c &= d \\ e &= \frac{f}{g} & h &= i \end{aligned}$$	y of glyph 12	+0.0500	line skip
+$$\begin{alignedat}{2} a &= b & c &= d \end{alignedat}$$	width	+0.0249	italic correction
+$$\begin{alignedat}{2} a &= b & c &= d \end{alignedat}$$	x of glyph 3	+0.0050	italic correction
+$$\begin{gathered} a + b \\ c \end{gathered}$$	width	+0.0050	italic correction
+$$\begin{gathered} a + b \\ c \end{gathered}$$	x of glyph 3	+0.0025	italic correction
+$$\begin{gathered} a \\ \hline b \end{gathered}$$	x of glyph 1	-0.0025	italic correction
+$\left( \begin{gathered} x \\ y \\ z \end{gathered} \right)$	width	+0.3080	delimiter size, italic correction
+$\left( \begin{gathered} x \\ y \\ z \end{gathered} \right)$	x of glyph 1	+0.1490	delimiter size
+$\left( \begin{gathered} x \\ y \\ z \end{gathered} \right)$	x of glyph 2	-0.0025	italic correction
+$\left( \begin{gathered} x \\ y \\ z \end{gathered} \right)$	x of glyph 3	+0.0025	italic correction
+$\left( \begin{gathered} x \\ y \\ z \end{gathered} \right)$	x of glyph 4	+0.0100	italic correction
+$\left( \begin{gathered} x \\ y \\ z \end{gathered} \right)$	top of glyph 0	+0.1900	delimiter size
+$\left( \begin{gathered} x \\ y \\ z \end{gathered} \right)$	bottom of glyph 0	-0.1900	delimiter size
+$\left( \begin{gathered} x \\ y \\ z \end{gathered} \right)$	top of glyph 4	+0.1900	delimiter size
+$\left( \begin{gathered} x \\ y \\ z \end{gathered} \right)$	bottom of glyph 4	-0.1900	delimiter size
+$\boxed{x^2}$	width	+0.0308	italic correction, script alternates
+$\boxed{x^2}$	x of glyph 1	+0.0100	italic correction
+$\boxed{x^2}$	right of rule 0	+0.0308	italic correction, script alternates
+$\boxed{x^2}$	left of rule 2	+0.0305	italic correction, script alternates
+$\boxed{x^2}$	right of rule 2	+0.0308	italic correction, script alternates
+$\boxed{x^2}$	right of rule 3	+0.0308	italic correction, script alternates
+$\boxed{x^2}$	top of rule 0	-0.0192	script alternates
+$\boxed{x^2}$	bottom of rule 0	-0.0189	script alternates
+$\boxed{x^2}$	top of rule 1	-0.0189	script alternates
+$\boxed{x^2}$	top of rule 2	-0.0189	script alternates
+$\boxed{x^2}$	top of glyph 1	-0.0189	script alternates
+$$\boxed{\frac{a}{b}}$$	x of glyph 1	-0.0026	italic correction

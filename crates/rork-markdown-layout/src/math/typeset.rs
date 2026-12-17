@@ -1,8 +1,10 @@
 //! The rules of Appendix G of The `TeXbook` that turn a math list into a box.
 
 mod accents;
+mod alignments;
 mod delimiters;
 mod fractions;
+mod frames;
 mod limits;
 mod radicals;
 mod stretch;
@@ -228,7 +230,8 @@ impl Typesetter<'_> {
         self.point_size * self.font.scale_down(size)
     }
 
-    /// Counts `count` more glyphs or rules against the formula's bound before they are placed.
+    /// Counts `count` more boxes, glyphs or rules against the formula's bound before they are
+    /// placed.
     ///
     /// # Errors
     ///
@@ -549,9 +552,9 @@ impl Typesetter<'_> {
             Nucleus::Undefined(range) => self.error(range.clone(), style),
             Nucleus::Delimited(delimited) => self.delimited(delimited, range, style),
             Nucleus::BigDelimiter(big) => self.big_delimiter(*big, range, style),
-            Nucleus::Text(_) | Nucleus::Boxed(_) | Nucleus::Alignment(_) => {
-                Err(Error::Unsupported(range.clone()))
-            }
+            Nucleus::Boxed(list) => self.boxed(list),
+            Nucleus::Alignment(alignment) => self.alignment(alignment, range, style),
+            Nucleus::Text(_) => Err(Error::Unsupported(range.clone())),
         }
     }
 
