@@ -260,8 +260,8 @@ func textLayerDisplayedBeforeASnapshotRendersItsNewText() async throws {
 }
 
 @MainActor
-@Test("A text layer stays idle once a commit draws the text that waited after a snapshot")
-func textLayerStaysIdleOnceItsWaitingTextDraws() async throws {
+@Test("A text layer that waits after a snapshot renders the waiting text and then stays idle")
+func textLayerWaitingAfterASnapshotRendersItsTextAndStaysIdle() async throws {
     try await loadSharedGlyphRenderer()
     let text = "A paragraph that wraps onto a second line, because it is longer than the view."
     let hosted = try await HostedSurface(text: text, drawsTextWithMetal: true)
@@ -272,10 +272,12 @@ func textLayerStaysIdleOnceItsWaitingTextDraws() async throws {
     CATransaction.begin()
     layer.displayIfNeeded()
     CATransaction.commit()
+    let grownPixels = hosted.renderedPixels()
     hosted.document.update(text: text + " It grew again.", isComplete: true)
     hosted.surface.layoutIfNeeded()
     CATransaction.flush()
     #expect(layer.waitsForDrawable)
+    #expect(hosted.renderedPixels() != grownPixels)
 
     hosted.document.update(text: text + " It grew once more.", isComplete: true)
     hosted.surface.layoutIfNeeded()
