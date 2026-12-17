@@ -1238,7 +1238,7 @@ impl Typesetter {
     ) -> Result<bool, Error> {
         let fits = |pen| match pen {
             TabPen::Placed(pen) => fits_width(pen, width),
-            TabPen::Hanging(pen) => pen <= f64::from(width),
+            TabPen::Hanging(pen) => pen.abs() <= f64::from(width),
             TabPen::Unplaced(_) => false,
         };
         if fits(self.tab_pen(text, fonts, start, candidate, plain, width, glyphs)?) {
