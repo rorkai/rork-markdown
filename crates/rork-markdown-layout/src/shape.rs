@@ -377,8 +377,9 @@ impl std::error::Error for Error {}
 /// starts it, after any characters that shaping hides, are always [unsafe to
 /// concatenate](ShapedGlyph::unsafe_to_concat), because the text before the range decides where
 /// they go. So are the glyphs of the characters that shaping hides at the start of `range` when the
-/// first of them is a variation selector, because a character before the range can take it as its
-/// own. When such a mark starts a right-to-left line, so are the glyphs of `range` after it up to
+/// first of them is a mark, such as a variation selector or U+034F, because the character before
+/// the range can take a variation selector as its own, and shaping decomposes a character that a
+/// mark follows, as it decomposes U+2126 into U+03A9 before U+034F. When such a mark starts a right-to-left line, so are the glyphs of `range` after it up to
 /// and including the character that decides whether it moves. When such a mark follows a
 /// character inside `range` that ends a line, after at most 255 characters that shaping hides, the
 /// glyphs whose clusters start from that line's start up to and including the mark's cluster are
@@ -724,8 +725,8 @@ fn keeps_leading_marks(script: Script) -> bool {
 
 /// Marks the glyphs of `range` that shaping appended to `glyphs` from `start` as unsafe to
 /// concatenate up to and including the cluster of the mark that starts the range after characters
-/// that [`shaping_hides`], or up to the first other character when the range starts with a
-/// variation selector, and moves the cluster of the mark that [`leading_mark`] finds as
+/// that [`shaping_hides`], or up to the first other character when the range starts with a mark
+/// that shaping hides, and moves the cluster of the mark that [`leading_mark`] finds as
 /// [`place_leading_mark`] describes when that mark starts a line and `keeps` is not set. In a
 /// right-to-left range, it moves only when [`visible_text_follows`] the mark, and the glyphs up to
 /// the character that decides it are unsafe to concatenate too.
@@ -742,16 +743,13 @@ fn mark_leading_cluster(
     let font = &instance.font;
     let direction = properties.direction;
     let shaped = &text[range.clone()];
-    let starts_with_selector = shaped
-        .chars()
-        .next()
-        .is_some_and(|first| CodePointSetData::new::<VariationSelector>().contains(first));
+    let starts_with_mark = shaped.chars().next().is_some_and(is_mark);
     let prefix_end = match shaped
         .char_indices()
         .find(|&(_, character)| !shaping_hides(character))
     {
         Some((offset, character)) if is_mark(character) => offset + character.len_utf8(),
-        _ if !starts_with_selector => 0,
+        _ if !starts_with_mark => 0,
         Some((offset, _)) => offset,
         None => shaped.len(),
     };
@@ -859,10 +857,10 @@ fn shaping_hides(character: char) -> bool {
 /// or U+200D in a font with neither a `GSUB` nor a `morx` table.
 fn hidden_before_mark(font: &Font, character: char) -> bool {
     shaping_hides(character)
-        && !(font.glyph(character).is_some()
-            && (CodePointSetData::new::<VariationSelector>().contains(character)
-                || (matches!(character, '\u{034F}' | '\u{200C}' | '\u{200D}')
-                    && !substitutes_glyphs(font))))
+        && !((CodePointSetData::new::<VariationSelector>().contains(character)
+            || (matches!(character, '\u{034F}' | '\u{200C}' | '\u{200D}')
+                && !substitutes_glyphs(font)))
+            && font.glyph(character).is_some())
 }
 
 /// Returns whether `font` has a `GSUB` or a `morx` table.
@@ -983,9 +981,9 @@ fn line_start(
 /// place when the text before the run ends with a mark, after the characters that shaping hides
 /// and Core Text does not draw, as [`shape`] describes, and moves it after any other character.
 ///
-/// These lines in Arial Bold at 17 points show the rule on macOS 27.0.1 (2026-12-17). After `1`
-/// and U+0301 in Arial, U+200B, U+0301 and `a` are 18.91 points wide, and after `1` alone 22.42,
-/// because the mark moves. The mark stays in place after `1` and U+0301 in Verdana, whose `GDEF`
+/// These lines show the rule on macOS 27.0.1 (2026-12-17), with U+200B, U+0301 and `a` in Arial
+/// Bold at 17 points after text in Arial at 17 points. After `1` and U+0301, the whole line is
+/// 18.91 points wide, and after `1` alone 22.42, because the mark moves. The mark stays in place after `1` and U+0301 in Verdana, whose `GDEF`
 /// table classes the acute's glyph as a base, after U+0F40 and the spacing mark U+0F7F in Arial
 /// Unicode MS, and after `1` and U+FE0E in Lucida Grande, which maps U+FE0E. It moves after the
 /// same text in Arial, which does not map U+FE0E, and after the letter U+02CA in Tahoma, whose

@@ -576,7 +576,7 @@ fn a_right_to_left_mark_that_starts_a_line_is_unsafe_to_concatenate_up_to_visibl
 }
 
 #[test]
-fn a_variation_selector_that_starts_a_range_is_unsafe_to_concatenate_up_to_a_mark_after_it() {
+fn a_hidden_mark_that_starts_a_range_is_unsafe_to_concatenate_up_to_the_text_after_it() {
     let selector = FontInstance::with_point_size(
         font(
             character_map(&[(
@@ -597,6 +597,7 @@ fn a_variation_selector_that_starts_a_range_is_unsafe_to_concatenate_up_to_a_mar
     for (instance, text) in [
         (&marks, "\u{FE0F}a"),
         (&selector, "\u{FE0E}\u{200B}\u{301}a"),
+        (&selector, "\u{34F}a"),
     ] {
         let mut glyphs = Vec::new();
         shape(
