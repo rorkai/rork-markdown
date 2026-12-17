@@ -446,10 +446,10 @@ fn visible_text_follows(text: &str, offset: usize) -> (bool, usize) {
     (false, last)
 }
 
-/// Moves the glyphs of `cluster`, which are in visual order, right until the ink of the glyph
-/// that the font maps `mark` to starts at the pen, and adds to the advance of the cluster's last
-/// glyph how far that ink would reach left of the cluster's start without the offset that shaping
-/// gave the glyph.
+/// Moves the glyphs of `cluster`, which are in visual order, right until the ink of the first
+/// mark's glyph starts at the pen, and adds to the advance of the cluster's last glyph how far the
+/// ink of the glyph that the font maps the mark to would reach left of the cluster's start without
+/// the offset that shaping gave the glyph.
 ///
 /// The distance that the glyphs move counts that offset, such as from attaching the glyph to
 /// another mark, and the advances of the glyphs before it. The advance grows only by the part of
@@ -459,9 +459,9 @@ fn visible_text_follows(text: &str, offset: usize) -> (bool, usize) {
 /// The mark is the first character of `source`, the cluster's text. Shaping can put the cluster's
 /// marks in another order than the text's, so the glyph of the mark is looked for in the cluster,
 /// and the first one in logical order counts. Shaping can also decompose the mark, so the glyph
-/// looked for is the first that [`nominal_glyphs`] gives it, while the ink is that of the glyph
-/// that the font maps the mark to, as Core Text draws it. Nothing moves when the cluster holds a
-/// different number of such glyphs than [`nominal_glyphs`] gives the characters of `source`, as
+/// looked for is the first that [`nominal_glyphs`] gives it. Core Text draws the glyph that the
+/// font maps the mark to instead, so the advance follows that glyph's ink. Nothing moves when the
+/// cluster holds a different number of such glyphs than [`nominal_glyphs`] gives `source`, as
 /// when the font's substitutions replaced the mark and the first such glyph left comes from a
 /// later copy.
 /// Nothing moves either when the cluster holds a dotted circle that the script's rules added as a
@@ -472,12 +472,11 @@ fn place_leading_mark(
     source: &str,
     direction: WritingDirection,
 ) {
-    let mut characters = source.chars();
-    let Some(mark) = characters.next() else {
-        return;
-    };
-    let several = characters.next().is_some();
-    let Some(&id) = nominal_glyphs(&instance.font, mark, several).first() else {
+    let glyphs = nominal_glyphs(&instance.font, source);
+    let (Some(mark), Some(&id)) = (
+        source.chars().next(),
+        glyphs.first().and_then(|first| first.first()),
+    ) else {
         return;
     };
     let ink = instance.font.glyph(mark).unwrap_or(id);
@@ -485,10 +484,10 @@ fn place_leading_mark(
     if cluster.iter().any(|glyph| Some(glyph.id) == dotted_circle) {
         return;
     }
-    let mapped = source
-        .chars()
-        .flat_map(|character| nominal_glyphs(&instance.font, character, several))
-        .filter(|&glyph| glyph == id)
+    let mapped = glyphs
+        .iter()
+        .flatten()
+        .filter(|&&glyph| glyph == id)
         .count();
     if cluster.iter().filter(|glyph| glyph.id == id).count() != mapped {
         return;
@@ -501,44 +500,68 @@ fn place_leading_mark(
         return;
     };
     let model = instance.font.model();
-    let Some(extents) = model.glyph_metrics().extents(GlyphId::from(ink)) else {
-        return;
-    };
+    let metrics = model.glyph_metrics();
     let scale = instance.point_size / f32::from(model.units_per_em().max(1));
-    let overhang = -extents.x_bearing * scale;
-    if extents.width <= 0.0 || overhang <= 0.0 {
-        return;
-    }
+    let overhang = |glyph: u16| {
+        metrics
+            .extents(GlyphId::from(glyph))
+            .filter(|extents| extents.width > 0.0)
+            .map(|extents| -extents.x_bearing * scale)
+            .filter(|&overhang| overhang > 0.0)
+    };
     let pen: f32 = cluster[..index].iter().map(|glyph| glyph.x_advance).sum();
-    let after: f32 = cluster[index + 1..]
-        .iter()
-        .map(|glyph| glyph.x_advance)
-        .sum();
-    let shift = (overhang - pen - cluster[index].x_offset).max(0.0);
-    for glyph in cluster.iter_mut() {
-        glyph.x_offset += shift;
+    if let Some(drawn) = overhang(id) {
+        let shift = (drawn - pen - cluster[index].x_offset).max(0.0);
+        for glyph in cluster.iter_mut() {
+            glyph.x_offset += shift;
+        }
     }
-    if let Some(last) = cluster.last_mut() {
-        last.x_advance += (overhang - pen - after).max(0.0);
+    if let Some(measured) = overhang(ink) {
+        let after: f32 = cluster[index + 1..]
+            .iter()
+            .map(|glyph| glyph.x_advance)
+            .sum();
+        if let Some(last) = cluster.last_mut() {
+            last.x_advance += (measured - pen - after).max(0.0);
+        }
     }
 }
 
-/// Returns the glyphs that shaping starts from for `character` in a cluster at the start of a
-/// range, of `several` characters or of one.
+/// Returns the glyphs that shaping starts from for each character of `source`, the text of a
+/// cluster at the start of a range.
 ///
-/// HarfRust's normalization keeps a character that the font maps when it is the cluster's only
-/// one. In a cluster of several, it takes the canonical decomposition of each character whenever
-/// the font maps every part of it, so U+0341 becomes U+0301 there even in a font that maps both.
-fn nominal_glyphs(font: &Font, character: char, several: bool) -> Vec<u16> {
-    if !several && let Some(glyph) = font.glyph(character) {
+/// HarfRust's normalization keeps a character that the font maps unless a mark follows it or it
+/// belongs to the marks that follow such a character. There it takes the canonical decomposition
+/// whenever the font maps every part of it, so U+0341 before another mark becomes U+0301 even in a
+/// font that maps both.
+fn nominal_glyphs(font: &Font, source: &str) -> Vec<Vec<u16>> {
+    let is_mark = |character: char| {
+        GeneralCategoryGroup::Mark
+            .contains(CodePointMapData::<GeneralCategory>::new().get(character))
+    };
+    let mut decomposing = false;
+    let mut characters = source.chars().peekable();
+    let mut glyphs = Vec::new();
+    while let Some(character) = characters.next() {
+        decomposing = characters.peek().is_some_and(|&next| is_mark(next))
+            || (decomposing && is_mark(character));
+        glyphs.push(character_glyphs(font, character, decomposing));
+    }
+    glyphs
+}
+
+/// Returns the glyphs that shaping starts from for `character`, decomposing it first when
+/// `decomposing`, as [`nominal_glyphs`] describes.
+fn character_glyphs(font: &Font, character: char, decomposing: bool) -> Vec<u16> {
+    if !decomposing && let Some(glyph) = font.glyph(character) {
         return vec![glyph];
     }
     let decomposed = match CanonicalDecompositionBorrowed::new().decompose(character) {
         Decomposed::Default => Vec::new(),
-        Decomposed::Singleton(single) => nominal_glyphs(font, single, several),
+        Decomposed::Singleton(single) => character_glyphs(font, single, decomposing),
         Decomposed::Expansion(first, second) => match font.glyph(second) {
             Some(last) => {
-                let mut glyphs = nominal_glyphs(font, first, several);
+                let mut glyphs = character_glyphs(font, first, decomposing);
                 if !glyphs.is_empty() {
                     glyphs.push(last);
                 }

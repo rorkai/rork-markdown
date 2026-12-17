@@ -1138,6 +1138,7 @@ fn a_mark_that_starts_a_line_moves_right_until_its_ink_starts_at_the_pen()
     .outline(7, (-400, -100), (500, 700))
     .outline(9, (-100, 200), (500, 700))
     .outline(14, (-300, -100), (500, 700))
+    .outline(15, (-200, -100), (500, 700))
     .instance()?];
     let lines = |text: &str| placements(text, &fonts);
     assert_eq!(lines("\u{301}a")?, [(8.0, vec![(1, 3.0), (2, 3.0)])]);
@@ -1157,6 +1158,11 @@ fn a_mark_that_starts_a_line_moves_right_until_its_ink_starts_at_the_pen()
     assert_eq!(widths("\u{301}\u{341}a")?, [8.0]);
     assert_eq!(widths("\u{341}\u{301}a")?, [5.0]);
     assert_eq!(widths("\u{340}a")?, [8.0]);
+    assert_eq!(widths("\u{340}\u{200D}a")?, [8.0]);
+    assert_eq!(
+        lines("\u{340}\u{301}a")?,
+        [(8.0, vec![(15, 2.0), (1, 2.0), (2, 3.0)])]
+    );
     assert_eq!(widths("a\t\u{301}a")?, [15.0]);
     assert_eq!(widths("\u{E34}\u{E01}")?, [5.0]);
     assert_eq!(widths("\u{301}\u{E01}")?, [5.0]);
