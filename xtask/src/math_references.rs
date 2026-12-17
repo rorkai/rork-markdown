@@ -12,13 +12,22 @@
 //! element. Each token element that draws characters, such as an `mi` or an `mo`, follows with a
 //! `glyph` line for each of its characters and then an `ink` line. A `glyph` line holds the
 //! character's code point, the x of its origin from the left edge of the box and its font size.
-//! The origin is the left of the token's box, after an operator's `lspace` when the browser draws
-//! that space inside the box, as WebKit and Gecko do and Chromium does not (2026-12-17). An `ink`
-//! line holds the top and the bottom of the token's box, measured downward from the formula's
-//! baseline. WebKit fits that box to the token's ink and for some tokens stretches it to the
-//! baseline, and Gecko stretches it over the font's ascent and descent around the baseline. Every
-//! length is in ems of the formula's font size. The invisible operators U+2061 to U+2064 draw
-//! nothing, so they have no line.
+//! The origin of a token's only character is the left of the token's box after its leading space,
+//! which for a combining mark that WebKit fits to its ink is the left of the ink. The leading space
+//! is an operator's `lspace` when the browser draws that space inside the box, as WebKit and Gecko
+//! do and Chromium does not (2026-12-17). An `ink` line holds the top and the bottom of the token's
+//! box, measured downward from the formula's baseline. WebKit fits that box to the token's ink and
+//! for some tokens stretches it to the baseline, and Gecko stretches it over the font's ascent and
+//! descent around the baseline. Every length is in ems of the formula's font size. The invisible
+//! operators U+2061 to U+2064 draw nothing, so they have no line.
+//!
+//! A `rule` line follows the tokens for each rule that the formula draws, in the order of the
+//! elements that draw them. It holds the rule's left, top, right and bottom, measured like the
+//! other lengths, or `-` for an edge that the page cannot work out. The page finds a fraction's bar
+//! from its axis and thickness, which come from the font's constants, the line of an overline or
+//! underline from the border that draws it, and the rule of a square root from the top of its box
+//! and the font's extra ascender. Of the rule of a radical with a degree, it finds only the right
+//! edge.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -31,6 +40,8 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use std::{fs, thread};
 
+use read_fonts::tables::math::MathConstant;
+use read_fonts::{FontRef, TableProvider as _};
 use rork_markdown_math::{Formula, Mode};
 
 /// How long the browser has to load the page and send its measurements.
@@ -67,6 +78,17 @@ const leading = (token, size) => {
   }
   return parseFloat(space) * size;
 };
+const length = (value, size) => {
+  if (value === '0') {
+    return 0;
+  }
+  const units = { em: size, pt: 4 / 3, px: 1 };
+  const unit = Object.keys(units).find((name) => value.endsWith(name));
+  if (unit === undefined) {
+    throw new Error('the length ' + value + ' has no unit that the page reads');
+  }
+  return parseFloat(value) * units[unit];
+};
 const characters = (token) => {
   const found = [];
   const walker = document.createTreeWalker(token, NodeFilter.SHOW_TEXT);
@@ -83,6 +105,55 @@ const characters = (token) => {
   }
   return found;
 };
+const baselines = new Map();
+for (const fraction of document.querySelectorAll('mfrac')) {
+  const row = document.createElementNS('http://www.w3.org/1998/Math/MathML', 'mrow');
+  const probe = document.createElementNS('http://www.w3.org/1998/Math/MathML', 'mspace');
+  fraction.replaceWith(row);
+  row.append(probe, fraction);
+  baselines.set(fraction, probe);
+}
+const rule = (left, top, right, bottom) => {
+  const field = (value) => (value === null ? '-' : number(value));
+  lines.push('rule ' + [left, top, right, bottom].map(field).join(' '));
+};
+const rules = (math, box, baseline) => {
+  for (const element of math.querySelectorAll('mfrac, msqrt, mroot, mover, munder')) {
+    if (element.closest('mphantom') !== null) {
+      continue;
+    }
+    const rect = element.getBoundingClientRect();
+    const style = getComputedStyle(element);
+    const size = parseFloat(style.fontSize);
+    const left = rect.left - box.left;
+    const right = rect.right - box.left;
+    if (element.localName === 'mfrac') {
+      const thickness = element.hasAttribute('linethickness')
+        ? length(element.getAttribute('linethickness'), size)
+        : constants.fractionRuleThickness * size;
+      if (thickness > 0) {
+        const center = baselines.get(element).getBoundingClientRect().bottom - constants.axisHeight * size;
+        rule(left + parseFloat(style.paddingLeft), center - thickness / 2 - baseline,
+          right - parseFloat(style.paddingRight), center + thickness / 2 - baseline);
+      }
+    } else if (element.localName === 'msqrt') {
+      const top = rect.top + constants.radicalExtraAscender * size;
+      rule(null, top - baseline, right, top + constants.radicalRuleThickness * size - baseline);
+    } else if (element.localName === 'mroot') {
+      rule(null, null, right, null);
+    } else if (element.localName === 'mover') {
+      const border = parseFloat(style.borderTopWidth);
+      if (border > 0) {
+        rule(left, rect.top - baseline, right, rect.top + border - baseline);
+      }
+    } else if (element.localName === 'munder') {
+      const border = parseFloat(style.borderBottomWidth);
+      if (border > 0) {
+        rule(left, rect.bottom - border - baseline, right, rect.bottom - baseline);
+      }
+    }
+  }
+};
 const measure = () => {
   lines.push('engine ' + navigator.userAgent);
   for (const formula of document.querySelectorAll('p.formula')) {
@@ -92,7 +163,7 @@ const measure = () => {
     lines.push('formula ' + formula.dataset.index);
     lines.push('box ' + number(box.width) + ' ' + number(baseline - box.top) + ' ' + number(box.bottom - baseline));
     for (const token of math.querySelectorAll('mi, mn, mo, mtext, ms')) {
-      if (token.closest('mphantom') !== null) {
+      if (token.closest('mphantom') !== null || getComputedStyle(token).display === 'none') {
         continue;
       }
       const found = characters(token);
@@ -114,6 +185,7 @@ const measure = () => {
       }
       lines.push('ink ' + number(ink.top - baseline) + ' ' + number(ink.bottom - baseline));
     }
+    rules(math, box, baseline);
   }
 };
 document.fonts.load('1em PinnedMath')
@@ -139,7 +211,8 @@ pub fn run(options: &HashMap<String, String>, arguments: &[String]) -> Result<u8
         .map_err(|error| format!("{formulas} cannot be read as UTF-8 text: {error}"))?;
     let formulas = parse_list(&list)?;
     let font = fs::read(font).map_err(|error| format!("{font} cannot be read: {error}"))?;
-    let page = page(&formulas)?;
+    let constants = constants(&font)?;
+    let page = page(&formulas, &constants)?;
     let lines = measure(&page, &font, browser)?;
     let measurements = reference(&formulas, &lines)?;
     fs::write(output, measurements)
@@ -170,7 +243,7 @@ fn parse_list(list: &str) -> Result<Vec<(&str, Mode, &str)>, String> {
 }
 
 /// Returns the page that measures the formulas.
-fn page(formulas: &[(&str, Mode, &str)]) -> Result<String, String> {
+fn page(formulas: &[(&str, Mode, &str)], constants: &str) -> Result<String, String> {
     let mut page = String::from(concat!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><style>",
         "@font-face{font-family:PinnedMath;src:url(/font.otf)}",
@@ -198,8 +271,33 @@ fn page(formulas: &[(&str, Mode, &str)]) -> Result<String, String> {
         )
         .map_err(|error| error.to_string())?;
     }
-    write!(page, "<script>{SCRIPT}</script></body></html>").map_err(|error| error.to_string())?;
+    write!(page, "<script>{constants}{SCRIPT}</script></body></html>")
+        .map_err(|error| error.to_string())?;
     Ok(page)
+}
+
+/// Returns the script that defines the font's constants which place the rules that the browser
+/// draws itself, in ems.
+fn constants(font: &[u8]) -> Result<String, String> {
+    let font =
+        FontRef::new(font).map_err(|error| format!("The math font cannot be read: {error}"))?;
+    let units_per_em = f64::from(
+        font.head()
+            .map_err(|error| format!("The math font has no head table: {error}"))?
+            .units_per_em(),
+    );
+    let constants = font
+        .math()
+        .and_then(|math| math.math_constants())
+        .map_err(|error| format!("The math font has no MATH constants: {error}"))?;
+    let em = |constant| f64::from(constants.constant(constant)) / units_per_em;
+    Ok(format!(
+        "const constants = {{ axisHeight: {}, fractionRuleThickness: {}, radicalRuleThickness: {}, radicalExtraAscender: {} }};",
+        em(MathConstant::AxisHeight),
+        em(MathConstant::FractionRuleThickness),
+        em(MathConstant::RadicalRuleThickness),
+        em(MathConstant::RadicalExtraAscender),
+    ))
 }
 
 /// Serves the page and the font to the browser and returns the lines that the page sends back.
@@ -359,7 +457,7 @@ fn reference(formulas: &[(&str, Mode, &str)], lines: &str) -> Result<String, Str
                 .get(index)
                 .ok_or_else(|| format!("The page sent {line:?}, which names no formula."))?;
             writeln!(output, "{source}").map_err(|error| error.to_string())?;
-        } else if ["box ", "glyph ", "ink "]
+        } else if ["box ", "glyph ", "ink ", "rule "]
             .iter()
             .any(|prefix| line.starts_with(prefix))
         {

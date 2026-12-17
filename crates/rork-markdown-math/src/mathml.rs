@@ -388,7 +388,7 @@ impl Writer<'_> {
             Nucleus::Accent(accent) => self.accent(accent, style, around),
             Nucleus::Overline(list) => {
                 self.push(
-                    "<mover accent=\"true\" style=\"padding-top:0.1em;border-top:0.065em solid\">",
+                    "<mover accent=\"true\" style=\"padding-top:0.175em;border-top:0.068em solid\">",
                 );
                 self.row(list, style);
                 self.push(
@@ -397,10 +397,13 @@ impl Writer<'_> {
                 );
             }
             Nucleus::Underline(list) => {
-                self.push("<munder accentunder=\"true\">");
+                self.push(
+                    "<munder accentunder=\"true\" style=\"padding-bottom:0.175em;border-bottom:0.068em solid;margin-bottom:0.068em\">",
+                );
                 self.row(list, style);
                 self.push(
-                    "<mo form=\"postfix\" stretchy=\"true\" lspace=\"0\" rspace=\"0\">_</mo></munder>",
+                    "<mo form=\"postfix\" stretchy=\"true\" lspace=\"0\" rspace=\"0\" \
+                     style=\"display:none\">_</mo></munder>",
                 );
             }
             Nucleus::Delimited(delimited) => {
@@ -594,14 +597,19 @@ impl Writer<'_> {
             }
             None => style,
         };
-        match fraction.thickness {
-            Some(thickness) => {
-                let mut element = String::new();
-                let _ = write!(element, "<mfrac linethickness=\"{}\">", length(thickness));
-                self.push(&element);
-            }
-            None => self.push("<mfrac>"),
+        let padding = if delimited {
+            ""
+        } else {
+            " style=\"padding-inline:0.12em\""
+        };
+        self.push("<mfrac");
+        if let Some(thickness) = fraction.thickness {
+            let mut attribute = String::new();
+            let _ = write!(attribute, " linethickness=\"{}\"", length(thickness));
+            self.push(&attribute);
         }
+        self.push(padding);
+        self.push(">");
         let (part, levels) = match style {
             Style::Display => (Style::Text, 0),
             other => (script_style(other), 1),

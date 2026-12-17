@@ -9,6 +9,9 @@ use read_fonts::types::GlyphId;
 use super::{Error, MathSize};
 use crate::font::Font;
 
+/// How many font units a length may fall short of the table's whole units and still reach them.
+const ROUNDING: f64 = 1.0 / 1024.0;
+
 /// A math font, with the constants of its `MATH` table read once.
 ///
 /// # Examples
@@ -44,9 +47,11 @@ pub struct MathFont {
     x_height: f64,
 }
 
-/// The ink of a glyph above and below the baseline, in font units.
+/// The ink of a glyph from its origin, in font units.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Ink {
+    pub(super) left: f64,
+    pub(super) right: f64,
     pub(super) height: f64,
     pub(super) depth: f64,
 }
@@ -110,6 +115,15 @@ impl MathFont {
         units * points / self.units_per_em
     }
 
+    /// Converts a length in points at a font size of `points` to units of the font.
+    pub(super) fn units(&self, length: f64, points: f64) -> f64 {
+        if points > 0.0 {
+            length * self.units_per_em / points
+        } else {
+            0.0
+        }
+    }
+
     /// Returns the x-height in points at a font size of `points`.
     pub(super) fn x_height(&self, points: f64) -> f64 {
         self.points(self.x_height, points)
@@ -122,6 +136,8 @@ impl MathFont {
             .glyph_metrics()
             .extents(GlyphId::from(glyph))
             .map_or_else(Ink::default, |extents| Ink {
+                left: f64::from(extents.x_bearing),
+                right: f64::from(extents.x_bearing + extents.width),
                 height: f64::from(extents.y_bearing),
                 depth: f64::from(extents.height - extents.y_bearing),
             })
@@ -152,9 +168,27 @@ impl MathFont {
             .map_or(0.0, f64::from)
     }
 
+    /// Returns the horizontal position of a glyph's top accent attachment in font units, or
+    /// `None` when the table gives none.
+    pub(super) fn top_accent_attachment(&self, glyph: u16) -> Option<f64> {
+        self.font
+            .model()
+            .tables()
+            .math()
+            .ok()
+            .and_then(|math| math.math_glyph_info().ok())
+            .and_then(|info| info.math_top_accent_attachment())
+            .and_then(Result::ok)
+            .and_then(|attachment| attachment.attachment(GlyphId::from(glyph)))
+            .map(f64::from)
+    }
+
     /// Returns the first vertical variant of a glyph whose height and depth together reach
     /// `minimum` font units, or its largest variant when none does, or `None` when the table
     /// gives the glyph no variants.
+    ///
+    /// A variant within [`ROUNDING`] of `minimum` reaches it, because a length that comes back
+    /// from points is a little off the whole units that the table holds.
     pub(super) fn vertical_variant(&self, glyph: u16, minimum: f64) -> Option<u16> {
         let model = self.font.model();
         let math = model.tables().math().ok()?;
@@ -164,7 +198,7 @@ impl MathFont {
         let records = construction.math_glyph_variant_records();
         records
             .iter()
-            .find(|record| f64::from(record.advance_measurement().to_u16()) >= minimum)
+            .find(|record| f64::from(record.advance_measurement().to_u16()) >= minimum - ROUNDING)
             .or_else(|| records.last())
             .map(|record| record.variant_glyph().to_u16())
     }
