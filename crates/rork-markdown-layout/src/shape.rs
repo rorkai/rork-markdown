@@ -176,11 +176,12 @@ impl std::error::Error for Error {}
 ///
 /// Core Text keeps marks without a base in the order of the text, while shaping sorts them by
 /// combining class. Al Bayan thus forms no ligature of kasratan and shadda when sorting puts
-/// fathatan between them, and the kasratan moves where Core Text's ligature stays. Core Text also
-/// places each later mark of the cluster by rules of its own, centering U+0323 under U+0301 but
-/// putting U+0301 after U+0323, while the layout moves those marks with the first. Unlike in Core
-/// Text, a mark after an invisible character such as a zero-width space at the start of a line does
-/// not move.
+/// fathatan between them, and the kasratan moves where Core Text's ligature stays. Shaping also
+/// keeps an advance that Core Text drops for some marks, such as the cedilla in Cochin, so such a
+/// mark that starts a line takes its overhang on top of that advance. Core Text also places each
+/// later mark of the cluster by rules of its own, centering U+0323 under U+0301 but putting U+0301
+/// after U+0323, while the layout moves those marks with the first. Unlike in Core Text, a mark
+/// after an invisible character such as a zero-width space at the start of a line does not move.
 ///
 /// The glyphs of a cluster that starts the range with a nonspacing or enclosing mark are always
 /// [unsafe to concatenate](ShapedGlyph::unsafe_to_concat), because the text before the range
