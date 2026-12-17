@@ -281,13 +281,14 @@ impl std::error::Error for Error {}
 /// points, and the line is 12.61 points wide. The spacing mark U+1715 before U+1703 in Noto Sans
 /// Tagalog moves 5.44 points and keeps its advance of 3.33, so the line is 25.5 points wide. The
 /// cluster's glyphs after the mark keep their advances too, so U+0C00 and U+0C3E before U+0C15 in
-/// Telugu Sangam MN make a line 29.83 points wide. The exception is a mark after the moved one that
-/// Core Text stacks on it, which has a combining class of 200 or more or is a Hebrew point. The
-/// cluster then grows only by the part of the reach that the advances of its glyphs after the moved
-/// mark leave, so two horns before `a` in Lucida Grande make a line 12.05 points wide. TextKit 2
-/// keeps those advances in Courier New Bold Italic, where U+0332 and U+0300 before `a` make a line
-/// 32.2 points wide, and the layout does not follow it there. These widths are from macOS 27.0.1
-/// (2026-12-17).
+/// Telugu Sangam MN make a line 29.83 points wide. The exception is a later mark that Core Text
+/// stacks on the moved one, which has a combining class of 200 or more or is a Hebrew point. The
+/// advance of that mark's glyph then counts toward the reach, so two horns before `a` in Lucida
+/// Grande make a line 12.05 points wide. TextKit 2 keeps that advance in Courier New Bold Italic,
+/// where U+0332 and U+0300 before `a` make a line 32.2 points wide, and the layout does not follow
+/// it there. Nor does it follow Core Text in Kailasa, which gives U+0F90 after U+0F7C no advance
+/// where shaping gives it 8.62 points, so that line before U+0F40 is 17.6 points wide in TextKit 2
+/// and 26.22 in the layout. These widths are from macOS 27.0.1 (2026-12-17).
 ///
 /// Only a mark that comes first in `range`, after nothing but characters that shaping hides, moves,
 /// and only when it starts a line. It starts a line when at most 255 characters that shaping hides,
@@ -357,11 +358,10 @@ impl std::error::Error for Error {}
 /// `morx` table. Core Text and HarfRust shape a font that has one with that table, even when it
 /// also has a `GSUB` table, and there Core Text moves the mark in those scripts too, as it moves
 /// U+0941 in Devanagari MT, U+0E34 in Ayuthaya and U+0C41 in Telugu Sangam MN on macOS 27.0.1
-/// (2026-12-17). Core Text keeps the mark in place, though, where it replaces or attaches the
-/// mark's glyph differently from shaping. After U+200D in Ayuthaya, it draws U+0E4A with a glyph
-/// that does not reach left of its origin. Under a right-to-left override, it draws U+0E4A before
-/// U+0E01 with that glyph too, and it attaches U+0C56 to U+0C15 in Telugu Sangam MN. Shaping does
-/// neither, so the layout moves those marks.
+/// (2026-12-17). Core Text keeps the mark in place, though, where its substitutions replace the
+/// mark's glyph and shaping's do not. After U+200D in Ayuthaya, and before U+0E01 under a
+/// right-to-left override, it draws U+0E4A with a glyph that does not reach left of its origin,
+/// while the layout moves the mark.
 ///
 /// In a right-to-left range, a mark moves only when visible text follows it within 255 characters
 /// and before the next character that ends a line, as TextKit 2 leaves a right-to-left line that
@@ -373,7 +373,12 @@ impl std::error::Error for Error {}
 /// so a mark whose line wraps before the text after it keeps its overhang in the layout only. A
 /// mark that the font's substitutions replace or that the script's rules give a dotted circle as a
 /// base does not move either, and neither does a mark whose cluster holds visible text or the
-/// font's missing glyph, which would move into the text after it.
+/// font's missing glyph, which would move into the text after it. Under a right-to-left override
+/// in a font with a `morx` table, Core Text and shaping can both attach the mark to the letter
+/// before it on the line, as they attach U+0C56 to U+0C15 in Telugu Sangam MN, and such a mark,
+/// which shaping gives no advance and draws over the glyph before it, stays in place. In a font
+/// without a `morx` table, Core Text does not attach the mark that way though shaping does, and it
+/// moves the mark, as it moves U+1712 before U+1703 in Noto Sans Tagalog.
 ///
 /// Core Text decides some cases by the font of the text after the mark, which `shape` does not see.
 /// It moves a mark before Thai text in another font, which the layout keeps in place. After U+2028
@@ -755,7 +760,13 @@ fn keeps_leading_marks(font: &Font, script: Script) -> bool {
             | Script::THAI
             | Script::LAO
             | Script::KHMER
-    ) && font.model().tables().morx().is_err()
+    ) && !has_morx(font)
+}
+
+/// Returns whether `font` has a `morx` table, which Core Text and shaping apply instead of its
+/// `GSUB` table, as [`shape`] describes.
+fn has_morx(font: &Font) -> bool {
+    font.model().tables().morx().is_ok()
 }
 
 /// Marks the glyphs of `range` that shaping appended to `glyphs` from `start` as unsafe to
@@ -1111,10 +1122,12 @@ fn is_visible(font: &Font, character: char) -> bool {
 /// the offset that shaping gave the glyph.
 ///
 /// The distance that the glyphs move counts that offset, such as from attaching the glyph to
-/// another mark, and the advances of the glyphs before it. The advance grows only by the part of
-/// that reach that the advances of the cluster's glyphs after it leave when a character of `source`
-/// after the mark is one that [`is_stacked`] accepts, as Core Text and TextKit 2 measure it, and by
-/// the whole reach otherwise.
+/// another mark, and the advances of the glyphs before it. When a character of `source` after the
+/// mark is one that [`is_stacked`] accepts, the advance grows only by the part of that reach that
+/// the advances of the cluster's glyphs after it leave, as Core Text and TextKit 2 measure it. The
+/// glyphs that [`nominal_glyphs`] gives the other characters after the mark keep their advances
+/// then, and so do all of the glyphs after it otherwise. So a glyph that the font's substitutions
+/// put in place of a stacked mark counts toward the reach too.
 ///
 /// The mark is the character of `source`, the cluster's text, after the first `hidden` ones, which
 /// shaping hides and which are there because shaping folds them into the mark's cluster. Shaping
@@ -1128,7 +1141,9 @@ fn is_visible(font: &Font, character: char) -> bool {
 /// left comes from a later copy. Nothing moves either when the cluster holds a dotted circle that
 /// the script's rules added as a base for the mark, the font's missing glyph, or visible text, as
 /// when shaping a run of right-to-left script in the other direction put the mark after the next
-/// character and merged their clusters.
+/// character and merged their clusters. Nor does anything move in a right-to-left cluster of a font
+/// with a `morx` table when shaping gave the mark's glyph no advance and put its origin left of the
+/// cluster's start, over the glyph before it, because Core Text attaches the mark there too.
 fn place_leading_mark(
     instance: &FontInstance,
     cluster: &mut [ShapedGlyph],
@@ -1171,6 +1186,13 @@ fn place_leading_mark(
         return;
     };
     let pen: f32 = cluster[..index].iter().map(|glyph| glyph.x_advance).sum();
+    if direction == WritingDirection::RightToLeft
+        && cluster[index].x_advance == 0.0
+        && pen + cluster[index].x_offset < 0.0
+        && has_morx(&instance.font)
+    {
+        return;
+    }
     if let Some(drawn) = overhang(instance, id) {
         let shift = (drawn - pen - cluster[index].x_offset).max(0.0);
         for glyph in cluster.iter_mut() {
@@ -1178,13 +1200,19 @@ fn place_leading_mark(
         }
     }
     if let Some(measured) = overhang(instance, ink) {
-        let after: f32 = if source.chars().skip(hidden + 1).any(is_stacked) {
+        let (stacked, kept): (Vec<_>, Vec<_>) = source
+            .chars()
+            .zip(&nominal)
+            .skip(hidden + 1)
+            .partition(|&(character, _)| is_stacked(character));
+        let after: f32 = if stacked.is_empty() {
+            0.0
+        } else {
             cluster[index + 1..]
                 .iter()
+                .filter(|glyph| !kept.iter().any(|(_, glyphs)| glyphs.contains(&glyph.id)))
                 .map(|glyph| glyph.x_advance)
                 .sum()
-        } else {
-            0.0
         };
         if let Some(last) = cluster.last_mut() {
             last.x_advance += (measured - pen - after).max(0.0);

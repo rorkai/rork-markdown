@@ -1616,6 +1616,44 @@ fn a_leading_mark_widens_its_line_by_its_own_overhang_wherever_shaping_puts_it()
             [(12.0, vec![(1, 4.0), (2, 4.0), (3, 7.0)])]
         );
     }
+    let before_a_stacked_mark_and_a_visarga = [TestFont::new(&[
+        ("\u{F72}", 0),
+        ("\u{F82}", 100),
+        ("\u{F7F}", 300),
+        ("\u{F40}", 500),
+    ])
+    .outline(1, (-400, -100), (500, 700))
+    .table(*b"morx", empty_morx())
+    .instance()?];
+    assert_eq!(
+        placements(
+            "\u{F72}\u{F82}\u{F7F}\u{F40}",
+            &before_a_stacked_mark_and_a_visarga
+        )?,
+        [(12.0, vec![(1, 4.0), (2, 4.0), (3, 5.0), (4, 7.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_mark_that_a_morx_font_attaches_under_a_right_to_left_override_stays_in_place()
+-> Result<(), Box<dyn std::error::Error>> {
+    let font = || {
+        TestFont::new(&[("\u{1712}", 0), ("\u{1703}", 500)])
+            .outline(1, (-400, -100), (500, 700))
+            .table(*b"GPOS", shifting(1, -300))
+    };
+    let text = "\u{202E}\u{1712}\u{1703}\u{202C}";
+    let with_morx = [font().table(*b"morx", empty_morx()).instance()?];
+    assert_eq!(
+        placements(text, &with_morx)?,
+        [(5.0, vec![(2, 0.0), (1, 2.0)])]
+    );
+    let without_morx = [font().instance()?];
+    assert_eq!(
+        placements(text, &without_morx)?,
+        [(9.0, vec![(2, 0.0), (1, 9.0)])]
+    );
     Ok(())
 }
 
