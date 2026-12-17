@@ -415,7 +415,9 @@ impl Typesetter {
     ///
     /// # Errors
     ///
-    /// Returns the errors of [`Self::lay_out`], for the fonts that the clusters took.
+    /// Returns the errors of [`Self::lay_out`], for the fonts that the clusters took. A point size
+    /// that is negative or not finite in the font of a run returns [`Error::InvalidPointSize`]
+    /// even when every cluster of the run takes another font.
     pub fn lay_out_with_fallback(
         &mut self,
         text: &str,
@@ -467,6 +469,13 @@ impl Typesetter {
         let length = u32::try_from(text.len()).map_err(|_| Error::TextTooLong)?;
         check_style(style)?;
         check_runs(text, given, fallback.provider.fonts().len())?;
+        let fonts = fallback.provider.fonts();
+        if given.iter().any(|run| {
+            let size = fonts[usize::from(run.font)].point_size;
+            !size.is_finite() || size < 0.0
+        }) {
+            return Err(Error::InvalidPointSize);
+        }
         self.analyzer
             .analyze(text, style.direction, &mut self.analysis)
             .map_err(|_| Error::TextTooLong)?;

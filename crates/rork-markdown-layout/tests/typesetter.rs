@@ -3119,6 +3119,34 @@ fn a_cluster_whose_first_character_its_run_font_shows_does_not_keep_the_fallback
 }
 
 #[test]
+fn a_run_font_whose_point_size_cannot_be_laid_out_fails_the_layout_whatever_font_the_text_takes()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = vec![
+        FontInstance {
+            point_size: f32::NAN,
+            ..TestFont::new(&[("a", 500)]).instance()?
+        },
+        TestFont::new(&[("漢", 1000)]).instance()?,
+    ];
+    let mut provider = Provider::new(fonts, &[("漢", 1)], &[]);
+    let runs = [StyleRun {
+        range: 0..3,
+        font: 0,
+        style: 0,
+    }];
+    let laid_out = Typesetter::new().lay_out_with_fallback(
+        "漢",
+        &runs,
+        &mut provider,
+        &FallbackCache::new(),
+        &ParagraphStyle::default(),
+        &mut Vec::new(),
+    );
+    assert_eq!(laid_out, Err(Error::InvalidPointSize));
+    Ok(())
+}
+
+#[test]
 fn a_cluster_does_not_keep_a_font_whose_character_set_leaves_it_out()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut limited = TestFont::new(&[("漢㊗", 1000)]).instance()?;
