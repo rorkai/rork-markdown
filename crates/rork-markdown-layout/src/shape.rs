@@ -18,7 +18,10 @@ use harfrust::{
     Buffer, BufferFlags, Direction, Feature, FontFuncs, GlyphId, Language, Script, ShapeOptions,
     ShaperFont, Tag,
 };
+use icu_properties::CodePointMapData;
+use icu_properties::props::GeneralCategory;
 
+use crate::analysis::ends_line;
 use crate::display_list::WritingDirection;
 use crate::font::Font;
 
@@ -141,6 +144,14 @@ impl std::error::Error for Error {}
 /// circle, as they do before a Devanagari vowel sign that follows no consonant, where Core Text
 /// adds one too.
 ///
+/// Instead, as Core Text and TextKit 2 do, a nonspacing or enclosing mark that starts a line
+/// moves right until its ink starts at the pen, and its cluster's advance grows by as much. A
+/// mark starts a line when it starts `range` and comes at the start of `text` or right after a
+/// character that ends a line, such as a line feed or U+2028. An acute accent before `a` in Arial
+/// at 17 points thus takes 3.15 points, and the line is 12.61 points wide. A mark whose ink starts
+/// at or right of its origin does not move. Neither does a mark after an invisible character such
+/// as a zero-width space at the start of a line, although Core Text moves that one too.
+///
 /// Each glyph's cluster counts bytes from the start of `text`, not of `range`. An empty range
 /// appends nothing, and so can a range of characters that HarfRust hides, such as a zero-width
 /// non-joiner in a font without a space glyph.
@@ -257,8 +268,66 @@ pub fn shape(
         });
     if appended.is_err() {
         glyphs.truncate(start);
+        return appended;
     }
-    appended
+    let starts_line = text[..range.start]
+        .chars()
+        .next_back()
+        .is_none_or(|before| ends_line(before, shaped.chars().next()));
+    if starts_line && shaped.chars().next().is_some_and(is_mark) {
+        place_leading_mark(instance, &mut glyphs[start..], base, properties.direction);
+    }
+    Ok(())
+}
+
+/// Whether `character` is a nonspacing or an enclosing mark, which Core Text moves when it starts
+/// a line.
+fn is_mark(character: char) -> bool {
+    matches!(
+        CodePointMapData::<GeneralCategory>::new().get(character),
+        GeneralCategory::NonspacingMark | GeneralCategory::EnclosingMark
+    )
+}
+
+/// Moves the glyphs of the cluster at `cluster` right until the ink of its first glyph in logical
+/// order starts at the pen, and adds that distance to the advance of its last glyph in `glyphs`,
+/// which are in visual order.
+fn place_leading_mark(
+    instance: &FontInstance,
+    glyphs: &mut [ShapedGlyph],
+    cluster: u32,
+    direction: WritingDirection,
+) {
+    let Some(first) = glyphs.iter().position(|glyph| glyph.cluster == cluster) else {
+        return;
+    };
+    let count = glyphs[first..]
+        .iter()
+        .take_while(|glyph| glyph.cluster == cluster)
+        .count();
+    let leading = &mut glyphs[first..first + count];
+    let mark = match direction {
+        WritingDirection::LeftToRight => leading.first(),
+        WritingDirection::RightToLeft => leading.last(),
+    };
+    let Some(mark) = mark.copied() else {
+        return;
+    };
+    let model = instance.font.model();
+    let Some(extents) = model.glyph_metrics().extents(GlyphId::from(mark.id)) else {
+        return;
+    };
+    let scale = instance.point_size / f32::from(model.units_per_em().max(1));
+    let overhang = -(mark.x_offset + extents.x_bearing * scale);
+    if extents.width <= 0.0 || overhang <= 0.0 || !overhang.is_finite() {
+        return;
+    }
+    for glyph in leading.iter_mut() {
+        glyph.x_offset += overhang;
+    }
+    if let Some(last) = leading.last_mut() {
+        last.x_advance += overhang;
+    }
 }
 
 /// The parts of a font unit that HarfRust's positions count, so that the fractional advances of

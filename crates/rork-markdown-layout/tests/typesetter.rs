@@ -16,12 +16,15 @@ fn bytes(parts: &[&[u8]]) -> Vec<u8> {
     parts.concat()
 }
 
+/// A glyph with the reach of its ink across and up from its origin, in font units.
+type Outline = (u16, (i16, i16), (i16, i16));
+
 /// A font whose glyph `n` is the `n`th entry of `glyphs`, counting from 1, with the characters
 /// that map to it and its advance in font units.
 struct TestFont {
     glyphs: Vec<(&'static str, u16)>,
     line: (i16, i16, i16),
-    ink: Vec<(u16, i16, i16)>,
+    ink: Vec<Outline>,
     tables: Vec<([u8; 4], Vec<u8>)>,
 }
 
@@ -41,9 +44,21 @@ impl TestFont {
         self
     }
 
-    /// Gives glyph `glyph` an outline whose ink reaches from `lowest` to `highest`.
-    fn ink(mut self, glyph: u16, lowest: i16, highest: i16) -> Self {
-        self.ink.push((glyph, lowest, highest));
+    /// Gives glyph `glyph` an outline whose ink reaches from `lowest` to `highest`, and from its
+    /// origin to 100 units right of it.
+    fn ink(self, glyph: u16, lowest: i16, highest: i16) -> Self {
+        self.outline(glyph, (0, 100), (lowest, highest))
+    }
+
+    /// Gives glyph `glyph` an outline whose ink reaches across `left..right` and up across
+    /// `lowest..highest`, in font units from its origin.
+    fn outline(
+        mut self,
+        glyph: u16,
+        (left, right): (i16, i16),
+        (lowest, highest): (i16, i16),
+    ) -> Self {
+        self.ink.push((glyph, (left, right), (lowest, highest)));
         self
     }
 
@@ -106,7 +121,15 @@ impl TestFont {
         hhea[34..36].copy_from_slice(&count.to_be_bytes());
         let hmtx: Vec<u8> = std::iter::once(0)
             .chain(self.glyphs.iter().map(|(_, advance)| *advance))
-            .flat_map(|advance| bytes(&[&advance.to_be_bytes(), &0_i16.to_be_bytes()]))
+            .zip(0..)
+            .flat_map(|(advance, glyph)| {
+                let left = self
+                    .ink
+                    .iter()
+                    .find(|(id, ..)| *id == glyph)
+                    .map_or(0, |(_, (left, _), _)| *left);
+                bytes(&[&advance.to_be_bytes(), &left.to_be_bytes()])
+            })
             .collect();
         let maxp = bytes(&[&0x0000_5000_u32.to_be_bytes(), &count.to_be_bytes()]);
         let mut tables: HashMap<[u8; 4], TableData> = [
@@ -129,8 +152,8 @@ impl TestFont {
         })
     }
 
-    /// Returns `glyf` and `loca` tables in which each glyph that [`Self::ink`] names is a line
-    /// from its lowest to its highest point, or nothing when it names none.
+    /// Returns `glyf` and `loca` tables in which each glyph that [`Self::outline`] names is a line
+    /// from its lowest left to its highest right point, or nothing when it names none.
     fn outlines(&self) -> Vec<([u8; 4], Vec<u8>)> {
         if self.ink.is_empty() {
             return Vec::new();
@@ -139,18 +162,20 @@ impl TestFont {
         let mut loca = Vec::new();
         for glyph in 0..self.glyph_count() {
             loca.extend(u32::try_from(glyf.len()).unwrap_or(0).to_be_bytes());
-            if let Some(&(_, lowest, highest)) = self.ink.iter().find(|(id, ..)| *id == glyph) {
+            if let Some(&(_, (left, right), (lowest, highest))) =
+                self.ink.iter().find(|(id, ..)| *id == glyph)
+            {
                 glyf.extend(bytes(&[
                     &1_i16.to_be_bytes(),
-                    &0_i16.to_be_bytes(),
+                    &left.to_be_bytes(),
                     &lowest.to_be_bytes(),
-                    &100_i16.to_be_bytes(),
+                    &right.to_be_bytes(),
                     &highest.to_be_bytes(),
                     &1_u16.to_be_bytes(),
                     &0_u16.to_be_bytes(),
                     &[1, 1],
-                    &0_i16.to_be_bytes(),
-                    &100_i16.to_be_bytes(),
+                    &left.to_be_bytes(),
+                    &(right - left).to_be_bytes(),
                     &lowest.to_be_bytes(),
                     &(highest - lowest).to_be_bytes(),
                 ]));
@@ -1059,6 +1084,55 @@ fn a_point_size_too_large_for_finite_ink_cannot_be_laid_out()
     }];
     let laid_out = laid_out("a", &one_run("a"), &fonts, &ParagraphStyle::default());
     assert_eq!(laid_out, Err(Error::InvalidPointSize));
+    Ok(())
+}
+
+#[test]
+fn a_mark_that_starts_a_line_moves_right_until_its_ink_starts_at_the_pen()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[
+        ("\u{301}", 0),
+        ("a", 500),
+        ("\u{591}", 0),
+        ("\u{5D0}", 600),
+        ("\t", 500),
+    ])
+    .outline(1, (-300, -100), (500, 700))
+    .outline(3, (-150, 150), (-200, -100))
+    .instance()?];
+    let lines = |text: &str| {
+        laid_out(text, &one_run(text), &fonts, &ParagraphStyle::default()).map(|groups| {
+            groups
+                .iter()
+                .flat_map(|group| {
+                    group.lines.iter().map(|line| {
+                        let runs =
+                            &group.runs[line.first_run as usize..][..line.run_count as usize];
+                        let glyphs: Vec<(u16, f32)> = runs
+                            .iter()
+                            .flat_map(|run| {
+                                group.glyphs[run.first_glyph as usize..][..run.glyph_count as usize]
+                                    .iter()
+                                    .map(|glyph| (glyph.id, run.x + glyph.x))
+                            })
+                            .collect();
+                        (line.right - line.left, glyphs)
+                    })
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(lines("\u{301}a")?, [(8.0, vec![(1, 3.0), (2, 3.0)])]);
+    assert_eq!(
+        lines("a\n\u{301}a")?,
+        [(5.0, vec![(2, 0.0)]), (8.0, vec![(1, 3.0), (2, 3.0)])]
+    );
+    assert_eq!(lines("\u{591}\u{5D0}")?, [(7.5, vec![(4, 0.0), (3, 7.5)])]);
+    let widths = |text: &str| {
+        lines(text).map(|lines| lines.iter().map(|(width, _)| *width).collect::<Vec<_>>())
+    };
+    assert_eq!(widths("a\u{301}")?, [5.0]);
+    assert_eq!(widths("a\t\u{301}a")?, [15.0]);
     Ok(())
 }
 
