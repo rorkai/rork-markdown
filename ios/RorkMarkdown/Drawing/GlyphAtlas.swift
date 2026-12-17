@@ -33,6 +33,10 @@ package final class GlyphAtlasFrame: Sendable {
 /// The frames that completed since the atlas last looked, which completed handlers add to.
 private final class FrameCompletions: Sendable {
     let serials = Mutex<[Int]>([])
+
+    /// Whether an eviction waits for frames in flight, so the next completed command buffer
+    /// schedules it on the main actor.
+    let isEvictionWaiting = Mutex(false)
 }
 
 /// Glyph bitmaps in Metal textures, which the atlas evicts a page at a time.
@@ -98,6 +102,9 @@ package final class GlyphAtlas {
     private var renderedFrameCount = 0
     private var lastRenderedTurn: UInt64?
     private var framesInFlight: Set<Int> = []
+
+    /// The frames in flight that sampled pages ``evictToBudget()`` had to keep.
+    private var framesBlockingEviction: Set<Int> = []
     private var pagesSampledByFrame: [Int: Set<Int>] = [:]
     private static let openPageLimit = 4
 
@@ -144,8 +151,15 @@ package final class GlyphAtlas {
     package func beginFrame(commandBuffer: any MTLCommandBuffer, turn: UInt64) -> GlyphAtlasFrame {
         let frame = beginFrame(turn: turn)
         commandBuffer.addCompletedHandler { [self] _ in
-            withExtendedLifetime(self) {
-                frame.noteCompleted()
+            frame.noteCompleted()
+            let schedulesEviction = completions.isEvictionWaiting.withLock { isWaiting in
+                defer { isWaiting = false }
+                return isWaiting
+            }
+            if schedulesEviction {
+                Task { @MainActor in
+                    evictOnceBlockingFramesComplete()
+                }
             }
         }
         return frame
@@ -188,11 +202,41 @@ package final class GlyphAtlas {
     ///
     /// Call it when the system warns that memory is low and when the app moves to the background,
     /// because no rendered frames age the pages while the app is idle. Pages that a frame in
-    /// flight samples stay.
+    /// flight samples stay until then. If they keep the atlas over a budget, the atlas evicts
+    /// again on the main actor once the command buffers of all frames now in flight complete.
     package func evictToBudget() {
         noteCompletedFrames()
+        evictToBudgetRegardlessOfAge()
+        framesBlockingEviction = isOverBudget ? framesInFlight : []
+        evictOnceBlockingFramesComplete()
+    }
+
+    private var isOverBudget: Bool {
+        grayAllocatedSize > grayBudget || colorAllocatedSize > colorBudget
+    }
+
+    private func evictToBudgetRegardlessOfAge() {
         evict(isColor: false, toFit: grayBudget, unusedFor: 0)
         evict(isColor: true, toFit: colorBudget, unusedFor: 0)
+    }
+
+    /// Evicts down to the budgets if every frame that blocked ``evictToBudget()`` has completed,
+    /// and otherwise waits for the next completed command buffer.
+    ///
+    /// The method marks the eviction as waiting before it reads the completed frames, so a frame
+    /// that completes in between still schedules it.
+    private func evictOnceBlockingFramesComplete() {
+        guard !framesBlockingEviction.isEmpty else {
+            return
+        }
+        completions.isEvictionWaiting.withLock { $0 = true }
+        noteCompletedFrames()
+        framesBlockingEviction.formIntersection(framesInFlight)
+        guard framesBlockingEviction.isEmpty else {
+            return
+        }
+        completions.isEvictionWaiting.withLock { $0 = false }
+        evictToBudgetRegardlessOfAge()
     }
 
     private func beginFrame(renderedFrame: Int?) -> GlyphAtlasFrame {
