@@ -140,13 +140,15 @@
 //! the start of the line up to 336 points, measured in the paragraph's direction. As in TextKit 2,
 //! a line breaks before a tab whose stop lies past the width, so a tab past the last stop starts
 //! the next line even at an infinite width. Before any other tab, a line breaks only where UAX #14
-//! lets it, and after a tab it breaks as the text analysis describes. The tabs at the end of a line
-//! and the whitespace around them, the figure space and the narrow no-break space included, need
-//! not fit the width when the line starts the text or follows a character that ends a line, and
-//! ends the text or at such a character, as long as the content before them ends within the width
-//! itself, without the thousandth of a point that content can reach past it. Every other line has
-//! to fit its tabs, so after a soft break such tabs move to a line of their own unless their stop
-//! fits, as in TextKit 2.
+//! lets it, and after a tab it breaks as the text analysis describes.
+//!
+//! The tabs at the end of a line can hang past the width, together with the whitespace around them,
+//! the figure space and the narrow no-break space included. They hang only on a line that starts
+//! the text or follows a character that ends a line, and that also ends the text or at such a
+//! character. The content before those tabs still has to end within the width itself, without the
+//! thousandth of a point that content can otherwise reach past it. Every other line has to fit its
+//! tabs, so after a soft break such tabs move to a line of their own unless their stop fits, as in
+//! TextKit 2.
 //!
 //! In a right-to-left paragraph, TextKit 2 ends the text between a tab and the next tab, or the
 //! end of the line, at the tab stop when it fits between the tab and the stop with room to spare.
