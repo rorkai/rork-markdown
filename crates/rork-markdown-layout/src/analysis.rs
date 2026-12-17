@@ -172,12 +172,12 @@ impl Analysis {
         has_bit(&self.grapheme_boundaries, offset)
     }
 
-    /// Whether a mark that UAX #14 keeps with the tab before it starts at `offset`, as U+17B6
-    /// after a tab does. A grapheme cluster starts there, but Core Text holds the mark in the
-    /// tab's cluster, and TextKit 2 never ends a line before it, even where the tab and the mark
-    /// overflow the line together. A directional mark such as U+200F also takes the tab's class
-    /// by UAX #14, but it is a format character rather than a mark, and Core Text gives it a
-    /// cluster of its own.
+    /// Whether a grapheme cluster that UAX #14 keeps with the tab before it and that holds a
+    /// mark starts at `offset`, as U+17B6 after a tab does, or U+0301 after a tab and U+200D.
+    /// A grapheme cluster starts there, but Core Text holds the mark in the tab's cluster, and
+    /// TextKit 2 never ends a line before it, even where the tab and the mark overflow the line
+    /// together. A directional mark such as U+200F also takes the tab's class by UAX #14, but
+    /// it is a format character rather than a mark, and Core Text gives it a cluster of its own.
     pub(crate) fn keeps_with_tab(&self, offset: u32) -> bool {
         has_bit(&self.tab_marks, offset)
     }
@@ -222,13 +222,24 @@ impl Analysis {
         }
     }
 
-    /// Marks the start of a grapheme cluster at `offset`, and of a mark that stays with the tab
-    /// before it when `with_tab` is set, as [`Self::keeps_with_tab`] reads it.
-    fn mark_grapheme_boundary(&mut self, offset: u32, with_tab: bool) {
-        set_bit(&mut self.grapheme_boundaries, offset);
-        if with_tab {
-            set_bit(&mut self.tab_marks, offset);
+    /// Adds the character in `character`, whose bidi level is `level`, to the level runs. A
+    /// character that does not start a grapheme cluster stays in the run of its cluster.
+    fn add_to_level_runs(&mut self, character: Range<u32>, level: u8, grapheme_start: bool) {
+        match self.level_runs.last_mut() {
+            Some(run) if run.level == level || !grapheme_start => run.range.end = character.end,
+            _ => self.level_runs.push(LevelRun {
+                range: character,
+                level,
+            }),
         }
+    }
+
+    fn mark_grapheme_boundary(&mut self, offset: u32) {
+        set_bit(&mut self.grapheme_boundaries, offset);
+    }
+
+    fn keep_with_tab(&mut self, offset: u32) {
+        set_bit(&mut self.tab_marks, offset);
     }
 }
 
@@ -329,7 +340,7 @@ impl Analyzer {
             self.analyze_paragraph(text, start..end, &options, analysis);
             start = end;
         }
-        analysis.mark_grapheme_boundary(byte_offset(text.len()), false);
+        analysis.mark_grapheme_boundary(byte_offset(text.len()));
         Ok(())
     }
 
@@ -384,6 +395,7 @@ impl Analyzer {
         let mut after_tab = false;
         let mut characters = paragraph.char_indices().peekable();
         let mut cluster_start = 0;
+        let mut tab_cluster = None;
         let mut cluster_has_script = false;
         let mut index = 0;
         while let Some((start, character)) = characters.next() {
@@ -396,6 +408,7 @@ impl Analyzer {
             let complex_context = class == LineBreak::ComplexContext;
             let resolved = resolved_class(character, class);
             let with_tab = after_tab && resolved == LineBreak::CombiningMark;
+            let joins_tab = with_tab || after_tab && resolved == LineBreak::ZWJ;
             if start > 0 {
                 let kept_together =
                     after_hangul_cluster && hangul || after_complex_context && complex_context;
@@ -408,9 +421,6 @@ impl Analyzer {
                 let opportunity = break_opportunity(offset, mandatory, wraps, tab);
                 analysis.break_opportunities.extend(opportunity);
             }
-            if grapheme_start {
-                after_hangul_cluster = hangul;
-            }
             after_complex_context = complex_context;
             after_tab = character == '\t' || with_tab;
             let next = characters.peek().map(|&(_, next)| next);
@@ -419,9 +429,16 @@ impl Analyzer {
             }
 
             if grapheme_start {
-                analysis.mark_grapheme_boundary(offset, with_tab && is_mark(character));
+                after_hangul_cluster = hangul;
+                analysis.mark_grapheme_boundary(offset);
+                tab_cluster = joins_tab.then_some(offset);
                 cluster_start = offset;
                 cluster_has_script = false;
+            }
+            if let Some(cluster) = tab_cluster
+                && is_mark(character)
+            {
+                analysis.keep_with_tab(cluster);
             }
             let script = info.map_or(Script::Unknown, |info| info.script);
             let code = (!cluster_has_script
@@ -435,13 +452,7 @@ impl Analyzer {
             );
 
             let level = levels.get(index).map_or(0, |level| level.to_u8());
-            match analysis.level_runs.last_mut() {
-                Some(run) if run.level == level || !grapheme_start => run.range.end = end,
-                _ => analysis.level_runs.push(LevelRun {
-                    range: offset..end,
-                    level,
-                }),
-            }
+            analysis.add_to_level_runs(offset..end, level, grapheme_start);
             index += 1;
         }
     }
