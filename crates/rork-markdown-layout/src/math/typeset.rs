@@ -3,6 +3,9 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
+use icu_properties::CodePointMapData;
+use icu_properties::props::GeneralCategory;
+
 use read_fonts::tables::math::MathConstant;
 use rork_markdown_math::{
     Atom, Class, Dimension, Formula, Item, ItemKind, Limits, MathList, Mode, Nucleus, Phantom,
@@ -356,9 +359,9 @@ impl Typesetter<'_> {
     /// math axis, as rule 13 of Appendix G asks. Rule 13 turns it into a box that is no longer a
     /// character, so its scripts shift by the baseline drops.
     ///
-    /// A symbol that shapes to one glyph sits at its origin in a box of its own advance, as
-    /// `XeTeX`'s `char_box` makes it. Shaping alone would move a combining mark that starts the
-    /// text right until its ink starts at the pen, as Core Text does at the start of a line.
+    /// A combining mark that shapes to one glyph sits at its origin in a box of its own advance,
+    /// as `XeTeX`'s `char_box` makes it. Shaping alone would move the mark right until its ink
+    /// starts at the pen, as Core Text does at the start of a line.
     fn symbol(
         &mut self,
         symbol: Symbol,
@@ -372,7 +375,9 @@ impl Typesetter<'_> {
             text.push('\u{338}');
         }
         let mut character = self.text(&text, &[(0, source)], style.size(), false)?;
-        if let [placed] = character.glyphs.as_slice() {
+        if let [placed] = character.glyphs.as_slice()
+            && is_combining_mark(symbol.styled_character())
+        {
             let glyph = placed.glyph.id;
             self.set_glyph(&mut character, glyph, style.size());
         }
@@ -393,7 +398,7 @@ impl Typesetter<'_> {
     }
 
     /// Replaces the one glyph of an operator's character box with its first variant at least as
-    /// tall as `DisplayOperatorMinHeight`.
+    /// tall as `DisplayOperatorMinHeight`, or its largest variant when none is.
     fn enlarge(&self, character: &mut MathBox, style: MathStyle) {
         let [placed] = character.glyphs.as_slice() else {
             return;
@@ -692,6 +697,14 @@ fn script_style(style: Style) -> Style {
         Style::Display | Style::Text => Style::Script,
         Style::Script | Style::ScriptScript => Style::ScriptScript,
     }
+}
+
+/// Returns whether `character` is a nonspacing or enclosing mark.
+fn is_combining_mark(character: char) -> bool {
+    matches!(
+        CodePointMapData::<GeneralCategory>::new().get(character),
+        GeneralCategory::NonspacingMark | GeneralCategory::EnclosingMark
+    )
 }
 
 /// Returns whether an item is a prime without scripts, as `'` makes, crossed out or not, as the

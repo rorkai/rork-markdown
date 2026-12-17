@@ -1,23 +1,28 @@
 //! Draws the math module's layout of formulas over where WebKit draws them, as an SVG image for
 //! review.
 //!
-//! Each row shows a formula's source and its layout at 48 points to the em. The module's glyphs
-//! are black, its box is gray with the baseline through it, and a red bar marks the origin of
-//! each glyph that WebKit draws, from the top to the bottom of the ink of the glyph's token, as
-//! the reference file that `make math-references` writes records it.
+//! Each row shows a formula's source and its layout at the size that the browser measures, drawn at
+//! 48 pixels to the em, so lengths in absolute units such as `1cm` keep their share of the em that
+//! the browser gives them. The module's glyphs are black, its box is gray with the baseline through
+//! it, and a red bar marks the origin of each glyph that WebKit draws, from the top to the bottom
+//! of the ink of the glyph's token, as the reference file that `make math-references` writes
+//! records it.
 
 use std::fmt::Write as _;
 use std::fs;
 
 use read_fonts::model::glyph::outline::{DrawMemory, DrawOptions, SvgSink};
 use read_fonts::types::GlyphId;
-use rork_markdown_layout::math::FormulaLayout;
+use rork_markdown_layout::math::{FormulaLayout, MathGlyph};
 use rork_markdown_math::{Formula, Mode};
 
 use crate::math_font::{self, MathFontFile};
 
 /// The size of an em in the image, in its pixels.
 const EM: f32 = 48.0;
+
+/// The point size at which `make math-references` measures each formula.
+const REFERENCE_SIZE: f32 = 1000.0;
 
 /// The width of the column that holds each formula's source.
 const LABEL_WIDTH: f32 = 560.0;
@@ -55,8 +60,9 @@ pub fn run(
         let formula = formula(line)?;
         let layout = font
             .math
-            .lay_out(&formula, EM)
+            .lay_out(&formula, REFERENCE_SIZE)
             .map_err(|error| format!("{line} cannot be laid out: {error}"))?;
+        let layout = scaled(layout, EM / REFERENCE_SIZE);
         let reference = references
             .iter()
             .find(|(source, _)| source == line)
@@ -128,6 +134,25 @@ fn parse_references(text: &str) -> Result<Vec<(String, Reference)>, String> {
     Ok(references)
 }
 
+/// Returns `layout` with its box and glyph positions multiplied by `factor`.
+fn scaled(layout: FormulaLayout, factor: f32) -> FormulaLayout {
+    FormulaLayout {
+        width: layout.width * factor,
+        height: layout.height * factor,
+        depth: layout.depth * factor,
+        glyphs: layout
+            .glyphs
+            .into_iter()
+            .map(|glyph| MathGlyph {
+                x: glyph.x * factor,
+                y: glyph.y * factor,
+                advance: glyph.advance * factor,
+                ..glyph
+            })
+            .collect(),
+    }
+}
+
 /// Draws one row, and returns it with its height and width.
 fn row(
     font: &MathFontFile,
@@ -172,7 +197,9 @@ fn row(
         outline
             .draw(&DrawOptions::new(), DrawMemory::default(), &mut sink)
             .map_err(|error| format!("glyph {} cannot be drawn: {error}", glyph.id))?;
-        let scale = f64::from(font.math.point_size(EM, glyph.size)) / font.units_per_em;
+        let scale =
+            f64::from(font.math.point_size(REFERENCE_SIZE, glyph.size) * EM / REFERENCE_SIZE)
+                / font.units_per_em;
         let color = if glyph.error { "#c00000" } else { "black" };
         write!(
         row,
