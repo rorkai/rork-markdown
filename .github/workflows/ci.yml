@@ -10,10 +10,56 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Select checks
+    runs-on: ubuntu-24.04
+    outputs:
+      android: ${{ steps.paths.outputs.android }}
+      rust: ${{ steps.paths.outputs.rust }}
+      ios: ${{ steps.paths.outputs.ios }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Select checks from the merge diff
+        id: paths
+        env:
+          BEFORE: ${{ github.event.before }}
+        shell: bash
+        run: |
+          android=false
+          rust=false
+          ios=false
+          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
+            BEFORE=HEAD^1
+          fi
+          if git rev-parse --verify --quiet "$BEFORE^{commit}"; then
+            git diff --name-only --no-renames -z "$BEFORE" HEAD > "$RUNNER_TEMP/paths"
+            while IFS= read -r -d '' file; do
+              case "$file" in
+                docs/*|.typos.toml|.swift-format|README.md|CONTRIBUTING.md|SECURITY.md|AGENTS.md|CLAUDE.md) ;;
+                android/*) android=true ;;
+                ios/*|Package.swift) ios=true ;;
+                crates/*|LICENSE|NOTICE|Cargo.*|.cargo/*|rust-toolchain.toml) rust=true; ios=true ;;
+                xtask/*|clippy.toml) rust=true ;;
+                fixtures/patches/*) android=true; rust=true; ios=true ;;
+                fixtures/*) rust=true; ios=true ;;
+                *) android=true; rust=true; ios=true ;;
+              esac
+            done < "$RUNNER_TEMP/paths"
+          else
+            android=true
+            rust=true
+            ios=true
+          fi
+          printf 'android=%s\nrust=%s\nios=%s\n' "$android" "$rust" "$ios" >> "$GITHUB_OUTPUT"
+
   lint:
     name: Lint
     runs-on: xcode-27
@@ -52,6 +98,8 @@ jobs:
         run: make check-panics
 
   rust:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     name: Rust
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -70,6 +118,8 @@ jobs:
         run: make check-rust
 
   android:
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
     name: Android
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -90,12 +140,16 @@ jobs:
         run: make check-android
 
   test:
-    name: Test on iOS ${{ matrix.ios }}
+    needs: changes
+    if: needs.changes.outputs.ios == 'true'
+    name: ${{ matrix.suite }} on iOS ${{ matrix.ios }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
+        suite: [Tests, Integration]
+        ios: ["26.5", "27.2"]
         include:
           - runner: macos-26
             xcode: "26.6"
@@ -112,7 +166,19 @@ jobs:
         with:
           persist-credentials: false
       - name: Show the Xcode version
-        run: xcodebuild -version
+        id: build
+        shell: bash
+        run: |
+          xcodebuild -version | tee "$RUNNER_TEMP/inputs"
+          git ls-files --stage -- ':(glob)**/.gitattributes' .cargo Cargo.toml Cargo.lock crates rust-toolchain.toml ios/CRorkMarkdown Makefile LICENSE NOTICE xtask/Cargo.toml >> "$RUNNER_TEMP/inputs"
+          key=$(shasum -a 256 < "$RUNNER_TEMP/inputs" | cut -d ' ' -f1)
+          echo "key=xcframework-${{ runner.arch }}-$key" >> "$GITHUB_OUTPUT"
+      - name: Restore the core
+        id: core
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .build/xcframework/CRorkMarkdown.xcframework
+          key: ${{ steps.build.outputs.key }}
       - name: Find the iPhone 17 simulator
         run: |
           runtime="com.apple.CoreSimulator.SimRuntime.iOS-${IOS//./-}"
@@ -128,33 +194,49 @@ jobs:
           echo "DESTINATION=platform=iOS Simulator,id=$udid" >> "$GITHUB_ENV"
           echo "SIMULATOR=$udid" >> "$GITHUB_ENV"
       - name: Install the pinned Rust toolchain
+        if: matrix.suite == 'Integration' || steps.core.outputs.cache-hit != 'true'
         run: rustup toolchain install
       - name: Build the core
+        if: steps.core.outputs.cache-hit != 'true'
         run: make xcframework
+      - name: Save the core
+        if: matrix.suite == 'Tests' && steps.core.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .build/xcframework/CRorkMarkdown.xcframework
+          key: ${{ steps.build.outputs.key }}
       - name: Build the documentation
+        if: matrix.suite == 'Integration'
         run: make -o xcframework docs
       - name: Build the tests
+        if: matrix.suite == 'Tests'
         run: make -o xcframework test-build
       - name: Build the C ABI check
+        if: matrix.suite == 'Integration'
         run: make -o xcframework check-abi-build
       - name: Install cbindgen
+        if: matrix.suite == 'Integration'
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           version: 2026.11.14
           install_args: cargo:cbindgen
       - name: Build the app that links the core next to a second Rust library
+        if: matrix.suite == 'Integration'
         run: make -o xcframework check-link-build
         env:
           MISE_EXEC_AUTO_INSTALL: "false"
       - name: Build the benchmark app
+        if: matrix.suite == 'Integration'
         run: make -o xcframework benchmark-build
       - name: Build the demo app
+        if: matrix.suite == 'Integration'
         run: make -o xcframework demo-build
       - name: Boot the iPhone 17 simulator
         run: |
           xcrun simctl bootstatus "$SIMULATOR" -b
           echo "The iPhone 17 simulator on iOS $IOS finished booting after $SECONDS seconds."
       - name: Test
+        if: matrix.suite == 'Tests'
         id: test
         run: make -o test-build test TEST_RESULTS="$RUNNER_TEMP/test-results/tests.xcresult"
       - name: Show why the tests failed
@@ -175,6 +257,31 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - name: Stream the shared documents through the C ABI
+        if: matrix.suite == 'Integration'
         run: make -o check-abi-build check-abi
       - name: Link the core next to a second Rust library
+        if: matrix.suite == 'Integration'
         run: make -o check-link-build check-link
+
+  ios:
+    name: Test on iOS ${{ matrix.ios }}
+    needs: [changes, test]
+    if: always()
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        ios: ["26.5", "27.2"]
+    steps:
+      - name: Require both suites on both versions for iOS changes
+        env:
+          SELECTION: ${{ needs.changes.result }}
+          REQUIRED: ${{ needs.changes.outputs.ios }}
+          RESULT: ${{ needs.test.result }}
+        run: |
+          test "$SELECTION" = success
+          case "$REQUIRED" in
+            true) test "$RESULT" = success ;;
+            false) test "$RESULT" = skipped ;;
+            *) exit 1 ;;
+          esac

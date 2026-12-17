@@ -1,0 +1,586 @@
+package import UIKit
+
+/// One line group of a paragraph's display list, read in place from its bytes.
+///
+/// `docs/DisplayList.md` specifies the format. Creating a line group runs every check of the
+/// format in the order the specification gives and throws the first that fails, so the readers in
+/// every language reject a broken line group with the same check. Positions are in points from the
+/// paragraph's top left corner, with y growing down. Text ranges count UTF-16 code units of the
+/// paragraph's rendered text from the start of the paragraph.
+package struct LineGroup: Sendable {
+    /// One line of the paragraph, or the part of a line that this line group holds.
+    package struct Line: Equatable, Sendable {
+        /// The top of the line box.
+        package var top: Float
+
+        /// The height of the line box, at least 0.
+        package var height: Float
+
+        /// The baseline, on which the glyphs of the line's runs sit.
+        package var baseline: Float
+
+        /// The top of what the line's glyphs cover, which can lie above the line box.
+        package var inkTop: Float
+
+        /// The bottom of what the line's glyphs cover, which can lie below the line box.
+        package var inkBottom: Float
+
+        /// The left edge of the line's content, without the whitespace at the line's logical end.
+        package var left: Float
+
+        /// The right edge of the line's content, without the whitespace at the line's logical end.
+        package var right: Float
+
+        /// The line's text range.
+        package var textRange: Range<Int>
+
+        /// The indices of the line's runs in the line group, in visual order.
+        package var runIndices: Range<Int>
+
+        /// The paragraph's direction.
+        package var writingDirection: NSWritingDirection
+    }
+
+    /// A run of glyphs that share a font instance, a text style and a bidi level.
+    package struct Run: Equatable, Sendable {
+        /// The index of the font instance in the core's shared font state.
+        package var fontInstance: UInt16
+
+        /// The index of the text style in the theme.
+        package var textStyle: UInt16
+
+        /// The bidi level, at most 126, which is even for left to right and odd for right to left.
+        package var bidiLevel: UInt8
+
+        /// Whether the run has a vertical offset for each of its glyphs.
+        package var hasVerticalOffsets: Bool
+
+        /// Whether the run's glyphs are color glyphs, which draw in their own colors.
+        ///
+        /// A run holds only color glyphs or only outline glyphs. Apple Color Emoji also has outline
+        /// glyphs, which draw in the text color.
+        package var hasColorGlyphs: Bool
+
+        /// The run's text range, at least one code unit long.
+        package var textRange: Range<Int>
+
+        /// The x of the run's left edge.
+        package var x: Float
+
+        /// The run's width from its left edge to its right edge.
+        package var advance: Float
+
+        /// The indices of the run's glyphs in the line group, in visual order.
+        package var glyphIndices: Range<Int>
+
+        /// The indices of the run's vertical offsets in the line group.
+        ///
+        /// The range is empty if the run has no vertical offsets.
+        package var verticalOffsetIndices: Range<Int>
+    }
+
+    /// One glyph of a run.
+    package struct Glyph: Equatable, Sendable {
+        /// The glyph's identifier in the run's font.
+        package var id: CGGlyph
+
+        /// The start of the glyph's cluster, counted from the start of the run's text range.
+        package var cluster: UInt16
+
+        /// The x of the glyph's origin from the run's left edge.
+        package var x: Float
+    }
+
+    /// A rectangle that draws a background or a line, such as an underline.
+    package struct Rectangle: Equatable, Sendable {
+        /// What a rectangle draws.
+        package enum Kind: Equatable, Hashable, Sendable {
+            /// A background, which draws before the glyphs, such as the background of inline code.
+            case background
+
+            /// An underline, which draws after the glyphs and breaks around their ink.
+            case underline
+
+            /// A strikethrough, which draws after the glyphs.
+            case strikethrough
+
+            /// A rule, which draws after the glyphs, such as the rule beside a quote.
+            case rule
+
+            /// A kind that a newer minor version defines, which a renderer skips.
+            ///
+            /// Reading never gives a byte from 1 to 4 here, because those name the kinds above.
+            case unknown(UInt8)
+
+            init(_ byte: UInt8) {
+                switch byte {
+                case 1: self = .background
+                case 2: self = .underline
+                case 3: self = .strikethrough
+                case 4: self = .rule
+                default: self = .unknown(byte)
+                }
+            }
+        }
+
+        /// What the rectangle draws.
+        package var kind: Kind
+
+        /// The index of the rectangle's color role in the theme.
+        package var colorRole: UInt16
+
+        /// The rectangle in the paragraph's coordinates, with a width and height of at least 0.
+        package var frame: CGRect
+    }
+
+    /// The major version of the format that this reader reads.
+    package static let majorVersion: UInt16 = 1
+
+    /// The most lines that a line group holds.
+    package static let maximumLineCount = 32
+
+    /// The most glyphs that a line group holds.
+    package static let maximumGlyphCount = 4096
+
+    /// The highest bidi level that a run can resolve to.
+    package static let maximumBidiLevel: UInt8 = 126
+
+    private static let headerLength = 48
+    private static let lineLength = 48
+    private static let runLength = 32
+    private static let glyphLength = 8
+    private static let verticalOffsetLength = 4
+    private static let rectangleLength = 20
+
+    /// The line group's bytes.
+    package let bytes: [UInt8]
+
+    /// The minor version of the format that the line group was written with.
+    ///
+    /// It can be newer than the version that this reader knows.
+    package let minorVersion: UInt16
+
+    /// Whether the first line continues the last line of the previous line group.
+    package let continuesFromPrevious: Bool
+
+    /// Whether the last line continues into the next line group.
+    package let continuesIntoNext: Bool
+
+    /// A y at or above the top of every line's box and ink and of every rectangle.
+    package let top: Float
+
+    /// A y at or below the bottom of every line's box and ink and of every rectangle.
+    package let bottom: Float
+
+    /// The number of lines, at most ``maximumLineCount``.
+    package let lineCount: Int
+
+    /// The number of runs, at most ``glyphCount`` because every run holds at least one glyph.
+    package let runCount: Int
+
+    /// The number of glyphs, at most ``maximumGlyphCount``.
+    package let glyphCount: Int
+
+    /// The number of vertical offsets, one for each glyph of every run that has them.
+    package let verticalOffsetCount: Int
+
+    /// The number of rectangles, which can be 0.
+    package let rectangleCount: Int
+
+    private let linesStart: Int
+    private let runsStart: Int
+    private let glyphsStart: Int
+    private let verticalOffsetsStart: Int
+    private let rectanglesStart: Int
+
+    /// Reads a line group after checking every rule of the format.
+    ///
+    /// - Parameter bytes: The line group's bytes.
+    /// - Throws: The first check that the bytes fail, in the order that `docs/DisplayList.md`
+    ///   gives.
+    package init(bytes: [UInt8]) throws(LineGroupError) {
+        guard bytes.count >= Self.headerLength else {
+            throw .short
+        }
+        guard bytes[0..<4].elementsEqual("RMDL".utf8) else {
+            throw .magic
+        }
+        guard Self.uint16(in: bytes, at: 4) == Self.majorVersion else {
+            throw .version
+        }
+        let headerLength = Int(Self.uint32(in: bytes, at: 8))
+        guard headerLength >= Self.headerLength, headerLength.isMultiple(of: 4),
+            headerLength <= bytes.count
+        else {
+            throw .headerLength
+        }
+        let counts = stride(from: 16, to: 36, by: 4).map { Int(Self.uint32(in: bytes, at: $0)) }
+        let lengths = [
+            Self.lineLength, Self.runLength, Self.glyphLength, Self.verticalOffsetLength,
+            Self.rectangleLength,
+        ]
+        var starts = [headerLength]
+        for (count, length) in zip(counts, lengths) {
+            let (size, sizeOverflows) = count.multipliedReportingOverflow(by: length)
+            let (end, endOverflows) = starts[starts.count - 1].addingReportingOverflow(size)
+            guard !sizeOverflows, !endOverflows else {
+                throw .length
+            }
+            starts.append(end)
+        }
+        guard Int(Self.uint32(in: bytes, at: 12)) == bytes.count, starts[5] == bytes.count else {
+            throw .length
+        }
+        guard counts[0] <= Self.maximumLineCount, counts[2] <= Self.maximumGlyphCount else {
+            throw .limit
+        }
+        self.bytes = bytes
+        minorVersion = Self.uint16(in: bytes, at: 6)
+        let flags = Self.uint32(in: bytes, at: 36)
+        continuesFromPrevious = flags & 1 != 0
+        continuesIntoNext = flags & 2 != 0
+        top = Self.float(in: bytes, at: 40)
+        bottom = Self.float(in: bytes, at: 44)
+        lineCount = counts[0]
+        runCount = counts[1]
+        glyphCount = counts[2]
+        verticalOffsetCount = counts[3]
+        rectangleCount = counts[4]
+        linesStart = starts[0]
+        runsStart = starts[1]
+        glyphsStart = starts[2]
+        verticalOffsetsStart = starts[3]
+        rectanglesStart = starts[4]
+        try checkFloats()
+        try checkLineRuns()
+        try checkLineText()
+        try checkRunGlyphs()
+        try checkRunVerticalOffsets()
+        try checkRunText()
+        try checkClusters()
+        try checkBounds()
+    }
+
+    /// The lines in order from the top.
+    package var lines: some RandomAccessCollection<Line> {
+        (0..<lineCount).lazy.map { line(at: $0) }
+    }
+
+    /// The rectangles in the order that the line group stores them.
+    ///
+    /// A renderer draws backgrounds before the glyphs and the other kinds after them, whatever
+    /// their order here.
+    package var rectangles: some RandomAccessCollection<Rectangle> {
+        (0..<rectangleCount).lazy.map { rectangle(at: $0) }
+    }
+
+    /// Returns a line.
+    ///
+    /// - Parameter index: The line's index, less than ``lineCount``.
+    /// - Returns: The line at `index`, counted from the top.
+    package func line(at index: Int) -> Line {
+        let start = linesStart + index * Self.lineLength
+        let textStart = Int(uint32(at: start + 28))
+        let firstRun = Int(uint32(at: start + 36))
+        return Line(
+            top: float(at: start),
+            height: float(at: start + 4),
+            baseline: float(at: start + 8),
+            inkTop: float(at: start + 12),
+            inkBottom: float(at: start + 16),
+            left: float(at: start + 20),
+            right: float(at: start + 24),
+            textRange: textStart..<(textStart + Int(uint32(at: start + 32))),
+            runIndices: firstRun..<(firstRun + Int(uint32(at: start + 40))),
+            writingDirection: bytes[start + 44] == 1 ? .rightToLeft : .leftToRight
+        )
+    }
+
+    /// Returns a run.
+    ///
+    /// - Parameter index: The run's index, less than ``runCount``.
+    /// - Returns: The run at `index`. A line's ``Line/runIndices`` give the indices of its runs.
+    package func run(at index: Int) -> Run {
+        let start = runsStart + index * Self.runLength
+        let flags = bytes[start + 5]
+        let hasVerticalOffsets = flags & 1 != 0
+        let textStart = Int(uint32(at: start + 16))
+        let firstGlyph = Int(uint32(at: start + 20))
+        let glyphCount = Int(uint32(at: start + 24))
+        let firstVerticalOffset = hasVerticalOffsets ? Int(uint32(at: start + 28)) : 0
+        let verticalOffsetCount = hasVerticalOffsets ? glyphCount : 0
+        return Run(
+            fontInstance: uint16(at: start),
+            textStyle: uint16(at: start + 2),
+            bidiLevel: bytes[start + 4],
+            hasVerticalOffsets: hasVerticalOffsets,
+            hasColorGlyphs: flags & 2 != 0,
+            textRange: textStart..<(textStart + Int(uint16(at: start + 6))),
+            x: float(at: start + 8),
+            advance: float(at: start + 12),
+            glyphIndices: firstGlyph..<(firstGlyph + glyphCount),
+            verticalOffsetIndices: firstVerticalOffset..<(firstVerticalOffset + verticalOffsetCount)
+        )
+    }
+
+    /// Returns a glyph.
+    ///
+    /// - Parameter index: The glyph's index, less than ``glyphCount``.
+    /// - Returns: The glyph at `index`. A run's ``Run/glyphIndices`` give the indices of its
+    ///   glyphs.
+    package func glyph(at index: Int) -> Glyph {
+        let start = glyphsStart + index * Self.glyphLength
+        return Glyph(id: uint16(at: start), cluster: uint16(at: start + 2), x: float(at: start + 4))
+    }
+
+    /// Returns how far a glyph moves down from the baseline.
+    ///
+    /// - Parameter index: The vertical offset's index, less than ``verticalOffsetCount``.
+    /// - Returns: The offset in points. A run's ``Run/verticalOffsetIndices`` give the indices of
+    ///   its glyphs' offsets, in the order of its glyphs.
+    package func verticalOffset(at index: Int) -> Float {
+        float(at: verticalOffsetsStart + index * Self.verticalOffsetLength)
+    }
+
+    /// Returns a rectangle.
+    ///
+    /// - Parameter index: The rectangle's index, less than ``rectangleCount``.
+    /// - Returns: The rectangle at `index`, in the order that the line group stores them.
+    package func rectangle(at index: Int) -> Rectangle {
+        let start = rectanglesStart + index * Self.rectangleLength
+        return Rectangle(
+            kind: Rectangle.Kind(bytes[start]),
+            colorRole: uint16(at: start + 2),
+            frame: CGRect(
+                x: CGFloat(float(at: start + 4)),
+                y: CGFloat(float(at: start + 8)),
+                width: CGFloat(float(at: start + 12)),
+                height: CGFloat(float(at: start + 16))
+            )
+        )
+    }
+
+    private func checkFloats() throws(LineGroupError) {
+        var offsets = [40, 44]
+        for line in 0..<lineCount {
+            offsets += (0..<7).map { linesStart + line * Self.lineLength + $0 * 4 }
+        }
+        for run in 0..<runCount {
+            offsets += [8, 12].map { runsStart + run * Self.runLength + $0 }
+        }
+        offsets += (0..<glyphCount).map { glyphsStart + $0 * Self.glyphLength + 4 }
+        offsets += (0..<verticalOffsetCount).map {
+            verticalOffsetsStart + $0 * Self.verticalOffsetLength
+        }
+        for rectangle in 0..<rectangleCount {
+            offsets += (1..<5).map { rectanglesStart + rectangle * Self.rectangleLength + $0 * 4 }
+        }
+        guard offsets.allSatisfy({ float(at: $0).isFinite }) else {
+            throw .float
+        }
+    }
+
+    private func checkLineRuns() throws(LineGroupError) {
+        var next = 0
+        for index in 0..<lineCount {
+            let runs = rawRange(at: linesStart + index * Self.lineLength + 36)
+            guard runs.first == next, let end = runs.end, end <= runCount else {
+                throw .lineRuns
+            }
+            next = end
+        }
+        guard next == runCount else {
+            throw .lineRuns
+        }
+    }
+
+    private func checkLineText() throws(LineGroupError) {
+        var previousEnd: UInt64 = 0
+        for index in 0..<lineCount {
+            let start = linesStart + index * Self.lineLength
+            let textStart = UInt64(uint32(at: start + 28))
+            guard bytes[start + 44] <= 1, textStart >= previousEnd else {
+                throw .lineText
+            }
+            previousEnd = textStart + UInt64(uint32(at: start + 32))
+        }
+    }
+
+    private func checkRunGlyphs() throws(LineGroupError) {
+        var next = 0
+        for index in 0..<runCount {
+            let glyphs = rawRange(at: runsStart + index * Self.runLength + 20)
+            guard glyphs.count > 0, glyphs.first == next, let end = glyphs.end, end <= glyphCount
+            else {
+                throw .runGlyphs
+            }
+            next = end
+        }
+        guard next == glyphCount else {
+            throw .runGlyphs
+        }
+    }
+
+    private func checkRunVerticalOffsets() throws(LineGroupError) {
+        var next = 0
+        for index in 0..<runCount {
+            let start = runsStart + index * Self.runLength
+            guard bytes[start + 5] & 1 != 0 else {
+                continue
+            }
+            let first = Int(uint32(at: start + 28))
+            let (end, overflows) = first.addingReportingOverflow(Int(uint32(at: start + 24)))
+            guard first == next, !overflows, end <= verticalOffsetCount else {
+                throw .runOffsets
+            }
+            next = end
+        }
+        guard next == verticalOffsetCount else {
+            throw .runOffsets
+        }
+    }
+
+    private func checkRunText() throws(LineGroupError) {
+        for line in lines {
+            for index in line.runIndices {
+                let run = run(at: index)
+                guard !run.textRange.isEmpty, line.textRange.contains(run.textRange.lowerBound),
+                    run.textRange.upperBound <= line.textRange.upperBound,
+                    run.bidiLevel <= Self.maximumBidiLevel
+                else {
+                    throw .runText
+                }
+            }
+        }
+    }
+
+    private func checkClusters() throws(LineGroupError) {
+        for index in 0..<runCount {
+            let run = run(at: index)
+            guard run.glyphIndices.allSatisfy({ Int(glyph(at: $0).cluster) < run.textRange.count })
+            else {
+                throw .cluster
+            }
+        }
+    }
+
+    private func checkBounds() throws(LineGroupError) {
+        for line in lines {
+            let lineTop = min(line.top, line.inkTop)
+            let lineBottom = max(line.top + line.height, line.inkBottom)
+            guard line.height >= 0, line.inkTop <= line.inkBottom, lineTop >= top,
+                lineBottom <= bottom
+            else {
+                throw .bounds
+            }
+        }
+        for index in 0..<rectangleCount {
+            let start = rectanglesStart + index * Self.rectangleLength
+            let y = float(at: start + 8)
+            let width = float(at: start + 12)
+            let height = float(at: start + 16)
+            guard width >= 0, height >= 0, y >= top, y + height <= bottom else {
+                throw .bounds
+            }
+        }
+    }
+
+    private func rawRange(at offset: Int) -> (first: Int, count: Int, end: Int?) {
+        let first = Int(uint32(at: offset))
+        let count = Int(uint32(at: offset + 4))
+        let (end, overflows) = first.addingReportingOverflow(count)
+        return (first, count, overflows ? nil : end)
+    }
+
+    private func uint16(at offset: Int) -> UInt16 {
+        Self.uint16(in: bytes, at: offset)
+    }
+
+    private func uint32(at offset: Int) -> UInt32 {
+        Self.uint32(in: bytes, at: offset)
+    }
+
+    private func float(at offset: Int) -> Float {
+        Self.float(in: bytes, at: offset)
+    }
+
+    private static func uint16(in bytes: [UInt8], at offset: Int) -> UInt16 {
+        UInt16(bytes[offset]) | UInt16(bytes[offset + 1]) << 8
+    }
+
+    private static func uint32(in bytes: [UInt8], at offset: Int) -> UInt32 {
+        (0..<4).reduce(0) { $0 | UInt32(bytes[offset + $1]) << (8 * $1) }
+    }
+
+    private static func float(in bytes: [UInt8], at offset: Int) -> Float {
+        Float(bitPattern: uint32(in: bytes, at: offset))
+    }
+}
+
+/// The check of the display list format that a line group fails.
+///
+/// `docs/DisplayList.md` defines each check. A reader in any language reports the same check for
+/// the same bytes.
+package enum LineGroupError: Error, Equatable, Sendable {
+    /// The bytes are fewer than 48.
+    case short
+
+    /// The first four bytes are not `RMDL`.
+    case magic
+
+    /// The major version is not 1.
+    case version
+
+    /// The header's length is less than 48, is not a multiple of 4, or is more than the bytes.
+    case headerLength
+
+    /// The line group's length differs from the number of bytes or from what the counts give.
+    case length
+
+    /// The line group holds more than 32 lines or more than 4,096 glyphs.
+    case limit
+
+    /// A float is not finite.
+    case float
+
+    /// A line's runs do not follow the previous line's runs, or the lines miss a run.
+    case lineRuns
+
+    /// A line's text starts before the previous line's ends, or its direction is unknown.
+    case lineText
+
+    /// A run has no glyph, its glyphs do not follow the previous run's, or the runs miss a glyph.
+    case runGlyphs
+
+    /// A run's vertical offsets do not follow the previous run's, or the runs miss one.
+    case runOffsets
+
+    /// A run's text range is empty or outside its line's, or its bidi level is above 126.
+    case runText
+
+    /// A glyph's cluster starts at or after the end of its run's text range.
+    case cluster
+
+    /// The header's top or bottom does not contain a line or a rectangle, or a size is negative.
+    case bounds
+
+    /// The check's name in `docs/DisplayList.md`, such as `header-length`.
+    package var name: String {
+        switch self {
+        case .short: "short"
+        case .magic: "magic"
+        case .version: "version"
+        case .headerLength: "header-length"
+        case .length: "length"
+        case .limit: "limit"
+        case .float: "float"
+        case .lineRuns: "line-runs"
+        case .lineText: "line-text"
+        case .runGlyphs: "run-glyphs"
+        case .runOffsets: "run-offsets"
+        case .runText: "run-text"
+        case .cluster: "cluster"
+        case .bounds: "bounds"
+        }
+    }
+}

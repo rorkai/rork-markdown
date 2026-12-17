@@ -81,7 +81,14 @@ fn spaced_glyphs(first_id: u16, count: u16, advance: f32) -> Vec<Glyph> {
 
 fn one_line() -> LineGroupContents {
     LineGroupContents {
-        lines: vec![line(0.0, 22.0, 17.0, (0.0, 90.0), (0, 12), (0, 1))],
+        lines: vec![line(
+            0.0,
+            22.0,
+            16.0 + 9.0 / 128.0,
+            (0.0, 90.0),
+            (0, 12),
+            (0, 1),
+        )],
         runs: vec![run(0, (0, 12), 0.0, 90.0, (0, 12))],
         glyphs: spaced_glyphs(40, 12, 7.5),
         ..LineGroupContents::default()
