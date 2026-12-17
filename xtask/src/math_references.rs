@@ -12,10 +12,13 @@
 //! element. Each token element that draws characters, such as an `mi` or an `mo`, follows with a
 //! `glyph` line for each of its characters and then an `ink` line. A `glyph` line holds the
 //! character's code point, the x of its origin from the left edge of the box and its font size.
-//! An `ink` line holds the top and the bottom of the token's box, measured downward from the
-//! formula's baseline, which WebKit fits to the token's ink and for some tokens stretches to the
-//! baseline. Every length is in ems of the formula's font
-//! size. The invisible operators U+2061 to U+2064 draw nothing, so they have no line.
+//! The origin is the left of the token's box, after an operator's `lspace` when the browser draws
+//! that space inside the box, as WebKit and Gecko do and Chromium does not (2026-12-17). An `ink`
+//! line holds the top and the bottom of the token's box, measured downward from the formula's
+//! baseline. WebKit fits that box to the token's ink and for some tokens stretches it to the
+//! baseline, and Gecko stretches it over the font's ascent and descent around the baseline. Every
+//! length is in ems of the formula's font size. The invisible operators U+2061 to U+2064 draw
+//! nothing, so they have no line.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -39,9 +42,24 @@ const SCRIPT: &str = r"
 const lines = [];
 const em = parseFloat(getComputedStyle(document.body).fontSize);
 const number = (value) => (value / em).toFixed(4);
+const spaceInBox = (() => {
+  const widths = ['0em', '1em'].map((lspace) => {
+    const math = document.createElementNS('http://www.w3.org/1998/Math/MathML', 'math');
+    const operator = document.createElementNS('http://www.w3.org/1998/Math/MathML', 'mo');
+    operator.setAttribute('lspace', lspace);
+    operator.setAttribute('rspace', '0em');
+    operator.textContent = '+';
+    math.append(operator);
+    document.body.append(math);
+    const width = operator.getBoundingClientRect().width;
+    math.remove();
+    return width;
+  });
+  return widths[1] - widths[0] > em / 2;
+})();
 const leading = (token, size) => {
   const space = token.localName === 'mo' ? token.getAttribute('lspace') : null;
-  if (space === null || space === '0') {
+  if (!spaceInBox || space === null || space === '0') {
     return 0;
   }
   if (!space.endsWith('em')) {

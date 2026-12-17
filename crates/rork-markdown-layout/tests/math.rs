@@ -14,6 +14,11 @@
 //! Every difference beyond 0.002 em has to be a line of `tests/math/differences.txt`, which gives
 //! its size and a [`Reason`] where TeX's rules, which the module follows, and MathML Core's as
 //! WebKit applies them place the glyph differently.
+//!
+//! `tests/math/gecko.txt` and `tests/math/chromium.txt` record the same measurements in Gecko and
+//! Chromium. The module is not held to them, but the report of a difference from WebKit that
+//! `differences.txt` does not list gives theirs beside it, so whoever lists it sees whether the
+//! other engines draw the glyph as WebKit does.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -78,6 +83,65 @@ impl Reason {
     }
 }
 
+/// A browser engine whose drawing of the formulas `make math-references` records.
+#[derive(Clone, Copy, Debug)]
+enum Engine {
+    /// WebKit, build 2405 of Playwright 1.66.0, which fits the box of a token to its ink and for
+    /// some tokens stretches it to the baseline.
+    WebKit,
+    /// Gecko, build 1586 of Playwright 1.66.0, which stretches the box of a token over the font's
+    /// ascent and descent around the baseline of each of its glyphs.
+    Gecko,
+    /// Chromium, the headless shell build 1259 of Playwright 1.66.0, whose box of a token covers
+    /// neither the ink of the glyph it draws nor the font's ascent and descent, as its box of 𝑓
+    /// ends on the baseline though the glyph descends below it (2026-12-17).
+    Chromium,
+}
+
+impl Engine {
+    /// Every engine, WebKit first.
+    const ALL: [Self; 3] = [Self::WebKit, Self::Gecko, Self::Chromium];
+
+    /// Returns the name of the file of `tests/math` that holds the engine's measurements.
+    fn file(self) -> &'static str {
+        match self {
+            Self::WebKit => "webkit.txt",
+            Self::Gecko => "gecko.txt",
+            Self::Chromium => "chromium.txt",
+        }
+    }
+
+    /// Returns the top and bottom in ems that the engine gives the box of a token that draws
+    /// `glyphs`, or `None` when its box does not follow from them.
+    fn token_box(self, fonts: &Fonts, glyphs: &[MathGlyph], token: &Token) -> Option<(f64, f64)> {
+        let [ink, with_baseline] = ink(fonts, glyphs);
+        match self {
+            Self::WebKit => {
+                let nearer = |ours: f64, other: f64, theirs: f64| {
+                    if (ours - theirs).abs() <= TOLERANCE {
+                        ours
+                    } else {
+                        other
+                    }
+                };
+                Some((
+                    nearer(ink.0, with_baseline.0, token.top),
+                    nearer(ink.1, with_baseline.1, token.bottom),
+                ))
+            }
+            Self::Gecko => Some(glyphs.iter().fold(ink, |(top, bottom), glyph| {
+                let y = f64::from(glyph.y) / f64::from(POINT_SIZE);
+                let size = scale(fonts, glyph.size);
+                (
+                    top.min(y - fonts.ascent * size),
+                    bottom.max(y + fonts.descent * size),
+                )
+            })),
+            Self::Chromium => None,
+        }
+    }
+}
+
 /// A difference from WebKit that `differences.txt` explains.
 #[derive(Debug)]
 struct Known {
@@ -92,9 +156,13 @@ struct Fonts {
     math: MathFont,
     model: model::Font,
     units_per_em: f64,
+    /// The ascent of the font's horizontal header, in ems.
+    ascent: f64,
+    /// The descent of the font's horizontal header as a positive length, in ems.
+    descent: f64,
 }
 
-/// A glyph that WebKit draws, with the x of its origin and its font size, both in ems.
+/// A glyph that an engine draws, with the x of its origin and its font size, both in ems.
 #[derive(Debug)]
 struct Glyph {
     x: f64,
@@ -111,7 +179,7 @@ struct Token {
     bottom: f64,
 }
 
-/// What WebKit draws for one formula.
+/// What an engine draws for one formula.
 #[derive(Debug, Default)]
 struct Reference {
     formula: String,
@@ -159,12 +227,17 @@ fn fonts() -> Result<Fonts, String> {
             .map_err(|error| error.to_string())?
             .units_per_em(),
     );
+    let header = font.hhea().map_err(|error| error.to_string())?;
+    let ascent = f64::from(header.ascender().to_i16()) / units_per_em;
+    let descent = -f64::from(header.descender().to_i16()) / units_per_em;
     let font = Font::from_tables(move |tag| tables.get(&tag).cloned())
         .map_err(|error| error.to_string())?;
     Ok(Fonts {
         math: MathFont::try_from(font).map_err(|error| error.to_string())?,
         model: model::Font::new(bytes, 0).ok_or("STIX Two Math cannot be read")?,
         units_per_em,
+        ascent,
+        descent,
     })
 }
 
@@ -182,7 +255,7 @@ fn split(line: &str) -> Result<(Mode, &str), String> {
         .ok_or_else(|| format!("{line:?} is not between dollar signs"))
 }
 
-/// Reads the numbers of a line of `webkit.txt`.
+/// Reads the numbers of a line of an engine's measurements.
 fn numbers<const N: usize>(line: &str, fields: &[&str]) -> Result<[f64; N], String> {
     let mut values = [0.0; N];
     if fields.len() != N {
@@ -196,9 +269,10 @@ fn numbers<const N: usize>(line: &str, fields: &[&str]) -> Result<[f64; N], Stri
     Ok(values)
 }
 
-/// Reads `webkit.txt`, which starts with WebKit's user agent.
-fn references() -> Result<Vec<Reference>, String> {
-    let text = read("tests/math/webkit.txt")?;
+/// Reads the measurements of `engine`, which start with its user agent.
+fn references(engine: Engine) -> Result<Vec<Reference>, String> {
+    let file = engine.file();
+    let text = read(&format!("tests/math/{file}"))?;
     let mut references: Vec<Reference> = Vec::new();
     for line in text.lines().skip(1) {
         let fields: Vec<&str> = line.split(' ').collect();
@@ -211,7 +285,7 @@ fn references() -> Result<Vec<Reference>, String> {
         };
         let reference = references
             .last_mut()
-            .ok_or("webkit.txt measures before it names a formula")?;
+            .ok_or_else(|| format!("{file} measures before it names a formula"))?;
         match (*kind, rest) {
             ("box", _) => {
                 let [width, _, _] = numbers(line, rest)?;
@@ -291,17 +365,18 @@ fn ink(fonts: &Fonts, glyphs: &[MathGlyph]) -> [(f64, f64); 2] {
     [ink, with_baseline]
 }
 
-/// Returns what differs between the module's layout of a formula and WebKit's, each as what
-/// differs and how many ems larger the module's value is.
+/// Returns what differs between the module's layout of a formula and the drawing of `engine`,
+/// each as what differs and how many ems larger the module's value is.
 fn differences(
     fonts: &Fonts,
+    engine: Engine,
     reference: &Reference,
     layout: &FormulaLayout,
 ) -> Result<Vec<(String, f64)>, String> {
     let em = f64::from(POINT_SIZE);
     if layout.glyphs.len() != reference.glyphs.len() {
         return Err(format!(
-            "{} lays out {} glyphs, and WebKit draws {}",
+            "{} lays out {} glyphs, and {engine:?} draws {}",
             reference.formula,
             layout.glyphs.len(),
             reference.glyphs.len()
@@ -338,16 +413,11 @@ fn differences(
             .glyphs
             .get(token.first..token.first + token.count)
             .unwrap_or_default();
-        let [ink, with_baseline] = ink(fonts, glyphs);
-        let nearer = |ours: f64, other: f64, theirs: f64| {
-            if (ours - theirs).abs() <= TOLERANCE {
-                ours
-            } else {
-                other
-            }
+        let Some((top, bottom)) = engine.token_box(fonts, glyphs, token) else {
+            continue;
         };
-        let top = nearer(ink.0, with_baseline.0, token.top) - token.top;
-        let bottom = nearer(ink.1, with_baseline.1, token.bottom) - token.bottom;
+        let top = top - token.top;
+        let bottom = bottom - token.bottom;
         if top.abs() > TOLERANCE && (top - bottom).abs() <= TOLERANCE {
             compare(format!("y of glyph {}", token.first), top, 0.0);
         } else {
@@ -358,48 +428,99 @@ fn differences(
     Ok(found)
 }
 
+/// Returns the part of a measurement's name that names the glyph whose top, bottom or y it
+/// measures, or `None` when it measures no glyph vertically.
+fn vertical_glyph(what: &str) -> Option<&str> {
+    ["y of ", "top of ", "bottom of "]
+        .iter()
+        .find_map(|prefix| what.strip_prefix(prefix))
+        .filter(|subject| subject.starts_with("glyph "))
+}
+
+/// Returns, after a tab for each engine, what the engine's differences say about the measurement
+/// `what`, such as `Gecko agrees` or `Gecko y of glyph 1 +0.1210`.
+fn beside(others: &[(Engine, Vec<(String, f64)>)], what: &str) -> String {
+    let glyph = vertical_glyph(what);
+    others
+        .iter()
+        .filter(|(engine, _)| glyph.is_none() || !matches!(engine, Engine::Chromium))
+        .map(|(engine, found)| {
+            let same: Vec<String> = found
+                .iter()
+                .filter(|(theirs, _)| {
+                    theirs == what
+                        || glyph.is_some_and(|glyph| vertical_glyph(theirs) == Some(glyph))
+                })
+                .map(|(theirs, difference)| format!("{theirs} {difference:+.4}"))
+                .collect();
+            if same.is_empty() {
+                format!("\t{engine:?} agrees")
+            } else {
+                format!("\t{engine:?} {}", same.join(", "))
+            }
+        })
+        .collect()
+}
+
 #[test]
 fn formulas_match_webkit_apart_from_known_differences() -> Result<(), String> {
     let fonts = fonts()?;
-    let references = references()?;
     let known = known_differences()?;
     let list = read("tests/math/formulas.txt")?;
     let listed: Vec<&str> = list.lines().filter(|line| !line.is_empty()).collect();
-    let measured: Vec<&str> = references
-        .iter()
-        .map(|reference| reference.formula.as_str())
-        .collect();
-    if listed != measured {
-        return Err(
-            "webkit.txt does not measure the formulas of formulas.txt. Run make math-references."
-                .to_owned(),
-        );
+    let mut engines = Vec::new();
+    for engine in Engine::ALL {
+        let references = references(engine)?;
+        if !references
+            .iter()
+            .map(|reference| reference.formula.as_str())
+            .eq(listed.iter().copied())
+        {
+            return Err(format!(
+                "{} does not measure the formulas of formulas.txt. Run make math-references.",
+                engine.file()
+            ));
+        }
+        engines.push((engine, references));
     }
     let mut report = String::new();
     let mut found = Vec::new();
-    for reference in &references {
-        let (mode, tex) = split(&reference.formula)?;
+    for (index, line) in listed.iter().enumerate() {
+        let (mode, tex) = split(line)?;
         let formula = Formula::parse(tex, mode).map_err(|error| error.to_string())?;
         let layout = fonts
             .math
             .lay_out(&formula, POINT_SIZE)
-            .map_err(|error| format!("{}: {error}", reference.formula))?;
-        for (what, difference) in differences(&fonts, reference, &layout)? {
+            .map_err(|error| format!("{line}: {error}"))?;
+        let mut measured = Vec::new();
+        for (engine, references) in &engines {
+            let reference = references
+                .get(index)
+                .ok_or("an engine measures too few formulas")?;
+            measured.push((*engine, differences(&fonts, *engine, reference, &layout)?));
+        }
+        let [(_, webkit), others @ ..] = measured.as_slice() else {
+            return Err("no engine measures the formulas".to_owned());
+        };
+        for (what, difference) in webkit {
             let entry = known
                 .iter()
-                .find(|entry| entry.formula == reference.formula && entry.what == what);
+                .find(|entry| entry.formula == *line && entry.what == *what);
             let problem = match entry {
                 Some(entry) if (difference - entry.difference).abs() <= TOLERANCE => None,
                 Some(entry) => Some(format!(
-                    "{}\t{what}\t{difference:+.4}, where {:?} explain {:+.4}",
-                    reference.formula, entry.reasons, entry.difference
+                    "{line}\t{what}\t{difference:+.4}, where {:?} explain {:+.4}",
+                    entry.reasons, entry.difference
                 )),
-                None => Some(format!("{}\t{what}\t{difference:+.4}", reference.formula)),
+                None => Some(format!(
+                    "{line}\t{what}\t{difference:+.4}{}",
+                    beside(others, what)
+                )),
             };
             if let Some(problem) = problem {
                 writeln!(report, "{problem}").map_err(|error| error.to_string())?;
             }
-            found.push((reference.formula.as_str(), what));
+            found.push((*line, what.clone()));
         }
     }
     for entry in &known {
@@ -419,7 +540,8 @@ fn formulas_match_webkit_apart_from_known_differences() -> Result<(), String> {
         Ok(())
     } else {
         Err(format!(
-            "These differences from WebKit are not the ones in differences.txt.\n{report}"
+            "These differences from WebKit are not the ones in differences.txt. Each new one shows \
+             what Gecko and Chromium measure beside it.\n{report}"
         ))
     }
 }

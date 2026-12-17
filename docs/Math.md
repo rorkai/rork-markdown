@@ -557,7 +557,16 @@ Each difference beyond that is listed in the test with its size and its reason, 
 
 The iOS pixel tests draw the corpus through the renderer that ships math and compare with references named by simulator and runtime, as [Testing.md](Testing.md#test-categories) requires. They hold the only image references.
 
-The references come from the WebKit build of Playwright 1.66.0, build 2405 with WebKit 627.1.10. Gecko's MathML follows TeX most closely, but Playwright's Firefox does not start on macOS 27. Its build 1586 exits with "Could not find profile folder", and build 1490 loads no page without a window. Chromium's boxes of operators leave out their `lspace`, and its boxes of letters differ from their ink, so Chrome for Testing 160 gives no references (2026-12-17).
+`make math-references` measures the same page in three builds of Playwright 1.66.0, which are WebKit build 2405 with WebKit 627.1.10, Firefox build 1586 with Firefox 162 and the Chromium headless shell build 1259 with Chrome 160 (2026-12-17). The test holds the layout to WebKit and prints what Gecko and Chromium measure beside each difference that is not listed yet, so a difference where Gecko draws a glyph apart from WebKit gets a look before it is listed. TeX's rule decides either way. Firefox started from a terminal on macOS 27 cannot open its folder in Application Support and exits with "Could not find profile folder" ([bug 2078511](https://bugzilla.mozilla.org/show_bug.cgi?id=2078511), open on 2026-12-17), so the target gives it folders of its own through `MOZ_APP_DATA` and `MOZ_LOCAL_APP_DATA`.
+
+The engines box a token differently. WebKit fits the box to the ink, Gecko stretches it over the font's ascent and descent, and Chromium's box of 𝑓 ends on the baseline though the glyph descends below it, so the test leaves Chromium's vertical positions out. Chromium also draws an operator's `lspace` outside its box, which the page allows for. Beyond the boxes, the engines part in these ways (2026-12-17).
+
+- Gecko shapes scripts with the font's `ssty` alternates and WebKit does not, so Gecko's scripts are wider.
+- Gecko adds a sixth of an em before a fraction, even at the start of a formula, and after an upright letter or an operator name, beyond the spacing that the MathML gives.
+- Gecko adds after 𝑉 about the italic correction that TeX adds, but none after 𝑓, and moves 𝐴 right by 0.062 em.
+- Gecko agrees with WebKit on most rules where TeX and MathML Core part, such as the baseline drops of scripts and the operator axis. It follows TeX where WebKit does not in the gap above the limit under `\lim` in display style, the height of the label over `\xrightarrow`, and the size of the delimiters around an inline fraction or `\binom`.
+- Chromium draws `\sqrt{a}` 0.418 em wider than WebKit and Gecko do, and puts 0.276 em more before the a of `\left( a \right)`.
+- Gecko and Chromium give a combining mark, such as the slash of `\not V`, the left of its whole cluster, so the page cannot place the mark in them.
 
 The geometry tests cover these cases.
 

@@ -81,10 +81,17 @@ STIX_TAG := v2.13b171
 MATH_FONT := $(MATH_BUILD)/stixfonts-$(STIX_TAG)/STIXTwoMath-Regular.otf
 MATH_FONT_SHA256 := 3a5f3f26f40d5698b3c62dd085d48d6663696a3f80825aab8b553d5097518e8c
 MATH_FORMULAS := crates/rork-markdown-layout/tests/math/formulas.txt
-MATH_REFERENCES := crates/rork-markdown-layout/tests/math/webkit.txt
+MATH_REFERENCES := crates/rork-markdown-layout/tests/math
 PLAYWRIGHT_VERSION := 1.66.0
 PLAYWRIGHT_BROWSERS := $(MATH_BUILD)/playwright
 WEBKIT := $(PLAYWRIGHT_BROWSERS)/webkit-2405/pw_run.sh
+ifeq ($(shell uname),Darwin)
+FIREFOX := $(PLAYWRIGHT_BROWSERS)/firefox-1586/firefox/Nightly.app/Contents/MacOS/firefox
+else
+FIREFOX := $(PLAYWRIGHT_BROWSERS)/firefox-1586/firefox/firefox
+endif
+CHROMIUM := $(PLAYWRIGHT_BROWSERS)/chromium_headless_shell-1259/chrome-headless-shell-*/chrome-headless-shell
+BROWSER_DATA := $(CURDIR)/$(MATH_BUILD)/browser-data
 NOTICES_BUILD := .build/notices
 VERIFY_SPEC = @echo "$(SPEC_SHA256)  $(SPEC)" | shasum -a 256 --check --status || { rm -f "$(SPEC)"; echo "$(SPEC) did not match the pinned CommonMark spec, so it was removed. Run make $@ again to download it." >&2; exit 1; }
 FUZZ_ARGUMENTS ?= --cases 1000
@@ -247,8 +254,11 @@ $(MATH_FONT):
 math-font: $(MATH_FONT)
 
 math-references: $(MATH_FONT)
-	PLAYWRIGHT_BROWSERS_PATH="$(PLAYWRIGHT_BROWSERS)" npx --yes playwright@$(PLAYWRIGHT_VERSION) install webkit
-	$(XTASK) math-references $(MATH_FORMULAS) --font $(MATH_FONT) --output $(MATH_REFERENCES) $(WEBKIT) --headless
+	PLAYWRIGHT_BROWSERS_PATH="$(PLAYWRIGHT_BROWSERS)" npx --yes playwright@$(PLAYWRIGHT_VERSION) install --only-shell webkit firefox chromium
+	mkdir -p "$(BROWSER_DATA)/firefox/profile" "$(BROWSER_DATA)/firefox/data" "$(BROWSER_DATA)/firefox/local" "$(BROWSER_DATA)/chromium"
+	$(XTASK) math-references $(MATH_FORMULAS) --font $(MATH_FONT) --output $(MATH_REFERENCES)/webkit.txt $(WEBKIT) --headless
+	$(XTASK) math-references $(MATH_FORMULAS) --font $(MATH_FONT) --output $(MATH_REFERENCES)/gecko.txt env "MOZ_APP_DATA=$(BROWSER_DATA)/firefox/data" "MOZ_LOCAL_APP_DATA=$(BROWSER_DATA)/firefox/local" $(FIREFOX) --headless -no-remote -profile "$(BROWSER_DATA)/firefox/profile"
+	$(XTASK) math-references $(MATH_FORMULAS) --font $(MATH_FONT) --output $(MATH_REFERENCES)/chromium.txt $(CHROMIUM) "--user-data-dir=$(BROWSER_DATA)/chromium" --no-first-run
 
 notices:
 	$(XTASK) notices NOTICE --output NOTICE
