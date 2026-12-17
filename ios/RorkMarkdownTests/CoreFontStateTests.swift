@@ -134,6 +134,36 @@ struct ShapingSample: CustomTestStringConvertible, Sendable {
                     "\u{5D0}\u{5B7}\u{5E9}\u{5C1}\u{5B8}\u{5DC}\u{5D5}\u{5B9}\u{5DD} \u{5D1}\u{5BC}\u{5B0}\u{5E8}\u{5B5}"
             ),
             ShapingSample(
+                name: "Arial slanted by a quarter, with a grave accent that starts the line",
+                font: {
+                    transformed(
+                        UIFont(name: "ArialMT", size: 17) ?? .systemFont(ofSize: 17),
+                        CGAffineTransform(a: 1, b: 0, c: 0.25, d: 1, tx: 0, ty: 0)
+                    )
+                },
+                text: "\u{300}a"
+            ),
+            ShapingSample(
+                name: "Arial narrowed and slanted back, with an acute accent that starts the line",
+                font: {
+                    transformed(
+                        UIFont(name: "ArialMT", size: 17) ?? .systemFont(ofSize: 17),
+                        CGAffineTransform(a: 0.8, b: 0, c: -0.2, d: 1.1, tx: 0, ty: 0)
+                    )
+                },
+                text: "\u{301}a"
+            ),
+            ShapingSample(
+                name: "Arial widened, with an acute accent that starts the line",
+                font: {
+                    transformed(
+                        UIFont(name: "ArialMT", size: 17) ?? .systemFont(ofSize: 17),
+                        CGAffineTransform(a: 1.3, b: 0, c: 0, d: 1, tx: 0, ty: 0)
+                    )
+                },
+                text: "\u{301}a"
+            ),
+            ShapingSample(
                 name: "the system font with its ninth stylistic set, slanted by a quarter",
                 font: {
                     let font = UIFont.systemFont(ofSize: 17)

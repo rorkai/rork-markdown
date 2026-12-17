@@ -84,16 +84,19 @@ pub struct FeatureSetting {
 /// and `mark` add to them scales by a + c. A mark that they attach to a base keeps its distance
 /// from the base's origin scaled by a + c, and an offset across the baseline scales by d. The
 /// typesetter transforms each glyph's ink as `CTFontDrawGlyphs` draws the glyph, and it scales
-/// the font's ascent, descent and line gap by the magnitude of d.
+/// the font's ascent, descent and line gap by the magnitude of d. A mark that starts a line moves
+/// until the box that the matrix makes of its bounding box starts at the pen, as Core Text
+/// measures it, so a slanted mark can move further than its outline needs.
 ///
 /// Shaping cannot see which glyphs the font's `GPOS` or `kerx` table attaches, so it takes a
 /// mark that one of them moves to be attached, and a mark attached exactly where it would sit
 /// unattached keeps its place scaled by a. It also measures each attached mark from its base,
-/// where Core Text measures a mark attached to an unattached mark from that mark. In two more cases Core Text places slanted glyphs
-/// where shaping does not, as the checks record. In a font with neither table, such as Bodoni 72
-/// or Helvetica Neue, it keeps the center of each mark's ink where it is in upright text. In a
-/// font that joins letters through cursive attachment, such as Noto Nastaliq Urdu, it scales
-/// every distance within a joined word by a + c, where shaping scales only what `GPOS` changes.
+/// where Core Text measures a mark attached to an unattached mark from that mark. In two more
+/// cases Core Text places slanted glyphs where shaping does not, as the checks record. In a font
+/// with neither table, such as Bodoni 72 or Helvetica Neue, it keeps the center of each mark's
+/// ink where it is in upright text. In a font that joins letters through cursive attachment, such
+/// as Noto Nastaliq Urdu, it scales every distance within a joined word by a + c, where shaping
+/// scales only what `GPOS` changes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FontMatrix {
     /// The factor that x contributes to the new x.
@@ -821,6 +824,10 @@ fn place_leading_mark(
 /// Returns how far, in points, the ink of `glyph` reaches left of its origin where Core Text draws
 /// it, or `None` when it reaches no further left than the origin.
 ///
+/// Under the instance's matrix, the ink is the box around the four corners of the glyph's bounding
+/// box after the matrix, as `CTFontGetBoundingRectsForGlyphs` gives it, not the bounds of the
+/// transformed outline.
+///
 /// read-fonts moves a TrueType outline so that it starts at the side bearing in `hmtx`, as
 /// HarfBuzz does, while Core Text draws the outline's points where they are. In Skia on macOS
 /// 27.0.1 (2026-12-17), the side bearing of the acute accent is 901 units left of its origin, and
@@ -843,8 +850,14 @@ fn overhang(instance: &FontInstance, glyph: u16) -> Option<f32> {
             Some(f32::from(outline.x_min()) - f32::from(hmtx.side_bearing(id)?))
         })
         .unwrap_or(0.0);
+    let FontMatrix { a, c, .. } = instance.matrix;
+    let bottom = extents.y_bearing - extents.height;
+    let left = a.mul_add(
+        extents.x_bearing + moved,
+        (c * bottom).min(c * extents.y_bearing),
+    );
     let scale = instance.point_size / f32::from(model.units_per_em().max(1));
-    Some(-(extents.x_bearing + moved) * scale).filter(|&overhang| overhang > 0.0)
+    Some(-left * scale).filter(|&overhang| overhang > 0.0)
 }
 
 /// Returns the glyphs that shaping starts from for each character of `source`, the text of a

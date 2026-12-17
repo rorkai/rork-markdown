@@ -1212,6 +1212,30 @@ fn a_leading_mark_moves_by_where_its_outline_starts_not_by_its_side_bearing()
 }
 
 #[test]
+fn a_leading_mark_moves_by_the_box_that_the_font_matrix_makes_of_its_ink()
+-> Result<(), Box<dyn std::error::Error>> {
+    let font = TestFont::new(&[("\u{301}", 0), ("a", 500)])
+        .outline(1, (-300, -100), (500, 700))
+        .instance()?;
+    let placed = |a: f32, c: f32| {
+        let fonts = [FontInstance {
+            matrix: FontMatrix {
+                a,
+                c,
+                ..FontMatrix::IDENTITY
+            },
+            ..font.clone()
+        }];
+        placements("\u{301}a", &fonts)
+    };
+    assert_eq!(placed(1.0, 0.25)?, [(6.75, vec![(1, 1.75), (2, 1.75)])]);
+    assert_eq!(placed(1.0, -0.25)?, [(9.75, vec![(1, 4.75), (2, 4.75)])]);
+    assert_eq!(placed(1.5, 0.0)?, [(12.0, vec![(1, 4.5), (2, 4.5)])]);
+    assert_eq!(placed(1.0, 0.75)?, [(5.0, vec![(1, 0.0), (2, 0.0)])]);
+    Ok(())
+}
+
+#[test]
 fn a_leading_mark_whose_cluster_holds_another_character_or_a_missing_glyph_does_not_move()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [TestFont::new(&[
