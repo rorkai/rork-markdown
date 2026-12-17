@@ -4,9 +4,11 @@ use crate::Style;
 
 /// The class of an atom, which decides the space around it.
 ///
-/// These are the eight classes of Appendix G of The `TeXbook`. An atom that TeX builds as a
-/// fraction, a radical, an accent, an overline or an underline counts as [`Class::Ord`] here, as
-/// TeX treats it when it places spaces.
+/// These are the eight classes of Appendix G of The `TeXbook`. A radical, an accent, an overline,
+/// an underline and a fraction from `\frac`, `\binom` or `\genfrac` count as [`Class::Ord`], as
+/// TeX treats them when it places spaces. An infix fraction such as `a \over b` counts as
+/// [`Class::Inner`], and `\overbrace` and `\underbrace` count as [`Class::Op`], as plain TeX
+/// defines them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Class {
     /// An ordinary atom, such as a letter, a digit or `\infty`.
