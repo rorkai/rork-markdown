@@ -187,7 +187,7 @@ package final class MetalTextLayer: CAMetalLayer {
     /// makes to animate the layer.
     private let state: MainActorState?
 
-    /// The content of the drawable on screen, and the frame and content that wait for the next
+    /// The content that the layer last drew, and the frame and content that wait for its next
     /// drawable.
     ///
     /// The lock lets ``render(in:)`` read them on the thread that renders the layer tree.
@@ -219,9 +219,9 @@ package final class MetalTextLayer: CAMetalLayer {
 
     /// Creates a copy that Core Animation shows while it animates the layer.
     ///
-    /// The copy never draws with Metal. It keeps the content of the layer's drawable on screen,
-    /// so ``render(in:)`` of the copy draws the text on screen. If new content waits for the
-    /// layer's next drawable, ``render(in:)`` of the layer draws that content instead.
+    /// The copy never draws with Metal. It keeps the content that the layer last drew, so
+    /// ``render(in:)`` of the copy draws that text. If new content waits for the layer's next
+    /// drawable, ``render(in:)`` of the layer draws that content instead.
     package override init(layer: Any) {
         state = nil
         let content = (layer as? MetalTextLayer)?.drawing.withLock { $0.content }
@@ -419,27 +419,22 @@ package final class MetalTextLayer: CAMetalLayer {
     /// Core Animation cannot read a Metal layer's drawables when it renders a layer tree into a
     /// context, so without this method a snapshot through `render(in:)` would hold none of the
     /// text. The method draws the newest content, even before the layer draws it, so a snapshot
-    /// after a layout pass shows the text of that pass. The drawing clips to the frame that the
-    /// layer takes with its next drawable, in the layer's coordinates. That frame matches the
-    /// bounds unless the layer is about to move. If it is, a snapshot of the superlayer shows the
-    /// text where the next drawable puts it, and a context that covers only the layer's bounds
-    /// can miss the text.
+    /// after a layout pass shows the text of that pass. The drawing clips to the layer's bounds,
+    /// as the drawable does. If a new frame waits, the drawing moves to that frame and clips to
+    /// it instead. A snapshot of the superlayer then shows the text where the next drawable puts
+    /// it, and a context that covers only the layer's bounds can miss the text.
     package override func render(in ctx: CGContext) {
         let (content, pendingFrame) = drawing.withLock {
             ($0.pendingContent ?? $0.content, $0.pendingFrame?.frame)
         }
-        let frame = frame
-        let target = pendingFrame ?? frame
-        let area = CGRect(
-            x: target.minX - frame.minX,
-            y: target.minY - frame.minY,
-            width: target.width,
-            height: target.height
-        )
         ctx.saveGState()
         defer { ctx.restoreGState() }
+        var area = bounds
+        if let pendingFrame {
+            ctx.translateBy(x: pendingFrame.minX - frame.minX, y: pendingFrame.minY - frame.minY)
+            area.size = pendingFrame.size
+        }
         ctx.clip(to: area)
-        ctx.translateBy(x: area.minX, y: area.minY)
         content.traits.performAsCurrent {
             GlyphRenderer.draw(content.runs, rectangles: content.rectangles, in: ctx)
         }
@@ -462,14 +457,14 @@ package final class MetalTextLayer: CAMetalLayer {
         }
     }
 
-    /// Draws now if the layer needs display, and keeps the next draw in a commit and the pool
-    /// away from that commit.
+    /// Draws now if the layer needs display.
     ///
     /// A caller can call this method inside a transaction of its own, such as before it renders
     /// a snapshot. The mark of a drawable presented there is gone when that transaction commits,
     /// and a second drawable could then present in the same commit, which Core Animation drops.
-    /// If the layer cannot present again yet, ``render(in:)`` still draws the newest content and
-    /// frame. Core Animation calls ``display()`` itself while it commits. In a scroll and a
+    /// So if this call presents a drawable, the next time Core Animation displays the layer in a
+    /// commit, the layer leaves the frame and content that wait for the following commit. Until
+    /// that display, the layer stays out of the pool. Core Animation calls ``display()`` itself while it commits. In a scroll and a
     /// stream in the benchmark app on the simulator, it displayed the layer 92 times and never
     /// called this method (2026-12-17).
     ///
@@ -501,7 +496,7 @@ package final class MetalTextLayer: CAMetalLayer {
     }
 
     private struct Drawing: Sendable {
-        /// The content of the drawable on screen.
+        /// The content that the layer last drew.
         var content = Content()
 
         /// The frame in the superlayer's coordinates and the scale that the layer takes when it
