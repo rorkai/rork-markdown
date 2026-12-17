@@ -365,22 +365,24 @@ impl Font {
             })
     }
 
-    /// Returns whether [`Font::glyph`] finds the glyph of `character` through a stand-in other than
-    /// the space that a symbol subtable lists only 0xF000 higher than the stand-in's own code.
+    /// Returns whether a symbol subtable gives `character` the glyph of a stand-in that it does not
+    /// list under the code that Core Text reads for `character`, which lies 0xF000 higher for a
+    /// character up to U+00FF and is the stand-in's own code otherwise.
     ///
     /// TextKit 2 gives the empty line after a paragraph the line end's font when the paragraph
     /// holds such a character. Wingdings draws U+2010 with the glyph that its symbol subtable lists
     /// at 0xF02D for U+002D, and the empty line after U+2010 takes the line end's font, while it
-    /// keeps Wingdings after U+002D itself. A stand-in that an ordinary subtable lists, such as
-    /// U+002D for U+2010 in Athelas, keeps the font, and so does U+00A0 drawn with the glyph of the
-    /// space at 0xF020 in a symbol subtable that lists nothing at 0xF0A0, as observed on macOS
-    /// 27.0.1 (2026-12-17).
-    pub(crate) fn stands_in_through_symbol_codes(&self, character: char) -> bool {
+    /// keeps Wingdings after U+002D itself. U+00A0 keeps the font when the subtable lists the space
+    /// at 0xF020 and loses it when the subtable lists the space only at 0x0020. A stand-in that an
+    /// ordinary subtable lists, such as U+002D for U+2010 in Athelas, keeps the font. All of this
+    /// was observed on macOS 27.0.1 (2026-12-17).
+    pub(crate) fn stands_in_unlisted(&self, character: char) -> bool {
         let Subtable::Symbol(index) = self.subtable else {
             return false;
         };
-        let listed = if u32::from(character) <= 0xFF {
-            char::from_u32(u32::from(character) | 0xF000)
+        let code = u32::from(character);
+        let listed = if code <= 0xFF {
+            char::from_u32(code | 0xF000)
         } else {
             Some(character)
         };
@@ -390,11 +392,13 @@ impl Font {
         {
             return false;
         }
+        let shift = if code <= 0xFF { 0xF000 } else { 0 };
         stand_ins(character)
             .iter()
             .find(|stand_in| self.stand_in_glyph(**stand_in).is_some())
             .is_some_and(|stand_in| {
-                *stand_in != ' ' && self.symbol_entry(index, u32::from(*stand_in)).is_none()
+                self.symbol_entry(index, u32::from(*stand_in) | shift)
+                    .is_none()
             })
     }
 
