@@ -563,6 +563,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rork-markdown-math"
+version = "0.1.0"
+
+[[package]]
 name = "rork-markdown-neighbor"
 version = "0.1.0"
 
@@ -795,6 +799,7 @@ dependencies = [
  "ra-ap-rustc_lexer",
  "regex",
  "rork-markdown-core",
+ "rork-markdown-math",
  "rork-markdown-oracle",
  "tempfile",
  "unicode-segmentation",

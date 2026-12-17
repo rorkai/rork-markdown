@@ -60,6 +60,19 @@ ENTITIES := .build/tables/html-build-$(ENTITIES_COMMIT)/entities.json
 ENTITIES_SHA256 := d741d877ac77c4194c4ad526b5b4a19aef8dfe411ab840a466891cdbb9f362e6
 TABLE_DATA := $(CATEGORIES) $(CASE_FOLDING) $(ENTITIES) $(GRAPHEME_BREAKS)
 TABLES := crates/rork-markdown-core/src/characters/tables.rs
+MATH_BUILD := .build/math
+MATH_CLASSES := $(MATH_BUILD)/MathClass-15.txt
+MATH_CLASSES_SHA256 := b28179bb8c2e9a4e483e7a96a2ab26ae5ecc6741ee611ea3fd5d0df2363bede9
+UNICODE_XML_COMMIT := 0f766d761eebd0908b4f2cfaa30cf9b06bdc79b0
+UNICODE_XML := $(MATH_BUILD)/xml-entities-$(UNICODE_XML_COMMIT)/unicode.xml
+UNICODE_XML_SHA256 := 8ad442b9360ea43f3ba0704f033c4e6db4c15356184838d000a4ac12182fb935
+KATEX_VERSION := 0.19.1
+KATEX_SYMBOLS := $(MATH_BUILD)/katex-$(KATEX_VERSION)/symbols.ts
+KATEX_SYMBOLS_SHA256 := 88bf41a79569d9c860292049e897cbd12019dd43f7e3e0044e39ca5deb356b84
+MATH_SYMBOLS := crates/rork-markdown-math/symbols.txt
+MATH_TABLES := crates/rork-markdown-math/src/symbols/tables.rs
+MATH_DIFFERENCES := crates/rork-markdown-math/symbol-differences.txt
+MATH_SOURCES := $(UNICODE_XML) $(MATH_CLASSES) $(KATEX_SYMBOLS)
 NOTICES_BUILD := .build/notices
 VERIFY_SPEC = @echo "$(SPEC_SHA256)  $(SPEC)" | shasum -a 256 --check --status || { rm -f "$(SPEC)"; echo "$(SPEC) did not match the pinned CommonMark spec, so it was removed. Run make $@ again to download it." >&2; exit 1; }
 FUZZ_ARGUMENTS ?= --cases 1000
@@ -77,7 +90,7 @@ SIMULATOR ?= $(NEWEST_IPHONE)
 BENCHMARK_ARGUMENTS ?=
 BENCHMARK_CORE_ARGUMENTS ?=
 
-.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures documents check-rust check-spec check-header-import check-panics test-build check-abi-build check-abi check-link-build check-link check-android check xcframework benchmark-build benchmark benchmark-core demo-build demo fuzz miri tables check-tables notices check-notices
+.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures documents check-rust check-spec check-header-import check-panics test-build check-abi-build check-abi check-link-build check-link check-android check xcframework benchmark-build benchmark benchmark-core demo-build demo fuzz fuzz-math miri tables check-tables math-tables check-math-tables math-symbols check-math-symbols notices check-notices
 
 setup:
 	mise install
@@ -150,9 +163,10 @@ fixtures:
 documents:
 	$(CARGO) run --quiet --locked --package rork-markdown-benchmark --bin documents
 
-check-rust: check-spec check-tables check-notices
+check-rust: check-spec check-tables check-math-tables check-math-symbols check-notices
 	$(CARGO) fmt --all --check
 	$(CARGO) clippy --workspace --all-targets --locked -- -D warnings
+	$(CARGO) build -p rork-markdown-math --target wasm32-unknown-unknown --locked
 	$(CARGO) clippy -p $(FFI_CRATE) --all-targets --locked --features panic-injection -- -D warnings
 	$(CARGO) test --workspace --locked
 	$(CARGO) test -p $(FFI_CRATE) --locked --features panic-injection
@@ -194,11 +208,35 @@ tables: $(TABLE_DATA)
 check-tables: $(TABLE_DATA)
 	@generated=$$(mktemp) && trap 'rm -f "$$generated"' EXIT && $(XTASK) tables $(TABLE_DATA) --output "$$generated" && cmp -s "$$generated" $(TABLES) || { echo "$(TABLES) does not match its generator. Run make tables and commit the result." >&2; exit 1; }
 
+$(MATH_CLASSES):
+	$(call download,https://www.unicode.org/Public/math/revision-15/MathClass-15.txt,$(MATH_CLASSES_SHA256))
+
+$(UNICODE_XML):
+	$(call download,https://raw.githubusercontent.com/w3c/xml-entities/$(UNICODE_XML_COMMIT)/unicode.xml,$(UNICODE_XML_SHA256))
+
+$(KATEX_SYMBOLS):
+	$(call download,https://raw.githubusercontent.com/KaTeX/KaTeX/v$(KATEX_VERSION)/src/symbols.ts,$(KATEX_SYMBOLS_SHA256))
+
+math-tables: $(MATH_CLASSES)
+	$(XTASK) math-tables $(MATH_SYMBOLS) $(MATH_CLASSES) --output $(MATH_TABLES)
+
+check-math-tables: $(MATH_CLASSES)
+	@$(XTASK) math-tables $(MATH_SYMBOLS) $(MATH_CLASSES) --output $(MATH_BUILD)/tables.rs && { cmp -s $(MATH_BUILD)/tables.rs $(MATH_TABLES) || { echo "$(MATH_TABLES) does not match its generator. Run make math-tables and commit the result." >&2; exit 1; }; }
+
+math-symbols: $(MATH_SOURCES)
+	$(XTASK) math-symbols $(MATH_SYMBOLS) $(MATH_SOURCES) --output $(MATH_DIFFERENCES)
+
+check-math-symbols: $(MATH_SOURCES)
+	@$(XTASK) math-symbols $(MATH_SYMBOLS) $(MATH_SOURCES) --output $(MATH_BUILD)/symbol-differences.txt && { cmp -s $(MATH_BUILD)/symbol-differences.txt $(MATH_DIFFERENCES) || { echo "$(MATH_DIFFERENCES) does not match $(MATH_SYMBOLS) and the files it is compared with. Run make math-symbols, review each changed line and commit the result." >&2; exit 1; }; }
+
 notices:
 	$(XTASK) notices NOTICE --output NOTICE
 
 check-notices:
 	@mkdir -p $(NOTICES_BUILD) && $(XTASK) notices NOTICE --output $(NOTICES_BUILD)/NOTICE && { cmp -s $(NOTICES_BUILD)/NOTICE NOTICE || { echo "NOTICE does not match the crates that the C library compiles in. Run make notices and commit the result." >&2; exit 1; }; }
+
+fuzz-math:
+	$(CARGO) run --quiet --locked --profile fuzz --package xtask -- fuzz-math --output $(FUZZ_OUTPUT) $(FUZZ_ARGUMENTS)
 
 fuzz: $(SPEC)
 	$(VERIFY_SPEC)
