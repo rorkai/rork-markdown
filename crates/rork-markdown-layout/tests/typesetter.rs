@@ -455,24 +455,55 @@ const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\
     \0\0\0\x0cIDAT\x78\xda\x63\x60\x38\xc1\0\0\x01\x94\0\xc9\x7f\xe5\x4e\x47\
     \0\0\0\0IEND\xae\x42\x60\x82";
 
+/// The signature and `IHDR` chunk of a PNG image 1 pixel wide and 1,024 pixels high, which has no
+/// `IDAT` chunk.
+const TALL_PNG_HEADER: &[u8] = b"\x89PNG\r\n\x1a\n\
+    \0\0\0\x0dIHDR\0\0\0\x01\0\0\x04\0\x08\x02\0\0\0\xaf\x64\xa4\x68";
+
 /// Returns an `sbix` table with one strike that holds `png` as the PNG image of `glyph`, in a font
 /// with `glyph_count` glyphs.
 fn sbix(glyph: u16, glyph_count: u16, png: &[u8]) -> Vec<u8> {
-    let image = bytes(&[&0_i16.to_be_bytes(), &0_i16.to_be_bytes(), b"png ", png]);
+    sbix_strikes(glyph, glyph_count, &[(160, png)])
+}
+
+/// Returns an `sbix` table with a strike for each of `strikes`, given as its pixels per em and the
+/// PNG image that it holds for `glyph`, in a font with `glyph_count` glyphs. A strike whose image
+/// is empty holds no entry for the glyph.
+fn sbix_strikes(glyph: u16, glyph_count: u16, strikes: &[(u16, &[u8])]) -> Vec<u8> {
     let data_start = 4 + 4 * (u32::from(glyph_count) + 1);
-    let image_length = u32::try_from(image.len()).unwrap_or(0);
-    let offsets: Vec<u8> = (0..=glyph_count)
-        .flat_map(|id| (data_start + if id > glyph { image_length } else { 0 }).to_be_bytes())
+    let strikes: Vec<Vec<u8>> = strikes
+        .iter()
+        .map(|(ppem, png)| {
+            let image = if png.is_empty() {
+                Vec::new()
+            } else {
+                bytes(&[&0_i16.to_be_bytes(), &0_i16.to_be_bytes(), b"png ", png])
+            };
+            let image_length = u32::try_from(image.len()).unwrap_or(0);
+            let offsets: Vec<u8> = (0..=glyph_count)
+                .flat_map(|id| {
+                    (data_start + if id > glyph { image_length } else { 0 }).to_be_bytes()
+                })
+                .collect();
+            bytes(&[&ppem.to_be_bytes(), &72_u16.to_be_bytes(), &offsets, &image])
+        })
+        .collect();
+    let count = u32::try_from(strikes.len()).unwrap_or(0);
+    let offsets: Vec<u8> = strikes
+        .iter()
+        .scan(8 + 4 * count, |offset, strike| {
+            let start = *offset;
+            *offset += u32::try_from(strike.len()).unwrap_or(0);
+            Some(start)
+        })
+        .flat_map(u32::to_be_bytes)
         .collect();
     bytes(&[
         &1_u16.to_be_bytes(),
         &1_u16.to_be_bytes(),
-        &1_u32.to_be_bytes(),
-        &12_u32.to_be_bytes(),
-        &160_u16.to_be_bytes(),
-        &72_u16.to_be_bytes(),
+        &count.to_be_bytes(),
         &offsets,
-        &image,
+        &strikes.concat(),
     ])
 }
 
@@ -2804,6 +2835,30 @@ fn a_glyph_whose_image_core_text_cannot_draw_takes_the_ink_of_its_outline()
     assert_eq!(
         laid_out_in(font().table(*b"sbix", sbix(1, 2, header_only)))?,
         laid_out_in(font())?
+    );
+    Ok(())
+}
+
+#[test]
+fn a_glyph_takes_the_ink_of_its_outline_when_core_text_cannot_draw_its_largest_image()
+-> Result<(), Box<dyn std::error::Error>> {
+    let laid_out_in = |strikes: &[(u16, &[u8])]| -> Result<_, Box<dyn std::error::Error>> {
+        let font = TestFont::new(&[("a", 500)])
+            .line(800, -250, 0)
+            .ink(1, -600, 1100)
+            .table(*b"sbix", sbix_strikes(1, 2, strikes));
+        let groups = laid_out(
+            "a",
+            &one_run("a"),
+            &[font.instance()?],
+            &ParagraphStyle::default(),
+        )?;
+        let line = groups[0].lines[0];
+        Ok((line.baseline, line.ink_top, line.ink_bottom))
+    };
+    assert_eq!(
+        laid_out_in(&[(16, PNG), (64, TALL_PNG_HEADER)])?,
+        laid_out_in(&[(16, PNG), (64, &[])])?
     );
     Ok(())
 }

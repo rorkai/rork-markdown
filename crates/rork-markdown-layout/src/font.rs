@@ -11,6 +11,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+use read_fonts::model::glyph::bitmap::Pixels;
 use read_fonts::model::glyph::{GlyphSource, GlyphSourceOrder};
 use read_fonts::model::metrics::GlyphExtents;
 use read_fonts::model::{self, Blob, Source};
@@ -115,8 +116,8 @@ pub struct Font {
     unpositioned_default: Arc<OnceLock<Option<model::Font>>>,
     /// The font at its own point on the variation axes with no `GPOS` lookups.
     unpositioned: Arc<OnceLock<Option<model::Font>>>,
-    /// What [`Self::has_bitmap`] has found for each glyph so far, which its variations share, or
-    /// `None` for a font without an `sbix` or `CBLC` table.
+    /// What [`Self::has_bitmap`] and [`Self::extents_sources`] have found for each glyph so far,
+    /// which its variations share, or `None` for a font without an `sbix` or `CBLC` table.
     bitmaps: Arc<OnceLock<Option<Box<[AtomicU8]>>>>,
     /// What the font has read of the header of each `sbix` image that [`Self::has_bitmap`] has
     /// checked, by the offset of the image in the table, which its variations share. Any number of
@@ -673,6 +674,12 @@ impl Font {
     /// checking the header of an image costs time in proportion to the header, and the layout
     /// asks about a glyph many times.
     pub(crate) fn has_bitmap(&self, glyph: u16) -> bool {
+        self.bitmap_state(glyph) != WITHOUT_BITMAP
+    }
+
+    /// Returns what the font has found for `glyph` in [`Self::bitmaps`], reading the glyph's
+    /// images the first time.
+    fn bitmap_state(&self, glyph: u16) -> u8 {
         let found = self.bitmaps.get_or_init(|| {
             let tables = self.model.tables();
             (tables.sbix().is_ok() || tables.cblc().is_ok()).then(|| {
@@ -683,56 +690,89 @@ impl Font {
             })
         });
         let Some(found) = found else {
-            return false;
+            return WITHOUT_BITMAP;
         };
         let Some(state) = found.get(usize::from(glyph)) else {
             return self.reads_bitmap(glyph);
         };
         match state.load(Ordering::Relaxed) {
             UNREAD => {
-                let has_bitmap = self.reads_bitmap(glyph);
-                let read = if has_bitmap {
-                    WITH_BITMAP
-                } else {
-                    WITHOUT_BITMAP
-                };
+                let read = self.reads_bitmap(glyph);
                 state.store(read, Ordering::Relaxed);
-                has_bitmap
+                read
             }
-            read => read == WITH_BITMAP,
+            read => read,
         }
     }
 
-    fn reads_bitmap(&self, glyph: u16) -> bool {
+    fn reads_bitmap(&self, glyph: u16) -> u8 {
         let id = GlyphId::from(glyph);
         let tables = self.model.tables();
-        tables
+        let has_bitmap = tables
             .sbix()
             .is_ok_and(|sbix| has_sbix_image(&sbix, id, &self.images))
             || tables.cblc().is_ok_and(|cblc| {
                 tables
                     .cbdt()
                     .is_ok_and(|cbdt| has_cbdt_image(&cblc, &cbdt, id))
-            })
-    }
-
-    /// Returns the sources that measure `glyph`, which leave out its image unless
-    /// [`Self::has_bitmap`] counts it, because Core Text draws the outline of a glyph whose image
-    /// it cannot create.
-    pub(crate) fn extents_sources(&self, glyph: u16) -> GlyphSourceOrder {
-        if self.has_bitmap(glyph) {
-            GlyphSourceOrder::DEFAULT
+            });
+        if !has_bitmap {
+            WITHOUT_BITMAP
+        } else if self.measures_uncounted_sbix_image(glyph, None) {
+            WITH_UNCOUNTED_LARGEST_IMAGE
         } else {
-            SOURCES_WITHOUT_BITMAPS
+            WITH_BITMAP
         }
     }
 
-    /// Returns the extents of `glyph` in font units, from the sources that
-    /// [`Self::extents_sources`] gives.
+    /// Returns whether read-fonts measures `glyph` from an `sbix` image that [`Self::has_bitmap`]
+    /// would not count, with the strike that it selects for `ppem` pixels per em, or with its
+    /// largest strike for `None`.
+    fn measures_uncounted_sbix_image(&self, glyph: u16, ppem: Option<f32>) -> bool {
+        let measured = self
+            .model
+            .bitmap_strikes_with(GlyphSourceOrder::new(&[GlyphSource::Sbix]))
+            .select(ppem)
+            .and_then(|strike| strike.get(GlyphId::from(glyph)));
+        match (
+            measured.map(|bitmap| bitmap.pixels()),
+            self.model.tables().sbix(),
+        ) {
+            (Some(Pixels::Png(data)), Ok(sbix)) => !is_sbix_image(
+                sbix.offset_data().as_bytes(),
+                Tag::new(b"png "),
+                data,
+                &self.images,
+            ),
+            _ => false,
+        }
+    }
+
+    /// Returns the sources that measure `glyph` with the bitmap strike that read-fonts selects for
+    /// `ppem` pixels per em, or with its largest strike for `None`. They leave out every image
+    /// when [`Self::has_bitmap`] counts none of the glyph's images, and the `sbix` image of that
+    /// strike when it does not count, because Core Text draws the outline of a glyph whose image
+    /// it cannot create. An image in another strike that counts still makes the glyph a color
+    /// glyph.
+    pub(crate) fn extents_sources(&self, glyph: u16, ppem: Option<f32>) -> GlyphSourceOrder {
+        let leaves_out_sbix = match (self.bitmap_state(glyph), ppem) {
+            (WITHOUT_BITMAP, _) => return SOURCES_WITHOUT_BITMAPS,
+            (read, None) => read == WITH_UNCOUNTED_LARGEST_IMAGE,
+            (_, Some(_)) => self.measures_uncounted_sbix_image(glyph, ppem),
+        };
+        if leaves_out_sbix {
+            SOURCES_WITHOUT_SBIX
+        } else {
+            GlyphSourceOrder::DEFAULT
+        }
+    }
+
+    /// Returns the extents of `glyph` in font units, measured with the largest bitmap strike from
+    /// the sources that [`Self::extents_sources`] gives for it.
     pub(crate) fn extents(&self, glyph: u16) -> Option<GlyphExtents<f32>> {
         self.model
             .glyph_metrics()
-            .with_extents_source_order(self.extents_sources(glyph))
+            .with_extents_source_order(self.extents_sources(glyph, None))
             .extents(GlyphId::from(glyph))
     }
 
@@ -1333,8 +1373,24 @@ const UNREAD: u8 = 0;
 /// A glyph in [`Font::bitmaps`] without an image that [`Font::has_bitmap`] counts.
 const WITHOUT_BITMAP: u8 = 1;
 
-/// A glyph in [`Font::bitmaps`] with an image that [`Font::has_bitmap`] counts.
+/// A glyph in [`Font::bitmaps`] with an image that [`Font::has_bitmap`] counts, which read-fonts
+/// measures from an `sbix` image that counts too, or from another source.
 const WITH_BITMAP: u8 = 2;
+
+/// A glyph in [`Font::bitmaps`] with an image that [`Font::has_bitmap`] counts, which read-fonts
+/// measures from the `sbix` image of its largest strike, an image that does not count.
+const WITH_UNCOUNTED_LARGEST_IMAGE: u8 = 3;
+
+/// The sources of [`GlyphSourceOrder::DEFAULT`] other than the `sbix` images.
+const SOURCES_WITHOUT_SBIX: GlyphSourceOrder = GlyphSourceOrder::new(&[
+    GlyphSource::Cbdt,
+    GlyphSource::Colr,
+    GlyphSource::Varc,
+    GlyphSource::Glyf,
+    GlyphSource::Cff2,
+    GlyphSource::Cff,
+    GlyphSource::Type1,
+]);
 
 /// The sources of [`GlyphSourceOrder::DEFAULT`] other than the `sbix` and `CBDT` images.
 const SOURCES_WITHOUT_BITMAPS: GlyphSourceOrder = GlyphSourceOrder::new(&[
