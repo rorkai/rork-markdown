@@ -560,6 +560,7 @@ dependencies = [
  "icu_properties",
  "parley_engine",
  "read-fonts",
+ "rustix",
 ]
 
 [[package]]

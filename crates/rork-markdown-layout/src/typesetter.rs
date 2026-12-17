@@ -183,14 +183,12 @@ impl std::error::Error for Error {}
 /// of `"ab cd"` is 5 points wide. At a width of 12 points, the line breaks after the space.
 ///
 /// ```
-/// use std::sync::Arc;
-///
 /// use rork_markdown_layout::font::{Font, TableData};
 /// use rork_markdown_layout::shape::FontInstance;
 /// use rork_markdown_layout::typesetter::{ParagraphStyle, StyleRun, Typesetter};
 ///
-/// let cmap: TableData = Arc::new(vec![0_u8, 0, 0, 0]);
-/// let font = Font::from_tables(move |tag| (&tag == b"cmap").then(|| Arc::clone(&cmap)))?;
+/// let cmap = TableData::from_owner(vec![0_u8, 0, 0, 0]);
+/// let font = Font::from_tables(move |tag| (&tag == b"cmap").then(|| cmap.clone()))?;
 /// let fonts = [FontInstance { font, point_size: 10.0 }];
 /// let runs = [StyleRun { range: 0..5, font: 0, style: 0 }];
 /// let style = ParagraphStyle { width: 12.0, ..ParagraphStyle::default() };

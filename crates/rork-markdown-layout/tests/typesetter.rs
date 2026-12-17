@@ -4,13 +4,15 @@
 //! The fonts have 1,000 units to the em and are laid out at 10 points, so 100 units are a point.
 
 use std::collections::HashMap;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rork_markdown_layout::display_list::{LineGroup, LineGroupContents, WritingDirection};
 use rork_markdown_layout::font::{self, Font, TableData};
 use rork_markdown_layout::shape::FontInstance;
 use rork_markdown_layout::typesetter::{Error, ParagraphStyle, StyleRun, Typesetter};
+use thread_time::thread_time;
+
+mod thread_time;
 
 fn bytes(parts: &[&[u8]]) -> Vec<u8> {
     parts.concat()
@@ -119,7 +121,7 @@ impl TestFont {
         .into_iter()
         .chain(self.outlines())
         .chain(self.tables)
-        .map(|(tag, data)| (tag, Arc::new(data) as TableData))
+        .map(|(tag, data)| (tag, TableData::from_owner(data)))
         .collect();
         tables.shrink_to_fit();
         let font = Font::from_tables(move |tag| tables.get(&tag).cloned())?;
@@ -751,32 +753,34 @@ fn glyph_runs_hold_at_most_65535_utf16_code_units() -> Result<(), Box<dyn std::e
 }
 
 /// Checks that laying out `text(10 * count)` at `width` takes less than 30 times as long as
-/// `text(count)`.
+/// `text(count)`, in the time that [`thread_time`] measures.
+///
+/// The two sizes take turns, so both meet the same load on the machine, and each keeps its least
+/// time over three rounds.
 fn assert_linear(
     fonts: &[FontInstance],
     width: f32,
     count: usize,
     text: fn(usize) -> String,
 ) -> Result<(), Error> {
-    let best_time = |count: usize| -> Result<Duration, Error> {
-        let text = text(count);
-        let runs = one_run(&text);
-        let mut typesetter = Typesetter::new();
-        let mut groups = Vec::new();
-        let mut best = Duration::MAX;
-        for _ in 0..3 {
-            let start = Instant::now();
-            let style = ParagraphStyle {
-                width,
-                ..ParagraphStyle::default()
-            };
-            typesetter.lay_out(&text, &runs, fonts, &style, &mut groups)?;
-            best = best.min(start.elapsed());
-        }
-        Ok(best)
+    let style = ParagraphStyle {
+        width,
+        ..ParagraphStyle::default()
     };
-    let small = best_time(count)?;
-    let large = best_time(10 * count)?;
+    let lay_out = |typesetter: &mut Typesetter, text: &str| -> Result<Duration, Error> {
+        let runs = one_run(text);
+        let mut groups = Vec::new();
+        let start = thread_time();
+        typesetter.lay_out(text, &runs, fonts, &style, &mut groups)?;
+        Ok(thread_time().saturating_sub(start))
+    };
+    let (small_text, large_text) = (text(count), text(10 * count));
+    let (mut small_typesetter, mut large_typesetter) = (Typesetter::new(), Typesetter::new());
+    let (mut small, mut large) = (Duration::MAX, Duration::MAX);
+    for _ in 0..3 {
+        small = small.min(lay_out(&mut small_typesetter, &small_text)?);
+        large = large.min(lay_out(&mut large_typesetter, &large_text)?);
+    }
     assert!(
         large < small * 30,
         "{count} took {small:?} and {} took {large:?}",
@@ -1347,7 +1351,7 @@ fn a_glyph_run_clips_a_long_cluster_once_however_often_its_colors_change()
         let text = format!("a{}", "\u{300}\u{301}".repeat(pairs));
         let runs = one_run(&text);
         let mut groups = Vec::new();
-        let start = Instant::now();
+        let start = thread_time();
         Typesetter::new().lay_out(
             &text,
             &runs,
@@ -1355,7 +1359,7 @@ fn a_glyph_run_clips_a_long_cluster_once_however_often_its_colors_change()
             &ParagraphStyle::default(),
             &mut groups,
         )?;
-        Ok(start.elapsed())
+        Ok(thread_time().saturating_sub(start))
     };
     let within = time(32_767)?;
     let past = time(32_768)?;
