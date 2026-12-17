@@ -60,9 +60,10 @@
 //! decimals that round to their `f32` values. TextKit 2 rounds the result, so an ascender of
 //! three quarters of an em at 18 points rounds to 13, because the product falls just below 13.5.
 //! A line lower than the paragraph's minimum line height grows to it, and the added height lies
-//! above the glyphs. TextKit 2 stacks lines this way for most fonts, but it
-//! gives some fonts more height, such as Helvetica and Times, and Core Text scales the metrics and
-//! advances of Apple Color Emoji below 28 points. The layout does neither.
+//! above the glyphs. TextKit 2 stacks lines this way for most fonts, but it gives some fonts more
+//! height, such as Helvetica and Times. Core Text also scales the metrics and advances of Apple
+//! Color Emoji below 28 points, and from 28 points it sizes that font 0.0001 point larger, so an
+//! ascent of 28.5 points rounds up. The layout does none of this.
 //!
 //! The ink of a line covers the outlines and images of its glyphs where the font places them,
 //! taken as the box around each glyph's bounds once the font's matrix transforms them, except

@@ -261,7 +261,8 @@ package final class CoreFontState: Sendable {
     /// feature showed which features a selector turns on, and proportional text turns on both
     /// `pwid` and `pkna` and historical ligatures both `hlig` and `hist`. The selectors that turn
     /// required ligatures on or off and old small caps on changed nothing in that font, so their
-    /// pairs follow Sathu from macOS 27, Geeza Pro and Hoefler Text.
+    /// pairs follow Sathu from macOS 27, Geeza Pro and Hoefler Text. Core Text also turns `hist`
+    /// on for type 40 selector 0, which the registry and the SDK's headers do not name.
     static let openTypeFeatures: [FeatureSelector: [OpenTypeFeature]] = {
         var features: [FeatureSelector: [OpenTypeFeature]] = [:]
         func pair(_ type: Int, _ selector: Int, _ tag: String, _ value: UInt32) {
@@ -276,6 +277,7 @@ package final class CoreFontState: Sendable {
         pair(kLigaturesType, kRareLigaturesOnSelector, "dlig", 1)
         pair(kLigaturesType, kHistoricalLigaturesOnSelector, "hlig", 1)
         pair(kLigaturesType, kHistoricalLigaturesOnSelector, "hist", 1)
+        pair(40, 0, "hist", 1)
         pair(kLigaturesType, kContextualLigaturesOffSelector, "clig", 0)
         pair(kNumberSpacingType, kMonospacedNumbersSelector, "tnum", 1)
         pair(kNumberSpacingType, kProportionalNumbersSelector, "pnum", 1)
