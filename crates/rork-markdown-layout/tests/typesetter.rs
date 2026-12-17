@@ -2065,6 +2065,15 @@ fn a_tab_keeps_the_kerning_before_it_but_never_joins_the_glyphs_before_it()
         .instance()?];
     let placed = placements("aaaa\tb", &fonts)?;
     assert_eq!(placed[0].1.last(), Some(&(3, 28.0)));
+    let fonts = [
+        TestFont::new(&[("a", 500), (" ", 500), ("b", 500), ("", 250), ("", 250)])
+            .table(*b"GSUB", multiple(2, 4, 5))
+            .table(*b"GPOS", kerning_on_second(4, 5, -100))
+            .instance()?,
+    ];
+    let placed = placements("a\tb", &fonts)?;
+    assert_eq!(placed[0].0, 33.0);
+    assert_eq!(placed[0].1.last(), Some(&(3, 28.0)));
     let fonts = [TestFont::new(&[("a", 1_200), (" ", 500), ("b", 500)])
         .table(*b"GPOS", kernings(1, &[(1, -100), (2, -100)]))
         .instance()?];

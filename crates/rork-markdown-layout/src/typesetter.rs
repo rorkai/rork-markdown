@@ -3508,10 +3508,13 @@ fn shape_text(
         }
         let kerning = glyphs[at].x_advance - shape::nominal_advance(instance, glyphs[at].id);
         glyphs[at].x_advance = 0.0;
+        let cluster = glyphs[at].cluster;
         let before = if right_to_left {
-            Some(at + 1).filter(|&before| before < glyphs.len())
+            (at + 1..glyphs.len()).find(|&before| glyphs[before].cluster != cluster)
         } else {
-            at.checked_sub(1).filter(|&before| before >= first)
+            (first..at)
+                .rev()
+                .find(|&before| glyphs[before].cluster != cluster)
         };
         if let Some(before) = before {
             glyphs[before].x_advance += kerning;
