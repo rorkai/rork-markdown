@@ -13,7 +13,7 @@ use read_fonts::model::{self, Blob, Source};
 use read_fonts::tables::bitmap::{BitmapContent, BitmapData};
 use read_fonts::tables::cbdt::Cbdt;
 use read_fonts::tables::cblc::Cblc;
-use read_fonts::tables::cmap::{Cmap, CmapSubtable, MapVariant, PlatformId};
+use read_fonts::tables::cmap::{Cmap, Cmap2, CmapSubtable, MapVariant, PlatformId};
 use read_fonts::tables::colr::{Colr, Paint};
 use read_fonts::tables::sbix::{Sbix, Strike};
 use read_fonts::types::{GlyphId, Tag};
@@ -104,11 +104,22 @@ pub struct Font {
 #[derive(Clone, Copy)]
 enum Subtable {
     /// The subtable that read-fonts chooses, read the way read-fonts reads it.
-    Chosen,
-    /// The subtable at this index, read directly, where read-fonts would read a symbol
-    /// subtable in a way that Core Text does not.
-    Direct(usize),
-    /// A format 10 subtable, which Core Text does not read, so that no character has a glyph.
+    Chosen {
+        /// The largest glyph id that the subtable can give.
+        last_glyph: u16,
+    },
+    /// The subtable at this index, read directly, where read-fonts chooses another subtable or
+    /// would read a symbol subtable in a way that Core Text does not.
+    Direct {
+        /// The index of the subtable's encoding record.
+        index: usize,
+        /// The largest glyph id that the subtable can give.
+        last_glyph: u16,
+    },
+    /// A format 2 subtable at this index, which read-fonts does not map.
+    HighByte(usize),
+    /// A subtable that Core Text does not read, such as one in format 8 or 10, so that no
+    /// character has a glyph.
     Unread,
 }
 
@@ -147,7 +158,7 @@ impl Font {
         let subtable = font
             .tables()
             .cmap()
-            .map_or(Subtable::Chosen, |cmap| subtable(&cmap));
+            .map_or(Subtable::Unread, |cmap| subtable(&cmap));
         Ok(Self { font, subtable })
     }
 
@@ -155,14 +166,33 @@ impl Font {
     /// reads it, or `None` when it gives none and Core Text would take the character from
     /// another font.
     ///
-    /// The glyph comes from one subtable of the character map. When the character map has a
-    /// Unicode subtable, only that subtable answers, even when a Windows symbol subtable also
-    /// lists the character. A font whose only map is a symbol subtable in format 4 also gives a
-    /// character from U+0000 to U+00FF the glyph that the subtable lists from U+F000 to U+F0FF.
-    /// When the subtable that answers is in format 10, no character has a glyph, even one that
-    /// another subtable lists. A Macintosh subtable, or one in format 0, is read the way
-    /// read-fonts reads it, which can differ from Core Text. Glyph ids are 16 bits, as in the
-    /// display list and in Core Text, so a glyph above 65,535 counts as none.
+    /// The glyph comes from one subtable of the character map. Core Text reads the subtable whose
+    /// platform and encoding ids come first in this order, whatever the subtable's format.
+    ///
+    /// 1. Windows full repertoire, (3, 10).
+    /// 2. Unicode full repertoire, (0, 6) and then (0, 4).
+    /// 3. Windows Basic Multilingual Plane, (3, 1).
+    /// 4. The other Unicode encodings, (0, 3), (0, 2), (0, 1) and then (0, 0).
+    /// 5. Windows symbol, (3, 0).
+    /// 6. Macintosh Roman, (1, 0).
+    ///
+    /// The order ignores the format, so a Unicode subtable answers even when a symbol subtable also
+    /// lists the character, and a subtable in format 8 or 10, or in a format that the specification
+    /// does not define, gives no character a glyph, even one that a later subtable lists. Only a
+    /// record whose format number lies past the end of the table is passed over, and a subtable
+    /// whose entries reach past the end gives no glyph here, although Core Text reads the entries
+    /// that are there. A format 2 subtable maps a character below U+0100 through its first
+    /// subheader and any other character through the subheader that its high byte selects. A font
+    /// whose only map is a symbol subtable in format 4 also gives a character from U+0000 to U+00FF
+    /// the glyph that the subtable lists from U+F000 to U+F0FF. A Macintosh Roman subtable, or one
+    /// in format 0, is read the way read-fonts reads it, which can differ from Core Text, and Core
+    /// Text also reads a Macintosh subtable of another encoding, which this method ignores.
+    ///
+    /// A subtable that lists glyph 0 for a character gives it no glyph, as a Core Text line draws
+    /// it, although `CTFontGetGlyphsForCharacters` reports glyph 0 for that character when the
+    /// subtable is in format 6, 12 or 13. Glyph ids are 16 bits, as in the display list and in
+    /// Core Text, so a glyph above 65,535 counts as none, and so does glyph 65,535 in a format 12
+    /// or 13 subtable.
     ///
     /// When the subtable gives a character no glyph, Core Text draws the glyph of a stand-in
     /// character, and so does this method. It tries the stand-ins in order.
@@ -177,8 +207,8 @@ impl Font {
     /// | U+2060 | U+200B, U+FEFF |
     /// | U+FEFF | U+200B |
     ///
-    /// Every rule here follows Core Text on macOS 27.0.1, observed on 2026-12-15 and
-    /// 2026-12-16.
+    /// Every rule here follows Core Text on macOS 27.0.1, observed from 2026-12-15 to
+    /// 2026-12-17.
     #[must_use]
     pub fn glyph(&self, character: char) -> Option<u16> {
         self.mapped_glyph(character).or_else(|| {
@@ -190,19 +220,28 @@ impl Font {
 
     /// Returns the glyph that the character map's subtable lists for `character`.
     fn mapped_glyph(&self, character: char) -> Option<u16> {
-        let glyph = match self.subtable {
-            Subtable::Chosen => self.font.charmap().map_unicode(character),
-            Subtable::Direct(index) => {
+        let (glyph, last_glyph) = match self.subtable {
+            Subtable::Chosen { last_glyph } => {
+                (self.font.charmap().map_unicode(character)?, last_glyph)
+            }
+            Subtable::Direct { index, last_glyph } => {
                 let cmap = self.font.tables().cmap().ok()?;
                 let record = cmap.encoding_records().get(index)?;
-                record
-                    .subtable(cmap.offset_data())
-                    .ok()?
-                    .map_codepoint(character)
+                let subtable = record.subtable(cmap.offset_data()).ok()?;
+                (subtable.map_codepoint(character)?, last_glyph)
             }
-            Subtable::Unread => None,
+            Subtable::HighByte(index) => {
+                let cmap = self.font.tables().cmap().ok()?;
+                let record = cmap.encoding_records().get(index)?;
+                let CmapSubtable::Format2(subtable) = record.subtable(cmap.offset_data()).ok()?
+                else {
+                    return None;
+                };
+                return high_byte_glyph(&subtable, character);
+            }
+            Subtable::Unread => return None,
         };
-        glyph_id(glyph.filter(|glyph| *glyph != GlyphId::NOTDEF)?)
+        glyph_id(glyph).filter(|glyph| *glyph != 0 && *glyph <= last_glyph)
     }
 
     /// Returns this font at the point on its variation axes that `variation` gives.
@@ -320,9 +359,9 @@ fn glyph_id(glyph: GlyphId) -> Option<u16> {
     u16::try_from(glyph.to_u32()).ok()
 }
 
-/// The Unicode subtables in the order that read-fonts prefers them after a symbol subtable, as
-/// pairs of platform and encoding ids.
-const UNICODE_SUBTABLES: [(PlatformId, u16); 8] = [
+/// The encodings whose subtables Core Text reads, best first, as pairs of platform and encoding
+/// ids.
+const RANKED_ENCODINGS: [(PlatformId, u16); 10] = [
     (PlatformId::Windows, 10),
     (PlatformId::Unicode, 6),
     (PlatformId::Unicode, 4),
@@ -331,48 +370,87 @@ const UNICODE_SUBTABLES: [(PlatformId, u16); 8] = [
     (PlatformId::Unicode, 2),
     (PlatformId::Unicode, 1),
     (PlatformId::Unicode, 0),
+    (PlatformId::Windows, 0),
+    (PlatformId::Macintosh, 0),
 ];
 
+/// The largest glyph id that a format 12 or 13 subtable gives, because Core Text treats 65,535
+/// there as no glyph.
+const LAST_WIDE_GLYPH: u16 = 0xFFFE;
+
 fn subtable(cmap: &Cmap<'_>) -> Subtable {
-    let Some((index, record, chosen)) = cmap.best_subtable() else {
-        return Subtable::Chosen;
+    let records = cmap.encoding_records();
+    let data = cmap.offset_data();
+    let Some(index) = RANKED_ENCODINGS.iter().find_map(|(platform, encoding)| {
+        records.iter().position(|record| {
+            record.platform_id() == *platform
+                && record.encoding_id() == *encoding
+                && usize::try_from(record.subtable_offset().to_u32())
+                    .is_ok_and(|offset| data.read_at::<u16>(offset).is_ok())
+        })
+    }) else {
+        return Subtable::Unread;
     };
-    let (read, subtable) = if !record.is_symbol() {
-        (chosen, Subtable::Chosen)
-    } else if let Some((unicode_index, unicode)) = unicode_subtable(cmap) {
-        (unicode, Subtable::Direct(unicode_index))
-    } else if matches!(chosen, CmapSubtable::Format4(_)) {
-        (chosen, Subtable::Chosen)
-    } else {
-        (chosen, Subtable::Direct(usize::from(index)))
+    let Some(record) = records.get(index) else {
+        return Subtable::Unread;
     };
-    if matches!(read, CmapSubtable::Format10(_)) {
-        Subtable::Unread
+    let read = record.subtable(data);
+    let last_glyph = match read {
+        Ok(CmapSubtable::Format2(_)) => return Subtable::HighByte(index),
+        Ok(CmapSubtable::Format12(_) | CmapSubtable::Format13(_)) => LAST_WIDE_GLYPH,
+        Ok(CmapSubtable::Format0(_) | CmapSubtable::Format4(_) | CmapSubtable::Format6(_)) => {
+            u16::MAX
+        }
+        _ => return Subtable::Unread,
+    };
+    let chosen = cmap
+        .best_subtable()
+        .is_some_and(|(best, _, _)| usize::from(best) == index);
+    let symbol_read_directly = record.is_symbol() && !matches!(read, Ok(CmapSubtable::Format4(_)));
+    if chosen && !symbol_read_directly {
+        Subtable::Chosen { last_glyph }
     } else {
-        subtable
+        Subtable::Direct { index, last_glyph }
     }
 }
 
-fn unicode_subtable<'a>(cmap: &Cmap<'a>) -> Option<(usize, CmapSubtable<'a>)> {
-    let records = cmap.encoding_records();
-    UNICODE_SUBTABLES.iter().find_map(|(platform, encoding)| {
-        records.iter().enumerate().find_map(|(index, record)| {
-            if record.platform_id() != *platform || record.encoding_id() != *encoding {
-                return None;
-            }
-            let subtable = record.subtable(cmap.offset_data()).ok()?;
-            matches!(
-                subtable,
-                CmapSubtable::Format0(_)
-                    | CmapSubtable::Format4(_)
-                    | CmapSubtable::Format6(_)
-                    | CmapSubtable::Format10(_)
-                    | CmapSubtable::Format12(_)
-                    | CmapSubtable::Format13(_)
-            )
-            .then_some((index, subtable))
-        })
-    })
+/// Returns the glyph that a format 2 subtable gives `character`, the way Core Text reads it.
+///
+/// A character below U+0100 takes the first subheader, whatever the key of its byte. Any other
+/// character takes the subheader that the key of its high byte selects, and a key of 0 gives
+/// none. The low byte then picks the glyph within the subheader's range.
+fn high_byte_glyph(subtable: &Cmap2<'_>, character: char) -> Option<u16> {
+    let [high, low] = u16::try_from(u32::from(character)).ok()?.to_be_bytes();
+    let subheader = if high == 0 {
+        0
+    } else {
+        let key = subtable.sub_header_keys().get(usize::from(high))?.get();
+        match key / 8 {
+            0 => return None,
+            subheader => usize::from(subheader),
+        }
+    };
+    let data = subtable.offset_data();
+    let header = subtable
+        .sub_header_keys_byte_range()
+        .end
+        .checked_add(subheader.checked_mul(8)?)?;
+    let first_code = data.read_at::<u16>(header).ok()?;
+    let entry_count = data.read_at::<u16>(header.checked_add(2)?).ok()?;
+    let delta = data.read_at::<i16>(header.checked_add(4)?).ok()?;
+    let range_offset = data.read_at::<u16>(header.checked_add(6)?).ok()?;
+    let entry = u16::from(low).checked_sub(first_code)?;
+    if entry >= entry_count {
+        return None;
+    }
+    let position = header
+        .checked_add(6)?
+        .checked_add(usize::from(range_offset))?
+        .checked_add(usize::from(entry) * 2)?;
+    let glyph = data.read_at::<u16>(position).ok()?;
+    (glyph != 0)
+        .then(|| glyph.wrapping_add_signed(delta))
+        .filter(|glyph| *glyph != 0)
 }
 
 /// Returns the characters whose glyphs Core Text draws for `character` when the font has no

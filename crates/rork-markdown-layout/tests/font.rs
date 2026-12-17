@@ -49,6 +49,62 @@ fn format_12(groups: &[(u32, u32)]) -> Vec<u8> {
     subtable
 }
 
+fn format_13(groups: &[(u32, u32)]) -> Vec<u8> {
+    let mut subtable = format_12(groups);
+    subtable[..2].copy_from_slice(&13_u16.to_be_bytes());
+    subtable
+}
+
+fn format_8(groups: &[(u32, u32)]) -> Vec<u8> {
+    let count = u32::try_from(groups.len()).unwrap_or(0);
+    let mut subtable = bytes(&[
+        &8_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &(8204 + 12 * count).to_be_bytes(),
+        &0_u32.to_be_bytes(),
+        &[0; 8192],
+        &count.to_be_bytes(),
+    ]);
+    for (character, glyph) in groups {
+        subtable.extend(bytes(&[
+            &character.to_be_bytes(),
+            &character.to_be_bytes(),
+            &glyph.to_be_bytes(),
+        ]));
+    }
+    subtable
+}
+
+/// Returns a format 2 subtable. Its first subheader maps the single bytes A to glyph 1 and N to
+/// glyph 2. The byte 0x4E selects its second subheader, which maps the low bytes 0x40 and 0x41
+/// to glyphs 3 and 4 and adds 2 to them.
+fn format_2() -> Vec<u8> {
+    let mut keys = [0_u16; 256];
+    keys[0x4E] = 8;
+    let mut single = [0_u16; 256];
+    single[0x41] = 1;
+    single[0x4E] = 2;
+    let mut subtable = bytes(&[
+        &2_u16.to_be_bytes(),
+        &1050_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+    ]);
+    subtable.extend(keys.iter().flat_map(|key| key.to_be_bytes()));
+    subtable.extend(bytes(&[
+        &0_u16.to_be_bytes(),
+        &256_u16.to_be_bytes(),
+        &0_i16.to_be_bytes(),
+        &10_u16.to_be_bytes(),
+        &0x40_u16.to_be_bytes(),
+        &2_u16.to_be_bytes(),
+        &2_i16.to_be_bytes(),
+        &514_u16.to_be_bytes(),
+    ]));
+    subtable.extend(single.iter().flat_map(|glyph| glyph.to_be_bytes()));
+    subtable.extend(bytes(&[&3_u16.to_be_bytes(), &4_u16.to_be_bytes()]));
+    subtable
+}
+
 fn format_4(character: u16, glyph: u16) -> Vec<u8> {
     let delta = glyph.wrapping_sub(character);
     bytes(&[
@@ -435,6 +491,71 @@ fn a_format_10_subtable_gives_no_glyphs() {
     .expect("the font has a character map");
     assert_eq!(after_format_12.glyph('A'), Some(1));
     assert_eq!(after_format_12.glyph('\u{1F600}'), None);
+}
+
+#[test]
+fn the_best_ranked_subtable_answers_whatever_its_format() {
+    let windows = || ((3, 1), format_4(0x41, 1));
+    let in_format_8 = font_with_character_map(character_map(&[
+        ((0, 4), format_8(&[(0x41, 2)])),
+        windows(),
+    ]))
+    .expect("the font has a character map");
+    assert_eq!(in_format_8.glyph('A'), None);
+    let unknown_format = font_with_character_map(character_map(&[
+        ((0, 4), bytes(&[&99_u16.to_be_bytes(), &[0; 30]])),
+        windows(),
+    ]))
+    .expect("the font has a character map");
+    assert_eq!(unknown_format.glyph('A'), None);
+    let cut_short = font_with_character_map(character_map(&[
+        windows(),
+        ((0, 4), 12_u16.to_be_bytes().to_vec()),
+    ]))
+    .expect("the font has a character map");
+    assert_eq!(cut_short.glyph('A'), None);
+    let past_the_end = font_with_character_map(character_map(&[windows(), ((0, 4), Vec::new())]))
+        .expect("the font has a character map");
+    assert_eq!(past_the_end.glyph('A'), Some(1));
+    let ranked_lower = font_with_character_map(character_map(&[
+        ((0, 1), format_8(&[(0x41, 2)])),
+        windows(),
+    ]))
+    .expect("the font has a character map");
+    assert_eq!(ranked_lower.glyph('A'), Some(1));
+}
+
+#[test]
+fn a_format_2_subtable_maps_through_the_subheader_of_the_high_byte() {
+    let font = font_with_character_map(character_map(&[((0, 3), format_2())]))
+        .expect("the font has a character map");
+    let glyphs: Vec<Option<u16>> = [
+        'A', 'N', '\u{4E40}', '\u{4E41}', '\u{4E42}', '\u{4F41}', 'B',
+    ]
+    .iter()
+    .map(|character| font.glyph(*character))
+    .collect();
+    assert_eq!(
+        glyphs,
+        [Some(1), Some(2), Some(5), Some(6), None, None, None]
+    );
+}
+
+#[test]
+fn glyph_65535_in_a_format_12_or_13_subtable_is_no_glyph() {
+    for subtable in [format_12, format_13] {
+        let font = font_with_character_map(character_map(&[(
+            (3, 10),
+            subtable(&[(0x20, 1), (0x41, 0xFFFF), (0x42, 0xFFFE), (0xA0, 0xFFFF)]),
+        )]))
+        .expect("the font has a character map");
+        assert_eq!(font.glyph('A'), None);
+        assert_eq!(font.glyph('B'), Some(0xFFFE));
+        assert_eq!(font.glyph('\u{A0}'), Some(1));
+    }
+    let in_format_4 = font_with_character_map(character_map(&[((3, 1), format_4(0x41, 0xFFFF))]))
+        .expect("the font has a character map");
+    assert_eq!(in_format_4.glyph('A'), Some(0xFFFF));
 }
 
 #[test]
