@@ -1,4 +1,4 @@
 allow-expect-in-tests = true
 allow-panic-in-tests = true
 allow-unwrap-in-tests = true
-doc-valid-idents = ["HarfBuzz", "HarfRust", "KaTeX", "MathML", "MathSpeak", "TeXbook", "TextKit", ".."]
+doc-valid-idents = ["HarfBuzz", "HarfRust", "KaTeX", "MathML", "MathSpeak", "TeXbook", "TextKit", "WebKit", ".."]

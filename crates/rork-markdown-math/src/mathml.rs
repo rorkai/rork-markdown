@@ -22,19 +22,26 @@ use crate::{Class, Formula, Mode, Variant};
 /// The width of TeX's null delimiter space, 1.2 points, in ems of a 10 point font times 65,536.
 const NULL_DELIMITER_SPACE: i32 = 7_864;
 
+/// The empty `mtd` before each row of a display with tags, which takes half its width so that the
+/// rows stay centered.
+const SPACER_CELL: &str = "<mtd style=\"padding:0;width:50%\"></mtd>";
+
 /// Writes `formula` as one `math` element.
 pub(crate) fn write(formula: &Formula) -> Result<String, LimitError> {
+    let list = formula.list();
+    let spans_display =
+        formula.mode() == Mode::Display && (formula.tag().is_some() || is_tagged_alignment(list));
     let mut writer = Writer {
         output: String::new(),
         source: formula.source(),
         depth: 0,
         full: false,
+        spans_display: spans_display && formula.tag().is_none(),
     };
-    let list = formula.list();
     let style = match formula.mode() {
-        Mode::Display if formula.tag().is_some() || is_tagged_alignment(list) => {
-            writer.push("<math display=\"block\" style=\"display:block\">");
-            writer.push("<semantics style=\"display:block\">");
+        Mode::Display if spans_display => {
+            writer.push("<math display=\"block\" style=\"display:block;width:100%\">");
+            writer.push("<semantics style=\"display:block;width:100%\">");
             Style::Display
         }
         Mode::Display => {
@@ -48,11 +55,13 @@ pub(crate) fn write(formula: &Formula) -> Result<String, LimitError> {
     };
     match formula.tag() {
         Some(tag) => {
-            writer.push("<mrow style=\"display:grid;grid-template-columns:1fr auto 1fr;");
-            writer.push("align-items:baseline\"><mrow></mrow>");
+            writer.push("<mtable displaystyle=\"true\" style=\"width:100%\"><mtr>");
+            writer.push(SPACER_CELL);
+            writer.push("<mtd style=\"padding:0\">");
             writer.row(list, style);
-            writer.tag_cell(Some(tag));
-            writer.push("</mrow>");
+            writer.push("</mtd>");
+            writer.tag_cell(Some(tag), true);
+            writer.push("</mtr></mtable>");
         }
         None => writer.row(list, style),
     }
@@ -75,6 +84,9 @@ struct Writer<'a> {
     depth: u8,
     /// Whether the output reached its limit, after which the writer adds nothing.
     full: bool,
+    /// Whether the next alignment is the whole of a display with tags, so that it spans the width
+    /// of the display and its tags sit at the right edge.
+    spans_display: bool,
 }
 
 /// The space in mu around one item of a list, split by where it goes.
@@ -375,10 +387,13 @@ impl Writer<'_> {
             Nucleus::Radical(radical) => self.radical(radical, style),
             Nucleus::Accent(accent) => self.accent(accent, style, around),
             Nucleus::Overline(list) => {
-                self.push("<mover accent=\"true\">");
+                self.push(
+                    "<mover accent=\"true\" style=\"padding-top:0.1em;border-top:0.065em solid\">",
+                );
                 self.row(list, style);
                 self.push(
-                    "<mo form=\"postfix\" stretchy=\"true\" lspace=\"0\" rspace=\"0\">\u{203E}</mo></mover>",
+                    "<mo form=\"postfix\" stretchy=\"true\" lspace=\"0\" rspace=\"0\" \
+                     style=\"display:none\">\u{203E}</mo></mover>",
                 );
             }
             Nucleus::Underline(list) => {
@@ -734,23 +749,40 @@ impl Writer<'_> {
         }
     }
 
-    /// Writes the cell that holds a tag at the right edge of a grid.
-    fn tag_cell(&mut self, tag: Option<&Tag>) {
-        self.push("<mrow style=\"display:flex;justify-content:flex-end;padding-left:0.5em\">");
+    /// Writes the `mtd` that holds a tag after a row, which takes half the width of the display
+    /// and puts the tag at its right edge when `spans` is set.
+    ///
+    /// The cell aligns with `-webkit-right`, because Chrome lays out a table of full width as if it
+    /// were narrow when one of its cells sets `text-align:right`, and the plain `right` before it
+    /// is for engines without the prefixed value. The tag inside resets the alignment, because
+    /// WebKit spreads the `mtext` elements of a row apart when they inherit it (Chrome 159 and
+    /// WebKit 22625, 2026-12-17).
+    fn tag_cell(&mut self, tag: Option<&Tag>, spans: bool) {
+        if spans {
+            self.push(
+                "<mtd style=\"padding:0 0 0 0.5em;width:50%;text-align:right;\
+                 text-align:-webkit-right\"><mrow style=\"text-align:left\">",
+            );
+        } else {
+            self.push("<mtd style=\"padding:0 0 0 0.5em\">");
+        }
         if let Some(tag) = tag {
             self.tag(tag);
         }
-        self.push("</mrow>");
+        self.push(if spans { "</mrow></mtd>" } else { "</mtd>" });
     }
 
     /// Writes an alignment as an `mtable`, with the CSS that MathML Core allows for what TeX's
     /// alignments do and Core has no attribute for.
     ///
-    /// An alignment with a tagged row is a CSS grid of `mrow` cells instead, with a column on each
-    /// side, so that its tags can sit at the right edge, because browsers do not stretch an
-    /// `mtable` to a width.
+    /// An alignment with a tagged row has a cell after each row for its tag. When the alignment is
+    /// the whole display, the table spans the width of the display with an empty cell before each
+    /// row, as Temml writes it, so that the rows stay centered and the tags sit at the right edge.
+    /// WebKit, the engine of every iOS web view, lays out no CSS grid or flex on MathML, so the
+    /// layout has to be a table.
     fn alignment(&mut self, alignment: &Alignment) {
-        let grid = is_tagged(alignment);
+        let tagged = is_tagged(alignment);
+        let spans = std::mem::take(&mut self.spans_display) && tagged;
         let depth = self.depth;
         let columns = alignment
             .rows
@@ -758,23 +790,18 @@ impl Writer<'_> {
             .map(|row| row.cells.len())
             .max()
             .unwrap_or(0);
-        let name = if grid { "mrow" } else { "mtable" };
         let mut element = String::new();
         let _ = write!(
             element,
-            "<{name} displaystyle=\"{}\"",
+            "<mtable displaystyle=\"{}\"",
             alignment.style == Style::Display
         );
         if alignment.style == Style::Script && depth == 0 {
             element.push_str(" scriptlevel=\"1\"");
             self.depth = 1;
         }
-        if grid {
-            let _ = write!(
-                element,
-                " style=\"display:grid;grid-template-columns:1fr repeat({columns},auto) 1fr;\
-                 align-items:baseline\""
-            );
+        if spans {
+            element.push_str(" style=\"width:100%\"");
         }
         element.push('>');
         self.push(&element);
@@ -788,55 +815,47 @@ impl Writer<'_> {
             } else {
                 0
             };
-            self.alignment_row(alignment, row, columns, rules_after, grid);
+            self.alignment_row(alignment, row, columns, rules_after, tagged, spans);
         }
-        self.push("</");
-        self.push(name);
-        self.push(">");
+        self.push("</mtable>");
         self.depth = depth;
     }
 
-    /// Writes one row of an alignment, as an `mtr` or as the cells of a row of a grid.
+    /// Writes one row of an alignment as an `mtr`, with a cell for its tag when `tagged` is set and
+    /// an empty cell before it when `spans` is set.
     fn alignment_row(
         &mut self,
         alignment: &Alignment,
         row: &Row,
         columns: usize,
         rules_after: usize,
-        grid: bool,
+        tagged: bool,
+        spans: bool,
     ) {
-        let cell = if grid {
-            self.push("<mrow></mrow>");
-            "mrow"
-        } else {
-            self.push("<mtr>");
-            "mtd"
-        };
+        self.push("<mtr>");
+        if spans {
+            self.push(SPACER_CELL);
+        }
         for column in 0..columns {
-            let mut css = cell_style(alignment, column, columns, grid);
+            let mut css = cell_style(alignment, column, columns);
             if let Some(rule) = rule(row.rules_before) {
                 let _ = write!(css, ";border-top:{rule}");
             }
             if let Some(rule) = rule(rules_after) {
                 let _ = write!(css, ";border-bottom:{rule}");
             }
-            self.push("<");
-            self.push(cell);
-            self.push(" style=\"");
+            self.push("<mtd style=\"");
             self.push(&css);
             self.push("\">");
             if let Some(cell) = row.cells.get(column) {
                 self.row(cell, alignment.style);
             }
-            self.push("</");
-            self.push(cell);
-            self.push(">");
+            self.push("</mtd>");
         }
-        if grid {
-            self.tag_cell(row.tag.as_ref());
-        } else {
-            self.push("</mtr>");
+        if tagged {
+            self.tag_cell(row.tag.as_ref(), spans);
         }
+        self.push("</mtr>");
     }
 
     /// Writes space of a fixed width, which may be negative.
@@ -1005,13 +1024,13 @@ fn rule(count: usize) -> Option<&'static str> {
 }
 
 /// Returns the CSS of a cell of an alignment, which sets how it aligns, the space on each side and
-/// its vertical rules, for the cell of an `mtable` or, when `grid` is set, of a grid.
+/// its vertical rules.
 ///
 /// The space follows LaTeX. An `array` puts `\arraycolsep`, 5 points, on each side of every
 /// column. A matrix drops it at the outer edges, and `cases` puts a quad between its two columns.
 /// An `aligned` alignment puts 1em before each pair of columns after the first, and `alignedat`
 /// puts nothing between its pairs.
-fn cell_style(alignment: &Alignment, column: usize, columns: usize, grid: bool) -> String {
+fn cell_style(alignment: &Alignment, column: usize, columns: usize) -> String {
     let first = column == 0;
     let last = column + 1 == columns;
     let outer = |edge: bool, width: &'static str| if edge { "0" } else { width };
@@ -1036,21 +1055,12 @@ fn cell_style(alignment: &Alignment, column: usize, columns: usize, grid: bool) 
         AlignmentKind::AlignedAt if column.is_multiple_of(2) => (ColumnAlignment::Right, "0", "0"),
         AlignmentKind::Aligned | AlignmentKind::AlignedAt => (ColumnAlignment::Left, "0", "0"),
     };
-    let mut css = if grid {
-        let justify = match align {
-            ColumnAlignment::Left => "flex-start",
-            ColumnAlignment::Right => "flex-end",
-            ColumnAlignment::Center => "center",
-        };
-        format!("display:flex;justify-content:{justify};padding:0.5ex {right} 0.5ex {left}")
-    } else {
-        let align = match align {
-            ColumnAlignment::Left => "left",
-            ColumnAlignment::Right => "right",
-            ColumnAlignment::Center => "center",
-        };
-        format!("text-align:{align};padding-left:{left};padding-right:{right}")
+    let align = match align {
+        ColumnAlignment::Left => "left",
+        ColumnAlignment::Right => "right",
+        ColumnAlignment::Center => "center",
     };
+    let mut css = format!("text-align:{align};padding-left:{left};padding-right:{right}");
     if alignment.kind == AlignmentKind::Array {
         let before = alignment
             .columns
