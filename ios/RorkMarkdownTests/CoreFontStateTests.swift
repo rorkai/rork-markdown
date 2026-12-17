@@ -7,7 +7,7 @@ import UIKit
 /// A font and the text that the core and Core Text shape with it.
 struct ShapingSample: CustomTestStringConvertible, Sendable {
     let name: String
-    let font: @Sendable () -> UIFont
+    let font: @Sendable () -> CTFont
     let text: String
 
     var testDescription: String { name }
@@ -31,11 +31,448 @@ struct ShapingSample: CustomTestStringConvertible, Sendable {
                 text: "let total = input.reduce(0, +) * 42"
             ),
             ShapingSample(
+                name: "the system font with monospaced digits",
+                font: { UIFont.monospacedDigitSystemFont(ofSize: 17, weight: .regular) },
+                text: "Totals of 1,111.11 and 8,888.88 over 0123456789 days."
+            ),
+            ShapingSample(
                 name: "Georgia",
                 font: { UIFont(name: "Georgia", size: 17) ?? .systemFont(ofSize: 17) },
                 text: "Quick brown foxes jump over 0123456789 lazy dogs."
             ),
+            ShapingSample(
+                name: "Times New Roman slanted by a quarter",
+                font: {
+                    transformed(
+                        UIFont(name: "TimesNewRomanPSMT", size: 17) ?? .systemFont(ofSize: 17),
+                        CGAffineTransform(a: 1, b: 0, c: 0.25, d: 1, tx: 0, ty: 0)
+                    )
+                },
+                text: "AVATAR Type: quick brown foxes jump over lazy dogs."
+            ),
+            ShapingSample(
+                name: "the system font widened, heightened and slanted",
+                font: {
+                    transformed(
+                        UIFont.systemFont(ofSize: 17),
+                        CGAffineTransform(a: 1.25, b: 0, c: 0.25, d: 1.5, tx: 0, ty: 0)
+                    )
+                },
+                text: "AVATAR Type: quick brown foxes jump over lazy dogs."
+            ),
+            ShapingSample(
+                name: "the system font slanted by a quarter, with ligature characters",
+                font: {
+                    transformed(
+                        UIFont.systemFont(ofSize: 17),
+                        CGAffineTransform(a: 1, b: 0, c: 0.25, d: 1, tx: 0, ty: 0)
+                    )
+                },
+                text: "\u{133}ssel \u{FB01}ne \u{FB02}ow AVATAR Type 0123456789"
+            ),
+            ShapingSample(
+                name: "Times New Roman slanted by a quarter, with marks",
+                font: {
+                    transformed(
+                        UIFont(name: "TimesNewRomanPSMT", size: 17) ?? .systemFont(ofSize: 17),
+                        CGAffineTransform(a: 1, b: 0, c: 0.25, d: 1, tx: 0, ty: 0)
+                    )
+                },
+                text: "q\u{301}Q\u{302}X\u{301}W\u{30C}j\u{323}\u{301} AVATAR"
+            ),
+            ShapingSample(
+                name: "Times New Roman slanted by a quarter and heightened, with marks",
+                font: {
+                    transformed(
+                        UIFont(name: "TimesNewRomanPSMT", size: 17) ?? .systemFont(ofSize: 17),
+                        CGAffineTransform(a: 1, b: 0, c: 0.25, d: 1.5, tx: 0, ty: 0)
+                    )
+                },
+                text: "q\u{301}Q\u{302}X\u{301}W\u{30C}j\u{323}\u{301} AVATAR"
+            ),
+            ShapingSample(
+                name: "Arial slanted by a quarter, with marks",
+                font: {
+                    transformed(
+                        UIFont(name: "ArialMT", size: 17) ?? .systemFont(ofSize: 17),
+                        CGAffineTransform(a: 1, b: 0, c: 0.25, d: 1, tx: 0, ty: 0)
+                    )
+                },
+                text: "q\u{301}Q\u{302}X\u{301}W\u{30C}j\u{323}\u{301} AVATAR"
+            ),
+            ShapingSample(
+                name: "Times New Roman slanted by a quarter, with Hebrew points",
+                font: {
+                    transformed(
+                        UIFont(name: "TimesNewRomanPSMT", size: 17) ?? .systemFont(ofSize: 17),
+                        CGAffineTransform(a: 1, b: 0, c: 0.25, d: 1, tx: 0, ty: 0)
+                    )
+                },
+                text:
+                    "\u{5E9}\u{5C1}\u{5B8}\u{5DC}\u{5D5}\u{5B9}\u{5DD} \u{5D1}\u{5BC}\u{5B0}\u{5E8}\u{5B5}"
+            ),
+            ShapingSample(
+                name: "Arial Hebrew slanted by a quarter, with points",
+                font: {
+                    transformed(
+                        UIFont(name: "ArialHebrew", size: 17) ?? .systemFont(ofSize: 17),
+                        CGAffineTransform(a: 1, b: 0, c: 0.25, d: 1, tx: 0, ty: 0)
+                    )
+                },
+                text:
+                    "\u{5D0}\u{5B7}\u{5E9}\u{5C1}\u{5B8}\u{5DC}\u{5D5}\u{5B9}\u{5DD} \u{5D1}\u{5BC}\u{5B0}\u{5E8}\u{5B5}"
+            ),
+            ShapingSample(
+                name: "Arial slanted by a quarter, with Hebrew points",
+                font: {
+                    transformed(
+                        UIFont(name: "ArialMT", size: 17) ?? .systemFont(ofSize: 17),
+                        CGAffineTransform(a: 1, b: 0, c: 0.25, d: 1, tx: 0, ty: 0)
+                    )
+                },
+                text:
+                    "\u{5D0}\u{5B7}\u{5E9}\u{5C1}\u{5B8}\u{5DC}\u{5D5}\u{5B9}\u{5DD} \u{5D1}\u{5BC}\u{5B0}\u{5E8}\u{5B5}"
+            ),
+            ShapingSample(
+                name: "Arial slanted by a quarter, with a grave accent that starts the line",
+                font: {
+                    transformed(
+                        UIFont(name: "ArialMT", size: 17) ?? .systemFont(ofSize: 17),
+                        CGAffineTransform(a: 1, b: 0, c: 0.25, d: 1, tx: 0, ty: 0)
+                    )
+                },
+                text: "\u{300}a"
+            ),
+            ShapingSample(
+                name: "Arial narrowed and slanted back, with an acute accent that starts the line",
+                font: {
+                    transformed(
+                        UIFont(name: "ArialMT", size: 17) ?? .systemFont(ofSize: 17),
+                        CGAffineTransform(a: 0.8, b: 0, c: -0.2, d: 1.1, tx: 0, ty: 0)
+                    )
+                },
+                text: "\u{301}a"
+            ),
+            ShapingSample(
+                name: "Arial widened, with an acute accent that starts the line",
+                font: {
+                    transformed(
+                        UIFont(name: "ArialMT", size: 17) ?? .systemFont(ofSize: 17),
+                        CGAffineTransform(a: 1.3, b: 0, c: 0, d: 1, tx: 0, ty: 0)
+                    )
+                },
+                text: "\u{301}a"
+            ),
+            ShapingSample(
+                name: "the system font with its ninth stylistic set, slanted by a quarter",
+                font: {
+                    let font = UIFont.systemFont(ofSize: 17)
+                    let descriptor = font.fontDescriptor.addingAttributes([
+                        .featureSettings: [
+                            [
+                                UIFontDescriptor.FeatureKey(
+                                    rawValue: kCTFontOpenTypeFeatureTag as String
+                                ):
+                                    "ss09",
+                                UIFontDescriptor.FeatureKey(
+                                    rawValue: kCTFontOpenTypeFeatureValue as String
+                                ): 1,
+                            ]
+                        ]
+                    ])
+                    return transformed(
+                        UIFont(descriptor: descriptor, size: 17),
+                        CGAffineTransform(a: 1, b: 0, c: 0.25, d: 1, tx: 0, ty: 0)
+                    )
+                },
+                text: "AV 1/x x\u{B2}x\u{B3}a AVATAR Type 3/4"
+            ),
+            ShapingSample(
+                name: "Hiragino Sans with proportional punctuation, slanted by a quarter",
+                font: {
+                    let font = UIFont(name: "HiraginoSans-W3", size: 17) ?? .systemFont(ofSize: 17)
+                    let descriptor = font.fontDescriptor.addingAttributes([
+                        .featureSettings: [
+                            [
+                                UIFontDescriptor.FeatureKey.type: kTextSpacingType,
+                                UIFontDescriptor.FeatureKey.selector: kAltProportionalTextSelector,
+                            ]
+                        ]
+                    ])
+                    return transformed(
+                        UIFont(descriptor: descriptor, size: 17),
+                        CGAffineTransform(a: 1, b: 0, c: 0.25, d: 1, tx: 0, ty: 0)
+                    )
+                },
+                text: FeatureSample.japanese
+            ),
         ]
+}
+
+/// A feature setting, a font in which it changes glyphs and the text that shows the change.
+struct FeatureSample: CustomTestStringConvertible, Sendable {
+    /// A feature setting in one of the two forms that `kCTFontFeatureSettingsAttribute` takes.
+    enum Setting: Sendable {
+        /// A feature type and selector of Apple's font feature registry.
+        case apple(type: Int, selector: Int)
+
+        /// An OpenType feature tag and its value.
+        case openType(tag: String, value: Int)
+
+        /// Two settings, in this order.
+        indirect case both(Setting, Setting)
+    }
+
+    let setting: Setting
+    let fontName: String
+    var text = Self.latin
+    let font: @Sendable () -> CTFont
+
+    static let latin =
+        "Office fifl ffi ffl Th st ct 0123456789 1/2 3/4 a-B (H) [A] {B} @ x2 H2O Q: ¿Ga? ¡R! 7th "
+        + "1st No. -- ... 'q' \"Q\" ?! QRSTJ& 12:34"
+
+    static let japanese =
+        "\u{3001}A AV\u{3001}A \u{300C}\u{5F15}\u{53F7}\u{300D}\u{3002}\u{3042}\u{30A2}\u{30FC}"
+        + "\u{FF08}\u{FF09}\u{8FBA}\u{9AD8}\u{5D0E}\u{5409}1234 \u{4E08}\u{4EA4}\u{4F7F}\u{4FA0}"
+        + "\u{4FAD}\u{4FBF}\u{5026}\u{5049}\u{50C5}\u{5132}\u{514E}\u{51A4}\u{537F}\u{50CA}"
+        + "\u{5154}\u{51CB}\u{5265}\u{5036}\u{53F1}\u{5451}\u{5516}\u{4E07}\u{4E0E}\u{4E21}"
+        + "\u{9BF5}"
+
+    var testDescription: String {
+        "\(Self.description(of: setting)) in \(fontName)"
+    }
+
+    var attributes: [[CFString: Any]] {
+        Self.attributes(of: setting)
+    }
+
+    private static func description(of setting: Setting) -> String {
+        switch setting {
+        case let .apple(type, selector):
+            "type \(type) selector \(selector)"
+        case let .openType(tag, value):
+            "\(tag) at \(value)"
+        case let .both(first, second):
+            "\(description(of: first)) and \(description(of: second))"
+        }
+    }
+
+    private static func attributes(of setting: Setting) -> [[CFString: Any]] {
+        switch setting {
+        case let .apple(type, selector):
+            [
+                [
+                    kCTFontFeatureTypeIdentifierKey: type,
+                    kCTFontFeatureSelectorIdentifierKey: selector,
+                ]
+            ]
+        case let .openType(tag, value):
+            [[kCTFontOpenTypeFeatureTag: tag, kCTFontOpenTypeFeatureValue: value]]
+        case let .both(first, second):
+            attributes(of: first) + attributes(of: second)
+        }
+    }
+
+    static func named(_ setting: Setting, _ name: String) -> FeatureSample {
+        FeatureSample(setting: setting, fontName: name) {
+            UIFont(name: name, size: 17) ?? .systemFont(ofSize: 17)
+        }
+    }
+
+    static func hiragino(_ setting: Setting) -> FeatureSample {
+        FeatureSample(setting: setting, fontName: "HiraginoSans-W3", text: japanese) {
+            UIFont(name: "HiraginoSans-W3", size: 17) ?? .systemFont(ofSize: 17)
+        }
+    }
+
+    static func system(
+        _ setting: Setting,
+        design: UIFontDescriptor.SystemDesign = .default,
+        name: String = "the system font"
+    ) -> FeatureSample {
+        FeatureSample(setting: setting, fontName: name) {
+            let font = UIFont.systemFont(ofSize: 17)
+            return UIFont(
+                descriptor: font.fontDescriptor.withDesign(design) ?? font.fontDescriptor,
+                size: 17
+            )
+        }
+    }
+
+    static let all: [FeatureSample] = [
+        named(.apple(type: kLigaturesType, selector: kCommonLigaturesOnSelector), "Menlo-Regular"),
+        named(
+            .apple(type: kLigaturesType, selector: kCommonLigaturesOffSelector),
+            "AvenirNext-Regular"
+        ),
+        named(
+            .apple(type: kLigaturesType, selector: kRareLigaturesOnSelector),
+            "AvenirNext-Regular"
+        ),
+        named(
+            .apple(type: kLigaturesType, selector: kHistoricalLigaturesOnSelector),
+            "Baskerville"
+        ),
+        system(.apple(type: kNumberSpacingType, selector: kMonospacedNumbersSelector)),
+        named(
+            .apple(type: kNumberSpacingType, selector: kProportionalNumbersSelector),
+            "HelveticaNeue"
+        ),
+        system(.apple(type: kVerticalPositionType, selector: kSuperiorsSelector)),
+        system(.apple(type: kVerticalPositionType, selector: kInferiorsSelector)),
+        system(.apple(type: kVerticalPositionType, selector: kOrdinalsSelector)),
+        named(
+            .apple(type: kVerticalPositionType, selector: kScientificInferiorsSelector),
+            "HiraginoSans-W3"
+        ),
+        named(
+            .apple(type: kFractionsType, selector: kVerticalFractionsSelector),
+            "HiraginoSans-W3"
+        ),
+        system(.apple(type: kFractionsType, selector: kDiagonalFractionsSelector)),
+        named(
+            .apple(type: kTypographicExtrasType, selector: kSlashedZeroOnSelector),
+            "HiraginoSans-W3"
+        ),
+        system(
+            .apple(type: kNumberCaseType, selector: kLowerCaseNumbersSelector),
+            design: .serif,
+            name: "the serif system font"
+        ),
+        named(
+            .apple(type: kNumberCaseType, selector: kUpperCaseNumbersSelector),
+            "HoeflerText-Regular"
+        ),
+        named(.apple(type: kTextSpacingType, selector: kMonospacedTextSelector), "HiraginoSans-W3"),
+        named(.apple(type: kTextSpacingType, selector: kHalfWidthTextSelector), "HiraginoSans-W3"),
+        system(.apple(type: kCaseSensitiveLayoutType, selector: kCaseSensitiveLayoutOnSelector)),
+        system(.apple(type: kLowerCaseType, selector: kLowerCaseSmallCapsSelector)),
+        system(.apple(type: kUpperCaseType, selector: kUpperCaseSmallCapsSelector)),
+        system(.apple(type: kStylisticAlternativesType, selector: kStylisticAltOneOnSelector)),
+        system(.apple(type: kStylisticAlternativesType, selector: kStylisticAltTwoOnSelector)),
+        system(.apple(type: kStylisticAlternativesType, selector: kStylisticAltThreeOnSelector)),
+        system(
+            .apple(type: kStylisticAlternativesType, selector: kStylisticAltFourOnSelector),
+            design: .monospaced,
+            name: "the monospaced system font"
+        ),
+        system(.apple(type: kStylisticAlternativesType, selector: kStylisticAltSixOnSelector)),
+        system(.apple(type: kStylisticAlternativesType, selector: kStylisticAltSevenOnSelector)),
+        system(.openType(tag: "cv01", value: 1)),
+        hiragino(.apple(type: kCharacterShapeType, selector: kTraditionalCharactersSelector)),
+        hiragino(.apple(type: kTextSpacingType, selector: kThirdWidthTextSelector)),
+        hiragino(.apple(type: kTextSpacingType, selector: kQuarterWidthTextSelector)),
+        hiragino(.apple(type: kTextSpacingType, selector: kAltProportionalTextSelector)),
+        hiragino(.apple(type: kTextSpacingType, selector: kAltHalfWidthTextSelector)),
+        hiragino(.openType(tag: "halt", value: 1)),
+        hiragino(.apple(type: kRubyKanaType, selector: kRubyKanaOnSelector)),
+        hiragino(.apple(type: kItalicCJKRomanType, selector: kCJKItalicRomanOnSelector)),
+        hiragino(.apple(type: kAlternateKanaType, selector: kAlternateHorizKanaOnSelector)),
+        hiragino(.apple(type: kCharacterAlternativesType, selector: 1)),
+        hiragino(.apple(type: kCharacterAlternativesType, selector: 2)),
+        hiragino(.apple(type: kCharacterShapeType, selector: kJIS1978CharactersSelector)),
+        hiragino(.apple(type: kCharacterShapeType, selector: kJIS1983CharactersSelector)),
+        hiragino(.apple(type: kCharacterShapeType, selector: kJIS1990CharactersSelector)),
+        hiragino(.apple(type: kCharacterShapeType, selector: kExpertCharactersSelector)),
+        hiragino(.apple(type: kCharacterShapeType, selector: kNLCCharactersSelector)),
+        hiragino(.apple(type: kTextSpacingType, selector: kProportionalTextSelector)),
+        hiragino(.openType(tag: "halt", value: 2)),
+        hiragino(.both(.openType(tag: "palt", value: 1), .openType(tag: "halt", value: 1))),
+        hiragino(.both(.openType(tag: "halt", value: 1), .openType(tag: "palt", value: 1))),
+        system(.apple(type: kContextualAlternatesType, selector: kContextualAlternatesOffSelector)),
+        named(.apple(type: kLetterCaseType, selector: kSmallCapsSelector), "HoeflerText-Regular"),
+        hiragino(.openType(tag: "trad", value: 2)),
+        hiragino(
+            .both(
+                .openType(tag: "aalt", value: 1),
+                .apple(type: kCharacterAlternativesType, selector: 2)
+            )
+        ),
+        FeatureSample(
+            setting: .apple(type: kLigaturesType, selector: kRequiredLigaturesOffSelector),
+            fontName: "GeezaPro",
+            text: "\u{644}\u{627} \u{633}\u{644}\u{627}\u{645}"
+        ) {
+            UIFont(name: "GeezaPro", size: 17) ?? .systemFont(ofSize: 17)
+        },
+    ]
+}
+
+/// Returns a font with a matrix that transforms its glyphs.
+private func transformed(_ font: CTFont, _ matrix: CGAffineTransform) -> CTFont {
+    var matrix = matrix
+    return CTFontCreateWithFontDescriptor(
+        CTFontCopyFontDescriptor(font),
+        CTFontGetSize(font),
+        &matrix
+    )
+}
+
+/// Returns the glyphs that the core shapes a line of text into, with the distance in points of
+/// each from the start of the line and its height in points above the baseline.
+private func coreGlyphs(
+    _ font: CTFont,
+    _ text: String
+) throws -> [(id: CGGlyph, x: Double, y: Double)] {
+    let state = try CoreFontState()
+    let instance = try state.add(font)
+    let lineGroups = try state.displayList(
+        for: text,
+        runs: [
+            CoreFontState.StyleRun(range: 0..<text.utf8.count, fontInstance: instance, textStyle: 0)
+        ],
+        style: CoreFontState.ParagraphStyle(width: .infinity)
+    )
+    return lineGroups.flatMap { group in
+        group.lines.flatMap { line in
+            line.runIndices.flatMap { runIndex in
+                let run = group.run(at: runIndex)
+                return run.glyphIndices.enumerated().map { order, index in
+                    let glyph = group.glyph(at: index)
+                    let down =
+                        run.verticalOffsetIndices.isEmpty
+                        ? 0 : group.verticalOffset(at: run.verticalOffsetIndices.lowerBound + order)
+                    return (id: glyph.id, x: Double(run.x + glyph.x), y: Double(-down))
+                }
+            }
+        }
+    }
+}
+
+/// Returns the glyphs that Core Text shapes a line of text into, with the distance in points of
+/// each from the start of the line and its height in points above the baseline, both after the
+/// run's text matrix.
+private func coreTextGlyphs(
+    _ font: CTFont,
+    _ text: String
+) -> [(id: CGGlyph, x: Double, y: Double)] {
+    let line = CTLineCreateWithAttributedString(
+        NSAttributedString(string: text, attributes: [.font: font])
+    )
+    return (CTLineGetGlyphRuns(line) as? [CTRun] ?? []).flatMap { run in
+        let count = CTRunGetGlyphCount(run)
+        var glyphs = [CGGlyph](repeating: 0, count: count)
+        var positions = [CGPoint](repeating: .zero, count: count)
+        CTRunGetGlyphs(run, CFRange(location: 0, length: count), &glyphs)
+        CTRunGetPositions(run, CFRange(location: 0, length: count), &positions)
+        let matrix = CTRunGetTextMatrix(run)
+        return zip(glyphs, positions).map { glyph, position in
+            let placed = position.applying(matrix)
+            return (id: glyph, x: Double(placed.x), y: Double(placed.y))
+        }
+    }
+}
+
+/// Expects the core to shape a line of text into the glyphs that Core Text gives, each within
+/// 0.01 points of where Core Text puts it.
+private func expectCoreShapesLikeCoreText(_ font: CTFont, _ text: String) throws {
+    let core = try coreGlyphs(font, text)
+    let coreText = coreTextGlyphs(font, text)
+    #expect(core.map(\.id) == coreText.map(\.id))
+    let largestDifference =
+        zip(core, coreText).map { max(abs($0.x - $1.x), abs($0.y - $1.y)) }.max() ?? 0
+    #expect(largestDifference < 0.01, "A glyph sits \(largestDifference) points from Core Text's.")
 }
 
 @Test(
@@ -43,43 +480,85 @@ struct ShapingSample: CustomTestStringConvertible, Sendable {
     arguments: ShapingSample.all
 )
 func providerShapesLikeCoreText(sample: ShapingSample) throws {
-    let font = sample.font() as CTFont
+    try expectCoreShapesLikeCoreText(sample.font(), sample.text)
+}
+
+@Test(
+    "A feature setting of a font shapes to the glyphs and positions that Core Text gives",
+    arguments: FeatureSample.all
+)
+func featureSettingShapesLikeCoreText(sample: FeatureSample) throws {
+    let base = sample.font()
+    let descriptor = CTFontDescriptorCreateCopyWithAttributes(
+        CTFontCopyFontDescriptor(base),
+        [kCTFontFeatureSettingsAttribute: sample.attributes] as CFDictionary
+    )
+    let font = CTFontCreateWithFontDescriptor(descriptor, CTFontGetSize(base), nil)
+    let with = coreTextGlyphs(font, sample.text)
+    let without = coreTextGlyphs(base, sample.text)
+    #expect(
+        with.map(\.id) != without.map(\.id) || with.map(\.x) != without.map(\.x),
+        "Core Text gives the same glyphs and positions without the setting."
+    )
+    try expectCoreShapesLikeCoreText(font, sample.text)
+}
+
+@Test("A setting that Core Text reports keeps its value unless a selector turns it on or off")
+func reportedSettingKeepsItsValue() {
+    func converted(
+        _ tag: String,
+        _ value: Int,
+        selector: (type: Int, selector: Int)? = nil
+    ) -> [CoreFontState.OpenTypeFeature] {
+        var setting: [String: Any] = [
+            kCTFontOpenTypeFeatureTag as String: tag,
+            kCTFontOpenTypeFeatureValue as String: value,
+        ]
+        if let selector {
+            setting[kCTFontFeatureTypeIdentifierKey as String] = selector.type
+            setting[kCTFontFeatureSelectorIdentifierKey as String] = selector.selector
+        }
+        return CoreFontState.openTypeSettings(setting)
+    }
+    #expect(converted("swsh", 2) == [.init(tag: "swsh", value: 2)])
+    #expect(converted("cswh", 3) == [.init(tag: "cswh", value: 3)])
+    #expect(
+        converted("swsh", 4, selector: (kContextualAlternatesType, kSwashAlternatesOnSelector))
+            == [.init(tag: "swsh", value: 1)]
+    )
+    #expect(
+        converted("aalt", 2, selector: (kCharacterAlternativesType, 2))
+            == [.init(tag: "aalt", value: 2)]
+    )
+}
+
+@Test(
+    "A line box holds the ascent and descent that Core Text computes for its font, rounded",
+    arguments: [
+        ("AvenirNext-Regular", 15, 0.9),
+        ("AvenirNext-Regular", 18, 0.75),
+        ("AvenirNext-Regular", 30, 1.05),
+        ("Zapfino", 32.8, 1),
+    ] as [(String, CGFloat, CGFloat)]
+)
+func lineBoxRoundsCoreTextMetrics(name: String, size: CGFloat, d: CGFloat) throws {
+    let font = transformed(
+        UIFont(name: name, size: size) ?? .systemFont(ofSize: size),
+        CGAffineTransform(a: 1, b: 0, c: 0, d: d, tx: 0, ty: 0)
+    )
     let state = try CoreFontState()
     let instance = try state.add(font)
+    let text = "Hamburgefonstiv"
     let lineGroups = try state.displayList(
-        for: sample.text,
+        for: text,
         runs: [
-            CoreFontState.StyleRun(
-                range: 0..<sample.text.utf8.count,
-                fontInstance: instance,
-                textStyle: 0
-            )
+            CoreFontState.StyleRun(range: 0..<text.utf8.count, fontInstance: instance, textStyle: 0)
         ],
         style: CoreFontState.ParagraphStyle(width: .infinity)
     )
-    let core = lineGroups.flatMap { group in
-        group.lines.flatMap { line in
-            line.runIndices.flatMap { runIndex in
-                let run = group.run(at: runIndex)
-                return run.glyphIndices.map { index in
-                    let glyph = group.glyph(at: index)
-                    return (id: glyph.id, x: Double(run.x + glyph.x))
-                }
-            }
-        }
-    }
-    let line = CTLineCreateWithAttributedString(
-        NSAttributedString(string: sample.text, attributes: [.font: font])
-    )
-    let coreText = (CTLineGetGlyphRuns(line) as? [CTRun] ?? []).flatMap { run in
-        let count = CTRunGetGlyphCount(run)
-        var glyphs = [CGGlyph](repeating: 0, count: count)
-        var positions = [CGPoint](repeating: .zero, count: count)
-        CTRunGetGlyphs(run, CFRange(location: 0, length: count), &glyphs)
-        CTRunGetPositions(run, CFRange(location: 0, length: count), &positions)
-        return zip(glyphs, positions).map { (id: $0, x: Double($1.x)) }
-    }
-    #expect(core.map(\.id) == coreText.map(\.id))
-    let largestDifference = zip(core, coreText).map { abs($0.x - $1.x) }.max() ?? 0
-    #expect(largestDifference < 0.01, "A glyph sits \(largestDifference) points from Core Text's.")
+    let line = try #require(lineGroups.first?.lines.first)
+    let ascent = CTFontGetAscent(font).rounded()
+    let height = ascent + CTFontGetDescent(font).rounded() + max(CTFontGetLeading(font), 0)
+    #expect(CGFloat(line.baseline - line.top) == ascent)
+    #expect(abs(CGFloat(line.height) - height) < 0.001)
 }

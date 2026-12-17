@@ -54,25 +54,35 @@
 //! whole point, and its line gap. Each value comes from the font's `hhea` table, where Core Text
 //! reads them, and a negative line gap counts as 0. A font without a readable `hhea` table takes
 //! the values from its `OS/2` table, then from the box around its glyphs, and otherwise rises one
-//! em above the baseline. A line lower than the paragraph's minimum line height grows to it, and
+//! em above the baseline. Each value in points is u × ((s / e) × |d|), computed in `f64` with that
+//! grouping as Core Text computes it, where u is the value in font units, s the point size, e the
+//! units per em and d the d of the font's matrix. The point size and d are first read as the
+//! shortest decimals that round to their `f32` values. TextKit 2 rounds the result, so an ascender
+//! of 750 units in a font of 1,000 units per em rounds to 13 at 18 points, because the product
+//! falls just below 13.5. A line lower than the paragraph's minimum line height grows to it, and
 //! the added height lies above the glyphs. TextKit 2 stacks lines this way for most fonts, but it
-//! gives some fonts more height, such as Helvetica and Times, and Core Text scales the metrics and
-//! advances of Apple Color Emoji below 28 points. The layout does neither.
+//! gives some fonts more height, such as Helvetica and Times. Core Text also scales the metrics and
+//! advances of Apple Color Emoji below 28 points, and from 28 points it sizes that font 0.0001
+//! point larger, so an ascent of 28.5 points rounds up. The layout does none of this.
 //!
-//! The ink of a line covers the outlines and images of its glyphs where the font places them. A
-//! glyph that its font draws from an `SVG ` document covers the font's bounding box instead,
-//! because the layout does not measure SVG artwork. A glyph that its font draws from a bitmap also
-//! covers the font's ascent and descent, because Core Text can draw the bitmap elsewhere than the
-//! font places it, as it draws Apple Color Emoji 0.125 em lower. A line whose ink would reach
-//! more than 1/64 point above the bottom of the ink of the lines before it grows by the
-//! difference, rounded up to a whole point, and that height lies above its glyphs, so the ink of
-//! two lines does not overlap.
+//! The ink of a line covers the outlines and images of its glyphs where the font places them,
+//! taken as the box around each glyph's bounds once the font's matrix transforms them, except
+//! that a bitmap's bounds stay as they are, because `CTFontDrawGlyphs` draws a bitmap at the
+//! font's size without the matrix. A glyph that its font draws from an `SVG ` document covers the
+//! font's bounding box instead, because the layout does not measure SVG artwork. A glyph that its
+//! font draws from a bitmap also covers the font's ascent and descent, because Core Text can draw
+//! the bitmap elsewhere than the font places it, as it draws Apple Color Emoji 0.125 em lower. A
+//! line whose ink would reach more than 1/64 point above the bottom of the ink of the lines
+//! before it grows by the difference, rounded up to a whole point, and that height lies above
+//! its glyphs, so the ink of two lines does not overlap.
 //!
 //! Every character takes the font of its style run, so a character that the font lacks shapes to
 //! the missing glyph, and a tab advances by the width of its glyph.
 //!
 //! Every behavior of TextKit and Core Text that this module describes is that of macOS 27.0.1,
-//! observed on 2026-12-16.
+//! observed on 2026-12-16, except the behaviors under a font matrix, the grouping and rounding of
+//! line metrics and the size of Apple Color Emoji from 28 points. `docs/TextEngineMeasurements.md`
+//! records those for macOS 27.0.1 and the iOS 27.2 simulator on 2026-12-17.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -88,7 +98,7 @@ use crate::analysis::{Analysis, Analyzer};
 use crate::display_list::{
     Glyph, Line, LineGroupContents, MAX_GLYPHS, MAX_LINES, Run, WritingDirection,
 };
-use crate::shape::{self, FontInstance, SegmentProperties, ShapedGlyph};
+use crate::shape::{self, FontInstance, FontMatrix, SegmentProperties, ShapedGlyph};
 
 /// A stretch of a paragraph's text that has one font instance and one text style.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -148,6 +158,8 @@ pub enum Error {
     /// the layout is not finite, which a large point size, minimum line height or line spacing
     /// can cause.
     InvalidPointSize,
+    /// A font instance's matrix is one that [`FontMatrix::is_supported`] rejects.
+    InvalidMatrix,
     /// HarfRust could not shape the text with one of the fonts, as for
     /// [`shape::Error::Shaping`].
     Shaping,
@@ -168,6 +180,7 @@ impl fmt::Display for Error {
             Self::InvalidPointSize => {
                 "a point size is negative or not finite, or a position in the layout is not finite"
             }
+            Self::InvalidMatrix => "shaping does not support one of the fonts' matrices",
             Self::Shaping => "the text could not be shaped with one of the fonts",
         })
     }
@@ -189,7 +202,7 @@ impl std::error::Error for Error {}
 ///
 /// let cmap = TableData::from_owner(vec![0_u8, 0, 0, 0]);
 /// let font = Font::from_tables(move |tag| (&tag == b"cmap").then(|| cmap.clone()))?;
-/// let fonts = [FontInstance { font, point_size: 10.0 }];
+/// let fonts = [FontInstance::with_point_size(font, 10.0)];
 /// let runs = [StyleRun { range: 0..5, font: 0, style: 0 }];
 /// let style = ParagraphStyle { width: 12.0, ..ParagraphStyle::default() };
 /// let mut line_groups = Vec::new();
@@ -267,9 +280,10 @@ impl Typesetter {
     /// `runs` leave a gap, split a grapheme cluster or name a missing font, and
     /// [`Error::InvalidStyle`] when `style` holds a width, height or spacing that cannot be laid
     /// out. Returns [`Error::InvalidPointSize`] when a point size is negative or not finite, or
-    /// a position or an advance in the layout is not finite, and [`Error::Shaping`] when a font
-    /// instance cannot shape the text, as [`shape::shape`] describes. `line_groups` is empty
-    /// after an error.
+    /// a position or an advance in the layout is not finite, [`Error::InvalidMatrix`] when
+    /// shaping does not support a font's matrix, and
+    /// [`Error::Shaping`] when a font instance cannot shape the text, as [`shape::shape`]
+    /// describes. `line_groups` is empty after an error.
     pub fn lay_out(
         &mut self,
         text: &str,
@@ -2598,28 +2612,45 @@ fn glyph_info(
         .or_insert_with(|| {
             let model = instance.font.model();
             let scale = instance.point_size / f32::from(model.units_per_em().max(1));
+            let bitmap = instance.font.has_bitmap(glyph);
+            let matrix = if bitmap {
+                FontMatrix::IDENTITY
+            } else {
+                instance.matrix
+            };
             let extents = if instance.font.has_svg_document(glyph) {
                 None
             } else {
                 model.glyph_metrics().extents(GlyphId::from(glyph))
             };
             let ink = match extents {
-                Some(extents) if extents.width > 0.0 || extents.height > 0.0 => Some((
-                    extents.y_bearing * scale,
-                    (extents.y_bearing - extents.height) * scale,
-                )),
+                Some(extents) if extents.width > 0.0 || extents.height > 0.0 => {
+                    Some(transformed_height(
+                        matrix,
+                        [extents.x_bearing, extents.x_bearing + extents.width],
+                        [extents.y_bearing - extents.height, extents.y_bearing],
+                        scale,
+                    ))
+                }
                 Some(_) => None,
                 None => {
                     let bounds = model.metrics().bounds;
-                    Some((
-                        font_units(bounds.y_max) * scale,
-                        font_units(bounds.y_min) * scale,
+                    Some(transformed_height(
+                        matrix,
+                        [font_units(bounds.x_min), font_units(bounds.x_max)],
+                        [font_units(bounds.y_min), font_units(bounds.y_max)],
+                        scale,
                     ))
                 }
             };
-            let ink = if instance.font.has_bitmap(glyph) {
+            let ink = if bitmap {
                 let (ascender, descender, _) = vertical_metrics(model);
-                let (ascent, descent) = (narrow(ascender) * scale, narrow(descender) * scale);
+                let (ascent, descent) = transformed_height(
+                    matrix,
+                    [0.0, 0.0],
+                    [narrow(descender), narrow(ascender)],
+                    scale,
+                );
                 Some(ink.map_or((ascent, descent), |(highest, lowest)| {
                     (highest.max(ascent), lowest.min(descent))
                 }))
@@ -2631,6 +2662,18 @@ fn glyph_info(
                 color: instance.font.is_color_glyph(glyph),
             }
         })
+}
+
+/// Returns the highest and the lowest y, in points, of the box whose x and y in font units lie in
+/// `x` and `y`, once `matrix` transforms it and `scale` points to a font unit scale it.
+fn transformed_height(matrix: FontMatrix, x: [f32; 2], y: [f32; 2], scale: f32) -> (f32, f32) {
+    let heights = x
+        .into_iter()
+        .flat_map(|x| y.map(|y| matrix.apply(x, y).1 * scale));
+    heights.fold(
+        (f32::NEG_INFINITY, f32::INFINITY),
+        |(highest, lowest), height| (highest.max(height), lowest.min(height)),
+    )
 }
 
 /// Returns the height above the baseline and the depth below it of the line in `range`, from
@@ -2647,7 +2690,8 @@ fn line_metrics(runs: &[StyleRun], fonts: &[FontInstance], range: Range<u32>) ->
         let model = instance.font.model();
         let units_per_em = f64::from(model.units_per_em().max(1));
         let (ascender, descender, line_gap) = vertical_metrics(model);
-        let points = |units: f64| units * f64::from(instance.point_size) / units_per_em;
+        let scale = decimal(instance.point_size) / units_per_em * decimal(instance.matrix.d.abs());
+        let points = |units: f64| units * scale;
         ascent = ascent.max(narrow(points(ascender).round()));
         below = below.max(narrow(
             points(-descender).round() + points(line_gap).max(0.0),
@@ -2865,6 +2909,7 @@ fn shaping_error(error: shape::Error) -> Error {
     match error {
         shape::Error::InvalidRange => Error::InvalidRuns,
         shape::Error::InvalidPointSize => Error::InvalidPointSize,
+        shape::Error::InvalidMatrix => Error::InvalidMatrix,
         _ => Error::Shaping,
     }
 }
@@ -2888,6 +2933,24 @@ fn fits_width(advance: f64, width: f32) -> bool {
 fn narrow(value: f64) -> f32 {
     value as f32
 }
+
+/// Returns the `f64` nearest the shortest decimal that rounds to `value`, or `value` itself when no
+/// decimal with at most 15 digits after the point does.
+///
+/// A host holds a font's size and matrix as `CGFloat`, and the C ABI narrows them to `f32`. The
+/// shortest decimal is the value that the host most likely set, such as 0.9 for a d of 0.9.
+fn decimal(value: f32) -> f64 {
+    let wide = f64::from(value);
+    POWERS_OF_TEN
+        .iter()
+        .map(|scale| (wide * scale).round() / scale)
+        .find(|candidate| narrow(*candidate).to_bits() == value.to_bits())
+        .unwrap_or(wide)
+}
+
+const POWERS_OF_TEN: [f64; 16] = [
+    1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
+];
 
 /// Converts a font unit value to `f32`.
 #[expect(

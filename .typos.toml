@@ -19,6 +19,7 @@ isCancelled = "isCancelled"
 
 [default.extend-words]
 caf = "caf"
+falt = "falt"
 hel = "hel"
 hom = "hom"
 loca = "loca"
