@@ -318,7 +318,7 @@ enum PanicChecks {
         check.expect(bytes == nil && length == 0, "left \(length) bytes in its outputs")
         check.expect(
             rmd_display_list_line_group_bytes(displayList, 0, &bytes, &length) == RMD_OK
-                && bytes != nil && length >= 48,
+                && bytes != nil && length >= 56,
             "left a line group that could not be read once the panic was over"
         )
         _ = rmd_display_list_free(&displayList)

@@ -1,0 +1,17 @@
+> 1.bin
+group version=1.0 lines=2 runs=2 glyphs=9 offsets=0 rectangles=2 strokes=0 pieces=0 top=0 bottom=44
+line top=0 height=22 baseline=17 ink=1..21 edges=0..30 text=0..4 direction=ltr
+  run font=0 style=0 level=0 text=0..4 x=0 advance=30
+    glyph 10 cluster=0 x=0
+    glyph 11 cluster=1 x=7.5
+    glyph 12 cluster=2 x=15
+    glyph 13 cluster=3 x=22.5
+line top=22 height=22 baseline=39 ink=23..43 edges=0..37.5 text=4..9 direction=ltr
+  run font=0 style=0 level=0 text=4..9 x=0 advance=37.5
+    glyph 20 cluster=0 x=0
+    glyph 21 cluster=1 x=7.5
+    glyph 22 cluster=2 x=15
+    glyph 23 cluster=3 x=22.5
+    glyph 24 cluster=4 x=30
+rectangle unchecked-task-box color=0 x=-22 y=5 width=14 height=14
+rectangle checked-task-box color=0 x=-22 y=27 width=14 height=14

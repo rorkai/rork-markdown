@@ -1,5 +1,5 @@
 > 1.bin
-group version=1.0 lines=2 runs=4 glyphs=25 offsets=0 rectangles=6 top=0 bottom=46
+group version=1.0 lines=2 runs=4 glyphs=25 offsets=0 rectangles=6 strokes=0 pieces=0 top=0 bottom=46
 line top=0 height=22 baseline=17 ink=1..21 edges=0..123 text=0..16 direction=ltr
   run font=0 style=0 level=0 text=0..5 x=0 advance=37.5
     glyph 10 cluster=0 x=0

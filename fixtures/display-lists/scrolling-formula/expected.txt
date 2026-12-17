@@ -1,0 +1,61 @@
+> 1.bin
+group version=1.0 lines=1 runs=1 glyphs=56 offsets=0 rectangles=0 strokes=0 pieces=1 top=0 bottom=30
+line top=0 height=30 baseline=20 ink=1..29 edges=0..300 text=0..56 direction=ltr
+  run font=4 style=0 level=0 text=0..56 x=0 advance=420
+    glyph 100 cluster=0 x=0
+    glyph 101 cluster=1 x=7.5
+    glyph 102 cluster=2 x=15
+    glyph 103 cluster=3 x=22.5
+    glyph 104 cluster=4 x=30
+    glyph 105 cluster=5 x=37.5
+    glyph 106 cluster=6 x=45
+    glyph 107 cluster=7 x=52.5
+    glyph 108 cluster=8 x=60
+    glyph 109 cluster=9 x=67.5
+    glyph 110 cluster=10 x=75
+    glyph 111 cluster=11 x=82.5
+    glyph 112 cluster=12 x=90
+    glyph 113 cluster=13 x=97.5
+    glyph 114 cluster=14 x=105
+    glyph 115 cluster=15 x=112.5
+    glyph 116 cluster=16 x=120
+    glyph 117 cluster=17 x=127.5
+    glyph 118 cluster=18 x=135
+    glyph 119 cluster=19 x=142.5
+    glyph 120 cluster=20 x=150
+    glyph 121 cluster=21 x=157.5
+    glyph 122 cluster=22 x=165
+    glyph 123 cluster=23 x=172.5
+    glyph 124 cluster=24 x=180
+    glyph 125 cluster=25 x=187.5
+    glyph 126 cluster=26 x=195
+    glyph 127 cluster=27 x=202.5
+    glyph 128 cluster=28 x=210
+    glyph 129 cluster=29 x=217.5
+    glyph 130 cluster=30 x=225
+    glyph 131 cluster=31 x=232.5
+    glyph 132 cluster=32 x=240
+    glyph 133 cluster=33 x=247.5
+    glyph 134 cluster=34 x=255
+    glyph 135 cluster=35 x=262.5
+    glyph 136 cluster=36 x=270
+    glyph 137 cluster=37 x=277.5
+    glyph 138 cluster=38 x=285
+    glyph 139 cluster=39 x=292.5
+    glyph 140 cluster=40 x=300
+    glyph 141 cluster=41 x=307.5
+    glyph 142 cluster=42 x=315
+    glyph 143 cluster=43 x=322.5
+    glyph 144 cluster=44 x=330
+    glyph 145 cluster=45 x=337.5
+    glyph 146 cluster=46 x=345
+    glyph 147 cluster=47 x=352.5
+    glyph 148 cluster=48 x=360
+    glyph 149 cluster=49 x=367.5
+    glyph 150 cluster=50 x=375
+    glyph 151 cluster=51 x=382.5
+    glyph 152 cluster=52 x=390
+    glyph 153 cluster=53 x=397.5
+    glyph 154 cluster=54 x=405
+    glyph 155 cluster=55 x=412.5
+  piece formula=31 formula-text=0..56 text=0..56 edges=0..420 height=12 depth=6 runs=0..1 rectangles=0..0 strokes=0..0 scrolls
