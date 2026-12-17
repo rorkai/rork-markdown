@@ -416,6 +416,57 @@ fn empty_morx() -> Vec<u8> {
     ])
 }
 
+/// Returns a `morx` table whose one rearrangement subtable moves glyph 2 before glyph 1 wherever
+/// glyph 1 comes right before it, as Gujarati MT moves a vowel sign that it draws first.
+fn rearranging() -> Vec<u8> {
+    let classes = bytes(&[
+        &8_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &2_u16.to_be_bytes(),
+        &4_u16.to_be_bytes(),
+        &5_u16.to_be_bytes(),
+    ]);
+    let states: Vec<u8> = [
+        [0_u16, 0, 0, 0, 1, 0],
+        [0, 0, 0, 0, 1, 0],
+        [0, 0, 0, 0, 1, 2],
+    ]
+    .iter()
+    .flatten()
+    .flat_map(|entry| entry.to_be_bytes())
+    .collect();
+    let entries: Vec<u8> = [(0_u16, 0_u16), (2, 0x8000), (0, 0x2001)]
+        .iter()
+        .flat_map(|&(state, flags)| [state.to_be_bytes(), flags.to_be_bytes()].concat())
+        .collect();
+    let class_offset = 16_u32;
+    let state_offset = class_offset + u32::try_from(classes.len()).unwrap_or(0);
+    let entry_offset = state_offset + u32::try_from(states.len()).unwrap_or(0);
+    let body = bytes(&[
+        &6_u32.to_be_bytes(),
+        &class_offset.to_be_bytes(),
+        &state_offset.to_be_bytes(),
+        &entry_offset.to_be_bytes(),
+        &classes,
+        &states,
+        &entries,
+    ]);
+    let subtable_length = 12 + u32::try_from(body.len()).unwrap_or(0);
+    bytes(&[
+        &2_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &1_u32.to_be_bytes(),
+        &1_u32.to_be_bytes(),
+        &(16 + subtable_length).to_be_bytes(),
+        &0_u32.to_be_bytes(),
+        &1_u32.to_be_bytes(),
+        &subtable_length.to_be_bytes(),
+        &0_u32.to_be_bytes(),
+        &1_u32.to_be_bytes(),
+        &body,
+    ])
+}
+
 /// Returns a `GPOS` table whose `kern` feature moves `glyph` right by `shift`.
 fn shifting(glyph: u16, shift: i16) -> Vec<u8> {
     let subtable = bytes(&[
@@ -1555,6 +1606,48 @@ fn a_leading_mark_moves_when_the_font_replaces_a_mark_after_it()
         placements("\u{301}\u{302}\u{20DD}a", &fonts)?,
         [(11.0, vec![(1, 3.0), (2, 3.0), (5, 3.0), (3, 6.0)])]
     );
+    let fonts = [TestFont::new(&[
+        ("\u{301}", 0),
+        ("\u{323}", 0),
+        ("a", 500),
+        ("\u{F7F}", 0),
+        ("x", 300),
+    ])
+    .outline(1, (-300, -100), (500, 700))
+    .table(*b"GSUB", multiple(4, 4, 5))
+    .table(*b"GDEF", base_glyph(5))
+    .instance()?];
+    assert_eq!(
+        placements("\u{301}\u{323}\u{F7F}a", &fonts)?,
+        [(11.0, vec![(2, 3.0), (1, 3.0), (4, 3.0), (5, 3.0), (3, 6.0)])]
+    );
+    let both = bytes(&[
+        &2_u16.to_be_bytes(),
+        &10_u16.to_be_bytes(),
+        &2_u16.to_be_bytes(),
+        &6_u16.to_be_bytes(),
+        &5_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &2_u16.to_be_bytes(),
+        &2_u16.to_be_bytes(),
+        &4_u16.to_be_bytes(),
+    ]);
+    let fonts = [TestFont::new(&[
+        ("\u{301}", 0),
+        ("\u{302}", 0),
+        ("a", 500),
+        ("\u{F7F}", 0),
+        ("x", 300),
+        ("y", 0),
+    ])
+    .outline(1, (-300, -100), (500, 700))
+    .table(*b"GSUB", lookups(*b"ccmp", 1, &both))
+    .table(*b"GDEF", base_glyph(5))
+    .instance()?];
+    assert_eq!(
+        placements("\u{301}\u{302}\u{F7F}a", &fonts)?,
+        [(11.0, vec![(1, 3.0), (6, 3.0), (5, 3.0), (3, 6.0)])]
+    );
     Ok(())
 }
 
@@ -1659,6 +1752,37 @@ fn a_leading_mark_widens_its_line_by_its_own_overhang_wherever_shaping_puts_it()
             &before_a_stacked_mark_and_a_visarga
         )?,
         [(12.0, vec![(1, 4.0), (2, 4.0), (3, 5.0), (4, 7.0)])]
+    );
+    let decomposing = [TestFont::new(&[
+        ("\u{344}", 0),
+        ("\u{308}", 200),
+        ("\u{301}", 200),
+        ("\u{300}", 200),
+        ("a", 500),
+    ])
+    .outline(1, (-500, -100), (500, 700))
+    .outline(2, (-100, -50), (500, 700))
+    .table(*b"morx", empty_morx())
+    .instance()?];
+    assert_eq!(
+        placements("\u{344}\u{300}a", &decomposing)?,
+        [(12.0, vec![(2, 1.0), (3, 3.0), (4, 5.0), (5, 7.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_leading_mark_stays_in_place_when_shaping_draws_a_later_vowel_sign_first()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [
+        TestFont::new(&[("\u{AC5}", 0), ("\u{ABF}", 300), ("\u{A95}", 500)])
+            .outline(1, (-400, -100), (500, 700))
+            .table(*b"morx", rearranging())
+            .instance()?,
+    ];
+    assert_eq!(
+        placements("\u{AC5}\u{ABF}\u{A95}", &fonts)?,
+        [(8.0, vec![(2, 0.0), (1, 3.0), (3, 3.0)])]
     );
     Ok(())
 }

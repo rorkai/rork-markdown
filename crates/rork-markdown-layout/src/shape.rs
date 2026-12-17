@@ -859,7 +859,7 @@ fn mark_leading_cluster(
         let cluster_offset = usize::try_from(cluster_start).map_err(|_| Error::InvalidRange)?;
         let before_mark = text[cluster_offset..mark_offset].chars().count();
         let source = &text[cluster_offset..end];
-        place_leading_mark(instance, cluster, source, before_mark, direction);
+        place_leading_mark(instance, cluster, source, before_mark, direction, script);
     }
     if cluster
         .iter()
@@ -1115,11 +1115,15 @@ fn is_visible(font: &Font, character: char) -> bool {
 ///
 /// The distance that the glyphs move counts that offset, such as from attaching the glyph to
 /// another mark, and the advances of the glyphs before it. The advance grows only by the part of
-/// that reach that the advances of the cluster's glyphs after it leave, as Core Text and TextKit 2
-/// measure it, but only the glyphs that [`nominal_glyphs`] gives the characters of `source` after
-/// the mark that [`is_stacked`] accepts count. When the cluster lacks one of those glyphs, as when
-/// the font's substitutions replaced it, the other glyphs after the mark count too, apart from the
-/// glyphs that [`nominal_glyphs`] gives the other characters after it.
+/// that reach that the advances of some of the cluster's glyphs after the mark leave, as Core Text
+/// and TextKit 2 measure it. Those are the glyphs that [`nominal_glyphs`] gives each later
+/// character that [`is_stacked`] accepts. The mark's own glyphs after its first count too, because
+/// Core Text draws the mark with one glyph where shaping decomposes it.
+///
+/// The font's substitutions can replace one of those glyphs. When the cluster lacks one, every
+/// glyph after the mark counts apart from those that [`nominal_glyphs`] gives the later characters
+/// that [`is_stacked`] rejects. That holds only while the cluster still holds each of their glyphs,
+/// because a replacement of one of them could not be told apart from the others.
 ///
 /// The mark is the character of `source`, the cluster's text, after the first `hidden` ones, which
 /// shaping hides and which are there because shaping folds them into the mark's cluster. Shaping
@@ -1134,12 +1138,22 @@ fn is_visible(font: &Font, character: char) -> bool {
 /// the script's rules added as a base for the mark, the font's missing glyph, or visible text, as
 /// when shaping a run of right-to-left script in the other direction put the mark after the next
 /// character and merged their clusters.
+///
+/// Nor does anything move when the font's own reordering drew a later character before the mark,
+/// because Core Text leaves the cluster in place then. After U+200D, Gujarati MT draws U+0ABF
+/// before U+0AC5 and its ink, so U+200D, U+0AC5, U+0ABF and U+0A95 make a line 11.66 points wide
+/// at 17 points (macOS 27.0.1, 2026-12-17). The sign of that is the first glyph that
+/// [`nominal_glyphs`] gives a later character whose [`leading_class`] is 0 coming before the
+/// mark's glyph, since sorting by combining class never moves such a character. The layout looks
+/// for it only in a left-to-right range, `direction`, of a `script` that [`shapes_right_to_left`]
+/// rejects, where the cluster's glyphs follow the text's order.
 fn place_leading_mark(
     instance: &FontInstance,
     cluster: &mut [ShapedGlyph],
     source: &str,
     hidden: usize,
     direction: WritingDirection,
+    script: Script,
 ) {
     let nominal = nominal_glyphs(&instance.font, source);
     let glyphs = nominal.get(hidden..).unwrap_or_default();
@@ -1175,6 +1189,22 @@ fn place_leading_mark(
     let Some(index) = found else {
         return;
     };
+    if direction == WritingDirection::LeftToRight && !shapes_right_to_left(script) {
+        let earlier: HashSet<u16> = cluster[..index].iter().map(|glyph| glyph.id).collect();
+        let own: HashSet<u16> = nominal[..=hidden].iter().flatten().copied().collect();
+        if source
+            .chars()
+            .zip(&nominal)
+            .skip(hidden + 1)
+            .filter(|&(character, _)| {
+                leading_class(character) == CanonicalCombiningClass::NotReordered
+            })
+            .filter_map(|(_, glyphs)| glyphs.first())
+            .any(|glyph| earlier.contains(glyph) && !own.contains(glyph))
+        {
+            return;
+        }
+    }
     let pen: f32 = cluster[..index].iter().map(|glyph| glyph.x_advance).sum();
     if let Some(drawn) = overhang(instance, id) {
         let shift = (drawn - pen - cluster[index].x_offset).max(0.0);
@@ -1183,7 +1213,8 @@ fn place_leading_mark(
         }
     }
     if let Some(measured) = overhang(instance, ink) {
-        let (mut stacked, mut kept) = (HashSet::new(), HashSet::new());
+        let mut stacked: HashSet<u16> = nominal[hidden].iter().skip(1).copied().collect();
+        let mut kept = HashSet::new();
         for (character, glyphs) in source.chars().zip(&nominal).skip(hidden + 1) {
             if is_stacked(character) {
                 stacked.extend(glyphs.iter().copied());
@@ -1191,9 +1222,10 @@ fn place_leading_mark(
                 kept.extend(glyphs.iter().copied());
             }
         }
+        let present: HashSet<u16> = cluster.iter().map(|glyph| glyph.id).collect();
+        let replaced = stacked.iter().any(|glyph| !present.contains(glyph))
+            && kept.iter().all(|glyph| present.contains(glyph));
         let later = &cluster[index + 1..];
-        let present: HashSet<u16> = later.iter().map(|glyph| glyph.id).collect();
-        let replaced = stacked.iter().any(|glyph| !present.contains(glyph));
         let after: f32 = later
             .iter()
             .filter(|glyph| stacked.contains(&glyph.id) || (replaced && !kept.contains(&glyph.id)))
@@ -1202,6 +1234,24 @@ fn place_leading_mark(
         if let Some(last) = cluster.last_mut() {
             last.x_advance += (measured - pen - after).max(0.0);
         }
+    }
+}
+
+/// Returns whether HarfRust shapes text of `script` that holds a letter from right to left in
+/// either direction, which puts the glyphs of each cluster in the reverse of the text's order.
+fn shapes_right_to_left(script: Script) -> bool {
+    let mut buffer = Buffer::new();
+    buffer.set_script(Some(script));
+    buffer.guess_segment_properties();
+    buffer.direction() == Direction::RightToLeft
+}
+
+/// Returns the combining class that shaping sorts the first glyph of `character` by, which is the
+/// class of the first character of its canonical decomposition.
+fn leading_class(character: char) -> CanonicalCombiningClass {
+    match CanonicalDecompositionBorrowed::new().decompose(character) {
+        Decomposed::Expansion(first, _) | Decomposed::Singleton(first) => leading_class(first),
+        Decomposed::Default => CodePointMapData::<CanonicalCombiningClass>::new().get(character),
     }
 }
 
