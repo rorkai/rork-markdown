@@ -74,7 +74,9 @@ pub enum MathSize {
 /// y growing downward from the baseline as in the display list.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FormulaLayout {
-    /// The width of the box, which holds the formula's spacing as well as its ink.
+    /// The advance of the box, which counts the formula's spacing and is negative for a formula
+    /// such as `\!`. Ink can reach past either edge, as the ink of `\mathcal{A}` starts left of
+    /// x 0, so the width is no bound for clipping.
     pub width: f32,
     /// The height of the box above the baseline.
     pub height: f32,

@@ -553,7 +553,13 @@ The Rust tests lay out a list of formulas with STIX Two Math build 171, which `m
 - The horizontal step from each glyph's origin to the next one's.
 - The top and bottom of each token's ink, where a token is the MathML element that holds a glyph's character.
 
-Each difference beyond that is listed in the test with its size and its reason, so a reviewer reads every new one. The reasons are the last three rows of the table in [Layout](#layout), the `ssty` alternates that script styles take and WebKit does not apply, the `math` script that shapes an operator name without WebKit's Latin kerning, and the thin space character U+2009 that the MathML writes for `\,` in an operator name, which STIX Two Math draws 0.042 em narrower than TeX's thin space. A rule or a stroke has no element of its own, so its test checks it against TeX's rule for it and the boxes that WebKit measured around it.
+Each difference beyond that is listed in the test with its size and its reason, so a reviewer reads every new one. The reasons are the last three rows of the table in [Layout](#layout) and these three others.
+
+- Script styles take the font's `ssty` alternates, which WebKit does not apply.
+- The module shapes an operator name with the `math` script, without WebKit's Latin kerning.
+- The MathML writes `\,` in an operator name as the thin space character U+2009, which STIX Two Math draws 0.042 em narrower than TeX's thin space.
+
+A rule or a stroke has no element of its own, so its test checks it against TeX's rule for it and the boxes that WebKit measured around it.
 
 The iOS pixel tests draw the corpus through the renderer that ships math and compare with references named by simulator and runtime, as [Testing.md](Testing.md#test-categories) requires. They hold the only image references.
 

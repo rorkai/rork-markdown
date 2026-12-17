@@ -355,6 +355,10 @@ impl Typesetter<'_> {
     /// The symbol of an op atom takes its larger variant in display style and is centered on the
     /// math axis, as rule 13 of Appendix G asks. Rule 13 turns it into a box that is no longer a
     /// character, so its scripts shift by the baseline drops.
+    ///
+    /// A symbol that shapes to one glyph sits at its origin in a box of its own advance, as
+    /// `XeTeX`'s `char_box` makes it. Shaping alone would move a combining mark that starts the
+    /// text right until its ink starts at the pen, as Core Text does at the start of a line.
     fn symbol(
         &mut self,
         symbol: Symbol,
@@ -368,6 +372,10 @@ impl Typesetter<'_> {
             text.push('\u{338}');
         }
         let mut character = self.text(&text, &[(0, source)], style.size(), false)?;
+        if let [placed] = character.glyphs.as_slice() {
+            let glyph = placed.glyph.id;
+            self.set_glyph(&mut character, glyph, style.size());
+        }
         character.is_character = class != Class::Op;
         if class == Class::Op {
             if style.style == Style::Display {
@@ -387,35 +395,45 @@ impl Typesetter<'_> {
     /// Replaces the one glyph of an operator's character box with its first variant at least as
     /// tall as `DisplayOperatorMinHeight`.
     fn enlarge(&self, character: &mut MathBox, style: MathStyle) {
-        let [placed] = character.glyphs.as_mut_slice() else {
+        let [placed] = character.glyphs.as_slice() else {
             return;
         };
         let minimum = f64::from(self.font.constant(MathConstant::DisplayOperatorMinHeight));
         let Some(variant) = self.font.vertical_variant(placed.glyph.id, minimum) else {
             return;
         };
-        let points = self.points(style.size());
-        let ink = self.font.ink(variant);
-        let advance = self.font.points(self.font.advance(variant), points);
-        placed.glyph.id = variant;
+        self.set_glyph(character, variant, style.size());
+    }
+
+    /// Makes `glyph` at `size` the one glyph of a character box, at its origin, and gives the
+    /// box the glyph's advance, ink and italic correction.
+    fn set_glyph(&self, character: &mut MathBox, glyph: u16, size: MathSize) {
+        let [placed] = character.glyphs.as_mut_slice() else {
+            return;
+        };
+        let points = self.points(size);
+        let ink = self.font.ink(glyph);
+        let advance = self.font.points(self.font.advance(glyph), points);
+        placed.glyph.id = glyph;
         placed.glyph.advance = narrow(advance);
         placed.x = 0.0;
         placed.y = 0.0;
         character.width = advance;
         character.height = self.font.points(ink.height, points);
         character.depth = self.font.points(ink.depth, points);
-        character.italic_correction = self
-            .font
-            .points(self.font.italic_correction(variant), points);
+        character.italic_correction = self.font.points(self.font.italic_correction(glyph), points);
     }
 
     /// Typesets the name of an operator, whose runs of letters shape as one text each, as TeX's
     /// ligatures and kerns join adjacent characters of one font.
+    ///
+    /// Only a name of symbols and thin spaces shapes this way, which is the name that the math
+    /// crate's MathML writes as one `mi`. Any other name keeps the spacing of its atoms.
     fn operator_name(&mut self, items: &[Item], style: MathStyle) -> Result<MathBox, Error> {
-        if !items
-            .iter()
-            .all(|item| matches!(item.kind, ItemKind::Space(_)) || bare_symbol(item).is_some())
-        {
+        if !items.iter().all(|item| {
+            matches!(item.kind, ItemKind::Space(width) if width == Dimension::mu(3))
+                || bare_symbol(item).is_some()
+        }) {
             return self.items(items, style);
         }
         let mut row = MathBox::default();
@@ -676,9 +694,21 @@ fn script_style(style: Style) -> Style {
     }
 }
 
-/// Returns whether an item is a prime without scripts, as `'` makes.
+/// Returns whether an item is a prime without scripts, as `'` makes, crossed out or not, as the
+/// math crate's MathML writer counts primes.
 fn is_prime(item: &Item) -> bool {
-    bare_symbol(item).is_some_and(|symbol| matches!(symbol.character, '′' | '″' | '‴' | '⁗'))
+    matches!(
+        &item.kind,
+        ItemKind::Atom(Atom {
+            nucleus: Nucleus::Symbol(Symbol {
+                character: '′' | '″' | '‴' | '⁗',
+                ..
+            }),
+            superscript: None,
+            subscript: None,
+            ..
+        })
+    )
 }
 
 /// Returns the symbol of a list that holds one ord atom whose nucleus is a symbol without scripts,
