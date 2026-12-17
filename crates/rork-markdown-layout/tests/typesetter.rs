@@ -1215,7 +1215,7 @@ fn a_leading_mark_moves_by_where_its_outline_starts_not_by_its_side_bearing()
 }
 
 #[test]
-fn a_leading_mark_whose_cluster_took_the_next_character_does_not_move()
+fn a_leading_mark_whose_cluster_holds_another_character_or_a_missing_glyph_does_not_move()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [TestFont::new(&[
         ("\u{301}", 0),
@@ -1230,6 +1230,10 @@ fn a_leading_mark_whose_cluster_took_the_next_character_does_not_move()
     assert_eq!(
         placements("\u{301}\u{302}ab", &fonts)?,
         [(10.0, vec![(1, 0.0), (4, 0.0), (5, 5.0)])]
+    );
+    assert_eq!(
+        placements("\u{301}\u{20DD}a", &fonts)?,
+        [(5.0, vec![(1, 0.0), (0, 0.0), (3, 0.0)])]
     );
     Ok(())
 }

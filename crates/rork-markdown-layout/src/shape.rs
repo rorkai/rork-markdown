@@ -156,7 +156,10 @@ impl std::error::Error for Error {}
 /// accent before `a` in Arial at 17 points thus takes 3.15 points, and the line is 12.61 points
 /// wide. The ink that counts is that of the first mark in the text, even when shaping puts another
 /// mark of the cluster first or attaches this mark to another, which moves the cluster but does
-/// not widen it. A mark whose ink starts at or right of its origin does not move.
+/// not widen it. When shaping decomposes the mark, as it does U+0340 before another mark, the
+/// cluster moves until the decomposed glyph's ink starts at the pen, and the advance grows by the
+/// ink of the glyph that the font maps the mark to, which Core Text draws. A mark whose ink starts
+/// at or right of its origin does not move.
 ///
 /// In a range of Thai, Lao, Khmer or one of the nine Indic scripts from Devanagari to Malayalam,
 /// no mark moves whatever its own script, as in Core Text. In a right-to-left range, a mark moves
@@ -165,7 +168,8 @@ impl std::error::Error for Error {}
 /// right-to-left line that holds only a mark zero points wide. TextKit 2 also ends that search at
 /// a soft line break, so a mark whose line wraps before the text after it keeps its overhang in
 /// the layout only. A mark that the font's substitutions replace or that the script's rules give
-/// a dotted circle as a base does not move either.
+/// a dotted circle as a base does not move either, and neither does a mark whose cluster holds
+/// visible text or a character that the font lacks, which would move into the text after it.
 ///
 /// Core Text decides some cases by the fonts around the mark, which `shape` does not see. It moves
 /// a mark before Thai text in another font and keeps a mark in place right after U+2028 when the
@@ -470,8 +474,9 @@ fn is_visible(character: char) -> bool {
 /// when the font's substitutions replaced the mark and the first such glyph left comes from a
 /// later copy.
 /// Nothing moves either when the cluster holds a dotted circle that the script's rules added as a
-/// base for the mark, or visible text after it, as when shaping a run of right-to-left script in
-/// the other direction put the mark after the next character and merged their clusters.
+/// base for the mark, the font's missing glyph, or visible text, as when shaping a run of
+/// right-to-left script in the other direction put the mark after the next character and merged
+/// their clusters.
 fn place_leading_mark(
     instance: &FontInstance,
     cluster: &mut [ShapedGlyph],
@@ -487,7 +492,10 @@ fn place_leading_mark(
     };
     let ink = instance.font.glyph(mark).unwrap_or(id);
     let dotted_circle = instance.font.glyph('\u{25CC}');
-    if cluster.iter().any(|glyph| Some(glyph.id) == dotted_circle) || source.chars().any(is_visible)
+    if cluster
+        .iter()
+        .any(|glyph| glyph.id == 0 || Some(glyph.id) == dotted_circle)
+        || source.chars().any(is_visible)
     {
         return;
     }
