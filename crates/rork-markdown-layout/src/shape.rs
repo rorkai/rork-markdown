@@ -376,17 +376,22 @@ impl std::error::Error for Error {}
 /// The glyphs of `range` up to and including the cluster of a nonspacing or enclosing mark that
 /// starts it, after any characters that shaping hides, are always [unsafe to
 /// concatenate](ShapedGlyph::unsafe_to_concat), because the text before the range decides where
-/// they go. So are the glyphs of the characters that shaping hides at the start of `range` when the
-/// first of them is a mark, such as a variation selector or U+034F, because the character before
-/// the range can take a variation selector as its own, and shaping decomposes a character that a
-/// mark follows, as it decomposes U+2126 into U+03A9 before U+034F. When such a mark starts a right-to-left line, so are the glyphs of `range` after it up to
-/// and including the character that decides whether it moves. When such a mark follows a
-/// character inside `range` that ends a line, after at most 255 characters that shaping hides, the
-/// glyphs whose clusters start from that line's start up to and including the mark's cluster are
-/// also [unsafe to break](ShapedGlyph::unsafe_to_break), because shaping from that line's start
-/// would move the mark. After more such characters, the layout leaves the mark in place, which
-/// TextKit 2 still moves. When shaping folds the line's start into the cluster of the character
-/// that ends the line, breaking there splits that cluster, which needs shaping again anyway.
+/// they go. When that mark starts a right-to-left line, so are the glyphs of `range` after it up to
+/// and including the character that decides whether it moves. When a nonspacing or enclosing mark
+/// follows a character inside `range` that ends a line, after at most 255 characters that shaping
+/// hides, the glyphs whose clusters start from that line's start up to and including the mark's
+/// cluster are also [unsafe to break](ShapedGlyph::unsafe_to_break), because shaping from that
+/// line's start would move the mark. After more hidden characters, the layout leaves the mark in
+/// place, which TextKit 2 still moves. When shaping folds the line's start into the cluster of the
+/// character that ends the line, breaking there splits that cluster, which needs shaping again
+/// anyway.
+///
+/// Apart from those rules, the glyphs of the characters that shaping hides at the start of `range`
+/// are unsafe to concatenate when the first of them is itself a mark, such as a variation selector
+/// or U+034F, and no visible mark follows them. The character before the range can take a
+/// variation selector as its own, and shaping decomposes a character that a mark follows, as it
+/// decomposes U+2126 into U+03A9 before U+034F. Such a hidden mark alone extends the flag no
+/// further, even in a right-to-left range.
 ///
 /// Each glyph's cluster counts bytes from the start of `text`, not of `range`. An empty range
 /// appends nothing, and so can a range of characters that HarfRust hides, such as a zero-width
@@ -983,11 +988,11 @@ fn line_start(
 ///
 /// These lines show the rule on macOS 27.0.1 (2026-12-17), with U+200B, U+0301 and `a` in Arial
 /// Bold at 17 points after text in Arial at 17 points. After `1` and U+0301, the whole line is
-/// 18.91 points wide, and after `1` alone 22.42, because the mark moves. The mark stays in place after `1` and U+0301 in Verdana, whose `GDEF`
-/// table classes the acute's glyph as a base, after U+0F40 and the spacing mark U+0F7F in Arial
-/// Unicode MS, and after `1` and U+FE0E in Lucida Grande, which maps U+FE0E. It moves after the
-/// same text in Arial, which does not map U+FE0E, and after the letter U+02CA in Tahoma, whose
-/// `GDEF` table classes its glyph as a mark.
+/// 18.91 points wide, and after `1` alone 22.42, because the mark moves. The mark stays in place
+/// after `1` and U+0301 in Verdana, whose `GDEF` table classes the acute's glyph as a base, after
+/// U+0F40 and the spacing mark U+0F7F in Arial Unicode MS, and after `1` and U+FE0E in Lucida
+/// Grande, which maps U+FE0E. It moves after the same text in Arial, which does not map U+FE0E, and
+/// after the letter U+02CA in Tahoma, whose `GDEF` table classes its glyph as a mark.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TextBeforeFontRun {
     hidden: usize,
