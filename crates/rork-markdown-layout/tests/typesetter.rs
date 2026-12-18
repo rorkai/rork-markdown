@@ -1460,6 +1460,20 @@ fn a_no_break_space_after_a_soft_hyphen_counts_when_its_own_glyphs_fit()
 }
 
 #[test]
+fn a_soft_hyphen_keeps_its_break_when_its_own_glyphs_fit_without_the_hyphen()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = format!("a\u{A0}{}\u{AD}\u{A0}a", "a".repeat(18));
+    let fonts = [
+        TestFont::new(&[("a\u{A0}", 600), ("", 500), ("\u{2010}", 1000)])
+            .table(*b"GSUB", backtracking(1, 1, 2))
+            .instance()?,
+    ];
+    let groups = laid_out(&text, &one_run(&text), &fonts, &width(101.0))?;
+    assert_eq!(line_ranges(&groups)[0], (0, 21));
+    Ok(())
+}
+
+#[test]
 fn a_soft_hyphen_after_the_word_that_breaks_leaves_its_spaces_hanging()
 -> Result<(), Box<dyn std::error::Error>> {
     let text = "a b\u{AD}bbb";
