@@ -1690,8 +1690,10 @@ fn is_visible(font: &Font, character: char) -> bool {
 /// takes the reach, and the cluster's last glyph only the part of the advances of the stacked
 /// glyphs beyond it. Georgia classes its grave accent as a base, and U+0340, U+0300 and `a` draw
 /// the grave accent of U+0300 at 6.59 points, as Core Text does, and not on the grave accent that
-/// shaping draws for U+0340. In Helvetica Neue Medium the acute accent stacks, and U+0340, U+0301
-/// and `a` draw it at 0.5 points, near the 1.0 of Core Text, as do U+0340, U+034F, U+0301 and `a`.
+/// shaping draws for U+0340. That grave accent keeps its offset when the glyph of the mark moves
+/// right to keep its ink in the line, so it is at 9.78 points under a font matrix whose `c` is
+/// -0.25, as in Core Text. In Helvetica Neue Medium the acute accent stacks, and U+0340, U+0301 and
+/// `a` draw it at 0.5 points, near the 1.0 of Core Text, as do U+0340, U+034F, U+0301 and `a`.
 /// Times New Roman gives the decomposition no advance, and the acute accent of U+0340, U+0301 and
 /// `a` keeps its offset to 3.5 points, near the 3.3 of Core Text.
 ///
@@ -1813,7 +1815,8 @@ fn place_leading_mark(
     let pen: f32 = cluster[..index].iter().map(|glyph| glyph.x_advance).sum();
     if let Some(drawn) = overhang(instance, id, slant) {
         let shift = (drawn - pen - cluster[index].x_offset).max(0.0);
-        for glyph in cluster.iter_mut() {
+        let shifted = held.map_or(cluster.len(), |held| held + 1);
+        for glyph in &mut cluster[..shifted] {
             glyph.x_offset += shift;
         }
     }
@@ -1953,11 +1956,13 @@ fn follow_text_order(
     Some(reversed)
 }
 
-/// Returns whether every character of `source`, a cluster's text, after the mark that follows its
-/// first `hidden` characters is a mark that Core Text stacks, as [`is_stacked`] tells of each part
-/// of its canonical decomposition, and whether `font` gives an advance to each glyph that
-/// [`nominal_glyphs`] gives one of them in `nominal`. The characters that [`shaping_hides`] do not
-/// count.
+/// Returns whether each character of `source`, a cluster's text, after the mark that follows its
+/// first `hidden` characters is a mark that Core Text stacks, and `font` draws one of them with an
+/// advance. A character stacks here as in [`stacked_glyphs`]: each part of its canonical
+/// decomposition stacks, as [`is_stacked`] tells, it is not a spacing mark, and `font` does not
+/// class its glyph as a base, as [`drawn_as_base`] tells. It has an advance when `font` gives one
+/// to each glyph that [`nominal_glyphs`] gives it in `nominal`. The characters that
+/// [`shaping_hides`] do not count.
 fn stacks_spacing_marks(font: &Font, source: &str, nominal: &[Vec<u16>], hidden: usize) -> bool {
     let metrics = font.model().glyph_metrics();
     let later: Vec<(char, &Vec<u16>)> = source
@@ -1966,15 +1971,19 @@ fn stacks_spacing_marks(font: &Font, source: &str, nominal: &[Vec<u16>], hidden:
         .skip(hidden + 1)
         .filter(|&(character, _)| !shaping_hides(character))
         .collect();
-    later
-        .iter()
-        .all(|&(character, _)| canonical_parts(character).into_iter().all(is_stacked))
-        && later.iter().any(|&(_, glyphs)| {
-            !glyphs.is_empty()
-                && glyphs
-                    .iter()
-                    .all(|&glyph| metrics.h_advance(GlyphId::from(glyph)) > 0.0)
-        })
+    let spacing = |character| {
+        CodePointMapData::<GeneralCategory>::new().get(character) == GeneralCategory::SpacingMark
+    };
+    later.iter().all(|&(character, glyphs)| {
+        !spacing(character)
+            && canonical_parts(character).into_iter().all(is_stacked)
+            && !drawn_as_base(font, character, glyphs)
+    }) && later.iter().any(|&(_, glyphs)| {
+        !glyphs.is_empty()
+            && glyphs
+                .iter()
+                .all(|&glyph| metrics.h_advance(GlyphId::from(glyph)) > 0.0)
+    })
 }
 
 /// Returns whether sorting by combining class explains the order in which shaping put the glyphs of

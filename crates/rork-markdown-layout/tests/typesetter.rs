@@ -2666,6 +2666,19 @@ fn the_glyphs_after_a_decomposed_mark_that_do_not_stack_start_where_the_glyph_of
         placements("\u{340}\u{300}a", &[font(0, 2).instance()?])?,
         [(8.0, vec![(2, 0.0), (2, 0.0), (3, 3.0)])]
     );
+    let slanted = [FontInstance {
+        matrix: FontMatrix {
+            c: -0.25,
+            ..FontMatrix::IDENTITY
+        },
+        ..font(200, 2)
+            .outline(2, (-300, -100), (500, 700))
+            .instance()?
+    }];
+    assert_eq!(
+        placements("\u{340}\u{300}a", &slanted)?,
+        [(11.75, vec![(2, 4.75), (2, 4.75), (3, 6.75)])]
+    );
     Ok(())
 }
 
@@ -2958,6 +2971,21 @@ fn a_leading_cluster_of_a_left_to_right_script_goes_back_in_the_text_order()
     assert_eq!(
         placements("\u{34F}\u{340}\u{326}a", &latin)?,
         [(10.0, vec![(5, 0.0), (2, 0.0), (3, 3.0), (4, 5.0)])]
+    );
+    let morx = [TestFont::new(&[
+        ("\u{340}", 0),
+        ("\u{300}", 200),
+        ("\u{326}", 200),
+        ("a", 500),
+        (" ", 250),
+    ])
+    .outline(1, (-300, -100), (500, 700))
+    .table(*b"GDEF", base_glyph(3))
+    .table(*b"morx", empty_morx())
+    .instance()?];
+    assert_eq!(
+        placements("\u{340}\u{326}a", &morx)?,
+        [(10.0, vec![(2, 0.0), (3, 3.0), (4, 5.0)])]
     );
     Ok(())
 }
