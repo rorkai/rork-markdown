@@ -248,7 +248,12 @@ package final class StripCache {
 
     /// The number of layers that show each strip, by the strips' serials.
     private var showCounts: [UInt64: Int] = [:]
-    private var idleWaiters: [CheckedContinuation<Void, Never>] = []
+    private var idleWaiters: [(continuation: CheckedContinuation<Void, Never>, lastRender: Int?)] =
+        []
+
+    /// The number of strips that the render actor has finished since the cache was created,
+    /// including those that failed.
+    private var finishedRenders = 0
 
     /// Creates an empty cache without a budget.
     ///
@@ -535,11 +540,18 @@ package final class StripCache {
     }
 
     /// Returns once the render actor has finished every strip that the cache asked it for.
-    package func rendersFinished() async {
+    ///
+    /// A view that keeps asking for strips can keep the cache from ever finishing. Pass a number
+    /// of renders to return after that many strips at the latest.
+    ///
+    /// - Parameter renders: The most strips to wait for, or `nil` to wait until no strip draws
+    ///   or waits to draw.
+    package func rendersFinished(atMost renders: Int? = nil) async {
         guard rendersInFlight > 0 || !pendingRenders.isEmpty else {
             return
         }
-        await withCheckedContinuation { idleWaiters.append($0) }
+        let lastRender = renders.map { finishedRenders + $0 }
+        await withCheckedContinuation { idleWaiters.append(($0, lastRender)) }
     }
 
     /// Counts a strip that a host asked for before a view showed it.
@@ -644,6 +656,7 @@ package final class StripCache {
         let signature = finished.signature
         entry.rendering = nil
         rendersInFlight -= 1
+        finishedRenders += 1
         defer {
             startPendingRenders()
             resumeIdleWaiters()
@@ -706,16 +719,19 @@ package final class StripCache {
         resumeIdleWaiters()
     }
 
-    /// Resumes the callers of ``rendersFinished()`` once no strip draws or waits to draw.
+    /// Resumes the callers of ``rendersFinished(atMost:)`` once no strip draws or waits to draw,
+    /// or once the render actor has finished the strips that a caller waits for.
     private func resumeIdleWaiters() {
-        guard rendersInFlight == 0, pendingRenders.isEmpty else {
-            return
+        let isIdle = rendersInFlight == 0 && pendingRenders.isEmpty
+        var waiting: [(continuation: CheckedContinuation<Void, Never>, lastRender: Int?)] = []
+        for waiter in idleWaiters {
+            if isIdle || waiter.lastRender.map({ finishedRenders >= $0 }) == true {
+                waiter.continuation.resume()
+            } else {
+                waiting.append(waiter)
+            }
         }
-        let waiters = idleWaiters
-        idleWaiters = []
-        for waiter in waiters {
-            waiter.resume()
-        }
+        idleWaiters = waiting
     }
 
     /// Drops the strips of replies that no longer exist, then the least recently used strips

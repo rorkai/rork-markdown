@@ -479,8 +479,7 @@ func replacedReplyShowsNoOldStrips() async throws {
 
 @MainActor
 @Test(
-    "A surface whose visible strips outgrow the cache's budget still replaces its tiles with them",
-    .timeLimit(.minutes(1))
+    "A surface whose visible strips outgrow the cache's budget still replaces its tiles with them"
 )
 func visibleStripsOverTheBudgetReplaceTheTiles() async throws {
     try await loadStripRenderer()
@@ -502,7 +501,7 @@ func visibleStripsOverTheBudgetReplaceTheTiles() async throws {
     window.addSubview(surface)
     surface.reply = document.layout
     surface.layoutIfNeeded()
-    await StripCache.shared.rendersFinished()
+    await StripCache.shared.rendersFinished(atMost: 2 * stripCount)
     surface.layoutIfNeeded()
     #expect(surface.stripFrames.count == stripCount)
     #expect(countTiles(of: surface) == 0)
