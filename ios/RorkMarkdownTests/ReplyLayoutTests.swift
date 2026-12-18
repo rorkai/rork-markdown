@@ -256,6 +256,39 @@ func anchorOfARemovedViewMovesNoOtherView() async throws {
 }
 
 @MainActor
+@Test("Two views of a long list keep the items that one of them shows until the job lays it out")
+func twoViewsOfALongListKeepTheItemsOneShows() async throws {
+    let document = TestDocument([
+        .list(TestList(items: (1...400).map { (nil, [.paragraph([.text("Item number \($0)")])]) }))
+    ])
+    let jobs = HeldJobs()
+    let reply = unlaidOut(document, jobs: jobs)
+    reply.synchronousBudget = .zero
+    let top = ShowingView()
+    let deep = ShowingView()
+    var heights: [CGFloat] = []
+    reply.addChangeObserver(top) { _ in heights.append(reply.height) }
+    reply.addChangeObserver(deep) { _ in }
+    let topArea: Range<CGFloat> = 0..<300
+    let deepArea: Range<CGFloat> = 6_000..<6_300
+
+    for _ in 0..<3 {
+        for area in [topArea, deepArea] where reply.needsLayout(in: area) {
+            reply.ensureLayout(in: area)
+        }
+    }
+
+    #expect(!reply.needsLayout(in: topArea))
+    #expect(heights.count == 1)
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.laidOut()
+    #expect(!reply.needsLayout(in: deepArea))
+    let whole = await laidOutAtOnce(document)
+    #expect(lines(of: reply) == lines(of: whole))
+}
+
+@MainActor
 @Test(
     "The first screen of a long list shows its visible items at once and keeps them when the rest arrive",
     arguments: [false, true]

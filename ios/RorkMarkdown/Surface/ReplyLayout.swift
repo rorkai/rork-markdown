@@ -205,6 +205,11 @@ package final class ReplyLayout {
         }
     }
 
+    /// Whether more than one view that still exists shows the reply.
+    private var showsInSeveralViews: Bool {
+        changeObservers.values.lazy.filter { $0.owner != nil }.prefix(2).count > 1
+    }
+
     /// Calls ``onChange`` and the handler of every view that shows the reply.
     private func notifyChange(_ anchorShift: CGFloat) {
         onChange?(anchorShift)
@@ -1958,6 +1963,10 @@ package final class ReplyLayout {
     /// estimate, so a block that the visible area meets deep inside does not lay out everything
     /// above on the main actor. The next job lays out the whole block.
     ///
+    /// If several views show the reply, a block keeps the units of its current revision, because
+    /// another view can show them. The visible area then keeps its estimated height until the job
+    /// lays out the whole block.
+    ///
     /// - Returns: Whether the block got new units.
     private func layoutVisibleUnits(at index: Int, in visible: Range<CGFloat>) -> Bool {
         guard !entries[index].isCustom,
@@ -1975,11 +1984,12 @@ package final class ReplyLayout {
         }
         let firstUnit = entries[index].firstUnitIndex
         let laidOutUnits = firstUnit..<(firstUnit + entries[index].units.count)
-        let extendsUnits =
-            entries[index].laidOutRevision == entries[index].revision
-            && laidOutUnits.contains(startUnit)
+        let hasCurrentUnits = entries[index].laidOutRevision == entries[index].revision
+        let extendsUnits = hasCurrentUnits && laidOutUnits.contains(startUnit)
         if extendsUnits {
             startUnit = laidOutUnits.upperBound
+        } else if hasCurrentUnits, showsInSeveralViews {
+            return false
         }
         guard startUnit < plan.count else {
             return false
