@@ -396,16 +396,23 @@ impl Typesetter {
     ///
     /// Otherwise the cluster takes the font for it on its own, which `cache` keeps for the run's
     /// font, `style.language` and the cluster's text, unless the cluster is longer than 64 bytes.
-    /// That font is the first of these that exists, and finding it asks the provider once, so a
-    /// cluster that `cache` does not keep asks it again each time the layout needs its font.
+    /// That font is the first of these that exists. Finding it asks the provider for its pick at
+    /// most once, so a cluster that `cache` does not keep asks again each time the layout needs
+    /// its font.
     ///
-    /// 1. The font that the provider picks, when it covers the whole cluster or is a last-resort
+    /// 1. For a cluster with a variation selector other than U+FE0E and U+FE0F after its first
+    ///    character, which the run's font does not cover with each of its selectors, the first
+    ///    font among the first 256 of the run font's cascade list that covers it with each such
+    ///    selector, as the [`fallback`](crate::fallback) module defines.
+    /// 2. For such a cluster, the run's font, when it covers the cluster apart from those
+    ///    selectors.
+    /// 3. The font that the provider picks, when it covers the whole cluster or is a last-resort
     ///    font.
-    /// 2. The first font that covers the cluster among the first 256 of the run font's cascade
+    /// 4. The first font that covers the cluster among the first 256 of the run font's cascade
     ///    list.
-    /// 3. The font that the provider picked in the first step, although it does not cover the
+    /// 5. The font that the provider picked in the third step, although it does not cover the
     ///    whole cluster.
-    /// 4. The run's font.
+    /// 6. The run's font.
     ///
     /// After shaping, a cluster whose glyphs hold the missing glyph, glyph 0, or do not fit its
     /// presentation takes the font for it on its own, and keeps it whatever its glyphs in that

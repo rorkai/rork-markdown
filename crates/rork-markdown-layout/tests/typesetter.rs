@@ -32,6 +32,7 @@ struct TestFont {
     side_bearings: Vec<(u16, i16)>,
     tables: Vec<([u8; 4], Vec<u8>)>,
     flags: u16,
+    selectors: Vec<char>,
 }
 
 impl TestFont {
@@ -43,7 +44,15 @@ impl TestFont {
             side_bearings: Vec::new(),
             tables: Vec::new(),
             flags: 0,
+            selectors: Vec::new(),
         }
+    }
+
+    /// Adds a format 14 subtable to the character map with a record for each of `selectors` that
+    /// lists no variation sequence.
+    fn selector_records(mut self, selectors: &[char]) -> Self {
+        self.selectors = selectors.to_vec();
+        self
     }
 
     /// Sets the flag of the `head` table that marks a last-resort font.
@@ -92,8 +101,9 @@ impl TestFont {
         u16::try_from(self.glyphs.len() + 1).unwrap_or(u16::MAX)
     }
 
-    fn instance(self) -> Result<FontInstance, font::Error> {
-        let count = self.glyph_count();
+    /// Returns a character map with a format 12 subtable that maps the characters of each glyph,
+    /// and a format 14 subtable when [`Self::selector_records`] asks for one.
+    fn character_map(&self) -> Vec<u8> {
         let mut groups: Vec<(u32, u16)> = self
             .glyphs
             .iter()
@@ -105,12 +115,41 @@ impl TestFont {
             })
             .collect();
         groups.sort_unstable();
-        let mut cmap = bytes(&[
-            &0_u16.to_be_bytes(),
-            &1_u16.to_be_bytes(),
+        let mut selectors: Vec<u32> = self.selectors.iter().map(|&s| u32::from(s)).collect();
+        selectors.sort_unstable();
+        let sequences = if selectors.is_empty() {
+            Vec::new()
+        } else {
+            let mut subtable = bytes(&[
+                &14_u16.to_be_bytes(),
+                &u32::try_from(10 + 11 * selectors.len())
+                    .unwrap_or(0)
+                    .to_be_bytes(),
+                &u32::try_from(selectors.len()).unwrap_or(0).to_be_bytes(),
+            ]);
+            for selector in selectors {
+                subtable.extend(bytes(&[&selector.to_be_bytes()[1..], &[0; 8]]));
+            }
+            subtable
+        };
+        let records = if sequences.is_empty() { 1_u16 } else { 2 };
+        let first = 4 + 8 * u32::from(records);
+        let mut cmap = bytes(&[&0_u16.to_be_bytes(), &records.to_be_bytes()]);
+        if !sequences.is_empty() {
+            cmap.extend(bytes(&[
+                &0_u16.to_be_bytes(),
+                &5_u16.to_be_bytes(),
+                &first.to_be_bytes(),
+            ]));
+        }
+        let mapped = first + u32::try_from(sequences.len()).unwrap_or(0);
+        cmap.extend(bytes(&[
             &3_u16.to_be_bytes(),
             &10_u16.to_be_bytes(),
-            &12_u32.to_be_bytes(),
+            &mapped.to_be_bytes(),
+        ]));
+        cmap.extend(sequences);
+        cmap.extend(bytes(&[
             &12_u16.to_be_bytes(),
             &0_u16.to_be_bytes(),
             &u32::try_from(16 + 12 * groups.len())
@@ -118,7 +157,7 @@ impl TestFont {
                 .to_be_bytes(),
             &0_u32.to_be_bytes(),
             &u32::try_from(groups.len()).unwrap_or(0).to_be_bytes(),
-        ]);
+        ]));
         for (character, glyph) in groups {
             cmap.extend(bytes(&[
                 &character.to_be_bytes(),
@@ -126,6 +165,12 @@ impl TestFont {
                 &u32::from(glyph).to_be_bytes(),
             ]));
         }
+        cmap
+    }
+
+    fn instance(self) -> Result<FontInstance, font::Error> {
+        let count = self.glyph_count();
+        let cmap = self.character_map();
         let (ascender, descender, line_gap) = self.line;
         let mut head = vec![0_u8; 54];
         head[..4].copy_from_slice(&0x0001_0000_u32.to_be_bytes());
@@ -3607,6 +3652,153 @@ fn a_cluster_with_a_variation_selector_does_not_keep_the_fallback_font_before_it
         provider.runs("🂡⚙\u{FE0E}", &[(10, 0)])?,
         [(1, 0, 2), (2, 2, 2)]
     );
+    Ok(())
+}
+
+#[test]
+fn a_cluster_with_a_variation_selector_takes_the_first_cascade_font_with_a_record_for_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = vec![
+        TestFont::new(&[("a", 500)]).instance()?,
+        TestFont::new(&[("a辻", 1000)]).instance()?,
+        TestFont::new(&[("a辻", 1000)])
+            .selector_records(&['\u{FE00}', '\u{E0100}'])
+            .instance()?,
+    ];
+    let mut provider = Provider::new(fonts, &[("辻\u{E0100}", 1)], &[1, 2]);
+    assert_eq!(provider.runs("辻\u{E0100}", &[(7, 0)])?, [(2, 0, 3)]);
+    assert_eq!(provider.runs("a\u{FE00}", &[(4, 0)])?, [(2, 0, 2)]);
+    assert_eq!(provider.runs("辻\u{FE0E}", &[(6, 0)])?, [(1, 0, 2)]);
+    Ok(())
+}
+
+#[test]
+fn a_run_font_with_a_record_for_a_variation_selector_keeps_its_cluster()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = vec![
+        TestFont::new(&[("辻", 1000)])
+            .selector_records(&['\u{E0100}'])
+            .instance()?,
+        TestFont::new(&[("辻", 1000)])
+            .selector_records(&['\u{E0100}'])
+            .instance()?,
+    ];
+    let mut provider = Provider::new(fonts, &[("辻\u{E0100}", 1)], &[1]);
+    assert_eq!(provider.runs("辻\u{E0100}", &[(7, 0)])?, [(0, 0, 3)]);
+    Ok(())
+}
+
+#[test]
+fn a_cluster_with_a_variation_selector_that_no_font_has_a_record_for_keeps_its_run_font()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = vec![
+        TestFont::new(&[("辻", 1000)]).instance()?,
+        TestFont::new(&[("辻", 1000)])
+            .selector_records(&['\u{E0100}'])
+            .instance()?,
+        TestFont::new(&[("a", 500)]).instance()?,
+    ];
+    let mut provider = Provider::new(fonts, &[("辻\u{E01EF}", 1)], &[1]);
+    assert_eq!(provider.runs("辻\u{E01EF}", &[(7, 0)])?, [(0, 0, 3)]);
+    assert_eq!(provider.runs("辻\u{E01EF}", &[(7, 2)])?, [(1, 0, 3)]);
+    Ok(())
+}
+
+#[test]
+fn a_font_limited_to_a_character_set_holds_the_variation_selectors_of_that_set()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut holding = TestFont::new(&[("辻", 1000)]).instance()?;
+    holding.font = holding
+        .font
+        .with_character_set(&[0x8FBB..=0x8FBB, 0xE0100..=0xE0100]);
+    let mut leaving_out = TestFont::new(&[("辻", 1000)])
+        .selector_records(&['\u{E0100}'])
+        .instance()?;
+    leaving_out.font = leaving_out
+        .font
+        .with_character_set(&[0x20..=0x7E, 0x8FBB..=0x8FBB]);
+    let fonts = vec![
+        holding,
+        TestFont::new(&[("辻", 1000)])
+            .selector_records(&['\u{E0100}'])
+            .instance()?,
+        leaving_out,
+    ];
+    let mut provider = Provider::new(fonts, &[("辻\u{E0100}", 1)], &[1]);
+    assert_eq!(provider.runs("辻\u{E0100}", &[(7, 0)])?, [(0, 0, 3)]);
+    assert_eq!(provider.runs("辻\u{E0100}", &[(7, 2)])?, [(1, 0, 3)]);
+    Ok(())
+}
+
+#[test]
+fn a_run_font_without_a_presentation_selector_of_a_cluster_does_not_keep_it_for_another_selector()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = vec![
+        TestFont::new(&[("a", 500)]).instance()?,
+        TestFont::new(&[("a", 500), ("\u{FE0E}", 0)]).instance()?,
+    ];
+    let mut provider = Provider::new(fonts, &[("a\u{FE0E}\u{FE00}", 1)], &[]);
+    assert_eq!(provider.runs("a\u{FE0E}\u{FE00}", &[(7, 0)])?, [(1, 0, 3)]);
+    Ok(())
+}
+
+#[test]
+fn a_cascade_font_with_a_record_for_a_variation_selector_takes_its_cluster_without_its_presentation_selector()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = vec![
+        TestFont::new(&[("a", 500), ("\u{FE0E}", 0)]).instance()?,
+        TestFont::new(&[("a", 500), ("\u{FE0E}", 0)]).instance()?,
+        TestFont::new(&[("a", 500)])
+            .selector_records(&['\u{FE00}'])
+            .instance()?,
+    ];
+    let mut provider = Provider::new(fonts, &[("a\u{FE0E}\u{FE00}", 1)], &[2]);
+    assert_eq!(provider.runs("a\u{FE0E}\u{FE00}", &[(7, 0)])?, [(2, 0, 3)]);
+    Ok(())
+}
+
+#[test]
+fn a_run_font_that_covers_a_cluster_with_its_variation_selectors_refits_it_as_any_other_cluster()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = vec![
+        TestFont::new(&[("\u{26AA}", 1000)])
+            .selector_records(&['\u{FE00}'])
+            .instance()?,
+        TestFont::new(&[("\u{26AA}", 1000)])
+            .selector_records(&['\u{FE00}'])
+            .instance()?,
+    ];
+    let mut provider = Provider::new(fonts, &[("\u{26AA}\u{FE00}", 0)], &[1]);
+    assert_eq!(provider.runs("\u{26AA}\u{FE00}", &[(6, 0)])?, [(0, 0, 2)]);
+    Ok(())
+}
+
+#[test]
+fn a_variation_selector_that_starts_a_cluster_asks_the_provider_for_its_font()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = vec![
+        TestFont::new(&[("a", 500)]).instance()?,
+        TestFont::new(&[("a", 500)]).instance()?,
+        TestFont::new(&[("\u{180B}", 600)]).instance()?,
+    ];
+    let mut provider = Provider::new(fonts, &[("\u{180B}", 2)], &[1]);
+    provider.runs("\u{180B}", &[(3, 0)])?;
+    assert_eq!(provider.asked, [(0, None, "\u{180B}".to_owned())]);
+    Ok(())
+}
+
+#[test]
+fn a_hangul_filler_with_a_variation_selector_takes_a_font_with_a_glyph_for_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = vec![
+        TestFont::new(&[("a", 500)]).instance()?,
+        TestFont::new(&[("a", 500)])
+            .selector_records(&['\u{FE00}'])
+            .instance()?,
+        TestFont::new(&[("\u{115F}", 1000)]).instance()?,
+    ];
+    let mut provider = Provider::new(fonts, &[("\u{115F}\u{FE00}", 2)], &[1]);
+    assert_eq!(provider.runs("\u{115F}\u{FE00}", &[(6, 0)])?, [(2, 0, 2)]);
     Ok(())
 }
 

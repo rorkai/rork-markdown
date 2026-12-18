@@ -581,14 +581,6 @@ struct FallbackSample: CustomTestStringConvertible, Sendable {
     /// list, or nil for a descriptor that lists none.
     var cascade: [String]? = nil
 
-    /// Whether the core shapes the text into the glyph ids of Core Text.
-    ///
-    /// HarfRust shapes U+FE0E into a blank glyph of its own in a font that lists no sequence for
-    /// it, where Core Text draws no glyph for it. In PingFang HK it shapes 辻 followed by U+E0100
-    /// into the glyph of 辻 and a blank glyph, where Core Text draws the variant that the sequence
-    /// names (iOS 27.2 simulator, 2026-12-17).
-    var shapesLikeCoreText = true
-
     var testDescription: String { name }
 
     static let all: [FallbackSample] = [
@@ -599,16 +591,14 @@ struct FallbackSample: CustomTestStringConvertible, Sendable {
         FallbackSample(name: "Han with a combining acute accent", text: "中\u{301}"),
         FallbackSample(name: "Han with its second character bold", text: "漢字", bold: 1..<2),
         FallbackSample(name: "a heart in emoji presentation", text: "❤️"),
-        FallbackSample(name: "a heart in text presentation", text: "❤︎", shapesLikeCoreText: false),
+        FallbackSample(name: "a heart in text presentation", text: "❤︎"),
         FallbackSample(
             name: "hearts in emoji, then text presentation",
-            text: "❤️❤︎",
-            shapesLikeCoreText: false
+            text: "❤️❤︎"
         ),
         FallbackSample(
             name: "hearts in text, then emoji presentation",
-            text: "❤︎❤️",
-            shapesLikeCoreText: false
+            text: "❤︎❤️"
         ),
         FallbackSample(name: "a bare heart after a heart in emoji presentation", text: "❤️❤"),
         FallbackSample(name: "a keycap", text: "1️⃣"),
@@ -626,14 +616,12 @@ struct FallbackSample: CustomTestStringConvertible, Sendable {
         FallbackSample(name: "a coffee cup after an envelope after an emoji", text: "😀✉☕"),
         FallbackSample(
             name: "an envelope after an envelope in text presentation",
-            text: "✉︎✉",
-            shapesLikeCoreText: false
+            text: "✉︎✉"
         ),
         FallbackSample(name: "a coffee cup in Menlo", text: "☕", font: "Menlo-Regular"),
         FallbackSample(
             name: "a coffee cup after an envelope in text presentation after an emoji",
-            text: "😀✉︎☕",
-            shapesLikeCoreText: false
+            text: "😀✉︎☕"
         ),
         FallbackSample(name: "Han after Hangul and an emoji", text: "가♨️漢"),
         FallbackSample(name: "Han after a private use character", text: "\u{E000}你好世界"),
@@ -641,8 +629,7 @@ struct FallbackSample: CustomTestStringConvertible, Sendable {
         FallbackSample(
             name: "a smiling face in text presentation in Menlo",
             text: "☺︎",
-            font: "Menlo-Regular",
-            shapesLikeCoreText: false
+            font: "Menlo-Regular"
         ),
         FallbackSample(name: "a bare smiling face in Menlo", text: "☺", font: "Menlo-Regular"),
         FallbackSample(
@@ -653,14 +640,28 @@ struct FallbackSample: CustomTestStringConvertible, Sendable {
         ),
         FallbackSample(
             name: "a gear in text presentation after a playing card",
-            text: "🂡⚙︎",
-            shapesLikeCoreText: false
+            text: "🂡⚙︎"
         ),
         FallbackSample(
             name: "Han with an ideographic variation selector after kana in Georgia",
             text: "あ辻\u{E0100}",
-            font: "Georgia",
-            shapesLikeCoreText: false
+            font: "Georgia"
+        ),
+        FallbackSample(name: "Han with an ideographic variation selector", text: "辻\u{E0100}"),
+        FallbackSample(name: "a letter with a standardized variation selector", text: "A\u{FE00}"),
+        FallbackSample(
+            name: "Han with a variation selector that a later font of the cascade list has",
+            text: "辻\u{E010A}"
+        ),
+        FallbackSample(
+            name: "Han with a variation selector that no font has, in PingFang SC",
+            text: "辻\u{E01EF}",
+            font: "PingFangSC-Regular"
+        ),
+        FallbackSample(
+            name: "Han with an ideographic variation sequence that Hiragino Sans lists",
+            text: "辻\u{E0100}",
+            font: "HiraginoSans-W3"
         ),
         FallbackSample(
             name: "a letter with a combining low line after kana in Georgia",
@@ -674,12 +675,40 @@ struct FallbackSample: CustomTestStringConvertible, Sendable {
             characterSet: ""
         ),
         FallbackSample(
-            name: "a copyright sign in text presentation",
-            text: "©︎",
-            shapesLikeCoreText: false
+            name: "Han with an ideographic variation selector that the character set leaves out",
+            text: "辻\u{E0100}",
+            font: "HiraginoSans-W3",
+            characterSet: "辻"
         ),
-        FallbackSample(name: "a digit in text presentation", text: "1︎", shapesLikeCoreText: false),
-        FallbackSample(name: "an arrow in text presentation", text: "↔︎", shapesLikeCoreText: false),
+        FallbackSample(
+            name: "an emoji with both a text presentation selector and a standardized one",
+            text: "\u{26F3}\u{FE0E}\u{FE00}",
+            font: "AppleColorEmoji"
+        ),
+        FallbackSample(
+            name: "a Hangul filler with a standardized variation selector",
+            text: "\u{115F}\u{FE00}"
+        ),
+        FallbackSample(
+            name: "a symbol in text presentation with a standardized variation selector",
+            text: "\u{2600}\u{FE0E}\u{FE00}",
+            font: "AppleSymbols"
+        ),
+        FallbackSample(
+            name: "an emoji with a standardized variation selector that its font holds",
+            text: "\u{26AA}\u{FE00}",
+            font: "HiraginoSans-W3"
+        ),
+        FallbackSample(
+            name: "a Mongolian free variation selector on its own",
+            text: "\u{180B}"
+        ),
+        FallbackSample(
+            name: "a copyright sign in text presentation",
+            text: "©︎"
+        ),
+        FallbackSample(name: "a digit in text presentation", text: "1︎"),
+        FallbackSample(name: "an arrow in text presentation", text: "↔︎"),
     ]
 }
 
@@ -762,6 +791,12 @@ func fallbackPicksTheFontsOfTextKit(sample: FallbackSample) throws {
                 let run = group.run(at: runIndex)
                 let font = try #require(state.font(at: run.fontInstance))
                 let glyphs = run.glyphIndices.map { group.glyph(at: $0).id }
+                let drawn = withoutSelectorGlyphs(
+                    run.glyphIndices.map { group.glyph(at: $0) },
+                    of: run,
+                    in: text,
+                    font: font
+                )
                 for offset in run.textRange {
                     let attribute = fixed.attribute(.font, at: offset, effectiveRange: nil)
                     let expected = try #require(attribute as? UIFont)
@@ -773,7 +808,7 @@ func fallbackPicksTheFontsOfTextKit(sample: FallbackSample) throws {
                         """
                     )
                 }
-                core += glyphs
+                core += drawn
             }
         }
     }
@@ -784,7 +819,35 @@ func fallbackPicksTheFontsOfTextKit(sample: FallbackSample) throws {
         CTRunGetGlyphs(run, CFRange(location: 0, length: count), &glyphs)
         return glyphs
     }
-    if sample.shapesLikeCoreText {
-        #expect(core == coreText)
+    #expect(core == coreText)
+}
+
+/// Returns the ids of `glyphs` without the blank glyphs of unlisted variation selectors.
+///
+/// `glyphs` are the glyphs of `run` of `text` in `font`. Shaping gives a variation selector that
+/// the font lists no sequence for a blank glyph after the other glyphs of its cluster, where Core
+/// Text draws no glyph for it. A glyph counts as blank when it has neither an outline nor bounds,
+/// so a color glyph, which has bounds and no outline, stays.
+private func withoutSelectorGlyphs(
+    _ glyphs: [LineGroup.Glyph],
+    of run: LineGroup.Run,
+    in text: String,
+    font: CTFont
+) -> [CGGlyph] {
+    let starts = Set(glyphs.map(\.cluster)).sorted()
+    let utf16 = text as NSString
+    var seen: Set<UInt16> = []
+    return glyphs.compactMap { glyph in
+        let first = seen.insert(glyph.cluster).inserted
+        let start = run.textRange.lowerBound + Int(glyph.cluster)
+        let next = starts.first { $0 > glyph.cluster }
+        let end = next.map { run.textRange.lowerBound + Int($0) } ?? run.textRange.upperBound
+        let cluster = utf16.substring(with: NSRange(location: start, length: end - start))
+        let holdsSelector = cluster.unicodeScalars.contains { $0.properties.isVariationSelector }
+        var id = glyph.id
+        var bounds = CGRect.zero
+        CTFontGetBoundingRectsForGlyphs(font, .horizontal, &id, &bounds, 1)
+        let blank = bounds.isEmpty && (CTFontCreatePathForGlyph(font, id, nil)?.isEmpty ?? true)
+        return !first && holdsSelector && blank ? nil : glyph.id
     }
 }
