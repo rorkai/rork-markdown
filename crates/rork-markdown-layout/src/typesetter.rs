@@ -513,7 +513,7 @@ pub struct Typesetter {
     end_widths: BTreeMap<(u32, u32), EndWidth>,
     window: Option<StartWindow>,
     window_glyphs: Vec<ShapedGlyph>,
-    window_widths: Vec<(u32, f64)>,
+    window_widths: Vec<(u32, Advance)>,
     candidates: Vec<(LineEnd, Measured)>,
     checked: u64,
     too_wide_checked: u64,
@@ -540,7 +540,7 @@ pub struct Typesetter {
     advances_back: bool,
     indents: Indents,
     tab_cuts: Vec<u32>,
-    tab_before: Vec<f64>,
+    tab_before: Vec<Advance>,
     tab_pen_fields: Vec<f64>,
     tab_pen_advances: Vec<f64>,
     tab_fields: Vec<f64>,
@@ -2388,13 +2388,22 @@ impl Typesetter {
         cuts.push(hanging.unwrap_or(candidate.content_end));
         let mut before = mem::take(&mut self.tab_before);
         before.clear();
-        before.resize(cuts.len(), 0.0);
+        before.resize(cuts.len(), Advance::default());
         self.advances_before(text, fonts, start, &cuts, glyphs, &mut before)?;
         let mut fields = mem::take(&mut self.tab_pen_fields);
         fields.clear();
-        fields.push(before[0]);
-        fields.extend(before[..count].windows(2).map(|pair| pair[1] - pair[0]));
-        fields.push(past_stops.map_or(plain, |_| before[count]) - before[count - 1]);
+        fields.push(before[0].total());
+        fields.extend(
+            before[..count]
+                .windows(2)
+                .map(|pair| pair[1].since(pair[0])),
+        );
+        let last = before[count].since(before[count - 1]);
+        fields.push(if past_stops.is_some() {
+            last
+        } else {
+            (plain - before[count].total()) + last
+        });
         let right_to_left = self.direction_at(start) == WritingDirection::RightToLeft;
         let content_end = candidate.content_end;
         let following_end = if right_to_left && past_stops.is_none() {
@@ -2439,7 +2448,7 @@ impl Typesetter {
                     .filter(|&(&tab, _)| tab < hanging)
                     .map(|(_, advance)| advance)
                     .sum();
-                TabPen::Hanging(before[count + 1] + moved)
+                TabPen::Hanging(before[count + 1].total() + moved)
             }),
         };
         self.tab_cuts = cuts;
@@ -2570,7 +2579,7 @@ impl Typesetter {
         start: u32,
         cuts: &[u32],
         glyphs: Glyphs,
-        before: &mut [f64],
+        before: &mut [Advance],
     ) -> Result<(), Error> {
         match glyphs {
             Glyphs::Measured => {
@@ -2580,7 +2589,7 @@ impl Typesetter {
                 }
             }
             Glyphs::Own => {
-                before.fill(0.0);
+                before.fill(Advance::default());
                 for portion in &self.portions {
                     let shaped = if portion.reshaped {
                         &self.reshaped
@@ -2590,7 +2599,7 @@ impl Typesetter {
                     for glyph in &shaped[portion.glyphs.clone()] {
                         for (&cut, before) in cuts.iter().zip(&mut *before) {
                             if glyph.cluster < cut {
-                                *before += glyph.x_advance;
+                                before.add(glyph.x_advance);
                             }
                         }
                     }
@@ -2633,7 +2642,7 @@ impl Typesetter {
             let own = self.own_width(text, fonts, start..end, content_end)?;
             return Ok(measure(own + hyphen, false, true));
         }
-        let width = hyphen + self.advance_before(start, window_end, content_end);
+        let width = hyphen + self.advance_before(start, window_end, content_end).total();
         let open_end = content_end > window_end && end > window_end && !self.is_safe(end);
         Ok(measure(width, open_end, window_joins))
     }
@@ -2642,21 +2651,21 @@ impl Typesetter {
     /// on past `cut`, so that those glyphs keep their kerning against the text after them, such
     /// as a tab. The line's own glyphs in its [`Self::start_window`], which ends at `window_end`,
     /// measure its start, the whole text's glyphs measure the rest, and tabs advance by nothing.
-    fn advance_before(&self, start: u32, window_end: u32, cut: u32) -> f64 {
+    fn advance_before(&self, start: u32, window_end: u32, cut: u32) -> Advance {
         let own = if window_end > start {
             let before = self
                 .window_widths
                 .partition_point(|&(cluster, _)| cluster < cut);
             before
                 .checked_sub(1)
-                .map_or(0.0, |last| self.window_widths[last].1)
+                .map_or(Advance::default(), |last| self.window_widths[last].1)
         } else {
-            0.0
+            Advance::default()
         };
         if cut <= window_end {
             own
         } else {
-            own + self.content_advance(cut).since(self.advance_at(window_end))
+            own.plus(self.content_advance(cut).minus(self.advance_at(window_end)))
         }
     }
 
@@ -2827,16 +2836,21 @@ impl Typesetter {
         };
         self.window_glyphs.retain(|glyph| glyph.cluster < end);
         self.window_widths.clear();
-        self.window_widths.extend(
-            self.window_glyphs
-                .iter()
-                .map(|glyph| (glyph.cluster, glyph.x_advance)),
-        );
+        self.window_widths
+            .extend(self.window_glyphs.iter().map(|glyph| {
+                (
+                    glyph.cluster,
+                    Advance {
+                        high: glyph.x_advance,
+                        low: 0.0,
+                    },
+                )
+            }));
         self.window_widths
             .sort_unstable_by_key(|&(cluster, _)| cluster);
-        let mut width = 0.0;
+        let mut width = Advance::default();
         for (_, advance) in &mut self.window_widths {
-            width += *advance;
+            width.add(advance.high);
             *advance = width;
         }
         self.window = Some(StartWindow { start, end, joins });
@@ -3309,7 +3323,9 @@ impl Typesetter {
 
     /// Gives each tab of the line in `range`, whose content ends at `content_end`, the advance
     /// that [`tab_advances`] gives it from the line's own glyphs, keeping it in
-    /// [`Self::tab_advances`]. A tab past the last tab stop or past [`Self::most_placed_tabs`],
+    /// [`Self::tab_advances`]. The text between two tabs advances by the sum of its glyph
+    /// advances rounded once, as the check of whether the line fits measures it, so that the
+    /// tabs take the stops that the check found whichever glyphs it read. A tab past the last tab stop or past [`Self::most_placed_tabs`],
     /// which only a line that cannot end before it holds, advances by nothing.
     ///
     /// The tabs and whitespace at the end of the line's content, when they hold a tab, move the pen
@@ -3345,8 +3361,9 @@ impl Typesetter {
         let suffix = self
             .tab_suffix(text, range.start, content_end)
             .unwrap_or(content_end);
-        self.tab_fields.clear();
-        self.tab_fields.resize(tabs.len() + 1, 0.0);
+        let mut sums = mem::take(&mut self.tab_before);
+        sums.clear();
+        sums.resize(tabs.len() + 1, Advance::default());
         let mut before_suffix = 0.0;
         for portion in &self.portions {
             let glyphs = if portion.reshaped {
@@ -3355,15 +3372,17 @@ impl Typesetter {
                 &self.glyphs[portion.glyphs.clone()]
             };
             for glyph in glyphs {
-                let advance = glyph.x_advance;
                 if glyph.cluster < content_end {
-                    self.tab_fields[tabs.partition_point(|&tab| tab < glyph.cluster)] += advance;
+                    sums[tabs.partition_point(|&tab| tab < glyph.cluster)].add(glyph.x_advance);
                 }
                 if glyph.cluster < suffix {
-                    before_suffix += advance;
+                    before_suffix += glyph.x_advance;
                 }
             }
         }
+        self.tab_fields.clear();
+        self.tab_fields.extend(sums.iter().map(|sum| sum.total()));
+        self.tab_before = sums;
         let mut widths = mem::take(&mut self.tab_widths);
         widths.clear();
         widths.resize(tabs.len(), 0.0);
@@ -4448,9 +4467,37 @@ impl Advance {
         self.high = sum;
     }
 
-    /// Returns the advance from `earlier` to this one.
+    /// Returns the advance from `earlier` to this one, which is the sum of the advances of the
+    /// glyphs between them rounded once, wherever they lie in the text.
     fn since(self, earlier: Self) -> f64 {
-        (self.high - earlier.high) + (self.low - earlier.low)
+        self.minus(earlier).total()
+    }
+
+    /// Returns the advance from `earlier` to this one, keeping the rounding error of the
+    /// difference.
+    fn minus(self, earlier: Self) -> Self {
+        let high = self.high - earlier.high;
+        let back = high - self.high;
+        let error = (self.high - (high - back)) - (earlier.high + back);
+        Self {
+            high,
+            low: error + (self.low - earlier.low),
+        }
+    }
+
+    /// Returns the sum of this advance and `other`, keeping the rounding error.
+    fn plus(self, other: Self) -> Self {
+        let mut sum = Self {
+            high: self.high,
+            low: self.low + other.low,
+        };
+        sum.add(other.high);
+        sum
+    }
+
+    /// Returns this advance rounded to one `f64`.
+    fn total(self) -> f64 {
+        self.high + self.low
     }
 }
 

@@ -279,6 +279,13 @@ struct ParagraphStyleSample: CustomTestStringConvertible, Sendable {
             width: 45,
             fontName: "HelveticaNeue"
         ),
+        ParagraphStyleSample(
+            name: "the same text a thousandth of a point before a stop after an earlier tab",
+            text: "a\thrw\ta",
+            width: 73,
+            tabStops: [28, 56, 84],
+            fontName: "HelveticaNeue"
+        ),
     ]
 
     /// The paragraph style that TextKit lays the sample out with, which breaks lines with the

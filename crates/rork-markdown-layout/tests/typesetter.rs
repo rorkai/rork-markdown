@@ -2986,10 +2986,10 @@ fn the_rest_of_a_paragraph_fits_on_one_line_with_its_tab_stops_measured_from_the
     Ok(())
 }
 
-#[test]
-fn tabs_and_fit_checks_measure_text_by_advances_that_are_not_rounded_to_f32()
--> Result<(), Box<dyn std::error::Error>> {
-    let fonts = [FontInstance {
+/// Returns a font whose advances are those of Helvetica Neue at 17 points, where each is a whole
+/// number of thousandths of a point that `f32` cannot hold.
+fn thousandths() -> Result<FontInstance, font::Error> {
+    Ok(FontInstance {
         point_size: 17.0,
         ..TestFont::new(&[
             ("a", 537),
@@ -3002,7 +3002,13 @@ fn tabs_and_fit_checks_measure_text_by_advances_that_are_not_rounded_to_f32()
             ("w", 758),
         ])
         .instance()?
-    }];
+    })
+}
+
+#[test]
+fn tabs_and_fit_checks_measure_text_by_advances_that_are_not_rounded_to_f32()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [thousandths()?];
     let ranges = |text: &str, style: &ParagraphStyle| {
         laid_out(text, &one_run(text), &fonts, style).map(|groups| line_ranges(&groups))
     };
@@ -3019,6 +3025,21 @@ fn tabs_and_fit_checks_measure_text_by_advances_that_are_not_rounded_to_f32()
     assert_eq!(ranges("a\tnil", &indented(49.0))?, [(0, 5)]);
     assert_eq!(ranges("a\tgoat", &indented(66.0))?, [(0, 6)]);
     assert_eq!(ranges("hrw\ta", &width(45.0))?, [(0, 3), (3, 2)]);
+    Ok(())
+}
+
+#[test]
+fn a_line_that_fits_draws_its_tabs_at_the_stops_that_its_fit_check_found()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [thousandths()?];
+    let text = "a\thrw\ta";
+    let stops = natural_stops(&[28.0, 56.0, 84.0]);
+    let style = ParagraphStyle {
+        tab_stops: &stops,
+        ..width(73.0)
+    };
+    let groups = laid_out(text, &one_run(text), &fonts, &style)?;
+    assert_eq!(line_ranges(&groups), [(0, 5), (5, 2)]);
     Ok(())
 }
 
