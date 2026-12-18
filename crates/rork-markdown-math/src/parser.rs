@@ -435,7 +435,7 @@ impl<'a> Parser<'a> {
                 Token::Word(name @ ("rm" | "bf" | "it" | "sf" | "tt" | "cal" | "mit")) => {
                     font.variant = switch_variant(name);
                 }
-                token => self.item(&mut items, token, range, font),
+                token => self.item(&mut items, token, range, font, false),
             }
         };
         self.context = outer;
@@ -451,8 +451,16 @@ impl<'a> Parser<'a> {
         (list, end)
     }
 
-    /// Reads one item that `token` starts and appends what it makes to `items`.
-    fn item(&mut self, items: &mut Vec<Item>, token: Token<'a>, range: Range<usize>, font: Font) {
+    /// Reads one item that `token` starts and appends what it makes to `items`. `alone` is set
+    /// when the token is a whole argument, so the tokens after it lie outside the item's list.
+    fn item(
+        &mut self,
+        items: &mut Vec<Item>,
+        token: Token<'a>,
+        range: Range<usize>,
+        font: Font,
+        alone: bool,
+    ) {
         match token {
             Token::Character(character) => {
                 push_character(items, character, range, font);
@@ -470,6 +478,11 @@ impl<'a> Parser<'a> {
             Token::Tilde => push(items, ItemKind::Space(CONTROL_SPACE), range),
             Token::Word(name) => {
                 if !self.command(items, name, range.clone(), font) {
+                    let name = if name == "dots" {
+                        dots(if alone { None } else { self.peek_token() })
+                    } else {
+                        name
+                    };
                     push_symbol_command(items, name, range, font);
                     self.overlays(items, font);
                 }
@@ -583,7 +596,7 @@ impl<'a> Parser<'a> {
                 let mut items = Vec::new();
                 match token {
                     Token::Prime => self.primes(&mut items, range, font),
-                    token => self.item(&mut items, token, range, font),
+                    token => self.item(&mut items, token, range, font, true),
                 }
                 self.leave();
                 let mut list = MathList { items };
@@ -1034,6 +1047,33 @@ fn push_character(items: &mut Vec<Item>, character: char, range: Range<usize>, f
     match symbols::typed(character) {
         Some(command) => push_command(items, command, range, font),
         None => misplaced(items, range),
+    }
+}
+
+/// Returns the command that `\dots` stands for before `next`, as amsmath's `\dots` picks one
+/// from the token after it. It is `\dotsb`, on the math axis, before a binary operator or a
+/// relation, before `\not` and before the commands that amsmath marks for it, such as `\sum` and
+/// `\iff`. It is `\dotsi` before an integral, `\dotsc` before a comma, and `\dotso`, on the
+/// baseline, before anything else.
+fn dots(next: Option<Token<'_>>) -> &'static str {
+    let class = match next {
+        Some(Token::Character(',')) => return "dotsc",
+        Some(Token::Character(character)) => symbols::typed(character).map(|typed| typed.class),
+        Some(Token::Word("int" | "oint" | "iint" | "iiint" | "iiiint" | "idotsint")) => {
+            return "dotsi";
+        }
+        Some(Token::Word(
+            "not" | "implies" | "impliedby" | "iff" | "xrightarrow" | "xleftarrow" | "coprod"
+            | "prod" | "sum" | "bigcap" | "bigcup" | "bigodot" | "bigoplus" | "bigotimes"
+            | "bigsqcup" | "biguplus" | "bigvee" | "bigwedge",
+        )) => return "dotsb",
+        Some(Token::Word(name)) => symbols::command(name).map(|command| command.class),
+        _ => None,
+    };
+    if matches!(class, Some(Class::Bin | Class::Rel)) {
+        "dotsb"
+    } else {
+        "dotso"
     }
 }
 

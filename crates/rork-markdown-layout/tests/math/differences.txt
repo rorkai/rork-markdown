@@ -1163,3 +1163,19 @@ $\hat{Ա}$	bottom of glyph 1	+0.4800	accent height, flattened accents
 $\sqrt{Ա}$	top of rule 0	-0.1550	radical clearance
 $\sqrt{Ա}$	bottom of rule 0	-0.1550	radical clearance
 $\Ա + x$	width	+0.0100	italic correction
+$a_1 + a_2 + \dots + a_n$	width	+0.0925	script alternates
+$a_1 + a_2 + \dots + a_n$	x of glyph 2	+0.0098	script alternates
+$a_1 + a_2 + \dots + a_n$	x of glyph 5	+0.0203	script alternates
+$a_1 + a_2 + \dots + a_n$	top of glyph 1	-0.0196	script alternates
+$a_1 + a_2 + \dots + a_n$	top of glyph 4	-0.0189	script alternates
+$a_1 + a_2 + \dots + a_n$	top of glyph 9	-0.0266	script alternates
+$x_1, x_2, \dots, x_n$	width	+0.0923	script alternates
+$x_1, x_2, \dots, x_n$	x of glyph 2	+0.0098	script alternates
+$x_1, x_2, \dots, x_n$	x of glyph 5	+0.0203	script alternates
+$x_1, x_2, \dots, x_n$	top of glyph 1	-0.0196	script alternates
+$x_1, x_2, \dots, x_n$	top of glyph 4	-0.0189	script alternates
+$x_1, x_2, \dots, x_n$	top of glyph 9	-0.0266	script alternates
+$x_1 \le \dots \le x_n$	width	+0.0720	script alternates
+$x_1 \le \dots \le x_n$	x of glyph 2	+0.0098	script alternates
+$x_1 \le \dots \le x_n$	top of glyph 1	-0.0196	script alternates
+$x_1 \le \dots \le x_n$	top of glyph 6	-0.0266	script alternates

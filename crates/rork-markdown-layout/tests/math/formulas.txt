@@ -278,3 +278,6 @@ $\hat{Ա}$
 $\sqrt{Ա}$
 $\text{Ա and x}$
 $\Ա + x$
+$a_1 + a_2 + \dots + a_n$
+$x_1, x_2, \dots, x_n$
+$x_1 \le \dots \le x_n$
