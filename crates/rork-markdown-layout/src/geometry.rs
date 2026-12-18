@@ -79,7 +79,7 @@ use icu_segmenter::GraphemeClusterSegmenter;
 
 use crate::display_list::{Line, LineGroup, LineGroupContents, WritingDirection};
 use crate::shape::shaping_hides;
-use crate::typesetter::{self, hangs};
+use crate::typesetter::{self, can_hang};
 
 /// Which of the two caret positions of an offset a [`Position`] means.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -926,8 +926,10 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
     /// Moves the edges of text that hangs past the width at the end of a line to the width, or to
     /// the left edge on a right-to-left line, so that its carets and selection stay inside the
     /// paragraph. That text is the whitespace and the invisible characters at the line's end in
-    /// the order of the text, as the typesetter lets them hang. A space that other text follows
-    /// keeps its edges, also where a negative advance after it brings the line back inside the
+    /// the order of the text that can hang, as [`can_hang`] tells. Where the line counts such a
+    /// character toward the width, as it counts a figure space before a break between grapheme
+    /// clusters, the character lies inside the line's content and keeps its edges. A space that
+    /// other text follows keeps its edges, also where a negative advance after it brings the line back inside the
     /// width, and so does text wider than the width.
     fn hold_hanging_whitespace(&self, graphemes: &mut [Grapheme], line: &LineView) {
         if !self.width.is_finite() {
@@ -936,7 +938,7 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
         let whitespace = graphemes
             .iter_mut()
             .rev()
-            .take_while(|grapheme| grapheme.hangs);
+            .take_while(|grapheme| grapheme.can_hang);
         match line.direction {
             WritingDirection::LeftToRight => {
                 let limit = self.width.max(line.right);
@@ -1212,7 +1214,7 @@ fn spread(unit: &mut [Grapheme], clusters: &[Span]) {
         for grapheme in unit.iter_mut() {
             grapheme.ends_line = false;
             grapheme.is_hidden = false;
-            grapheme.hangs = false;
+            grapheme.can_hang = false;
         }
     }
     let shown = unit
@@ -1313,7 +1315,7 @@ struct Grapheme {
     direction: WritingDirection,
     ends_line: bool,
     is_hidden: bool,
-    hangs: bool,
+    can_hang: bool,
     formula: Option<Range<u32>>,
 }
 
@@ -1331,7 +1333,8 @@ impl Grapheme {
                 .is_some_and(|character| character.is_ok_and(typesetter::ends_line)),
             is_hidden: !units.is_empty()
                 && characters().all(|character| character.is_ok_and(shaping_hides)),
-            hangs: !units.is_empty() && characters().all(|character| character.is_ok_and(hangs)),
+            can_hang: !units.is_empty()
+                && characters().all(|character| character.is_ok_and(can_hang)),
             formula: None,
         }
     }

@@ -13,8 +13,6 @@ mod text;
 use std::collections::HashMap;
 use std::ops::Range;
 
-use icu_properties::CodePointMapData;
-use icu_properties::props::GeneralCategory;
 use read_fonts::tables::math::{MathConstant, StretchAxis};
 use rork_markdown_math::{
     Accent, Atom, Class, Dimension, Formula, Item, ItemKind, Limits, MathList, Mode, Nucleus,
@@ -24,6 +22,7 @@ use rork_markdown_math::{
 use self::stretch::Fit;
 use super::boxes::{MathBox, PlacedGlyph};
 use super::{Error, FormulaLayout, GlyphFont, MathFont, MathGlyph, MathSize, TextFonts, narrow};
+use crate::analysis::{Analysis, Analyzer};
 use crate::display_list::{LineGroupContents, WritingDirection};
 use crate::fallback::Fallback;
 use crate::shape::{
@@ -78,6 +77,7 @@ pub(super) fn typeset<'a>(
         text_fonts: text,
         paragraphs: crate::typesetter::Typesetter::new(),
         line_groups: Vec::new(),
+        source_analysis: None,
     };
     let formula_box = typesetter.items(&formula.list().items, style)?;
     if formula_box.glyphs.len() + formula_box.rules.len() > MAX_ITEMS {
@@ -180,6 +180,9 @@ struct Typesetter<'a> {
     paragraphs: crate::typesetter::Typesetter,
     /// The display list of the last stretch of text.
     line_groups: Vec<LineGroupContents>,
+    /// The grapheme clusters of the formula's source, which the first character that the math
+    /// font lacks analyzes.
+    source_analysis: Option<Analysis>,
 }
 
 /// An OpenType feature that shapes a character of an accent, besides the `ssty` alternate of its
@@ -614,10 +617,7 @@ impl Typesetter<'_> {
 
     /// Typesets `text`, one character and any marks on it, shaped with `feature` besides the `ssty`
     /// alternate of `size`, in a box as `XeTeX`'s `char_box` makes one for a math character. A
-    /// combining mark that shaping moves sits at its origin in a box of its own advance instead.
-    /// Shaping moves a mark that starts the text right until its ink starts at the pen, as Core
-    /// Text does at the start of a line, and it leaves a mark without ink, such as U+034F, in place
-    /// with no advance.
+    /// combining mark that starts the text stays where the font puts it, as `XeTeX` leaves it.
     fn character(
         &mut self,
         text: &str,
@@ -625,15 +625,7 @@ impl Typesetter<'_> {
         size: MathSize,
         feature: Option<Feature>,
     ) -> Result<MathBox, Error> {
-        let mut character = self.text(text, &[(0, source)], size, feature, false)?;
-        if let [placed] = character.glyphs.as_slice()
-            && placed.x != 0.0
-            && text.chars().next().is_some_and(is_combining_mark)
-        {
-            let glyph = placed.glyph.id;
-            self.set_glyph(&mut character, glyph, size);
-        }
-        Ok(character)
+        self.text(text, &[(0, source)], size, feature, false)
     }
 
     /// Returns the box of the glyph that the font's character map gives `character`, without
@@ -795,11 +787,131 @@ impl Typesetter<'_> {
     /// item's range of the formula's source, in increasing order. Each glyph takes the ranges of
     /// every item that its cluster covers. The box's italic correction is that of its last glyph.
     ///
+    /// Each stretch of clusters that the math font has no glyph for sets in the text font instead,
+    /// as [`Self::fallback_text`] describes, and its glyphs take the ranges of every item that
+    /// the stretch covers. The math font shapes the text on either side of it on its own.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Text`] when the text fonts cannot lay out such a stretch, and
+    /// [`Error::Unsupported`] with the stretch's ranges when it holds a character that ends a
+    /// line or when those ranges start or end inside a grapheme cluster of the source, as a
+    /// Devanagari consonant does when a vowel sign follows it.
+    fn text(
+        &mut self,
+        text: &str,
+        sources: &[(usize, Range<usize>)],
+        size: MathSize,
+        feature: Option<Feature>,
+        error: bool,
+    ) -> Result<MathBox, Error> {
+        let missing = self.missing_stretches(text, size, feature)?;
+        if missing.is_empty() {
+            return self.font_text(text, sources, size, feature, error);
+        }
+        let mut parts = Vec::with_capacity(2 * missing.len() + 1);
+        let mut start = 0;
+        for stretch in missing {
+            if start < stretch.start {
+                parts.push((start..stretch.start, false));
+            }
+            start = stretch.end;
+            parts.push((stretch, true));
+        }
+        if start < text.len() {
+            parts.push((start..text.len(), false));
+        }
+        let mut row = MathBox::default();
+        let mut first = 0;
+        for (range, missing) in parts {
+            let part = text.get(range.clone()).unwrap_or_default();
+            let part_sources = stretch_sources(sources, &range, &mut first);
+            let part = if missing {
+                let source = match part_sources.as_slice() {
+                    [(_, first), .., (_, last)] => first.start..last.end,
+                    [(_, only)] => only.clone(),
+                    [] => Range::default(),
+                };
+                if !self.is_between_graphemes(&source)? {
+                    return Err(Error::Unsupported(source));
+                }
+                self.fallback_text(part, &source, size, error)?
+            } else {
+                self.font_text(part, &part_sources, size, feature, error)?
+            };
+            row.italic_correction = part.italic_correction;
+            row.append(part);
+        }
+        Ok(row)
+    }
+
+    /// Returns the stretches of `text`, in increasing order, whose clusters the math font shapes
+    /// at `size` and with `feature` to the missing glyph, glyph 0, after charging the glyphs of
+    /// those clusters against the formula's bound, because the formula drops them.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::TooLarge`] when those glyphs pass the bound.
+    fn missing_stretches(
+        &mut self,
+        text: &str,
+        size: MathSize,
+        feature: Option<Feature>,
+    ) -> Result<Vec<Range<usize>>, Error> {
+        let glyphs = &self.shaped_text(text, size, feature)?.glyphs;
+        let mut stretches: Vec<Range<usize>> = Vec::new();
+        let mut dropped = 0;
+        let mut start = 0;
+        while let Some(first) = glyphs.get(start) {
+            let cluster = first.cluster;
+            let end = glyphs[start..]
+                .iter()
+                .position(|glyph| glyph.cluster != cluster)
+                .map_or(glyphs.len(), |offset| start + offset);
+            let cluster_end = glyphs.get(end).map_or(text.len(), |glyph| glyph.cluster);
+            if glyphs[start..end].iter().any(|glyph| glyph.id == 0) {
+                dropped += end - start;
+                match stretches.last_mut() {
+                    Some(last) if last.end == cluster => last.end = cluster_end,
+                    _ => stretches.push(cluster..cluster_end),
+                }
+            }
+            start = end;
+        }
+        self.produce(dropped)?;
+        Ok(stretches)
+    }
+
+    /// Whether `range` of the formula's source starts and ends on grapheme cluster boundaries, so
+    /// a font that sets it apart from the characters beside it shows whole clusters.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Text`] when the source is too long to analyze.
+    fn is_between_graphemes(&mut self, range: &Range<usize>) -> Result<bool, Error> {
+        if self.source_analysis.is_none() {
+            let mut analysis = Analysis::new();
+            Analyzer::new()
+                .analyze(self.source, None, &mut analysis)
+                .map_err(|_| Error::Text(crate::typesetter::Error::TextTooLong))?;
+            self.source_analysis = Some(analysis);
+        }
+        let Some(analysis) = &self.source_analysis else {
+            return Ok(false);
+        };
+        Ok([range.start, range.end].into_iter().all(|offset| {
+            u32::try_from(offset).is_ok_and(|offset| analysis.is_grapheme_boundary(offset))
+        }))
+    }
+
+    /// Shapes `text` with the math font as [`Self::text`] does, for text whose characters the
+    /// math font has glyphs for.
+    ///
     /// # Errors
     ///
     /// Returns [`Error::Unsupported`] with the item's range when the math font has no glyph for
-    /// one of the item's characters, because fallback to other fonts comes in a later step.
-    fn text(
+    /// one of the item's characters.
+    fn font_text(
         &mut self,
         text: &str,
         sources: &[(usize, Range<usize>)],
@@ -932,7 +1044,7 @@ impl Typesetter<'_> {
             font_run_start: 0,
             style_run_start: 0,
             font_run_follows_mark: false,
-            text_starts_line: true,
+            text_starts_line: false,
         };
         self.shaped.clear();
         shape::shape(
@@ -999,20 +1111,36 @@ impl Typesetter<'_> {
     }
 }
 
+/// Returns the items of `sources`, as [`Typesetter::text`] takes them, whose characters overlap
+/// `stretch` of the text, with their offsets from the start of the stretch.
+///
+/// The search starts at the item at index `first` and moves `first` to the last item that it
+/// returns, so stretches that follow each other in the text read each item about once.
+fn stretch_sources(
+    sources: &[(usize, Range<usize>)],
+    stretch: &Range<usize>,
+    first: &mut usize,
+) -> Vec<(usize, Range<usize>)> {
+    let mut overlapping = Vec::new();
+    for (index, (offset, range)) in sources.iter().enumerate().skip(*first) {
+        if *offset >= stretch.end {
+            break;
+        }
+        let end = sources.get(index + 1).map_or(usize::MAX, |(next, _)| *next);
+        if end > stretch.start {
+            overlapping.push((offset.saturating_sub(stretch.start), range.clone()));
+            *first = index;
+        }
+    }
+    overlapping
+}
+
 /// Returns the style of the scripts of an atom in `style`.
 fn script_style(style: Style) -> Style {
     match style {
         Style::Display | Style::Text => Style::Script,
         Style::Script | Style::ScriptScript => Style::ScriptScript,
     }
-}
-
-/// Returns whether `character` is a nonspacing or enclosing mark.
-fn is_combining_mark(character: char) -> bool {
-    matches!(
-        CodePointMapData::<GeneralCategory>::new().get(character),
-        GeneralCategory::NonspacingMark | GeneralCategory::EnclosingMark
-    )
 }
 
 /// Returns whether an item is a prime without scripts, as `'` makes, crossed out or not, as the

@@ -1140,8 +1140,7 @@ $x^{y^{\text{max}}}$	size of glyph 3	+0.0477	text size
 $x^{y^{\text{max}}}$	x of glyph 4	+0.0231	text size
 $x^{y^{\text{max}}}$	size of glyph 4	+0.0477	text size
 $x^{y^{\text{max}}}$	top of glyph 1	-0.0259	script alternates
-$x^{y^{\text{max}}}$	top of glyph 2	+0.0622	text size
-$x^{y^{\text{max}}}$	bottom of glyph 2	+0.0858	text size
+$x^{y^{\text{max}}}$	top of glyph 2	-0.0232	text size
 $\text{area $= \pi r^2$ here}$	width	+0.0203	script alternates
 $\text{area $= \pi r^2$ here}$	x of glyph 8	+0.0203	script alternates
 $\text{area $= \pi r^2$ here}$	top of glyph 7	-0.0189	script alternates
@@ -1154,3 +1153,13 @@ $x^{y^{\mathrm{max}}}$	top of glyph 1	-0.0259	script alternates
 $x^{y^{\mathrm{max}}}$	top of glyph 2	-0.0424	script alternates
 $x^{y^{\mathrm{max}}}$	top of glyph 3	-0.0424	script alternates
 $x^{y^{\mathrm{max}}}$	top of glyph 4	-0.0407	script alternates
+$x^{Ա} + y_{Բ}$	width	+0.0100	italic correction
+$x^{Ա} + y_{Բ}$	x of glyph 1	+0.0100	italic correction
+$x^{Ա} + y_{Բ}$	y of glyph 4	-0.1700	character drops
+$\operatorname{sinԱ} x$	width	+0.0100	italic correction
+$\hat{Ա}$	x of glyph 1	+0.4700	accent character
+$\hat{Ա}$	top of glyph 1	+0.4940	accent height, flattened accents
+$\hat{Ա}$	bottom of glyph 1	+0.4800	accent height, flattened accents
+$\sqrt{Ա}$	top of rule 0	-0.1550	radical clearance
+$\sqrt{Ա}$	bottom of rule 0	-0.1550	radical clearance
+$\Ա + x$	width	+0.0100	italic correction

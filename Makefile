@@ -90,7 +90,11 @@ STIXTwoText-Bold_SHA256 := 7ef76c666a6704f76ed3fa27bcdda55b36e558b5c2c93b49b03d8
 STIXTwoText-Italic_SHA256 := cd64481fd10b69469074a3a8172fb5a22cb4116941d8aceafb8c77756b563df8
 STIXTwoText-BoldItalic_SHA256 := 90e88f2ac79d6c00a5ce2d8446bfdf9457aed6afc1159cde33262979d82c8586
 TEXT_FONTS := $(TEXT_FONT) $(BOLD_TEXT_FONT) $(ITALIC_TEXT_FONT) $(BOLD_ITALIC_TEXT_FONT)
-MATH_FONT_OPTIONS = --font $(MATH_FONT) --text-font $(TEXT_FONT) --bold-text-font $(BOLD_TEXT_FONT) --italic-text-font $(ITALIC_TEXT_FONT) --bold-italic-text-font $(BOLD_ITALIC_TEXT_FONT)
+NOTO_COMMIT := 1aaeb679c5818b9de345434746aee04a84dd056b
+FALLBACK_FONT := $(MATH_BUILD)/noto-$(NOTO_COMMIT)/NotoSansArmenian-Regular.otf
+FALLBACK_FONT_SHA256 := d382369b75f3dfeb375bceb403a72534d5cebc7e6b2bad45693097f0812a6e59
+MATH_FONTS := $(MATH_FONT) $(TEXT_FONTS) $(FALLBACK_FONT)
+MATH_FONT_OPTIONS = --font $(MATH_FONT) --text-font $(TEXT_FONT) --bold-text-font $(BOLD_TEXT_FONT) --italic-text-font $(ITALIC_TEXT_FONT) --bold-italic-text-font $(BOLD_ITALIC_TEXT_FONT) --fallback-font $(FALLBACK_FONT)
 MATH_FORMULAS := crates/rork-markdown-layout/tests/math/formulas.txt
 MATH_REFERENCES := crates/rork-markdown-layout/tests/math
 PLAYWRIGHT_VERSION := 1.66.0
@@ -196,7 +200,7 @@ fixtures:
 documents:
 	$(CARGO) run --quiet --locked --package rork-markdown-benchmark --bin documents
 
-check-rust: check-spec check-tables check-math-tables check-math-symbols check-notices $(MATH_FONT) $(TEXT_FONTS)
+check-rust: check-spec check-tables check-math-tables check-math-symbols check-notices $(MATH_FONTS)
 	$(CARGO) fmt --all --check
 	$(CARGO) clippy --workspace --all-targets --locked -- -D warnings
 	$(CARGO) build -p rork-markdown-math --target wasm32-unknown-unknown --locked
@@ -268,9 +272,12 @@ $(MATH_FONT):
 $(TEXT_FONTS): $(TEXT_FONT_DIRECTORY)/%.otf:
 	$(call download,https://raw.githubusercontent.com/stipub/stixfonts/$(STIX_TAG)/fonts/static_otf/$*.otf,$($*_SHA256))
 
-math-font: $(MATH_FONT) $(TEXT_FONTS)
+$(FALLBACK_FONT):
+	$(call download,https://raw.githubusercontent.com/notofonts/notofonts.github.io/$(NOTO_COMMIT)/fonts/NotoSansArmenian/unhinted/otf/NotoSansArmenian-Regular.otf,$(FALLBACK_FONT_SHA256))
 
-math-references: $(MATH_FONT) $(TEXT_FONTS)
+math-font: $(MATH_FONTS)
+
+math-references: $(MATH_FONTS)
 	PLAYWRIGHT_BROWSERS_PATH="$(PLAYWRIGHT_BROWSERS)" npx --yes playwright@$(PLAYWRIGHT_VERSION) install --only-shell webkit firefox chromium
 	mkdir -p "$(BROWSER_DATA)/firefox/profile" "$(BROWSER_DATA)/firefox/data" "$(BROWSER_DATA)/firefox/local" "$(BROWSER_DATA)/chromium"
 	$(XTASK) math-references $(MATH_FORMULAS) $(MATH_FONT_OPTIONS) --output $(MATH_REFERENCES)/webkit.txt $(WEBKIT) --headless
@@ -283,7 +290,7 @@ notices:
 check-notices:
 	@mkdir -p $(NOTICES_BUILD) && $(XTASK) notices NOTICE --output $(NOTICES_BUILD)/NOTICE && { cmp -s $(NOTICES_BUILD)/NOTICE NOTICE || { echo "NOTICE does not match the crates that the C library compiles in. Run make notices and commit the result." >&2; exit 1; }; }
 
-fuzz-math: $(MATH_FONT) $(TEXT_FONTS)
+fuzz-math: $(MATH_FONTS)
 	$(CARGO) run --quiet --locked --profile fuzz --package xtask -- fuzz-math $(MATH_FONT_OPTIONS) --output $(FUZZ_OUTPUT) $(FUZZ_ARGUMENTS)
 
 fuzz: $(SPEC)

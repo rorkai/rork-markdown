@@ -1,11 +1,12 @@
-//! Reads the math font and the faces of the text font from OpenType files for the commands that
-//! lay out formulas.
+//! Reads the math font, the faces of the text font and the fallback font from OpenType files for
+//! the commands that lay out formulas.
 
 use std::collections::HashMap;
 use std::fs;
 
 use read_fonts::model;
 use read_fonts::{FontRef, TableProvider as _};
+use rork_markdown_layout::fallback::{FallbackCache, FallbackProvider};
 use rork_markdown_layout::font::{Font, TableData};
 use rork_markdown_layout::math::{Error, FormulaLayout, GlyphFont, MathFont, MathGlyph, TextFonts};
 use rork_markdown_layout::shape::FontInstance;
@@ -18,6 +19,10 @@ pub const TEXT_FONT_OPTIONS: [&str; 4] = [
     "--italic-text-font",
     "--bold-italic-text-font",
 ];
+
+/// The option that names the font that a cluster falls back to when neither the math font nor
+/// the text font can show it.
+pub const FALLBACK_FONT_OPTION: &str = "--fallback-font";
 
 /// The faces of the text font that set each style of text, by their order in
 /// [`TEXT_FONT_OPTIONS`], which leaves sans serif and monospace text in the regular face.
@@ -45,14 +50,34 @@ pub struct FontFile {
     pub units_per_em: f64,
 }
 
-/// The math font and the faces of the text font that set the formulas' text.
+/// The math font, and the faces of the text font and the fallback font that set the formulas'
+/// text.
 pub struct MathFontFile {
     /// The math font as the math module reads it.
     pub math: MathFont,
     /// The math font's file.
     pub file: FontFile,
-    /// The faces of the text font, in the order of [`TEXT_FONT_OPTIONS`].
+    /// The faces of the text font, in the order of [`TEXT_FONT_OPTIONS`], and then the fallback
+    /// font.
     pub text: Vec<FontFile>,
+}
+
+/// The instances of the text font's faces and the fallback font after them, which every cluster
+/// that the text font cannot show falls back to.
+struct PinnedFonts(Vec<FontInstance>);
+
+impl FallbackProvider for PinnedFonts {
+    fn fonts(&self) -> &[FontInstance] {
+        &self.0
+    }
+
+    fn fallback_font(&mut self, _: u16, _: Option<&str>, _: &str) -> Option<u16> {
+        u16::try_from(self.0.len().checked_sub(1)?).ok()
+    }
+
+    fn cascade_font(&mut self, _: u16, _: Option<&str>, _: usize) -> Option<u16> {
+        None
+    }
 }
 
 impl MathFontFile {
@@ -65,26 +90,37 @@ impl MathFontFile {
     }
 
     /// Lays out `formula` at `point_size`, with its text in the text font at [`TEXT_SCALE`] of
-    /// that size.
+    /// that size and the fallback font after it.
     pub fn lay_out(&self, formula: &Formula, point_size: f32) -> Result<FormulaLayout, Error> {
-        let text: Vec<FontInstance> = self
-            .text
-            .iter()
-            .map(|face| FontInstance::with_point_size(face.font.clone(), point_size * TEXT_SCALE))
-            .collect();
-        self.math.lay_out(formula, point_size, &text, TEXT_FONTS)
+        let mut provider = PinnedFonts(
+            self.text
+                .iter()
+                .map(|face| {
+                    FontInstance::with_point_size(face.font.clone(), point_size * TEXT_SCALE)
+                })
+                .collect(),
+        );
+        self.math.lay_out_with_fallback(
+            formula,
+            point_size,
+            &mut provider,
+            &FallbackCache::new(),
+            TEXT_FONTS,
+            None,
+        )
     }
 }
 
-/// Reads the math font that `--font` names and the faces of the text font that the options of
-/// [`TEXT_FONT_OPTIONS`] name. A face that no option names is the math font, which then sets that
-/// style of text.
+/// Reads the math font that `--font` names, the faces of the text font that the options of
+/// [`TEXT_FONT_OPTIONS`] name and the fallback font that [`FALLBACK_FONT_OPTION`] names. A font
+/// that no option names is the math font, which then takes its place.
 pub fn read(options: &HashMap<String, String>) -> Result<MathFontFile, String> {
     let path = options.get("--font").ok_or(crate::USAGE)?;
     let file = read_file(path)?;
     let math = MathFont::try_from(file.font.clone()).map_err(|error| format!("{path}: {error}"))?;
     let text = TEXT_FONT_OPTIONS
         .iter()
+        .chain([&FALLBACK_FONT_OPTION])
         .map(|option| read_file(options.get(*option).unwrap_or(path)))
         .collect::<Result<_, _>>()?;
     Ok(MathFontFile { math, file, text })

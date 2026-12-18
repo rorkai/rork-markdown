@@ -1,6 +1,6 @@
 //! The boxes that typesetting builds, each with its glyphs and rules placed from its own origin.
 
-use super::{MathGlyph, MathRule, narrow};
+use super::{GlyphFont, MathGlyph, MathRule, narrow};
 
 /// A box of TeX, with a width, a height above its baseline and a depth below it, holding glyphs
 /// and rules placed from its origin on the baseline at its left edge.
@@ -48,6 +48,23 @@ impl MathBox {
             width,
             ..Self::default()
         }
+    }
+
+    /// Returns the box's glyph when it holds one glyph and that glyph is in the math font, whose
+    /// `MATH` table then describes it.
+    pub(super) fn math_glyph(&self) -> Option<&PlacedGlyph> {
+        match self.glyphs.as_slice() {
+            [placed] if placed.glyph.font == GlyphFont::Math => Some(placed),
+            _ => None,
+        }
+    }
+
+    /// Places `other` at the end of this box, which grows by its width, as TeX's `hpack` sets
+    /// one box after another.
+    pub(super) fn append(&mut self, other: Self) {
+        let x = self.width;
+        self.width += other.width;
+        self.place(other, x, 0.0);
     }
 
     /// Places `other` with its origin at `x` and `shift` below this box's baseline, and grows
