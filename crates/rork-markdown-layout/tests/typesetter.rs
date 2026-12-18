@@ -1780,7 +1780,7 @@ fn a_leading_mark_widens_its_line_by_its_own_overhang_wherever_shaping_puts_it()
     .instance()?];
     assert_eq!(
         placements("\u{344}\u{300}a", &decomposing)?,
-        [(12.0, vec![(2, 1.0), (3, 3.0), (4, 3.0), (5, 7.0)])]
+        [(10.0, vec![(2, 1.0), (3, 1.0), (4, 1.0), (5, 5.0)])]
     );
     Ok(())
 }
@@ -1875,6 +1875,34 @@ fn a_leading_cluster_of_a_right_to_left_script_keeps_the_text_order_in_a_left_to
     assert_eq!(
         placements("\u{6DB}\u{6E7}1", &fonts)?,
         [(12.0, vec![(1, 4.0), (2, 4.0), (4, 7.0)])]
+    );
+    let sorted = [
+        TestFont::new(&[("\u{300}", 0), ("\u{5B0}", 300), ("a", 500)])
+            .outline(1, (-400, -100), (500, 700))
+            .table(*b"GDEF", base_glyph(3))
+            .table(*b"GPOS", kerning(3, 3, -100))
+            .instance()?,
+    ];
+    assert_eq!(
+        placements("\u{300}\u{5B0}a", &sorted)?,
+        [(9.0, vec![(2, 4.0), (1, 4.0), (3, 4.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_leading_cluster_with_a_dotted_circle_from_the_font_keeps_the_order_of_shaping()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [
+        TestFont::new(&[("\u{7EB}", 0), ("\u{25CC}", 600), ("a", 500)])
+            .outline(1, (-300, -100), (300, 700))
+            .table(*b"GSUB", multiple(1, 2, 1))
+            .table(*b"GDEF", base_glyph(2))
+            .instance()?,
+    ];
+    assert_eq!(
+        placements("\u{7EB}a", &fonts)?,
+        [(11.0, vec![(1, 0.0), (2, 0.0), (3, 6.0)])]
     );
     Ok(())
 }

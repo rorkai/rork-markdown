@@ -291,7 +291,9 @@ impl std::error::Error for Error {}
 /// the first later spacing mark, and from there on every mark keeps its advance, so U+0300,
 /// U+0F7F, U+20DD and `a` make a line 41.21 points wide in Arial Unicode MS. A mark whose glyph the
 /// font's `GDEF` table classes as a base keeps its advance too, so U+0332 and U+0300 before `a`
-/// make a line 32.2 points wide in Courier New Bold Italic.
+/// make a line 32.2 points wide in Courier New Bold Italic. A nonspacing mark that shaping
+/// decomposes, as it decomposes U+0340 before another mark, takes no advance of its own, because
+/// Core Text draws the font's own glyph for it with none.
 ///
 /// In a left-to-right line, Core Text draws the cluster's glyphs in the text's order. HarfRust
 /// reverses them in a range of a right-to-left script, unless the range holds a digit and no
@@ -877,10 +879,6 @@ fn mark_leading_cluster(
         let before_mark = text[cluster_offset..mark_offset].chars().count();
         let source = &text[cluster_offset..end];
         let reversed = shapes_right_to_left(script, direction, shaped);
-        if reversed && direction == WritingDirection::LeftToRight {
-            cluster.reverse();
-        }
-        let reversed = reversed && direction == WritingDirection::RightToLeft;
         place_leading_mark(instance, cluster, source, before_mark, direction, reversed);
     }
     if cluster
@@ -1131,22 +1129,30 @@ fn is_visible(font: &Font, character: char) -> bool {
 }
 
 /// Moves the glyphs of `cluster`, which are in visual order, right until the ink of the first
-/// mark's glyph starts at the pen, and adds to the advance of the cluster's last glyph how far the
+/// mark's glyph starts at the pen, and widens the cluster by the part of the mark's reach that the
+/// cluster does not already cover, as Core Text and TextKit 2 measure it. The reach is how far the
 /// ink of the glyph that the font maps the mark to would reach left of the cluster's start without
-/// the offset that shaping gave the glyph.
+/// the offset that shaping gave the mark's glyph. In a left-to-right range, `direction`, the
+/// glyphs first go back in the text's order when shaping reversed them, `reversed`, because Core
+/// Text draws them in that order there.
 ///
-/// The distance that the glyphs move counts that offset, such as from attaching the glyph to
-/// another mark, and the advances of the glyphs before it. The advance grows only by the part of
-/// that reach that the advances of some of the cluster's glyphs after the mark leave, as Core Text
-/// and TextKit 2 measure it. Those are the glyphs that [`nominal_glyphs`] gives each later
-/// character that [`is_stacked`] accepts and [`drawn_as_base`] rejects, up to the first later
-/// spacing mark. The mark's own glyphs after its first count too, because Core Text draws the mark
-/// with one glyph where shaping decomposes it. Core Text draws the glyphs that count on the moved
-/// mark, so their advances go to the cluster's last glyph instead and the glyphs after them keep
-/// their place. The copies of a glyph in the cluster go to the characters in logical order, so a
-/// glyph that counts for one character and not for a later one counts only once. That order is
-/// the reverse of the cluster's when `reversed` says so, which happens only in a right-to-left
-/// range, `direction`, that shaping ran from right to left, and the cluster's own otherwise.
+/// The glyphs move by the reach of the glyph that shaping drew, less the advances of the glyphs
+/// before it and less its offset, such as from attaching it to another mark. The cluster's last
+/// glyph then takes the reach less the advances of the glyphs before the mark's glyph, or the
+/// advances of the stacked glyphs when those are more.
+///
+/// Core Text draws some later marks on the moved mark. Their glyphs are those that
+/// [`nominal_glyphs`] gives each later character that [`is_stacked`] accepts and [`drawn_as_base`]
+/// rejects, up to the first later spacing mark, and the spacing mark's own glyphs after its first,
+/// because Core Text draws the mark with one glyph where shaping decomposes it. Their advances go
+/// to the cluster's last glyph, so the glyphs after them keep their place. Where the glyphs went
+/// back in the text's order, sorting by combining class can leave such a glyph before the mark's
+/// glyph, and it stacks there too. Core Text draws U+05B0 after U+0300 where it draws the moved
+/// grave accent in Arial Unicode MS (macOS 27.0.1, 2026-12-18). The copies of a glyph in the
+/// cluster go to the characters in logical order, so a glyph that stacks for one character and not
+/// for a later one stacks only once. That order is the reverse of the cluster's when `reversed`
+/// still holds, which happens only in a right-to-left range that shaping ran from right to left,
+/// and the cluster's own otherwise.
 ///
 /// Core Text keeps the advance of a spacing mark and of every mark after it. In Arial Unicode MS
 /// at 17 points, U+0300, U+0F7F, U+20DD and `a` make a line 41.21 points wide. With U+0483 in
@@ -1168,13 +1174,22 @@ fn is_visible(font: &Font, character: char) -> bool {
 /// marks in another order than the text's, so the glyph of the mark is looked for in the cluster,
 /// and the first one in logical order counts. Shaping can also decompose the mark, so the glyph
 /// looked for is the first that [`nominal_glyphs`] gives it. Core Text draws the glyph that the
-/// font maps the mark to instead, so the advance follows that glyph's ink. Nothing moves when the
-/// cluster holds a different number of such glyphs than [`nominal_glyphs`] gives the mark and the
-/// characters after it, as when the font's substitutions replaced the mark and the first such glyph
-/// left comes from a later copy. Nothing moves either when the cluster holds a dotted circle that
-/// the script's rules added as a base for the mark, the font's missing glyph, or visible text, as
-/// when shaping a run of right-to-left script in the other direction put the mark after the next
-/// character and merged their clusters.
+/// font maps the mark to instead, so the reach follows that glyph's ink. Core Text gives that glyph
+/// no advance when the mark is nonspacing, so the glyphs of a nonspacing mark that shaping
+/// decomposed take none either, and they do not count as stacked. In Georgia at 17 points, U+0340,
+/// U+0301 and `a` make a line 23.66 points wide, though the grave accent that shaping draws for
+/// U+0340 has an advance of 8.5 points, and U+0344, U+0300 and `a` make one 24.69 points wide
+/// (macOS 27.0.1, 2026-12-18).
+///
+/// Nothing moves when the cluster holds a different number of such glyphs than [`nominal_glyphs`]
+/// gives the mark and the characters after it, as when the font's substitutions replaced the mark
+/// and the first such glyph left comes from a later copy. Nothing moves either when the cluster
+/// holds a dotted circle that the script's rules or the font's substitutions added as a base for
+/// the mark, the font's missing glyph, or visible text, as when shaping a run of right-to-left
+/// script in the other direction put the mark after the next character and merged their clusters.
+/// The glyphs then also keep the order that shaping gave them. Noto Sans NKo replaces U+07EB with
+/// a dotted circle and the mark, and Core Text draws them where shaping does (macOS 27.0.1,
+/// 2026-12-18).
 ///
 /// Core Text also leaves the cluster in place when the font's own reordering drew a later
 /// character before the mark, so nothing moves then either. After U+200D, Gujarati MT draws U+0ABF
@@ -1221,6 +1236,11 @@ fn place_leading_mark(
     if cluster.iter().filter(|glyph| glyph.id == id).count() != mapped {
         return;
     }
+    let reordered = reversed && direction == WritingDirection::LeftToRight;
+    if reordered {
+        cluster.reverse();
+    }
+    let reversed = reversed && !reordered;
     let found = if reversed {
         cluster.iter().rposition(|glyph| glyph.id == id)
     } else {
@@ -1245,14 +1265,23 @@ fn place_leading_mark(
             return;
         }
     }
-    let pen: f32 = cluster[..index].iter().map(|glyph| glyph.x_advance).sum();
-    if let Some(drawn) = overhang(instance, id) {
-        let shift = (drawn - pen - cluster[index].x_offset).max(0.0);
-        for glyph in cluster.iter_mut() {
-            glyph.x_offset += shift;
+    if ink != id
+        && CodePointMapData::<GeneralCategory>::new().get(mark) == GeneralCategory::NonspacingMark
+    {
+        for &own in &nominal[hidden] {
+            let position = if reversed {
+                cluster.iter().rposition(|glyph| glyph.id == own)
+            } else {
+                cluster.iter().position(|glyph| glyph.id == own)
+            };
+            if let Some(position) = position {
+                cluster[position].x_advance = 0.0;
+            }
         }
     }
-    if let Some(measured) = overhang(instance, ink) {
+    let measured = overhang(instance, ink);
+    let mut after = 0.0;
+    if measured.is_some() {
         let stacked = stacked_glyphs(
             &instance.font,
             cluster,
@@ -1262,16 +1291,22 @@ fn place_leading_mark(
             index,
             reversed,
         );
-        let mut after = 0.0;
-        for (glyph, &stacks) in cluster.iter_mut().zip(&stacked).skip(index + 1) {
-            if stacks {
+        for (position, (glyph, &stacks)) in cluster.iter_mut().zip(&stacked).enumerate() {
+            if stacks && (position > index || (position < index && reordered)) {
                 after += glyph.x_advance;
                 glyph.x_advance = 0.0;
             }
         }
-        if let Some(last) = cluster.last_mut() {
-            last.x_advance += (measured - pen).max(after);
+    }
+    let pen: f32 = cluster[..index].iter().map(|glyph| glyph.x_advance).sum();
+    if let Some(drawn) = overhang(instance, id) {
+        let shift = (drawn - pen - cluster[index].x_offset).max(0.0);
+        for glyph in cluster.iter_mut() {
+            glyph.x_offset += shift;
         }
+    }
+    if let (Some(measured), Some(last)) = (measured, cluster.last_mut()) {
+        last.x_advance += (measured - pen).max(after);
     }
 }
 
