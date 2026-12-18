@@ -448,10 +448,10 @@ package final class CoreFontState: Sendable {
         return ranges.isEmpty ? [RmdCodePointRange(first: 1, last: 0)] : ranges
     }
 
-    /// Lays out a paragraph and returns the line groups of its display list, from the top.
+    /// Lays out a paragraph and returns its display list.
     ///
     /// The runs cover the text in order without gaps, and each names a font that ``add(_:)``
-    /// added to this state. Empty text gives no line groups.
+    /// added to this state. Empty text gives a display list without line groups.
     ///
     /// - Throws: ``Failure/status(_:)`` if the core refuses the runs or the style, or if a font
     ///   cannot shape the text. ``Failure/lineGroup(_:)`` if the core returns a line group that
@@ -460,7 +460,7 @@ package final class CoreFontState: Sendable {
         for text: String,
         runs: [StyleRun],
         style: ParagraphStyle
-    ) throws(Failure) -> [LineGroup] {
+    ) throws(Failure) -> CoreDisplayList {
         let coreRuns = runs.map { run in
             RmdStyleRun(
                 start: UInt32(clamping: run.range.lowerBound),
@@ -472,9 +472,6 @@ package final class CoreFontState: Sendable {
         var text = text
         var language = style.language ?? ""
         var displayList: OpaquePointer?
-        defer {
-            _ = rmd_display_list_free(&displayList)
-        }
         let status = text.withUTF8 { bytes in
             language.withUTF8 { language in
                 var coreStyle = RmdParagraphStyle(
@@ -499,29 +496,7 @@ package final class CoreFontState: Sendable {
         guard status == RMD_OK, let displayList else {
             throw .status(status)
         }
-        var count = 0
-        let countStatus = rmd_display_list_line_group_count(displayList, &count)
-        guard countStatus == RMD_OK else {
-            throw .status(countStatus)
-        }
-        var lineGroups: [LineGroup] = []
-        lineGroups.reserveCapacity(count)
-        for index in 0..<count {
-            var bytes: UnsafePointer<UInt8>?
-            var length = 0
-            let bytesStatus = rmd_display_list_line_group_bytes(displayList, index, &bytes, &length)
-            guard bytesStatus == RMD_OK, let bytes else {
-                throw .status(bytesStatus)
-            }
-            do {
-                lineGroups.append(
-                    try LineGroup(bytes: Array(UnsafeBufferPointer(start: bytes, count: length)))
-                )
-            } catch {
-                throw .lineGroup(error)
-            }
-        }
-        return lineGroups
+        return try CoreDisplayList(taking: displayList)
     }
 
     /// A feature type and one of its selectors in Apple's font feature registry, such as
