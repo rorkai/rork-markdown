@@ -2462,12 +2462,12 @@ impl Typesetter {
         } else {
             direction
         };
-        let (mut height, mut baseline) = line_height.measure(runs, fonts, style, top);
+        let (mut height, mut baseline, spacing) = line_height.measure(runs, fonts, style, top);
         let overlap = self.lowest_ink - (baseline + f64::from(ink_top));
         if overlap > INK_TOLERANCE {
             let raise = overlap.ceil();
             baseline += raise;
-            height += raise;
+            height = narrow(f64::from(height) + raise);
         }
         let mut lowest_ink = self.lowest_ink;
         for glyph in &mut self.staged_glyphs {
@@ -2488,7 +2488,7 @@ impl Typesetter {
         };
         let line = LineBox {
             top: narrow(top),
-            height: narrow(height),
+            height: narrow(f64::from(height) + f64::from(spacing)),
             baseline: narrow(baseline),
             left: narrow(origin + content_left),
             right: narrow(origin + content_right),
@@ -2526,7 +2526,10 @@ impl Typesetter {
             &self.utf16,
             range.start,
         )?;
-        Ok((top + height, content_right - content_left))
+        Ok((
+            top + f64::from(height) + f64::from(spacing),
+            content_right - content_left,
+        ))
     }
 
     /// Gives each tab of the line in `range`, whose content ends at `content_end`, the advance
@@ -3146,15 +3149,15 @@ enum LineHeight {
 }
 
 impl LineHeight {
-    /// Returns the height of a line at `top` and where its baseline lies, before its ink can grow
-    /// it.
+    /// Returns the height of a line at `top` before its ink can grow it, where its baseline lies,
+    /// and the line spacing that the line holds below that height.
     fn measure(
         self,
         runs: &[StyleRun],
         fonts: &[FontInstance],
         style: &ParagraphStyle,
         top: f64,
-    ) -> (f64, f64) {
+    ) -> (f32, f64, f32) {
         let spacing = match self {
             Self::EmptyParagraph(_) => style.line_spacing,
             Self::Fonts(_) | Self::AfterEmptyParagraph => 0.0,
@@ -3163,14 +3166,12 @@ impl LineHeight {
             Self::Fonts(metrics) | Self::EmptyParagraph(metrics) => {
                 let (ascent, descent, below) = line_metrics(runs, fonts, metrics);
                 let height = (ascent + descent).max(style.minimum_line_height) + (below - descent);
-                (
-                    f64::from(height) + f64::from(spacing),
-                    top + f64::from(height - below),
-                )
+                (height, top + f64::from(height - below), spacing)
             }
             Self::AfterEmptyParagraph => (
-                f64::from(EMPTY_PARAGRAPH_LINE_HEIGHT),
+                EMPTY_PARAGRAPH_LINE_HEIGHT,
                 top + f64::from(EMPTY_PARAGRAPH_BASELINE),
+                spacing,
             ),
         }
     }

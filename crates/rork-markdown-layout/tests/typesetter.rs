@@ -3541,6 +3541,19 @@ fn a_line_grows_so_that_its_ink_stays_below_the_ink_of_the_lines_before_it()
         lines,
         [(0.0, 10.0, 8.0, 3.0, 17.0), (10.0, 25.0, 33.0, 17.0, 33.0)]
     );
+    let fonts = [TestFont::new(&[("a", 500), ("b", 500)])
+        .line(800, -200, 20)
+        .ink(1, -200, 800)
+        .ink(2, -220, 1400)
+        .instance()?];
+    let text = "a\nb\nb\nb";
+    let groups = laid_out(text, &one_run(text), &fonts, &ParagraphStyle::default())?;
+    let baselines: Vec<_> = groups
+        .iter()
+        .flat_map(|group| &group.lines)
+        .map(|line| line.baseline)
+        .collect();
+    assert_eq!(baselines, [8.0, 24.2, 40.4, 56.600_002]);
     Ok(())
 }
 
