@@ -11,7 +11,9 @@ use rork_markdown_layout::display_list::{LineGroup, LineGroupContents, WritingDi
 use rork_markdown_layout::fallback::{FallbackCache, FallbackProvider};
 use rork_markdown_layout::font::{self, Font, TableData};
 use rork_markdown_layout::shape::{FontInstance, FontMatrix, SegmentProperties, shape};
-use rork_markdown_layout::typesetter::{Error, ParagraphStyle, StyleRun, Typesetter};
+use rork_markdown_layout::typesetter::{
+    Error, ParagraphStyle, StyleRun, TabAlignment, TabStop, Typesetter,
+};
 use thread_time::thread_time;
 
 mod thread_time;
@@ -2471,6 +2473,620 @@ fn placements_in(
             })
         })
         .collect())
+}
+
+/// Returns the text range and the content's left edge of every line.
+fn line_lefts(
+    text: &str,
+    fonts: &[FontInstance],
+    style: &ParagraphStyle,
+) -> Result<Vec<(u32, u32, f32)>, Error> {
+    let groups = laid_out(text, &one_run(text), fonts, style)?;
+    Ok(groups
+        .iter()
+        .flat_map(|group| &group.lines)
+        .map(|line| (line.text_start, line.text_length, line.left))
+        .collect())
+}
+
+#[test]
+fn the_first_line_of_a_paragraph_starts_at_the_first_line_head_indent_and_others_at_the_head_indent()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [latin_and_hebrew()?];
+    let style = ParagraphStyle {
+        first_line_head_indent: 10.0,
+        head_indent: 20.0,
+        tail_indent: -5.0,
+        ..width(50.0)
+    };
+    assert_eq!(
+        line_lefts("ab cd ef gh ij", &fonts, &style)?,
+        [(0, 6, 10.0), (6, 6, 20.0), (12, 2, 20.0)]
+    );
+    let text = "a\rb\u{2029}c\u{85}d\u{C}e\u{2028}f\ng";
+    let lefts: Vec<f32> = line_lefts(text, &fonts, &style)?
+        .iter()
+        .map(|&(_, _, left)| left)
+        .collect();
+    assert_eq!(lefts, [10.0, 10.0, 10.0, 20.0, 20.0, 20.0, 10.0]);
+    let negative = ParagraphStyle {
+        first_line_head_indent: -10.0,
+        head_indent: -20.0,
+        ..width(50.0)
+    };
+    assert_eq!(
+        line_lefts("ab\u{2028}cd", &fonts, &negative)?,
+        [(0, 3, 0.0), (3, 2, 0.0)]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_positive_tail_indent_counts_from_the_start_edge_and_any_other_from_the_opposite_edge()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [latin_and_hebrew()?];
+    let positive = ParagraphStyle {
+        first_line_head_indent: 10.0,
+        head_indent: 10.0,
+        tail_indent: 30.0,
+        ..width(100.0)
+    };
+    assert_eq!(
+        line_lefts("ab cd", &fonts, &positive)?,
+        [(0, 3, 10.0), (3, 2, 10.0)]
+    );
+    let past_the_width = ParagraphStyle {
+        tail_indent: 250.0,
+        ..positive
+    };
+    assert_eq!(
+        line_lefts("ab cd ef gh ij kl mn op", &fonts, &past_the_width)?,
+        [(0, 18, 10.0), (18, 5, 10.0)]
+    );
+    let crossed = ParagraphStyle {
+        first_line_head_indent: 60.0,
+        head_indent: 60.0,
+        tail_indent: -60.0,
+        ..width(100.0)
+    };
+    assert_eq!(
+        line_lefts("ab cd ef gh ij", &fonts, &crossed)?,
+        [(0, 9, 60.0), (9, 5, 60.0)]
+    );
+    let text = "ab cd ef gh ij kl mn op qr";
+    let beyond = ParagraphStyle {
+        first_line_head_indent: 120.0,
+        head_indent: 120.0,
+        ..width(100.0)
+    };
+    assert_eq!(
+        line_lefts(text, &fonts, &beyond)?,
+        [(0, 21, 100.0), (21, 5, 100.0)]
+    );
+    let mirrored = ParagraphStyle {
+        direction: Some(WritingDirection::RightToLeft),
+        ..beyond
+    };
+    assert_eq!(
+        line_lefts(text, &fonts, &mirrored)?,
+        [(0, 21, 0.0), (21, 5, 75.0)]
+    );
+    Ok(())
+}
+
+#[test]
+fn only_a_paragraph_that_the_style_makes_right_to_left_mirrors_its_indents()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [latin_and_hebrew()?];
+    let style = ParagraphStyle {
+        first_line_head_indent: 20.0,
+        head_indent: 20.0,
+        tail_indent: -15.0,
+        ..width(100.0)
+    };
+    let mirrored = ParagraphStyle {
+        direction: Some(WritingDirection::RightToLeft),
+        ..style
+    };
+    let text = "\u{5D0}\u{5D1}";
+    assert_eq!(line_lefts(text, &fonts, &mirrored)?, [(0, 2, 70.0)]);
+    assert_eq!(line_lefts(text, &fonts, &style)?, [(0, 2, 75.0)]);
+    let short = ParagraphStyle {
+        tail_indent: 30.0,
+        ..mirrored
+    };
+    assert_eq!(line_lefts(text, &fonts, &short)?, [(0, 2, 70.0)]);
+    let unbounded = ParagraphStyle {
+        width: f32::INFINITY,
+        ..mirrored
+    };
+    assert_eq!(line_lefts(text, &fonts, &unbounded)?, [(0, 2, 15.0)]);
+    let ended = ParagraphStyle {
+        first_line_head_indent: 5.0,
+        head_indent: 5.0,
+        tail_indent: 25.0,
+        ..ParagraphStyle::default()
+    };
+    let text = "abcdefghij";
+    assert_eq!(
+        line_lefts(text, &fonts, &ended)?,
+        [(0, 4, 5.0), (4, 4, 5.0), (8, 2, 5.0)]
+    );
+    let ended = ParagraphStyle {
+        direction: Some(WritingDirection::RightToLeft),
+        ..ended
+    };
+    assert_eq!(
+        line_lefts(text, &fonts, &ended)?,
+        [(0, 4, 0.0), (4, 4, 0.0), (8, 2, 10.0)]
+    );
+    Ok(())
+}
+
+#[test]
+fn the_empty_line_after_a_last_line_end_starts_at_the_start_edge_of_its_box()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [latin_and_hebrew()?];
+    let style = ParagraphStyle {
+        first_line_head_indent: 10.0,
+        head_indent: 20.0,
+        tail_indent: -20.0,
+        ..width(100.0)
+    };
+    let mirrored = ParagraphStyle {
+        direction: Some(WritingDirection::RightToLeft),
+        ..style
+    };
+    let last = |text: &str, style: &ParagraphStyle| {
+        line_lefts(text, &fonts, style).map(|lines| lines.last().map(|&(_, _, left)| left))
+    };
+    assert_eq!(last("ab\n", &style)?, Some(10.0));
+    assert_eq!(last("ab\u{2028}", &style)?, Some(20.0));
+    assert_eq!(last("\u{5D0}\u{5D1}\n", &style)?, Some(10.0));
+    assert_eq!(last("\u{5D0}\u{5D1}\n", &mirrored)?, Some(90.0));
+    assert_eq!(last("ab\n\n", &style)?, Some(0.0));
+    assert_eq!(last("\u{5D0}\u{5D1}\n\n", &mirrored)?, Some(0.0));
+    Ok(())
+}
+
+/// Returns tab stops with natural alignment at `locations`.
+fn natural_stops(locations: &[f32]) -> Vec<TabStop> {
+    locations
+        .iter()
+        .map(|&location| TabStop {
+            location,
+            alignment: TabAlignment::Natural,
+        })
+        .collect()
+}
+
+#[test]
+fn a_tab_moves_to_the_first_stop_in_the_style_past_the_pen_less_the_left_edge_of_the_box()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [latin_and_hebrew()?];
+    let stops = natural_stops(&[30.0, 80.0]);
+    let indented = ParagraphStyle {
+        first_line_head_indent: 10.0,
+        head_indent: 10.0,
+        tab_stops: &stops,
+        default_tab_interval: 50.0,
+        ..width(400.0)
+    };
+    let text = "a\tb\tc\td";
+    let run = one_run(text);
+    assert_eq!(
+        placements_in(text, &run, &fonts, &indented)?,
+        [(
+            125.0,
+            vec![
+                (1, 10.0),
+                (2, 15.0),
+                (1, 30.0),
+                (2, 35.0),
+                (1, 80.0),
+                (2, 85.0),
+                (1, 130.0)
+            ]
+        )]
+    );
+    let unsorted = natural_stops(&[80.0, 30.0]);
+    let out_of_order = ParagraphStyle {
+        tab_stops: &unsorted,
+        default_tab_interval: 40.0,
+        ..width(400.0)
+    };
+    let starts: Vec<f32> = placements_in(text, &run, &fonts, &out_of_order)?[0]
+        .1
+        .iter()
+        .step_by(2)
+        .map(|&(_, x)| x)
+        .collect();
+    assert_eq!(starts, [0.0, 80.0, 110.0, 150.0]);
+    let text = "a\tb\tc";
+    let run = one_run(text);
+    let behind = ParagraphStyle {
+        first_line_head_indent: 40.0,
+        head_indent: 40.0,
+        tab_stops: &stops,
+        ..width(400.0)
+    };
+    assert_eq!(
+        line_lefts(text, &fonts, &behind)?,
+        [(0, 3, 40.0), (3, 2, 40.0)]
+    );
+    let interval_only = ParagraphStyle {
+        first_line_head_indent: 10.0,
+        head_indent: 10.0,
+        tab_stops: &[],
+        default_tab_interval: 25.0,
+        ..width(400.0)
+    };
+    let starts: Vec<f32> = placements_in(text, &run, &fonts, &interval_only)?[0]
+        .1
+        .iter()
+        .step_by(2)
+        .map(|&(_, x)| x)
+        .collect();
+    assert_eq!(starts, [10.0, 25.0, 50.0]);
+    Ok(())
+}
+
+#[test]
+fn a_tab_takes_no_stop_at_or_before_that_of_an_earlier_tab_when_the_pen_moves_back()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = "\tab\tc";
+    let fonts = [TestFont::new(&[("a", 500), ("b", 500), ("c", 500)])
+        .table(*b"GPOS", kerning(1, 2, -1300))
+        .instance()?];
+    let lines = |locations: &[f32]| {
+        let stops = natural_stops(locations);
+        let style = ParagraphStyle {
+            tab_stops: &stops,
+            default_tab_interval: 0.0,
+            ..width(1000.0)
+        };
+        placements_in(text, &one_run(text), &fonts, &style)
+    };
+    for locations in [&[20.0][..], &[0.0, 20.0], &[20.0, 20.0]] {
+        assert_eq!(lines(locations)?.len(), 2, "{locations:?}");
+    }
+    let further = lines(&[20.0, 40.0])?;
+    assert_eq!(further.len(), 1);
+    assert_eq!(further[0].1.last().map(|&(_, x)| x), Some(40.0));
+    Ok(())
+}
+
+#[test]
+fn a_tab_takes_a_stop_of_the_interval_that_lies_past_the_pen_by_more_than_rounding()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [latin_and_hebrew()?];
+    let text = "a\tb";
+    let run = one_run(text);
+    let after_tab = |style: &ParagraphStyle| {
+        placements_in(text, &run, &fonts, style).map(|lines| lines[0].1[2].1)
+    };
+    let close = ParagraphStyle {
+        tab_stops: &[],
+        default_tab_interval: 5.0005,
+        ..width(400.0)
+    };
+    let x = after_tab(&close)?;
+    assert!((x - 5.0005).abs() < 0.0001, "{x}");
+    let on_the_pen = ParagraphStyle {
+        default_tab_interval: 5.0,
+        ..close
+    };
+    assert_eq!(after_tab(&on_the_pen)?, 10.0);
+    let explicit = natural_stops(&[5.0005]);
+    let tolerated = ParagraphStyle {
+        tab_stops: &explicit,
+        default_tab_interval: 0.0,
+        ..width(400.0)
+    };
+    assert_eq!(
+        line_ranges(&laid_out(text, &run, &fonts, &tolerated)?),
+        [(0, 1), (1, 2)]
+    );
+    let last_stop = ParagraphStyle {
+        default_tab_interval: 10.0,
+        ..tolerated
+    };
+    let x = after_tab(&last_stop)?;
+    assert!((x - 5.0005).abs() < 0.0001, "{x}");
+    let rounded = [
+        TestFont::new(&[("b", 593), ("e", 537), ("a", 537), ("r", 333), ("c", 500)]).instance()?,
+    ];
+    let bear = "bear\tc";
+    let every_20 = ParagraphStyle {
+        default_tab_interval: 20.0,
+        ..close
+    };
+    let lines = placements_in(bear, &one_run(bear), &rounded, &every_20)?;
+    assert_eq!(lines[0].1.last().map(|&(_, x)| x), Some(40.0));
+    let long = format!("{}\tc", "bear".repeat(33));
+    let wide = ParagraphStyle {
+        tab_stops: &[],
+        default_tab_interval: 20.0,
+        ..width(1000.0)
+    };
+    let lines = placements_in(&long, &one_run(&long), &rounded, &wide)?;
+    assert_eq!(lines[0].1.last().map(|&(_, x)| x), Some(680.0));
+    let narrow = ParagraphStyle {
+        tab_stops: &[],
+        default_tab_interval: 20.0,
+        ..width(670.0)
+    };
+    assert_eq!(
+        line_ranges(&laid_out(&long, &one_run(&long), &rounded, &narrow)?),
+        [(0, 132), (132, 2)]
+    );
+    let mut large = rounded.clone();
+    large[0].point_size = 40.0;
+    let longest = format!("{}\tc", "bear".repeat(1_000));
+    let stop = natural_stops(&[80_000.0]);
+    let far = ParagraphStyle {
+        tab_stops: &stop,
+        default_tab_interval: 20.0,
+        ..width(200_000.0)
+    };
+    let lines = placements_in(&longest, &one_run(&longest), &large, &far)?;
+    assert_eq!(lines[0].1.last().map(|&(_, x)| x), Some(80_020.0));
+    let after_a_stop = "\t12345\t6";
+    let three_hundred = natural_stops(&[300.0]);
+    let just_past = ParagraphStyle {
+        tab_stops: &three_hundred,
+        default_tab_interval: 25.000_03,
+        ..width(332.0)
+    };
+    assert_eq!(
+        line_ranges(&laid_out(
+            after_a_stop,
+            &one_run(after_a_stop),
+            &fonts,
+            &just_past
+        )?),
+        [(0, 8)]
+    );
+    Ok(())
+}
+
+#[test]
+fn push_out_measures_tabs_from_the_left_edge_of_the_width_whatever_the_indents()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [latin_and_hebrew()?];
+    let text = "abc\txyz";
+    let ranges = |style: &ParagraphStyle| {
+        laid_out(text, &one_run(text), &fonts, style).map(|groups| line_ranges(&groups))
+    };
+    let one = natural_stops(&[50.0]);
+    let continued = ParagraphStyle {
+        head_indent: 40.0,
+        tab_stops: &one,
+        ..width(60.0)
+    };
+    assert_eq!(ranges(&continued)?, [(0, 4), (4, 3)]);
+    let late = natural_stops(&[48.0, 70.0]);
+    let indented = ParagraphStyle {
+        first_line_head_indent: 40.0,
+        head_indent: 40.0,
+        tab_stops: &late,
+        ..width(84.0)
+    };
+    assert_eq!(ranges(&indented)?, [(0, 4), (4, 3)]);
+    let early = natural_stops(&[5.0, 70.0]);
+    let first_line = ParagraphStyle {
+        first_line_head_indent: 40.0,
+        tab_stops: &early,
+        ..width(84.0)
+    };
+    assert_eq!(ranges(&first_line)?, [(0, 3), (3, 4)]);
+    Ok(())
+}
+
+#[test]
+fn the_rest_of_a_paragraph_fits_on_one_line_with_its_tab_stops_measured_from_the_left_edge_of_the_width()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [latin_and_hebrew()?];
+    let ranges = |text: &str, style: &ParagraphStyle| {
+        laid_out(text, &one_run(text), &fonts, style).map(|groups| line_ranges(&groups))
+    };
+    let stops = natural_stops(&[10.0, 60.0]);
+    let indented = ParagraphStyle {
+        first_line_head_indent: 10.0,
+        head_indent: 10.0,
+        tab_stops: &stops,
+        ..width(110.0)
+    };
+    assert_eq!(ranges("a\tbbbbbbbbbbbb", &indented)?, [(0, 14)]);
+    let hebrew = format!("\u{5D0}\t{}", "\u{5D1}".repeat(12));
+    assert_eq!(ranges(&hebrew, &indented)?, [(0, 14)]);
+    assert_eq!(
+        ranges("a\tbbbbbbbbbbbb ccccccc", &indented)?,
+        [(0, 2), (2, 20)]
+    );
+    let continued = ParagraphStyle {
+        first_line_head_indent: 0.0,
+        ..indented
+    };
+    assert_eq!(
+        ranges("xxxxxxxxxxxxxxxxxxxxx a\tbbbbbbbbbbbb", &continued)?,
+        [(0, 22), (22, 2), (24, 12)]
+    );
+    let far = natural_stops(&[6.0, 400.0]);
+    let many_words = ParagraphStyle {
+        tab_stops: &far,
+        ..ParagraphStyle {
+            width: 210.0,
+            ..indented
+        }
+    };
+    let words = format!("a\t{}b", "b ".repeat(17));
+    assert_eq!(ranges(&words, &many_words)?, [(0, 37)]);
+    let two = natural_stops(&[30.0, 80.0]);
+    let past_the_last = ParagraphStyle {
+        first_line_head_indent: 40.0,
+        head_indent: 40.0,
+        tab_stops: &two,
+        ..width(1000.0)
+    };
+    assert_eq!(ranges("a\tb\tc", &past_the_last)?, [(0, 3), (3, 2)]);
+    let a_thousandth_short = ParagraphStyle {
+        first_line_head_indent: 24.0,
+        head_indent: 24.0,
+        ..width(56.9995)
+    };
+    assert_eq!(ranges("a\tb", &a_thousandth_short)?, [(0, 2), (2, 1)]);
+    let twelve_and_48 = natural_stops(&[12.0, 48.0]);
+    let just_short_of_37 = ParagraphStyle {
+        first_line_head_indent: 10.1,
+        head_indent: 10.1,
+        tail_indent: -0.9,
+        tab_stops: &twelve_and_48,
+        ..width(48.0)
+    };
+    assert_eq!(ranges("a\t12345", &just_short_of_37)?, [(0, 1), (1, 6)]);
+    Ok(())
+}
+
+#[test]
+fn tabs_at_the_end_of_a_paragraph_hang_only_when_it_fits_with_stops_from_the_left_edge_of_the_width()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [latin_and_hebrew()?];
+    let text = "a\tb\t";
+    let ranges = |style: &ParagraphStyle| {
+        laid_out(text, &one_run(text), &fonts, style).map(|groups| line_ranges(&groups))
+    };
+    let indented = ParagraphStyle {
+        first_line_head_indent: 10.0,
+        head_indent: 10.0,
+        ..width(40.0)
+    };
+    assert_eq!(ranges(&indented)?, [(0, 3), (3, 1)]);
+    let wider = ParagraphStyle {
+        width: 43.0,
+        ..indented
+    };
+    assert_eq!(ranges(&wider)?, [(0, 4)]);
+    assert_eq!(ranges(&width(33.0))?, [(0, 4)]);
+    let stops = natural_stops(&[50.0, 60.0, 80.0]);
+    let two_tabs = "a\tb\t\t";
+    let fitting_first = ParagraphStyle {
+        first_line_head_indent: 40.0,
+        head_indent: 40.0,
+        tab_stops: &stops,
+        ..width(70.0)
+    };
+    assert_eq!(
+        line_ranges(&laid_out(
+            two_tabs,
+            &one_run(two_tabs),
+            &fonts,
+            &fitting_first
+        )?),
+        [(0, 4), (4, 1)]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_right_to_left_line_measures_its_stops_from_the_left_edge_of_its_box()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [latin_and_hebrew()?];
+    let stops = natural_stops(&[30.0, 80.0]);
+    let style = ParagraphStyle {
+        first_line_head_indent: 20.0,
+        head_indent: 20.0,
+        tail_indent: -15.0,
+        tab_stops: &stops,
+        ..width(100.0)
+    };
+    let mirrored = ParagraphStyle {
+        direction: Some(WritingDirection::RightToLeft),
+        ..style
+    };
+    let text = "\u{5D0}\t\u{5D1}";
+    let run = one_run(text);
+    let after_tab = |style: &ParagraphStyle| {
+        placements_in(text, &run, &fonts, style)
+            .map(|lines| lines[0].1.iter().find(|&&(id, _)| id == 3).map(|&(_, x)| x))
+    };
+    assert_eq!(after_tab(&mirrored)?, Some(60.0));
+    assert_eq!(after_tab(&style)?, Some(70.0));
+    let late = ParagraphStyle {
+        first_line_head_indent: 0.0,
+        head_indent: 0.0,
+        tail_indent: -60.0,
+        ..mirrored
+    };
+    assert_eq!(after_tab(&late)?, Some(75.0));
+    Ok(())
+}
+
+#[test]
+fn right_to_left_text_after_a_tab_starts_at_a_stop_with_natural_alignment()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [latin_and_hebrew()?];
+    let left = [TabStop {
+        location: 28.0,
+        alignment: TabAlignment::Left,
+    }];
+    let natural = natural_stops(&[28.0]);
+    let style = |stops| ParagraphStyle {
+        direction: Some(WritingDirection::RightToLeft),
+        tab_stops: stops,
+        ..width(100.0)
+    };
+    let text = "\u{5D0}\t\u{5D1}";
+    assert_eq!(line_lefts(text, &fonts, &style(&left))?, [(0, 3, 72.0)]);
+    assert_eq!(line_lefts(text, &fonts, &style(&natural))?, [(0, 3, 67.0)]);
+    Ok(())
+}
+
+#[test]
+fn a_tab_that_starts_a_line_without_a_stop_past_it_stays_on_that_line()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [latin_and_hebrew()?];
+    let text = "a\tb\tc";
+    for width in [f32::INFINITY, 100.0] {
+        let style = ParagraphStyle {
+            tab_stops: &[],
+            ..self::width(width)
+        };
+        assert_eq!(
+            placements_in(text, &one_run(text), &fonts, &style)?,
+            [
+                (5.0, vec![(1, 0.0)]),
+                (5.0, vec![(2, 0.0), (1, 0.0)]),
+                (5.0, vec![(2, 0.0), (1, 0.0)])
+            ]
+        );
+    }
+    let indented = ParagraphStyle {
+        first_line_head_indent: 400.0,
+        head_indent: 400.0,
+        ..width(1_000.0)
+    };
+    assert_eq!(
+        line_lefts(text, &fonts, &indented)?,
+        [(0, 1, 400.0), (1, 2, 400.0), (3, 2, 400.0)]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_line_places_at_most_256_tabs() -> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [latin_and_hebrew()?];
+    let style = ParagraphStyle {
+        tab_stops: &[],
+        default_tab_interval: 10.0,
+        ..ParagraphStyle::default()
+    };
+    let text = "\t".repeat(300);
+    assert_eq!(
+        line_ranges(&laid_out(&text, &one_run(&text), &fonts, &style)?),
+        [(0, 256), (256, 44)]
+    );
+    Ok(())
 }
 
 #[test]

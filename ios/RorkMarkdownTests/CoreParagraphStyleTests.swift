@@ -1,0 +1,424 @@
+import Testing
+import UIKit
+
+@testable import RorkMarkdown
+
+/// A paragraph whose indents and tab stops the core and TextKit 2 lay out alike.
+struct ParagraphStyleSample: CustomTestStringConvertible, Sendable {
+    let name: String
+    let text: String
+    var width: CGFloat = 200
+    var direction: NSWritingDirection = .natural
+    var firstLineHeadIndent: CGFloat = 0
+    var headIndent: CGFloat = 0
+    var tailIndent: CGFloat = 0
+
+    /// The locations of tab stops with natural alignment, or nil for TextKit's default stops.
+    var tabStops: [CGFloat]?
+    var defaultTabInterval: CGFloat = 0
+
+    var testDescription: String { name }
+
+    static let all: [ParagraphStyleSample] = [
+        ParagraphStyleSample(
+            name: "Latin with every indent",
+            text: "The quick brown fox jumps over the lazy dog and keeps running far away",
+            firstLineHeadIndent: 12,
+            headIndent: 30,
+            tailIndent: -20
+        ),
+        ParagraphStyleSample(
+            name: "a tail indent from the start edge",
+            text: "The quick brown fox jumps over the lazy dog and keeps running far away",
+            headIndent: 10,
+            tailIndent: 150
+        ),
+        ParagraphStyleSample(
+            name: "line ends that start a paragraph and those that do not",
+            text: "First\u{2028}second\nthird\u{2029}fourth\u{85}fifth\u{C}sixth",
+            firstLineHeadIndent: 12,
+            headIndent: 30
+        ),
+        ParagraphStyleSample(
+            name: "tab stops after a head indent",
+            text: "a\tb\tc\td\te\tf\tg",
+            width: 400,
+            firstLineHeadIndent: 40,
+            headIndent: 40,
+            tabStops: [30, 80],
+            defaultTabInterval: 50
+        ),
+        ParagraphStyleSample(
+            name: "tabs that wrap",
+            text: "one\ttwo\tthree\tfour\tfive\tsix",
+            width: 150,
+            firstLineHeadIndent: 10,
+            headIndent: 20,
+            tabStops: [30, 80],
+            defaultTabInterval: 50
+        ),
+        ParagraphStyleSample(
+            name: "tab stops out of order",
+            text: "a\tb\tc\td",
+            width: 400,
+            tabStops: [80, 30],
+            defaultTabInterval: 40
+        ),
+        ParagraphStyleSample(
+            name: "a tab past the last stop",
+            text: "a\tb\tc\td",
+            width: 400,
+            tabStops: [30, 80]
+        ),
+        ParagraphStyleSample(
+            name: "default stops after a head indent",
+            text: "a\tb\tc",
+            width: 400,
+            firstLineHeadIndent: 40,
+            headIndent: 40
+        ),
+        ParagraphStyleSample(
+            name: "a list item",
+            text: "•\tAn item whose text wraps onto a second line under its first word",
+            headIndent: 24,
+            tabStops: [24],
+            defaultTabInterval: 24
+        ),
+        ParagraphStyleSample(
+            name: "a code block",
+            text: "func a() {\n\treturn 1\n\t\tdone\n}",
+            width: 300,
+            direction: .leftToRight,
+            firstLineHeadIndent: 16,
+            headIndent: 16,
+            tailIndent: -16,
+            tabStops: (1...8).map { 16 + CGFloat($0) * 28 },
+            defaultTabInterval: 28
+        ),
+        ParagraphStyleSample(
+            name: "Hebrew tabs in a paragraph whose text runs right to left",
+            text: "שלום\tעולם\tמה\tשלומך",
+            width: 300,
+            firstLineHeadIndent: 20,
+            headIndent: 20,
+            tailIndent: -15,
+            tabStops: [30, 80],
+            defaultTabInterval: 50
+        ),
+        ParagraphStyleSample(
+            name: "Hebrew tabs in a paragraph that the style makes right to left",
+            text: "שלום\tעולם\tמה\tשלומך",
+            width: 300,
+            direction: .rightToLeft,
+            firstLineHeadIndent: 20,
+            headIndent: 20,
+            tailIndent: -15,
+            tabStops: [30, 80],
+            defaultTabInterval: 50
+        ),
+        ParagraphStyleSample(
+            name: "Hebrew that wraps in a paragraph that the style makes right to left",
+            text: "שלום עולם מה שלומך היום חברים יקרים שלי",
+            width: 150,
+            direction: .rightToLeft,
+            firstLineHeadIndent: 10,
+            headIndent: 30,
+            tailIndent: -20
+        ),
+        ParagraphStyleSample(
+            name: "Hebrew that wraps in a paragraph whose text runs right to left",
+            text: "שלום עולם מה שלומך היום חברים יקרים שלי",
+            width: 150,
+            firstLineHeadIndent: 10,
+            headIndent: 30,
+            tailIndent: -20
+        ),
+        ParagraphStyleSample(
+            name: "a list item that the style makes right to left",
+            text: "•\tפריט עם טקסט ארוך שעובר לשורה שנייה מתחת",
+            direction: .rightToLeft,
+            firstLineHeadIndent: 16,
+            headIndent: 40,
+            tailIndent: -16,
+            tabStops: [40],
+            defaultTabInterval: 24
+        ),
+        ParagraphStyleSample(
+            name: "a short last word under a first-line indent",
+            text: "aaa bbb ccc ddd",
+            width: 130,
+            firstLineHeadIndent: 30
+        ),
+        ParagraphStyleSample(
+            name: "a tab that push-out could move to an indented line",
+            text: "abc\txyz",
+            width: 60,
+            headIndent: 30,
+            tabStops: [48]
+        ),
+        ParagraphStyleSample(
+            name: "a pen just short of a stop of the interval",
+            text: "aOP\ta",
+            width: 50,
+            tabStops: [0],
+            defaultTabInterval: 32
+        ),
+        ParagraphStyleSample(
+            name: "a tail indent that leaves no room after the head indent",
+            text: "aaa bbb ccc ddd",
+            width: 100,
+            firstLineHeadIndent: 60,
+            tailIndent: -60
+        ),
+        ParagraphStyleSample(
+            name: "a head indent wider than the width",
+            text: "aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm",
+            width: 100,
+            firstLineHeadIndent: 120,
+            headIndent: 120
+        ),
+        ParagraphStyleSample(
+            name:
+                "a head indent wider than the width in a paragraph that the style makes right to left",
+            text: "aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm",
+            width: 100,
+            direction: .rightToLeft,
+            firstLineHeadIndent: 120,
+            headIndent: 120
+        ),
+        ParagraphStyleSample(
+            name:
+                "a paragraph that fits with its tab stops measured from the left edge of the width",
+            text: "a\tshort text",
+            width: 300,
+            firstLineHeadIndent: 40,
+            headIndent: 40,
+            tabStops: [45, 250]
+        ),
+        ParagraphStyleSample(
+            name: "Hebrew that fits with its tab stops measured from the left edge of the width",
+            text: "א\tשלום עולם",
+            width: 300,
+            firstLineHeadIndent: 40,
+            headIndent: 40,
+            tabStops: [45, 250]
+        ),
+        ParagraphStyleSample(
+            name: "a paragraph too long to fit with its tab stops measured from the left edge",
+            text: "a\tshort text and some more words after it",
+            width: 300,
+            firstLineHeadIndent: 40,
+            headIndent: 40,
+            tabStops: [45, 250]
+        ),
+        ParagraphStyleSample(
+            name: "a tab that hangs after a paragraph that fits with its stops from the left edge",
+            text: "a\tshort text\t\nnext",
+            width: 300,
+            firstLineHeadIndent: 40,
+            headIndent: 40,
+            tabStops: [45, 250],
+            defaultTabInterval: 50
+        ),
+        ParagraphStyleSample(
+            name: "a tab at the end of a paragraph too wide with its stops from the left edge",
+            text: "a\tb\t",
+            width: 50,
+            firstLineHeadIndent: 16,
+            headIndent: 16
+        ),
+        ParagraphStyleSample(
+            name:
+                "a tab that fits its box after a paragraph too wide with stops from the left edge",
+            text: "a\tb\t\t",
+            width: 70,
+            firstLineHeadIndent: 40,
+            headIndent: 40,
+            tabStops: [50, 62, 80]
+        ),
+        ParagraphStyleSample(
+            name: "characters of more than one code unit after tabs",
+            text: "a\te\u{301}\t\u{1F44D}\u{1F3FD} x",
+            width: 300
+        ),
+    ]
+
+    /// The paragraph style that TextKit lays the sample out with, which breaks lines with the
+    /// standard strategy as the renderer does.
+    var paragraphStyle: NSParagraphStyle {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakStrategy = .standard
+        style.baseWritingDirection = direction
+        style.firstLineHeadIndent = firstLineHeadIndent
+        style.headIndent = headIndent
+        style.tailIndent = tailIndent
+        if let tabStops {
+            style.tabStops = tabStops.map { NSTextTab(textAlignment: .natural, location: $0) }
+        }
+        style.defaultTabInterval = defaultTabInterval
+        return style
+    }
+
+    /// The paragraph style that the core lays the sample out with.
+    var coreStyle: CoreFontState.ParagraphStyle {
+        CoreFontState.ParagraphStyle(
+            width: Float(width),
+            baseWritingDirection: direction,
+            firstLineHeadIndent: Float(firstLineHeadIndent),
+            headIndent: Float(headIndent),
+            tailIndent: Float(tailIndent),
+            tabStops: tabStops.map { stops in
+                stops.map { CoreFontState.TabStop(location: Float($0)) }
+            } ?? CoreFontState.TabStop.defaultStops,
+            defaultTabInterval: Float(defaultTabInterval)
+        )
+    }
+}
+
+/// A line of a paragraph, with the horizontal edges of the characters that start it or follow a
+/// tab.
+private struct LaidOutLine: Equatable, CustomStringConvertible {
+    var range: Range<Int>
+    var edges: [Int: ClosedRange<CGFloat>]
+
+    /// The offsets of the characters whose text runs right to left, which start at their right
+    /// edge.
+    var rightToLeft: Set<Int> = []
+
+    var description: String {
+        let edges = edges.keys.sorted().map { offset in
+            let edge = edges[offset] ?? 0...0
+            return "\(offset): \(edge.lowerBound)...\(edge.upperBound)"
+        }
+        return "\(range) [\(edges.joined(separator: ", "))]"
+    }
+}
+
+/// Returns the offsets of the characters that start a line or follow a tab, apart from tabs and
+/// the characters that end a line, and apart from a line that starts inside a character, such as
+/// a combining mark after a space, where neither engine has a whole character to measure.
+private func checkedOffsets(in text: String, lines: [Range<Int>]) -> Set<Int> {
+    let units = Array(text.utf16)
+    let characters = Set(text.indices.map { $0.utf16Offset(in: text) })
+    var offsets = Set(lines.map(\.lowerBound))
+    for (offset, unit) in units.enumerated() where unit == 0x09 {
+        offsets.insert(offset + 1)
+    }
+    let skipped: Set<UInt16> = [0x09, 0x0A, 0x0C, 0x0D, 0x85, 0x2028, 0x2029]
+    return offsets.filter {
+        $0 < units.count && characters.contains($0) && !skipped.contains(units[$0])
+    }
+}
+
+/// Returns the UTF-16 range of the character that starts at `offset`, so that a query covers
+/// its whole grapheme cluster.
+private func characterRange(in text: String, at offset: Int) -> Range<Int> {
+    let start = String.Index(utf16Offset: offset, in: text)
+    return offset..<text.index(after: start).utf16Offset(in: text)
+}
+
+/// Lays the sample out with TextKit 2 in the system font at 17 points.
+private func textKitLines(_ sample: ParagraphStyleSample) -> [LaidOutLine] {
+    let storage = NSTextContentStorage()
+    let layoutManager = NSTextLayoutManager()
+    storage.addTextLayoutManager(layoutManager)
+    let container = NSTextContainer(size: CGSize(width: sample.width, height: 0))
+    container.lineFragmentPadding = 0
+    layoutManager.textContainer = container
+    storage.attributedString = NSAttributedString(
+        string: sample.text,
+        attributes: [.font: UIFont.systemFont(ofSize: 17), .paragraphStyle: sample.paragraphStyle]
+    )
+    layoutManager.ensureLayout(for: layoutManager.documentRange)
+    let start = layoutManager.documentRange.location
+    var ranges: [Range<Int>] = []
+    layoutManager.enumerateTextLayoutFragments(from: start, options: [.ensuresLayout]) { fragment in
+        let base = storage.offset(from: start, to: fragment.rangeInElement.location)
+        for line in fragment.textLineFragments {
+            let range = line.characterRange
+            ranges.append(base + range.location..<base + range.location + range.length)
+        }
+        return true
+    }
+    let checked = checkedOffsets(in: sample.text, lines: ranges)
+    return ranges.map { range in
+        var edges: [Int: ClosedRange<CGFloat>] = [:]
+        for offset in checked where range.contains(offset) {
+            let length = characterRange(in: sample.text, at: offset).count
+            guard let location = storage.location(start, offsetBy: offset),
+                let end = storage.location(location, offsetBy: length),
+                let character = NSTextRange(location: location, end: end)
+            else {
+                continue
+            }
+            layoutManager.enumerateTextSegments(in: character, type: .standard, options: []) {
+                _,
+                rect,
+                _,
+                _ in
+                edges[offset] = rect.minX...rect.maxX
+                return false
+            }
+        }
+        return LaidOutLine(range: range, edges: edges)
+    }
+}
+
+/// Lays the sample out with the core in the system font at 17 points.
+private func coreLines(_ sample: ParagraphStyleSample) throws -> [LaidOutLine] {
+    let state = try CoreFontState()
+    let instance = try state.add(UIFont.systemFont(ofSize: 17))
+    let displayList = try state.displayList(
+        for: sample.text,
+        runs: [
+            CoreFontState.StyleRun(
+                range: 0..<sample.text.utf8.count,
+                fontInstance: instance,
+                textStyle: 0
+            )
+        ],
+        style: sample.coreStyle
+    )
+    let ranges = displayList.lineGroups.flatMap(\.lines).map(\.textRange)
+    let checked = checkedOffsets(in: sample.text, lines: ranges)
+    return try ranges.map { range in
+        var line = LaidOutLine(range: range, edges: [:])
+        for offset in checked where range.contains(offset) {
+            let character = characterRange(in: sample.text, at: offset)
+            let rects = try displayList.selectionRects(for: character, in: .infinite)
+            if let first = rects.first {
+                line.edges[offset] = first.rect.minX...first.rect.maxX
+                if first.writingDirection == .rightToLeft {
+                    line.rightToLeft.insert(offset)
+                }
+            }
+        }
+        return line
+    }
+}
+
+/// Compares the line ranges, and the edge where each checked character starts in its direction,
+/// because that edge is where the indents and tab stops put it.
+@Test(
+    "Lines break and their text lies where TextKit 2 puts them under indents and tab stops",
+    arguments: ParagraphStyleSample.all
+)
+func indentsAndTabStopsPlaceTextAsTextKitDoes(sample: ParagraphStyleSample) throws {
+    let expected = textKitLines(sample)
+    let lines = try coreLines(sample)
+    #expect(lines.map(\.range) == expected.map(\.range))
+    var mismatches: [String] = []
+    for (line, textKit) in zip(lines, expected) where line.range == textKit.range {
+        for (offset, edge) in textKit.edges {
+            let start =
+                line.rightToLeft.contains(offset) ? \ClosedRange<CGFloat>.upperBound : \.lowerBound
+            guard let core = line.edges[offset],
+                abs(core[keyPath: start] - edge[keyPath: start]) <= 0.01
+            else {
+                mismatches.append("\(offset) at \(line) instead of \(textKit)")
+                continue
+            }
+        }
+    }
+    #expect(mismatches.isEmpty, "\(mismatches.joined(separator: "; "))")
+}

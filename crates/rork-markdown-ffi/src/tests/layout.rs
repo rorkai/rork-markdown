@@ -10,14 +10,33 @@ use rork_markdown_layout::typesetter::Typesetter;
 
 use super::*;
 
-/// A paragraph style without a width, so that lines end only where the text ends a line.
+/// A paragraph style without a width, so that lines end only where the text ends a line, and
+/// without indents or tab stops.
 const STYLE: RmdParagraphStyle = RmdParagraphStyle {
     width: f32::INFINITY,
     direction: RMD_WRITING_DIRECTION_NATURAL,
+    first_line_head_indent: 0.0,
+    head_indent: 0.0,
+    tail_indent: 0.0,
+    tab_stops: ptr::null(),
+    tab_stop_count: 0,
+    default_tab_interval: 0.0,
     minimum_line_height: 0.0,
     line_spacing: 0.0,
     language: ptr::null(),
     language_len: 0,
+};
+
+/// A tab stop with an alignment that no `RMD_TAB_ALIGNMENT` value names.
+static UNKNOWN_ALIGNMENT: RmdTabStop = RmdTabStop {
+    location: 28.0,
+    alignment: 2,
+};
+
+/// A tab stop whose location is not a number.
+static NOWHERE: RmdTabStop = RmdTabStop {
+    location: f32::NAN,
+    alignment: RMD_TAB_ALIGNMENT_NATURAL,
 };
 
 /// The matrix that leaves a font's glyphs as they are.
@@ -728,32 +747,6 @@ fn a_layout_with_an_invalid_argument_returns_no_display_list() {
     ] {
         assert_eq!(create(state, text, &runs, Some(&STYLE)), invalid);
     }
-    for style in [
-        RmdParagraphStyle {
-            direction: 3,
-            ..STYLE
-        },
-        RmdParagraphStyle {
-            width: f32::NAN,
-            ..STYLE
-        },
-        RmdParagraphStyle {
-            line_spacing: -1.0,
-            ..STYLE
-        },
-        RmdParagraphStyle {
-            language: ptr::null(),
-            language_len: 2,
-            ..STYLE
-        },
-        RmdParagraphStyle {
-            language: b"\xFFen".as_ptr(),
-            language_len: 3,
-            ..STYLE
-        },
-    ] {
-        assert_eq!(create(state, text, &runs, Some(&style)), invalid);
-    }
     let mut display_list = MaybeUninit::new(ptr::dangling_mut());
     // SAFETY: The counts let the null text and runs stand for one value each, which the call
     // rejects before reading.
@@ -792,6 +785,70 @@ fn a_layout_with_an_invalid_argument_returns_no_display_list() {
     // SAFETY: `rmd_display_list_create` writes its output before anything else.
     let display_list = unsafe { display_list.assume_init() };
     assert!(display_list.is_null());
+}
+
+#[test]
+fn a_layout_with_an_invalid_style_returns_no_display_list() {
+    let _exclusive = exclusive();
+    let source = TestSource::new(tables());
+    let fonts = Fonts::new();
+    assert_eq!(fonts.add(&source.source(), &[]), (RMD_OK, 0));
+    let state = fonts.state();
+    let text = b"abc";
+    let runs = [run(0..3, 0, 0)];
+    let invalid = (RMD_INVALID_ARGUMENT, ptr::null_mut());
+    for style in [
+        RmdParagraphStyle {
+            direction: 3,
+            ..STYLE
+        },
+        RmdParagraphStyle {
+            width: f32::NAN,
+            ..STYLE
+        },
+        RmdParagraphStyle {
+            line_spacing: -1.0,
+            ..STYLE
+        },
+        RmdParagraphStyle {
+            head_indent: f32::INFINITY,
+            ..STYLE
+        },
+        RmdParagraphStyle {
+            tail_indent: f32::NAN,
+            ..STYLE
+        },
+        RmdParagraphStyle {
+            tab_stop_count: 1,
+            ..STYLE
+        },
+        RmdParagraphStyle {
+            tab_stops: &raw const UNKNOWN_ALIGNMENT,
+            tab_stop_count: 1,
+            ..STYLE
+        },
+        RmdParagraphStyle {
+            tab_stops: &raw const NOWHERE,
+            tab_stop_count: 1,
+            ..STYLE
+        },
+        RmdParagraphStyle {
+            default_tab_interval: -1.0,
+            ..STYLE
+        },
+        RmdParagraphStyle {
+            language: ptr::null(),
+            language_len: 2,
+            ..STYLE
+        },
+        RmdParagraphStyle {
+            language: b"\xFFen".as_ptr(),
+            language_len: 3,
+            ..STYLE
+        },
+    ] {
+        assert_eq!(create(state, text, &runs, Some(&style)), invalid);
+    }
 }
 
 #[test]
@@ -1042,6 +1099,35 @@ fn a_display_list_finds_its_carets_and_the_rectangles_of_its_text() {
         (RMD_OK, Vec::new(), 0)
     );
     assert_eq!(take_line_groups(empty).len(), 0);
+}
+
+#[test]
+fn a_paragraph_style_gives_the_layout_its_indents_and_tab_stops() {
+    let _exclusive = exclusive();
+    let source = TestSource::new(tables());
+    let fonts = Fonts::new();
+    assert_eq!(fonts.add(&source.source(), &[]), (RMD_OK, 0));
+    let stops = [RmdTabStop {
+        location: 30.0,
+        alignment: RMD_TAB_ALIGNMENT_NATURAL,
+    }];
+    let style = RmdParagraphStyle {
+        width: 100.0,
+        first_line_head_indent: 10.0,
+        head_indent: 20.0,
+        tail_indent: -15.0,
+        tab_stops: stops.as_ptr(),
+        tab_stop_count: stops.len(),
+        default_tab_interval: 25.0,
+        ..STYLE
+    };
+    let text = "ab\tc\td\u{2028}a";
+    let runs = [run(0..10, 0, 0)];
+    let (status, display_list) = create(fonts.state(), text.as_bytes(), &runs, Some(&style));
+    assert_eq!(status, RMD_OK);
+    let x = |offset| caret(display_list, offset, RMD_AFFINITY_DOWNSTREAM).1.x;
+    assert_eq!([x(0), x(3), x(5), x(7)], [10.0, 30.0, 55.0, 20.0]);
+    assert_eq!(take_line_groups(display_list).len(), 1);
 }
 
 #[test]
