@@ -1404,3 +1404,19 @@ fn fallback_never_splits_a_grapheme_cluster() -> Result<(), String> {
     }
     Ok(())
 }
+
+#[test]
+fn a_mark_that_starts_a_symbol_stays_where_the_font_puts_it() -> Result<(), String> {
+    let fonts = fonts()?;
+    for tex in ["\u{301}", "\u{344}"] {
+        let formula = Formula::parse(tex, Mode::Inline).map_err(|error| error.to_string())?;
+        let layout = fonts
+            .lay_out(&formula, POINT_SIZE)
+            .map_err(|error| error.to_string())?;
+        let origins: Vec<f32> = layout.glyphs.iter().map(|glyph| glyph.x).collect();
+        if origins.is_empty() || origins.iter().any(|x| *x != 0.0) {
+            return Err(format!("the glyphs of {tex:?} start at {origins:?}"));
+        }
+    }
+    Ok(())
+}
