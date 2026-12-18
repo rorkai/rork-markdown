@@ -1826,11 +1826,15 @@ impl Typesetter {
         Ok(width)
     }
 
-    /// Returns `start` as the start of the line from there that a check measures, when the line
-    /// starts inside a grapheme cluster with a mark that [`shape::leading_mark`] finds there in
-    /// the font of the item at `start`, and either holds a tab before `content_end` or draws a
-    /// hyphen at a soft hyphen, as `hyphenated` tells, or else `None`. TextKit 2 measures such a
-    /// line with the mark where it draws it, as [`Self::build_portions`] describes.
+    /// Decides whether a fit check measures the mark that starts the line from `start` where the
+    /// line draws it. It returns `start` when it does, and `None` when the whole text's glyphs
+    /// measure the line instead.
+    ///
+    /// The check moves the mark when the line starts inside a grapheme cluster with a mark that
+    /// [`shape::leading_mark`] finds there in the font of the item at `start`. The line must also
+    /// hold a tab before `content_end` or draw a hyphen at a soft hyphen, as `hyphenated` tells.
+    /// TextKit 2 measures such a line with the mark where it draws it, as
+    /// [`Self::build_portions`] describes.
     fn checked_line_start(
         &self,
         text: &str,
