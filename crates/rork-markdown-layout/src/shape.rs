@@ -840,7 +840,7 @@ fn shape_buffer(
 struct Placement {
     matrix: FontMatrix,
     /// Points to a font unit.
-    scale: f32,
+    scale: f64,
     /// The subunits that each advance with a width grows by.
     tracking: i32,
     /// The drawn size in points and the subunits to an em, when each advance rounds to a whole
@@ -856,7 +856,7 @@ impl Placement {
         let drawn_size = instance.drawn_size();
         Self {
             matrix: instance.matrix,
-            scale: narrow(drawn_size) / f32::from(units_per_em),
+            scale: drawn_size / f64::from(units_per_em),
             tracking: instance.emoji_tracking() * SUBUNITS,
             whole_points: instance
                 .enlarges_small_emoji
@@ -1733,14 +1733,12 @@ fn character_glyphs(font: &Font, character: char, decomposing: bool) -> Vec<u16>
 const SUBUNITS: i32 = 256;
 
 /// Converts a distance in subunits, [`SUBUNITS`] to a font unit, to points, with `scale` points
-/// to a font unit.
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "an advance or offset of up to 65,535 font units stays below 2^24 subunits, where f32 \
-              is exact"
-)]
-fn points(subunits: i32, scale: f32) -> f32 {
-    subunits as f32 / SUBUNITS as f32 * scale
+/// to a font unit, and rounds only the result to `f32`. Core Text scales in `f64`, as observed on
+/// macOS 27.0.1 (2026-12-18). A scale rounded to `f32` first would turn 556 units of a 1,000-unit
+/// em at 17 points into 9.4520006 points instead of the `f32` nearest 9.452, a millionth of a
+/// point more, and enough to push text that exactly fills a line past it.
+fn points(subunits: i32, scale: f64) -> f32 {
+    narrow(f64::from(subunits) / f64::from(SUBUNITS) * scale)
 }
 
 /// The character map that shaping reads, which is the one that [`Font::glyph`] reads.

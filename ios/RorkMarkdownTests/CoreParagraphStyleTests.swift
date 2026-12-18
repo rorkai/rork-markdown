@@ -17,7 +17,20 @@ struct ParagraphStyleSample: CustomTestStringConvertible, Sendable {
     var tabStops: [CGFloat]?
     var defaultTabInterval: CGFloat = 0
 
+    /// The PostScript name of the font that both engines lay the sample out in at 17 points, or
+    /// nil for the system font.
+    var fontName: String?
+
     var testDescription: String { name }
+
+    /// The font that both engines lay the sample out in, or nil when the system lacks the named
+    /// font.
+    var font: UIFont? {
+        guard let fontName else {
+            return .systemFont(ofSize: 17)
+        }
+        return UIFont(name: fontName, size: 17)
+    }
 
     static let all: [ParagraphStyleSample] = [
         ParagraphStyleSample(
@@ -241,6 +254,16 @@ struct ParagraphStyleSample: CustomTestStringConvertible, Sendable {
             text: "a\te\u{301}\t\u{1F44D}\u{1F3FD} x",
             width: 300
         ),
+        ParagraphStyleSample(
+            name:
+                "text after a tab that exactly fills the width in a font with 1,000 units to the em",
+            text: "a\tnil",
+            width: 49,
+            firstLineHeadIndent: 12,
+            headIndent: 12,
+            tabStops: [20, 40],
+            fontName: "HelveticaNeue"
+        ),
     ]
 
     /// The paragraph style that TextKit lays the sample out with, which breaks lines with the
@@ -317,8 +340,8 @@ private func characterRange(in text: String, at offset: Int) -> Range<Int> {
     return offset..<text.index(after: start).utf16Offset(in: text)
 }
 
-/// Lays the sample out with TextKit 2 in the system font at 17 points.
-private func textKitLines(_ sample: ParagraphStyleSample) -> [LaidOutLine] {
+/// Lays the sample out with TextKit 2 in `font`.
+private func textKitLines(_ sample: ParagraphStyleSample, font: UIFont) -> [LaidOutLine] {
     let storage = NSTextContentStorage()
     let layoutManager = NSTextLayoutManager()
     storage.addTextLayoutManager(layoutManager)
@@ -327,7 +350,7 @@ private func textKitLines(_ sample: ParagraphStyleSample) -> [LaidOutLine] {
     layoutManager.textContainer = container
     storage.attributedString = NSAttributedString(
         string: sample.text,
-        attributes: [.font: UIFont.systemFont(ofSize: 17), .paragraphStyle: sample.paragraphStyle]
+        attributes: [.font: font, .paragraphStyle: sample.paragraphStyle]
     )
     layoutManager.ensureLayout(for: layoutManager.documentRange)
     let start = layoutManager.documentRange.location
@@ -364,10 +387,10 @@ private func textKitLines(_ sample: ParagraphStyleSample) -> [LaidOutLine] {
     }
 }
 
-/// Lays the sample out with the core in the system font at 17 points.
-private func coreLines(_ sample: ParagraphStyleSample) throws -> [LaidOutLine] {
+/// Lays the sample out with the core in `font`.
+private func coreLines(_ sample: ParagraphStyleSample, font: UIFont) throws -> [LaidOutLine] {
     let state = try CoreFontState()
-    let instance = try state.add(UIFont.systemFont(ofSize: 17))
+    let instance = try state.add(font)
     let displayList = try state.displayList(
         for: sample.text,
         runs: [
@@ -404,8 +427,9 @@ private func coreLines(_ sample: ParagraphStyleSample) throws -> [LaidOutLine] {
     arguments: ParagraphStyleSample.all
 )
 func indentsAndTabStopsPlaceTextAsTextKitDoes(sample: ParagraphStyleSample) throws {
-    let expected = textKitLines(sample)
-    let lines = try coreLines(sample)
+    let font = try #require(sample.font)
+    let expected = textKitLines(sample, font: font)
+    let lines = try coreLines(sample, font: font)
     #expect(lines.map(\.range) == expected.map(\.range))
     var mismatches: [String] = []
     for (line, textKit) in zip(lines, expected) where line.range == textKit.range {

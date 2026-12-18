@@ -2987,6 +2987,26 @@ fn the_rest_of_a_paragraph_fits_on_one_line_with_its_tab_stops_measured_from_the
 }
 
 #[test]
+fn text_that_exactly_fills_the_width_after_a_tab_stays_on_one_line_at_a_size_with_an_inexact_scale()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [FontInstance {
+        point_size: 17.0,
+        ..TestFont::new(&[("a", 537), ("n", 556), ("il", 222)]).instance()?
+    }];
+    let text = "a\tnil";
+    let stops = natural_stops(&[20.0, 40.0]);
+    let style = ParagraphStyle {
+        first_line_head_indent: 12.0,
+        head_indent: 12.0,
+        tab_stops: &stops,
+        ..width(49.0)
+    };
+    let groups = laid_out(text, &one_run(text), &fonts, &style)?;
+    assert_eq!(line_ranges(&groups), [(0, 5)]);
+    Ok(())
+}
+
+#[test]
 fn tabs_at_the_end_of_a_paragraph_hang_only_when_it_fits_with_stops_from_the_left_edge_of_the_width()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [latin_and_hebrew()?];
