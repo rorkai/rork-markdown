@@ -272,10 +272,25 @@ package final class StripCache {
     /// including those that failed.
     private var finishedRenders = 0
 
+    /// Draws a strip's content, or returns `nil` if it fails.
+    ///
+    /// The cache calls it on the main actor in the order that it starts strips.
+    private let drawStrip: @MainActor (StripContent) async -> StripImage?
+
     /// Creates an empty cache without a budget.
     ///
     /// The cache keeps every strip until ``fitBudget(toScreen:scale:)`` sets a budget.
-    package init() {}
+    ///
+    /// - Parameter drawStrip: Draws a strip's content, or returns `nil` if it fails. The default
+    ///   draws with the shared strip renderer. A test passes its own to decide when each strip
+    ///   finishes.
+    package init(
+        drawStrip: @escaping @MainActor (StripContent) async -> StripImage? = { content in
+            await StripRenderer.shared?.render(content)
+        }
+    ) {
+        self.drawStrip = drawStrip
+    }
 
     /// Returns how far ahead of the visible area views draw at a scroll speed, in points.
     ///
@@ -627,7 +642,7 @@ package final class StripCache {
             }
             rendersInFlight += 1
             Task {
-                let image = await StripRenderer.shared?.render(next.content)
+                let image = await drawStrip(next.content)
                 finish(next, image: image)
             }
         }
