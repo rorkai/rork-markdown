@@ -1809,7 +1809,7 @@ impl Typesetter {
             fonts,
             start..end,
             (
-                self.checked_line_start(start, content_end, hyphenated),
+                self.checked_line_start(text, fonts, (start, content_end), hyphenated),
                 hyphenated.then_some(end),
             ),
             hyphenated,
@@ -1827,13 +1827,29 @@ impl Typesetter {
     }
 
     /// Returns `start` as the start of the line from there that a check measures, when the line
-    /// starts inside a grapheme cluster and either holds a tab before `content_end` or draws a
+    /// starts inside a grapheme cluster with a mark that [`shape::leading_mark`] finds there in
+    /// the font of the item at `start`, and either holds a tab before `content_end` or draws a
     /// hyphen at a soft hyphen, as `hyphenated` tells, or else `None`. TextKit 2 measures such a
-    /// line with a mark at its start where it draws it, as [`Self::build_portions`] describes.
-    fn checked_line_start(&self, start: u32, content_end: u32, hyphenated: bool) -> Option<u32> {
+    /// line with the mark where it draws it, as [`Self::build_portions`] describes.
+    fn checked_line_start(
+        &self,
+        text: &str,
+        fonts: &[FontInstance],
+        (start, content_end): (u32, u32),
+        hyphenated: bool,
+    ) -> Option<u32> {
+        if self.analysis.is_grapheme_boundary(start) {
+            return None;
+        }
         let tab = self.tabs[self.tabs.partition_point(|&tab| tab < start)..].first();
-        let holds_tab = tab.is_some_and(|&tab| tab < content_end);
-        ((hyphenated || holds_tab) && !self.analysis.is_grapheme_boundary(start)).then_some(start)
+        if !hyphenated && tab.is_none_or(|&tab| tab >= content_end) {
+            return None;
+        }
+        let item = self
+            .items
+            .get(self.items.partition_point(|item| item.range.end <= start))?;
+        let font = &fonts[usize::from(item.font)].font;
+        shape::leading_mark(font, &text[index(start)..]).map(|_| start)
     }
 
     /// Returns the advance of the hyphen that the line from `start` to `end` draws at a soft
@@ -1885,7 +1901,9 @@ impl Typesetter {
         let hyphenates = self.hyphenates(text, start, end);
         let hyphen_places_mark = hyphenates && self.hyphen_places_mark(text, fonts, start, end);
         let drawn = hyphenates && !drops_hyphen;
-        let moves_start = self.checked_line_start(start, content_end, drawn).is_some();
+        let moves_start = self
+            .checked_line_start(text, fonts, (start, content_end), drawn)
+            .is_some();
         let measured = if fits_width(measure.width, width) {
             Measured::Fits
         } else {
@@ -2811,8 +2829,9 @@ impl Typesetter {
     /// 42 points wide `"abcd \u{301}abc\tx"` breaks before the tab. TextKit 2 does all of this on
     /// macOS 27.0.1 (2026-12-18). So the checks pass the start of a line that starts inside a
     /// grapheme cluster only for such a line, as [`Self::checked_line_start`] tells, while
-    /// [`Self::write_line`] passes it for every line, and the part of the item there is always
-    /// shaped again.
+    /// [`Self::write_line`] passes it for every line. The parts of the items from that start
+    /// through the mark that [`shape::leading_mark`] finds there are always shaped again, so the
+    /// mark moves even where the text's glyphs can be cut before it, as before U+200C or U+2066.
     fn build_portions(
         &mut self,
         text: &str,
@@ -2826,6 +2845,11 @@ impl Typesetter {
         let first = self
             .items
             .partition_point(|item| item.range.end <= range.start);
+        let mark_end = line_start.and_then(|line_start| {
+            let font = &fonts[usize::from(self.items.get(first)?.font)].font;
+            shape::leading_mark(font, &text[index(line_start)..])
+                .map(|(offset, mark, _)| line_start + offset_of(offset + mark.len_utf8()))
+        });
         for index in first..self.items.len() {
             let item = &self.items[index];
             if item.range.start >= range.end {
@@ -2834,6 +2858,7 @@ impl Typesetter {
             let start = item.range.start.max(range.start);
             let end = item.range.end.min(range.end);
             let reshape = line_start == Some(start)
+                || mark_end.is_some_and(|mark_end| start < mark_end)
                 || (start > item.range.start && !self.is_safe(start))
                 || (end < item.range.end && !self.is_safe(end))
                 || (end == item.range.end

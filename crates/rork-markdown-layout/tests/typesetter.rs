@@ -1579,7 +1579,8 @@ fn a_mark_that_starts_a_line_after_a_space_moves_once_the_line_ends()
 /// TextKit 2 measures a line that starts with a mark after a space and holds a tab or draws a
 /// hyphen with the mark moved, so in Arial at 17 points `"ab \u{301}ab\u{AD}cd"` draws no hyphen
 /// at 25 points wide and `"abcd \u{301}abc\tx"` breaks before the tab at 42 points wide, as on
-/// macOS 27.0.1 (2026-12-18).
+/// macOS 27.0.1 (2026-12-18). A long line that starts at U+200C after a space, with no mark to
+/// move, still fits as a plain line though it holds a tab.
 #[test]
 fn a_mark_that_starts_a_line_after_a_space_counts_where_the_line_holds_a_tab_or_a_hyphen()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1589,6 +1590,7 @@ fn a_mark_that_starts_a_line_after_a_space_counts_where_the_line_holds_a_tab_or_
         (" ", 250),
         ("b", 450),
         ("\u{2010}", 250),
+        ("W", 1_600),
     ])
     .outline(1, (-300, -100), (500, 700))
     .instance()?];
@@ -1597,13 +1599,17 @@ fn a_mark_that_starts_a_line_after_a_space_counts_where_the_line_holds_a_tab_or_
     let text = "aaaaa \u{301}bbbbbb\tb";
     let groups = laid_out(text, &one_run(text), &fonts, &width(40.0))?;
     assert_eq!(line_ranges(&groups), [(0, 6), (6, 7), (13, 2)]);
+    let text = format!("{} \u{200C}ab\t{}a", "W".repeat(47), "a ".repeat(83));
+    let groups = laid_out(&text, &one_run(&text), &fonts, &width(760.0))?;
+    assert_eq!(line_ranges(&groups), [(0, 48), (48, 171)]);
     Ok(())
 }
 
 /// In a font with a `GPOS` table, as in Arial, shaping can cut the text's glyphs right before
-/// U+200C inside a grapheme cluster. A mark after it still moves on a line that starts there, so
-/// the line keeps its place whatever text follows it, as Arial's `"ab \u{200C}\u{301}aT"` keeps
-/// its second line at 17 points and 24 points wide in TextKit 2 on macOS 27.0.1 (2026-12-18).
+/// U+200C inside a grapheme cluster, and U+2066 after it puts the mark in an item of its own. The
+/// mark still moves on a line that starts there, so the line keeps its place whatever text follows
+/// it, as Arial's `"ab \u{200C}\u{301}aT"` and `"ab \u{200C}\u{2066}\u{301}aT"` keep their second
+/// lines at 17 points and 24 points wide in TextKit 2 on macOS 27.0.1 (2026-12-18).
 #[test]
 fn a_mark_that_starts_a_line_inside_a_cluster_moves_where_shaping_can_cut_before_it()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1611,9 +1617,15 @@ fn a_mark_that_starts_a_line_inside_a_cluster_moves_where_shaping_can_cut_before
         .outline(1, (-300, -100), (500, 700))
         .table(*b"GPOS", moving(2, 0))
         .instance()?];
-    for text in ["a \u{200C}\u{301}aa", "a \u{200C}\u{301}aa a"] {
+    for text in [
+        "a \u{200C}\u{301}aa",
+        "a \u{200C}\u{301}aa a",
+        "a \u{200C}\u{2066}\u{301}aa",
+        "a \u{200C}\u{2066}\u{301}aa a",
+    ] {
         let lines = placements_in(text, &one_run(text), &fonts, &width(12.0))?;
-        assert_eq!(lines[1].1[1..3], [(1, 3.0), (2, 3.0)]);
+        assert_eq!(lines[1].0, 13.0);
+        assert!(lines[1].1.contains(&(1, 3.0)));
     }
     Ok(())
 }
