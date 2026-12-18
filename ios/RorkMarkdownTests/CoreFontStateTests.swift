@@ -19,7 +19,26 @@ struct ShapingSample: CustomTestStringConvertible, Sendable {
                 font: { UIFont.systemFont(ofSize: size) },
                 text: "Quick brown foxes jump over 0123456789 lazy dogs."
             )
+        }
+        + [9, 12, 17, 20, 32, 55].map { (size: CGFloat) in
+            ShapingSample(
+                name: "the emoji font after the system font at \(Int(size)) points",
+                font: {
+                    CTFontCreateForString(
+                        UIFont.systemFont(ofSize: size),
+                        "\u{1F600}" as CFString,
+                        CFRange(location: 0, length: 2)
+                    )
+                },
+                text: "\u{1F44D}\u{1F3FD}\u{1F600}\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"
+                    + "\u{1F1EF}\u{1F1F5}\u{2764}\u{FE0F}"
+            )
         } + [
+            ShapingSample(
+                name: "Apple Color Emoji by name at 17 points",
+                font: { UIFont(name: "AppleColorEmoji", size: 17) ?? .systemFont(ofSize: 17) },
+                text: "\u{1F44D}\u{1F3FD}\u{1F600}\u{2764}\u{FE0F}"
+            ),
             ShapingSample(
                 name: "the bold system font",
                 font: { UIFont.systemFont(ofSize: 17, weight: .bold) },
@@ -481,6 +500,30 @@ private func expectCoreShapesLikeCoreText(_ font: CTFont, _ text: String) throws
 )
 func providerShapesLikeCoreText(sample: ShapingSample) throws {
     try expectCoreShapesLikeCoreText(sample.font(), sample.text)
+}
+
+@Test("A face created from the data of the emoji font's file shapes like Core Text")
+func emojiFaceFromItsDataShapesLikeCoreText() throws {
+    let installed = CTFontCreateForString(
+        UIFont.systemFont(ofSize: 17),
+        "\u{1F600}" as CFString,
+        CFRange(location: 0, length: 2)
+    )
+    let name = CTFontCopyPostScriptName(installed) as String
+    let url = try #require(CTFontCopyAttribute(installed, kCTFontURLAttribute) as? URL)
+    let descriptors = try #require(
+        CTFontManagerCreateFontDescriptorsFromData(try Data(contentsOf: url) as CFData)
+            as? [CTFontDescriptor]
+    )
+    let descriptor = try #require(
+        descriptors.first {
+            CTFontDescriptorCopyAttribute($0, kCTFontNameAttribute) as? String == name
+        }
+    )
+    try expectCoreShapesLikeCoreText(
+        CTFontCreateWithFontDescriptor(descriptor, 17, nil),
+        "\u{1F44D}\u{1F3FD}\u{1F600}\u{2764}\u{FE0F}"
+    )
 }
 
 @Test(

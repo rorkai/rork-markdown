@@ -84,9 +84,10 @@
 //! keeps the rest of its space below the baseline. In STIX Two Text at 20 points, with 15 points
 //! above the baseline, a descent of 5 and a line gap of 5, a line is 30 points high under a minimum
 //! of 25. TextKit 2 stacks lines this way for most fonts, but it gives some fonts more height, such
-//! as Helvetica and Times. Core Text also scales the metrics and advances of Apple Color Emoji
-//! below 28 points, and from 28 points it sizes that font 0.0001 point larger, so an ascent of 28.5
-//! points rounds up. The layout does none of this.
+//! as Helvetica and Times. Core Text also enlarges the ascent and descent of the `AppleColorEmoji`
+//! face below 24 points, and from 28 points it sizes that font 0.0001 point larger, so an ascent of
+//! 28.5 points rounds up. The layout does neither. It does draw and advance the emoji of an
+//! instance whose `enlarges_small_emoji` is set as Core Text does, as `docs/TextEngine.md` says.
 //!
 //! A line that holds more than the characters that end it takes no metrics from their fonts, as
 //! in TextKit 2. Text that ends with a line end ends with an empty line. A line feed, a carriage
@@ -238,7 +239,7 @@ use crate::fallback::{
 use crate::font::Font;
 use crate::shape::{
     self, FontInstance, FontMatrix, LineProperties, SegmentProperties, ShapedGlyph,
-    TextBeforeFontRun,
+    TextBeforeFontRun, decimal, narrow,
 };
 
 /// A stretch of a paragraph's text that has one font instance and one text style.
@@ -4707,7 +4708,10 @@ fn glyph_info(
                     Some(transformed_height(
                         matrix,
                         [extents.x_bearing, extents.x_bearing + extents.width],
-                        [extents.y_bearing - extents.height, extents.y_bearing],
+                        instance.drawn_heights(
+                            [extents.y_bearing - extents.height, extents.y_bearing],
+                            bitmap,
+                        ),
                         scale,
                     ))
                 }
@@ -5272,33 +5276,6 @@ fn is_right_to_left(level: u8) -> bool {
 fn fits_width(advance: f64, width: f32) -> bool {
     advance.abs() - FIT_TOLERANCE <= f64::from(width)
 }
-
-/// Converts a position in points to the `f32` that the display list holds.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "a position past f32's range becomes infinite, which the layout reports as an error"
-)]
-fn narrow(value: f64) -> f32 {
-    value as f32
-}
-
-/// Returns the `f64` nearest the shortest decimal that rounds to `value`, or `value` itself when no
-/// decimal with at most 15 digits after the point does.
-///
-/// A host holds a font's size and matrix as `CGFloat`, and the C ABI narrows them to `f32`. The
-/// shortest decimal is the value that the host most likely set, such as 0.9 for a d of 0.9.
-fn decimal(value: f32) -> f64 {
-    let wide = f64::from(value);
-    POWERS_OF_TEN
-        .iter()
-        .map(|scale| (wide * scale).round() / scale)
-        .find(|candidate| narrow(*candidate).to_bits() == value.to_bits())
-        .unwrap_or(wide)
-}
-
-const POWERS_OF_TEN: [f64; 16] = [
-    1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
-];
 
 /// Converts a font unit value to `f32`.
 #[expect(

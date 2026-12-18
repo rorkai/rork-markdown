@@ -13,8 +13,6 @@ mod text;
 use std::collections::HashMap;
 use std::ops::Range;
 
-use icu_properties::CodePointMapData;
-use icu_properties::props::GeneralCategory;
 use read_fonts::tables::math::{MathConstant, StretchAxis};
 use rork_markdown_math::{
     Accent, Atom, Class, Dimension, Formula, Item, ItemKind, Limits, MathList, Mode, Nucleus,
@@ -619,10 +617,7 @@ impl Typesetter<'_> {
 
     /// Typesets `text`, one character and any marks on it, shaped with `feature` besides the `ssty`
     /// alternate of `size`, in a box as `XeTeX`'s `char_box` makes one for a math character. A
-    /// combining mark that shaping moves sits at its origin in a box of its own advance instead.
-    /// Shaping moves a mark that starts the text right until its ink starts at the pen, as Core
-    /// Text does at the start of a line, and it leaves a mark without ink, such as U+034F, in place
-    /// with no advance.
+    /// combining mark that starts the text stays where the font puts it, as `XeTeX` leaves it.
     fn character(
         &mut self,
         text: &str,
@@ -630,15 +625,7 @@ impl Typesetter<'_> {
         size: MathSize,
         feature: Option<Feature>,
     ) -> Result<MathBox, Error> {
-        let mut character = self.text(text, &[(0, source)], size, feature, false)?;
-        if let Some(placed) = character.math_glyph()
-            && placed.x != 0.0
-            && text.chars().next().is_some_and(is_combining_mark)
-        {
-            let glyph = placed.glyph.id;
-            self.set_glyph(&mut character, glyph, size);
-        }
-        Ok(character)
+        self.text(text, &[(0, source)], size, feature, false)
     }
 
     /// Returns the box of the glyph that the font's character map gives `character`, without
@@ -1049,6 +1036,7 @@ impl Typesetter<'_> {
                 }))
                 .collect(),
             matrix: FontMatrix::IDENTITY,
+            enlarges_small_emoji: false,
         };
         let properties = SegmentProperties {
             direction: WritingDirection::LeftToRight,
@@ -1057,7 +1045,7 @@ impl Typesetter<'_> {
             font_run_start: 0,
             style_run_start: 0,
             font_run_follows_mark: false,
-            text_starts_line: true,
+            text_starts_line: false,
         };
         self.shaped.clear();
         shape::shape(
@@ -1154,14 +1142,6 @@ fn script_style(style: Style) -> Style {
         Style::Display | Style::Text => Style::Script,
         Style::Script | Style::ScriptScript => Style::ScriptScript,
     }
-}
-
-/// Returns whether `character` is a nonspacing or enclosing mark.
-fn is_combining_mark(character: char) -> bool {
-    matches!(
-        CodePointMapData::<GeneralCategory>::new().get(character),
-        GeneralCategory::NonspacingMark | GeneralCategory::EnclosingMark
-    )
 }
 
 /// Returns whether an item is a prime without scripts, as `'` makes, crossed out or not, as the
