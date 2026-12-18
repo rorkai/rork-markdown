@@ -838,11 +838,13 @@ RmdStatus rmd_font_state_create(RmdFontState **out_state);
  * reads the map. The ranges can come in any order and overlap. A count of 0 leaves the character
  * map alone to decide, so an empty set is one range that holds no code point.
  *
- * `enlarges_small_emoji` tells that the platform enlarges the font's small emoji, as Core Text
- * enlarges those of the installed Apple Color Emoji faces but not those of a copy of the same
- * font loaded from a file. The core then lays out the font's glyphs at the size that Core Text
- * draws them at, adds the tracking of the font's `trak` table to each advance and rounds the
- * advance to a whole point, as the layout crate's `FontInstance` describes.
+ * `enlarges_small_emoji` tells that the platform enlarges the small emoji of this instance. Core
+ * Text enlarges those of the installed Apple Color Emoji faces, and on the iOS 27.2 simulator
+ * those of a face that it creates from their data, but on macOS 27.0.1 not those of a face that
+ * it creates from the same file (2026-12-18), so the platform measures the instance it passes.
+ * The core then lays out the font's glyphs at the size that Core Text draws them at, adds the
+ * tracking of the font's `trak` table to each advance that is not zero and rounds the advance to
+ * a whole point, as the layout crate's `FontInstance` describes.
  *
  * Shaping applies the features after its own defaults. As Core Text does in horizontal text, it
  * ignores `falt` and most features for vertical text only, such as `vert`. As Core Text does,
