@@ -183,7 +183,7 @@ struct Scenario {
         while index + 1 < arguments.endIndex {
             switch arguments[index] {
             case "-seconds":
-                seconds = Double(arguments[index + 1]) ?? seconds
+                seconds = Double(arguments[index + 1]).flatMap { $0 > 0 ? $0 : nil } ?? seconds
             case "-highlight":
                 highlightsCode = arguments[index + 1] == "1"
             case "-code-lines":

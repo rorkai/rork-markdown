@@ -325,10 +325,11 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
     }
 
     /// Ends the selection if the reply removed its text or changed the text before either of its
-    /// ends, and otherwise asks UIKit to place the selection where the reply's text now is.
+    /// ends, and otherwise keeps it on the same text of the reply's latest layout.
     ///
     /// If new text joined a selection's end to the character after it, such as a skin tone
-    /// after an emoji, the selection grows to cover the whole character.
+    /// after an emoji, the selection grows to cover the whole character. The view asks UIKit to
+    /// draw the selection again once it shows the latest layout.
     func selectionDidMove() {
         guard let selection else {
             return
@@ -346,7 +347,6 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
         } else {
             holdSelectedUnitTexts()
         }
-        updateSelectionDisplay()
     }
 
     /// Asks UIKit to draw the selection again, with the rectangles it gets next.

@@ -128,10 +128,11 @@ public import CoreGraphics
     ///
     /// The height is an estimate before the first layout and while blocks wait for layout work
     /// off the main thread. A long text that a parse off the main thread reads also keeps an
-    /// estimate until the parse ends. Each change of the height reports through
-    /// ``layoutChangeHandler``.
+    /// estimate until the parse ends. While a view waits for the strips of a change, the height
+    /// is that of the layout the view shows, and it changes once the view shows the new layout.
+    /// Each change of the height reports through ``layoutChangeHandler``.
     public var isHeightEstimated: Bool {
-        reply.layout.isHeightEstimated
+        reply.layout.isHeightEstimated || reply.layout.shownHeight != reply.layout.height
     }
 
     /// Lays out on the main actor the units in a rectangle of the document that still need it.

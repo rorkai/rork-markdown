@@ -68,6 +68,10 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// The number of times that the run has changed its text size or its appearance.
     private var restyles = 0
 
+    /// The value of `CACurrentMediaTime()` at which a frame of the run posts the memory warning
+    /// that follows a switch of appearance, or `nil` if none is due.
+    private var memoryWarningTime: CFTimeInterval?
+
     /// The phase that `relayout-markers` runs, or `nil` before its first phase.
     private var markerPhase: MarkerPhase?
 
@@ -109,6 +113,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        StripCache.shared.recordsWaitDurations = true
         view.backgroundColor = .systemBackground
         collectionView.backgroundColor = .systemBackground
         collectionView.register(MessageCell.self, forCellWithReuseIdentifier: "message")
@@ -433,6 +438,13 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     private func frame(_ link: CADisplayLink) {
         let scenario = scenarios[current]
         let elapsed = link.timestamp - startTime
+        if let time = memoryWarningTime, link.timestamp >= time {
+            memoryWarningTime = nil
+            NotificationCenter.default.post(
+                name: UIApplication.didReceiveMemoryWarningNotification,
+                object: UIApplication.shared
+            )
+        }
         if stripsAfterWarmUp == nil, elapsed >= Self.warmUp {
             stripsAfterWarmUp = StripCache.shared.statistics
         }
@@ -694,19 +706,13 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// Switches the text size of `restyle-long` or the appearance of `dark-mode-transcript`.
     ///
     /// An odd step shows the larger text or dark mode, and an even step goes back. Half an
-    /// interval after a switch of appearance, the run posts a memory warning, which drops the
-    /// strips that no layer shows. Each switch then draws the strips of its appearance again, as
-    /// the first switch of a session does.
+    /// interval after a switch of appearance, the frame of the run posts a memory warning, which
+    /// drops the strips that no layer shows. Each switch then draws the strips of its appearance
+    /// again, as the first switch of a session does.
     private func restyle(_ kind: Scenario.Kind, step: Int) {
         if kind == .darkModeTranscript {
             overrideUserInterfaceStyle = step.isMultiple(of: 2) ? .light : .dark
-            Task {
-                try? await Task.sleep(for: .seconds(Scenario.restyleInterval / 2))
-                NotificationCenter.default.post(
-                    name: UIApplication.didReceiveMemoryWarningNotification,
-                    object: UIApplication.shared
-                )
-            }
+            memoryWarningTime = CACurrentMediaTime() + Scenario.restyleInterval / 2
             return
         }
         var environment = EnvironmentValues()
@@ -950,6 +956,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     }
 
     private func finish() {
+        memoryWarningTime = nil
         updateTimer?.invalidate()
         updateTimer = nil
         meter.onFrame = nil

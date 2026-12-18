@@ -148,6 +148,9 @@ package final class MarkdownSurfaceView: UIView {
 
     /// The heights around the visible area in which every strip was ready in the last layout pass
     /// that drew with strips.
+    ///
+    /// The range is empty if no strip of the reply was visible in that pass, so that a scroll
+    /// that then shows any of the reply's text ends a wait for strips.
     private var stripsReadyHeights: Range<CGFloat> = 0..<0
 
     /// Whether the view lays out the reply or updates its layers, so that a change of the reply
@@ -376,6 +379,9 @@ package final class MarkdownSurfaceView: UIView {
     /// If it is `nil`, the views read only what their hosting controllers get from traits.
     private var rendererEnvironment: EnvironmentValues?
 
+    /// Whether ``rendererEnvironment`` changed since the views of renderers that exist got it.
+    private var hasEnvironmentToShow = false
+
     /// The queue that draws the tiles near the visible area and makes and measures the views of
     /// renderers there, in the main thread's spare time.
     package var spareTimeQueue = SpareTimeQueue.main
@@ -511,6 +517,7 @@ package final class MarkdownSurfaceView: UIView {
             showLatestLayout()
             updateTiles()
             showLatestLayout()
+            showRendererEnvironment()
         }
         if let reply, window != nil, reply.waitsForFirstScreen {
             prepareCodeViews(for: reply)
@@ -576,12 +583,43 @@ package final class MarkdownSurfaceView: UIView {
         guard gestureRecognizer === linkTap else {
             return super.gestureRecognizerShouldBegin(gestureRecognizer)
         }
-        return reply?.link(at: gestureRecognizer.location(in: self)) != nil
+        return link(at: gestureRecognizer.location(in: self)) != nil
     }
 
     @objc private func openTappedLink(_ recognizer: UITapGestureRecognizer) {
-        if let link = reply?.link(at: recognizer.location(in: self)) {
+        if let link = link(at: recognizer.location(in: self)) {
             onOpenLink?(link.destination)
+        }
+    }
+
+    /// Returns the link that the reader sees at a point of the view.
+    ///
+    /// While the view waits for the strips of the reply's latest layout, its layers show an
+    /// earlier layout. A link of the latest layout then counts only if a shown strip draws the
+    /// link's unit where the latest layout places it, so that a tap never opens a link that has
+    /// not appeared yet.
+    ///
+    /// - Parameter point: The point in the view's coordinates.
+    /// - Returns: The link whose text the reader sees at the point, or `nil` if there is none.
+    package func link(at point: CGPoint) -> LinkArea? {
+        guard let reply else {
+            return nil
+        }
+        guard stripWaitStart != nil else {
+            return reply.link(at: point)
+        }
+        let pixel = 1 / max(1, traitCollection.displayScale)
+        return reply.link(at: point) { unit in
+            self.stripLayers.values.contains { strip in
+                guard !strip.isHidden, strip.frame.contains(point),
+                    let units = strip.signature?.units
+                else {
+                    return false
+                }
+                return units.contains { shown in
+                    shown.serial == unit.serial && abs(strip.top + shown.top - unit.top) <= pixel
+                }
+            }
         }
     }
 
@@ -592,13 +630,13 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// If the strips of the new layout near the visible area are not ready, the view keeps
     /// showing the layout it shows, as ``updateStripWait()`` describes. The height it reports,
-    /// the selection and the scroll that keeps the visible text in place then wait with it.
+    /// the code cards, the selection that UIKit draws and the scroll that keeps the visible text
+    /// in place then wait with it. The selection itself moves with its text at once, so that a
+    /// copy during the wait copies the text that the selection covers.
     private func replyDidChange(anchorShift: CGFloat) {
-        if let reply, reply.resets != codeBlockResets {
-            forgetCodeBlocks()
-        }
         cachedElements = nil
         setNeedsLayout()
+        selectionDidMove()
         if keepsVisibleContentInPlace, let scrollView {
             let offset = scrollView.contentOffset.y
             switch pendingScroll {
@@ -639,9 +677,10 @@ package final class MarkdownSurfaceView: UIView {
     /// Lays out the visible part of the reply where it has only estimated heights.
     ///
     /// While the view waits for strips, it lays out the part that will be visible once it shows
-    /// the latest layout, and leaves the anchor where it is. The reply reports the height of the
-    /// shown layout meanwhile, so that a host resizes only once the view has chosen to show the
-    /// new layout or to wait for its strips.
+    /// the latest layout, and leaves the anchor where it is. If the view draws with strips, the
+    /// reply reports the height of the shown layout meanwhile, so that a host resizes only once
+    /// the view has chosen to show the new layout or to wait for its strips. A view that draws
+    /// only tiles never waits, so its reply reports each new height at once.
     private func layOutVisibleArea() {
         guard let reply, window != nil else {
             return
@@ -651,7 +690,7 @@ package final class MarkdownSurfaceView: UIView {
         guard reply.needsLayout(in: heights) else {
             return
         }
-        if let presentation {
+        if drawsWithStrips, let presentation {
             reply.holdHeight(presentation.height, for: self)
         }
         if stripWaitStart == nil {
@@ -689,12 +728,13 @@ package final class MarkdownSurfaceView: UIView {
             return
         }
         hasUndecidedChange = false
+        let now = currentTime()
         if let end = reasonToShowLatestLayout() {
             endStripWait(end)
             return
         }
         if stripWaitStart == nil {
-            beginStripWait()
+            beginStripWait(at: now)
         }
         holdColors()
     }
@@ -856,11 +896,14 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Starts to show the layout that the layers show at its height while the strips of the
     /// latest one draw.
-    private func beginStripWait() {
+    ///
+    /// - Parameter start: The time at which the view started to decide whether to wait, before
+    ///   it asked for the strips of the latest layout.
+    private func beginStripWait(at start: CFTimeInterval) {
         guard let reply, let presentation else {
             return
         }
-        stripWaitStart = currentTime()
+        stripWaitStart = start
         reply.holdHeight(presentation.height, for: self)
         guard stripWaitLimit.isFinite else {
             return
@@ -1011,15 +1054,22 @@ package final class MarkdownSurfaceView: UIView {
         return count
     }
 
-    /// Reports what a change of the layout moved once the view shows the change: the height,
-    /// the selection and the distance that the content at the anchor moved.
+    /// Reports what a change of the layout moved once the view shows the change.
+    ///
+    /// That covers the height, the selection that UIKit draws, the code cards after a reset and
+    /// the distance that the content at the anchor moved.
     private func showLatestLayout() {
         guard hasChangeToShow else {
             return
         }
         hasChangeToShow = false
+        if let reply, reply.resets != codeBlockResets {
+            forgetCodeBlocks()
+        }
         invalidateIntrinsicContentSize()
-        selectionDidMove()
+        if selection != nil {
+            updateSelectionDisplay()
+        }
         let shift = anchorShiftDuringWait
         anchorShiftDuringWait = 0
         if shift != 0 {
@@ -1364,24 +1414,28 @@ package final class MarkdownSurfaceView: UIView {
         }
         wantedStripSignatures = wantedStripSignatures.filter { indices.contains($0.key) }
         let isVisibleAreaReady = !visibleIndices.contains { notReady.contains($0) }
-        var first = visibleIndices.lowerBound
-        while first > indices.lowerBound, !notReady.contains(first - 1) {
-            first -= 1
+        if visibleIndices.isEmpty {
+            stripsReadyHeights = 0..<0
+        } else {
+            var first = visibleIndices.lowerBound
+            while first > indices.lowerBound, !notReady.contains(first - 1) {
+                first -= 1
+            }
+            var last = visibleIndices.upperBound
+            while last < indices.upperBound, !notReady.contains(last) {
+                last += 1
+            }
+            stripsReadyHeights =
+                Self.stripTop(
+                    at: first,
+                    of: reply,
+                    scale: scale
+                )..<Self.stripTop(
+                    at: last,
+                    of: reply,
+                    scale: scale
+                )
         }
-        var last = visibleIndices.upperBound
-        while last < indices.upperBound, !notReady.contains(last) {
-            last += 1
-        }
-        stripsReadyHeights =
-            Self.stripTop(
-                at: first,
-                of: reply,
-                scale: scale
-            )..<Self.stripTop(
-                at: last,
-                of: reply,
-                scale: scale
-            )
         if drawsWithStrips {
             guard isVisibleAreaReady else {
                 for strip in stripLayers.values {
@@ -1627,7 +1681,24 @@ package final class MarkdownSurfaceView: UIView {
     /// Returns the distance from a reply's top to the top of one of its strips, on a whole
     /// pixel.
     private static func stripTop(at index: Int, of reply: ReplyLayout, scale: CGFloat) -> CGFloat {
-        round(reply.stripOrigin + CGFloat(index) * StripCache.stripHeight, scale: scale)
+        let origin = (reply.stripOrigin * scale + 0.5).rounded(.down)
+        return (origin + CGFloat(index) * StripCache.stripHeight * scale) / scale
+    }
+
+    /// Returns the distance from the top of one of a reply's strips to a height of the reply, on
+    /// a whole pixel.
+    ///
+    /// The method rounds the distance from ``ReplyLayout/stripOrigin`` half up before it
+    /// subtracts the strips above, so that two strips place a unit on the same pixel, and a unit
+    /// that moves with the origin keeps its place in each strip.
+    private static func distance(
+        to height: CGFloat,
+        fromStripAt index: Int,
+        of reply: ReplyLayout,
+        scale: CGFloat
+    ) -> CGFloat {
+        let pixels = ((height - reply.stripOrigin) * scale + 0.5).rounded(.down)
+        return (pixels - CGFloat(index) * StripCache.stripHeight * scale) / scale
     }
 
     /// How far a line's box may lie outside a strip for the strip to draw the line, in points,
@@ -1654,8 +1725,8 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Returns the lines that a strip of a reply draws, or `nil` past the reply's end.
     ///
-    /// The signature measures each unit from the strip's top before it rounds to whole pixels.
-    /// A unit that moves with ``ReplyLayout/stripOrigin`` then keeps its signature.
+    /// The signature measures each unit from ``ReplyLayout/stripOrigin`` before it rounds to
+    /// whole pixels. A unit that moves with the origin then keeps its signature.
     private static func stripPlan(
         of reply: ReplyLayout,
         index: Int,
@@ -1682,11 +1753,12 @@ package final class MarkdownSurfaceView: UIView {
                 lines = (lines?.lowerBound ?? line)..<line + 1
             }
             if let lines {
-                units.append((unit, lines, round(unit.top - start, scale: scale)))
+                let offset = distance(to: unit.top, fromStripAt: index, of: reply, scale: scale)
+                units.append((unit, lines, offset))
             }
         }
         return StripPlan(
-            top: round(start, scale: scale),
+            top: stripTop(at: index, of: reply, scale: scale),
             signature: StripSignature(
                 units: units.map {
                     StripUnit(
@@ -1989,13 +2061,26 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Gives the SwiftUI views of renderers the environment of the view that shows the reply.
     ///
-    /// New views and the views that exist already get it.
+    /// New views get it at once. The views that exist get it in the next layout pass that shows
+    /// the reply's latest layout, so that while the view waits for the strips of a change, they
+    /// keep the environment they have, such as its color scheme.
     ///
     /// - Parameter environment: The environment that the views read.
     package func setRendererEnvironment(_ environment: EnvironmentValues) {
         rendererEnvironment = environment
+        hasEnvironmentToShow = true
+        setNeedsLayout()
+    }
+
+    /// Gives the SwiftUI views of renderers that exist the environment that
+    /// ``setRendererEnvironment(_:)`` set last.
+    private func showRendererEnvironment() {
+        guard hasEnvironmentToShow, let rendererEnvironment else {
+            return
+        }
+        hasEnvironmentToShow = false
         for host in customHosts.values {
-            host.setEnvironment(environment)
+            host.setEnvironment(rendererEnvironment)
         }
     }
 
@@ -2295,9 +2380,13 @@ package final class MarkdownSurfaceView: UIView {
     /// Copies the code of a block to the general pasteboard and shows a check mark on its copy
     /// button for ``CodeBlockView/copyConfirmation``.
     ///
-    /// An empty block leaves the pasteboard as it is.
+    /// An empty block leaves the pasteboard as it is. So does every block while the view still
+    /// shows the code blocks from before the reply reset, because the id may then name another
+    /// block.
     func copyCode(of id: UInt64) {
-        guard let code = reply?.code(ofBlock: id), !code.isEmpty else {
+        guard let reply, reply.resets == codeBlockResets, let code = reply.code(ofBlock: id),
+            !code.isEmpty
+        else {
             return
         }
         UIPasteboard.general.string = code

@@ -39,7 +39,8 @@ package struct StripKey: Hashable, Sendable {
     /// The user interface idiom that resolves dynamic colors.
     package var idiom: UIUserInterfaceIdiom
 
-    /// The strip's index from the top of the reply.
+    /// The strip's index from ``ReplyLayout/stripOrigin``, which is negative for a strip above
+    /// it.
     package var index: Int
 
     /// Names a strip.
@@ -110,19 +111,20 @@ package struct StripUnit: Hashable, Sendable {
     /// The unit's serial, which changes each time the unit lays out again.
     package var serial: UInt64
 
-    /// The distance from the top of the reply to the top of the unit, in points.
+    /// The distance from the top of the strip to the top of the unit, in points on a whole
+    /// pixel, which is negative for a unit that starts above the strip.
     package var top: CGFloat
 
-    /// The heights of the reply that the unit's lines in the strip cover, in points from the
-    /// reply's top.
+    /// The heights that the unit's lines in the strip cover, in points from the strip's top.
     package var heights: Range<CGFloat>
 
     /// Describes a unit that a strip draws.
     ///
     /// - Parameters:
     ///   - serial: The unit's serial.
-    ///   - top: The distance from the top of the reply to the top of the unit, in points.
-    ///   - heights: The heights of the reply that the unit's lines in the strip cover.
+    ///   - top: The distance from the top of the strip to the top of the unit, in points.
+    ///   - heights: The heights that the unit's lines in the strip cover, in points from the
+    ///     strip's top.
     package init(serial: UInt64, top: CGFloat, heights: Range<CGFloat>) {
         self.serial = serial
         self.top = top
@@ -156,10 +158,12 @@ package final class StripCache {
         package var visibleStripWaits = 0
 
         /// How long each wait of a view for the strips of a new layout lasted, in milliseconds, in
-        /// the order that the waits ended.
+        /// the order that the waits ended, while ``StripCache/recordsWaitDurations`` is on.
         ///
-        /// While a view waits, it shows the layout before the change, so the text that the change
-        /// adds shows that much later.
+        /// A wait lasts from the change until the strips of the new layout are ready. The view
+        /// shows the new layout in the layout pass of the next frame, as it would show the change
+        /// without a wait. So a wait shorter than one frame shows the change at most one frame
+        /// later than that, and a wait shorter than two frames at most two frames later.
         package var stripWaitMilliseconds: [Double] = []
 
         /// The waits for strips that ended at ``MarkdownSurfaceView/stripWaitLimit``.
@@ -188,6 +192,11 @@ package final class StripCache {
 
     /// What the cache did since the process started.
     package var statistics = Statistics()
+
+    /// Whether ``Statistics/stripWaitMilliseconds`` gets the length of each wait.
+    ///
+    /// It is off by default, because the list grows with every wait. A benchmark turns it on.
+    package var recordsWaitDurations = false
 
     /// Whether the strip renderer is ready to draw.
     package private(set) var isRendererReady = false
@@ -605,7 +614,9 @@ package final class StripCache {
     ///   - endedByLimit: Whether the wait ended at ``MarkdownSurfaceView/stripWaitLimit``.
     ///   - endedByScroll: Whether the wait ended because a scroll showed more than the view drew.
     package func noteStripWait(seconds: CFTimeInterval, endedByLimit: Bool, endedByScroll: Bool) {
-        statistics.stripWaitMilliseconds.append(seconds * 1_000)
+        if recordsWaitDurations {
+            statistics.stripWaitMilliseconds.append(seconds * 1_000)
+        }
         if endedByLimit {
             statistics.stripWaitsEndedByLimit += 1
         }

@@ -1400,10 +1400,17 @@ package final class ReplyLayout {
 
     /// Finds the link at a point.
     ///
-    /// - Parameter point: The point in points from the top-left corner of the reply.
+    /// - Parameters:
+    ///   - point: The point in points from the top-left corner of the reply.
+    ///   - isShown: Returns whether the reader sees a unit where the latest layout places it.
+    ///     The method skips the links of a unit for which it returns `false`.
     /// - Returns: The link whose text covers the point, or `nil` when no link does.
-    package func link(at point: CGPoint) -> LinkArea? {
-        for unit in units(in: CGRect(x: point.x, y: point.y, width: 0, height: 0)) {
+    package func link(
+        at point: CGPoint,
+        where isShown: (PlacedUnit) -> Bool = { _ in true }
+    ) -> LinkArea? {
+        for unit in units(in: CGRect(x: point.x, y: point.y, width: 0, height: 0))
+        where isShown(unit) {
             let local = CGPoint(x: point.x, y: point.y - unit.top)
             if let link = unit.layout.links.first(where: { link in
                 link.frames.contains { $0.contains(local) }
