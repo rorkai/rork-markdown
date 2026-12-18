@@ -608,6 +608,37 @@ struct StripTests {
         #expect(hosted.tileCount == 0)
     }
 
+    @Test("A paragraph that leaves its tiles keeps them until the strip that draws it is ready")
+    func paragraphLeavingTilesKeepsThemUntilItsStripIsReady() async throws {
+        try await loadStripRenderer()
+        let text = "Intro.\n\nRead [this][😀].\n\n"
+        let hosted = try await HostedSurface(
+            text: text,
+            drawsTextWithMetal: true,
+            isComplete: false
+        )
+        try #require(!hosted.surface.stripFrames.isEmpty)
+        try #require(hosted.tileCount >= 1)
+        hosted.document.update(text: text + "[😀]: https://example.com\n", isComplete: true)
+        await hosted.document.layout.laidOut()
+        hosted.surface.layoutIfNeeded()
+        #expect(hosted.surface.stripFrames.isEmpty)
+        #expect(hosted.tileCount >= 1)
+        await StripCache.shared.rendersFinished()
+        hosted.surface.layoutIfNeeded()
+        #expect(!hosted.surface.stripFrames.isEmpty)
+        #expect(hosted.tileCount == 0)
+    }
+
+    @Test("A strip at a scale that is not finite fails instead of trapping")
+    func stripAtAnInfiniteScaleFails() async throws {
+        try await loadStripRenderer()
+        let image = await StripRenderer.shared?.render(
+            emptyStrip(width: 100, height: 128, scale: .infinity)
+        )
+        #expect(image == nil)
+    }
+
     @Test("A strip with a glyph too large for the atlas fails instead of leaving the glyph out")
     func stripWithAGlyphTooLargeForTheAtlasFails() async throws {
         try await loadStripRenderer()

@@ -180,10 +180,13 @@ package final class StripRenderer {
     ///
     /// - Parameter content: What the strip draws.
     /// - Returns: The strip, or `nil` if the content's scale is not one that the glyph renderer
-    ///   draws, the strip has no pixels, or Metal could not create its texture, encode all that it
-    ///   draws or finish it.
+    ///   draws, its width does not fit a texture, its height is not finite, the strip has no
+    ///   pixels, or Metal could not create its texture, encode all that it draws or finish it.
     package func render(_ content: StripContent) async -> StripImage? {
         let scale = content.scale
+        guard Self.draws(width: content.width, scale: scale), content.height.isFinite else {
+            return nil
+        }
         let ink = glyphRenderer.horizontalInkExtent(
             of: content.runs,
             rectangles: content.rectangles,

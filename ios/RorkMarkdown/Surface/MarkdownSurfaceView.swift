@@ -118,6 +118,11 @@ package final class MarkdownSurfaceView: UIView {
     /// A strip that finishes after a later pass wanted other units for its index is not shown.
     private var wantedStripSignatures: [Int: StripSignature] = [:]
 
+    /// The IDs of the units that tiles drew beside strips in the last layout pass.
+    ///
+    /// The set is empty after a pass in which tiles drew all of the text.
+    private var tileDrawnUnitIDs: Set<ReplyUnitID> = []
+
     /// Whether strips draw the units that ``isDrawnByStrips(_:)`` accepts, instead of tiles.
     ///
     /// While it is off, the layers of ready strips stay hidden. The view turns it on in the first
@@ -612,11 +617,15 @@ package final class MarkdownSurfaceView: UIView {
         }
         updateCodeBlocks(in: area, of: reply, scale: scale)
         let stripsDraw = updateStrips(visible: visible, area: area, of: reply, scale: scale)
+        var tileUnits: Set<ReplyUnitID> = []
         var needed: Set<TileKey> = []
         var tilesOffScreen: [(tile: TileLayer, distance: CGFloat)] = []
         for unit in reply.units(in: area) {
             if stripsDraw, isDrawnByStrips(unit) {
                 continue
+            }
+            if stripsDraw {
+                tileUnits.insert(unit.id)
             }
             let unitTop = Self.round(unit.top, scale: scale)
             let host = tileHost(for: unit)
@@ -668,6 +677,7 @@ package final class MarkdownSurfaceView: UIView {
                 }
             }
         }
+        tileDrawnUnitIDs = tileUnits
         for (tile, _) in tilesOffScreen.sorted(by: { $0.distance < $1.distance }) {
             tile.waitsToDraw = true
             spareTimeQueue.add(tile)
@@ -777,6 +787,12 @@ package final class MarkdownSurfaceView: UIView {
         }
         if drawsWithStrips,
             stripsShowEarlierText(of: plans, underTilesIn: area, of: reply, scale: scale)
+                || stripsTakeUnitsFromTiles(
+                    of: plans,
+                    visible: visibleIndices,
+                    geometry: geometry,
+                    reply: reply
+                )
         {
             for strip in stripLayers.values {
                 strip.isHidden = true
@@ -857,6 +873,40 @@ package final class MarkdownSurfaceView: UIView {
         drawsWithStrips = true
         StripCache.shared.noteStripsReplacedTiles()
         return true
+    }
+
+    /// Returns whether a visible strip that is not ready yet draws a unit that tiles drew in the
+    /// last layout pass.
+    ///
+    /// Such a unit leaves its tiles in this pass, so it would go blank until its strip is ready.
+    ///
+    /// - Parameters:
+    ///   - plans: What each strip in range draws as of the reply's current layout, by index.
+    ///   - visible: The indices of the strips in the visible area.
+    ///   - geometry: The key of the view's strips, with any index.
+    ///   - reply: The reply that the view shows.
+    /// - Returns: Whether neither a layer nor the cache has the strip of a visible plan that draws
+    ///   a unit from ``tileDrawnUnitIDs``.
+    private func stripsTakeUnitsFromTiles(
+        of plans: [(index: Int, plan: StripPlan)],
+        visible: Range<Int>,
+        geometry: StripKey,
+        reply: ReplyLayout
+    ) -> Bool {
+        guard !tileDrawnUnitIDs.isEmpty else {
+            return false
+        }
+        for (index, plan) in plans
+        where visible.contains(index) && stripLayers[index]?.signature != plan.signature
+            && plan.units.contains(where: { tileDrawnUnitIDs.contains($0.unit.id) })
+        {
+            var key = geometry
+            key.index = index
+            if !StripCache.shared.contains(key, of: reply, signature: plan.signature) {
+                return true
+            }
+        }
+        return false
     }
 
     /// Returns whether a strip layer shows earlier pixels with text where tiles now draw.
