@@ -282,8 +282,8 @@ package final class GlyphRenderer {
     ///   - renderCommandEncoder: The encoder of a render pass whose attachments have the
     ///     renderer's pixel formats and sample count.
     /// - Returns: Whether the renderer encoded everything that it had to draw. It returns false
-    ///   if ``draws(atScale:)`` returns false for `scale` or if Metal could not create a vertex
-    ///   buffer, and then encodes nothing.
+    ///   if ``draws(atScale:)`` returns false for `scale` or if Metal could not create an atlas
+    ///   page for a glyph or a vertex buffer, and then encodes nothing.
     @discardableResult
     package func render(
         _ runs: [GlyphRun],
@@ -299,12 +299,16 @@ package final class GlyphRenderer {
         }
         recycleVertexBuffers()
         let frame = atlas.beginFrame(commandBuffer: commandBuffer, turn: turn)
+        let failedAllocations = atlas.failedAllocations
         var batches: [QuadBatch] = []
         appendQuads(of: rectangles, kind: .background, scale: scale, to: &batches)
         for run in runs {
             appendQuads(of: run, scale: pixelsPerPoint, in: frame, to: &batches)
         }
         appendQuads(of: rectangles, kind: .rule, scale: scale, to: &batches)
+        guard atlas.failedAllocations == failedAllocations else {
+            return false
+        }
         let count = batches.reduce(0) { $0 + $1.quads.count }
         guard count > 0 else {
             vertexBufferLength = 0

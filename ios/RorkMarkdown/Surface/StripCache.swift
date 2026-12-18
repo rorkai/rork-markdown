@@ -425,7 +425,11 @@ package final class StripCache {
             makePurgeable(image)
             return false
         }
-        if entry.rendering == signature || entry.queued?.0 == signature {
+        if entry.rendering == signature {
+            entry.queued = nil
+            return false
+        }
+        if entry.queued?.0 == signature {
             return false
         }
         if entry.rendering != nil {
@@ -433,6 +437,7 @@ package final class StripCache {
                 entry.rendering = signature
                 pendingRenders[index].signature = signature
                 pendingRenders[index].content = content()
+                pendingRenders[index].isRetry = false
             } else {
                 entry.queued = (signature, content())
             }
@@ -440,6 +445,16 @@ package final class StripCache {
         }
         render(content(), signature: signature, for: key, in: entry)
         return true
+    }
+
+    /// Removes the completion that an owner gave for a strip, so the strip no longer draws
+    /// before the strips that only a host asked for.
+    ///
+    /// - Parameters:
+    ///   - owner: The owner that asked for the strip.
+    ///   - key: The strip.
+    package func removeWaiter(_ owner: ObjectIdentifier, for key: StripKey) {
+        entries[key]?.waiters[owner] = nil
     }
 
     /// Counts a layer that starts showing a strip.

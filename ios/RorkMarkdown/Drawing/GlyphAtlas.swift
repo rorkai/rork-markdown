@@ -80,6 +80,10 @@ package final class GlyphAtlas {
     /// The number of pages the atlas has evicted since it was created.
     package private(set) var evictionCount = 0
 
+    /// The number of glyphs that ``entry(for:in:)`` had a bitmap for but could not place,
+    /// because Metal did not create a page, since the atlas was created.
+    package private(set) var failedAllocations = 0
+
     /// The bytes of the pages that hold coverage of outline glyphs.
     package private(set) var grayAllocatedSize = 0
 
@@ -293,6 +297,7 @@ package final class GlyphAtlas {
             )
         else {
             cache.noteEvicted([key])
+            failedAllocations += 1
             return nil
         }
         page.texture.replace(

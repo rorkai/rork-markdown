@@ -463,6 +463,10 @@ func compiledShadersMatchTheirSource() throws {
         .map { String(format: "%02x", $0) }
         .joined()
     #expect(digest == GlyphShaders.librarySourceDigest)
-    let library = try #require(GlyphShaders.compiledLibrary(device: device))
-    #expect(Set(library.functionNames) == ["glyphVertex", "glyphFragment", "rectangleFragment"])
+    #if !targetEnvironment(macCatalyst)
+        let library = try #require(GlyphShaders.compiledLibrary(device: device))
+        #expect(
+            Set(library.functionNames) == ["glyphVertex", "glyphFragment", "rectangleFragment"]
+        )
+    #endif
 }

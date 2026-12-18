@@ -463,6 +463,37 @@ func replacedReplyShowsNoOldStrips() async throws {
 }
 
 @MainActor
+@Test(
+    "A surface whose visible strips outgrow the cache's budget still replaces its tiles with them",
+    .timeLimit(.minutes(1))
+)
+func visibleStripsOverTheBudgetReplaceTheTiles() async throws {
+    try await loadStripRenderer()
+    let width = LayoutSample.width
+    StripCache.shared.fitBudget(toScreen: CGSize(width: width, height: 2_000), scale: 3)
+    let window = try makeWindow()
+    window.isHidden = false
+    let document = ReplyDocument(width: width, style: TextSize.standard.style)
+    let text = Array(repeating: LayoutSamples.latin, count: 60).joined(separator: "\n\n")
+    document.update(text: text, isComplete: true)
+    await document.layout.laidOut()
+    let stripCount = Int((document.layout.height / StripCache.stripHeight).rounded(.up))
+    try #require(stripCount > 40)
+    let surface = MarkdownSurfaceView(
+        frame: CGRect(x: 0, y: 0, width: width, height: document.layout.height)
+    )
+    surface.drawsTextWithMetal = true
+    surface.traitOverrides.displayScale = 3
+    window.addSubview(surface)
+    surface.reply = document.layout
+    surface.layoutIfNeeded()
+    await StripCache.shared.rendersFinished()
+    surface.layoutIfNeeded()
+    #expect(surface.stripFrames.count == stripCount)
+    #expect(countTiles(of: surface) == 0)
+}
+
+@MainActor
 private func emptyStrip(width: CGFloat, height: CGFloat, scale: CGFloat) -> StripContent {
     StripContent(
         runs: [],

@@ -120,13 +120,16 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Whether strips draw the units that ``isDrawnByStrips(_:)`` accepts, instead of tiles.
     ///
-    /// The view turns it on in the first layout pass that finds every strip of the visible area
-    /// ready, and off whenever it removes its strips.
+    /// While it is off, the layers of ready strips stay hidden. The view turns it on in the first
+    /// layout pass that finds a strip in the visible area and every strip there ready, and off
+    /// whenever it removes its strips.
     private var drawsWithStrips = false
 
     /// The frames of the layers that show strips, by the strips' indices.
+    ///
+    /// Strips that are ready while the view still draws tiles are left out.
     package var stripFrames: [Int: CGRect] {
-        stripLayers.mapValues(\.frame)
+        stripLayers.filter { !$0.value.isHidden }.mapValues(\.frame)
     }
 
     /// When a layout pass last found the visible area's top in a new place, that place, and the
@@ -671,9 +674,9 @@ package final class MarkdownSurfaceView: UIView {
     /// The view asks the cache for every strip within ``StripCache/lead(atVelocity:)`` of the
     /// visible area in the direction of the scroll and within ``StripCache/trailingDistance`` on
     /// the other side, those of the visible area first. Until each strip of the visible area is
-    /// ready, the view shows no strips and its tiles draw every unit. In the first layout pass
-    /// that finds them ready, it shows every ready strip, and the tiles of units that strips draw
-    /// go in the same pass.
+    /// ready, the view keeps the ready strips in hidden layers and its tiles draw every unit. In
+    /// the first layout pass that finds a strip in the visible area and each of them ready, it
+    /// shows those layers, and the tiles of units that strips draw go in the same pass.
     ///
     /// From then on, a strip whose units changed shows its earlier pixels until the new ones are
     /// ready, and a strip without earlier pixels leaves its area blank. A strip without units to
@@ -734,24 +737,22 @@ package final class MarkdownSurfaceView: UIView {
             }
             plans.append((index, plan))
         }
-        var readyStrips: [Int: (image: StripImage, signature: StripSignature)] = [:]
+        var hasVisibleStrip = false
         var isVisibleAreaReady = true
         for (index, plan) in plans {
             wantedStripSignatures[index] = plan.signature
+            let isVisible = visibleIndices.contains(index)
+            hasVisibleStrip = hasVisibleStrip || isVisible
             var key = geometry
             key.index = index
             if stripLayers[index]?.signature == plan.signature {
                 continue
             }
             if let image = StripCache.shared.image(for: key, of: reply, signature: plan.signature) {
-                if drawsWithStrips {
-                    showStrip(image, signature: plan.signature, at: index)
-                } else {
-                    readyStrips[index] = (image, plan.signature)
-                }
+                showStrip(image, signature: plan.signature, at: index)
                 continue
             }
-            if visibleIndices.contains(index) {
+            if isVisible {
                 if !drawsWithStrips {
                     isVisibleAreaReady = false
                     StripCache.shared.noteVisibleWait()
@@ -769,39 +770,51 @@ package final class MarkdownSurfaceView: UIView {
                     Self.stripContent(of: plan, width: width, scale: scale, traits: traits)
                 },
                 owner: ObjectIdentifier(self)
-            ) { [weak self] image, signature in
-                guard let self, self.reply === reply, self.stripGeometry == geometry,
+            ) { [weak self, weak reply] image, signature in
+                guard let self, let reply, self.reply === reply, self.stripGeometry == geometry,
                     let wanted = self.wantedStripSignatures[index]
                 else {
                     return
                 }
-                guard let image, self.drawsWithStrips, wanted == signature else {
+                guard let image, wanted == signature else {
                     self.setNeedsLayout()
                     return
                 }
                 self.showStrip(image, signature: signature, at: index)
+                if !self.drawsWithStrips {
+                    self.setNeedsLayout()
+                }
             }
         }
         for (index, strip) in stripLayers where !indices.contains(index) {
             strip.remove()
             stripLayers[index] = nil
         }
+        for index in wantedStripSignatures.keys where !indices.contains(index) {
+            stopWaiting(forStripAt: index)
+        }
         wantedStripSignatures = wantedStripSignatures.filter { indices.contains($0.key) }
         guard !drawsWithStrips else {
             return true
         }
-        guard isVisibleAreaReady else {
-            for strip in readyStrips.values {
-                StripCache.shared.makePurgeable(strip.image)
-            }
+        guard hasVisibleStrip, isVisibleAreaReady else {
             return false
         }
-        for (index, strip) in readyStrips {
-            showStrip(strip.image, signature: strip.signature, at: index)
+        for strip in stripLayers.values {
+            strip.isHidden = false
         }
         drawsWithStrips = true
         StripCache.shared.noteStripsReplacedTiles()
         return true
+    }
+
+    /// Tells the cache that the view no longer waits for a strip of its current geometry.
+    private func stopWaiting(forStripAt index: Int) {
+        guard var key = stripGeometry else {
+            return
+        }
+        key.index = index
+        StripCache.shared.removeWaiter(ObjectIdentifier(self), for: key)
     }
 
     /// Returns the indices of a range of strips with those of the visible area first, then the
@@ -834,8 +847,10 @@ package final class MarkdownSurfaceView: UIView {
         return velocity
     }
 
+    /// Shows a strip at an index, in a hidden layer until the view draws with strips.
     private func showStrip(_ image: StripImage, signature: StripSignature, at index: Int) {
         let strip = stripLayers[index] ?? StripLayer()
+        strip.isHidden = !drawsWithStrips
         if strip.superlayer !== layer {
             layer.insertSublayer(strip, above: backgroundContainer)
         }
@@ -845,6 +860,9 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Removes every strip layer.
     private func removeStrips() {
+        for index in wantedStripSignatures.keys {
+            stopWaiting(forStripAt: index)
+        }
         for strip in stripLayers.values {
             strip.remove()
         }
