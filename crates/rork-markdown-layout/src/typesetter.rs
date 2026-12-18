@@ -60,6 +60,12 @@
 //! paragraph ends its content at the right edge of the width, so the whitespace that hangs can lie
 //! past an edge. With an infinite width, every line starts its content at the left edge.
 //!
+//! When the paragraph style leaves the direction natural, TextKit 2 takes a paragraph's direction
+//! from its text before the first U+0085 alone, and when that text runs right to left, it takes the
+//! direction of the text after each U+0085 from that text alone. A right-to-left mark that starts
+//! a line follows those directions, but the layout still reorders and aligns every line by the
+//! direction of its whole paragraph.
+//!
 //! A line box holds the largest ascent of the fonts of its text, rounded to a whole point, above
 //! the baseline. Below the baseline it holds the largest sum of a font's descent, rounded to a
 //! whole point, and its line gap. Each value comes from the font's `hhea` table, where Core Text
@@ -228,7 +234,8 @@ use crate::fallback::{
 };
 use crate::font::Font;
 use crate::shape::{
-    self, FontInstance, FontMatrix, SegmentProperties, ShapedGlyph, TextBeforeFontRun,
+    self, FontInstance, FontMatrix, LineProperties, SegmentProperties, ShapedGlyph,
+    TextBeforeFontRun,
 };
 
 /// A stretch of a paragraph's text that has one font instance and one text style.
@@ -359,6 +366,7 @@ pub struct Typesetter {
     analysis: Analysis,
     content_ends: Vec<u32>,
     items: Vec<Item>,
+    line_end_marks: Vec<(u32, u32)>,
     glyphs: Vec<ShapedGlyph>,
     boundaries: Vec<Boundary>,
     endable: Vec<usize>,
@@ -585,17 +593,35 @@ impl Typesetter {
         } else {
             runs.extend_from_slice(given);
         }
-        self.itemize(text, runs, fallback.provider.fonts(), length);
+        self.itemize(
+            text,
+            runs,
+            fallback.provider.fonts(),
+            style.direction.is_none(),
+            length,
+        );
         self.shape_items(text, fallback.provider.fonts(), length)?;
         self.refits.clear();
         if fallback.cache.is_some() && self.refit(text, given, fallback) {
             runs.clear();
             self.fall_back(text, given, &self.refits, runs, fallback);
-            self.itemize(text, runs, fallback.provider.fonts(), length);
+            self.itemize(
+                text,
+                runs,
+                fallback.provider.fonts(),
+                style.direction.is_none(),
+                length,
+            );
             self.shape_items(text, fallback.provider.fonts(), length)?;
             if self.refit(text, given, fallback) {
                 give_fixed_fonts(runs, &self.refits);
-                self.itemize(text, runs, fallback.provider.fonts(), length);
+                self.itemize(
+                    text,
+                    runs,
+                    fallback.provider.fonts(),
+                    style.direction.is_none(),
+                    length,
+                );
                 self.shape_items(text, fallback.provider.fonts(), length)?;
             }
         }
@@ -881,9 +907,18 @@ impl Typesetter {
     /// of UAX #9, such as a tab. Adjacent style runs with the same font and style count as one,
     /// so that a boundary between them changes no glyphs. Shaping then never joins a mark to the
     /// separator before it, which would put the mark in the separator's cluster although a
-    /// grapheme cluster ends after the separator.
-    fn itemize(&mut self, text: &str, runs: &[StyleRun], fonts: &[FontInstance], length: u32) {
+    /// grapheme cluster ends after the separator. Each item takes the direction of its lines, as
+    /// [`Self::line_part`] resolves it for a paragraph whose direction is `natural`.
+    fn itemize(
+        &mut self,
+        text: &str,
+        runs: &[StyleRun],
+        fonts: &[FontInstance],
+        natural: bool,
+        length: u32,
+    ) {
         self.items.clear();
+        self.line_end_marks.clear();
         let levels = self.analysis.level_runs();
         let scripts = self.analysis.script_runs();
         let mut mandatory = self
@@ -902,6 +937,7 @@ impl Typesetter {
         let (mut style_start, mut font_start) = (0, 0);
         let mut font = Default::default();
         let mut before = TextBeforeFontRun::new();
+        let mut part = LinePart::default();
         while start < length {
             while runs.get(run).is_some_and(|run| run.range.end <= start) {
                 run += 1;
@@ -950,6 +986,14 @@ impl Typesetter {
                 .min(script_run.range.end)
                 .min(mandatory.peek().copied().unwrap_or(length))
                 .min(separators.peek().copied().unwrap_or(length));
+            if start >= part.end {
+                part = self.line_part(text, start, natural, part);
+            }
+            let line_end_mark = (is_right_to_left(level_run.level)
+                && part.direction == WritingDirection::RightToLeft)
+                .then(|| line_end_mark(&fonts[usize::from(style_run.font)].font, text, start..end))
+                .flatten();
+            self.line_end_marks.extend(line_end_mark);
             self.items.push(Item {
                 range: start..end,
                 font: style_run.font,
@@ -958,7 +1002,9 @@ impl Typesetter {
                 style: style_run.style,
                 style_run_start: style_start,
                 level: level_run.level,
+                paragraph_direction: part.direction,
                 script: script_run.script,
+                line_end_mark,
                 glyphs: 0..0,
             });
             start = end;
@@ -985,7 +1031,7 @@ impl Typesetter {
                 &fonts[usize::from(item.font)],
                 text,
                 item.range.start..shaped_end,
-                &item.properties(),
+                (&item.properties(), &item.line(None, false)),
                 &mut self.glyphs,
             )?;
             item.glyphs = start..self.glyphs.len();
@@ -1251,9 +1297,9 @@ impl Typesetter {
         let hyphenated = self.hyphenates(text, start, earlier)
             && !self.ends_before_unplaced_tab(text, fonts, start, earlier, Glyphs::Own)?;
         let hyphen = if hyphenated {
-            self.hyphen_width(text, fonts, start, earlier)?
+            Some(self.hyphen_width(text, fonts, start, earlier)?)
         } else {
-            0.0
+            None
         };
         if !self.fits_own(text, fonts, start, candidate, hyphen, width)? {
             return Ok(chosen);
@@ -1446,7 +1492,7 @@ impl Typesetter {
                 let measure = self.measure(text, fonts, start, end + 1, end + 1)?;
                 measure.width - measure.hyphen
             }
-            Glyphs::Own => self.line_width(text, fonts, start, candidate)?,
+            Glyphs::Own => self.line_width(text, fonts, start, candidate, false)?,
         };
         let pen = self.tab_pen(text, fonts, start, candidate, plain, f32::INFINITY, glyphs)?;
         Ok(matches!(pen, TabPen::Unplaced(tab) if tab == end))
@@ -1498,7 +1544,7 @@ impl Typesetter {
             .iter()
             .map(|glyph| f64::from(glyph.x_advance))
             .sum();
-        self.fits_own(text, fonts, start, candidate, hyphen, width)
+        self.fits_own(text, fonts, start, candidate, Some(hyphen), width)
     }
 
     /// Returns where a line from `start` ends at the break opportunity at `index`, or at the end
@@ -1575,15 +1621,7 @@ impl Typesetter {
 
     /// Returns whether the line from `start` to `candidate.end`, which measured as `measured`,
     /// fits `width` with the glyphs that it holds and the hyphen that it draws at a soft hyphen,
-    /// or `false` when the check would shape too much.
-    ///
-    /// [`Self::too_wide_checked`] counts the length of every line that measured too wide and was
-    /// checked so far in the paragraph, and [`Self::checked`] counts that of every other checked
-    /// line. A check runs only when its count with its own line stays within twice [`MAX_REACH`]
-    /// times [`Self::measured_to`], the end of the furthest candidate that [`Self::check`] has
-    /// measured. The checks therefore shape no more than twice that in all, the text after that
-    /// candidate never changes which of them run, and checks of distant candidates that measured
-    /// too wide, such as the end of a long word, never take the checks that later lines need.
+    /// or `false` when the check would shape too much, as [`Self::spend`] counts it.
     fn fits_by_own_glyphs(
         &mut self,
         text: &str,
@@ -1592,23 +1630,41 @@ impl Typesetter {
         (candidate, measured): (LineEnd, Measured),
         width: f32,
     ) -> Result<bool, Error> {
+        if !self.spend(start, candidate.end, measured) {
+            return Ok(false);
+        }
+        let hyphen = if self.hyphenates(text, start, candidate.end)
+            && !self.ends_before_unplaced_tab(text, fonts, start, candidate.end, Glyphs::Own)?
+        {
+            Some(self.hyphen_width(text, fonts, start, candidate.end)?)
+        } else {
+            None
+        };
+        self.fits_own(text, fonts, start, candidate, hyphen, width)
+    }
+
+    /// Counts the check of the line from `start` to `end`, which measured as `measured`, and
+    /// returns whether it may run.
+    ///
+    /// [`Self::too_wide_checked`] counts the length of every line that measured too wide and was
+    /// checked so far in the paragraph, and [`Self::checked`] counts that of every other checked
+    /// line. A check runs only when its count with its own line stays within twice [`MAX_REACH`]
+    /// times [`Self::measured_to`], the end of the furthest candidate that [`Self::check`] has
+    /// measured. The checks therefore shape no more than twice that in all, the text after that
+    /// candidate never changes which of them run, and checks of distant candidates that measured
+    /// too wide, such as the end of a long word, never take the checks that later lines need.
+    fn spend(&mut self, start: u32, end: u32, measured: Measured) -> bool {
         let spent = if measured == Measured::TooWide {
             &mut self.too_wide_checked
         } else {
             &mut self.checked
         };
-        let checked = *spent + u64::from(candidate.end - start);
+        let checked = *spent + u64::from(end - start);
         if checked > u64::from(self.measured_to) * 2 * MAX_REACH as u64 {
-            return Ok(false);
+            return false;
         }
         *spent = checked;
-        let mut hyphen = self.hyphen_width(text, fonts, start, candidate.end)?;
-        if hyphen != 0.0
-            && self.ends_before_unplaced_tab(text, fonts, start, candidate.end, Glyphs::Own)?
-        {
-            hyphen = 0.0;
-        }
-        self.fits_own(text, fonts, start, candidate, hyphen, width)
+        true
     }
 
     /// Returns the end of the last line in [`Self::candidates`] that fits `width`, or `None` when
@@ -1671,19 +1727,26 @@ impl Typesetter {
     }
 
     /// Returns the width of the content of the line from `start` to `candidate.end` with the
-    /// glyphs that [`Self::build_portions`] gives it, leaving out the hyphen that it draws at a
-    /// soft hyphen.
+    /// glyphs that [`Self::build_portions`] gives it while its end is a candidate, leaving out the
+    /// hyphen that it draws at a soft hyphen when it is `hyphenated`.
     fn line_width(
         &mut self,
         text: &str,
         fonts: &[FontInstance],
         start: u32,
         candidate: LineEnd,
+        hyphenated: bool,
     ) -> Result<f64, Error> {
         let LineEnd {
             end, content_end, ..
         } = candidate;
-        self.build_portions(text, fonts, start..end)?;
+        self.build_portions(
+            text,
+            fonts,
+            start..end,
+            hyphenated.then_some(end),
+            hyphenated,
+        )?;
         let mut width = 0.0;
         for portion in &self.portions {
             let glyphs = if portion.reshaped {
@@ -1721,7 +1784,10 @@ impl Typesetter {
     ///
     /// The line's own glyphs measure its start, and the whole text's glyphs measure the rest.
     /// When the line's own glyphs at its end can differ from those, its end is shaped again. The
-    /// line's width counts the hyphen that it draws at a soft hyphen. Widths compare as
+    /// line's width counts the hyphen that it draws at a soft hyphen. When that hyphen can move a
+    /// mark in the line, as [`Self::hyphen_places_mark`] tells, the line's own glyphs measure it
+    /// when [`Self::spend`] lets them, and otherwise the result is not exact. Whether such a line
+    /// fits without the hyphen is measured on a line that does not draw it. Widths compare as
     /// [`fits_width`] describes.
     fn fits(
         &mut self,
@@ -1735,50 +1801,127 @@ impl Typesetter {
             end, content_end, ..
         } = candidate;
         let measure = self.measure(text, fonts, start, end, content_end)?;
-        let (mut own, exact) = if measure.open_end {
-            self.end_width(text, fonts, start, end, content_end, &measure)?
-        } else {
-            (measure.width, measure.joins)
-        };
         let mut hyphen = measure.hyphen;
-        if hyphen != 0.0
-            && self.ends_before_unplaced_tab(text, fonts, start, end, Glyphs::Measured)?
-        {
+        let drops_hyphen = hyphen != 0.0
+            && self.ends_before_unplaced_tab(text, fonts, start, end, Glyphs::Measured)?;
+        let hyphen_places_mark =
+            self.hyphenates(text, start, end) && self.hyphen_places_mark(text, fonts, start, end);
+        let measured = if fits_width(measure.width, width) {
+            Measured::Fits
+        } else {
+            Measured::TooWide
+        };
+        let (mut own, exact, glyphs) =
+            if hyphen_places_mark && !drops_hyphen && self.spend(start, end, measured) {
+                let own = self.line_width(text, fonts, start, candidate, true)?;
+                (own + hyphen, true, Glyphs::Own)
+            } else if measure.open_end {
+                let (own, exact) =
+                    self.end_width(text, fonts, start, end, content_end, &measure)?;
+                (own, exact && !hyphen_places_mark, Glyphs::Measured)
+            } else {
+                (
+                    measure.width,
+                    measure.joins && !hyphen_places_mark,
+                    Glyphs::Measured,
+                )
+            };
+        if drops_hyphen {
             own -= hyphen;
             hyphen = 0.0;
         }
-        let fit = if self.tabs_fit(text, fonts, start, candidate, own, width, Glyphs::Measured)? {
+        let fit = if self.tabs_fit(text, fonts, start, candidate, own, width, glyphs)? {
             Fit::Fits
         } else {
             Fit::TooWide {
                 hyphen_only: hyphen != 0.0
-                    && self.tabs_fit(
+                    && (self.tabs_fit(
                         text,
                         fonts,
                         start,
                         candidate,
                         own - hyphen,
                         width,
-                        Glyphs::Measured,
-                    )?,
+                        glyphs,
+                    )? || hyphen_places_mark
+                        && self.fits_without_hyphen(text, fonts, start, candidate, width)?),
             }
         };
         Ok((fit, exact))
     }
 
+    /// Returns whether the hyphen that the line from `start` to `end` draws at its end can decide
+    /// where a mark in the line goes. It can for a right-to-left mark in a right-to-left paragraph
+    /// that starts the line or an item, after characters that shaping hides, when no visible text
+    /// between the mark and the hyphen has decided it already, as [`shape::line_end_reach`] tells.
+    /// Each mark reads visible text in its own font, so every mark close enough to reach the hyphen
+    /// is checked.
+    fn hyphen_places_mark(&self, text: &str, fonts: &[FontInstance], start: u32, end: u32) -> bool {
+        let hyphen = end - offset_of(SOFT_HYPHEN.len_utf8());
+        let farthest = offset_of(char::MAX_LEN_UTF8 * (shape::VISIBLE_TEXT_REACH + 1));
+        let first = start.max(hyphen.saturating_sub(farthest));
+        let marks = self
+            .line_end_marks
+            .partition_point(|&(mark, _)| mark < first)
+            ..self.line_end_marks.partition_point(|&(mark, _)| mark < end);
+        if self.line_end_marks[marks]
+            .iter()
+            .any(|&(_, reach)| hyphen <= reach)
+        {
+            return true;
+        }
+        let holding = self.items.partition_point(|item| item.range.end <= start);
+        let Some(item) = self.items.get(holding) else {
+            return false;
+        };
+        if start == item.range.start
+            || !is_right_to_left(item.level)
+            || item.paragraph_direction != WritingDirection::RightToLeft
+        {
+            return false;
+        }
+        let font = &fonts[usize::from(item.font)].font;
+        shape::leading_mark(font, &text[index(start)..index(item.range.end)]).is_some_and(
+            |(offset, mark, _)| {
+                let mark_end = index(start) + offset + mark.len_utf8();
+                hyphen <= offset_of(shape::line_end_reach(font, text, mark_end))
+            },
+        )
+    }
+
+    /// Returns whether the line from `start` to `candidate.end`, which draws a hyphen that can
+    /// move a mark in it, fits `width` when it does not draw that hyphen, or `false` when the
+    /// check would shape too much, as [`Self::spend`] counts it among the lines that measured too
+    /// wide.
+    fn fits_without_hyphen(
+        &mut self,
+        text: &str,
+        fonts: &[FontInstance],
+        start: u32,
+        candidate: LineEnd,
+        width: f32,
+    ) -> Result<bool, Error> {
+        if !self.spend(start, candidate.end, Measured::TooWide) {
+            return Ok(false);
+        }
+        self.fits_own(text, fonts, start, candidate, None, width)
+    }
+
     /// Returns whether the content of the line from `start` to `candidate.end` fits `width` with
-    /// the glyphs that [`Self::build_portions`] gives it, and `hyphen` more for the hyphen that
-    /// it draws at a soft hyphen, once its tabs move to their tab stops.
+    /// the glyphs that [`Self::build_portions`] gives it, once its tabs move to their tab stops.
+    /// `hyphen` holds the advance of the hyphen that the line draws at a soft hyphen, or `None`
+    /// when it draws none.
     fn fits_own(
         &mut self,
         text: &str,
         fonts: &[FontInstance],
         start: u32,
         candidate: LineEnd,
-        hyphen: f64,
+        hyphen: Option<f64>,
         width: f32,
     ) -> Result<bool, Error> {
-        let own = self.line_width(text, fonts, start, candidate)? + hyphen;
+        let own = self.line_width(text, fonts, start, candidate, hyphen.is_some())?
+            + hyphen.unwrap_or(0.0);
         self.tabs_fit(text, fonts, start, candidate, own, width, Glyphs::Own)
     }
 
@@ -2064,7 +2207,8 @@ impl Typesetter {
 
     /// Measures the content of the line from `start` to `end`, which ends at `content_end`, with
     /// the line's own glyphs in [`Self::start_window`] and the whole text's glyphs after it,
-    /// adding the hyphen that the line draws when it ends at a soft hyphen.
+    /// adding the hyphen that the line draws when it ends at a soft hyphen. A line that draws one
+    /// at the end of its start window is shaped again, because the window was shaped without it.
     fn measure(
         &mut self,
         text: &str,
@@ -2088,7 +2232,9 @@ impl Typesetter {
         let window_joins = self
             .window
             .is_none_or(|window| window.start != start || window.joins);
-        if end < window_end || end == window_end && !window_joins {
+        if end < window_end
+            || end == window_end && (!window_joins || self.hyphenates(text, start, end))
+        {
             let own = self.own_width(text, fonts, start..end, content_end)?;
             return Ok(measure(own + hyphen, false, true));
         }
@@ -2268,6 +2414,7 @@ impl Typesetter {
                 text,
                 fonts,
                 start..beyond,
+                false,
                 &mut self.window_glyphs,
             )?;
             let mut at_boundary = self
@@ -2301,8 +2448,9 @@ impl Typesetter {
         Ok(end)
     }
 
-    /// Shapes `range`, which one item holds, on its own into [`Self::edge_glyphs`], and returns
-    /// the advance of its glyphs before `content_end`.
+    /// Shapes `range`, which one item holds and which ends a candidate line, on its own into
+    /// [`Self::edge_glyphs`] as [`Self::build_portions`] shapes it for a check, and returns the
+    /// advance of its glyphs before `content_end`.
     fn own_width(
         &mut self,
         text: &str,
@@ -2310,7 +2458,15 @@ impl Typesetter {
         range: Range<u32>,
         content_end: u32,
     ) -> Result<f64, Error> {
-        shape_alone(&self.items, text, fonts, range, &mut self.edge_glyphs)?;
+        let hyphenated = self.hyphenates(text, range.start, range.end);
+        shape_alone(
+            &self.items,
+            text,
+            fonts,
+            range,
+            hyphenated,
+            &mut self.edge_glyphs,
+        )?;
         Ok(content_width(&self.edge_glyphs, content_end))
     }
 
@@ -2384,7 +2540,7 @@ impl Typesetter {
                     (fit, true) => matches!(fit, Fit::Fits | Fit::TooWide { hyphen_only: true }),
                     (_, false) if checks < MAX_REACH => {
                         checks += 1;
-                        self.fits_own(text, fonts, start, candidate, 0.0, width)?
+                        self.fits_own(text, fonts, start, candidate, None, width)?
                     }
                     (_, false) => false,
                 };
@@ -2542,12 +2698,27 @@ impl Typesetter {
         self.boundaries.get(index.checked_sub(1)?)
     }
 
-    /// Collects the part of each item that the line in `range` holds, with its glyphs.
+    /// Collects the part of each item that the line in `range` holds, with its glyphs, and shapes
+    /// a part again with `line_end` as the end of its line, which draws the soft hyphen before that
+    /// end as a hyphen when it is `hyphenated`.
+    ///
+    /// TextKit 2 places a mark that starts a line by the text after the line while it chooses
+    /// where the line ends, and only the line that it draws stops at that end. In Arial at 17
+    /// points, U+0591, U+2007 and U+05D0 in a right-to-left paragraph break after the mark at a
+    /// width of 11 points, as the mark and U+2007 take 11.02 points with the mark moved, though
+    /// they take 9.45 on the line that a width of 11.1 gives them. So the checks that choose where
+    /// a line ends pass no line end, other than for a line that draws a hyphen, which moves the
+    /// mark whatever follows the line, so that the check never measures the line narrower than it
+    /// is drawn. [`Self::write_line`] passes the end that the checks chose. With a line end, the
+    /// part of an item up to the item's end is shaped again too when it holds the mark whose place
+    /// the line's end decides, because no glyph of the item tells that.
     fn build_portions(
         &mut self,
         text: &str,
         fonts: &[FontInstance],
         range: Range<u32>,
+        line_end: Option<u32>,
+        hyphenated: bool,
     ) -> Result<(), Error> {
         self.portions.clear();
         self.reshaped.clear();
@@ -2562,14 +2733,17 @@ impl Typesetter {
             let start = item.range.start.max(range.start);
             let end = item.range.end.min(range.end);
             let reshape = (start > item.range.start && !self.is_safe(start))
-                || (end < item.range.end && !self.is_safe(end));
+                || (end < item.range.end && !self.is_safe(end))
+                || (end == item.range.end
+                    && line_end.is_some()
+                    && item.line_end_mark.is_some_and(|(mark, _)| start <= mark));
             let glyphs = if reshape {
                 let first_glyph = self.reshaped.len();
                 shape_text(
                     &fonts[usize::from(item.font)],
                     text,
                     start..line_break_start(text, &(start..end)),
-                    &item.properties(),
+                    (&item.properties(), &item.line(line_end, hyphenated)),
                     &mut self.reshaped,
                 )?;
                 first_glyph..self.reshaped.len()
@@ -2608,7 +2782,7 @@ impl Typesetter {
         top: f64,
         writer: &mut Writer<'_>,
     ) -> Result<(f64, f64), Error> {
-        self.build_portions(text, fonts, range.clone())?;
+        self.build_portions(text, fonts, range.clone(), Some(range.end), hyphenated)?;
         let content_end = if hyphenated {
             self.add_hyphen(fonts, range.end)?;
             range.end
@@ -2892,6 +3066,54 @@ impl Typesetter {
                 font.is_some_and(|instance| keeps_font_before_line_end(&instance.font, character))
             })
             && has_one_style(runs, last_start..offset_of(content_end))
+    }
+
+    /// Returns the part of a paragraph from `start`, which starts the paragraph or follows U+0085,
+    /// up to the end of the next U+0085 or of the paragraph, with the direction of its lines.
+    /// `before` is the part that this returned before `start`.
+    ///
+    /// When the paragraph's direction is not `natural`, every line takes it. Otherwise TextKit 2
+    /// resolves the paragraph's direction from its text before the first U+0085 alone, by the first
+    /// strong character that rule P2 of UAX #9 finds there, and runs left to right without one.
+    /// When that direction is right to left, it resolves the text after each U+0085 the same way,
+    /// and otherwise all of the paragraph runs left to right. In Arial at 17 points on a line 10
+    /// points wide, U+0591 alone on its line moves after U+05D0 and U+0085 when `a` follows it, and
+    /// stays in place when U+05D0 does, as it stays in a right-to-left paragraph.
+    fn line_part(&self, text: &str, start: u32, natural: bool, before: LinePart) -> LinePart {
+        let paragraphs = self.analysis.paragraph_directions();
+        let Some(paragraph) =
+            paragraphs.get(paragraphs.partition_point(|paragraph| paragraph.range.end <= start))
+        else {
+            return LinePart {
+                end: offset_of(text.len()),
+                ..LinePart::default()
+            };
+        };
+        let end = text[index(start)..index(paragraph.range.end)]
+            .find('\u{85}')
+            .map_or(paragraph.range.end, |found| {
+                start + offset_of(found + '\u{85}'.len_utf8())
+            });
+        let resolved = || {
+            first_strong_direction(&text[index(start)..index(end)])
+                .unwrap_or(WritingDirection::LeftToRight)
+        };
+        let (direction, first) =
+            if !natural || start == paragraph.range.start && end == paragraph.range.end {
+                (paragraph.direction, paragraph.direction)
+            } else if start == paragraph.range.start {
+                let first = resolved();
+                (first, first)
+            } else if before.first == WritingDirection::RightToLeft {
+                (resolved(), before.first)
+            } else {
+                (WritingDirection::LeftToRight, before.first)
+            };
+        LinePart {
+            direction,
+            first,
+            end,
+        }
     }
 
     /// Returns the direction of the paragraph that holds `offset`, or of the last paragraph at the
@@ -3480,7 +3702,13 @@ struct Item {
     style: u16,
     style_run_start: u32,
     level: u8,
+    paragraph_direction: WritingDirection,
     script: [u8; 4],
+    /// The offset of the mark that starts the item after characters that shaping hides, when the
+    /// item is right-to-left in a right-to-left paragraph, where the end of the line that holds
+    /// the mark decides whether it moves, with the offset of the last character that can decide
+    /// it, as [`shape::line_end_reach`] finds it.
+    line_end_mark: Option<(u32, u32)>,
     glyphs: Range<usize>,
 }
 
@@ -3500,6 +3728,27 @@ impl Item {
             text_starts_line: true,
         }
     }
+
+    /// Returns the properties of the item's line, which ends at `line_end` and draws the soft
+    /// hyphen before that end as a hyphen when it is `hyphenated`.
+    fn line(&self, line_end: Option<u32>, hyphenated: bool) -> LineProperties {
+        LineProperties {
+            paragraph_direction: self.paragraph_direction,
+            line_end: line_end.map(index),
+            hyphenated,
+        }
+    }
+}
+
+/// A part of a paragraph that ends at U+0085 or at the paragraph's end, as
+/// [`Typesetter::line_part`] finds it.
+#[derive(Clone, Copy, Debug, Default)]
+struct LinePart {
+    /// The direction of the part's lines.
+    direction: WritingDirection,
+    /// The direction of the lines of the paragraph's first part.
+    first: WritingDirection,
+    end: u32,
 }
 
 /// The start of a shaped cluster, with the advance of the whole text's glyphs from the last
@@ -4086,12 +4335,14 @@ fn group_clusters(
 }
 
 /// Shapes `range` on its own into `glyphs`, replacing what they held, with the properties of the
-/// item in `items` that holds it, and leaves out the characters at its end that end a line.
+/// item in `items` that holds it, and leaves out the characters at its end that end a line. When
+/// `hyphenated` is set, the range ends a line that draws the soft hyphen at its end as a hyphen.
 fn shape_alone(
     items: &[Item],
     text: &str,
     fonts: &[FontInstance],
     range: Range<u32>,
+    hyphenated: bool,
     glyphs: &mut Vec<ShapedGlyph>,
 ) -> Result<(), Error> {
     glyphs.clear();
@@ -4102,13 +4353,16 @@ fn shape_alone(
         &fonts[usize::from(item.font)],
         text,
         range.start..line_break_start(text, &range),
-        &item.properties(),
+        (
+            &item.properties(),
+            &item.line(hyphenated.then_some(range.end), hyphenated),
+        ),
         glyphs,
     )
 }
 
-/// Shapes `range` of `text` after the glyphs in `glyphs`, leaving each tab without an advance,
-/// which the line that holds the tab gives it.
+/// Shapes `range` of `text` with `properties` on the line that `line` describes after the glyphs in
+/// `glyphs`, leaving each tab without an advance, which the line that holds the tab gives it.
 ///
 /// A tab, which ends the item that holds it, shapes with the glyphs before it, so that they keep
 /// their kerning against the tab's glyph, as in TextKit 2. Shaping can give part of that kerning
@@ -4126,11 +4380,12 @@ fn shape_text(
     instance: &FontInstance,
     text: &str,
     range: Range<u32>,
-    properties: &SegmentProperties,
+    (properties, line): (&SegmentProperties, &LineProperties),
     glyphs: &mut Vec<ShapedGlyph>,
 ) -> Result<(), Error> {
     let first = glyphs.len();
-    shape::shape(instance, text, bytes(&range), properties, glyphs).map_err(shaping_error)?;
+    shape::shape_line(instance, text, bytes(&range), properties, line, glyphs)
+        .map_err(shaping_error)?;
     if let Some(tab) = joined_tab(text, range.clone(), &glyphs[first..]) {
         glyphs.truncate(first);
         let mut parts = [range.start..tab, tab..range.end];
@@ -4138,7 +4393,7 @@ fn shape_text(
             parts.reverse();
         }
         for part in parts {
-            shape::shape(instance, text, bytes(&part), properties, glyphs)
+            shape::shape_line(instance, text, bytes(&part), properties, line, glyphs)
                 .map_err(shaping_error)?;
         }
     }
@@ -4617,6 +4872,37 @@ fn push_run(runs: &mut Vec<StyleRun>, range: Range<u32>, font: u16, style: u16) 
         }
         _ => runs.push(StyleRun { range, font, style }),
     }
+}
+
+/// Returns the offset of the mark that starts `range` of `text` after characters that shaping
+/// hides in `font`, with the offset of the last character that can decide whether it moves when it
+/// starts a right-to-left line, as [`Item::line_end_mark`] holds them.
+fn line_end_mark(font: &Font, text: &str, range: Range<u32>) -> Option<(u32, u32)> {
+    let (offset, mark, _) = shape::leading_mark(font, &text[bytes(&range)])?;
+    let reach = shape::line_end_reach(font, text, index(range.start) + offset + mark.len_utf8());
+    Some((range.start + offset_of(offset), offset_of(reach)))
+}
+
+/// Returns the direction of the first character of `text` whose bidi class is strong, skipping
+/// the characters from an isolate initiator to its matching pop directional isolate, as rule P2
+/// of UAX #9 finds it in a paragraph, or `None` when there is none.
+fn first_strong_direction(text: &str) -> Option<WritingDirection> {
+    let classes = CodePointMapData::<BidiClass>::new();
+    let mut isolates = 0_usize;
+    for character in text.chars() {
+        match classes.get(character) {
+            BidiClass::LeftToRightIsolate
+            | BidiClass::RightToLeftIsolate
+            | BidiClass::FirstStrongIsolate => isolates += 1,
+            BidiClass::PopDirectionalIsolate => isolates = isolates.saturating_sub(1),
+            BidiClass::LeftToRight if isolates == 0 => return Some(WritingDirection::LeftToRight),
+            BidiClass::RightToLeft | BidiClass::ArabicLetter if isolates == 0 => {
+                return Some(WritingDirection::RightToLeft);
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// Whether TextKit 2 adds an empty line after `character` when it ends the text.
