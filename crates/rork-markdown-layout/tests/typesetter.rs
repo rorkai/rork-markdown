@@ -2106,6 +2106,25 @@ fn a_glyph_that_belongs_to_no_character_takes_the_place_that_its_characters_left
             vec![(1, 0.0), (4, 3.0), (5, 3.0), (1, 3.0), (4, 6.0), (6, 6.0)]
         )]
     );
+    assert_eq!(
+        placements(
+            "\u{6DB}\u{200D}\u{200D}\u{64B}\u{651}\u{6DB}\u{200D}\u{64B}\u{651}a",
+            &joined
+        )?,
+        [(
+            11.0,
+            vec![
+                (1, 0.0),
+                (5, 3.0),
+                (5, 3.0),
+                (4, 3.0),
+                (1, 3.0),
+                (5, 6.0),
+                (4, 6.0),
+                (6, 6.0)
+            ]
+        )]
+    );
     Ok(())
 }
 

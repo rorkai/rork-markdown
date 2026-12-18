@@ -290,13 +290,14 @@ impl std::error::Error for Error {}
 /// combining class of 200 or more or of 1, encloses its base, or is a Hebrew point. The advance of
 /// its glyph then counts toward the reach, so two horns before `a` in Lucida Grande make a line
 /// 12.05 points wide, and U+0338 and U+20D2 before `a` in Arial Unicode MS 20.98. Stacking ends at
-/// the first later spacing mark, and from there on every mark keeps its advance, so U+0300,
-/// U+0F7F, U+20DD and `a` make a line 41.21 points wide in Arial Unicode MS. A mark whose glyph the
-/// font's `GDEF` table classes as a base keeps its advance too, so U+0332 and U+0300 before `a`
-/// make a line 32.2 points wide in Courier New Bold Italic. A nonspacing mark that shaping
-/// decomposes, as it decomposes U+0340 before another mark, takes no advance of its own, because
-/// Core Text draws the font's own glyph for it instead, unless the font's `GDEF` table classes that
-/// glyph as a base or the font's `morx` table decomposes the mark too.
+/// the first later spacing mark, and from there on every mark keeps its advance, so U+0300, U+0F7F,
+/// U+20DD and `a` make a line 41.21 points wide in Arial Unicode MS. A mark whose glyph the font's
+/// `GDEF` table classes as a base keeps its advance too, so U+0332 and U+0300 before `a` make a
+/// line 32.2 points wide in Courier New Bold Italic. A nonspacing mark that shaping decomposes, as
+/// it decomposes U+0340 before another mark, takes no advance of its own, because Core Text draws
+/// the font's own glyph for it instead, unless the font's `GDEF` table classes that glyph as a
+/// base, or the font has a `morx` table and gives that glyph an advance, where Core Text draws the
+/// decomposition with its advances.
 ///
 /// In a left-to-right line, Core Text draws the glyphs of a cluster in the text's order, apart from
 /// an order that the font chose for a left-to-right script. HarfRust sorts the marks by combining
@@ -1159,8 +1160,8 @@ fn is_visible(font: &Font, character: char) -> bool {
 ///
 /// Core Text draws some later marks on the moved mark. Their glyphs are those that
 /// [`nominal_glyphs`] gives each later character that [`is_stacked`] accepts and [`drawn_as_base`]
-/// rejects, up to the first later spacing mark, and the moved mark's own glyphs after its first,
-/// because Core Text draws that mark with one glyph where shaping decomposes it, unless
+/// rejects, up to the first later spacing mark. The moved mark's own glyphs after its first stack
+/// too, because Core Text draws that mark with one glyph where shaping decomposes it, unless
 /// [`draws_decomposition`] holds. Their advances go to the cluster's last glyph, so the glyphs
 /// after them keep their place. The copies of a glyph in the cluster go to the characters in
 /// logical order, so a glyph that stacks for one character and not for a later one stacks only
@@ -1267,9 +1268,15 @@ fn place_leading_mark(
         return;
     }
     let reversed = if direction == WritingDirection::LeftToRight {
-        let Some(reversed) =
-            follow_text_order(cluster, source, &nominal, hidden, id, script, reversed)
-        else {
+        let Some(reversed) = follow_text_order(
+            cluster,
+            source,
+            &nominal,
+            hidden,
+            instance.font.glyph(' '),
+            script,
+            reversed,
+        ) else {
             return;
         };
         reversed
@@ -1343,24 +1350,28 @@ fn composes(source: &str, hidden: usize) -> bool {
 /// Puts the glyphs of `cluster`, a cluster that starts a left-to-right line, in the order in which
 /// Core Text draws them, and returns whether they are still in the reverse of the text's order, as
 /// `reversed` says shaping put them. Returns `None` when Core Text leaves the cluster in place,
-/// because [`reordered_by_font`] holds for the glyphs before the glyph `id` of the mark, which
-/// follows the first `hidden` characters of `source`, the cluster's text. The layout looks for that
-/// only when shaping did not reverse the glyphs.
+/// because [`reordered_by_font`] holds for the glyphs before the first glyph that
+/// [`nominal_glyphs`] gives the mark in `nominal`. The mark follows the first `hidden` characters
+/// of `source`, the cluster's text. The layout looks for that only when shaping did not reverse the
+/// glyphs.
 ///
-/// The glyphs go back in the text's order, as [`put_in_text_order`] describes, when `script` runs
-/// right to left or when [`sorted_by_class`] says that sorting alone moved them. Otherwise they
-/// keep the order of shaping, which the font chose. Myanmar MN draws U+103A before U+1037, and
-/// Kokonor joins U+0F72 of the first of two U+0F73 with the U+0F7E after it, and Core Text keeps
-/// both orders at 17 points (macOS 27.0.1, 2026-12-18).
+/// The glyphs go back in the text's order, as [`put_in_text_order`] describes with `placeholder`,
+/// when `script` runs right to left or when [`sorted_by_class`] says that sorting alone moved them.
+/// Otherwise they keep the order of shaping, which the font chose. Myanmar MN draws U+103A before
+/// U+1037, and Kokonor joins U+0F72 of the first of two U+0F73 with the U+0F7E after it, and Core
+/// Text keeps both orders at 17 points (macOS 27.0.1, 2026-12-18).
 fn follow_text_order(
     cluster: &mut [ShapedGlyph],
     source: &str,
     nominal: &[Vec<u16>],
     hidden: usize,
-    id: u16,
+    placeholder: Option<u16>,
     script: Script,
     reversed: bool,
 ) -> Option<bool> {
+    let Some(&id) = nominal.get(hidden).and_then(|glyphs| glyphs.first()) else {
+        return Some(reversed);
+    };
     if !reversed
         && cluster
             .iter()
@@ -1371,7 +1382,7 @@ fn follow_text_order(
     }
     let ranks = text_ranks(cluster, nominal, reversed);
     if right_to_left_script(script) || sorted_by_class(source, nominal, &ranks) {
-        put_in_text_order(cluster, source, nominal, &ranks, reversed);
+        put_in_text_order(cluster, source, nominal, &ranks, reversed, placeholder);
         return Some(false);
     }
     Some(reversed)
@@ -1515,53 +1526,69 @@ fn draws_decomposition(font: &Font, mark: char, decomposed: &[u16]) -> bool {
 /// accent, and U+06ED after U+06DB past the advance of U+06DB, at 6.34 points. In Georgia, it draws
 /// U+0326 after U+0300 past the advance of U+0300, at 8.5 points.
 ///
-/// A glyph that belongs to no character, such as one that the font's substitutions made of two
-/// marks, takes a place that no other glyph of the cluster takes. The search for it starts after
-/// the place of the glyph before it in the order of shaping, which is the reverse of the cluster's
-/// when `reversed` holds. It skips the places of the characters that [`shaping_hides`], because
-/// shaping draws its own glyph for such a character, if any. When no place is left, as for the
-/// glyph that shaping draws for U+200D, the glyph stays right after the glyph before it, or first
-/// when no glyph comes before it.
+/// A glyph that belongs to no character takes a place that no other glyph of the cluster takes. The
+/// search for it starts after the place of the glyph before it in the order of shaping, which is
+/// the reverse of the cluster's when `reversed` holds. The glyph that shaping draws for a character
+/// that [`shaping_hides`], `placeholder`, takes the place of such a character that the font maps,
+/// and the place of another character only when no such place is left. Any other such glyph, as one
+/// that the font's substitutions made of two marks, takes only the place of a character that
+/// shaping keeps. When no place is left at all, the glyph stays right after the glyph before it, or
+/// first when no glyph comes before it.
 ///
 /// Arial draws U+06E3 and U+200D before the digit 1 at 3.2 points, where the mark moves to. Arial
 /// Unicode MS joins U+064B and U+0651 into one glyph, which Core Text draws after U+06DB at 6.34
 /// points, after U+06DB and U+200D at 6.34 points when another U+06DB follows, and at the start of
-/// the cluster when U+06E7 comes before them and U+06DB and the digit 1 after them. When U+200D
-/// comes between two copies of U+06DB, U+064B and U+0651, which the font maps, Core Text draws the
-/// second such glyph at 12.68 points (macOS 27.0.1, 2026-12-18).
+/// the cluster when U+06E7 comes before them and U+06DB and the digit 1 after them. That font maps
+/// U+200D, and when U+200D comes between two copies of U+06DB, U+064B and U+0651, or twice after
+/// the first U+06DB and once after the second, Core Text draws the two joined glyphs at 6.34 and
+/// 12.68 points (macOS 27.0.1, 2026-12-18).
 fn put_in_text_order(
     cluster: &mut [ShapedGlyph],
     source: &str,
     nominal: &[Vec<u16>],
     ranks: &[Option<usize>],
     reversed: bool,
+    placeholder: Option<u16>,
 ) {
     let total: usize = nominal.iter().map(Vec::len).sum();
-    let mut next: Vec<usize> = (0..=total).collect();
+    let mut visible: Vec<usize> = (0..=total).collect();
+    let mut hidden: Vec<usize> = (0..=total).collect();
     for &rank in ranks.iter().flatten() {
-        next[rank] = rank + 1;
+        visible[rank] = rank + 1;
+        hidden[rank] = rank + 1;
     }
     let mut place = 0;
     for (character, glyphs) in source.chars().zip(nominal) {
-        if shaping_hides(character) {
-            for (hidden, entry) in next.iter_mut().enumerate().skip(place).take(glyphs.len()) {
-                *entry = hidden + 1;
-            }
+        let other = if shaping_hides(character) {
+            &mut visible
+        } else {
+            &mut hidden
+        };
+        for (taken, entry) in other.iter_mut().enumerate().skip(place).take(glyphs.len()) {
+            *entry = taken + 1;
         }
         place += glyphs.len();
     }
     let mut groups = Vec::with_capacity(cluster.len());
     let mut group = 0;
     for position in shaping_positions(cluster.len(), reversed) {
-        group = match ranks[position] {
-            Some(rank) => rank + 1,
-            None => match first_free(&mut next, group) {
-                free if free < total => {
-                    next[free] = free + 1;
-                    free + 1
-                }
-                _ => group,
-            },
+        group = if let Some(rank) = ranks[position] {
+            rank + 1
+        } else {
+            let mut places = [&mut visible, &mut hidden];
+            if Some(cluster[position].id) == placeholder {
+                places.reverse();
+            }
+            places
+                .into_iter()
+                .find_map(|places| {
+                    let free = first_free(places, group);
+                    (free < total).then(|| {
+                        places[free] = free + 1;
+                        free + 1
+                    })
+                })
+                .unwrap_or(group)
         };
         groups.push((position, group));
     }
