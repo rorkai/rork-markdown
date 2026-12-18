@@ -271,28 +271,48 @@ The layer's and the strips' frames apart were 2 to 3.5 pixels off, and the captu
 
 ## Strips on the phone
 
-Strips replaced the layer at 30a7866. These runs used that commit on the iPhone 17 Pro with iOS 27.0.1, with the scenarios and the fixed heights of the section above (2026-12-17). The render queue draws two strips at a time, visible strips first. Each cell gives two runs of 20 seconds in rotated order.
+Strips replaced the layer at 30a7866. The runs below used 0e027c1, where a view keeps its tiles until each strip of its visible area is ready and the shaders come from a library compiled at build time. They ran on the iPhone 17 Pro with iOS 27.0.1, with the scenarios and the fixed heights of the section above (2026-12-18). The render queue draws two strips at a time, visible strips first. Each cell gives two runs of 20 seconds in rotated order.
 
 | Run | Turns over 8.3 ms in scroll-transcript | In fling-transcript | In the reversal | Longest turn |
 | --- | --- | --- | --- | --- |
-| TextKit | 3, 3 | 3, 4 | 0, 0 | 10.2 ms |
-| TextKit with fixed heights | 0, 1 | 0, 0 | 0, 0 | 8.4 ms |
-| Strips | 2, 1 | 1, 1 | 0, 0 | 9.5 ms |
-| Strips with fixed heights | 0, 0 | 0, 0 | 0, 0 | 7.2 ms |
+| TextKit | 4, 4 | 3, 3 | 0, 0 | 10.7 ms |
+| TextKit with fixed heights | 0, 0 | 0, 0 | 0, 0 | 7.6 ms |
+| Strips | 1, 2 | 1, 1 | 0, 0 | 9.6 ms |
+| Strips with fixed heights | 0, 0 | 0, 0 | 0, 0 | 7.5 ms |
 
-After the first second, no run of these scenarios or of the footprint run showed a visible strip that was not ready. In the first second, each of 37 runs counted 5 to 15 visible strips that were not ready, with a strip counted again in each layout pass that found it so. In the runs that logged them, all came within 14 ms after the renderer was ready, while the first screen showed. The first screen therefore showed its rows without text for one or two frames. TextKit draws the first screen's tiles in its first frame. When the renderer was not ready for the first screen, the tiles drew it, and the first pass after the renderer was ready removed them before the strips were ready. The text then disappeared for a frame.
+No run showed a visible strip without pixels, in the first second or after it. While the first screen showed, the tiles drew in place of 8 to 15 visible strips that were not ready yet, with a strip counted again in each layout pass that found it so. At 30a7866, the first pass after the renderer was ready removed the tiles before the strips were ready, so each of 37 runs showed 5 to 15 visible strips without text in its first second.
 
-Five pairs of the footprint run scrolled the 318 KB reply for 15 seconds with tiles and with strips. Each run read the footprint and the peak from the kernel's footprint ledger when the scroll ended. A megabyte in this section is 1,048,576 bytes. The same session ran a third arm with the shaders precompiled at build time. The table compares it with the same tiles runs. A later session ran five more pairs with a command queue of two command buffers. Each cell gives the median and, in parentheses, the range.
+Twenty launches timed the first screen from the start of the process to the first layout pass that showed strips in place of tiles. Each build launched five times right after an install, when Metal's shader cache is empty, and five times after a launch of the same build. Each cell gives the median and, in parentheses, the range.
+
+| Shaders | First launch after an install | Later launch |
+| --- | --- | --- |
+| Library compiled at build time | 0.263 s (0.244 to 0.291) | 0.199 s (0.195 to 0.210) |
+| Compiled at run time | 0.307 s (0.300 to 0.350) | 0.199 s (0.197 to 0.211) |
+
+No launch showed a visible strip without pixels, and the tiles drew in place of 8 to 18 visible strips in each. The library saved 44 ms at the median of the first launch. A probe at 30a7866 had measured 62 ms for the compile alone and 24 ms more for the pipelines.
+
+Five pairs of the footprint run scrolled the 318 KB reply for 15 seconds with tiles and with strips. Each run read the footprint and the peak from the kernel's footprint ledger when the scroll ended. A megabyte in this section is 1,048,576 bytes. The first three rows ran at 30a7866. Of those, the second ran a third arm in the same session as the first, with the shaders precompiled at build time, and the third ran five more pairs with a command queue of two command buffers. The last row ran at 0e027c1. Each cell gives the median and, in parentheses, the range.
 
 | Strips arm | Tiles at the end | Strips at the end | Strips above tiles | Tiles peak | Strips peak | Peak above tiles |
 | --- | --- | --- | --- | --- | --- | --- |
 | Shaders compiled at run time | 80.2 MB (79.9 to 80.6) | 116.2 MB (116.0 to 117.8) | 36.2 MB (35.4 to 37.6) | 95.4 MB (94.9 to 95.7) | 138.2 MB (138.0 to 141.9) | 43.0 MB (42.5 to 47.0) |
 | Precompiled shaders | 80.2 MB (79.9 to 80.6) | 116.3 MB (115.8 to 117.5) | 36.1 MB (35.8 to 36.8) | 95.4 MB (94.9 to 95.7) | 138.3 MB (138.3 to 140.1) | 42.9 MB (42.7 to 45.3) |
 | Command queue of two buffers | 80.5 MB (80.0 to 80.8) | 115.9 MB (115.9 to 117.8) | 35.8 MB (35.2 to 37.8) | 95.4 MB (95.3 to 96.8) | 138.5 MB (138.4 to 140.3) | 43.1 MB (42.9 to 44.8) |
+| Tiles until the strips are ready, at 0e027c1 | 80.5 MB (80.2 to 81.2) | 117.6 MB (116.3 to 118.4) | 36.5 MB (35.1 to 37.9) | 96.5 MB (95.0 to 97.1) | 138.4 MB (136.8 to 138.6) | 41.8 MB (40.3 to 43.3) |
 
-At the end the strips stay within 40 MB of the tiles, and at the peak they miss it by 3.0 MB. An earlier session of five pairs at the same commit gave 35.6 MB at the end and 43.7 MB at the peak. The strips peaked 0.6 seconds into the scroll, after the renderer had loaded and the strips around the visible area had drawn.
+At the end the strips stay within 40 MB of the tiles. At the peak, the runs at 0e027c1 miss it by 1.8 MB, and those at 30a7866 by 2.9 to 3.1 MB. An earlier session of five pairs at 30a7866 gave 35.6 MB at the end and 43.7 MB at the peak. The strips peaked 0.6 seconds into the scroll, after the renderer had loaded and the strips around the visible area had drawn. The miss is an open check. Step 5 takes TextKit's layouts out of the strips arm, and the check closes there or with a fix of its own.
 
-A probe logged the footprint at each step of loading the renderer. With Metal's shader cache warm, compiling the shaders from source took 0.5 ms and 0.04 MB, and the device, the command queue, the pipelines and the first atlas page took 0.9 MB together. On the first launch after an install, the compile took 62 ms and the pipelines 24 ms more, while the tiles drew the first screen. A library precompiled at build time would save the 62 ms of the first launch, and the pairs show no memory saved.
+A probe logged the footprint at each step of loading the renderer at 30a7866. With Metal's shader cache warm, compiling the shaders from source took 0.5 ms and 0.04 MB, and the device, the command queue, the pipelines and the first atlas page took 0.9 MB together. On the first launch after an install, the compile took 62 ms and the pipelines 24 ms more, while the tiles drew the first screen. The pairs show no memory saved by the library.
+
+A view outside a scroll view counts all of its bounds as visible, so it holds every strip of its bounds, in hidden layers until they are all ready. A probe at 0e027c1 showed the 318 KB reply in one view of a fixed height outside a scroll view, 370 points wide, and read the footprint 4 seconds later and the peak. The cache's budget is 44,465,220 bytes, about 26 strips of that width. Footprints are above the footprint before the view appeared.
+
+| Height | Strips shown | Strips at the end | Tiles at the end | Strips peak | Tiles peak |
+| --- | --- | --- | --- | --- | --- |
+| 2,000 points | 14 | 43.2 MB | 40.2 MB | 164.9 MB | 101.5 MB |
+| 4,000 points | 28 | 72.9 MB | 70.9 MB | 218.8 MB | 132.4 MB |
+| 8,000 points | 54 | 140.9 MB | 137.2 MB | 328.3 MB | 198.7 MB |
+
+From about 3,500 points, the shown strips need more bytes than the budget. At 8,000 points they hold 88.6 MB, 46.2 MB over it, and the view ends 3.7 MB above its tiles. The peak comes while the hidden strips and the tiles of the handoff are both alive. Inside a scroll view, each view counts only the part of it that the viewport shows, and the views together hold about a screen of strips, which the budget covers. None of the benchmark's scenarios has such a view.
 
 The graphics ledger grew by 27 MB when the GPU ran the first strip's command buffer. An empty render pass into a 16 by 16 texture at load took 26.4 MB of it at once, and a command queue of two command buffers took the same. This is the render pass pool that [Where the Metal arm's memory goes](#where-the-metal-arms-memory-goes) ties to the GPU driver. Tiles pay none of it, because Core Animation draws them in the render server.
 
