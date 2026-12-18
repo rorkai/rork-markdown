@@ -740,6 +740,11 @@ impl Font {
     ///   another value, or an image whose size is far larger than its data. It draws a few that
     ///   fail here, such as a PNG image with an `fdAT` chunk of an animation before its `IHDR`
     ///   chunk.
+    ///
+    ///   A font reads at most four times as many header bytes as its `sbix` table holds, which
+    ///   only entries that overlap entries at other offsets reach. Past that, an image counts
+    ///   when it starts with its format's signature, so in such a table the answer for a glyph
+    ///   can depend on the glyphs that were asked about before it.
     /// - A `COLR` gradient counts only when the header of its color line can be read. A color line
     ///   without stops still counts, and Core Text draws nothing for it.
     /// - A `COLR` transform counts only when its whole matrix can be read.
