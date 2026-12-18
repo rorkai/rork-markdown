@@ -15,7 +15,7 @@ use crate::limits::{self, Limit, LimitError};
 use crate::list::{
     Accent, Alignment, AlignmentKind, Atom, BigDelimiter, ColumnAlignment, Dimension, Fraction,
     Item, ItemKind, Limits, MathList, Nucleus, Phantom, PhantomDimensions, Position, Radical, Row,
-    Style, Symbol, Tag, Text, TextRun, Unit,
+    Rule, Style, Symbol, Tag, Text, TextRun, Unit,
 };
 use crate::{Class, Formula, Mode, Variant};
 
@@ -879,11 +879,11 @@ impl Writer<'_> {
             if alignment
                 .columns
                 .first()
-                .is_some_and(|column| column.rules_before > 0)
+                .is_some_and(|column| !column.rules_before.is_empty())
             {
                 css.push("margin-left:-0.02em");
             }
-            if columns > 0 && alignment.rules_after(columns - 1) > 0 {
+            if columns > 0 && !alignment.rules_after(columns - 1).is_empty() {
                 css.push("margin-right:-0.02em");
             }
         }
@@ -922,7 +922,7 @@ impl Writer<'_> {
         let gap = if alignment
             .rows
             .get(index + 1)
-            .is_none_or(|next| next.rules_before > 0)
+            .is_none_or(|next| !next.rules_before.is_empty())
         {
             None
         } else {
@@ -938,10 +938,10 @@ impl Writer<'_> {
         for column in 0..table.columns {
             let mut css = cell_style(alignment, column, table.columns, row.cells.len());
             let _ = write!(css, ";padding-top:0;padding-bottom:{below}");
-            if let Some(rule) = rule(row.rules_before) {
+            if let Some(rule) = rule(&row.rules_before) {
                 let _ = write!(css, ";border-top:{rule}");
             }
-            if last && let Some(rule) = rule(alignment.rules_after_rows) {
+            if last && let Some(rule) = rule(&alignment.rules_after_rows) {
                 let _ = write!(css, ";border-bottom:{rule}");
             }
             self.push(if table.full_size {
@@ -954,7 +954,7 @@ impl Writer<'_> {
             if column == 0
                 && let Some(strut) = strut(
                     alignment.kind,
-                    index > 0 && row.rules_before == 0,
+                    index > 0 && row.rules_before.is_empty(),
                     deepens.then_some(space),
                 )
             {
@@ -1183,15 +1183,17 @@ fn text_style(variant: Variant) -> &'static str {
     }
 }
 
-/// Returns the CSS border of `count` rules, or `None` for no rule.
+/// Returns the CSS border of `rules`, or `None` for no rule.
 ///
-/// One rule is LaTeX's `\arrayrulewidth`, 0.4 points. Two or more draw as a double border as
-/// wide as LaTeX's two rules with `\doublerulesep`, 2 points, between their centers, whose two
-/// lines CSS makes a third of the border's width each.
-fn rule(count: usize) -> Option<&'static str> {
-    match count {
-        0 => None,
-        1 => Some("0.04em solid"),
+/// One rule is LaTeX's `\arrayrulewidth`, 0.4 points, and a dashed one is a dashed border. Two or
+/// more draw as a double border as wide as LaTeX's two rules with `\doublerulesep`, 2 points,
+/// between their centers, whose two lines CSS makes a third of the border's width each. CSS has
+/// no dashed double border, so two rules draw as a double border even when they are dashed.
+fn rule(rules: &[Rule]) -> Option<&'static str> {
+    match rules {
+        [] => None,
+        [Rule::Solid] => Some("0.04em solid"),
+        [Rule::Dashed] => Some("0.04em dashed"),
         _ => Some("0.24em double"),
     }
 }
@@ -1275,8 +1277,8 @@ fn cell_style(alignment: &Alignment, column: usize, columns: usize, cells: usize
     let first_rules = alignment
         .columns
         .first()
-        .map_or(0, |column| column.rules_before);
-    let beside_rule = |rules: usize| if rules > 0 { "0.48em" } else { "0.5em" };
+        .map_or(&[][..], |column| &column.rules_before);
+    let beside_rule = |rules: &[Rule]| if rules.is_empty() { "0.5em" } else { "0.48em" };
     let (align, left, right) = match alignment.kind {
         AlignmentKind::Matrix | AlignmentKind::Gathered | AlignmentKind::Equation => (
             ColumnAlignment::Center,

@@ -1021,12 +1021,48 @@ ord alignment Gathered display 0..14
 \begin{array}{l|r} \hline a & b \\ \hline \end{array}
 .
 ord alignment Array text Left |Right 0..53
-  row rules=1
+  row rules=[Solid]
     cell
       ord a 26..27
     cell
       ord b 30..31
-  rules=1
+  rules=[Solid]
+````````````````````````````````
+
+```````````````````````````````` example
+\begin{array}{:l|:r:} \hdashline a & b \\ \hline\hdashline \end{array}
+.
+ord alignment Array text :Left |:Right : 0..70
+  row rules=[Dashed]
+    cell
+      ord a 33..34
+    cell
+      ord b 37..38
+  rules=[Solid, Dashed]
+````````````````````````````````
+
+```````````````````````````````` example
+\begin{array}{c% :
+c} a & b \end{array}
+.
+ord alignment Array text Center Center 0..39
+  row
+    cell
+      ord a 22..23
+    cell
+      ord b 26..27
+````````````````````````````````
+
+```````````````````````````````` example
+\begin{array}{c% {
+c:c} a & b \end{array}
+.
+ord alignment Array text Center Center :Center 0..41
+  row
+    cell
+      ord a 24..25
+    cell
+      ord b 28..29
 ````````````````````````````````
 
 ```````````````````````````````` example display
@@ -1457,6 +1493,14 @@ A vertical rule of an `array` belongs to the cell before it, or to the first cel
 \begin{array}{c|c|} a & b \\ c \end{array}
 .
 <math><semantics><mtable displaystyle="false" style="line-height:0;margin-right:-0.02em"><mtr><mtd style="text-align:center;padding-left:0.5em;padding-right:0.48em;border-right:0.04em solid;padding-top:0;padding-bottom:0"><mspace height="0.84em" depth="0.36em"/><mi>a</mi></mtd><mtd style="text-align:center;padding-left:0.48em;padding-right:0.48em;border-right:0.04em solid;padding-top:0;padding-bottom:0"><mi>b</mi></mtd></mtr><mtr><mtd style="text-align:center;padding-left:0.5em;padding-right:0.48em;border-right:0.04em solid;padding-top:0;padding-bottom:0"><mspace height="0.84em" depth="0.36em"/><mi>c</mi></mtd><mtd style="text-align:center;padding-left:0.48em;padding-right:0.48em;padding-top:0;padding-bottom:0"></mtd></mtr></mtable><annotation encoding="application/x-tex">\begin{array}{c|c|} a &amp; b \\ c \end{array}</annotation></semantics></math>
+````````````````````````````````
+
+A rule from `\hdashline` or `:` is a dashed border. Two rules side by side are a solid double border even when one of them is dashed, because CSS has no dashed double border.
+
+```````````````````````````````` example mathml
+\begin{array}{c:c} a & b \\ \hdashline c & d \\ \hline\hdashline \end{array}
+.
+<math><semantics><mtable displaystyle="false" style="line-height:0"><mtr><mtd style="text-align:center;padding-left:0.5em;padding-right:0.48em;border-right:0.04em dashed;padding-top:0;padding-bottom:0"><mspace height="0.84em" depth="0.36em"/><mi>a</mi></mtd><mtd style="text-align:center;padding-left:0.48em;padding-right:0.5em;padding-top:0;padding-bottom:0"><mi>b</mi></mtd></mtr><mtr><mtd style="text-align:center;padding-left:0.5em;padding-right:0.48em;border-right:0.04em dashed;padding-top:0;padding-bottom:0;border-top:0.04em dashed;border-bottom:0.24em double"><mspace height="0.84em" depth="0.36em"/><mi>c</mi></mtd><mtd style="text-align:center;padding-left:0.48em;padding-right:0.5em;padding-top:0;padding-bottom:0;border-top:0.04em dashed;border-bottom:0.24em double"><mi>d</mi></mtd></mtr></mtable><annotation encoding="application/x-tex">\begin{array}{c:c} a &amp; b \\ \hdashline c &amp; d \\ \hline\hdashline \end{array}</annotation></semantics></math>
 ````````````````````````````````
 
 The rows of `gathered` have no space between them and a horizontal rule, as TeX puts no glue next to a rule.
