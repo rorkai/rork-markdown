@@ -55,8 +55,11 @@ func stripsFollowTheVisibleArea() async throws {
     #expect(try #require(atRest.values.map(\.maxY).max()) >= visibleHeight)
     #expect(atRest.values.allSatisfy { $0.minY < visibleHeight + near })
 
+    var now = CACurrentMediaTime() + 1
+    hosted.surface.currentTime = { now }
     hosted.scrollView.contentOffset.y = 600
     hosted.surface.layoutIfNeeded()
+    now += 0.01
     hosted.scrollView.contentOffset.y = 900
     hosted.surface.layoutIfNeeded()
     await StripCache.shared.rendersFinished()

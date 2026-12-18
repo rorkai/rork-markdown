@@ -124,6 +124,11 @@ package final class MarkdownSurfaceView: UIView {
     /// speed that the pass measured.
     private var lastScroll: (time: CFTimeInterval, top: CGFloat, velocity: CGFloat)?
 
+    /// The clock in seconds that the view measures the scroll's speed with.
+    ///
+    /// The default reads `CACurrentMediaTime()`. Tests replace it to scroll at a known speed.
+    package var currentTime: () -> CFTimeInterval = CACurrentMediaTime
+
     /// Whether the reader can select the text and copy it.
     ///
     /// The view then becomes the first responder when the reader starts a selection, and it ends
@@ -752,7 +757,7 @@ package final class MarkdownSurfaceView: UIView {
     /// lay a view out more than once between two moves. The speed is 0 once the top has stayed in
     /// place for a tenth of a second.
     private func scrollVelocity(of visible: CGRect) -> CGFloat {
-        let now = CACurrentMediaTime()
+        let now = currentTime()
         guard let last = lastScroll, now - last.time <= 0.1 else {
             lastScroll = (now, visible.minY, 0)
             return 0
