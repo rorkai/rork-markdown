@@ -6,6 +6,12 @@ package struct StripKey: Hashable, Sendable {
     /// The reply's identity, which ``StripCache`` checks against the reply it keeps.
     package var reply: ObjectIdentifier
 
+    /// The reply's ``ReplyLayout/resets`` when the view drew it.
+    ///
+    /// A reset gives the reply different text under the same identity, so its strips never match
+    /// those drawn before it.
+    package var resets: UInt64
+
     /// The view's width in points.
     package var width: CGFloat
 
@@ -21,6 +27,9 @@ package struct StripKey: Hashable, Sendable {
     /// The elevation that resolves dynamic colors.
     package var level: UIUserInterfaceLevel
 
+    /// The display gamut that resolves dynamic colors.
+    package var gamut: UIDisplayGamut
+
     /// The strip's index from the top of the reply.
     package var index: Int
 
@@ -28,27 +37,33 @@ package struct StripKey: Hashable, Sendable {
     ///
     /// - Parameters:
     ///   - reply: The reply's identity.
+    ///   - resets: The reply's ``ReplyLayout/resets`` when the view drew it.
     ///   - width: The view's width in points.
     ///   - scale: The number of pixels in a point.
     ///   - style: The appearance that resolves dynamic colors.
     ///   - contrast: The contrast that resolves dynamic colors.
     ///   - level: The elevation that resolves dynamic colors.
+    ///   - gamut: The display gamut that resolves dynamic colors.
     ///   - index: The strip's index from the top of the reply.
     package init(
         reply: ObjectIdentifier,
+        resets: UInt64 = 0,
         width: CGFloat,
         scale: CGFloat,
         style: UIUserInterfaceStyle,
         contrast: UIAccessibilityContrast,
         level: UIUserInterfaceLevel,
+        gamut: UIDisplayGamut = .unspecified,
         index: Int
     ) {
         self.reply = reply
+        self.resets = resets
         self.width = width
         self.scale = scale
         self.style = style
         self.contrast = contrast
         self.level = level
+        self.gamut = gamut
         self.index = index
     }
 }
@@ -112,7 +127,8 @@ package final class StripCache {
         /// The strips that a host asked for before a view showed them.
         package var stripsPrepared = 0
 
-        /// Layout passes where a strip in the visible area had nothing to show.
+        /// Visible strips that had nothing to show, counted again in each layout pass that found
+        /// them so.
         package var visibleStripMisses = 0
 
         /// The most bytes of strips that the cache held at once.
@@ -180,10 +196,16 @@ package final class StripCache {
         var entry: Entry
         var signature: StripSignature
         var content: StripContent
+
+        /// Whether the strip already failed once, so a second failure gives up on it.
+        var isRetry = false
     }
 
     private var pendingRenders: [PendingRender] = []
     private var rendersInFlight = 0
+
+    /// Whether the app is in the background, where iOS can reject work on the GPU.
+    private var isSuspended = false
 
     /// The most strips that the render actor draws at once.
     ///
@@ -438,7 +460,7 @@ package final class StripCache {
         statistics.stripsPrepared += 1
     }
 
-    /// Counts a layout pass where a strip in the visible area had nothing to show.
+    /// Counts a visible strip that has nothing to show in a layout pass.
     package func noteVisibleMiss() {
         statistics.visibleStripMisses += 1
     }
@@ -458,24 +480,31 @@ package final class StripCache {
 
     /// Starts the pending strips that the limit on renders allows, those that a view waits for
     /// first and then in the order that views asked for them.
+    ///
+    /// Nothing starts while the app is in the background.
     private func startPendingRenders() {
-        while rendersInFlight < Self.maximumRendersInFlight, !pendingRenders.isEmpty {
+        while !isSuspended, rendersInFlight < Self.maximumRendersInFlight,
+            !pendingRenders.isEmpty
+        {
             let index = pendingRenders.firstIndex { !$0.entry.waiters.isEmpty } ?? 0
             let next = pendingRenders.remove(at: index)
             rendersInFlight += 1
             Task {
                 let image = await StripRenderer.shared?.render(next.content)
-                finish(next.key, entry: next.entry, signature: next.signature, image: image)
+                finish(next, image: image)
             }
         }
     }
 
-    private func finish(
-        _ key: StripKey,
-        entry: Entry,
-        signature: StripSignature,
-        image: StripImage?
-    ) {
+    /// Stores a finished strip and hands it to the views that wait for it.
+    ///
+    /// A strip that fails for the first time draws once more, so a strip that fails while the
+    /// app moves to the background draws again when it returns. A strip that fails twice drops
+    /// its waiters.
+    private func finish(_ finished: PendingRender, image: StripImage?) {
+        let key = finished.key
+        let entry = finished.entry
+        let signature = finished.signature
         entry.rendering = nil
         rendersInFlight -= 1
         defer {
@@ -486,6 +515,13 @@ package final class StripCache {
             return
         }
         if image == nil, entry.queued == nil {
+            if !finished.isRetry, signature == entry.latest {
+                var retry = finished
+                retry.isRetry = true
+                entry.rendering = signature
+                pendingRenders.append(retry)
+                return
+            }
             entry.waiters = [:]
         }
         if let image {
@@ -563,26 +599,44 @@ package final class StripCache {
     }
 
     /// Drops every strip and evicts the atlas down to its budgets when the system warns that
-    /// memory is low and when the app moves to the background.
+    /// memory is low and when the app moves to the background, and holds pending strips while
+    /// the app is in the background.
     ///
-    /// Both observers deliver their notifications on the main operation queue, so the callback
-    /// runs on the main actor.
+    /// The observers deliver their notifications on the main operation queue, so the callbacks
+    /// run on the main actor.
     private func observeLowMemoryAndBackground() {
-        for name in [
-            UIApplication.didReceiveMemoryWarningNotification,
-            UIApplication.didEnterBackgroundNotification,
-        ] {
-            let observer = NotificationCenter.default.addObserver(
-                forName: name,
+        let center = NotificationCenter.default
+        applicationObservers = [
+            center.addObserver(
+                forName: UIApplication.didReceiveMemoryWarningNotification,
                 object: nil,
                 queue: .main
             ) { _ in
                 MainActor.assumeIsolated {
                     StripCache.shared.dropUnusedStrips()
                 }
-            }
-            applicationObservers.append(observer)
-        }
+            },
+            center.addObserver(
+                forName: UIApplication.didEnterBackgroundNotification,
+                object: nil,
+                queue: .main
+            ) { _ in
+                MainActor.assumeIsolated {
+                    StripCache.shared.isSuspended = true
+                    StripCache.shared.dropUnusedStrips()
+                }
+            },
+            center.addObserver(
+                forName: UIApplication.willEnterForegroundNotification,
+                object: nil,
+                queue: .main
+            ) { _ in
+                MainActor.assumeIsolated {
+                    StripCache.shared.isSuspended = false
+                    StripCache.shared.startPendingRenders()
+                }
+            },
+        ]
     }
 
     private func dropUnusedStrips() {

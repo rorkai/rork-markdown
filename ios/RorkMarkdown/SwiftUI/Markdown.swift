@@ -89,7 +89,7 @@ public struct Markdown: View {
     ///
     /// The built-in cards of code blocks at the top level of the reply always draw their text in
     /// tiles. A whole view keeps its tiles at a display scale that is not a whole number, and when
-    /// the text near the visible area would need a drawable taller or wider than 16,384 pixels.
+    /// its width with 64 points on each side is more than 8,192 pixels.
     ///
     /// The switch lets you compare the two renderers. Set it before the first Markdown view
     /// appears, for example in your app's initializer.

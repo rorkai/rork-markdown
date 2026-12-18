@@ -50,7 +50,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// The highlighter of the run's streamed reply, or `nil` when the run colors no code.
     private var highlighter: BenchmarkHighlighter?
 
-    /// The strip statistics when the run started.
+    /// The strip statistics before the run showed its views.
     private var stripsAtStart = StripCache.shared.statistics
 
     /// The strip statistics when the run's warm-up ended, or `nil` before it ends.
@@ -188,6 +188,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     }
 
     private func start(_ scenario: Scenario, with next: [Message]) {
+        stripsAtStart = StripCache.shared.statistics
         messages = next
         collectionView.reloadData()
         collectionView.layoutIfNeeded()
@@ -207,6 +208,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// A run that opens a reply starts with a short question, so the scroll view shows its end
     /// when the reply opens and keeps showing the end of the reply, as a chat does.
     private func startSwiftUI(_ scenario: Scenario) {
+        stripsAtStart = StripCache.shared.statistics
         let streamed = Int(scenario.seconds / Scenario.updateInterval) * Scenario.unitsPerUpdate
         openTime = nil
         switch scenario.kind {
@@ -251,7 +253,6 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             self?.frame(link)
         }
         startTime = CACurrentMediaTime()
-        stripsAtStart = StripCache.shared.statistics
         stripsAfterWarmUp = nil
         meter.start(warmUp: Self.warmUp)
         guard streams else {
@@ -527,6 +528,11 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         let result = meter.stop(
             maximumFramesPerSecond: view.window?.windowScene?.screen.maximumFramesPerSecond ?? 0
         )
+        let strips = Strips(
+            start: stripsAtStart,
+            warmUpEnd: stripsAfterWarmUp ?? StripCache.shared.statistics
+        )
+        let footprint = Footprint()
         if let transcript {
             transcript.willMove(toParent: nil)
             transcript.view.removeFromSuperview()
@@ -536,11 +542,6 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             collectionView.isHidden = false
         }
         let scenario = scenarios[current]
-        let strips = Strips(
-            start: stripsAtStart,
-            warmUpEnd: stripsAfterWarmUp ?? StripCache.shared.statistics
-        )
-        let footprint = Footprint()
         let selectedLength = scenario.selectsLastMessage ? heldSelectionLength() : nil
         let streamed = messages.last
         let highlighter = highlighter
@@ -627,7 +628,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         var prepared: Int
         var visibleMisses: Int
 
-        /// The layout passes in the first second where a visible strip had nothing to show.
+        /// The visible strips that had nothing to show in the first second, counted again in each
+        /// layout pass that found them so.
         ///
         /// The first screen shows in that second.
         var visibleMissesInWarmUp: Int

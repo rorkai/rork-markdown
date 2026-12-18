@@ -109,11 +109,13 @@ package final class MarkdownSurfaceView: UIView {
     /// The layers that show the strips near the visible area, by the strips' indices.
     private var stripLayers: [Int: StripLayer] = [:]
 
-    /// The indices of the strips that the last layout pass showed or asked for.
-    private var stripIndices = 0..<0
-
     /// The reply, width and appearance that ``stripLayers`` draw.
     private var stripGeometry: StripKey?
+
+    /// The signature that the last layout pass wanted for each strip in its range.
+    ///
+    /// A strip that finishes after a later pass wanted other units for its index is not shown.
+    private var wantedStripSignatures: [Int: StripSignature] = [:]
 
     /// The frames of the layers that show strips, by the strips' indices.
     package var stripFrames: [Int: CGRect] {
@@ -707,9 +709,11 @@ package final class MarkdownSurfaceView: UIView {
                 ),
                 !plan.units.isEmpty
             else {
+                wantedStripSignatures[index] = nil
                 stripLayers.removeValue(forKey: index)?.remove()
                 continue
             }
+            wantedStripSignatures[index] = plan.signature
             var key = geometry
             key.index = index
             let shown = stripLayers[index]
@@ -735,18 +739,18 @@ package final class MarkdownSurfaceView: UIView {
                 owner: ObjectIdentifier(self)
             ) { [weak self] image in
                 guard let self, self.reply === reply, self.stripGeometry == geometry,
-                    self.stripIndices.contains(index)
+                    self.wantedStripSignatures[index] == plan.signature
                 else {
                     return
                 }
                 self.showStrip(image, signature: plan.signature, at: index)
             }
         }
-        stripIndices = indices
         for (index, strip) in stripLayers where !indices.contains(index) {
             strip.remove()
             stripLayers[index] = nil
         }
+        wantedStripSignatures = wantedStripSignatures.filter { indices.contains($0.key) }
         return true
     }
 
@@ -785,7 +789,7 @@ package final class MarkdownSurfaceView: UIView {
             strip.remove()
         }
         stripLayers.removeAll()
-        stripIndices = 0..<0
+        wantedStripSignatures.removeAll()
         stripGeometry = nil
         lastScroll = nil
     }
@@ -841,11 +845,13 @@ package final class MarkdownSurfaceView: UIView {
     ) -> StripKey {
         StripKey(
             reply: ObjectIdentifier(reply),
+            resets: reply.resets,
             width: width,
             scale: max(1, traits.displayScale),
             style: traits.userInterfaceStyle,
             contrast: traits.accessibilityContrast,
             level: traits.userInterfaceLevel,
+            gamut: traits.displayGamut,
             index: 0
         )
     }

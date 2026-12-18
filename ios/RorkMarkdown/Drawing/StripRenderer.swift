@@ -5,10 +5,11 @@ package import UIKit
 
 /// What one strip of a view draws, in the strip's coordinates.
 package struct StripContent: Sendable {
-    /// The runs, in points from the view's left edge and the strip's top.
+    /// The runs, in points from the view's left edge and the strip's top, with colors that no
+    /// longer depend on traits.
     package var runs: [GlyphRun]
 
-    /// The rectangles, in the same coordinates as ``runs``.
+    /// The rectangles, in the same coordinates as ``runs`` and with colors resolved the same way.
     package var rectangles: [TextRectangle]
 
     /// The view's width in points.
@@ -23,7 +24,10 @@ package struct StripContent: Sendable {
     /// The traits that resolve dynamic colors.
     package var traits: UITraitCollection
 
-    /// Creates the content of a strip.
+    /// Creates the content of a strip and resolves its dynamic colors with `traits`.
+    ///
+    /// A dynamic color's provider can be isolated to the main actor, so the colors resolve here
+    /// and the render queue never calls a provider.
     ///
     /// - Parameters:
     ///   - runs: The runs, in points from the view's left edge and the strip's top.
@@ -32,7 +36,7 @@ package struct StripContent: Sendable {
     ///   - height: The strip's height in points, a whole number of pixels.
     ///   - scale: The number of pixels in a point.
     ///   - traits: The traits that resolve dynamic colors.
-    package init(
+    @MainActor package init(
         runs: [GlyphRun],
         rectangles: [TextRectangle],
         width: CGFloat,
@@ -40,12 +44,24 @@ package struct StripContent: Sendable {
         scale: CGFloat,
         traits: UITraitCollection
     ) {
-        self.runs = runs
-        self.rectangles = rectangles
+        self.runs = runs.map { run in
+            var run = run
+            run.color = Self.resolve(run.color, with: traits)
+            return run
+        }
+        self.rectangles = rectangles.map { rectangle in
+            var rectangle = rectangle
+            rectangle.color = Self.resolve(rectangle.color, with: traits)
+            return rectangle
+        }
         self.width = width
         self.height = height
         self.scale = scale
         self.traits = traits
+    }
+
+    private static func resolve(_ color: UIColor, with traits: UITraitCollection) -> UIColor {
+        UIColor(cgColor: color.resolvedColor(with: traits).cgColor)
     }
 }
 
@@ -164,7 +180,8 @@ package final class StripRenderer {
     ///
     /// - Parameter content: What the strip draws.
     /// - Returns: The strip, or `nil` if the content's scale is not one that the glyph renderer
-    ///   draws, the strip has no pixels, or Metal could not create or finish its texture.
+    ///   draws, the strip has no pixels, or Metal could not create its texture, encode the strip or
+    ///   finish it.
     package func render(_ content: StripContent) async -> StripImage? {
         let scale = content.scale
         let ink = glyphRenderer.horizontalInkExtent(
@@ -182,7 +199,16 @@ package final class StripRenderer {
         else {
             return nil
         }
-        encode(content, shiftedBy: left, into: texture, commandBuffer: commandBuffer)
+        guard
+            let serial = encode(
+                content,
+                shiftedBy: left,
+                into: texture,
+                commandBuffer: commandBuffer
+            )
+        else {
+            return nil
+        }
         let isCompleted = await withCheckedContinuation { continuation in
             commandBuffer.addCompletedHandler { buffer in
                 continuation.resume(returning: buffer.status == .completed)
@@ -201,7 +227,7 @@ package final class StripRenderer {
                 height: CGFloat(pixelHeight) / scale
             ),
             bytes: bytes,
-            serial: turn,
+            serial: serial,
             content: content
         )
     }
@@ -247,14 +273,14 @@ package final class StripRenderer {
         shiftedBy dx: CGFloat,
         into texture: any MTLTexture,
         commandBuffer: any MTLCommandBuffer
-    ) {
+    ) -> UInt64? {
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = texture
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
         pass.colorAttachments[0].storeAction = .store
         guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else {
-            return
+            return nil
         }
         let runs = content.runs.map { run in
             var run = run
@@ -282,5 +308,6 @@ package final class StripRenderer {
             )
         }
         encoder.endEncoding()
+        return turn
     }
 }

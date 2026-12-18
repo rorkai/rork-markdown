@@ -1,3 +1,4 @@
+import CoreText
 import IOSurface
 import Metal
 import RorkMarkdown
@@ -339,6 +340,108 @@ func waitedForStripDrawsFirst() async throws {
     #expect(try #require(renderedWhenShown) <= 3)
 }
 
+@MainActor
+@Test("A dynamic color whose provider belongs to the main actor draws in a strip")
+func mainActorColorDrawsInAStrip() async throws {
+    try await loadStripRenderer()
+    let cache = StripCache()
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    let reply = document.layout
+    let font = UIFont.systemFont(ofSize: 17)
+    var character: UniChar = 65
+    var glyph: CGGlyph = 0
+    #expect(CTFontGetGlyphsForCharacters(font as CTFont, &character, &glyph, 1))
+    let color = UIColor { traits in
+        MainActor.assertIsolated()
+        return traits.userInterfaceStyle == .dark ? .white : .black
+    }
+    let run = GlyphRun(
+        font: font,
+        glyphs: [glyph],
+        positions: [CGPoint(x: 10, y: 40)],
+        color: color
+    )
+    let signature = StripSignature(units: [StripUnit(serial: 1, top: 0)], height: 128)
+    let key = StripKey(
+        reply: ObjectIdentifier(reply),
+        width: 100,
+        scale: 2,
+        style: .light,
+        contrast: .normal,
+        level: .base,
+        index: 0
+    )
+    cache.request(
+        key,
+        of: reply,
+        signature: signature,
+        content: {
+            StripContent(
+                runs: [run],
+                rectangles: [],
+                width: 100,
+                height: 128,
+                scale: 2,
+                traits: UITraitCollection(userInterfaceStyle: .light)
+            )
+        }
+    )
+    await cache.rendersFinished()
+    #expect(cache.contains(key, of: reply, signature: signature))
+}
+
+@MainActor
+@Test("Strips that draw at the same time get different serials")
+func stripsDrawnTogetherHaveDifferentSerials() async throws {
+    try await loadStripRenderer()
+    let cache = StripCache()
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    let reply = document.layout
+    let signature = StripSignature(units: [StripUnit(serial: 1, top: 0)], height: 128)
+    let keys = (0..<4).map { index in
+        StripKey(
+            reply: ObjectIdentifier(reply),
+            width: 100,
+            scale: 2,
+            style: .light,
+            contrast: .normal,
+            level: .base,
+            index: index
+        )
+    }
+    for key in keys {
+        cache.request(
+            key,
+            of: reply,
+            signature: signature,
+            content: { emptyStrip(width: 100, height: 128, scale: 2) }
+        )
+    }
+    await cache.rendersFinished()
+    let serials = try keys.map { key in
+        try #require(cache.image(for: key, of: reply, signature: signature)).serial
+    }
+    #expect(Set(serials).count == keys.count)
+}
+
+@MainActor
+@Test("A reply that replaces a complete one never shows the old reply's strips")
+func replacedReplyShowsNoOldStrips() async throws {
+    try await loadStripRenderer()
+    let hosted = try await HostedSurface(
+        text: "# Plan\n\nFirst step",
+        drawsTextWithMetal: true
+    )
+    #expect(!hosted.surface.stripFrames.isEmpty)
+    hosted.document.update(text: "Another reply\n\nWith a second paragraph", isComplete: true)
+    hosted.surface.layoutIfNeeded()
+    #expect(hosted.surface.stripFrames.isEmpty)
+    await StripCache.shared.rendersFinished()
+    hosted.surface.layoutIfNeeded()
+    #expect(!hosted.surface.stripFrames.isEmpty)
+}
+
+@MainActor
 private func emptyStrip(width: CGFloat, height: CGFloat, scale: CGFloat) -> StripContent {
     StripContent(
         runs: [],
