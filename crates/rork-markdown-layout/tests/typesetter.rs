@@ -1551,6 +1551,29 @@ fn the_lines_of_a_long_word_leave_checks_for_the_line_that_reaches_its_soft_hyph
 }
 
 #[test]
+fn a_line_ends_after_the_last_of_many_no_break_spaces_in_a_row()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = format!(
+        "{}{}{}",
+        "a".repeat(62),
+        "\u{A0}".repeat(2000),
+        "a".repeat(40)
+    );
+    let fonts = [
+        TestFont::new(&[("a\u{A0}", 600), ("", 500), ("\u{2010}", 1000)])
+            .table(*b"GSUB", backtracking(1, 1, 2))
+            .instance()?,
+    ];
+    let groups = laid_out(&text, &one_run(&text), &fonts, &width(176.0))?;
+    let line_lengths: Vec<u32> = line_ranges(&groups)
+        .iter()
+        .map(|&(_, length)| length)
+        .collect();
+    assert_eq!(line_lengths, [35, 2027, 35, 5]);
+    Ok(())
+}
+
+#[test]
 fn a_soft_hyphen_line_that_kerning_turns_backward_is_checked_with_its_hyphen()
 -> Result<(), Box<dyn std::error::Error>> {
     let text = format!("xy{}\u{AD}{}", "a".repeat(20), "a".repeat(10));
