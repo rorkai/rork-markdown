@@ -690,6 +690,14 @@ fn width(width: f32) -> ParagraphStyle<'static> {
     }
 }
 
+fn right_to_left(width: f32) -> ParagraphStyle<'static> {
+    ParagraphStyle {
+        width,
+        direction: Some(WritingDirection::RightToLeft),
+        ..ParagraphStyle::default()
+    }
+}
+
 /// Lays out `text` and checks that every line group reads back from its bytes, apart from the
 /// pen positions that the bytes leave out, and has a pen position for each glyph or none.
 fn laid_out(
@@ -1198,6 +1206,12 @@ fn layout_takes_time_linear_in_the_number_of_lines() -> Result<(), Box<dyn std::
             "\u{2060}".repeat(18),
             "\u{200B}\u{200E}".repeat(count)
         )
+    })?;
+    let kerned_across_hyphen = [TestFont::new(&[("x", 500), ("T", 500), ("o", 500)])
+        .table(*b"GPOS", kerning(2, 3, -50))
+        .instance()?];
+    assert_linear(&kerned_across_hyphen, 50.0, 1_000, |count| {
+        format!("{}T\u{AD}o", "x".repeat(count))
     })?;
     Ok(())
 }
@@ -1933,6 +1947,331 @@ fn a_right_to_left_leading_mark_moves_whatever_the_styles_after_it()
         .flat_map(|group| group.lines.iter().map(|line| line.right - line.left))
         .collect();
     assert_eq!(widths, [7.5]);
+    Ok(())
+}
+
+/// A font with a Hebrew accent whose ink reaches 1.5 points left of its origin, Hebrew letters,
+/// spaces and a hyphen, at 1 point per 100 units.
+fn mark_and_hebrew() -> Result<FontInstance, font::Error> {
+    TestFont::new(&[
+        ("\u{591}", 0),
+        ("\u{5D0}", 600),
+        (" ", 500),
+        ("\u{2010}", 300),
+        ("\u{2007}", 500),
+        ("\u{5B0}", 0),
+    ])
+    .outline(1, (-150, 150), (-200, -100))
+    .instance()
+}
+
+fn line_widths(
+    text: &str,
+    fonts: &[FontInstance],
+    style: &ParagraphStyle,
+) -> Result<Vec<f32>, Error> {
+    let groups = laid_out(text, &one_run(text), fonts, style)?;
+    Ok(groups
+        .iter()
+        .flat_map(|group| group.lines.iter().map(|line| line.right - line.left))
+        .collect())
+}
+
+#[test]
+fn a_right_to_left_mark_moves_by_what_follows_it_on_its_own_line()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [mark_and_hebrew()?];
+    let widths = |text: &str, style: ParagraphStyle| line_widths(text, &fonts, &style);
+    assert_eq!(widths("\u{591}\u{5D0}", width(8.0))?, [7.5]);
+    assert_eq!(widths("\u{591}\u{5D0}", width(7.0))?, [0.0, 6.0]);
+    assert_eq!(widths("\u{591} \u{5D0}", width(7.0))?, [0.0, 6.0]);
+    assert_eq!(
+        widths("\u{5D0}\n\u{591}\u{5D0}", width(7.0))?,
+        [6.0, 0.0, 6.0]
+    );
+    assert_eq!(
+        widths("\u{591}\u{2007}\u{5B0}\u{5D0}", width(7.0))?,
+        [6.5, 6.0]
+    );
+    assert_eq!(widths("\u{591}\u{AD}\u{5D0}", width(7.0))?, [4.5, 6.0]);
+    assert_eq!(
+        widths("\u{591}\u{AD}\u{2007}", right_to_left(4.6))?,
+        [4.5, 5.0]
+    );
+    assert!(widths("\u{591}\u{AD}\u{2007}", right_to_left(4.0))?[0] <= 4.0);
+    assert!(widths("\u{591}\u{AD}\t", right_to_left(4.0))?[0] <= 4.0);
+    assert_eq!(widths("\u{591}\u{AD}\u{5D0}", width(4.0))?, [0.0, 6.0]);
+    assert_eq!(
+        widths("\u{591}\u{2007}\u{200B}\u{5B0}\u{5D0}", width(7.0))?,
+        [6.5, 6.0]
+    );
+    assert_eq!(widths("\u{591}\u{2007}\u{34F}", right_to_left(6.0))?, [5.0]);
+    assert_eq!(
+        widths(
+            "\u{591}\u{2007}\u{200B}\u{200D}\u{5B0}\u{2007}\u{5B0}",
+            right_to_left(7.0)
+        )?,
+        [5.0, 5.0]
+    );
+    let hidden_hyphens = "\u{2061}\u{AD}".repeat(1_024);
+    assert_eq!(
+        widths(
+            &format!("\u{591}\u{5D0}{hidden_hyphens}\u{5D0}"),
+            right_to_left(100.0)
+        )?,
+        [13.5]
+    );
+    let hidden = "\u{200B}".repeat(254);
+    assert_eq!(
+        widths(&format!("\u{591}{hidden}\u{AD}\u{5D0}"), width(5.0))?,
+        [4.5, 6.0]
+    );
+    let left_to_right = |width: f32| ParagraphStyle {
+        width,
+        direction: Some(WritingDirection::LeftToRight),
+        ..ParagraphStyle::default()
+    };
+    assert_eq!(
+        widths("\u{200F}\u{591}\u{5D0}", left_to_right(7.0))?,
+        [1.5, 6.0]
+    );
+    assert_eq!(
+        widths("\u{200F}\u{591}", left_to_right(f32::INFINITY))?,
+        [1.5]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_right_to_left_mark_after_u0085_moves_by_the_direction_of_the_text_after_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [
+        TestFont::new(&[("\u{591}", 0), ("\u{5D0}", 600), ("a", 600)])
+            .outline(1, (-150, 150), (-200, -100))
+            .instance()?,
+    ];
+    let widths = |text: &str, style: ParagraphStyle| line_widths(text, &fonts, &style);
+    assert_eq!(
+        widths("\u{5D0}\u{85}\u{591}a", width(7.0))?,
+        [6.0, 1.5, 6.0]
+    );
+    assert_eq!(
+        widths("\u{5D0}\u{85}\u{591}\u{5D0}", width(7.0))?,
+        [6.0, 0.0, 6.0]
+    );
+    assert_eq!(
+        widths("\u{5D0}\u{85}a\u{85}\u{591}\u{5D0}", width(7.0))?,
+        [6.0, 6.0, 0.0, 6.0]
+    );
+    assert_eq!(widths("\u{591}\u{85}\u{5D0}", width(7.0))?, [1.5, 6.0]);
+    assert_eq!(
+        widths("\u{5D0}\u{85}\u{591}a", right_to_left(7.0))?,
+        [6.0, 0.0, 6.0]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_right_to_left_line_ends_where_it_fits_with_the_overhang_that_the_text_after_it_gives_its_mark()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [mark_and_hebrew()?];
+    let text = "\u{591}\u{2007}\u{5D0}";
+    assert_eq!(line_widths(text, &fonts, &width(6.0))?, [0.0, 5.0, 6.0]);
+    assert_eq!(line_widths(text, &fonts, &width(7.0))?, [5.0, 6.0]);
+    Ok(())
+}
+
+#[test]
+fn a_right_to_left_mark_before_another_style_moves_by_what_follows_it_on_its_own_line()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [mark_and_hebrew()?];
+    let text = "\u{591}\u{2007}\u{2007}\u{5B0}";
+    let runs = [
+        StyleRun {
+            range: 0..2,
+            font: 0,
+            style: 0,
+        },
+        StyleRun {
+            range: 2..10,
+            font: 0,
+            style: 1,
+        },
+    ];
+    let groups = laid_out(text, &runs, &fonts, &right_to_left(7.0))?;
+    let widths: Vec<f32> = groups
+        .iter()
+        .flat_map(|group| group.lines.iter().map(|line| line.right - line.left))
+        .collect();
+    assert_eq!(widths, [5.0, 5.0]);
+    Ok(())
+}
+
+#[test]
+fn a_right_to_left_line_that_drops_its_hyphen_keeps_its_mark_in_place()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [mark_and_hebrew()?];
+    assert_eq!(
+        line_widths(
+            "\u{591}\u{2007}\u{AD}\u{2007}\u{2007}",
+            &fonts,
+            &right_to_left(5.5)
+        )?,
+        [5.0, 5.0, 5.0]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_right_to_left_line_that_starts_inside_a_cluster_counts_the_mark_that_its_hyphen_moves()
+-> Result<(), Box<dyn std::error::Error>> {
+    let large = mark_and_hebrew()?;
+    let small = FontInstance {
+        point_size: 5.0,
+        ..large.clone()
+    };
+    let runs = [
+        StyleRun {
+            range: 0..2,
+            font: 0,
+            style: 0,
+        },
+        StyleRun {
+            range: 2..9,
+            font: 1,
+            style: 0,
+        },
+        StyleRun {
+            range: 9..15,
+            font: 0,
+            style: 0,
+        },
+    ];
+    let groups = laid_out(
+        "\u{5D0}\u{200B}\u{591}\u{AD}\u{2007}\u{2007}",
+        &runs,
+        &[small, large],
+        &right_to_left(4.0),
+    )?;
+    let widths: Vec<f32> = groups
+        .iter()
+        .flat_map(|group| group.lines.iter().map(|line| line.right - line.left))
+        .collect();
+    assert_eq!(widths, [3.0, 2.5, 2.5]);
+    Ok(())
+}
+
+#[test]
+fn a_right_to_left_soft_hyphen_before_another_style_counts_the_mark_it_moves()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [mark_and_hebrew()?];
+    let text = "\u{591}\u{AD}\u{2007}";
+    let runs = [
+        StyleRun {
+            range: 0..4,
+            font: 0,
+            style: 0,
+        },
+        StyleRun {
+            range: 4..7,
+            font: 0,
+            style: 1,
+        },
+    ];
+    let groups = laid_out(text, &runs, &fonts, &right_to_left(4.0))?;
+    let widths: Vec<f32> = groups
+        .iter()
+        .flat_map(|group| group.lines.iter().map(|line| line.right - line.left))
+        .collect();
+    assert_eq!(widths, [0.0, 5.0]);
+    Ok(())
+}
+
+#[test]
+fn a_right_to_left_line_ends_after_a_soft_hyphen_that_it_cannot_draw_before_another_style()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [
+        TestFont::new(&[("\u{591}", 0), ("\u{202F}", 350), ("\u{2010}", 500)])
+            .outline(1, (-150, 150), (-200, -100))
+            .instance()?,
+    ];
+    let text = "\u{591}\u{AD}\u{202F}\u{202F}\u{AD}\u{34F}";
+    let runs = [
+        StyleRun {
+            range: 0..4,
+            font: 0,
+            style: 0,
+        },
+        StyleRun {
+            range: 4..14,
+            font: 0,
+            style: 1,
+        },
+    ];
+    let groups = laid_out(text, &runs, &fonts, &right_to_left(6.0))?;
+    let widths: Vec<f32> = groups
+        .iter()
+        .flat_map(|group| group.lines.iter().map(|line| line.right - line.left))
+        .collect();
+    assert_eq!(widths, [3.5, 3.5]);
+    Ok(())
+}
+
+#[test]
+fn a_right_to_left_mark_that_reads_past_a_later_mark_in_another_font_counts_the_hyphen()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [
+        mark_and_hebrew()?,
+        TestFont::new(&[
+            ("\u{5B0}", 0),
+            ("\u{3164}", 500),
+            ("\u{2010}", 300),
+            ("\u{2007}", 500),
+        ])
+        .instance()?,
+    ];
+    let text = "\u{591}\u{200B}\u{5B0}\u{3164}\u{AD}\u{2007}";
+    let runs = [
+        StyleRun {
+            range: 0..2,
+            font: 0,
+            style: 0,
+        },
+        StyleRun {
+            range: 2..15,
+            font: 1,
+            style: 0,
+        },
+    ];
+    let groups = laid_out(text, &runs, &fonts, &right_to_left(9.0))?;
+    let widths: Vec<f32> = groups
+        .iter()
+        .flat_map(|group| group.lines.iter().map(|line| line.right - line.left))
+        .collect();
+    assert!(widths.iter().all(|&width| width <= 9.0), "{widths:?}");
+    Ok(())
+}
+
+#[test]
+fn a_right_to_left_soft_hyphen_far_past_the_width_leaves_the_checks_for_later_lines()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [mark_and_hebrew()?];
+    let letters = "\u{5D0}".repeat(65);
+    let text = format!("{letters}\u{200B}\u{591}\u{AD}\u{5D0}\u{5D0}");
+    let runs = [
+        StyleRun {
+            range: 0..130,
+            font: 0,
+            style: 0,
+        },
+        StyleRun {
+            range: 130..u32::try_from(text.len())?,
+            font: 0,
+            style: 1,
+        },
+    ];
+    let groups = laid_out(&text, &runs, &fonts, &right_to_left(10.0))?;
+    assert_eq!(line_ranges(&groups).len(), 67);
     Ok(())
 }
 
