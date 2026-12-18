@@ -1373,9 +1373,11 @@ impl Typesetter {
         (fitting, word_index, hyphen_break): (Option<u32>, usize, Option<u32>),
     ) -> Result<(u32, bool), Error> {
         let after_space = fitting.filter(|&end| {
-            self.no_break_space_ends
-                .binary_search_by_key(&end, |&(end, _)| end)
-                .is_ok()
+            end < length
+                && self
+                    .no_break_space_ends
+                    .binary_search_by_key(&end, |&(end, _)| end)
+                    .is_ok()
         });
         if let Some(end) = fitting
             && after_space.is_none()

@@ -1574,6 +1574,16 @@ fn a_line_ends_after_the_last_of_many_no_break_spaces_in_a_row()
 }
 
 #[test]
+fn a_no_break_space_that_ends_the_text_after_a_soft_hyphen_hangs_on_its_line()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = "aa\u{AD}\u{A0}";
+    let fonts = [TestFont::new(&[("a", 500), ("\u{A0}", 200), ("\u{2010}", 500)]).instance()?];
+    let groups = laid_out(text, &one_run(text), &fonts, &width(12.0))?;
+    assert_eq!(line_ranges(&groups), [(0, 4)]);
+    Ok(())
+}
+
+#[test]
 fn a_soft_hyphen_line_that_kerning_turns_backward_is_checked_with_its_hyphen()
 -> Result<(), Box<dyn std::error::Error>> {
     let text = format!("xy{}\u{AD}{}", "a".repeat(20), "a".repeat(10));
