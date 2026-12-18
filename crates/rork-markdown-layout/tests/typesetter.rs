@@ -1522,23 +1522,54 @@ fn a_soft_hyphen_whose_line_fits_by_its_own_glyphs_ends_it_once_checks_run_short
 #[test]
 fn the_lines_of_a_long_word_leave_checks_for_the_line_that_reaches_its_soft_hyphen()
 -> Result<(), Box<dyn std::error::Error>> {
-    let text = format!(
-        "{}\u{A0}{}\u{AD}a\u{A0}{}",
-        "a".repeat(316),
-        "a".repeat(32),
-        "a".repeat(10)
-    );
-    let fonts = [
-        TestFont::new(&[("a\u{A0}", 600), ("", 500), ("\u{2010}", 1000)])
-            .table(*b"GSUB", backtracking(1, 1, 2))
-            .instance()?,
-    ];
-    let groups = laid_out(&text, &one_run(&text), &fonts, &width(176.0))?;
+    let a = |count| "a".repeat(count);
+    for (text, line_width, lengths) in [
+        (
+            format!("{}\u{A0}{}\u{AD}a\u{A0}{}", a(316), a(32), a(10)),
+            176.0,
+            [vec![35; 10], vec![12]].concat(),
+        ),
+        (
+            format!("{}\u{A0}{}\u{AD}{}", a(477), a(30), a(12)),
+            171.0,
+            [vec![34; 14], vec![33, 12]].concat(),
+        ),
+    ] {
+        let fonts = [
+            TestFont::new(&[("a\u{A0}", 600), ("", 500), ("\u{2010}", 1000)])
+                .table(*b"GSUB", backtracking(1, 1, 2))
+                .instance()?,
+        ];
+        let groups = laid_out(&text, &one_run(&text), &fonts, &width(line_width))?;
+        let line_lengths: Vec<u32> = line_ranges(&groups)
+            .iter()
+            .map(|&(_, length)| length)
+            .collect();
+        assert_eq!(line_lengths, lengths);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_soft_hyphen_line_that_kerning_turns_backward_is_checked_with_its_hyphen()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = format!("xy{}\u{AD}{}", "a".repeat(20), "a".repeat(10));
+    let fonts = [TestFont::new(&[
+        ("a", 50),
+        ("", 60),
+        ("\u{2010}", 100),
+        ("x", 100),
+        ("y", 100),
+    ])
+    .table(*b"GSUB", backtracking(1, 1, 2))
+    .table(*b"GPOS", kerning(4, 5, -1700))
+    .instance()?];
+    let groups = laid_out(&text, &one_run(&text), &fonts, &width(2.1))?;
     let line_lengths: Vec<u32> = line_ranges(&groups)
         .iter()
         .map(|&(_, length)| length)
         .collect();
-    assert_eq!(line_lengths, [vec![35; 10], vec![12]].concat());
+    assert_eq!(line_lengths, [23, 3, 3, 3, 1]);
     Ok(())
 }
 
