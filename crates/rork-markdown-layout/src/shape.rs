@@ -297,10 +297,11 @@ impl std::error::Error for Error {}
 /// decomposes, as it decomposes U+0340 before another mark, takes no advance of its own, because
 /// Core Text draws the font's own glyph for it instead, unless the font's `GDEF` table classes that
 /// glyph as a base, or the font has a `morx` table and gives that glyph an advance, where Core Text
-/// draws the decomposition with its advances. A later mark that shaping decomposes keeps the
-/// advances of its decomposition, though Core Text draws the font's own glyph for it too, so
-/// U+0300, U+0340 and `a` make a line 25.57 points wide in Georgia, where Core Text's line is 17.07
-/// points wide (macOS 27.0.1, 2026-12-18).
+/// draws the decomposition with its advances. A later mark that shaping decomposes counts as its
+/// parts, which keep their advances or count toward the reach as any later mark does. Core Text
+/// draws the font's own glyph for such a mark too, so U+0300, U+0340 and `a` make a line 25.57
+/// points wide in Georgia, which classes the glyph of U+0300 as a base, where Core Text makes it
+/// 17.07 points wide (macOS 27.0.1, 2026-12-18).
 ///
 /// In a left-to-right line, Core Text draws the glyphs of a cluster in the text's order, apart from
 /// an order that the font chose for a left-to-right script. HarfRust sorts the marks by combining
@@ -1539,13 +1540,21 @@ fn draws_decomposition(font: &Font, mark: char, decomposed: &[u16]) -> bool {
 /// shaping keeps. When no place is left for a glyph, it stays right after the glyph before it, or
 /// first when no glyph comes before it.
 ///
-/// Arial draws U+06E3 and U+200D before the digit 1 at 3.2 points, where the mark moves to. Arial
-/// Unicode MS joins U+064B and U+0651 into one glyph, which Core Text draws after U+06DB at 6.34
-/// points, after U+06DB and U+200D at 6.34 points when another U+06DB follows, and at the start of
-/// the cluster when U+06E7 comes before them and U+06DB and the digit 1 after them. That font maps
-/// U+200D, and when U+200D comes between two copies of U+06DB, U+064B and U+0651, or twice after
-/// the first U+06DB and once after the second, Core Text draws the two joined glyphs at 6.34 and
-/// 12.68 points (macOS 27.0.1, 2026-12-18).
+/// Core Text places these glyphs as follows on macOS 27.0.1 (2026-12-18). Arial Unicode MS joins
+/// U+064B and U+0651 into one glyph, maps U+200D and does not map U+034F.
+///
+/// - Arial draws U+200D of U+06E3, U+200D and the digit 1 at 3.2 points, where the mark moves to.
+/// - Arial Unicode MS draws the joined glyph of U+06DB, U+064B, U+0651 and the digit 1 at 6.34
+///   points, after U+06DB.
+/// - It draws the joined glyph of U+06DB, U+200D, U+064B, U+0651 and U+06DB at 6.34 points too.
+/// - It draws the joined glyph of U+06E7, U+064B, U+0651, U+06DB and the digit 1 at 0 points,
+///   before the advance of U+06DB.
+/// - It draws the joined glyphs of U+06DB, U+064B, U+0651, U+200D, U+06DB, U+064B, U+0651 and the
+///   digit 1 at 6.34 and 12.68 points.
+/// - It draws the joined glyphs of U+06DB, U+200D, U+200D, U+064B, U+0651, U+06DB, U+200D, U+064B,
+///   U+0651 and the digit 1 at 6.34 and 12.68 points too.
+/// - It draws the joined glyph of U+06DB, U+034F, U+064B, U+0651, U+06DB, U+200D and the digit 1
+///   at 6.34 points.
 fn put_in_text_order(
     cluster: &mut [ShapedGlyph],
     source: &str,
