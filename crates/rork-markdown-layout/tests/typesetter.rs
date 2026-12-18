@@ -1227,6 +1227,9 @@ fn layout_takes_time_linear_in_the_number_of_lines() -> Result<(), Box<dyn std::
     assert_linear(&spaced, 40.0, 1_000, |count| {
         format!("a {}{}b", "\u{200D}".repeat(count), "\u{A0}".repeat(count))
     })?;
+    assert_linear(&spaced, 5.0, 1_000, |count| {
+        format!("{}{}", "a".repeat(count), "\u{A0}\u{202F}".repeat(count))
+    })?;
     let canceled_groups =
         [
             TestFont::new(&[("a", 200), ("b", 200), ("\u{A0}", 5), ("\u{2010}x", 10_000)])
@@ -1235,6 +1238,10 @@ fn layout_takes_time_linear_in_the_number_of_lines() -> Result<(), Box<dyn std::
         ];
     assert_linear(&canceled_groups, 1.0, 100, |count| {
         let group = format!("{}b{}", "a".repeat(20), "\u{A0}".repeat(20));
+        format!("{}\u{AD}\u{A0}x", group.repeat(count))
+    })?;
+    assert_linear(&canceled_groups, 1.0, 100, |count| {
+        let group = format!("{}b{}", "a".repeat(20), "\u{A0}\u{2060}".repeat(20));
         format!("{}\u{AD}\u{A0}x", group.repeat(count))
     })?;
     let joined = [TestFont::new(&[("W", 1_600), ("a b", 500)]).instance()?];
@@ -1584,6 +1591,41 @@ fn a_no_break_space_that_ends_the_text_after_a_soft_hyphen_hangs_on_its_line()
 }
 
 #[test]
+fn a_break_before_a_tab_right_after_a_no_break_space_ends_the_line_past_a_soft_hyphen()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = "aa\u{AD}\u{A0}\tb";
+    let fonts = [TestFont::new(&[("ab", 500), ("\u{A0}", 200), ("\u{2010}", 500)]).instance()?];
+    let groups = laid_out(text, &one_run(text), &fonts, &width(12.0))?;
+    assert_eq!(line_ranges(&groups)[0], (0, 4));
+    Ok(())
+}
+
+#[test]
+fn a_line_ends_after_a_no_break_space_before_a_tab_that_fits()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = "a\u{A0}i\u{A0}\t.a";
+    let fonts = [TestFont::new(&[("a", 500), ("i\u{A0}", 200), (".", 300)]).instance()?];
+    let groups = laid_out(text, &one_run(text), &fonts, &width(28.0))?;
+    assert_eq!(line_ranges(&groups)[0], (0, 4));
+    Ok(())
+}
+
+#[test]
+fn a_no_break_space_whose_line_holds_less_than_the_next_break_is_checked()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = "a\u{A0}a\u{AD}\u{2007}\u{A0}\u{2060} b";
+    let fonts = [TestFont::new(&[
+        ("ab\u{2007}\u{2010}", 500),
+        ("\u{A0} ", 200),
+        ("\u{2060}", 0),
+    ])
+    .instance()?];
+    let groups = laid_out(text, &one_run(text), &fonts, &width(13.0))?;
+    assert_eq!(line_ranges(&groups)[0], (0, 4));
+    Ok(())
+}
+
+#[test]
 fn a_soft_hyphen_line_that_kerning_turns_backward_is_checked_with_its_hyphen()
 -> Result<(), Box<dyn std::error::Error>> {
     let text = format!("xy{}\u{AD}{}", "a".repeat(20), "a".repeat(10));
@@ -1603,6 +1645,19 @@ fn a_soft_hyphen_line_that_kerning_turns_backward_is_checked_with_its_hyphen()
         .map(|&(_, length)| length)
         .collect();
     assert_eq!(line_lengths, [23, 3, 3, 3, 1]);
+    let text = format!("xy{}\u{A0}a\u{AD}{}", "a".repeat(18), "a".repeat(10));
+    let fonts = [TestFont::new(&[
+        ("a\u{A0}", 50),
+        ("", 60),
+        ("\u{2010}", 100),
+        ("x", 100),
+        ("y", 100),
+    ])
+    .table(*b"GSUB", backtracking(1, 1, 2))
+    .table(*b"GPOS", kerning(4, 5, -1700))
+    .instance()?];
+    let groups = laid_out(&text, &one_run(&text), &fonts, &width(2.1))?;
+    assert_eq!(line_ranges(&groups)[0], (0, 23));
     Ok(())
 }
 
