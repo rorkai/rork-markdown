@@ -259,27 +259,29 @@ pub struct Alignment {
     /// The columns that an `array` declares. It is empty for the other environments, whose
     /// columns follow from their kind.
     pub columns: Vec<Column>,
-    /// The vertical rules after the last column that an `array` declares.
-    pub rules_after_columns: usize,
+    /// The vertical rules after the last column that an `array` declares, in order.
+    pub rules_after_columns: Vec<Rule>,
     /// The rows.
     pub rows: Vec<Row>,
-    /// The horizontal rules from `\hline` after the last row.
-    pub rules_after_rows: usize,
+    /// The horizontal rules after the last row, in order.
+    pub rules_after_rows: Vec<Rule>,
 }
 
 impl Alignment {
-    /// Returns how many vertical rules follow the column at `column` of an `array`.
+    /// Returns the vertical rules that follow the column at the zero-based index `column` of an
+    /// `array`, in order. The slice is empty for a column without rules after it and for a column
+    /// that the `array` does not declare.
     ///
     /// LaTeX's preamble puts the rules between two columns and those after the last column into
     /// the template of the column before them, so a row draws them only when it has a cell in
     /// that column.
     #[must_use]
-    pub fn rules_after(&self, column: usize) -> usize {
+    pub fn rules_after(&self, column: usize) -> &[Rule] {
         let next = column.saturating_add(1);
         match self.columns.get(next) {
-            Some(next) => next.rules_before,
-            None if next == self.columns.len() => self.rules_after_columns,
-            None => 0,
+            Some(next) => &next.rules_before,
+            None if next == self.columns.len() => &self.rules_after_columns,
+            None => &[],
         }
     }
 }
@@ -318,12 +320,23 @@ pub enum AlignmentKind {
 }
 
 /// A column that an `array` declares.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Column {
     /// How the cells of the column align.
     pub alignment: ColumnAlignment,
-    /// The vertical rules, from `|`, before the column.
-    pub rules_before: usize,
+    /// The vertical rules before the column, in order.
+    pub rules_before: Vec<Rule>,
+}
+
+/// A horizontal or vertical rule of an alignment.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Rule {
+    /// A solid rule, from `\hline` or from `|` in the column specification of an `array`.
+    #[default]
+    Solid,
+    /// A dashed rule, from `\hdashline` or from `:` in the column specification of an `array`,
+    /// as the arydshln package draws them.
+    Dashed,
 }
 
 /// How the cells of a column align.
@@ -345,8 +358,8 @@ pub struct Row {
     pub cells: Vec<MathList>,
     /// The tag that `\tag` gives the row.
     pub tag: Option<Tag>,
-    /// The horizontal rules from `\hline` before the row.
-    pub rules_before: usize,
+    /// The horizontal rules before the row, in order.
+    pub rules_before: Vec<Rule>,
     /// The length in brackets after the `\\` that ends the row, or zero without one. An `em` or
     /// `ex` in it is one of the text size even in a script, because TeX measures it with the
     /// current text font, which a script does not change.

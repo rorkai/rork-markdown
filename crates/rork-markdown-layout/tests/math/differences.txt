@@ -1032,3 +1032,20 @@ $\begin{pmatrix} \dfrac{1}{2} \\[-0.3em] \end{pmatrix}$	y of glyph 1	+0.1500	neg
 $\begin{pmatrix} \dfrac{1}{2} \\[-0.3em] \end{pmatrix}$	y of glyph 2	+0.1500	negative padding
 $\begin{pmatrix} \dfrac{1}{2} \\[-0.3em] \end{pmatrix}$	top of glyph 3	+0.2390	delimiter size, negative padding
 $\begin{pmatrix} \dfrac{1}{2} \\[-0.3em] \end{pmatrix}$	bottom of glyph 3	-0.2390	delimiter size, negative padding
+$\begin{array}{c:c} a & b \\ \hdashline c & d \end{array}$	width	+0.0203	italic correction
+$\begin{array}{c:c} a & b \\ \hdashline c & d \end{array}$	x of glyph 1	+0.0078	italic correction
+$\begin{array}{c:c} a & b \\ \hdashline c & d \end{array}$	x of glyph 2	-0.0078	italic correction
+$\begin{array}{c:c} a & b \\ \hdashline c & d \end{array}$	right of rule 1	+0.0203	italic correction
+$\begin{array}{:c|c:} \hdashline a & b \\ \hline c & d \\ \hdashline \end{array}$	width	+0.0207	italic correction
+$\begin{array}{:c|c:} \hdashline a & b \\ \hline c & d \\ \hdashline \end{array}$	x of glyph 1	+0.0078	italic correction
+$\begin{array}{:c|c:} \hdashline a & b \\ \hline c & d \\ \hdashline \end{array}$	x of glyph 2	-0.0078	italic correction
+$\begin{array}{:c|c:} \hdashline a & b \\ \hline c & d \\ \hdashline \end{array}$	left of rule 0	+0.0200	rule corners
+$\begin{array}{:c|c:} \hdashline a & b \\ \hline c & d \\ \hdashline \end{array}$	left of rule 3	+0.0205	italic correction
+$\begin{array}{:c|c:} \hdashline a & b \\ \hline c & d \\ \hdashline \end{array}$	right of rule 3	+0.0207	italic correction
+$\begin{array}{:c|c:} \hdashline a & b \\ \hline c & d \\ \hdashline \end{array}$	left of rule 4	+0.0200	rule corners
+$\begin{array}{:c|c:} \hdashline a & b \\ \hline c & d \\ \hdashline \end{array}$	left of rule 7	+0.0205	italic correction
+$\begin{array}{:c|c:} \hdashline a & b \\ \hline c & d \\ \hdashline \end{array}$	right of rule 7	+0.0207	italic correction
+$\begin{array}{:c|c:} \hdashline a & b \\ \hline c & d \\ \hdashline \end{array}$	left of rule 8	+0.0200	rule corners
+$\begin{array}{c:c} a & b \\[1em] c & d \end{array}$	width	+0.0203	italic correction
+$\begin{array}{c:c} a & b \\[1em] c & d \end{array}$	x of glyph 1	+0.0078	italic correction
+$\begin{array}{c:c} a & b \\[1em] c & d \end{array}$	x of glyph 2	-0.0078	italic correction

@@ -10,7 +10,8 @@
 //!   in a single entry rather than moving every glyph after it.
 //! - The top and bottom of the ink of each token, the element of MathML that holds a glyph's
 //!   character.
-//! - The edges of each rule that the page can work out.
+//! - The edges of each rule that the page can work out, with the dashes of a dashed rule joined
+//!   into one rule.
 //!
 //! WebKit draws a radical sign itself, without an element of its own, so the comparison leaves
 //! the module's radical signs out. WebKit draws the rules of fractions and radicals itself too, so
@@ -37,11 +38,20 @@ use read_fonts::tables::math::StretchAxis;
 use read_fonts::types::GlyphId;
 use read_fonts::{FontRef, TableProvider as _};
 use rork_markdown_layout::font::{Font, TableData};
-use rork_markdown_layout::math::{Error, FormulaLayout, MathFont, MathGlyph, MathSize};
+use rork_markdown_layout::math::{Error, FormulaLayout, MathFont, MathGlyph, MathRule, MathSize};
 use rork_markdown_math::{Formula, Mode};
 
 /// The point size of the layouts, whose em is 1,000 points.
 const POINT_SIZE: f32 = 1000.0;
+
+/// The length in ems of a dash of a dashed rule, arydshln's `\dashlinedash` of 4 points.
+const DASH: f64 = 0.4;
+
+/// The length in ems of the half dash at each end of a dashed rule.
+const HALF_DASH: f64 = DASH / 2.0;
+
+/// The thickness in ems of the rules of an `array`, LaTeX's `\arrayrulewidth` of 0.4 points.
+const ARRAY_RULE: f64 = 0.04;
 
 /// A formula whose radicand with its gap and rule is exactly as tall as the first radical sign
 /// of STIX Two Math, which WebKit build 2405 rounded past that sign on 2026-12-17.
@@ -592,6 +602,64 @@ fn ink(fonts: &Fonts, glyphs: &[MathGlyph]) -> [(f64, f64); 2] {
     [ink, with_baseline]
 }
 
+/// Returns the left, top, right and bottom of `rules`, in points of `em`, with the dashes of each
+/// dashed rule joined into one rule.
+///
+/// The module draws a dashed rule as half a dash, its whole dashes and half a dash on one line, all
+/// as thick as the rules of an `array`, so each run of pieces in that pattern is one rule, whatever
+/// an engine draws for it. A dashed rule no longer than a dash is one piece already.
+fn joined(rules: &[MathRule], em: f64) -> Vec<[f32; 4]> {
+    let edges = |rule: &MathRule| [rule.x, rule.y, rule.x + rule.width, rule.y + rule.height];
+    let near = |ours: f32, ems: f64| (f64::from(ours) / em - ems).abs() < 0.001;
+    let is = |rule: &MathRule, length: f64| {
+        near(rule.width.max(rule.height), length) && near(rule.width.min(rule.height), ARRAY_RULE)
+    };
+    let close = |ours: f32, theirs: f32| f64::from((ours - theirs).abs()) / em < 0.001;
+    let on_line = |first: &MathRule, next: &MathRule| {
+        if first.width >= first.height {
+            close(next.y, first.y) && close(next.height, first.height)
+        } else {
+            close(next.x, first.x) && close(next.width, first.width)
+        }
+    };
+    let mut joined = Vec::with_capacity(rules.len());
+    let mut index = 0;
+    while let Some(first) = rules.get(index) {
+        let mut end = index;
+        if is(first, HALF_DASH) {
+            let mut next = index + 1;
+            while rules
+                .get(next)
+                .is_some_and(|rule| on_line(first, rule) && is(rule, DASH))
+            {
+                next += 1;
+            }
+            if rules
+                .get(next)
+                .is_some_and(|rule| on_line(first, rule) && is(rule, HALF_DASH))
+            {
+                end = next;
+            }
+        }
+        let union = rules
+            .get(index + 1..=end)
+            .unwrap_or_default()
+            .iter()
+            .map(edges)
+            .fold(edges(first), |union, piece| {
+                [
+                    union[0].min(piece[0]),
+                    union[1].min(piece[1]),
+                    union[2].max(piece[2]),
+                    union[3].max(piece[3]),
+                ]
+            });
+        joined.push(union);
+        index = end + 1;
+    }
+    joined
+}
+
 /// Returns what differs between the module's layout of a formula and the drawing of `engine`,
 /// each as what differs and how many ems larger the module's value is.
 fn differences(
@@ -616,11 +684,12 @@ fn differences(
             reference.glyphs.len()
         ));
     }
-    if layout.rules.len() != reference.rules.len() {
+    let rules = joined(&layout.rules, em);
+    if rules.len() != reference.rules.len() {
         return Err(format!(
             "{} lays out {} rules, and {engine:?} draws {}",
             reference.formula,
-            layout.rules.len(),
+            rules.len(),
             reference.rules.len()
         ));
     }
@@ -653,8 +722,7 @@ fn differences(
         );
         previous = (x, theirs.x);
     }
-    for (index, (rule, theirs)) in layout.rules.iter().zip(&reference.rules).enumerate() {
-        let ours = [rule.x, rule.y, rule.x + rule.width, rule.y + rule.height];
+    for (index, (ours, theirs)) in rules.into_iter().zip(&reference.rules).enumerate() {
         let names = ["left", "top", "right", "bottom"];
         for ((name, ours), theirs) in names.into_iter().zip(ours).zip(theirs) {
             if let Some(theirs) = theirs {
@@ -952,6 +1020,122 @@ fn rules_that_a_negative_space_empties_draw_nothing() -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[test]
+fn dashed_rules_start_and_end_with_half_a_dash() -> Result<(), String> {
+    let fonts = fonts()?;
+    let em = f64::from(POINT_SIZE);
+    for (space, dashes) in [
+        ("-12mu", &[(0.0, 0.3333)][..]),
+        ("-6mu", &[(0.0, 0.2), (0.4667, 0.2)]),
+        ("18mu", &[(0.0, 0.2), (0.8, 0.4), (1.8, 0.2)]),
+        ("22mu", &[(0.0, 0.2), (0.9111, 0.4), (2.0222, 0.2)]),
+    ] {
+        let tex = format!(r"\begin{{array}}{{c}} \hdashline \mkern{space} \end{{array}}");
+        let formula = Formula::parse(&tex, Mode::Inline).map_err(|error| error.to_string())?;
+        let layout = fonts
+            .math
+            .lay_out(&formula, POINT_SIZE)
+            .map_err(|error| error.to_string())?;
+        let found: Vec<(f64, f64)> = layout
+            .rules
+            .iter()
+            .map(|rule| (f64::from(rule.x) / em, f64::from(rule.width) / em))
+            .collect();
+        let close = |ours: f64, theirs: f64| (ours - theirs).abs() < 0.001;
+        let matches = found.len() == dashes.len()
+            && found
+                .iter()
+                .zip(dashes)
+                .all(|(ours, theirs)| close(ours.0, theirs.0) && close(ours.1, theirs.1));
+        if !matches {
+            return Err(format!("{tex} draws the dashes {found:?}"));
+        }
+    }
+    let tex = r"\begin{array}{c:c} a & b \end{array}";
+    let formula = Formula::parse(tex, Mode::Inline).map_err(|error| error.to_string())?;
+    let layout = fonts
+        .math
+        .lay_out(&formula, POINT_SIZE)
+        .map_err(|error| error.to_string())?;
+    let found: Vec<(f64, f64)> = layout
+        .rules
+        .iter()
+        .map(|rule| (f64::from(rule.y) / em, f64::from(rule.height) / em))
+        .collect();
+    let halves = match found.as_slice() {
+        [top, bottom] => {
+            (bottom.0 - top.0 - 1.0).abs() < 0.001
+                && [top.1, bottom.1]
+                    .iter()
+                    .all(|height| (height - 0.2).abs() < 0.001)
+        }
+        _ => false,
+    };
+    if !halves {
+        return Err(format!("{tex} draws the dashes {found:?}"));
+    }
+    Ok(())
+}
+
+#[test]
+fn dashes_do_not_depend_on_the_point_size() -> Result<(), String> {
+    let fonts = fonts()?;
+    for (tex, dashes) in [
+        (r"\begin{array}{c} \hdashline \kern3em \end{array}", 6),
+        (
+            r"\begin{array}{cc} \hdashline \kern0.8em & \kern1.2em \end{array}",
+            6,
+        ),
+        (r"\begin{array}{c} \hdashline \kern2.99903em \end{array}", 6),
+        (r"\begin{array}{c} \hdashline \kern259em \end{array}", 326),
+    ] {
+        let formula = Formula::parse(tex, Mode::Inline).map_err(|error| error.to_string())?;
+        for size in (8_u8..=32).map(f32::from) {
+            let layout = fonts
+                .math
+                .lay_out(&formula, size)
+                .map_err(|error| error.to_string())?;
+            if layout.rules.len() != dashes {
+                return Err(format!(
+                    "{tex} at {size} points draws {} dashes",
+                    layout.rules.len()
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn the_dashes_of_a_long_rule_stay_apart() -> Result<(), String> {
+    let fonts = fonts()?;
+    let tex = r"\begin{array}{c} \hdashline \kern11003in \end{array}";
+    let formula = Formula::parse(tex, Mode::Inline).map_err(|error| error.to_string())?;
+    let layout = fonts
+        .math
+        .lay_out(&formula, 16.0)
+        .map_err(|error| error.to_string())?;
+    for pair in layout.rules.windows(2) {
+        if let [before, after] = pair
+            && after.x < before.x + before.width
+        {
+            return Err(format!("{tex} draws {after:?} over {before:?}"));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn hidden_dashes_count_against_the_bound() -> Result<(), String> {
+    let fonts = fonts()?;
+    let tex = r"\phantom{\begin{array}{c} \hdashline \kern12000in \end{array}}";
+    let formula = Formula::parse(tex, Mode::Inline).map_err(|error| error.to_string())?;
+    match fonts.math.lay_out(&formula, 16.0) {
+        Err(Error::TooLarge) => Ok(()),
+        other => Err(format!("{tex} gives {other:?}")),
+    }
 }
 
 #[test]

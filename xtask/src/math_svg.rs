@@ -7,7 +7,8 @@
 //! baseline through it, and a red bar marks the origin of each glyph that WebKit draws, from the
 //! top to the bottom of the ink of the glyph's token, as the reference file that
 //! `make math-references` writes records it. A red outline marks each rule that WebKit draws, and
-//! an edge that the reference file leaves out takes the edge of the module's rule.
+//! an edge that the reference file leaves out takes the edge of the module's rule. The module's
+//! dashes of a dashed rule count as one rule, as WebKit draws one border for it.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -30,6 +31,15 @@ const LABEL_WIDTH: f32 = 560.0;
 
 /// The space above and below each row.
 const PADDING: f32 = 12.0;
+
+/// The length in ems of a dash of a dashed rule, arydshln's `\dashlinedash` of 4 points.
+const DASH: f32 = 0.4;
+
+/// The length in ems of the half dash at each end of a dashed rule.
+const HALF_DASH: f32 = DASH / 2.0;
+
+/// The thickness in ems of the rules of an `array`, LaTeX's `\arrayrulewidth` of 0.4 points.
+const ARRAY_RULE: f32 = 0.04;
 
 /// What WebKit draws for one formula, in ems.
 #[derive(Default)]
@@ -208,14 +218,12 @@ fn row(
         above = above.max(f64::from(-ink.0 * EM));
         below = below.max(f64::from(ink.1 * EM));
     }
-    for (edges, rule) in reference
+    for (edges, ours) in reference
         .iter()
-        .flat_map(|reference| reference.rules.iter().zip(&layout.rules))
+        .flat_map(|reference| reference.rules.iter().zip(joined(layout)))
     {
-        above = above.max(f64::from(-edges[1].map_or(rule.y, |top| top * EM)));
-        below = below.max(f64::from(
-            edges[3].map_or(rule.y + rule.height, |bottom| bottom * EM),
-        ));
+        above = above.max(f64::from(-edges[1].unwrap_or(ours[1]) * EM));
+        below = below.max(f64::from(edges[3].unwrap_or(ours[3]) * EM));
     }
     let baseline = f64::from(PADDING) + above;
     let mut row = String::new();
@@ -290,6 +298,74 @@ fn glyph_scale(font: &MathFontFile, glyph: &MathGlyph) -> f64 {
         / font.units_per_em
 }
 
+/// Returns the left, top, right and bottom in ems of the module's rules, with the dashes of each
+/// dashed rule joined into one rule, as the math test of the layout crate joins them.
+///
+/// The module draws a dashed rule as half a dash, its whole dashes and half a dash on one line, all
+/// as thick as the rules of an `array`, so each run of pieces in that pattern is one rule.
+fn joined(layout: &FormulaLayout) -> Vec<[f32; 4]> {
+    let rules: Vec<[f32; 4]> = layout
+        .rules
+        .iter()
+        .map(|rule| {
+            [
+                rule.x / EM,
+                rule.y / EM,
+                (rule.x + rule.width) / EM,
+                (rule.y + rule.height) / EM,
+            ]
+        })
+        .collect();
+    let is = |rule: &[f32; 4], length: f32| {
+        let (width, height) = (rule[2] - rule[0], rule[3] - rule[1]);
+        (width.max(height) - length).abs() < 0.001 && (width.min(height) - ARRAY_RULE).abs() < 0.001
+    };
+    let close = |ours: f32, theirs: f32| (ours - theirs).abs() < 0.001;
+    let on_line = |first: &[f32; 4], next: &[f32; 4]| {
+        if first[2] - first[0] >= first[3] - first[1] {
+            close(next[1], first[1]) && close(next[3], first[3])
+        } else {
+            close(next[0], first[0]) && close(next[2], first[2])
+        }
+    };
+    let mut joined = Vec::with_capacity(rules.len());
+    let mut index = 0;
+    while let Some(first) = rules.get(index) {
+        let mut end = index;
+        if is(first, HALF_DASH) {
+            let mut next = index + 1;
+            while rules
+                .get(next)
+                .is_some_and(|rule| on_line(first, rule) && is(rule, DASH))
+            {
+                next += 1;
+            }
+            if rules
+                .get(next)
+                .is_some_and(|rule| on_line(first, rule) && is(rule, HALF_DASH))
+            {
+                end = next;
+            }
+        }
+        let union =
+            rules
+                .get(index + 1..=end)
+                .unwrap_or_default()
+                .iter()
+                .fold(*first, |union, piece| {
+                    [
+                        union[0].min(piece[0]),
+                        union[1].min(piece[1]),
+                        union[2].max(piece[2]),
+                        union[3].max(piece[3]),
+                    ]
+                });
+        joined.push(union);
+        index = end + 1;
+    }
+    joined
+}
+
 /// Draws where the reference places the rules and glyphs of a row in red, and returns the
 /// rightmost x that it draws at.
 fn draw_reference(
@@ -299,13 +375,7 @@ fn draw_reference(
     baseline: f64,
 ) -> Result<f64, String> {
     let mut width = 0.0_f64;
-    for (edges, rule) in reference.rules.iter().zip(&layout.rules) {
-        let ours = [
-            rule.x / EM,
-            rule.y / EM,
-            (rule.x + rule.width) / EM,
-            (rule.y + rule.height) / EM,
-        ];
+    for (edges, ours) in reference.rules.iter().zip(joined(layout)) {
         let [left, top, right, bottom] =
             [0, 1, 2, 3].map(|index| edges[index].unwrap_or(ours[index]) * EM);
         width = width.max(f64::from(LABEL_WIDTH + left.max(right)));

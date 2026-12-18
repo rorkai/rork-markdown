@@ -13,7 +13,7 @@ use std::path::Path;
 
 use rork_markdown_math::{
     Alignment, Atom, Dimension, Formula, Fraction, Item, ItemKind, Limits, MathExpression,
-    MathList, Mode, Nucleus, Style, Symbol, Tag, Text, TextRun, Unit,
+    MathList, Mode, Nucleus, Rule, Style, Symbol, Tag, Text, TextRun, Unit,
 };
 
 /// The fence line that opens and closes each example.
@@ -303,18 +303,18 @@ impl Dump<'_> {
             let _ = write!(
                 text,
                 " {}{:?}",
-                "|".repeat(column.rules_before),
+                specifiers(&column.rules_before),
                 column.alignment
             );
         }
-        if alignment.rules_after_columns > 0 {
-            let _ = write!(text, " {}", "|".repeat(alignment.rules_after_columns));
+        if !alignment.rules_after_columns.is_empty() {
+            let _ = write!(text, " {}", specifiers(&alignment.rules_after_columns));
         }
         line(out, depth, &text, Some(range));
         for row in &alignment.rows {
             let mut text = "row".to_owned();
-            if row.rules_before > 0 {
-                let _ = write!(text, " rules={}", row.rules_before);
+            if !row.rules_before.is_empty() {
+                let _ = write!(text, " rules={:?}", row.rules_before);
             }
             if row.space_after.scaled != 0 {
                 let _ = write!(text, " space={}", dimension(row.space_after));
@@ -327,11 +327,11 @@ impl Dump<'_> {
                 self.tag(out, tag, inner + 1);
             }
         }
-        if alignment.rules_after_rows > 0 {
+        if !alignment.rules_after_rows.is_empty() {
             line(
                 out,
                 inner,
-                &format!("rules={}", alignment.rules_after_rows),
+                &format!("rules={:?}", alignment.rules_after_rows),
                 None,
             );
         }
@@ -382,6 +382,18 @@ fn symbol_name(symbol: Symbol) -> String {
 
 fn style_name(style: Style) -> String {
     format!("{style:?}").to_lowercase()
+}
+
+/// Returns the column specification characters of `rules`, `|` for a solid rule and `:` for a
+/// dashed one.
+fn specifiers(rules: &[Rule]) -> String {
+    rules
+        .iter()
+        .map(|rule| match rule {
+            Rule::Solid => '|',
+            Rule::Dashed => ':',
+        })
+        .collect()
 }
 
 fn delimiter_name(delimiter: Option<char>) -> String {

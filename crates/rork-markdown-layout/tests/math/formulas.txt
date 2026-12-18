@@ -247,3 +247,8 @@ $\begin{gathered} a \\[-0.5em] b \end{gathered}$
 $\begin{cases} a & b \\[0.5em] c & d \end{cases}$
 $\begin{smallmatrix} a \\[0.3em] b \end{smallmatrix}$
 $\begin{pmatrix} \dfrac{1}{2} \\[-0.3em] \end{pmatrix}$
+$\begin{array}{c:c} a & b \\ \hdashline c & d \end{array}$
+$\begin{array}{:c|c:} \hdashline a & b \\ \hline c & d \\ \hdashline \end{array}$
+$\begin{array}{c} \hdashline 1 + 2 + 3 + 4 + 5 \\ \hdashline \end{array}$
+$\begin{array}{:c:} \dfrac{\dfrac{1}{2}}{\dfrac{3}{4}} \\ 5 \end{array}$
+$\begin{array}{c:c} a & b \\[1em] c & d \end{array}$

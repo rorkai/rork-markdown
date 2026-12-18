@@ -801,7 +801,7 @@ impl<'a> Parser<'a> {
 
     /// Reads the text of an argument in braces without parsing it, such as the name of a color or
     /// an environment, and returns its range. A missing or unclosed brace gives the text that has
-    /// arrived.
+    /// arrived. A brace in a comment does not count, as in TeX, but the range keeps the comment.
     fn raw_argument(&mut self) -> Option<Range<usize>> {
         self.skip_spaces();
         if self.peek() != Some('{') {
@@ -821,6 +821,10 @@ impl<'a> Parser<'a> {
                 '}' => depth -= 1,
                 '\\' => {
                     self.bump();
+                }
+                '%' => {
+                    self.skip_comment();
+                    continue;
                 }
                 _ => {}
             }
