@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 3u
+#define RMD_ABI_VERSION 4u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -418,6 +418,91 @@ typedef struct {
 } RmdParagraphStyle;
 
 /**
+ * A point in a paragraph's coordinates, in points from its top left corner, with y growing down.
+ */
+typedef struct {
+  /**
+   * The distance from the paragraph's left edge.
+   */
+  float x;
+  /**
+   * The distance from the paragraph's top.
+   */
+  float y;
+} RmdPoint;
+
+/**
+ * Which of the two caret positions of an offset a text position means, as TextKit's
+ * `NSTextSelection.Affinity` names them.
+ *
+ * An offset has two caret positions at a boundary between two directions and at the end of a
+ * line that wraps.
+ */
+typedef uint32_t RmdAffinity;
+
+/**
+ * A caret position in a paragraph's text.
+ */
+typedef struct {
+  /**
+   * The offset in UTF-16 code units from the start of the paragraph's text.
+   */
+  uint32_t offset;
+  /**
+   * Which of the offset's caret positions the position means, one of the `RMD_AFFINITY`
+   * values.
+   */
+  RmdAffinity affinity;
+} RmdTextPosition;
+
+/**
+ * A rectangle in a paragraph's coordinates, in points from its top left corner, with y growing
+ * down.
+ */
+typedef struct {
+  /**
+   * The distance of the left edge from the paragraph's left edge.
+   */
+  float x;
+  /**
+   * The distance of the top from the paragraph's top.
+   */
+  float y;
+  /**
+   * The width, which is never negative in a rectangle that a query returns.
+   */
+  float width;
+  /**
+   * The height, which is never negative in a rectangle that a query returns.
+   */
+  float height;
+} RmdRect;
+
+/**
+ * The part of a selection on one line whose text runs in one direction, as a
+ * `UITextSelectionRect` describes it.
+ */
+typedef struct {
+  /**
+   * The area that the part covers.
+   */
+  RmdRect rect;
+  /**
+   * The direction of the part's text, `RMD_WRITING_DIRECTION_LEFT_TO_RIGHT` or
+   * `RMD_WRITING_DIRECTION_RIGHT_TO_LEFT`.
+   */
+  RmdWritingDirection direction;
+  /**
+   * Whether the part holds the start of the selected text.
+   */
+  bool contains_start;
+  /**
+   * Whether the part holds the end of the selected text.
+   */
+  bool contains_end;
+} RmdSelectionRect;
+
+/**
  * The call succeeded and its outputs are set.
  */
 #define RMD_OK 0u
@@ -492,6 +577,16 @@ typedef struct {
  * The direction of each paragraph's first strong character, as UAX #9 finds it.
  */
 #define RMD_WRITING_DIRECTION_NATURAL 2u
+
+/**
+ * The caret lies at the start edge of the text after the offset.
+ */
+#define RMD_AFFINITY_DOWNSTREAM 0u
+
+/**
+ * The caret lies at the end edge of the text before the offset.
+ */
+#define RMD_AFFINITY_UPSTREAM 1u
 
 #ifdef __cplusplus
 extern "C" {
@@ -915,6 +1010,134 @@ RmdStatus rmd_display_list_line_group_bytes(const RmdDisplayList *display_list,
                                             size_t index,
                                             const uint8_t **out_bytes,
                                             size_t *out_len);
+
+/**
+ * Finds the text position whose caret lies nearest a point.
+ *
+ * The point's height picks a line, the one whose band holds it, or the first or last line when the
+ * point lies above or below them all. A line's band reaches from the top of its box to the top of
+ * the next line, or to the bottom of its box for the last line. The caret on that line nearest the
+ * point's x wins. When several lie as near, the smallest offset wins, and of one offset's two
+ * positions the downstream one does. At the end of a line that wraps, the position is upstream,
+ * because only that position puts its caret on the line. No position falls inside a formula, and a
+ * point over a formula gives the nearer of the formula's outer edges that its line holds, or the
+ * formula's start when the line holds neither. A display list without lines gives offset 0,
+ * downstream.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` when `display_list` or `out_position` is null, and
+ * when a coordinate of the point is not a number. It borrows `display_list` only while it runs.
+ * A panic leaves `*out_position` at offset 0, downstream.
+ *
+ * # Safety
+ *
+ * `display_list` is null or a display list from `rmd_display_list_create` that is not being
+ * freed. `out_position` is null or points to aligned storage for a text position, which may be
+ * uninitialized and which nothing else reads or writes during the call.
+ */
+RmdStatus rmd_display_list_closest_position(const RmdDisplayList *display_list,
+                                            RmdPoint point,
+                                            RmdTextPosition *out_position);
+
+/**
+ * Returns the caret of a text position, a rectangle 0 points wide that crosses its line's band
+ * and ink.
+ *
+ * An offset inside a grapheme cluster or a formula means the start of the cluster or the formula,
+ * and an offset past the end of the text means its end. The offset after a character that ends a
+ * line, such as a line feed, has its caret only at the start of the next line, whatever its
+ * affinity. A display list without lines gives a rectangle of zeros.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` when `display_list` or `out_rect` is null, and when
+ * the position's affinity is not one of the `RMD_AFFINITY` values. It borrows `display_list`
+ * only while it runs. A panic leaves `*out_rect` at zeros.
+ *
+ * # Safety
+ *
+ * `display_list` is null or a display list from `rmd_display_list_create` that is not being
+ * freed. `out_rect` is null or points to aligned storage for a rectangle, which may be
+ * uninitialized and which nothing else reads or writes during the call.
+ */
+RmdStatus rmd_display_list_caret_rect(const RmdDisplayList *display_list,
+                                      RmdTextPosition position,
+                                      RmdRect *out_rect);
+
+/**
+ * Finds the rectangles that a selection of the text from `start` to `end` covers.
+ *
+ * `start` and `end` are offsets in UTF-16 code units, and an offset past the end of the text means
+ * its end. An end inside a grapheme cluster moves to the cluster's start, and a selection that
+ * holds part of a formula holds all of it. Each rectangle covers the selected grapheme clusters of
+ * one line that lie side by side, run in one direction and follow one another in the text, across
+ * the line's band. A grapheme cluster that a negative advance puts inside the rectangle before it,
+ * or whose end edge it puts before its start edge, takes a rectangle of its own. The rectangles
+ * come line by line in the order of the text, and from left to right on each line. Only the lines
+ * whose bands meet `visible` and the lines that hold the start and the end give rectangles, so a
+ * selection of a long paragraph costs no more than the lines near `visible`. When the selection
+ * goes on past the end of a line, or holds the character that ends it, such as a line feed, it
+ * runs on to the width that the paragraph was laid out at, or to the left edge on a right-to-left
+ * line, unless that width is infinite. It does so in the rectangle at the line's end, or in a
+ * rectangle of its own when text that it leaves out or text in the other direction lies at the
+ * line's end. An empty selection gives no rectangles.
+ *
+ * The call writes up to `capacity` rectangles to `out_rects` and sets `*out_count` to the number
+ * of rectangles that the selection has, which can exceed `capacity`. A caller whose array was
+ * too small calls again with a larger one. `out_rects` may be null when `capacity` is 0.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` when `display_list` or `out_count` is null, when
+ * `out_rects` is null with a nonzero capacity, when `start` exceeds `end`, and when a value of
+ * `visible` is not a number. It borrows `display_list` only while it runs. A panic leaves
+ * `*out_count` at 0.
+ *
+ * # Safety
+ *
+ * `display_list` is null or a display list from `rmd_display_list_create` that is not being
+ * freed. `out_rects` points to `capacity` writable selection rectangles unless `capacity` is 0,
+ * and they may be uninitialized. `out_count` is null or points to aligned storage for a
+ * `size_t`, which may be uninitialized. The outputs do not overlap, and nothing else reads or
+ * writes them during the call.
+ */
+RmdStatus rmd_display_list_selection_rects(const RmdDisplayList *display_list,
+                                           uint32_t start,
+                                           uint32_t end,
+                                           RmdRect visible,
+                                           RmdSelectionRect *out_rects,
+                                           size_t capacity,
+                                           size_t *out_count);
+
+/**
+ * Finds one rectangle for each line that the text from `start` to `end` reaches.
+ *
+ * `start` and `end` are offsets in UTF-16 code units, and an offset past the end of the text
+ * means its end. An end inside a grapheme cluster moves to the cluster's start, and text that
+ * holds part of a formula holds all of it. A rectangle spans the text's grapheme clusters on its
+ * line from the leftmost to the rightmost and crosses the line's band and ink, so it can frame a
+ * link or an accessibility element. Only the lines whose bands meet `visible` give rectangles, in
+ * the order of the text. Empty text gives no rectangles.
+ *
+ * The call writes up to `capacity` rectangles to `out_rects` and sets `*out_count` to the number
+ * of rectangles that the text has, which can exceed `capacity`. A caller whose array was too
+ * small calls again with a larger one. `out_rects` may be null when `capacity` is 0.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` when `display_list` or `out_count` is null, when
+ * `out_rects` is null with a nonzero capacity, when `start` exceeds `end`, and when a value of
+ * `visible` is not a number. It borrows `display_list` only while it runs. A panic leaves
+ * `*out_count` at 0.
+ *
+ * # Safety
+ *
+ * `display_list` is null or a display list from `rmd_display_list_create` that is not being
+ * freed. `out_rects` points to `capacity` writable rectangles unless `capacity` is 0, and they
+ * may be uninitialized. `out_count` is null or points to aligned storage for a `size_t`, which
+ * may be uninitialized. The outputs do not overlap, and nothing else reads or writes them during
+ * the call.
+ */
+RmdStatus rmd_display_list_line_rects(const RmdDisplayList *display_list,
+                                      uint32_t start,
+                                      uint32_t end,
+                                      RmdRect visible,
+                                      RmdRect *out_rects,
+                                      size_t capacity,
+                                      size_t *out_count);
 
 /**
  * Frees a display list and sets the caller's pointer to null.

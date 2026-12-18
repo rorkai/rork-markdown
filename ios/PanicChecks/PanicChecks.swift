@@ -25,7 +25,9 @@ enum PanicChecks {
             + [bufferBytes(), bufferFree(), lastError(), free()]
             + [fontStateCreate(), fontStateAddFont(), fontStateSetFallbackProvider()]
             + [displayListCreate()]
-            + [displayListLineGroupCount(), displayListLineGroupBytes(), displayListFree()]
+            + [displayListLineGroupCount(), displayListLineGroupBytes()]
+            + [displayListClosestPosition(), displayListCaretRect()]
+            + [displayListSelectionRects(), displayListLineRects(), displayListFree()]
             + [fontStateFree()]
     }
 
@@ -33,11 +35,15 @@ enum PanicChecks {
 
     private static let text: [UInt8] = Array("Hello, *world*".utf8)
 
-    private static let paragraph: [UInt8] = Array("Hello, world".utf8)
+    private static let paragraphText = "Hello, world"
+
+    private static let paragraph: [UInt8] = Array(paragraphText.utf8)
 
     private static var unwritten: OpaquePointer? { OpaquePointer(bitPattern: 0x10) }
 
     private static let identity = RmdFontMatrix(a: 1, b: 0, c: 0, d: 1)
+
+    private static let visibleArea = RmdRect(x: 0, y: 0, width: 1_000, height: 1_000)
 
     private static var parserCalls: [(name: String, call: ParserCall)] {
         [
@@ -369,6 +375,115 @@ enum PanicChecks {
             rmd_display_list_line_group_bytes(displayList, 0, &bytes, &length) == RMD_OK
                 && bytes != nil && length >= 56,
             "left a line group that could not be read once the panic was over"
+        )
+        _ = rmd_display_list_free(&displayList)
+        return check.result
+    }
+
+    private static func displayListClosestPosition() -> PanicCheck {
+        var check = Expectations(export: "rmd_display_list_closest_position")
+        var displayList = laidOutDisplayList()
+        guard displayList != nil else {
+            return check.failing("could not lay out a paragraph before the check")
+        }
+        let point = RmdPoint(x: 1_000, y: 1)
+        var position = RmdTextPosition(offset: 99, affinity: RMD_AFFINITY_UPSTREAM)
+        let status = panicking(in: check.export) {
+            rmd_display_list_closest_position(displayList, point, &position)
+        }
+        check.expect(status, RMD_PANIC)
+        check.expect(
+            position.offset == 0 && position.affinity == RMD_AFFINITY_DOWNSTREAM,
+            "left the offset \(position.offset) in its output"
+        )
+        check.expect(
+            rmd_display_list_closest_position(displayList, point, &position) == RMD_OK
+                && position.offset == UInt32(paragraphText.utf16.count),
+            "found the offset \(position.offset) once the panic was over"
+        )
+        _ = rmd_display_list_free(&displayList)
+        return check.result
+    }
+
+    private static func displayListCaretRect() -> PanicCheck {
+        var check = Expectations(export: "rmd_display_list_caret_rect")
+        var displayList = laidOutDisplayList()
+        guard displayList != nil else {
+            return check.failing("could not lay out a paragraph before the check")
+        }
+        let position = RmdTextPosition(offset: 1, affinity: RMD_AFFINITY_DOWNSTREAM)
+        var rect = RmdRect(x: 99, y: 99, width: 99, height: 99)
+        let status = panicking(in: check.export) {
+            rmd_display_list_caret_rect(displayList, position, &rect)
+        }
+        check.expect(status, RMD_PANIC)
+        check.expect(
+            rect.x == 0 && rect.y == 0 && rect.width == 0 && rect.height == 0,
+            "left a rectangle in its output"
+        )
+        check.expect(
+            rmd_display_list_caret_rect(displayList, position, &rect) == RMD_OK
+                && rect.x > 0 && rect.height > 0,
+            "gave no caret once the panic was over"
+        )
+        _ = rmd_display_list_free(&displayList)
+        return check.result
+    }
+
+    private static func displayListSelectionRects() -> PanicCheck {
+        var check = Expectations(export: "rmd_display_list_selection_rects")
+        var displayList = laidOutDisplayList()
+        guard displayList != nil else {
+            return check.failing("could not lay out a paragraph before the check")
+        }
+        var rects = [RmdSelectionRect](repeating: RmdSelectionRect(), count: 4)
+        var count = 99
+        let status = panicking(in: check.export) {
+            rmd_display_list_selection_rects(
+                displayList,
+                0,
+                5,
+                visibleArea,
+                &rects,
+                rects.count,
+                &count
+            )
+        }
+        check.expect(status, RMD_PANIC)
+        check.expect(count == 0, "left the count \(count) in its output")
+        check.expect(
+            rmd_display_list_selection_rects(
+                displayList,
+                0,
+                5,
+                visibleArea,
+                &rects,
+                rects.count,
+                &count
+            ) == RMD_OK && count == 1,
+            "gave \(count) rectangles once the panic was over"
+        )
+        _ = rmd_display_list_free(&displayList)
+        return check.result
+    }
+
+    private static func displayListLineRects() -> PanicCheck {
+        var check = Expectations(export: "rmd_display_list_line_rects")
+        var displayList = laidOutDisplayList()
+        guard displayList != nil else {
+            return check.failing("could not lay out a paragraph before the check")
+        }
+        var rects = [RmdRect](repeating: RmdRect(), count: 4)
+        var count = 99
+        let status = panicking(in: check.export) {
+            rmd_display_list_line_rects(displayList, 0, 5, visibleArea, &rects, rects.count, &count)
+        }
+        check.expect(status, RMD_PANIC)
+        check.expect(count == 0, "left the count \(count) in its output")
+        check.expect(
+            rmd_display_list_line_rects(displayList, 0, 5, visibleArea, &rects, rects.count, &count)
+                == RMD_OK && count == 1,
+            "gave \(count) rectangles once the panic was over"
         )
         _ = rmd_display_list_free(&displayList)
         return check.result

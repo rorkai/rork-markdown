@@ -80,6 +80,17 @@ MATH_SOURCES := $(UNICODE_XML) $(MATH_CLASSES) $(KATEX_SYMBOLS)
 STIX_TAG := v2.13b171
 MATH_FONT := $(MATH_BUILD)/stixfonts-$(STIX_TAG)/STIXTwoMath-Regular.otf
 MATH_FONT_SHA256 := 3a5f3f26f40d5698b3c62dd085d48d6663696a3f80825aab8b553d5097518e8c
+TEXT_FONT_DIRECTORY := $(MATH_BUILD)/stixfonts-$(STIX_TAG)
+TEXT_FONT := $(TEXT_FONT_DIRECTORY)/STIXTwoText-Regular.otf
+BOLD_TEXT_FONT := $(TEXT_FONT_DIRECTORY)/STIXTwoText-Bold.otf
+ITALIC_TEXT_FONT := $(TEXT_FONT_DIRECTORY)/STIXTwoText-Italic.otf
+BOLD_ITALIC_TEXT_FONT := $(TEXT_FONT_DIRECTORY)/STIXTwoText-BoldItalic.otf
+STIXTwoText-Regular_SHA256 := c4864ca6ec071c2d31d0d8309001faa1ee3517fffb53a31a405a697b71f52ca1
+STIXTwoText-Bold_SHA256 := 7ef76c666a6704f76ed3fa27bcdda55b36e558b5c2c93b49b03d854db96bdeb5
+STIXTwoText-Italic_SHA256 := cd64481fd10b69469074a3a8172fb5a22cb4116941d8aceafb8c77756b563df8
+STIXTwoText-BoldItalic_SHA256 := 90e88f2ac79d6c00a5ce2d8446bfdf9457aed6afc1159cde33262979d82c8586
+TEXT_FONTS := $(TEXT_FONT) $(BOLD_TEXT_FONT) $(ITALIC_TEXT_FONT) $(BOLD_ITALIC_TEXT_FONT)
+MATH_FONT_OPTIONS = --font $(MATH_FONT) --text-font $(TEXT_FONT) --bold-text-font $(BOLD_TEXT_FONT) --italic-text-font $(ITALIC_TEXT_FONT) --bold-italic-text-font $(BOLD_ITALIC_TEXT_FONT)
 MATH_FORMULAS := crates/rork-markdown-layout/tests/math/formulas.txt
 MATH_REFERENCES := crates/rork-markdown-layout/tests/math
 PLAYWRIGHT_VERSION := 1.66.0
@@ -182,7 +193,7 @@ fixtures:
 documents:
 	$(CARGO) run --quiet --locked --package rork-markdown-benchmark --bin documents
 
-check-rust: check-spec check-tables check-math-tables check-math-symbols check-notices $(MATH_FONT)
+check-rust: check-spec check-tables check-math-tables check-math-symbols check-notices $(MATH_FONT) $(TEXT_FONTS)
 	$(CARGO) fmt --all --check
 	$(CARGO) clippy --workspace --all-targets --locked -- -D warnings
 	$(CARGO) build -p rork-markdown-math --target wasm32-unknown-unknown --locked
@@ -251,14 +262,17 @@ check-math-symbols: $(MATH_SOURCES)
 $(MATH_FONT):
 	$(call download,https://raw.githubusercontent.com/stipub/stixfonts/$(STIX_TAG)/fonts/static_otf/STIXTwoMath-Regular.otf,$(MATH_FONT_SHA256))
 
-math-font: $(MATH_FONT)
+$(TEXT_FONTS): $(TEXT_FONT_DIRECTORY)/%.otf:
+	$(call download,https://raw.githubusercontent.com/stipub/stixfonts/$(STIX_TAG)/fonts/static_otf/$*.otf,$($*_SHA256))
 
-math-references: $(MATH_FONT)
+math-font: $(MATH_FONT) $(TEXT_FONTS)
+
+math-references: $(MATH_FONT) $(TEXT_FONTS)
 	PLAYWRIGHT_BROWSERS_PATH="$(PLAYWRIGHT_BROWSERS)" npx --yes playwright@$(PLAYWRIGHT_VERSION) install --only-shell webkit firefox chromium
 	mkdir -p "$(BROWSER_DATA)/firefox/profile" "$(BROWSER_DATA)/firefox/data" "$(BROWSER_DATA)/firefox/local" "$(BROWSER_DATA)/chromium"
-	$(XTASK) math-references $(MATH_FORMULAS) --font $(MATH_FONT) --output $(MATH_REFERENCES)/webkit.txt $(WEBKIT) --headless
-	$(XTASK) math-references $(MATH_FORMULAS) --font $(MATH_FONT) --output $(MATH_REFERENCES)/gecko.txt env "MOZ_APP_DATA=$(BROWSER_DATA)/firefox/data" "MOZ_LOCAL_APP_DATA=$(BROWSER_DATA)/firefox/local" $(FIREFOX) --headless -no-remote -profile "$(BROWSER_DATA)/firefox/profile"
-	$(XTASK) math-references $(MATH_FORMULAS) --font $(MATH_FONT) --output $(MATH_REFERENCES)/chromium.txt $(CHROMIUM) "--user-data-dir=$(BROWSER_DATA)/chromium" --no-first-run
+	$(XTASK) math-references $(MATH_FORMULAS) $(MATH_FONT_OPTIONS) --output $(MATH_REFERENCES)/webkit.txt $(WEBKIT) --headless
+	$(XTASK) math-references $(MATH_FORMULAS) $(MATH_FONT_OPTIONS) --output $(MATH_REFERENCES)/gecko.txt env "MOZ_APP_DATA=$(BROWSER_DATA)/firefox/data" "MOZ_LOCAL_APP_DATA=$(BROWSER_DATA)/firefox/local" $(FIREFOX) --headless -no-remote -profile "$(BROWSER_DATA)/firefox/profile"
+	$(XTASK) math-references $(MATH_FORMULAS) $(MATH_FONT_OPTIONS) --output $(MATH_REFERENCES)/chromium.txt $(CHROMIUM) "--user-data-dir=$(BROWSER_DATA)/chromium" --no-first-run
 
 notices:
 	$(XTASK) notices NOTICE --output NOTICE
@@ -266,8 +280,8 @@ notices:
 check-notices:
 	@mkdir -p $(NOTICES_BUILD) && $(XTASK) notices NOTICE --output $(NOTICES_BUILD)/NOTICE && { cmp -s $(NOTICES_BUILD)/NOTICE NOTICE || { echo "NOTICE does not match the crates that the C library compiles in. Run make notices and commit the result." >&2; exit 1; }; }
 
-fuzz-math: $(MATH_FONT)
-	$(CARGO) run --quiet --locked --profile fuzz --package xtask -- fuzz-math --font $(MATH_FONT) --output $(FUZZ_OUTPUT) $(FUZZ_ARGUMENTS)
+fuzz-math: $(MATH_FONT) $(TEXT_FONTS)
+	$(CARGO) run --quiet --locked --profile fuzz --package xtask -- fuzz-math $(MATH_FONT_OPTIONS) --output $(FUZZ_OUTPUT) $(FUZZ_ARGUMENTS)
 
 fuzz: $(SPEC)
 	$(VERIFY_SPEC)

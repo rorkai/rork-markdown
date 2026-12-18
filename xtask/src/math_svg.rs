@@ -58,12 +58,10 @@ pub fn run(
     options: &std::collections::HashMap<String, String>,
     arguments: &[String],
 ) -> Result<u8, String> {
-    let ([formulas, references], Some(font), Some(output)) =
-        (arguments, options.get("--font"), options.get("--output"))
-    else {
+    let ([formulas, references], Some(output)) = (arguments, options.get("--output")) else {
         return Err(crate::USAGE.to_owned());
     };
-    let font = math_font::read(font)?;
+    let font = math_font::read(options)?;
     let formulas = crate::read_text(formulas)?;
     let references = parse_references(&crate::read_text(references)?)?;
     let mut rows = String::new();
@@ -72,7 +70,6 @@ pub fn run(
     for line in formulas.lines().filter(|line| !line.is_empty()) {
         let formula = formula(line)?;
         let layout = font
-            .math
             .lay_out(&formula, REFERENCE_SIZE)
             .map_err(|error| format!("{line} cannot be laid out: {error}"))?;
         let layout = scaled(layout, EM / REFERENCE_SIZE);
@@ -203,7 +200,8 @@ fn row(
     let mut above = f64::from(layout.height);
     let mut below = f64::from(layout.depth);
     for glyph in &layout.glyphs {
-        if let Some(extents) = font.model.glyph_metrics().extents(GlyphId::from(glyph.id)) {
+        let face = font.face(glyph);
+        if let Some(extents) = face.model.glyph_metrics().extents(GlyphId::from(glyph.id)) {
             let scale = glyph_scale(font, glyph);
             above = above.max(f64::from(extents.y_bearing) * scale - f64::from(glyph.y));
             below = below
@@ -249,7 +247,8 @@ fn row(
     let mut width = f64::from(LABEL_WIDTH + layout.width);
     for glyph in &layout.glyphs {
         let mut sink = SvgSink::with_precision(1);
-        let Some(outline) = font.model.outline_glyphs().get(GlyphId::from(glyph.id)) else {
+        let face = font.face(glyph);
+        let Some(outline) = face.model.outline_glyphs().get(GlyphId::from(glyph.id)) else {
             continue;
         };
         outline
@@ -265,7 +264,7 @@ fn row(
                 -scale,
         )
         .map_err(|error| error.to_string())?;
-        if let Some(extents) = font.model.glyph_metrics().extents(GlyphId::from(glyph.id)) {
+        if let Some(extents) = face.model.glyph_metrics().extents(GlyphId::from(glyph.id)) {
             let right = f64::from(extents.x_bearing + extents.width) * scale;
             width = width.max(f64::from(LABEL_WIDTH + glyph.x) + right);
         }
@@ -292,10 +291,9 @@ fn row(
     ))
 }
 
-/// Returns how many pixels of the image one unit of the font takes at the size of `glyph`.
+/// Returns how many pixels of the image one unit of its font takes at the size of `glyph`.
 fn glyph_scale(font: &MathFontFile, glyph: &MathGlyph) -> f64 {
-    f64::from(font.math.point_size(REFERENCE_SIZE, glyph.size) * EM / REFERENCE_SIZE)
-        / font.units_per_em
+    f64::from(glyph.point_size * EM / REFERENCE_SIZE) / font.face(glyph).units_per_em
 }
 
 /// Returns the left, top, right and bottom in ems of the module's rules, with the dashes of each

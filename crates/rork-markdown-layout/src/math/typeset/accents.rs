@@ -8,8 +8,8 @@ use rork_markdown_math::{Accent, Atom, Class, MathList, Position, Symbol};
 
 use super::stretch::Fit;
 use super::{Feature, MathStyle, Typesetter, lone_character};
-use crate::math::Error;
 use crate::math::boxes::MathBox;
+use crate::math::{Error, GlyphFont};
 
 /// The glyph that draws an accent.
 struct Mark {
@@ -130,9 +130,10 @@ impl Typesetter<'_> {
         if position == Position::Over
             && accentee.is_character
             && let [placed] = accentee.glyphs.as_slice()
+            && placed.glyph.font == GlyphFont::Math
             && let Some(attachment) = self.font.top_accent_attachment(placed.glyph.id)
         {
-            let points = self.points(placed.glyph.size);
+            let points = f64::from(placed.glyph.point_size);
             return placed.x + self.font.points(attachment, points);
         }
         accentee.width / 2.0

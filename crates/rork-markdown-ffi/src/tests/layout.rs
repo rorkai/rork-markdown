@@ -836,6 +836,286 @@ fn the_other_layout_exports_reject_a_null_argument_and_empty_their_outputs() {
     assert_eq!(status, RMD_OK);
 }
 
+/// Lays out `ab cd` at 5 points a letter in lines 20 points wide, so that `ab ` fills the first
+/// line and `cd` the second.
+fn wrapped(fonts: &Fonts) -> *mut RmdDisplayList {
+    let style = RmdParagraphStyle {
+        width: 20.0,
+        ..STYLE
+    };
+    let (status, display_list) = create(fonts.state(), b"ab cd", &[run(0..5, 0, 0)], Some(&style));
+    assert_eq!(status, RMD_OK);
+    display_list
+}
+
+/// Returns the caret position that `rmd_display_list_closest_position` finds nearest a point.
+fn closest(display_list: *mut RmdDisplayList, x: f32, y: f32) -> (RmdStatus, RmdTextPosition) {
+    let mut position = MaybeUninit::new(RmdTextPosition {
+        offset: u32::MAX,
+        affinity: u32::MAX,
+    });
+    // SAFETY: The display list came from `rmd_display_list_create` and has not been freed.
+    let status = unsafe {
+        rmd_display_list_closest_position(
+            display_list.as_ref(),
+            RmdPoint { x, y },
+            Some(&mut position),
+        )
+    };
+    // SAFETY: `rmd_display_list_closest_position` writes its output before anything else.
+    (status, unsafe { position.assume_init() })
+}
+
+/// Returns the caret rectangle that `rmd_display_list_caret_rect` gives a position.
+fn caret(
+    display_list: *mut RmdDisplayList,
+    offset: u32,
+    affinity: RmdAffinity,
+) -> (RmdStatus, RmdRect) {
+    let mut rect = MaybeUninit::new(RmdRect {
+        x: f32::NAN,
+        ..RmdRect::default()
+    });
+    let position = RmdTextPosition { offset, affinity };
+    // SAFETY: The display list came from `rmd_display_list_create` and has not been freed.
+    let display_list = unsafe { display_list.as_ref() };
+    // SAFETY: As above, and the call only reads the display list while it runs.
+    let status = unsafe { rmd_display_list_caret_rect(display_list, position, Some(&mut rect)) };
+    // SAFETY: `rmd_display_list_caret_rect` writes its output before anything else.
+    (status, unsafe { rect.assume_init() })
+}
+
+/// Returns the selection rectangles of a range that meet `visible`, from an array that holds
+/// `capacity` of them, and how many there are.
+fn selection(
+    display_list: *mut RmdDisplayList,
+    range: Range<u32>,
+    visible: RmdRect,
+    capacity: usize,
+) -> (RmdStatus, Vec<RmdSelectionRect>, usize) {
+    let mut rects = vec![RmdSelectionRect::default(); capacity];
+    let mut count = MaybeUninit::new(usize::MAX);
+    // SAFETY: The display list came from `rmd_display_list_create` and has not been freed, and
+    // `rects` holds `capacity` writable rectangles.
+    let status = unsafe {
+        rmd_display_list_selection_rects(
+            display_list.as_ref(),
+            range.start,
+            range.end,
+            visible,
+            rects.as_mut_ptr(),
+            capacity,
+            Some(&mut count),
+        )
+    };
+    // SAFETY: `rmd_display_list_selection_rects` writes `*out_count` before anything else.
+    let count = unsafe { count.assume_init() };
+    rects.truncate(count);
+    (status, rects, count)
+}
+
+/// Returns the line rectangles of a range that meet `visible`, and how many there are.
+fn line_rects(
+    display_list: *mut RmdDisplayList,
+    range: Range<u32>,
+    visible: RmdRect,
+) -> (RmdStatus, Vec<RmdRect>) {
+    let mut rects = vec![RmdRect::default(); 4];
+    let mut count = MaybeUninit::new(usize::MAX);
+    // SAFETY: The display list came from `rmd_display_list_create` and has not been freed, and
+    // `rects` holds 4 writable rectangles.
+    let status = unsafe {
+        rmd_display_list_line_rects(
+            display_list.as_ref(),
+            range.start,
+            range.end,
+            visible,
+            rects.as_mut_ptr(),
+            rects.len(),
+            Some(&mut count),
+        )
+    };
+    // SAFETY: `rmd_display_list_line_rects` writes `*out_count` before anything else.
+    rects.truncate(unsafe { count.assume_init() });
+    (status, rects)
+}
+
+/// A rectangle that every line meets.
+const EVERYWHERE: RmdRect = RmdRect {
+    x: f32::NEG_INFINITY,
+    y: f32::NEG_INFINITY,
+    width: f32::INFINITY,
+    height: f32::INFINITY,
+};
+
+fn rect(x: f32, y: f32, width: f32, height: f32) -> RmdRect {
+    RmdRect {
+        x,
+        y,
+        width,
+        height,
+    }
+}
+
+fn selection_rect(rect: RmdRect, contains_start: bool, contains_end: bool) -> RmdSelectionRect {
+    RmdSelectionRect {
+        rect,
+        direction: RMD_WRITING_DIRECTION_LEFT_TO_RIGHT,
+        contains_start,
+        contains_end,
+    }
+}
+
+#[test]
+fn a_display_list_finds_its_carets_and_the_rectangles_of_its_text() {
+    let _exclusive = exclusive();
+    let source = TestSource::new(tables());
+    let fonts = Fonts::new();
+    assert_eq!(fonts.add(&source.source(), &[]), (RMD_OK, 0));
+    let mut display_list = wrapped(&fonts);
+
+    let upstream = RmdTextPosition {
+        offset: 3,
+        affinity: RMD_AFFINITY_UPSTREAM,
+    };
+    let downstream = RmdTextPosition {
+        offset: 3,
+        affinity: RMD_AFFINITY_DOWNSTREAM,
+    };
+    assert_eq!(closest(display_list, 100.0, 5.0), (RMD_OK, upstream));
+    assert_eq!(closest(display_list, 1.0, 15.0), (RMD_OK, downstream));
+    assert_eq!(
+        caret(display_list, 3, RMD_AFFINITY_UPSTREAM),
+        (RMD_OK, rect(15.0, 0.0, 0.0, 10.0))
+    );
+    assert_eq!(
+        caret(display_list, 3, RMD_AFFINITY_DOWNSTREAM),
+        (RMD_OK, rect(0.0, 10.0, 0.0, 10.0))
+    );
+
+    let both = vec![
+        selection_rect(rect(5.0, 0.0, 15.0, 10.0), true, false),
+        selection_rect(rect(0.0, 10.0, 5.0, 10.0), false, true),
+    ];
+    assert_eq!(
+        selection(display_list, 1..4, EVERYWHERE, 4),
+        (RMD_OK, both.clone(), 2)
+    );
+    assert_eq!(
+        selection(display_list, 1..4, EVERYWHERE, 1),
+        (RMD_OK, both[..1].to_vec(), 2)
+    );
+    assert_eq!(
+        selection(display_list, 1..4, EVERYWHERE, 0),
+        (RMD_OK, Vec::new(), 2)
+    );
+    assert_eq!(
+        line_rects(display_list, 0..5, EVERYWHERE),
+        (
+            RMD_OK,
+            vec![rect(0.0, 0.0, 15.0, 10.0), rect(0.0, 10.0, 10.0, 10.0)]
+        )
+    );
+    assert_eq!(
+        line_rects(display_list, 0..5, rect(0.0, 12.0, 1.0, 1.0)),
+        (RMD_OK, vec![rect(0.0, 10.0, 10.0, 10.0)])
+    );
+
+    // SAFETY: The display list came from `rmd_display_list_create`, and nothing reads its bytes.
+    let status = unsafe { rmd_display_list_free(Some(&mut display_list)) };
+    assert_eq!(status, RMD_OK);
+    let (status, empty) = fonts.lay_out("", &[]);
+    assert_eq!(status, RMD_OK);
+    assert_eq!(
+        closest(empty, 1.0, 1.0),
+        (RMD_OK, RmdTextPosition::default())
+    );
+    assert_eq!(
+        caret(empty, 0, RMD_AFFINITY_DOWNSTREAM),
+        (RMD_OK, RmdRect::default())
+    );
+    assert_eq!(
+        selection(empty, 0..1, EVERYWHERE, 4),
+        (RMD_OK, Vec::new(), 0)
+    );
+    assert_eq!(take_line_groups(empty).len(), 0);
+}
+
+#[test]
+fn a_geometry_query_with_an_invalid_argument_empties_its_outputs() {
+    let _exclusive = exclusive();
+    let source = TestSource::new(tables());
+    let fonts = Fonts::new();
+    assert_eq!(fonts.add(&source.source(), &[]), (RMD_OK, 0));
+    let display_list = wrapped(&fonts);
+    let invalid = (RMD_INVALID_ARGUMENT, RmdTextPosition::default());
+    assert_eq!(closest(ptr::null_mut(), 1.0, 1.0), invalid);
+    assert_eq!(closest(display_list, f32::NAN, 1.0), invalid);
+    assert_eq!(closest(display_list, 1.0, f32::NAN), invalid);
+    assert_eq!(
+        closest(display_list, f32::NEG_INFINITY, f32::INFINITY),
+        (
+            RMD_OK,
+            RmdTextPosition {
+                offset: 3,
+                affinity: RMD_AFFINITY_DOWNSTREAM
+            }
+        )
+    );
+    let invalid = (RMD_INVALID_ARGUMENT, RmdRect::default());
+    assert_eq!(caret(ptr::null_mut(), 0, RMD_AFFINITY_DOWNSTREAM), invalid);
+    assert_eq!(caret(display_list, 0, 2), invalid);
+    let invalid = (RMD_INVALID_ARGUMENT, Vec::new(), 0);
+    assert_eq!(selection(ptr::null_mut(), 0..1, EVERYWHERE, 4), invalid);
+    #[expect(
+        clippy::reversed_empty_ranges,
+        reason = "the range is the invalid argument"
+    )]
+    let reversed = 2..1;
+    assert_eq!(
+        selection(display_list, reversed.clone(), EVERYWHERE, 4),
+        invalid
+    );
+    let not_a_number = rect(0.0, 0.0, f32::NAN, 1.0);
+    assert_eq!(selection(display_list, 0..1, not_a_number, 4), invalid);
+    assert_eq!(
+        line_rects(display_list, reversed, EVERYWHERE),
+        (RMD_INVALID_ARGUMENT, Vec::new())
+    );
+
+    let mut count = MaybeUninit::new(usize::MAX);
+    // SAFETY: The display list came from `rmd_display_list_create` and has not been freed, and
+    // every output is aligned storage or null.
+    let statuses = unsafe {
+        [
+            rmd_display_list_closest_position(display_list.as_ref(), RmdPoint::default(), None),
+            rmd_display_list_caret_rect(display_list.as_ref(), RmdTextPosition::default(), None),
+            rmd_display_list_selection_rects(
+                display_list.as_ref(),
+                0,
+                1,
+                EVERYWHERE,
+                ptr::null_mut(),
+                1,
+                Some(&mut count),
+            ),
+            rmd_display_list_line_rects(
+                display_list.as_ref(),
+                0,
+                1,
+                EVERYWHERE,
+                ptr::null_mut(),
+                0,
+                None,
+            ),
+        ]
+    };
+    assert_eq!(statuses, [RMD_INVALID_ARGUMENT; 4]);
+    // SAFETY: `rmd_display_list_selection_rects` writes `*out_count` before anything else.
+    assert_eq!(unsafe { count.assume_init() }, 0);
+    take_line_groups(display_list);
+}
+
 #[test]
 fn a_fallback_provider_is_released_once_when_it_is_replaced_cleared_or_freed() {
     let _exclusive = exclusive();
@@ -1079,6 +1359,22 @@ fn an_injected_panic_in_a_layout_export_empties_its_outputs_and_frees_what_it_in
     // SAFETY: `rmd_display_list_line_group_bytes` writes its outputs before anything else.
     let outputs = unsafe { (bytes.assume_init(), len.assume_init()) };
     assert_eq!((status, outputs), (RMD_PANIC, (ptr::null(), 0)));
+    let outcome = inject(Function::DisplayListClosestPosition, || {
+        closest(display_list, 1.0, 1.0)
+    });
+    assert_eq!(outcome, (RMD_PANIC, RmdTextPosition::default()));
+    let outcome = inject(Function::DisplayListCaretRect, || {
+        caret(display_list, 1, RMD_AFFINITY_DOWNSTREAM)
+    });
+    assert_eq!(outcome, (RMD_PANIC, RmdRect::default()));
+    let outcome = inject(Function::DisplayListSelectionRects, || {
+        selection(display_list, 0..3, EVERYWHERE, 4)
+    });
+    assert_eq!(outcome, (RMD_PANIC, Vec::new(), 0));
+    let outcome = inject(Function::DisplayListLineRects, || {
+        line_rects(display_list, 0..3, EVERYWHERE)
+    });
+    assert_eq!(outcome, (RMD_PANIC, Vec::new()));
     // SAFETY: The display list came from `rmd_display_list_create`, and nothing reads its bytes.
     let status = inject(Function::DisplayListFree, || unsafe {
         rmd_display_list_free(Some(&mut display_list))

@@ -14,11 +14,12 @@ use crate::font::Font;
 /// # Examples
 ///
 /// A font whose `MATH` table holds only constants, all of them zero, typesets a quad as one em
-/// at any point size, because the width of a quad does not depend on the font.
+/// at any point size, because the width of a quad does not depend on the font. A formula without
+/// text needs no text fonts.
 ///
 /// ```
 /// use rork_markdown_layout::font::{Font, TableData};
-/// use rork_markdown_layout::math::MathFont;
+/// use rork_markdown_layout::math::{MathFont, TextFonts};
 /// use rork_markdown_math::{Formula, Mode};
 ///
 /// let mut math = vec![0_u8, 1, 0, 0, 0, 10, 0, 0, 0, 0];
@@ -31,7 +32,8 @@ use crate::font::Font;
 ///     _ => None,
 /// })?;
 /// let font = MathFont::try_from(font)?;
-/// let layout = font.lay_out(&Formula::parse(r"\quad", Mode::Inline)?, 20.0)?;
+/// let formula = Formula::parse(r"\quad", Mode::Inline)?;
+/// let layout = font.lay_out(&formula, 20.0, &[], TextFonts::default())?;
 /// assert_eq!(layout.width, 20.0);
 /// assert!(layout.glyphs.is_empty());
 /// # Ok::<(), Box<dyn std::error::Error>>(())

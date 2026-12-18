@@ -698,7 +698,8 @@ fn right_to_left(width: f32) -> ParagraphStyle<'static> {
     }
 }
 
-/// Lays out `text` and checks that every line group reads back from its bytes.
+/// Lays out `text` and checks that every line group reads back from its bytes, apart from the
+/// pen positions that the bytes leave out, and has a pen position for each glyph or none.
 fn laid_out(
     text: &str,
     runs: &[StyleRun],
@@ -711,7 +712,12 @@ fn laid_out(
         let read = group
             .to_bytes()
             .and_then(|written| LineGroup::new(&written).map(|read| read.to_contents()));
-        assert_eq!(read.as_ref(), Ok(group));
+        let without_pen_positions = LineGroupContents {
+            pen_positions: Vec::new(),
+            ..group.clone()
+        };
+        assert_eq!(read.as_ref(), Ok(&without_pen_positions));
+        assert!(group.pen_positions.is_empty() || group.pen_positions.len() == group.glyphs.len());
     }
     Ok(groups)
 }
@@ -2853,6 +2859,24 @@ fn a_kern_table_gives_its_whole_kerning_to_the_first_glyph_of_a_pair()
     let placed = placements_in("a-b", &one_run("a-b"), &fonts, &width(9.5))?;
     let second = vec![(2, 0.0), (3, 4.0)];
     assert_eq!(placed, [(5.0, vec![(1, 0.0)]), (9.0, second)]);
+    Ok(())
+}
+
+#[test]
+fn a_line_group_keeps_pen_positions_when_its_first_run_moves_a_glyph()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500), ("b", 500)])
+        .table(*b"GPOS", shifting(1, -200))
+        .instance()?];
+    let groups = laid_out("ab", &one_run("ab"), &fonts, &width(100.0))?;
+    let placed: Vec<_> = groups
+        .iter()
+        .map(|group| {
+            let origins: Vec<_> = group.glyphs.iter().map(|glyph| glyph.x).collect();
+            (origins, group.pen_positions.clone())
+        })
+        .collect();
+    assert_eq!(placed, [(vec![-2.0, 5.0], vec![0.0, 5.0])]);
     Ok(())
 }
 
