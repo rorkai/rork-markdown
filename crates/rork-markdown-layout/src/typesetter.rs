@@ -118,11 +118,16 @@
 //!   of `a`.
 //! - The text is underlined or struck through, which a text style does not tell the layout.
 //!
-//! When the last paragraph holds nothing but a line end of one character, TextKit 2 makes the
-//! empty line 14 points high instead, stacks it 14 points below the top of the line before it and
-//! starts it at the left edge in either direction, which the layout does not do either. TextKit 2
-//! does not end a line at U+000B, which ends a line here, so the layout adds no empty line after
-//! it and counts its font in the line's metrics.
+//! A paragraph that holds nothing but a line end of one character takes the line spacing before its
+//! line below that line instead, so the line starts that much higher and the lines after it stay
+//! where they would be. When the last paragraph is such a paragraph, the empty line takes no
+//! metrics from a font and ignores the paragraph style. It is 14 points high with its baseline 11
+//! points below its top, starts 14 points below the top of the line before it, which it can
+//! overlap, and starts at the left edge in either direction. TextKit 2 does both on macOS 27.0.1
+//! (2026-12-18). The iOS 26.5 and 27.2 simulators make that empty line 13.8 points high with its
+//! baseline 11.04 points below its top, and they leave the ascent and descent of Arial unrounded
+//! too. TextKit 2 does not end a line at U+000B, which ends a line here, so the layout adds no
+//! empty line after it and counts its font in the line's metrics.
 //!
 //! The ink of a line covers the outlines and images of its glyphs where the font places them,
 //! taken as the box around each glyph's bounds once the font's matrix transforms them, except
@@ -388,7 +393,11 @@ impl Typesetter {
     /// y = 0, and each one starts `style.line_spacing` below the bottom of the line before.
     /// Empty text has no lines. When the last character of `text` ends a line, such as a line
     /// feed, an empty line follows it, as in TextKit 2. U+000B ends a line inside the text, but a
-    /// final U+000B adds no empty line, because TextKit 2 ends no line at U+000B.
+    /// final U+000B adds no empty line, because TextKit 2 ends no line at U+000B. The line of a
+    /// paragraph that holds nothing but its line end moves the line spacing before it below it,
+    /// and when the last paragraph is one, the empty line starts 14 points below the top of the
+    /// line before it, as the module docs describe. That empty line can overlap the line before
+    /// it, but no line ever starts above the one before it.
     ///
     /// Each line group holds at most 32 lines and 4,096 glyphs, and a line with more glyphs
     /// continues into the next line groups. The text ranges of its entries together cover the
@@ -588,23 +597,64 @@ impl Typesetter {
             text_start: 0,
             held_before: Vec::new(),
         };
+        self.write_lines(text, runs, fonts, style, &mut writer)
+    }
+
+    /// Breaks the shaped paragraph in `text` into lines, stacks them as the module docs describe
+    /// and writes them, followed by the empty line that a final line end adds.
+    fn write_lines(
+        &mut self,
+        text: &str,
+        runs: &[StyleRun],
+        fonts: &[FontInstance],
+        style: &ParagraphStyle,
+        writer: &mut Writer<'_>,
+    ) -> Result<(), Error> {
+        let length = offset_of(text.len());
+        let spacing = f64::from(style.line_spacing);
         let mut top = 0.0_f64;
+        let mut bottom = top;
+        let mut last_top = top;
         let mut start = 0;
         let mut last_line = (0, false);
         while start < length {
             let (end, hyphenated) = self.line_end(text, fonts, style, start, length)?;
-            let line = (start..end, hyphenated, metrics_range(text, start..end));
-            let (next, width) =
-                self.write_line(text, runs, fonts, style, line, top, &mut writer)?;
+            let empty_paragraph = start > 0 && holds_empty_paragraph(text, start..end);
+            let line_top = if empty_paragraph {
+                (top - spacing).max(bottom)
+            } else {
+                top
+            };
+            let height = LineHeight::Fonts(metrics_range(text, start..end));
+            let line = (start..end, hyphenated, height);
+            let (line_bottom, width) =
+                self.write_line(text, runs, fonts, style, line, line_top, writer)?;
             last_line = (start, fits_width(width, style.width));
-            top = next;
+            last_top = line_top;
+            bottom = line_bottom;
+            top = if empty_paragraph {
+                line_bottom + spacing + spacing
+            } else {
+                line_bottom + spacing
+            };
             start = end;
         }
         if text.chars().next_back().is_some_and(adds_empty_line) {
-            let font_before =
-                self.empty_line_takes_font_before(text, runs, fonts, style, last_line);
-            let line = (length..length, false, empty_line_metrics(text, font_before));
-            self.write_line(text, runs, fonts, style, line, top, &mut writer)?;
+            let (top, height) = if holds_empty_paragraph(text, last_start(text)..length) {
+                (
+                    last_top + f64::from(EMPTY_PARAGRAPH_LINE_HEIGHT),
+                    LineHeight::AfterEmptyParagraph,
+                )
+            } else {
+                let font_before =
+                    self.empty_line_takes_font_before(text, runs, fonts, style, last_line);
+                (
+                    top,
+                    LineHeight::Fonts(empty_line_metrics(text, font_before)),
+                )
+            };
+            let line = (length..length, false, height);
+            self.write_line(text, runs, fonts, style, line, top, writer)?;
         }
         Ok(())
     }
@@ -2364,8 +2414,8 @@ impl Typesetter {
     }
 
     /// Lays out the line in `range` at `top`, drawing the soft hyphen at its end as a hyphen
-    /// when it is `hyphenated` and taking its height from the fonts of the text in `metrics`,
-    /// writes it, and returns the top of the next line and the width of the line's content.
+    /// when it is `hyphenated` and taking its height from `line_height`, writes it, and returns
+    /// the bottom of the line and the width of the line's content.
     #[expect(
         clippy::too_many_arguments,
         reason = "the line needs the paragraph's text, runs, fonts and style, and the writer"
@@ -2376,7 +2426,7 @@ impl Typesetter {
         runs: &[StyleRun],
         fonts: &[FontInstance],
         style: &ParagraphStyle,
-        (range, hyphenated, metrics): (Range<u32>, bool, Range<u32>),
+        (range, hyphenated, line_height): (Range<u32>, bool, LineHeight),
         top: f64,
         writer: &mut Writer<'_>,
     ) -> Result<(f64, f64), Error> {
@@ -2395,15 +2445,20 @@ impl Typesetter {
         self.reorder();
         self.fill_utf16(text, range.clone());
 
-        let (ascent, descent, below) = line_metrics(runs, fonts, metrics);
         let (advance, content) = self.stage(fonts);
         let ink_top = self
             .staged_glyphs
             .iter()
             .filter_map(|glyph| glyph.ink)
             .fold(f32::INFINITY, |highest, (top, _)| highest.min(top));
-        let mut height = (ascent + descent).max(style.minimum_line_height) + (below - descent);
-        let mut baseline = top + f64::from(height - below);
+        let alignment = if line_height == LineHeight::AfterEmptyParagraph {
+            WritingDirection::LeftToRight
+        } else if range.is_empty() {
+            style.direction.unwrap_or(WritingDirection::LeftToRight)
+        } else {
+            direction
+        };
+        let (mut height, mut baseline) = line_height.measure(runs, fonts, style, top);
         let overlap = self.lowest_ink - (baseline + f64::from(ink_top));
         if overlap > INK_TOLERANCE {
             let raise = overlap.ceil();
@@ -2418,11 +2473,6 @@ impl Typesetter {
                 *bottom = narrow(baseline + f64::from(*bottom));
             }
         }
-        let alignment = if range.is_empty() {
-            style.direction.unwrap_or(WritingDirection::LeftToRight)
-        } else {
-            direction
-        };
         let (content_left, content_right) = content.unwrap_or(match alignment {
             WritingDirection::LeftToRight => (0.0, 0.0),
             WritingDirection::RightToLeft => (advance, advance),
@@ -2472,10 +2522,7 @@ impl Typesetter {
             &self.utf16,
             range.start,
         )?;
-        Ok((
-            top + f64::from(height) + f64::from(style.line_spacing),
-            content_right - content_left,
-        ))
+        Ok((top + f64::from(height), content_right - content_left))
     }
 
     /// Gives each tab of the line in `range`, whose content ends at `content_end`, the advance
@@ -3070,6 +3117,50 @@ const FILL_TOLERANCE: f64 = 1.0 / 65_536.0;
 /// are its tabs up to the last tab stop, the tab after those or the end of its content, and
 /// where its tabs start to hang.
 const TAB_CUTS: usize = TAB_STOPS as usize + 2;
+
+/// How high TextKit 2 makes the empty line after a last paragraph that holds nothing but a line
+/// end of one character, and how far below the top of that paragraph's line it starts the empty
+/// line, whatever the fonts and the paragraph style (macOS 27.0.1, 2026-12-18).
+const EMPTY_PARAGRAPH_LINE_HEIGHT: f32 = 14.0;
+
+/// How far below its top TextKit 2 sets the baseline of the empty line that
+/// [`EMPTY_PARAGRAPH_LINE_HEIGHT`] describes (macOS 27.0.1, 2026-12-18).
+const EMPTY_PARAGRAPH_BASELINE: f32 = 11.0;
+
+/// What gives a line its height.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum LineHeight {
+    /// The fonts of the text in the range and the paragraph's minimum line height.
+    Fonts(Range<u32>),
+    /// Neither, because the line is the empty line after a last paragraph that holds nothing but
+    /// a line end of one character, which TextKit 2 stacks and sizes by
+    /// [`EMPTY_PARAGRAPH_LINE_HEIGHT`] and starts at the left edge in either direction.
+    AfterEmptyParagraph,
+}
+
+impl LineHeight {
+    /// Returns the height of a line at `top` and where its baseline lies, before its ink can grow
+    /// it.
+    fn measure(
+        self,
+        runs: &[StyleRun],
+        fonts: &[FontInstance],
+        style: &ParagraphStyle,
+        top: f64,
+    ) -> (f32, f64) {
+        match self {
+            Self::Fonts(metrics) => {
+                let (ascent, descent, below) = line_metrics(runs, fonts, metrics);
+                let height = (ascent + descent).max(style.minimum_line_height) + (below - descent);
+                (height, top + f64::from(height - below))
+            }
+            Self::AfterEmptyParagraph => (
+                EMPTY_PARAGRAPH_LINE_HEIGHT,
+                top + f64::from(EMPTY_PARAGRAPH_BASELINE),
+            ),
+        }
+    }
+}
 
 /// Which glyphs measure the text between the tabs of a line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -4060,6 +4151,34 @@ fn metrics_range(text: &str, range: Range<u32>) -> Range<u32> {
     } else {
         range
     }
+}
+
+/// Returns whether `range` holds a whole paragraph of `text` that is nothing but a line end of one
+/// character. A line feed, U+2029 and a carriage return that no line feed follows end a paragraph,
+/// while a form feed, U+0085 and U+2028 end only a line, as in TextKit 2, so such a paragraph is
+/// one of the first three or ends the text.
+fn holds_empty_paragraph(text: &str, range: Range<u32>) -> bool {
+    let ends_paragraph = |character: char, next: Option<char>| match character {
+        '\n' | '\u{2029}' => true,
+        '\r' => next != Some('\n'),
+        _ => false,
+    };
+    let mut characters = text[bytes(&range)].chars();
+    let (Some(character), None) = (characters.next(), characters.next()) else {
+        return false;
+    };
+    let before = text[..bytes(&range).start].chars().next_back();
+    let after = text[bytes(&range).end..].chars().next();
+    adds_empty_line(character)
+        && before.is_none_or(|before| ends_paragraph(before, Some(character)))
+        && (after.is_none() || ends_paragraph(character, after))
+}
+
+/// Returns where the last character of `text` starts, or 0 when the text is empty.
+fn last_start(text: &str) -> u32 {
+    text.char_indices()
+        .next_back()
+        .map_or(0, |(index, _)| offset_of(index))
 }
 
 /// Returns the character whose font gives the empty line at the end of `text` its metrics. That
