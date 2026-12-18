@@ -286,11 +286,11 @@ private struct LaidOutLine: Equatable, CustomStringConvertible {
     var rightToLeft: Set<Int> = []
 
     var description: String {
-        let edges = edges.keys.sorted().map { offset in
+        let listed = edges.keys.sorted().map { offset in
             let edge = edges[offset] ?? 0...0
             return "\(offset): \(edge.lowerBound)...\(edge.upperBound)"
         }
-        return "\(range) [\(edges.joined(separator: ", "))]"
+        return "\(range) [\(listed.joined(separator: ", "))]"
     }
 }
 
