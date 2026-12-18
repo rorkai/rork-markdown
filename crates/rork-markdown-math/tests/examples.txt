@@ -107,6 +107,44 @@ ord radical 9..23
     ord x 21..22
 ````````````````````````````````
 
+`\dots` takes the dots that amsmath's `\dots` picks from the token after it. Before a binary operator, a relation, `\not` or a command that amsmath marks for it, such as `\sum` and `\iff`, it is `\dotsb`, centered on the math axis. Before an integral it is `\dotsi`, before a comma `\dotsc`, and before anything else `\dotso`, on the baseline. At the end of an open formula nothing follows yet, so the dots sit on the baseline until the next token arrives.
+
+```````````````````````````````` example
+a + \dots + z
+.
+ord a 0..1
+bin + 2..3
+inner ⋯ 4..9
+bin + 10..11
+ord z 12..13
+````````````````````````````````
+
+```````````````````````````````` example
+a, \dots, z \dots
+.
+ord a 0..1
+punct , 1..2
+inner … 3..8
+punct , 8..9
+ord z 10..11
+inner … 12..17
+````````````````````````````````
+
+```````````````````````````````` example
+\dots \sum \dots \int \dots \to \dots \not= \dots x
+.
+inner ⋯ 0..5
+op ∑ 6..10
+inner ⋯ 11..16
+op ∫ nolimits 17..21
+inner ⋯ 22..27
+rel → 28..31
+inner ⋯ 32..37
+rel ≠ 38..43
+inner … 44..49
+ord x 50..51
+````````````````````````````````
+
 ## Bin atoms that become ord
 
 A bin atom becomes ord at the start of a list, after a bin, op, rel, open or punct atom, and before a rel, close or punct atom. At the end of a list it becomes ord once the list has closed, so a bin atom at the end of an open formula keeps its class.

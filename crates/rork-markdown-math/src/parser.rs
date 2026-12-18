@@ -470,6 +470,11 @@ impl<'a> Parser<'a> {
             Token::Tilde => push(items, ItemKind::Space(CONTROL_SPACE), range),
             Token::Word(name) => {
                 if !self.command(items, name, range.clone(), font) {
+                    let name = if name == "dots" {
+                        dots(self.peek_token())
+                    } else {
+                        name
+                    };
                     push_symbol_command(items, name, range, font);
                     self.overlays(items, font);
                 }
@@ -1034,6 +1039,33 @@ fn push_character(items: &mut Vec<Item>, character: char, range: Range<usize>, f
     match symbols::typed(character) {
         Some(command) => push_command(items, command, range, font),
         None => misplaced(items, range),
+    }
+}
+
+/// Returns the command that `\dots` stands for before `next`, as amsmath's `\dots` picks one
+/// from the token after it. It is `\dotsb`, on the math axis, before a binary operator or a
+/// relation, before `\not` and before the commands that amsmath marks for it, such as `\sum` and
+/// `\iff`. It is `\dotsi` before an integral, `\dotsc` before a comma, and `\dotso`, on the
+/// baseline, before anything else.
+fn dots(next: Option<Token<'_>>) -> &'static str {
+    let class = match next {
+        Some(Token::Character(',')) => return "dotsc",
+        Some(Token::Character(character)) => symbols::typed(character).map(|typed| typed.class),
+        Some(Token::Word("int" | "oint" | "iint" | "iiint" | "iiiint" | "idotsint")) => {
+            return "dotsi";
+        }
+        Some(Token::Word(
+            "not" | "implies" | "impliedby" | "iff" | "xrightarrow" | "xleftarrow" | "coprod"
+            | "prod" | "sum" | "bigcap" | "bigcup" | "bigodot" | "bigoplus" | "bigotimes"
+            | "bigsqcup" | "biguplus" | "bigvee" | "bigwedge",
+        )) => return "dotsb",
+        Some(Token::Word(name)) => symbols::command(name).map(|command| command.class),
+        _ => None,
+    };
+    if matches!(class, Some(Class::Bin | Class::Rel)) {
+        "dotsb"
+    } else {
+        "dotso"
     }
 }
 
