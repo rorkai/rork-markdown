@@ -189,9 +189,10 @@ pub struct SegmentProperties<'a> {
 pub(crate) struct LineProperties {
     /// The direction of the paragraph that holds the line, which is the line's base direction.
     pub(crate) paragraph_direction: WritingDirection,
-    /// The byte offset in the text where the line starts, at or before the shaped range's start,
-    /// or `None` for text that is not broken into lines yet, whose lines start only after a
-    /// character that ends a line.
+    /// The byte offset in the text where the line starts inside a grapheme cluster, at or before
+    /// the shaped range's start, so that a mark there starts the line. It is `None` for a line
+    /// that starts at a grapheme cluster boundary and for text that is not broken into lines yet,
+    /// where a mark starts a line only after a character that ends one or at its font run's start.
     pub(crate) line_start: Option<usize>,
     /// The byte offset in the text where the line ends, at or after the shaped range's end, or
     /// `None` for text that is not broken into lines yet, which runs on to the next character that

@@ -1576,6 +1576,48 @@ fn a_mark_that_starts_a_line_after_a_space_moves_once_the_line_ends()
     Ok(())
 }
 
+/// TextKit 2 measures a line that starts with a mark after a space and holds a tab or draws a
+/// hyphen with the mark moved, so in Arial at 17 points `"ab \u{301}ab\u{AD}cd"` draws no hyphen
+/// at 25 points wide and `"abcd \u{301}abc\tx"` breaks before the tab at 42 points wide, as on
+/// macOS 27.0.1 (2026-12-18).
+#[test]
+fn a_mark_that_starts_a_line_after_a_space_counts_where_the_line_holds_a_tab_or_a_hyphen()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[
+        ("\u{301}", 0),
+        ("a", 500),
+        (" ", 250),
+        ("b", 450),
+        ("\u{2010}", 250),
+    ])
+    .outline(1, (-300, -100), (500, 700))
+    .instance()?];
+    let widths = |text: &str, width: f32| line_widths(text, &fonts, &self::width(width));
+    assert_eq!(widths("a \u{301}a\u{AD}a", 9.5)?, [5.0, 8.0, 5.0]);
+    let text = "aaaaa \u{301}bbbbbb\tb";
+    let groups = laid_out(text, &one_run(text), &fonts, &width(40.0))?;
+    assert_eq!(line_ranges(&groups), [(0, 6), (6, 7), (13, 2)]);
+    Ok(())
+}
+
+/// In a font with a `GPOS` table, as in Arial, shaping can cut the text's glyphs right before
+/// U+200C inside a grapheme cluster. A mark after it still moves on a line that starts there, so
+/// the line keeps its place whatever text follows it, as Arial's `"ab \u{200C}\u{301}aT"` keeps
+/// its second line at 17 points and 24 points wide in TextKit 2 on macOS 27.0.1 (2026-12-18).
+#[test]
+fn a_mark_that_starts_a_line_inside_a_cluster_moves_where_shaping_can_cut_before_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("\u{301}", 0), ("a", 500), (" ", 250)])
+        .outline(1, (-300, -100), (500, 700))
+        .table(*b"GPOS", moving(2, 0))
+        .instance()?];
+    for text in ["a \u{200C}\u{301}aa", "a \u{200C}\u{301}aa a"] {
+        let lines = placements_in(text, &one_run(text), &fonts, &width(12.0))?;
+        assert_eq!(lines[1].1[1..3], [(1, 3.0), (2, 3.0)]);
+    }
+    Ok(())
+}
+
 #[test]
 fn a_leading_mark_moves_by_where_its_outline_starts_not_by_its_side_bearing()
 -> Result<(), Box<dyn std::error::Error>> {
