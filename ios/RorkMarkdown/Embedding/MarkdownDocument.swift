@@ -133,12 +133,17 @@ public import CoreGraphics
     /// Lays out on the main actor the units in a rectangle of the document that still need it.
     ///
     /// Call it before a row first shows the document, with the part of the document that the row
-    /// shows, so the row's first frame has text and its height is exact there. The rest of the
-    /// document lays out off the main thread. The call lays out every unit in the rectangle, so
-    /// pass only the part that the row shows. If a paragraph holds more than 2,048 UTF-16 code
-    /// units, the call skips it. The paragraph keeps its estimated height and shows nothing until
-    /// the layout off the main thread reaches it. While a long text parses off the main thread,
-    /// the call lays out nothing, and the row keeps the estimated height until the parse ends.
+    /// shows, so the row's first frame has text and its height is exact there. The call lays out
+    /// every unit in the rectangle, so pass only the part that the row shows. The first call also
+    /// lays out units from the top of the document for up to 4 ms. The rest of the document lays
+    /// out off the main thread. While a long text parses off the main thread, the call lays out
+    /// nothing, and the row keeps the estimated height until the parse ends.
+    ///
+    /// A unit is a whole block, except that a list lays out by item, a table by row, and code,
+    /// math and HTML by runs of 32 lines. A quote of several paragraphs is one unit. If the
+    /// Markdown of a unit is longer than 2,048 UTF-16 code units, the call stops at that unit.
+    /// The unit and the rest of its block keep their estimated heights and show nothing until the
+    /// layout off the main thread reaches them.
     ///
     /// Text that you append and a theme that you set after the row shows lay out off the main
     /// thread. The call does not wait for them, and ``layoutChangeHandler`` reports the heights
