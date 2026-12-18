@@ -556,7 +556,7 @@ While `isHeightEstimated` is true, the height can still change without a change 
 
 In SwiftUI, keep the documents in the model, not in the rows, and show each one with `Markdown(_:)`. Build the theme with `MarkdownTheme(environment:)` from `@Environment(\.self)`, read below the modifiers that style the rows, and set it on the documents when it changes. A lazy stack or a `List` takes the row's height from the view, which reports the document's height and follows its changes. A row that scrolls back in then has its height at once and lays nothing out again.
 
-The benchmark sizes its rows this way. Its counts of rows shown at a height other than their text's are in [Testing.md](Testing.md#benchmarks), and its runs on the phone are in [TextEngineMeasurements.md](TextEngineMeasurements.md#presentations-on-the-phone).
+The benchmark sizes its rows this way. Its counts of rows shown at a height other than their text's are in [Testing.md](Testing.md#benchmarks), and its runs on the phone are in [Rows sized from documents](TextEngineMeasurements.md#rows-sized-from-documents).
 
 ### Drawing
 
