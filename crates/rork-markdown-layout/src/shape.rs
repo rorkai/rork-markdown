@@ -355,10 +355,12 @@ impl std::error::Error for Error {}
 /// mark's cluster that the font's substitutions replace with a glyph of their own, which shaping
 /// draws, moves with the mark. The ink that counts is that of the first mark in the text, even when
 /// shaping puts another mark of the cluster first or attaches this mark to another, which moves the
-/// cluster but does not widen it. When shaping decomposes the mark, as it does U+0340 before
-/// another mark, the cluster moves until the decomposed glyph's ink starts at the pen, and the
-/// advance grows by the ink of the glyph that the font maps the mark to, which Core Text draws. A
-/// mark whose ink starts at or right of its origin does not move.
+/// cluster but does not widen it. Nothing moves, though, when the font's own reordering draws a
+/// later character of combining class 0 first, as Gujarati MT draws U+0ABF before U+0AC5 after
+/// U+200D, which Core Text leaves in place. When shaping decomposes the mark, as it does U+0340
+/// before another mark, the cluster moves until the decomposed glyph's ink starts at the pen, and
+/// the advance grows by the ink of the glyph that the font maps the mark to, which Core Text draws.
+/// A mark whose ink starts at or right of its origin does not move.
 ///
 /// In a range of Thai, Lao, Khmer or one of the nine Indic scripts from Devanagari to Malayalam,
 /// no mark moves whatever its own script, as in Core Text. That holds only in a font without a
@@ -367,10 +369,12 @@ impl std::error::Error for Error {}
 /// U+0941 in Devanagari MT, U+0E34 in Ayuthaya and U+0C41 in Telugu Sangam MN on macOS 27.0.1
 /// (2026-12-17). Core Text keeps the mark in place, though, where its substitutions replace the
 /// mark's glyph and shaping's do not. After U+200D in Ayuthaya, it draws U+0E4A with a glyph that
-/// does not reach left of its origin, while the layout moves the mark. Under a right-to-left
-/// override, the layout keeps the mark in place in those scripts whatever the font. Core Text keeps
-/// it there too when the font attaches it to the letter before it on the line, as Telugu Sangam MN
-/// attaches U+0C56 to U+0C15, and moves it otherwise, as it moves U+0E34 before U+0E01 in Ayuthaya.
+/// does not reach left of its origin, while the layout moves the mark. Core Text also keeps U+0E48
+/// in place after U+200C or U+034F when U+0E31 follows, where both draw the same glyphs, and the
+/// layout moves it there too. Under a right-to-left override, the layout keeps the mark in place
+/// in those scripts whatever the font. Core Text keeps it there too when the font attaches it to
+/// the letter before it on the line, as Telugu Sangam MN attaches U+0C56 to U+0C15, and moves it
+/// otherwise, as it moves U+0E34 before U+0E01 in Ayuthaya.
 ///
 /// In a right-to-left range, a mark moves only when visible text follows it within 255 characters
 /// and before the next character that ends a line, as TextKit 2 leaves a right-to-left line that
@@ -1128,7 +1132,9 @@ fn is_visible(font: &Font, character: char) -> bool {
 /// one glyph where shaping decomposes it. Core Text draws the glyphs that count on the moved mark,
 /// so their advances go to the cluster's last glyph instead and the glyphs after them keep their
 /// place. The copies of a glyph in the cluster go to the characters in logical order, so a glyph
-/// that counts for one character and not for a later one counts only once.
+/// that counts for one character and not for a later one counts only once. That order is the
+/// reverse of the cluster's in a `script` that [`shapes_right_to_left`] accepts, and the cluster's
+/// own in any other, whatever `direction` is.
 ///
 /// Core Text keeps the advance of a character that [`keeps_advance`] accepts and of every mark
 /// after it. In Arial Unicode MS at 17 points, U+0300, U+0F7F, U+20DD and `a` make a line 41.21
@@ -1253,7 +1259,7 @@ fn place_leading_mark(
         let mut positions: Vec<usize> = (0..cluster.len())
             .filter(|&position| position != index)
             .collect();
-        if direction == WritingDirection::RightToLeft {
+        if shapes_right_to_left(script) {
             positions.reverse();
         }
         let mut counted = vec![None; cluster.len()];
@@ -1297,17 +1303,21 @@ fn leading_class(character: char) -> CanonicalCombiningClass {
 
 /// Returns whether Core Text keeps the advance of `character`, which [`nominal_glyphs`] maps to
 /// `glyphs`, after a mark that starts a line. That holds for a spacing mark and for a mark whose
-/// first glyph the `GDEF` table of `font` classes as a base glyph.
+/// glyph the `GDEF` table of `font` classes as a base glyph. That glyph is the one that `font` maps
+/// the mark to, which Core Text draws, or else the first of `glyphs`.
 fn keeps_advance(font: &Font, character: char, glyphs: &[u16]) -> bool {
     CodePointMapData::<GeneralCategory>::new().get(character) == GeneralCategory::SpacingMark
-        || glyphs.first().is_some_and(|&glyph| {
-            font.model()
-                .tables()
-                .gdef()
-                .ok()
-                .and_then(|gdef| gdef.glyph_class_def()?.ok())
-                .is_some_and(|classes| classes.get(GlyphId::from(glyph)) == 1)
-        })
+        || font
+            .glyph(character)
+            .or(glyphs.first().copied())
+            .is_some_and(|glyph| {
+                font.model()
+                    .tables()
+                    .gdef()
+                    .ok()
+                    .and_then(|gdef| gdef.glyph_class_def()?.ok())
+                    .is_some_and(|classes| classes.get(GlyphId::from(glyph)) == 1)
+            })
 }
 
 /// Returns whether Core Text stacks `character` on a mark before it in a cluster that starts a

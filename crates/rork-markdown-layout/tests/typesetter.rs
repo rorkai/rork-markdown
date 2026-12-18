@@ -1809,6 +1809,13 @@ fn a_mark_after_a_spacing_mark_keeps_its_advance_when_a_leading_mark_moves()
         placements("\u{300}\u{20DD}\u{F7F}\u{20DD}a", &fonts)?,
         [(13.0, vec![(1, 4.0), (3, 4.0), (2, 4.0), (3, 7.0), (4, 8.0)])]
     );
+    assert_eq!(
+        placements("\u{202E}\u{300}\u{20DD}\u{F7F}\u{20DD}a\u{202C}", &fonts)?,
+        [(
+            13.0,
+            vec![(4, 0.0), (1, 9.0), (3, 9.0), (2, 9.0), (3, 12.0)]
+        )]
+    );
     Ok(())
 }
 
@@ -1824,6 +1831,19 @@ fn a_mark_whose_glyph_is_a_base_keeps_its_advance_after_a_leading_mark()
     assert_eq!(
         placements("\u{301}\u{300}\u{300}a", &fonts)?,
         [(12.0, vec![(1, 3.0), (2, 3.0), (2, 5.0), (3, 7.0)])]
+    );
+    let decomposing = [TestFont::new(&[
+        ("\u{30F}", 0),
+        ("\u{340}", 200),
+        ("\u{300}", 200),
+        ("a", 500),
+    ])
+    .outline(1, (-300, -100), (500, 700))
+    .table(*b"GDEF", base_glyph(3))
+    .instance()?];
+    assert_eq!(
+        placements("\u{30F}\u{340}a", &decomposing)?,
+        [(8.0, vec![(1, 3.0), (3, 3.0), (4, 3.0)])]
     );
     Ok(())
 }
