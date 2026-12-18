@@ -16,8 +16,8 @@ use std::ops::Range;
 use std::str::FromStr;
 
 use harfrust::{
-    Buffer, BufferFlags, Direction, Feature, FontFuncs, GlyphId, GlyphInfo, GlyphPosition,
-    Language, Script, ShapeOptions, ShaperFont, Tag,
+    Buffer, BufferFlags, Direction, Feature, FontFuncs, GlyphExtents, GlyphId, GlyphInfo,
+    GlyphPosition, Language, Script, ShapeOptions, ShaperFont, Tag,
 };
 use icu_normalizer::properties::{CanonicalDecompositionBorrowed, Decomposed};
 use icu_properties::props::{
@@ -1200,9 +1200,9 @@ fn place_leading_mark(
 fn overhang(instance: &FontInstance, glyph: u16) -> Option<f32> {
     let model = instance.font.model();
     let id = GlyphId::from(glyph);
-    let extents = model
-        .glyph_metrics()
-        .extents(id)
+    let extents = instance
+        .font
+        .extents(glyph)
         .filter(|extents| extents.width > 0.0)?;
     let tables = model.tables();
     let moved = tables
@@ -1320,5 +1320,22 @@ impl FontFuncs for CharacterMap<'_> {
             .0
             .variation_glyph(char::from_u32(character)?, char::from_u32(selector)?)?;
         Some(GlyphId::from(glyph))
+    }
+
+    fn glyph_extents(&self, font: &ShaperFont<'_, '_>, glyph: GlyphId) -> Option<GlyphExtents> {
+        let sources = self.0.extents_sources(u16::try_from(glyph.to_u32()).ok()?);
+        let extents = self
+            .0
+            .model()
+            .glyph_metrics()
+            .scaled(font.scale())
+            .with_extents_source_order(sources)
+            .extents(glyph)?;
+        Some(GlyphExtents {
+            x_bearing: extents.x_bearing,
+            y_bearing: extents.y_bearing,
+            width: extents.width,
+            height: extents.height.saturating_neg(),
+        })
     }
 }

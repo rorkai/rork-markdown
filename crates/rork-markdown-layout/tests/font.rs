@@ -266,10 +266,174 @@ fn maxp() -> Vec<u8> {
 
 const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
 
-const JPEG_SIGNATURE: [u8; 3] = [0xFF, 0xD8, 0xFF];
-
 fn length(data: &[u8]) -> u32 {
     u32::try_from(data.len()).unwrap_or(u32::MAX)
+}
+
+fn crc32(parts: &[&[u8]]) -> u32 {
+    let mut crc = u32::MAX;
+    for byte in parts.concat() {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            crc = if crc & 1 == 1 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
+}
+
+fn chunk(kind: [u8; 4], contents: &[u8]) -> Vec<u8> {
+    bytes(&[
+        &length(contents).to_be_bytes(),
+        &kind,
+        contents,
+        &crc32(&[&kind, contents]).to_be_bytes(),
+    ])
+}
+
+/// Returns the `IHDR` chunk of a PNG image one pixel high and `width` pixels wide, with eight
+/// bits for each sample of its `color_type`.
+fn png_header(width: u32, color_type: u8) -> Vec<u8> {
+    chunk(
+        *b"IHDR",
+        &bytes(&[
+            &width.to_be_bytes(),
+            &1_u32.to_be_bytes(),
+            &[8, color_type, 0, 0, 0],
+        ]),
+    )
+}
+
+/// Returns the `IDAT` chunk of a PNG image of one green pixel in RGB.
+fn png_pixel() -> Vec<u8> {
+    chunk(*b"IDAT", &[120, 218, 99, 96, 56, 193, 0, 0, 1, 148, 0, 201])
+}
+
+fn png(chunks: &[Vec<u8>]) -> Vec<u8> {
+    bytes(&[&PNG_SIGNATURE, &chunks.concat()])
+}
+
+/// Returns a PNG image of one green pixel.
+fn sbix_png() -> Vec<u8> {
+    png(&[png_header(1, 2), png_pixel(), chunk(*b"IEND", &[])])
+}
+
+fn segment(marker: u8, contents: &[u8]) -> Vec<u8> {
+    let length = u16::try_from(contents.len() + 2).unwrap_or(u16::MAX);
+    bytes(&[&[0xFF, marker], &length.to_be_bytes(), contents])
+}
+
+/// Returns the marker segments of a baseline JPEG image of one gray component, 8 pixels high and
+/// `width` wide, from its quantization table to its scan header.
+fn jpeg_header(width: u16) -> Vec<Vec<u8>> {
+    vec![
+        segment(0xDB, &bytes(&[&[0], &[1; 64]])),
+        segment(
+            0xC0,
+            &bytes(&[
+                &[8],
+                &8_u16.to_be_bytes(),
+                &width.to_be_bytes(),
+                &[1, 1, 0x11, 0],
+            ]),
+        ),
+        segment(0xC4, &bytes(&[&[0x00, 1], &[0; 15], &[0]])),
+        segment(0xC4, &bytes(&[&[0x10, 1], &[0; 15], &[0]])),
+        segment(0xDA, &[1, 1, 0x00, 0, 63, 0]),
+    ]
+}
+
+/// The contents of a JFIF `APP0` segment, version 1.1 with a density of 1 by 1 and no thumbnail.
+const JFIF: [u8; 14] = *b"JFIF\0\x01\x01\0\0\x01\0\x01\0\0";
+
+/// The scan of a JPEG image of one gray block, which codes its DC difference and the end of its
+/// block with one bit each and pads the byte with ones.
+const JPEG_SCAN: [u8; 1] = [0x3F];
+
+fn jpeg(parts: &[&[u8]]) -> Vec<u8> {
+    bytes(&[&[0xFF, 0xD8], &parts.concat(), &[0xFF, 0xD9]])
+}
+
+/// Returns a JPEG image of one gray block.
+fn sbix_jpeg() -> Vec<u8> {
+    jpeg(&[&jpeg_header(8).concat(), &JPEG_SCAN])
+}
+
+/// A field of a TIFF image file directory, given as its tag, its type, its count and its value.
+type TiffField = (u16, u16, u64, u64);
+
+/// The width field of a TIFF image one pixel wide.
+const ONE_PIXEL_WIDE: TiffField = (256, 3, 1, 1);
+
+/// Returns a TIFF image of one gray pixel whose header gives its width in each field of `widths`,
+/// with 64-bit offsets when `is_big` and its numbers in little-endian byte order when
+/// `is_little_endian`. A value too large for its field follows the directory.
+fn tiff(widths: &[TiffField], is_big: bool, is_little_endian: bool) -> Vec<u8> {
+    let number = |value: u64, size: usize| -> Vec<u8> {
+        let digits = value.to_le_bytes().into_iter().take(size);
+        if is_little_endian {
+            digits.collect()
+        } else {
+            digits.rev().collect()
+        }
+    };
+    let (offset_size, count_size, header) = if is_big {
+        (8, 8, bytes(&[&number(43, 2), &number(8, 2), &number(0, 2)]))
+    } else {
+        (4, 2, number(42, 2))
+    };
+    let order: &[u8] = if is_little_endian { b"II" } else { b"MM" };
+    let pixel = order.len() + header.len() + offset_size;
+    let directory = pixel + 2;
+    let others = [
+        (257, 3, 1, 1),
+        (258, 3, 1, 8),
+        (259, 3, 1, 1),
+        (262, 3, 1, 1),
+        (273, 4, 1, u64::try_from(pixel).unwrap_or(0)),
+        (278, 3, 1, 1),
+        (279, 4, 1, 1),
+    ];
+    let fields: Vec<TiffField> = widths.iter().copied().chain(others).collect();
+    let values = directory + count_size + fields.len() * (4 + 2 * offset_size) + offset_size;
+    let mut entries = number(u64::try_from(fields.len()).unwrap_or(0), count_size);
+    let mut large_values = Vec::new();
+    for (tag, kind, count, value) in fields {
+        let value_size = match kind {
+            1 | 6 => 1,
+            3 | 8 => 2,
+            16 | 17 => 8,
+            _ => 4,
+        };
+        let field = if value_size > offset_size {
+            let at = u64::try_from(values + large_values.len()).unwrap_or(0);
+            large_values.extend(number(value, value_size));
+            number(at, offset_size)
+        } else {
+            bytes(&[
+                &number(value, value_size),
+                &vec![0; offset_size - value_size],
+            ])
+        };
+        entries.extend(bytes(&[
+            &number(u64::from(tag), 2),
+            &number(u64::from(kind), 2),
+            &number(count, offset_size),
+            &field,
+        ]));
+    }
+    bytes(&[
+        order,
+        &header,
+        &number(u64::try_from(directory).unwrap_or(0), offset_size),
+        &[0x80, 0],
+        &entries,
+        &number(0, offset_size),
+        &large_values,
+    ])
 }
 
 fn sbix(entries: &[(u16, [u8; 4], Vec<u8>)]) -> Vec<u8> {
@@ -521,7 +685,7 @@ fn tables() -> HashMap<[u8; 4], TableData> {
     let tables: [([u8; 4], Vec<u8>); 7] = [
         (*b"cmap", cmap()),
         (*b"maxp", maxp()),
-        (*b"sbix", sbix(&[(3, *b"png ", PNG_SIGNATURE.to_vec())])),
+        (*b"sbix", sbix(&[(3, *b"png ", sbix_png())])),
         (*b"CBLC", cblc),
         (*b"CBDT", cbdt),
         (*b"COLR", colr(1)),
@@ -1152,7 +1316,7 @@ fn a_color_glyph_can_use_other_glyphs_artwork() {
         (
             *b"sbix",
             sbix(&[
-                (2, *b"png ", PNG_SIGNATURE.to_vec()),
+                (2, *b"png ", sbix_png()),
                 (3, *b"dupe", 2_u16.to_be_bytes().to_vec()),
                 (10, *b"flip", 2_u16.to_be_bytes().to_vec()),
             ]),
@@ -1180,11 +1344,11 @@ fn color_artwork_counts_in_the_formats_that_core_text_draws() {
         (
             *b"sbix",
             sbix(&[
-                (1, *b"jpg ", JPEG_SIGNATURE.to_vec()),
-                (2, *b"tiff", b"MM\0*".to_vec()),
-                (3, *b"tiff", b"II*\0".to_vec()),
-                (8, *b"tiff", b"II+\0".to_vec()),
-                (9, *b"tiff", b"MM\0+".to_vec()),
+                (1, *b"jpg ", sbix_jpeg()),
+                (2, *b"tiff", tiff(&[ONE_PIXEL_WIDE], false, false)),
+                (3, *b"tiff", tiff(&[ONE_PIXEL_WIDE], false, true)),
+                (8, *b"tiff", tiff(&[ONE_PIXEL_WIDE], true, true)),
+                (9, *b"tiff", tiff(&[ONE_PIXEL_WIDE], true, false)),
                 (10, *b"emjc", b"emj1".to_vec()),
                 (11, *b"flip", 10_u16.to_be_bytes().to_vec()),
             ]),
@@ -1245,14 +1409,14 @@ fn color_tables_without_artwork_mark_no_glyph() {
         ),
         (vec![(*b"CBLC", cycle_cblc), (*b"CBDT", cycle_cbdt)], 9),
         (vec![(*b"CBLC", strikes_cblc), (*b"CBDT", strikes_cbdt)], 9),
-        sbix_entry(b"zzzz", PNG_SIGNATURE.to_vec()),
-        sbix_entry(b"png ", JPEG_SIGNATURE.to_vec()),
-        sbix_entry(b"emjc", PNG_SIGNATURE.to_vec()),
+        sbix_entry(b"zzzz", sbix_png()),
+        sbix_entry(b"png ", sbix_jpeg()),
+        sbix_entry(b"emjc", sbix_png()),
         (
             vec![(
                 *b"sbix",
                 sbix(&[
-                    (2, *b"zzzz", PNG_SIGNATURE.to_vec()),
+                    (2, *b"zzzz", sbix_png()),
                     (3, *b"dupe", 2_u16.to_be_bytes().to_vec()),
                 ]),
             )],
@@ -1303,6 +1467,360 @@ fn color_tables_without_artwork_mark_no_glyph() {
         let font = font_replacing(replaced).expect("the font has a character map");
         assert!(!font.is_color_glyph(glyph), "{tags:?}");
     }
+}
+
+fn sbix_image_counts(kind: [u8; 4], image: Vec<u8>) -> Result<bool, Error> {
+    Ok(font_replacing(vec![(*b"sbix", sbix(&[(3, kind, image)]))])?.is_color_glyph(3))
+}
+
+#[test]
+fn png_images_whose_headers_core_text_cannot_read_mark_no_glyph() {
+    let end = chunk(*b"IEND", &[]);
+    let mut wrong_crc = png_header(1, 2);
+    if let Some(last) = wrong_crc.last_mut() {
+        *last ^= 0xFF;
+    }
+    let images = [
+        ("a PNG signature alone", PNG_SIGNATURE.to_vec()),
+        (
+            "a PNG signature and text",
+            bytes(&[&PNG_SIGNATURE, b"garbage"]),
+        ),
+        (
+            "an IHDR chunk with a wrong CRC",
+            png(&[wrong_crc, png_pixel(), end.clone()]),
+        ),
+        (
+            "a PNG image 0 pixels wide",
+            png(&[png_header(0, 2), png_pixel(), end.clone()]),
+        ),
+        (
+            "a PNG color type that does not exist",
+            png(&[png_header(1, 5), png_pixel(), end.clone()]),
+        ),
+        (
+            "a PNG image without an IDAT chunk",
+            png(&[png_header(1, 2), end.clone()]),
+        ),
+        (
+            "indexed color without a palette",
+            png(&[png_header(1, 3), png_pixel(), end.clone()]),
+        ),
+        (
+            "a chunk before the IHDR chunk",
+            png(&[
+                chunk(*b"tEXt", b"a\0b"),
+                png_header(1, 2),
+                png_pixel(),
+                end.clone(),
+            ]),
+        ),
+        (
+            "an unknown critical chunk",
+            png(&[png_header(1, 2), chunk(*b"ABCD", &[]), png_pixel(), end]),
+        ),
+    ];
+    for (case, image) in images {
+        let counts = sbix_image_counts(*b"png ", image).expect("the font has a character map");
+        assert!(!counts, "{case}");
+    }
+}
+
+#[test]
+fn png_images_damaged_past_their_headers_still_count() {
+    let mut wrong_crc = png_pixel();
+    if let Some(last) = wrong_crc.last_mut() {
+        *last ^= 0xFF;
+    }
+    let mut text_with_wrong_crc = chunk(*b"tEXt", b"a\0b");
+    if let Some(last) = text_with_wrong_crc.last_mut() {
+        *last ^= 0xFF;
+    }
+    let images = [
+        (
+            "an IDAT chunk with a wrong CRC and no IEND chunk",
+            png(&[png_header(1, 2), wrong_crc]),
+        ),
+        (
+            "an IDAT chunk of text",
+            png(&[png_header(1, 2), chunk(*b"IDAT", b"garbage")]),
+        ),
+        (
+            "an ancillary chunk with a wrong CRC",
+            png(&[png_header(1, 2), text_with_wrong_crc, png_pixel()]),
+        ),
+        (
+            "indexed color with a palette",
+            png(&[
+                png_header(1, 3),
+                chunk(*b"PLTE", &[0, 200, 0]),
+                chunk(*b"IDAT", &[120, 218, 99, 96, 0, 0, 0, 2, 0, 1]),
+            ]),
+        ),
+        (
+            "an iDOT chunk before the IHDR chunk",
+            png(&[chunk(*b"iDOT", &[]), png_header(1, 2), png_pixel()]),
+        ),
+        (
+            "a cICP chunk before the IHDR chunk",
+            png(&[
+                chunk(*b"cICP", &[1, 13, 0, 1]),
+                png_header(1, 2),
+                png_pixel(),
+            ]),
+        ),
+        (
+            "a CgBI chunk before the IHDR chunk",
+            png(&[
+                chunk(*b"CgBI", &[0x50, 0, 0x20, 2]),
+                png_header(1, 2),
+                png_pixel(),
+            ]),
+        ),
+    ];
+    for (case, image) in images {
+        let counts = sbix_image_counts(*b"png ", image).expect("the font has a character map");
+        assert!(counts, "{case}");
+    }
+}
+
+#[test]
+fn jpeg_images_whose_headers_core_text_cannot_read_mark_no_glyph() {
+    let header = jpeg_header(8);
+    let images = [
+        (
+            "a JPEG start and text",
+            bytes(&[&[0xFF, 0xD8, 0xFF], b"garbage"]),
+        ),
+        (
+            "a JPEG image that ends before its scan",
+            jpeg(&[&header[..4].concat()]),
+        ),
+        (
+            "text between JPEG segments",
+            jpeg(&[&header[0], b"garbage", &header[1..].concat(), &JPEG_SCAN]),
+        ),
+        (
+            "a JPEG segment shorter than its length",
+            jpeg(&[&[0xFF, 0xE1, 0, 1], &header.concat(), &JPEG_SCAN]),
+        ),
+        (
+            "an SOI marker without a length before the first APP0 segment",
+            jpeg(&[&[0xFF, 0xD8], &header.concat(), &JPEG_SCAN]),
+        ),
+        (
+            "a DRI segment of 1 byte",
+            jpeg(&[&segment(0xDD, &[0]), &header.concat(), &JPEG_SCAN]),
+        ),
+        (
+            "text before the first APP0 segment",
+            jpeg(&[
+                &header[0],
+                b"garbage",
+                &segment(0xE0, &JFIF),
+                &header[1..].concat(),
+                &JPEG_SCAN,
+            ]),
+        ),
+        (
+            "a JFIF segment shorter than a JFIF header",
+            jpeg(&[&segment(0xE0, &JFIF[..13]), &header.concat(), &JPEG_SCAN]),
+        ),
+        (
+            "a JPEG frame 0 pixels wide",
+            jpeg(&[&jpeg_header(0).concat(), &JPEG_SCAN]),
+        ),
+    ];
+    for (case, image) in images {
+        let counts = sbix_image_counts(*b"jpg ", image).expect("the font has a character map");
+        assert!(!counts, "{case}");
+    }
+}
+
+#[test]
+fn jpeg_images_damaged_past_their_headers_still_count() {
+    let header = jpeg_header(8);
+    let jfif = segment(0xE0, &JFIF);
+    let images = [
+        ("a JPEG scan of text", jpeg(&[&header.concat(), b"garbage"])),
+        (
+            "fill bytes before a JPEG marker",
+            jpeg(&[&header[0], &[0xFF, 0xFF], &header[1..].concat(), &JPEG_SCAN]),
+        ),
+        (
+            "a JPEG image that ends after its scan header",
+            bytes(&[&[0xFF, 0xD8], &header.concat()]),
+        ),
+        (
+            "text between JPEG segments after an APP0 segment",
+            jpeg(&[
+                &jfif,
+                &header[0],
+                b"garbage",
+                &header[1..].concat(),
+                &JPEG_SCAN,
+            ]),
+        ),
+        (
+            "a JPEG segment shorter than its length after an APP0 segment",
+            jpeg(&[&jfif, &[0xFF, 0xE1, 0, 1], &header.concat(), &JPEG_SCAN]),
+        ),
+        (
+            "an APP0 segment shorter than its length",
+            jpeg(&[&[0xFF, 0xE0, 0, 1], &header.concat(), &JPEG_SCAN]),
+        ),
+        (
+            "a repeated SOI marker after an APP0 segment",
+            jpeg(&[&jfif, &[0xFF, 0xD8], &header.concat(), &JPEG_SCAN]),
+        ),
+        (
+            "an RST marker with a length before the frame",
+            jpeg(&[&[0xFF, 0xD0, 0, 2], &header.concat(), &JPEG_SCAN]),
+        ),
+        (
+            "an empty arithmetic frame header before the frame",
+            jpeg(&[&[0xFF, 0xC9, 0, 2], &header.concat(), &JPEG_SCAN]),
+        ),
+        (
+            "a JPEG marker that Core Text skips before the frame",
+            jpeg(&[&[0xFF, 0xC8, 0, 2], &header.concat(), &JPEG_SCAN]),
+        ),
+    ];
+    for (case, image) in images {
+        let counts = sbix_image_counts(*b"jpg ", image).expect("the font has a character map");
+        assert!(counts, "{case}");
+    }
+}
+
+#[test]
+fn tiff_images_whose_headers_core_text_cannot_read_mark_no_glyph() {
+    let mut cut_directory = tiff(&[ONE_PIXEL_WIDE], false, true);
+    cut_directory.truncate(cut_directory.len() - 4);
+    let mut cut_width = tiff(&[(256, 16, 1, 1)], false, true);
+    cut_width.truncate(cut_width.len() - 4);
+    let mut small_offsets = tiff(&[ONE_PIXEL_WIDE], true, true);
+    small_offsets[4] = 4;
+    let mut reserved = tiff(&[ONE_PIXEL_WIDE], true, true);
+    reserved[6] = 1;
+    let images = [
+        ("a TIFF signature alone", b"II*\0".to_vec()),
+        (
+            "a TIFF image without its directory",
+            bytes(&[b"II*\0", &8_u32.to_le_bytes()]),
+        ),
+        (
+            "a TIFF directory without the offset of the next one",
+            cut_directory,
+        ),
+        (
+            "a TIFF image 0 pixels wide",
+            tiff(&[(256, 3, 1, 0)], false, true),
+        ),
+        (
+            "a TIFF width without a value",
+            tiff(&[(256, 3, 0, 1)], false, true),
+        ),
+        (
+            "a negative TIFF width",
+            tiff(&[(256, 8, 1, 0xFFFF)], false, true),
+        ),
+        ("a 64-bit TIFF width that the data cuts short", cut_width),
+        ("a BigTIFF header with 32-bit offsets", small_offsets),
+        ("a BigTIFF header whose reserved field is not 0", reserved),
+    ];
+    for (case, image) in images {
+        let counts = sbix_image_counts(*b"tiff", image).expect("the font has a character map");
+        assert!(!counts, "{case}");
+    }
+}
+
+#[test]
+fn tiff_sizes_count_in_each_integer_type() {
+    let images = [
+        (
+            "an unsigned 8-bit width",
+            tiff(&[(256, 1, 1, 1)], false, true),
+        ),
+        (
+            "a signed 16-bit width",
+            tiff(&[(256, 8, 1, 1)], false, false),
+        ),
+        (
+            "a signed 32-bit width",
+            tiff(&[(256, 9, 1, 1)], false, true),
+        ),
+        (
+            "an unsigned 64-bit width with 64-bit offsets",
+            tiff(&[(256, 16, 1, 1)], true, false),
+        ),
+        (
+            "a signed 64-bit width with 32-bit offsets",
+            tiff(&[(256, 17, 1, 1)], false, false),
+        ),
+    ];
+    for (case, image) in images {
+        let counts = sbix_image_counts(*b"tiff", image).expect("the font has a character map");
+        assert!(counts, "{case}");
+    }
+}
+
+#[test]
+fn a_repeated_tiff_size_counts_by_its_first_field() {
+    let without_value = (256, 3, 0, 1);
+    let undefined = (256, 7, 1, 1);
+    for (widths, draws) in [
+        ([ONE_PIXEL_WIDE, without_value], true),
+        ([ONE_PIXEL_WIDE, undefined], true),
+        ([without_value, ONE_PIXEL_WIDE], false),
+        ([undefined, ONE_PIXEL_WIDE], false),
+    ] {
+        let image = tiff(&widths, false, true);
+        let counts = sbix_image_counts(*b"tiff", image).expect("the font has a character map");
+        assert_eq!(counts, draws, "{widths:?}");
+    }
+}
+
+/// Returns an `sbix` table whose glyphs 1, 3 and 9 have entries that start at one PNG image and
+/// hold the first `lengths` bytes of `image`, in that order. Glyphs 2 and 8 have entries that end
+/// before they start, and the other glyphs have none.
+fn sbix_at_one_offset(image: &[u8], lengths: [usize; 3]) -> Vec<u8> {
+    let start = 4 + 4 * (u32::from(GLYPH_COUNT) + 1);
+    let [a, b, c] = lengths.map(|length| start + 8 + u32::try_from(length).unwrap_or(u32::MAX));
+    let offsets: Vec<u8> = [start, start, a, start, b, b, b, b, b, start, c, c, c]
+        .into_iter()
+        .flat_map(u32::to_be_bytes)
+        .collect();
+    bytes(&[
+        &1_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &1_u32.to_be_bytes(),
+        &12_u32.to_be_bytes(),
+        &160_u16.to_be_bytes(),
+        &72_u16.to_be_bytes(),
+        &offsets,
+        &0_i16.to_be_bytes(),
+        &0_i16.to_be_bytes(),
+        b"png ",
+        image,
+    ])
+}
+
+#[test]
+fn entries_at_one_image_count_when_they_hold_its_header_in_any_order() -> Result<(), Error> {
+    let image = sbix_png();
+    let header = PNG_SIGNATURE.len() + png_header(1, 2).len() + 8;
+    for lengths in [
+        [header - 1, header, image.len()],
+        [image.len(), header, header - 1],
+    ] {
+        let font = font_replacing(vec![(*b"sbix", sbix_at_one_offset(&image, lengths))])?;
+        assert_eq!(
+            [1, 3, 9].map(|glyph| font.is_color_glyph(glyph)),
+            lengths.map(|length| length >= header),
+            "{lengths:?}"
+        );
+    }
+    Ok(())
 }
 
 #[test]

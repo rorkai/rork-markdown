@@ -198,7 +198,7 @@ use icu_properties::props::{
 };
 use icu_properties::{CodePointMapData, CodePointSetData};
 use read_fonts::model;
-use read_fonts::types::{F48Dot16, GlyphId};
+use read_fonts::types::F48Dot16;
 
 use crate::analysis::{Analysis, Analyzer};
 use crate::display_list::{
@@ -3966,8 +3966,9 @@ fn content_width(glyphs: &[ShapedGlyph], content_end: u32) -> f64 {
 
 /// Returns the glyph's ink and color, reading them from the font the first time.
 ///
-/// The ink comes from the glyph's outline or image. A glyph that the font draws from an `SVG `
-/// document, whose artwork read-fonts does not measure, covers the font's bounding box instead.
+/// The ink comes from the glyph's outline or image, as [`Font::extents`](crate::font::Font::extents)
+/// measures them. A glyph that the font draws from an `SVG ` document, whose artwork read-fonts does
+/// not measure, covers the font's bounding box instead.
 fn glyph_info(
     cache: &mut HashMap<u32, GlyphInfo, BuildHasherDefault<GlyphKeyHasher>>,
     instance: &FontInstance,
@@ -3988,7 +3989,7 @@ fn glyph_info(
             let extents = if instance.font.has_svg_document(glyph) {
                 None
             } else {
-                model.glyph_metrics().extents(GlyphId::from(glyph))
+                instance.font.extents(glyph)
             };
             let ink = match extents {
                 Some(extents) if extents.width > 0.0 || extents.height > 0.0 => {

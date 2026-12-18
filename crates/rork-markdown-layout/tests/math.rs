@@ -321,18 +321,20 @@ fn font_path() -> PathBuf {
         .join("../../.build/math/stixfonts-v2.13b171/STIXTwoMath-Regular.otf")
 }
 
-/// Reads STIX Two Math.
-fn fonts() -> Result<Fonts, String> {
+/// Reads the file of STIX Two Math.
+fn font_file() -> Result<Vec<u8>, String> {
     let path = font_path();
-    let bytes = fs::read(&path).map_err(|error| {
+    fs::read(&path).map_err(|error| {
         format!(
             "{} cannot be read, so run make math-font to download it: {error}",
             path.display()
         )
-    })?;
-    let font = FontRef::new(&bytes).map_err(|error| error.to_string())?;
-    let tables: HashMap<[u8; 4], TableData> = font
-        .table_directory()
+    })
+}
+
+/// Returns each table of `font` by its tag.
+fn tables(font: &FontRef<'_>) -> HashMap<[u8; 4], TableData> {
+    font.table_directory()
         .table_records()
         .iter()
         .filter_map(|record| {
@@ -342,7 +344,14 @@ fn fonts() -> Result<Fonts, String> {
                 TableData::from_owner(data.as_bytes().to_vec()),
             ))
         })
-        .collect();
+        .collect()
+}
+
+/// Reads STIX Two Math.
+fn fonts() -> Result<Fonts, String> {
+    let bytes = font_file()?;
+    let font = FontRef::new(&bytes).map_err(|error| error.to_string())?;
+    let tables = tables(&font);
     let units_per_em = f64::from(
         font.head()
             .map_err(|error| error.to_string())?
@@ -795,6 +804,53 @@ fn formulas_match_webkit_apart_from_known_differences() -> Result<(), String> {
              what Gecko and Chromium measure beside it.\n{report}"
         ))
     }
+}
+
+/// A PNG image that ends after its `IHDR` chunk, which Core Text cannot create an image from.
+const PNG_HEADER: &[u8] = b"\x89PNG\r\n\x1a\n\
+    \0\0\0\x0dIHDR\0\0\0\x01\0\0\0\x01\x08\x02\0\0\0\x90\x77\x53\xde";
+
+/// Returns an `sbix` table with one strike that holds `png` as the PNG image of `glyph`, in a font
+/// with `glyph_count` glyphs.
+fn sbix(glyph: u16, glyph_count: u16, png: &[u8]) -> Vec<u8> {
+    let image = [&0_i32.to_be_bytes(), b"png ", png].concat();
+    let data_start = 4 + 4 * (u32::from(glyph_count) + 1);
+    let image_length = u32::try_from(image.len()).unwrap_or(0);
+    let offsets: Vec<u8> = (0..=glyph_count)
+        .flat_map(|id| (data_start + if id > glyph { image_length } else { 0 }).to_be_bytes())
+        .collect();
+    [
+        &[0, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 12, 0, 160, 0, 72][..],
+        &offsets,
+        &image,
+    ]
+    .concat()
+}
+
+#[test]
+fn a_glyph_whose_image_core_text_cannot_draw_takes_the_ink_of_its_outline() -> Result<(), String> {
+    let bytes = font_file()?;
+    let font = FontRef::new(&bytes).map_err(|error| error.to_string())?;
+    let glyph_count = font.maxp().map_err(|error| error.to_string())?.num_glyphs();
+    let formula =
+        Formula::parse(r"\operatorname{a}", Mode::Inline).map_err(|error| error.to_string())?;
+    let lay_out = |tables: HashMap<[u8; 4], TableData>| -> Result<FormulaLayout, String> {
+        let font = Font::from_tables(move |tag| tables.get(&tag).cloned())
+            .map_err(|error| error.to_string())?;
+        MathFont::try_from(font)
+            .map_err(|error| error.to_string())?
+            .lay_out(&formula, 10.0)
+            .map_err(|error| error.to_string())
+    };
+    let outline = lay_out(tables(&font))?;
+    let glyph = outline.glyphs.first().ok_or("the formula has no glyph")?.id;
+    let mut broken = tables(&font);
+    broken.insert(
+        *b"sbix",
+        TableData::from_owner(sbix(glyph, glyph_count, PNG_HEADER)),
+    );
+    assert_eq!(lay_out(broken)?, outline);
+    Ok(())
 }
 
 #[test]
