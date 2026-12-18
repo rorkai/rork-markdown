@@ -462,6 +462,20 @@ fn kerning_on_second(first: u16, second: u16, adjustment: i16) -> Vec<u8> {
     lookups(*b"kern", 2, &subtable)
 }
 
+/// Returns a `GPOS` table whose `dist` feature moves `glyph` by `adjustment` and adds as much to
+/// its advance wherever it stands, as `halt` does to an opening bracket.
+fn moving(glyph: u16, adjustment: i16) -> Vec<u8> {
+    let subtable = bytes(&[
+        &1_u16.to_be_bytes(),
+        &10_u16.to_be_bytes(),
+        &5_u16.to_be_bytes(),
+        &adjustment.to_be_bytes(),
+        &adjustment.to_be_bytes(),
+        &coverage(glyph),
+    ]);
+    lookups(*b"dist", 1, &subtable)
+}
+
 /// Returns a `kern` table of format 0 that adds `adjustment` between `first` and `second`, which
 /// shaping splits between the advance of `first` and the advance and offset of `second`.
 fn legacy_kerning(first: u16, second: u16, adjustment: i16) -> Vec<u8> {
@@ -479,6 +493,31 @@ fn legacy_kerning(first: u16, second: u16, adjustment: i16) -> Vec<u8> {
         &second.to_be_bytes(),
         &adjustment.to_be_bytes(),
     ])
+}
+
+/// Returns a `kern` table with the pair of [`legacy_kerning`] and a second subtable in format 1,
+/// whose state machine changes nothing.
+fn legacy_kerning_with_state_machine(first: u16, second: u16, adjustment: i16) -> Vec<u8> {
+    let mut table = legacy_kerning(first, second, adjustment);
+    table[2..4].copy_from_slice(&2_u16.to_be_bytes());
+    table.extend(bytes(&[
+        &0_u16.to_be_bytes(),
+        &36_u16.to_be_bytes(),
+        &0x0101_u16.to_be_bytes(),
+        &4_u16.to_be_bytes(),
+        &10_u16.to_be_bytes(),
+        &16_u16.to_be_bytes(),
+        &24_u16.to_be_bytes(),
+        &28_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &[1, 0],
+        &[0; 8],
+        &16_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+    ]));
+    table
 }
 
 /// Returns a `STAT` table with no axes, which HarfRust needs before it applies a `trak` table.
@@ -2301,6 +2340,84 @@ fn a_tab_keeps_the_kerning_before_it_but_never_joins_the_glyphs_before_it()
     let text = "\u{5D0}\t\u{5D0}";
     let placed = placements_in(text, &one_run(text), &fonts, &right_to_left)?;
     assert_eq!(placed, [(28.0, vec![(1, 0.0), (2, 5.0), (1, 23.0)])]);
+    Ok(())
+}
+
+#[test]
+fn a_kern_table_gives_its_whole_kerning_to_the_first_glyph_of_a_pair()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [
+        TestFont::new(&[("a", 500), ("V", 700), (" ", 250), ("\u{301}", 0)])
+            .table(*b"kern", legacy_kerning(2, 3, -200))
+            .instance()?,
+    ];
+    let placed = |text: &str| placements_in(text, &one_run(text), &fonts, &width(10.5));
+    let first = vec![(1, 0.0), (2, 5.0), (3, 10.0)];
+    assert_eq!(placed("aV a")?, [(10.0, first), (5.0, vec![(1, 0.0)])]);
+    let first = vec![(1, 0.0), (2, 5.0), (3, 11.0), (3, 10.0)];
+    assert_eq!(
+        placed("aV\u{200B} a")?,
+        [(10.0, first), (5.0, vec![(1, 0.0)])]
+    );
+    let second = vec![(2, 0.0), (4, 6.0), (3, 5.0)];
+    let last = vec![(1, 0.0)];
+    assert_eq!(
+        placed("aV\u{301} a")?,
+        [(5.0, vec![(1, 0.0)]), (6.0, second), (5.0, last.clone())]
+    );
+    let second = vec![(2, 0.0), (3, 6.0), (3, 5.0)];
+    assert_eq!(
+        placed("aV\u{200C} a")?,
+        [(5.0, last.clone()), (6.0, second), (5.0, last.clone())]
+    );
+    let second = vec![(2, 0.0), (3, 6.0), (3, 6.0), (3, 5.0)];
+    assert_eq!(
+        placed("aV\u{200B}\u{FE0F} a")?,
+        [(5.0, last.clone()), (6.0, second), (5.0, last.clone())]
+    );
+    let second = vec![(2, 0.0), (3, 6.0), (4, 6.0), (3, 5.0)];
+    assert_eq!(
+        placed("aV\u{200B}\u{301} a")?,
+        [(5.0, last.clone()), (6.0, second), (5.0, last.clone())]
+    );
+    let fonts = [
+        TestFont::new(&[("a", 500), ("V", 700), (" ", 250), ("\u{2DE}", 500)])
+            .table(*b"kern", legacy_kerning(2, 3, -200))
+            .table(*b"GDEF", mark_glyph(4))
+            .instance()?,
+    ];
+    let placed = |text: &str| placements_in(text, &one_run(text), &fonts, &width(10.5));
+    let contextual = [TestFont::new(&[("a", 500), ("V", 700), (" ", 250)])
+        .table(*b"kern", legacy_kerning_with_state_machine(2, 3, -200))
+        .instance()?];
+    assert_eq!(
+        placements_in("aV a", &one_run("aV a"), &contextual, &width(10.5))?,
+        [
+            (5.0, last.clone()),
+            (6.0, vec![(2, 0.0), (3, 5.0)]),
+            (5.0, last.clone())
+        ]
+    );
+    let second = vec![(2, 0.0), (4, 1.0), (3, 5.0)];
+    assert_eq!(
+        placed("aV\u{2DE} a")?,
+        [(5.0, last.clone()), (6.0, second), (5.0, last)]
+    );
+    let fonts = [
+        TestFont::new(&[("a", 500), ("i", 100), (" ", 250), ("b", 500)])
+            .table(*b"kern", legacy_kerning(2, 4, -200))
+            .instance()?,
+    ];
+    let placed = placements_in("a ib", &one_run("a ib"), &fonts, &width(5.5))?;
+    let second = vec![(2, 0.0), (4, -1.0)];
+    assert_eq!(placed, [(5.0, vec![(1, 0.0), (3, 5.0)]), (4.0, second)]);
+    let fonts = [TestFont::new(&[("a", 500), ("-", 500), ("b", 500)])
+        .table(*b"kern", legacy_kerning(1, 1, -10))
+        .table(*b"GPOS", moving(3, -100))
+        .instance()?];
+    let placed = placements_in("a-b", &one_run("a-b"), &fonts, &width(9.5))?;
+    let second = vec![(2, 0.0), (3, 4.0)];
+    assert_eq!(placed, [(5.0, vec![(1, 0.0)]), (9.0, second)]);
     Ok(())
 }
 

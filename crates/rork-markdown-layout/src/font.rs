@@ -24,6 +24,8 @@ use read_fonts::tables::cmap::{
 use read_fonts::tables::colr::{Colr, Paint};
 use read_fonts::tables::gpos::Gpos;
 use read_fonts::tables::head::Flags;
+use read_fonts::tables::kern::{self, Kern};
+use read_fonts::tables::kerx::{self, Kerx};
 use read_fonts::tables::name::MacRomanMapping;
 use read_fonts::tables::sbix::{Sbix, Strike};
 use read_fonts::types::{GlyphId, Offset32, Tag};
@@ -134,6 +136,8 @@ pub struct Font {
     /// Whether the font has a table that [`Self::is_color_glyph`] reads, which its variations
     /// share.
     color_tables: Arc<OnceLock<bool>>,
+    /// Whether [`Self::offsets_only_from_kern_table`] holds, which its variations share.
+    kern_table_offsets: Arc<OnceLock<bool>>,
     /// Whether the `head` table marks the font as a last-resort font.
     last_resort: bool,
 }
@@ -281,6 +285,7 @@ impl Font {
             ascii: 0,
             character_set: None,
             color_tables: Arc::default(),
+            kern_table_offsets: Arc::default(),
             last_resort,
         };
         font.ascii = font.read_ascii();
@@ -592,6 +597,7 @@ impl Font {
             ascii: self.ascii,
             character_set: self.character_set.clone(),
             color_tables: Arc::clone(&self.color_tables),
+            kern_table_offsets: Arc::clone(&self.kern_table_offsets),
             last_resort: self.last_resort,
         }
     }
@@ -646,6 +652,58 @@ impl Font {
                 )
             })
             .as_ref()
+    }
+
+    /// Whether every offset along the baseline that HarfRust gives a glyph with an advance in this
+    /// font comes from kerning in its `kern` or `kerx` table, so that the offset can move onto the
+    /// glyph before.
+    ///
+    /// That holds when the font has such a table, neither table has a subtable in format 1, and
+    /// the font has either no `GPOS` table or one with no features but those that attach marks,
+    /// which are `mark`, `mkmk`, `abvm` and `blwm`. A format 1 subtable runs a state machine that
+    /// can move a glyph for the glyphs after it rather than the one before it. A feature such as
+    /// `halt` or `dist` can move any glyph, and HarfRust kerns with the `kern` or `kerx` table only
+    /// when the `GPOS` table has no `kern` feature (harfrust 0.16.2, read 2026-12-18).
+    pub(crate) fn offsets_only_from_kern_table(&self) -> bool {
+        *self.kern_table_offsets.get_or_init(|| {
+            let kern = self.tables.get(*b"kern");
+            let extended = self.tables.get(*b"kerx");
+            if kern.is_none() && extended.is_none() {
+                return false;
+            }
+            let pairs_only = kern.is_none_or(|data| {
+                Kern::read(FontData::new(data.as_ref())).is_ok_and(|table| {
+                    table.subtables().all(|subtable| {
+                        subtable
+                            .and_then(|subtable| subtable.kind())
+                            .is_ok_and(|kind| !matches!(kind, kern::SubtableKind::Format1(_)))
+                    })
+                })
+            }) && extended.is_none_or(|data| {
+                Kerx::read(FontData::new(data.as_ref())).is_ok_and(|table| {
+                    table.subtables().iter().all(|subtable| {
+                        subtable
+                            .and_then(|subtable| subtable.kind())
+                            .is_ok_and(|kind| !matches!(kind, kerx::SubtableKind::Format1(_)))
+                    })
+                })
+            });
+            if !pairs_only {
+                return false;
+            }
+            let Some(gpos) = self.tables.get(*b"GPOS") else {
+                return true;
+            };
+            Gpos::read(FontData::new(gpos.as_ref()))
+                .and_then(|gpos| gpos.feature_list())
+                .is_ok_and(|list| {
+                    list.feature_records().iter().all(|record| {
+                        [b"mark", b"mkmk", b"abvm", b"blwm"]
+                            .map(Tag::new)
+                            .contains(&record.feature_tag())
+                    })
+                })
+        })
     }
 
     /// Returns the glyph that the font gives the variation sequence of `character` followed by
