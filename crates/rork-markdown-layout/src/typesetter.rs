@@ -1136,12 +1136,14 @@ impl Typesetter {
     /// TextKit 2 kept the word on macOS 27.0.1 (2026-12-18).
     ///
     /// That second bound is a fit to measurements in Lucida Grande on macOS 27.0.1, taken on
-    /// 2026-12-17 with the moved text up to half as wide as the line it left. It never moved a
-    /// word that TextKit 2 kept, and the widest rest it accepted fell short of the widest that
-    /// TextKit 2 accepted by at most 9 units of an em of 2048. The widths are those of
+    /// 2026-12-17 with the moved text up to half as wide as the line it left. It never moved a word
+    /// that TextKit 2 kept, and the widest rest it accepted fell short of the widest that TextKit 2
+    /// accepted by at most 9 units of an em of 2048. The widths are those of
     /// [`Self::own_line_advance`]. Nothing checks that the new next line fits, so it can break
-    /// again. The cost does not grow with the text, because the rest holds at most
-    /// [`PUSH_OUT_UNITS`] UTF-16 code units and a line holds at most [`TAB_STOPS`] placed tabs.
+    /// again. Measuring the rest reads at most [`PUSH_OUT_UNITS`] UTF-16 code units and
+    /// [`TAB_STOPS`] placed tabs, and the fit check measures the shortened line once more with its
+    /// own glyphs, so push-out adds work in proportion to the line and the layout stays linear in
+    /// the text.
     fn push_out(
         &mut self,
         text: &str,
