@@ -331,11 +331,12 @@ struct StripTests {
     }
 
     @Test(
-        "The strip cache draws a strip that a view waits for before the strips that only a host asked for"
+        "The strip cache starts a strip that a view waits for before the strips that only a host asked for"
     )
     func waitedForStripDrawsFirst() async throws {
         try await loadStripRenderer()
-        let cache = StripCache()
+        let strips = HeldStrips()
+        let cache = StripCache(drawStrip: { await strips.draw($0) })
         let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
         let reply = document.layout
         let signature = StripSignature(
@@ -355,7 +356,7 @@ struct StripTests {
                 ),
                 of: reply,
                 signature: signature,
-                content: { emptyStrip(width: 100, height: 128, scale: 2) },
+                content: { emptyStrip(width: 100 + CGFloat(index), height: 128, scale: 2) },
                 owner: completion == nil ? nil : ObjectIdentifier(document),
                 completion: completion
             )
@@ -363,13 +364,20 @@ struct StripTests {
         for index in 0..<6 {
             request(index)
         }
-        var renderedWhenShown: Int?
-        request(6) { _, _ in
-            renderedWhenShown = cache.statistics.stripsRendered
+        var isShown = false
+        request(6) { image, _ in
+            isShown = image != nil
         }
+
+        await strips.started(atLeast: 2)
+        strips.finishFirstHeld()
+        await strips.started(atLeast: 3)
+
+        #expect(strips.startedWidths == [100, 101, 106])
+        strips.finishAll()
         await cache.rendersFinished()
+        #expect(isShown)
         #expect(cache.statistics.stripsRendered == 7)
-        #expect(try #require(renderedWhenShown) <= 3)
     }
 
     @Test("A dynamic color whose provider belongs to the main actor draws in a strip")
@@ -777,6 +785,60 @@ private func emptyStrip(width: CGFloat, height: CGFloat, scale: CGFloat) -> Stri
         scale: scale,
         traits: UITraitCollection(userInterfaceStyle: .light)
     )
+}
+
+/// Draws the strips of a test's cache with the shared renderer, each only once the test lets it
+/// finish, and records the order in which the cache starts them.
+@MainActor
+private final class HeldStrips {
+    /// The widths of the strips' content, in the order that the cache started them.
+    private(set) var startedWidths: [CGFloat] = []
+
+    private var held: [CheckedContinuation<Void, Never>] = []
+    private var startWaiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
+    private var isFinishingAll = false
+
+    /// Records a strip that the cache starts, waits until the test lets it finish, and draws it.
+    ///
+    /// - Parameter content: What the strip draws.
+    /// - Returns: The strip, or `nil` if the renderer fails.
+    func draw(_ content: StripContent) async -> StripImage? {
+        startedWidths.append(content.width)
+        let ready = startWaiters.filter { $0.count <= startedWidths.count }
+        startWaiters.removeAll { $0.count <= startedWidths.count }
+        for waiter in ready {
+            waiter.continuation.resume()
+        }
+        if !isFinishingAll {
+            await withCheckedContinuation { held.append($0) }
+        }
+        return await StripRenderer.shared?.render(content)
+    }
+
+    /// Returns once the cache has started at least a number of strips.
+    ///
+    /// - Parameter count: The number of strips.
+    func started(atLeast count: Int) async {
+        guard startedWidths.count < count else {
+            return
+        }
+        await withCheckedContinuation { startWaiters.append((count, $0)) }
+    }
+
+    /// Lets the strip that started first among those still held finish.
+    func finishFirstHeld() {
+        held.removeFirst().resume()
+    }
+
+    /// Lets every held strip finish, and every strip that starts later finish at once.
+    func finishAll() {
+        isFinishingAll = true
+        let all = held
+        held = []
+        for continuation in all {
+            continuation.resume()
+        }
+    }
 }
 
 /// A surface in a scroll view as tall as a window, with all of its text laid out, so that no
