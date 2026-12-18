@@ -1587,12 +1587,12 @@ fn a_mark_that_starts_a_line_after_a_space_moves_once_the_line_ends()
     Ok(())
 }
 
-/// TextKit 2 measures a line that starts with a mark after a space and holds a tab, ends right
-/// before one or draws a hyphen with the mark moved, so in Arial at 17 points
-/// `"ab \u{301}ab\u{AD}cd"` draws no hyphen at 25 points wide, `"abcd \u{301}abc\tx"` breaks
-/// before the tab at 42 points wide, and `"W \u{301}aa i\t!"` moves `i` to the tab's line at 28
-/// points wide, as on macOS 27.0.1 (2026-12-18). A long line that starts at U+200C after a space,
-/// with no mark to move, still fits as a plain line though it holds a tab.
+/// TextKit 2 measures a line that starts with a mark after a space with the mark moved when the
+/// line holds a tab, ends right before one or draws a hyphen. In Arial at 17 points and 25 points
+/// wide, `"ab \u{301}ab\u{AD}cd"` draws no hyphen. At 42 points wide, `"abcd \u{301}abc\tx"`
+/// breaks before the tab. At 28 points wide, `"W \u{301}aa i\t!"` moves `i` to the tab's line.
+/// TextKit 2 does all of this on macOS 27.0.1 (2026-12-18). A long line that starts at U+200C
+/// after a space, with no mark to move, still fits as a plain line though it holds a tab.
 #[test]
 fn a_mark_that_starts_a_line_after_a_space_counts_where_the_line_holds_a_tab_or_a_hyphen()
 -> Result<(), Box<dyn std::error::Error>> {
