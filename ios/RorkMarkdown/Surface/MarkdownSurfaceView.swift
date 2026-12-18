@@ -38,9 +38,18 @@ package import UIKit
 ///
 /// If ``drawsTextWithMetal`` is on, strips 128 points tall that ``StripRenderer`` draws off the
 /// main thread show the units that they can draw near the visible area, and tiles draw only the
-/// other units. A strip draws again when one of its units changes or moves, and when the
-/// appearance changes. Until every strip of the visible area is ready, tiles draw all units, and
-/// the view replaces them with strips in one layout pass.
+/// other units. The strips stack from ``ReplyLayout/stripOrigin``, which moves with the text at
+/// the anchor, so a change above the visible area only moves the strips below it. A strip draws
+/// again when one of its units changes or moves within it, and when the appearance changes. Until
+/// every strip of the visible area is ready, tiles draw all units, and the view replaces them
+/// with strips in one layout pass.
+///
+/// After the reply or the appearance changes, a view that shows strips keeps showing the layout
+/// before the change, at that layout's height and in its colors, until the strips of the new
+/// layout near the visible area are ready. It then shows the new layout in one layout pass, with
+/// its height, strips, tiles, code cards, backgrounds and selection. The wait ends early after
+/// ``stripWaitLimit``, and when a scroll shows a part of the view that its layers did not draw.
+/// Tiles then draw the visible units whose strips are not ready.
 @MainActor
 package final class MarkdownSurfaceView: UIView {
     /// The reply that the view draws.
@@ -114,6 +123,13 @@ package final class MarkdownSurfaceView: UIView {
     /// The layers that show the strips near the visible area, by the strips' indices.
     private var stripLayers: [Int: StripLayer] = [:]
 
+    /// Hidden layers with the ready strips of the reply's latest layout while the view waits for
+    /// that layout's strips, by the strips' indices.
+    ///
+    /// Once the view shows the latest layout, each of them takes the place of the layer at its
+    /// index if it holds the strip that the index needs there.
+    private var pendingStripLayers: [Int: StripLayer] = [:]
+
     /// The reply, width and appearance that ``stripLayers`` draw.
     private var stripGeometry: StripKey?
 
@@ -170,7 +186,7 @@ package final class MarkdownSurfaceView: UIView {
     package var stripWaitLimit = MarkdownSurfaceView.defaultStripWaitLimit
 
     /// The value of ``stripWaitLimit`` for a new view.
-    package static let defaultStripWaitLimit: CFTimeInterval = 0.1
+    package static let defaultStripWaitLimit: CFTimeInterval = 0.05
 
     /// The layout that the layers of a view show.
     private struct Presentation {
@@ -725,8 +741,9 @@ package final class MarkdownSurfaceView: UIView {
     /// will be visible once the view shows that layout.
     ///
     /// The strips reach ``StripCache/trailingDistance`` past that part on either side. A strip
-    /// counts as ready if its layer shows it or the cache holds it, and also if it failed to draw,
-    /// because tiles then draw its units.
+    /// counts as ready if a layer shows it or holds it hidden, and also if it failed to draw,
+    /// because tiles then draw its units. Each strip goes into a hidden layer as soon as it is
+    /// ready, so that showing the latest layout only reveals those layers.
     ///
     /// - Returns: Whether every one of those strips is ready.
     private func requestLatestStrips() -> Bool {
@@ -739,8 +756,13 @@ package final class MarkdownSurfaceView: UIView {
         let geometry = Self.stripKey(of: reply, width: width, traits: traits)
         let area = latestVisibleRect(of: reply)
             .insetBy(dx: 0, dy: -StripCache.trailingDistance)
+        let indices = Self.stripIndices(from: area.minY, to: area.maxY, of: reply)
+        for (index, strip) in pendingStripLayers where !indices.contains(index) {
+            strip.remove()
+            pendingStripLayers[index] = nil
+        }
         var isReady = true
-        for index in Self.stripIndices(from: area.minY, to: area.maxY, of: reply) {
+        for index in indices {
             guard let plan = Self.stripPlan(of: reply, index: index, width: width, scale: scale),
                 !plan.units.isEmpty
             else {
@@ -751,9 +773,16 @@ package final class MarkdownSurfaceView: UIView {
             if let strip = stripLayers[index], strip.key == key, strip.signature == plan.signature {
                 continue
             }
-            if StripCache.shared.contains(key, of: reply, signature: plan.signature)
-                || StripCache.shared.hasFailed(key, of: reply, signature: plan.signature)
+            if let strip = pendingStripLayers[index], strip.key == key,
+                strip.signature == plan.signature
             {
+                continue
+            }
+            if let image = StripCache.shared.image(for: key, of: reply, signature: plan.signature) {
+                holdPendingStrip(image, key: key, plan: plan, at: index)
+                continue
+            }
+            if StripCache.shared.hasFailed(key, of: reply, signature: plan.signature) {
                 continue
             }
             isReady = false
@@ -765,14 +794,44 @@ package final class MarkdownSurfaceView: UIView {
                     Self.stripContent(of: plan, width: width, scale: scale, traits: traits)
                 },
                 owner: ObjectIdentifier(self)
-            ) { [weak self] _, _ in
+            ) { [weak self, weak reply] image, signature in
                 guard let self, stripWaitStart != nil else {
                     return
+                }
+                if let image, let reply, self.reply === reply, signature == plan.signature,
+                    Self.stripKey(of: reply, width: bounds.width, traits: traitCollection)
+                        == geometry
+                {
+                    holdPendingStrip(image, key: key, plan: plan, at: index)
                 }
                 updateStripWait()
             }
         }
         return isReady
+    }
+
+    /// Shows a strip of the reply's latest layout in a hidden layer until the view shows that
+    /// layout.
+    private func holdPendingStrip(
+        _ image: StripImage,
+        key: StripKey,
+        plan: StripPlan,
+        at index: Int
+    ) {
+        let strip = pendingStripLayers[index] ?? StripLayer()
+        strip.isHidden = true
+        strip.clipHeights = stripClipHeights
+        if strip.superlayer !== layer {
+            layer.insertSublayer(strip, above: backgroundContainer)
+        }
+        strip.show(
+            image,
+            key: key,
+            signature: plan.signature,
+            unitIDs: plan.unitIDs,
+            top: plan.top
+        )
+        pendingStripLayers[index] = strip
     }
 
     /// Returns the part of the view that will be visible once the view shows the reply's latest
@@ -1267,6 +1326,17 @@ package final class MarkdownSurfaceView: UIView {
                 strip.move(toTop: plan.top)
                 continue
             }
+            if let pending = pendingStripLayers.removeValue(forKey: index) {
+                if pending.key == key, pending.signature == plan.signature {
+                    stripLayers[index]?.remove()
+                    pending.isHidden = !drawsWithStrips
+                    pending.clipHeights = stripClipHeights
+                    pending.move(toTop: plan.top)
+                    stripLayers[index] = pending
+                    continue
+                }
+                pending.remove()
+            }
             if let image = StripCache.shared.image(for: key, of: reply, signature: plan.signature) {
                 showStrip(image, key: key, plan: plan, at: index)
                 continue
@@ -1281,6 +1351,7 @@ package final class MarkdownSurfaceView: UIView {
             }
             requestStrip(key, of: reply, plan: plan, at: index, scale: scale)
         }
+        removePendingStrips()
         for (index, strip) in stripLayers where !indices.contains(index) {
             strip.remove()
             stripLayers[index] = nil
@@ -1451,10 +1522,19 @@ package final class MarkdownSurfaceView: UIView {
             strip.remove()
         }
         stripLayers.removeAll()
+        removePendingStrips()
         wantedStripSignatures.removeAll()
         stripGeometry = nil
         drawsWithStrips = false
         lastScroll = nil
+    }
+
+    /// Removes the hidden layers that hold strips of the reply's latest layout.
+    private func removePendingStrips() {
+        for strip in pendingStripLayers.values {
+            strip.remove()
+        }
+        pendingStripLayers.removeAll()
     }
 
     /// Asks for the strips of a reply in a range before a view shows the reply.

@@ -114,6 +114,10 @@ public import CoreGraphics
 
     /// The height of the laid-out text in points, with estimates for blocks that are not laid out.
     ///
+    /// While a view that shows the document waits for the strips of a change, the height stays
+    /// at the height of the layout that the view shows. It changes, and ``layoutChangeHandler``
+    /// reports it, in the run-loop turn in which the view shows the new layout.
+    ///
     /// Round it up to whole pixels of the display before you give it to a row, as a ``Markdown``
     /// view rounds its own height.
     public var height: CGFloat {
