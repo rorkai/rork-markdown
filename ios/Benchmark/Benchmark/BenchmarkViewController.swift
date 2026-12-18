@@ -50,8 +50,14 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// The highlighter of the run's streamed reply, or `nil` when the run colors no code.
     private var highlighter: BenchmarkHighlighter?
 
-    /// The strip statistics when the run started measuring.
+    /// The strip statistics when the run started.
     private var stripsAtStart = StripCache.shared.statistics
+
+    /// The strip statistics when the run's warm-up ended, or `nil` before it ends.
+    private var stripsAfterWarmUp: StripCache.Statistics?
+
+    /// The time in seconds from the start of a run until it measures.
+    private static let warmUp: CFTimeInterval = 1
 
     /// Whether the run still has to select the text of its last message.
     private var selectsLastMessage = false
@@ -246,7 +252,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         }
         startTime = CACurrentMediaTime()
         stripsAtStart = StripCache.shared.statistics
-        meter.start(warmUp: 1)
+        stripsAfterWarmUp = nil
+        meter.start(warmUp: Self.warmUp)
         guard streams else {
             return
         }
@@ -320,6 +327,9 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     private func frame(_ link: CADisplayLink) {
         let scenario = scenarios[current]
         let elapsed = link.timestamp - startTime
+        if stripsAfterWarmUp == nil, elapsed >= Self.warmUp {
+            stripsAfterWarmUp = StripCache.shared.statistics
+        }
         if scenario.kind.opensReply {
             if let reply = replyToOpen, elapsed > 1.5 {
                 replyToOpen = nil
@@ -526,7 +536,10 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             collectionView.isHidden = false
         }
         let scenario = scenarios[current]
-        let strips = Strips(since: stripsAtStart)
+        let strips = Strips(
+            start: stripsAtStart,
+            warmUpEnd: stripsAfterWarmUp ?? StripCache.shared.statistics
+        )
         let footprint = Footprint()
         let selectedLength = scenario.selectsLastMessage ? heldSelectionLength() : nil
         let streamed = messages.last
@@ -614,18 +627,25 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         var prepared: Int
         var visibleMisses: Int
 
+        /// The layout passes in the first second where a visible strip had nothing to show.
+        ///
+        /// The first screen shows in that second.
+        var visibleMissesInWarmUp: Int
+
         /// The most bytes that the cache held at once since the app started.
         var largestBytes: Int
 
         /// The bytes that the cache keeps at most.
         var budget: Int
 
-        /// Takes the counts since `start` was taken.
-        @MainActor init(since start: StripCache.Statistics) {
+        /// Takes the counts of the warm-up from `start` to `warmUpEnd`, and the other counts from
+        /// `warmUpEnd` on.
+        @MainActor init(start: StripCache.Statistics, warmUpEnd: StripCache.Statistics) {
             let now = StripCache.shared.statistics
-            rendered = now.stripsRendered - start.stripsRendered
-            prepared = now.stripsPrepared - start.stripsPrepared
-            visibleMisses = now.visibleStripMisses - start.visibleStripMisses
+            rendered = now.stripsRendered - warmUpEnd.stripsRendered
+            prepared = now.stripsPrepared - warmUpEnd.stripsPrepared
+            visibleMisses = now.visibleStripMisses - warmUpEnd.visibleStripMisses
+            visibleMissesInWarmUp = warmUpEnd.visibleStripMisses - start.visibleStripMisses
             largestBytes = now.largestBytes
             budget = now.budget
         }
