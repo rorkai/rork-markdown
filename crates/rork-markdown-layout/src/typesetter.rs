@@ -1836,9 +1836,9 @@ impl Typesetter {
     ///
     /// The check moves the mark when the line starts inside a grapheme cluster with a mark that
     /// [`shape::leading_mark`] finds there in the font of the item at `start`. The line must also
-    /// hold a tab before `content_end` or draw a hyphen at a soft hyphen, as `hyphenated` tells.
-    /// TextKit 2 measures such a line with the mark where it draws it, as
-    /// [`Self::build_portions`] describes.
+    /// hold a tab before `content_end`, end right before a tab at `content_end`, or draw a hyphen
+    /// at a soft hyphen, as `hyphenated` tells. TextKit 2 measures such a line with the mark where
+    /// it draws it, as [`Self::build_portions`] describes.
     fn checked_line_start(
         &self,
         text: &str,
@@ -1850,7 +1850,7 @@ impl Typesetter {
             return None;
         }
         let tab = self.tabs[self.tabs.partition_point(|&tab| tab < start)..].first();
-        if !hyphenated && tab.is_none_or(|&tab| tab >= content_end) {
+        if !hyphenated && tab.is_none_or(|&tab| tab > content_end) {
             return None;
         }
         let item = self
@@ -2832,14 +2832,16 @@ impl Typesetter {
     /// U+200B, which starts a cluster of its own, stays in place on a line that starts at it. In
     /// Arial at 17 points and 24 points wide, `"ab \u{323}ab"` breaks after the space, and the
     /// second line keeps `b` though the mark moves it to 25.41 points. It measures a line that
-    /// holds a tab or draws a hyphen with the mark moved, so at 25 points wide
-    /// `"ab \u{301}ab\u{AD}cd"` draws no hyphen after `b`, which would end at 27.72 points, and at
-    /// 42 points wide `"abcd \u{301}abc\tx"` breaks before the tab. TextKit 2 does all of this on
-    /// macOS 27.0.1 (2026-12-18). So the checks pass the start of a line that starts inside a
-    /// grapheme cluster only for such a line, as [`Self::checked_line_start`] tells, while
-    /// [`Self::write_line`] passes it for every line. The parts of the items from that start
-    /// through the mark that [`shape::leading_mark`] finds there are always shaped again, so the
-    /// mark moves even where the text's glyphs can be cut before it, as before U+200C or U+2066.
+    /// holds a tab, ends right before one or draws a hyphen with the mark moved, so at 25 points
+    /// wide `"ab \u{301}ab\u{AD}cd"` draws no hyphen after `b`, which would end at 27.72 points, at
+    /// 42 points wide `"abcd \u{301}abc\tx"` breaks before the tab, and at 28 points wide
+    /// `"W \u{301}aa i\t!"` moves `i`, which would end at 30.56 points, to the tab's line.
+    /// TextKit 2 does all of this on macOS 27.0.1 (2026-12-18). So the checks pass the start of a
+    /// line that starts inside a grapheme cluster only for such a line, as
+    /// [`Self::checked_line_start`] tells, while [`Self::write_line`] passes it for every line. The
+    /// parts of the items from that start through the mark that [`shape::leading_mark`] finds
+    /// there are always shaped again, so the mark moves even where the text's glyphs can be cut
+    /// before it, as before U+200C or U+2066.
     fn build_portions(
         &mut self,
         text: &str,

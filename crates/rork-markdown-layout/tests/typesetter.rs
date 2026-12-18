@@ -1583,11 +1583,12 @@ fn a_mark_that_starts_a_line_after_a_space_moves_once_the_line_ends()
     Ok(())
 }
 
-/// TextKit 2 measures a line that starts with a mark after a space and holds a tab or draws a
-/// hyphen with the mark moved, so in Arial at 17 points `"ab \u{301}ab\u{AD}cd"` draws no hyphen
-/// at 25 points wide and `"abcd \u{301}abc\tx"` breaks before the tab at 42 points wide, as on
-/// macOS 27.0.1 (2026-12-18). A long line that starts at U+200C after a space, with no mark to
-/// move, still fits as a plain line though it holds a tab.
+/// TextKit 2 measures a line that starts with a mark after a space and holds a tab, ends right
+/// before one or draws a hyphen with the mark moved, so in Arial at 17 points
+/// `"ab \u{301}ab\u{AD}cd"` draws no hyphen at 25 points wide, `"abcd \u{301}abc\tx"` breaks
+/// before the tab at 42 points wide, and `"W \u{301}aa i\t!"` moves `i` to the tab's line at 28
+/// points wide, as on macOS 27.0.1 (2026-12-18). A long line that starts at U+200C after a space,
+/// with no mark to move, still fits as a plain line though it holds a tab.
 #[test]
 fn a_mark_that_starts_a_line_after_a_space_counts_where_the_line_holds_a_tab_or_a_hyphen()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1606,6 +1607,8 @@ fn a_mark_that_starts_a_line_after_a_space_counts_where_the_line_holds_a_tab_or_
     let text = "aaaaa \u{301}bbbbbb\tb";
     let groups = laid_out(text, &one_run(text), &fonts, &width(40.0))?;
     assert_eq!(line_ranges(&groups), [(0, 6), (6, 7), (13, 2)]);
+    let groups = laid_out(text, &one_run(text), &fonts, &width(28.5))?;
+    assert_eq!(line_ranges(&groups)[1], (6, 6));
     let text = format!("{} \u{200C}ab\t{}a", "W".repeat(47), "a ".repeat(83));
     let groups = laid_out(&text, &one_run(&text), &fonts, &width(760.0))?;
     assert_eq!(line_ranges(&groups), [(0, 48), (48, 171)]);
