@@ -1860,6 +1860,26 @@ fn a_leading_mark_is_the_first_copy_of_its_glyph_in_the_order_of_shaping()
 }
 
 #[test]
+fn a_leading_cluster_of_a_right_to_left_script_keeps_the_text_order_in_a_left_to_right_line()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [
+        TestFont::new(&[("\u{6DB}", 0), ("\u{6E7}", 300), ("a", 500), ("1", 500)])
+            .outline(1, (-400, -100), (500, 700))
+            .table(*b"GDEF", base_glyph(2))
+            .instance()?,
+    ];
+    assert_eq!(
+        placements("\u{6DB}\u{6E7}a", &fonts)?,
+        [(12.0, vec![(1, 4.0), (2, 4.0), (3, 7.0)])]
+    );
+    assert_eq!(
+        placements("\u{6DB}\u{6E7}1", &fonts)?,
+        [(12.0, vec![(1, 4.0), (2, 4.0), (4, 7.0)])]
+    );
+    Ok(())
+}
+
+#[test]
 fn a_mark_whose_glyph_is_a_base_keeps_its_advance_after_a_leading_mark()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [

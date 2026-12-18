@@ -293,6 +293,12 @@ impl std::error::Error for Error {}
 /// font's `GDEF` table classes as a base keeps its advance too, so U+0332 and U+0300 before `a`
 /// make a line 32.2 points wide in Courier New Bold Italic.
 ///
+/// In a left-to-right line, Core Text draws the cluster's glyphs in the text's order. HarfRust
+/// reverses them in a range of a right-to-left script, unless the range holds a digit and no
+/// letter, so the layout puts them back in the text's order before it moves the mark. U+0300,
+/// U+06DB and U+0300 thus make a line 12.6 points wide in Arial Unicode MS whether or not a digit
+/// follows them (macOS 27.0.1, 2026-12-18).
+///
 /// The layout does not follow Core Text in Kailasa, which gives U+0F90 after U+0F7C no advance
 /// where shaping gives it 8.62 points, so that line before U+0F40 is 17.6 points wide in TextKit 2
 /// and 26.22 in the layout. These widths are from macOS 27.0.1 (2026-12-17).
@@ -776,9 +782,10 @@ fn keeps_leading_marks(font: &Font, script: Script, direction: WritingDirection)
 /// that [`shaping_hides`], or up to the first other character when the range starts with a mark
 /// that shaping hides, and moves the cluster of the mark that [`leading_mark`] finds as
 /// [`place_leading_mark`] describes when that mark starts a line and [`keeps_leading_marks`] does
-/// not hold for the instance's font, `script` and the range's direction. In a right-to-left range,
-/// it moves only when [`visible_text_follows`] the mark, and the glyphs up to the character that
-/// decides it are unsafe to concatenate too.
+/// not hold for the instance's font, `script` and the range's direction. In a left-to-right range,
+/// it first puts the glyphs of a cluster that [`shapes_right_to_left`] accepts back in the text's
+/// order. In a right-to-left range, it moves only when [`visible_text_follows`] the mark, and the
+/// glyphs up to the character that decides it are unsafe to concatenate too.
 fn mark_leading_cluster(
     instance: &FontInstance,
     text: &str,
@@ -870,6 +877,10 @@ fn mark_leading_cluster(
         let before_mark = text[cluster_offset..mark_offset].chars().count();
         let source = &text[cluster_offset..end];
         let reversed = shapes_right_to_left(script, direction, shaped);
+        if reversed && direction == WritingDirection::LeftToRight {
+            cluster.reverse();
+        }
+        let reversed = reversed && direction == WritingDirection::RightToLeft;
         place_leading_mark(instance, cluster, source, before_mark, direction, reversed);
     }
     if cluster
@@ -1134,8 +1145,8 @@ fn is_visible(font: &Font, character: char) -> bool {
 /// mark, so their advances go to the cluster's last glyph instead and the glyphs after them keep
 /// their place. The copies of a glyph in the cluster go to the characters in logical order, so a
 /// glyph that counts for one character and not for a later one counts only once. That order is
-/// the reverse of the cluster's when `reversed` says that shaping ran from right to left, as
-/// [`shapes_right_to_left`] works out, and the cluster's own otherwise, whatever `direction` is.
+/// the reverse of the cluster's when `reversed` says so, which happens only in a right-to-left
+/// range, `direction`, that shaping ran from right to left, and the cluster's own otherwise.
 ///
 /// Core Text keeps the advance of a spacing mark and of every mark after it. In Arial Unicode MS
 /// at 17 points, U+0300, U+0F7F, U+20DD and `a` make a line 41.21 points wide. With U+0483 in
@@ -1174,8 +1185,7 @@ fn is_visible(font: &Font, character: char) -> bool {
 /// [`nominal_glyphs`] gives a later character comes before the mark's glyph, and the character's
 /// [`leading_class`] is 0. Sorting by combining class never moves such a character, so only the
 /// font can have put it there. The layout looks for this only in a left-to-right range,
-/// `direction`, that shaping did not run from right to left, `reversed`, where the cluster's
-/// glyphs follow the text's order.
+/// `direction`, where the cluster's glyphs follow the text's order.
 fn place_leading_mark(
     instance: &FontInstance,
     cluster: &mut [ShapedGlyph],
@@ -1219,7 +1229,7 @@ fn place_leading_mark(
     let Some(index) = found else {
         return;
     };
-    if direction == WritingDirection::LeftToRight && !reversed {
+    if direction == WritingDirection::LeftToRight {
         let earlier: HashSet<u16> = cluster[..index].iter().map(|glyph| glyph.id).collect();
         let own: HashSet<u16> = nominal[..=hidden].iter().flatten().copied().collect();
         if source

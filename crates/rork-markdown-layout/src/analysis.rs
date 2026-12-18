@@ -389,7 +389,7 @@ impl Analyzer {
                 code,
             );
 
-            let level = if grapheme_start {
+            let level = if grapheme_start && !levels.is_empty() {
                 cluster_level(&paragraph[start..], index, &self.analysis)
             } else {
                 levels.get(index).map_or(0, |level| level.to_u8())
