@@ -68,7 +68,9 @@ public struct Markdown: View {
     /// The document's text, theme and width decide its layout, so the view ignores the font and
     /// the styles of its environment and shows the text as the document laid it out. Give the view
     /// the width that the document has. The environment's code highlighter, code block renderers,
-    /// selection setting and `openURL` action apply as they do for a view that takes text.
+    /// selection setting and `openURL` action apply as they do for a view that takes text. The
+    /// views that show one document share its highlighter and renderers, so give them the same
+    /// ones.
     ///
     /// - Parameter document: The document to show.
     @_spi(TextEngine) public init(_ document: MarkdownDocument) {

@@ -159,9 +159,11 @@ package final class ReplyLayout {
     private var changeObservers: [ObjectIdentifier: ChangeObserver] = [:]
 
     /// The owner of ``anchor``, which alone receives the distance that the content at the anchor
-    /// moved, or `nil` before a view sets the anchor.
+    /// moved.
     ///
-    /// The view that sets ``anchor`` from its visible area sets this too.
+    /// The view that sets ``anchor`` from its visible area sets this too. It is `nil` before a
+    /// view sets the anchor and after that view stops showing the reply. Until another view sets
+    /// the anchor, every handler then receives zero.
     package weak var anchorOwner: AnyObject?
 
     /// Called after a change of ``height``, with the height before it.
@@ -179,8 +181,7 @@ package final class ReplyLayout {
     /// Each view that shows the reply adds one, so every view updates after a change even when
     /// two views show the reply at once. The handler of ``anchorOwner`` receives the distance that
     /// the content at ``anchor`` moved. The others receive zero, because the anchor follows
-    /// another view's visible area. Before a view sets the anchor, every handler receives the
-    /// distance.
+    /// another view's visible area.
     ///
     /// - Parameters:
     ///   - owner: The view that shows the reply. The reply keeps a weak reference to it, and a
@@ -212,8 +213,7 @@ package final class ReplyLayout {
                 changeObservers[id] = nil
                 continue
             }
-            let ownsAnchor = anchorOwner == nil || anchorOwner === owner
-            observer.handler(ownsAnchor ? anchorShift : 0)
+            observer.handler(anchorOwner === owner ? anchorShift : 0)
         }
     }
 
@@ -222,10 +222,11 @@ package final class ReplyLayout {
     /// The height holds estimates while the text waits for a parse off the main actor and while a
     /// block has units that are not laid out. Layout work that waits or runs, and views that a
     /// renderer still builds for code blocks, can change it as well. So can a renderer's view
-    /// that has no measurement at the current width.
+    /// that has no measurement at the current width, or new lines that wait for the next frame to
+    /// reach it.
     package var isHeightEstimated: Bool {
         awaitedText != nil || isRunningJobWithWork || !pending.isEmpty || runningCustomBuilds > 0
-            || firstScreenGeneration != nil
+            || firstScreenGeneration != nil || !changedLiveBlocks.isEmpty
             || entries.contains { $0.hasEstimatedHeight(atWidth: width) }
     }
 

@@ -187,17 +187,30 @@ func streamedReplyMatchesWholeReply(patchesPerJob: Int) async {
     #expect(abs(streamed.height - whole.height) < 0.01)
 }
 
+/// A list under an opening paragraph, before and after the opening grows to several lines.
+private func listUnderGrowingOpening() -> (short: TestDocument, long: TestDocument) {
+    let items = TestList(items: (1...30).map { (nil, [.paragraph([.text("Item number \($0)")])]) })
+    let short = TestDocument([.paragraph([.text("Short opening.")]), .list(items)])
+    let long = TestDocument([
+        .paragraph([.text(String(repeating: "A much longer opening that wraps. ", count: 8))]),
+        .list(items),
+    ])
+    return (short, long)
+}
+
+/// Replaces the opening paragraph and the list of a reply with those of a document.
+@MainActor
+private func replaceOpeningAndList(of reply: ReplyLayout, with document: TestDocument) {
+    var changes = PatchChanges()
+    changes.changedBlocks[1] = 1
+    changes.changedBlocks[2] = 1
+    reply.apply(changes, blocks: document.blocks, source: document.source, plainTextFrom: nil)
+}
+
 @MainActor
 @Test("A block that grows above the anchor reports how far the content at the anchor moved")
 func growthAboveAnchorMovesIt() async throws {
-    let short = TestDocument([
-        .paragraph([.text("Short opening.")]),
-        .list(TestList(items: (1...30).map { (nil, [.paragraph([.text("Item number \($0)")])]) })),
-    ])
-    let long = TestDocument([
-        .paragraph([.text(String(repeating: "A much longer opening that wraps. ", count: 8))]),
-        .list(TestList(items: (1...30).map { (nil, [.paragraph([.text("Item number \($0)")])]) })),
-    ])
+    let (short, long) = listUnderGrowingOpening()
     let reply = await laidOutAtOnce(short)
     let anchored = try #require(
         reply.allUnits().first { $0.layout.text.hasSuffix("Item number 20") }
@@ -205,14 +218,41 @@ func growthAboveAnchorMovesIt() async throws {
     reply.anchor = anchored.top + 3
     var shifts: [CGFloat] = []
     reply.onChange = { shifts.append($0) }
-    var changes = PatchChanges()
-    changes.changedBlocks[1] = 1
-    changes.changedBlocks[2] = 1
-    reply.apply(changes, blocks: long.blocks, source: long.source, plainTextFrom: nil)
+    replaceOpeningAndList(of: reply, with: long)
     await reply.laidOut()
     let moved = try #require(reply.allUnits().first { $0.layout.text.hasSuffix("Item number 20") })
     #expect(moved.top > anchored.top)
     #expect(shifts.reduce(0, +) == moved.top - anchored.top)
+}
+
+/// An object that stands for a view that shows a reply.
+private final class ShowingView {}
+
+@MainActor
+@Test("A view gets no anchor shift after the view that set the anchor stops showing the reply")
+func anchorOfARemovedViewMovesNoOtherView() async throws {
+    let (short, long) = listUnderGrowingOpening()
+    let reply = await laidOutAtOnce(short)
+    let anchored = try #require(
+        reply.allUnits().first { $0.layout.text.hasSuffix("Item number 20") }
+    )
+    let staying = ShowingView()
+    let leaving = ShowingView()
+    var stayingShifts: [CGFloat] = []
+    var shifts: [CGFloat] = []
+    reply.addChangeObserver(staying) { stayingShifts.append($0) }
+    reply.addChangeObserver(leaving) { _ in }
+    reply.anchor = anchored.top + 3
+    reply.anchorOwner = leaving
+    reply.removeChangeObserver(leaving)
+    reply.onChange = { shifts.append($0) }
+
+    replaceOpeningAndList(of: reply, with: long)
+    await reply.laidOut()
+
+    #expect(shifts.contains { $0 != 0 })
+    #expect(!stayingShifts.isEmpty)
+    #expect(stayingShifts.allSatisfy { $0 == 0 })
 }
 
 @MainActor
@@ -539,6 +579,7 @@ func reusedViewKeepsTheCurrentViewSubscribed() async throws {
     reused.reply = reply
     current.reply = reply
     reused.reply = nil
+    reply.anchorOwner = current
     var shifts: [CGFloat] = []
     current.onAnchorShift = { shifts.append($0) }
     var changes = PatchChanges()

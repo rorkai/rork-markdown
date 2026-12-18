@@ -135,8 +135,14 @@ public import CoreGraphics
     /// Call it before a row first shows the document, with the part of the document that the row
     /// shows, so the row's first frame has text and its height is exact there. The rest of the
     /// document lays out off the main thread. The call lays out every unit in the rectangle, so
-    /// pass only the part that the row shows. While a long text parses off the main thread, the
-    /// call lays out nothing, and the row keeps the estimated height until the parse ends.
+    /// pass only the part that the row shows. If a paragraph holds more than 2,048 UTF-16 code
+    /// units, the call skips it. The paragraph keeps its estimated height and shows nothing until
+    /// the layout off the main thread reaches it. While a long text parses off the main thread,
+    /// the call lays out nothing, and the row keeps the estimated height until the parse ends.
+    ///
+    /// Text that you append and a theme that you set after the row shows lay out off the main
+    /// thread. The call does not wait for them, and ``layoutChangeHandler`` reports the heights
+    /// that result.
     ///
     /// - Parameter visibleRect: The rectangle in the document's coordinates that a row shows.
     public func layoutIfNeeded(for visibleRect: CGRect) {
