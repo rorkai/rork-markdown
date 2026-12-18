@@ -741,7 +741,8 @@ impl Font {
     ///   fail here, such as a PNG image with an `fdAT` chunk of an animation before its `IHDR`
     ///   chunk.
     ///
-    ///   A font reads at most four times as many header bytes as its `sbix` table holds, which
+    ///   A font reads at most four times as many bytes of its `sbix` table as the table holds,
+    ///   counting the whole data of each entry it reads even where the header ends sooner, which
     ///   only entries that overlap entries at other offsets reach. An image whose read would take
     ///   the bytes read past that counts when it starts with its format's signature, so in such a
     ///   table the answer for a glyph can depend on the glyphs that were asked about before it.
@@ -1496,8 +1497,9 @@ fn sbix_entry<'a>(strike: &Strike<'a>, glyph: GlyphId) -> Option<(Tag, &'a [u8])
 struct ImageHeaders {
     /// What the font has read at each offset in the table.
     at: HashMap<usize, ImageHeader>,
-    /// How many bytes the font has read at all the offsets together.
-    read: usize,
+    /// How many bytes the font has read at all the offsets together, counted in 64 bits so that
+    /// four times the length of the table fits on every target.
+    read: u64,
 }
 
 /// What a font has read of the header of an `sbix` image at one offset in the table.
@@ -1535,10 +1537,12 @@ fn is_sbix_image(table: &[u8], kind: Tag, data: &[u8], images: &Mutex<ImageHeade
             .len()
             .max(header.read.saturating_mul(2))
             .min(rest.len());
-        if total.saturating_add(read) > table.len().saturating_mul(4) {
+        let wide = |length: usize| u64::try_from(length).unwrap_or(u64::MAX);
+        let after = total.saturating_add(wide(read));
+        if after > wide(table.len()).saturating_mul(4) {
             return has_sbix_signature(kind, data);
         }
-        *total = total.saturating_add(read);
+        *total = after;
         *header = ImageHeader {
             read,
             length: rest
