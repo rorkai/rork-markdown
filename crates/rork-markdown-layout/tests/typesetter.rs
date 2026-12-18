@@ -2125,6 +2125,41 @@ fn a_glyph_that_belongs_to_no_character_takes_the_place_that_its_characters_left
             ]
         )]
     );
+    assert_eq!(
+        placements("\u{6DB}\u{34F}\u{64B}\u{651}\u{6DB}\u{200D}a", &joined)?,
+        [(
+            11.0,
+            vec![(1, 0.0), (5, 3.0), (4, 3.0), (1, 3.0), (5, 6.0), (6, 6.0)]
+        )]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_glyph_that_substitutions_make_takes_no_place_of_a_hidden_character()
+-> Result<(), Box<dyn std::error::Error>> {
+    let modifiers = [TestFont::new(&[
+        ("\u{6DB}", 300),
+        ("\u{64B}", 0),
+        ("\u{651}", 0),
+        ("x", 0),
+        (" ", 250),
+        ("a", 500),
+        ("\u{200D}", 0),
+        ("\u{6ED}", 0),
+        ("\u{6E7}", 0),
+    ])
+    .table(*b"GSUB", ligature(3, 2, 4))
+    .table(*b"GDEF", base_glyph(6))
+    .table(*b"GPOS", kerning(6, 6, -100))
+    .instance()?];
+    assert_eq!(
+        placements("\u{6ED}\u{64B}\u{651}\u{6E7}\u{6DB}\u{200D}a", &modifiers)?,
+        [(
+            8.0,
+            vec![(8, 0.0), (9, 0.0), (4, 0.0), (1, 0.0), (5, 3.0), (6, 3.0)]
+        )]
+    );
     Ok(())
 }
 

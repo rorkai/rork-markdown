@@ -293,11 +293,14 @@ impl std::error::Error for Error {}
 /// the first later spacing mark, and from there on every mark keeps its advance, so U+0300, U+0F7F,
 /// U+20DD and `a` make a line 41.21 points wide in Arial Unicode MS. A mark whose glyph the font's
 /// `GDEF` table classes as a base keeps its advance too, so U+0332 and U+0300 before `a` make a
-/// line 32.2 points wide in Courier New Bold Italic. A nonspacing mark that shaping decomposes, as
-/// it decomposes U+0340 before another mark, takes no advance of its own, because Core Text draws
-/// the font's own glyph for it instead, unless the font's `GDEF` table classes that glyph as a
-/// base, or the font has a `morx` table and gives that glyph an advance, where Core Text draws the
-/// decomposition with its advances.
+/// line 32.2 points wide in Courier New Bold Italic. A moved nonspacing mark that shaping
+/// decomposes, as it decomposes U+0340 before another mark, takes no advance of its own, because
+/// Core Text draws the font's own glyph for it instead, unless the font's `GDEF` table classes that
+/// glyph as a base, or the font has a `morx` table and gives that glyph an advance, where Core Text
+/// draws the decomposition with its advances. A later mark that shaping decomposes keeps the
+/// advances of its decomposition, though Core Text draws the font's own glyph for it too, so
+/// U+0300, U+0340 and `a` make a line 25.57 points wide in Georgia, where Core Text's line is 17.07
+/// points wide (macOS 27.0.1, 2026-12-18).
 ///
 /// In a left-to-right line, Core Text draws the glyphs of a cluster in the text's order, apart from
 /// an order that the font chose for a left-to-right script. HarfRust sorts the marks by combining
@@ -1529,10 +1532,11 @@ fn draws_decomposition(font: &Font, mark: char, decomposed: &[u16]) -> bool {
 /// A glyph that belongs to no character takes a place that no other glyph of the cluster takes. The
 /// search for it starts after the place of the glyph before it in the order of shaping, which is
 /// the reverse of the cluster's when `reversed` holds. The glyph that shaping draws for a character
-/// that [`shaping_hides`], `placeholder`, takes the place of such a character that the font maps,
-/// and the place of another character only when no such place is left. Any other such glyph, as one
+/// that [`shaping_hides`], `placeholder`, takes the place of such a character, and the place of
+/// another character only when no such place is left. Such a character has a place even when the
+/// font does not map it, since shaping draws `placeholder` for it too. Any other such glyph, as one
 /// that the font's substitutions made of two marks, takes only the place of a character that
-/// shaping keeps. When no place is left at all, the glyph stays right after the glyph before it, or
+/// shaping keeps. When no place is left for a glyph, it stays right after the glyph before it, or
 /// first when no glyph comes before it.
 ///
 /// Arial draws U+06E3 and U+200D before the digit 1 at 3.2 points, where the mark moves to. Arial
@@ -1550,45 +1554,49 @@ fn put_in_text_order(
     reversed: bool,
     placeholder: Option<u16>,
 ) {
-    let total: usize = nominal.iter().map(Vec::len).sum();
+    let mut hidden_places = Vec::new();
+    let mut ranked_places = Vec::new();
+    for (character, glyphs) in source.chars().zip(nominal) {
+        let hides = shaping_hides(character);
+        for _ in glyphs {
+            ranked_places.push(hidden_places.len());
+            hidden_places.push(hides);
+        }
+        if hides && glyphs.is_empty() {
+            hidden_places.push(true);
+        }
+    }
+    let total = hidden_places.len();
     let mut visible: Vec<usize> = (0..=total).collect();
     let mut hidden: Vec<usize> = (0..=total).collect();
-    for &rank in ranks.iter().flatten() {
-        visible[rank] = rank + 1;
-        hidden[rank] = rank + 1;
+    for (place, &hides) in hidden_places.iter().enumerate() {
+        let other = if hides { &mut visible } else { &mut hidden };
+        other[place] = place + 1;
     }
-    let mut place = 0;
-    for (character, glyphs) in source.chars().zip(nominal) {
-        let other = if shaping_hides(character) {
-            &mut visible
-        } else {
-            &mut hidden
-        };
-        for (taken, entry) in other.iter_mut().enumerate().skip(place).take(glyphs.len()) {
-            *entry = taken + 1;
-        }
-        place += glyphs.len();
+    for &rank in ranks.iter().flatten() {
+        let place = ranked_places[rank];
+        visible[place] = place + 1;
+        hidden[place] = place + 1;
     }
     let mut groups = Vec::with_capacity(cluster.len());
     let mut group = 0;
     for position in shaping_positions(cluster.len(), reversed) {
         group = if let Some(rank) = ranks[position] {
-            rank + 1
+            ranked_places[rank] + 1
         } else {
-            let mut places = [&mut visible, &mut hidden];
-            if Some(cluster[position].id) == placeholder {
-                places.reverse();
-            }
-            places
-                .into_iter()
-                .find_map(|places| {
-                    let free = first_free(places, group);
-                    (free < total).then(|| {
-                        places[free] = free + 1;
-                        free + 1
-                    })
+            let take = |places: &mut Vec<usize>| {
+                let free = first_free(places, group);
+                (free < total).then(|| {
+                    places[free] = free + 1;
+                    free + 1
                 })
-                .unwrap_or(group)
+            };
+            if Some(cluster[position].id) == placeholder {
+                take(&mut hidden).or_else(|| take(&mut visible))
+            } else {
+                take(&mut visible)
+            }
+            .unwrap_or(group)
         };
         groups.push((position, group));
     }
