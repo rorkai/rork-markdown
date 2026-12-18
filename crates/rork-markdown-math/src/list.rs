@@ -347,6 +347,15 @@ pub struct Row {
     pub tag: Option<Tag>,
     /// The horizontal rules from `\hline` before the row.
     pub rules_before: usize,
+    /// The length in brackets after the `\\` that ends the row, or zero without one. An `em` or
+    /// `ex` in it is one of the text size even in a script, because TeX measures it with the
+    /// current text font, which a script does not change.
+    ///
+    /// LaTeX's `array`, on which amsmath builds `cases` and its matrices other than
+    /// `smallmatrix`, makes a row with a positive length at least as deep as its strut and the
+    /// length together, and puts any other length below the row. amsmath's other environments
+    /// always put the length below the row.
+    pub space_after: Dimension,
 }
 
 /// The tag of an equation, from `\tag` or `\tag*`.

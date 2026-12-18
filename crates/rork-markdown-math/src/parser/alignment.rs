@@ -7,8 +7,8 @@ use crate::Class;
 use crate::Mode;
 use crate::limits::{self, Limit};
 use crate::list::{
-    Alignment, AlignmentKind, Column, ColumnAlignment, Delimited, Item, ItemKind, MathList,
-    Nucleus, Row, Style, Tag,
+    Alignment, AlignmentKind, Column, ColumnAlignment, Delimited, Dimension, Item, ItemKind,
+    MathList, Nucleus, Row, Style, Tag,
 };
 
 /// What an environment builds.
@@ -221,7 +221,10 @@ impl Parser<'_> {
                 row.cells.push(cell);
                 match end {
                     End::Tab => {}
-                    End::Row => break,
+                    End::Row(space) => {
+                        row.space_after = space;
+                        break;
+                    }
                     End::Environment => {
                         let _ = self.raw_argument();
                         finished = true;
@@ -280,13 +283,19 @@ impl Parser<'_> {
     }
 }
 
-/// Turns the first line of a display formula, which ended at `\\`, and the lines after it into a
-/// `gathered` alignment with one row per line.
-pub(super) fn gathered_lines(parser: &mut Parser<'_>, first: MathList, start: usize) -> MathList {
+/// Turns the first line of a display formula, which ended at `\\` with `space` after it, and the
+/// lines after it into a `gathered` alignment with one row per line.
+pub(super) fn gathered_lines(
+    parser: &mut Parser<'_>,
+    first: MathList,
+    space: Dimension,
+    start: usize,
+) -> MathList {
     let mut rows = vec![Row {
         cells: vec![first],
         tag: parser.tag.take(),
         rules_before: 0,
+        space_after: space,
     }];
     parser.cells += 1;
     loop {
@@ -296,15 +305,20 @@ pub(super) fn gathered_lines(parser: &mut Parser<'_>, first: MathList, start: us
             parser.fail(Limit::Cells);
         }
         let (line, end) = parser.list(Context::Top, Font::default());
+        let space = match end {
+            End::Row(space) => Some(space),
+            _ => None,
+        };
         rows.push(Row {
             cells: vec![line],
             tag: std::mem::take(&mut parser.row_tag).into_tag(),
             rules_before: 0,
+            space_after: space.unwrap_or_default(),
         });
-        if rows.len() > limits::ROWS && !(end != End::Row && rows.last().is_some_and(is_blank)) {
+        if rows.len() > limits::ROWS && !(space.is_none() && rows.last().is_some_and(is_blank)) {
             parser.fail(Limit::Rows);
         }
-        if end != End::Row {
+        if space.is_none() {
             break;
         }
     }

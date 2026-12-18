@@ -7,7 +7,7 @@
 use std::ops::Range;
 
 use read_fonts::tables::math::MathConstant;
-use rork_markdown_math::{Alignment, AlignmentKind, ColumnAlignment};
+use rork_markdown_math::{Alignment, AlignmentKind, ColumnAlignment, Style};
 
 use super::{MathStyle, Typesetter};
 use crate::math::boxes::MathBox;
@@ -91,14 +91,15 @@ impl LineSpacing {
 }
 
 impl Typesetter<'_> {
-    /// Typesets an alignment, whose source `range` gives, centered on the math axis of `style`,
-    /// as LaTeX's `\vcenter` sets it.
+    /// Typesets an alignment, whose source `range` gives, centered on the math axis of `style`, as
+    /// LaTeX's `\vcenter` sets it.
     ///
     /// Each cell is a list of its own in the alignment's style, and each column is as wide as its
     /// widest cell. The alignment is never narrower than nothing, because `\vcenter` packs it as a
-    /// vertical box. The rules come before the cells, row by row, each row's horizontal rules
-    /// before its vertical ones. `smallmatrix` has a thin space of `style` on each side, as amsmath's
-    /// `\,` puts it there.
+    /// vertical box, and its height and depth are those of the stacked rows, so a cell that a
+    /// negative length after `\\` moves past an edge reaches out of the box, as in TeX. The rules
+    /// come before the cells, row by row, each row's horizontal rules before its vertical ones.
+    /// `smallmatrix` has a thin space of `style` on each side, as amsmath's `\,` puts it there.
     ///
     /// # Errors
     ///
@@ -146,13 +147,18 @@ impl Typesetter<'_> {
             .map(|cells| columns.rules_of(cells.len()).len())
             .fold(0_usize, usize::saturating_add);
         self.produce(vertical.saturating_add(horizontal))?;
-        let stack = Stack::of(alignment, &rows, &columns, em);
-        let top = stack.height / 2.0 + self.length(MathConstant::AxisHeight, style);
-        let mut table = MathBox {
-            height: top,
-            depth: stack.height - top,
-            ..MathBox::kern(columns.width.max(0.0))
+        let text = MathStyle {
+            style: Style::Text,
+            cramped: false,
         };
+        let lengths: Vec<f64> = alignment
+            .rows
+            .iter()
+            .map(|row| self.space(row.space_after, text))
+            .collect();
+        let stack = Stack::of(alignment, &rows, &lengths, &columns, em);
+        let top = stack.height / 2.0 + self.length(MathConstant::AxisHeight, style);
+        let mut table = MathBox::kern(columns.width.max(0.0));
         for [left, rule_top, rule_width, rule_height] in stack.rules {
             table.add_rule(left, rule_top - top, rule_width, rule_height);
         }
@@ -167,6 +173,8 @@ impl Typesetter<'_> {
                 table.place(cell, columns.lefts[column] + offset, baseline - top);
             }
         }
+        table.height = top;
+        table.depth = stack.height - top;
         if alignment.kind != AlignmentKind::SmallMatrix {
             return Ok(table);
         }
@@ -261,12 +269,25 @@ struct Stack {
 
 impl Stack {
     /// Stacks the rows of an alignment whose cells, row by row, are `rows`, in points of `em`.
+    /// `lengths` holds the length in points after the `\\` that ends each row.
     ///
     /// The rows stack as TeX stacks boxes with the environment's spacing, each at least as tall
-    /// and as deep as its strut. A horizontal rule from `\hline` takes its thickness of room
-    /// between two rows and spans the alignment, and no glue comes before or after it. Each row's
-    /// vertical rules span the row.
-    fn of(alignment: &Alignment, rows: &[Vec<MathBox>], columns: &Columns, em: f64) -> Self {
+    /// and as deep as its strut. A positive length makes a row of an `array`, of `cases` or of a
+    /// matrix other than `smallmatrix` at least as deep as its strut and the length together, as
+    /// LaTeX's `array` puts a rule that deep in the row. Any other length is space below the row,
+    /// as amsmath's `\\` always puts it. TeX adds that space apart from the glue between the rows,
+    /// which it works out from the rows alone, as if the length were not there.
+    ///
+    /// A horizontal rule from `\hline` takes its thickness of room between two rows and spans the
+    /// alignment. TeX puts no glue between rows next to a rule, but the space from the length
+    /// after the `\\` before it still comes first. Each row's vertical rules span the row.
+    fn of(
+        alignment: &Alignment,
+        rows: &[Vec<MathBox>],
+        lengths: &[f64],
+        columns: &Columns,
+        em: f64,
+    ) -> Self {
         let (strut_height, strut_depth) = strut(alignment.kind);
         let spacing = LineSpacing::of(alignment.kind, em);
         let thickness = RULE_THICKNESS * em;
@@ -274,7 +295,7 @@ impl Stack {
         let mut baselines = Vec::with_capacity(rows.len());
         let mut y = 0.0;
         let mut previous_depth = None;
-        for (row, cells) in alignment.rows.iter().zip(rows) {
+        for ((row, cells), &space) in alignment.rows.iter().zip(rows).zip(lengths) {
             y = horizontal_rules(&mut rules, y, row.rules_before, columns.width, em);
             if row.rules_before > 0 {
                 previous_depth = None;
@@ -283,10 +304,19 @@ impl Stack {
                 .iter()
                 .map(|cell| cell.height)
                 .fold(strut_height * em, f64::max);
-            let depth = cells
+            let mut depth = cells
                 .iter()
                 .map(|cell| cell.depth)
                 .fold(strut_depth * em, f64::max);
+            let glue_below = match alignment.kind {
+                AlignmentKind::Matrix | AlignmentKind::Array | AlignmentKind::Cases
+                    if space > 0.0 =>
+                {
+                    depth = depth.max(strut_depth * em + space);
+                    0.0
+                }
+                _ => space,
+            };
             if let Some(previous) = previous_depth {
                 y += spacing.glue(previous, height);
             }
@@ -297,7 +327,7 @@ impl Stack {
                     .map(|rule| [rule.center - thickness / 2.0, y, thickness, height + depth]),
             );
             baselines.push(y + height);
-            y += height + depth;
+            y += height + depth + glue_below;
             previous_depth = Some(depth);
         }
         let height = horizontal_rules(&mut rules, y, alignment.rules_after_rows, columns.width, em);

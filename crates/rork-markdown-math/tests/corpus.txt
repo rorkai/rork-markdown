@@ -145,3 +145,4 @@ $x \lrcorner x \rVert x \rangle x \rbrace x \rbrack x \rceil x \rfloor x \rgroup
 $x \rvert x \urcorner x \}$
 $a \cdotp b a \colon b a \ldotp b$
 $a \cdots b a \ddots b a \dots b a \dotsb b a \dotsc b a \dotsi b a \dotsm b a \dotso b a \ldots b a \mathellipsis b$
+$$\begin{aligned} a &= b \\[2pt] c &= d \\[-1ex] e &= f \end{aligned}$$

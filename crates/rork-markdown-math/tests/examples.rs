@@ -316,6 +316,9 @@ impl Dump<'_> {
             if row.rules_before > 0 {
                 let _ = write!(text, " rules={}", row.rules_before);
             }
+            if row.space_after.scaled != 0 {
+                let _ = write!(text, " space={}", dimension(row.space_after));
+            }
             line(out, inner, &text, None);
             for cell in &row.cells {
                 self.section(out, "cell", cell, inner + 1);
