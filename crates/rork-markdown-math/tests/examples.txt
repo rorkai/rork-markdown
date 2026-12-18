@@ -1891,14 +1891,31 @@ EndMatrix
 Symbol(')')
 ````````````````````````````````
 
+Cases read cell by cell, as MathSpeak reads them, so a value stays apart from its condition. Cases with one cell in every row read as lines.
+
 ```````````````````````````````` example spoken
 \begin{cases} 1 & x \\ 0 \end{cases}
 .
 Symbol('{')
 StartLayout
 Row(1)
+Column(1)
 Number("1")
+Column(2)
 Symbol('x')
+Row(2)
+Column(1)
+Number("0")
+EndLayout
+````````````````````````````````
+
+```````````````````````````````` example spoken
+\begin{cases} 1 \\ 0 \end{cases}
+.
+Symbol('{')
+StartLayout
+Row(1)
+Number("1")
 Row(2)
 Number("0")
 EndLayout
