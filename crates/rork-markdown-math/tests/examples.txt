@@ -1511,6 +1511,28 @@ The rows of `gathered` have no space between them and a horizontal rule, as TeX 
 <math><semantics><mtable displaystyle="true" style="line-height:0"><mtr><mtd style="text-align:center;padding-left:0;padding-right:0;padding-top:0;padding-bottom:0"><mspace height="0.84em" depth="0.36em"/><mi>a</mi></mtd></mtr><mtr><mtd style="text-align:center;padding-left:0;padding-right:0;padding-top:0;padding-bottom:0;border-top:0.04em solid"><mspace height="0.84em" depth="0.36em"/><mi>b</mi></mtd></mtr></mtable><annotation encoding="application/x-tex">\begin{gathered} a \\ \hline b \end{gathered}</annotation></semantics></math>
 ````````````````````````````````
 
+A horizontal rule in a matrix other than `smallmatrix` also spans the `\arraycolsep` at its outer edges, because amsmath sets the matrix as an `array` and takes that space back outside it. The outer cells keep the space and the table takes it back with negative margins.
+
+```````````````````````````````` example mathml
+\begin{pmatrix} a & b \\ \hline c & d \end{pmatrix}
+.
+<math><semantics><mrow><mo form="prefix" fence="true" stretchy="true" symmetric="true" lspace="0" rspace="0">(</mo><mtable displaystyle="false" style="line-height:0;margin-left:-0.5em;margin-right:-0.5em"><mtr><mtd style="text-align:center;padding-left:0.5em;padding-right:0.5em;padding-top:0;padding-bottom:0"><mspace height="0.84em" depth="0.36em"/><mi>a</mi></mtd><mtd style="text-align:center;padding-left:0.5em;padding-right:0.5em;padding-top:0;padding-bottom:0"><mi>b</mi></mtd></mtr><mtr><mtd style="text-align:center;padding-left:0.5em;padding-right:0.5em;padding-top:0;padding-bottom:0;border-top:0.04em solid"><mspace height="0.84em" depth="0.36em"/><mi>c</mi></mtd><mtd style="text-align:center;padding-left:0.5em;padding-right:0.5em;padding-top:0;padding-bottom:0;border-top:0.04em solid"><mi>d</mi></mtd></mtr></mtable><mo form="postfix" fence="true" stretchy="true" symmetric="true" lspace="0" rspace="0">)</mo></mrow><annotation encoding="application/x-tex">\begin{pmatrix} a &amp; b \\ \hline c &amp; d \end{pmatrix}</annotation></semantics></math>
+````````````````````````````````
+
+In a script, an `mrow` at the text size around the table holds the margins, so that they are as wide as the padding of the cells, and the table keeps the script level of the script. A tag takes its space from the right padding instead of a margin.
+
+```````````````````````````````` example mathml
+x^{\begin{matrix} \hline a \end{matrix}}
+.
+<math><semantics><msup><mi>x</mi><mrow scriptlevel="0" style="margin-left:-0.5em;margin-right:-0.5em"><mtable displaystyle="false" scriptlevel="1" style="line-height:0"><mtr><mtd scriptlevel="0" style="text-align:center;padding-left:0.5em;padding-right:0.5em;padding-top:0;padding-bottom:0;border-top:0.04em solid"><mspace height="0.84em" depth="0.36em"/><mi>a</mi></mtd></mtr></mtable></mrow></msup><annotation encoding="application/x-tex">x^{\begin{matrix} \hline a \end{matrix}}</annotation></semantics></math>
+````````````````````````````````
+
+```````````````````````````````` example mathml display
+\begin{pmatrix} \hline a \tag{1} \end{pmatrix} x
+.
+<math display="block"><semantics><mrow><mrow><mo form="prefix" fence="true" stretchy="true" symmetric="true" lspace="0" rspace="0">(</mo><mtable displaystyle="false" style="line-height:0;margin-left:-0.5em"><mtr><mtd style="text-align:center;padding-left:0.5em;padding-right:0.5em;padding-top:0;padding-bottom:0;border-top:0.04em solid"><mspace height="0.84em" depth="0.36em"/><mi>a</mi></mtd><mtd style="padding:0 0 0 0"><mrow><mtext>(</mtext><mtext>1</mtext><mtext>)</mtext></mrow></mtd></mtr></mtable><mo form="postfix" fence="true" stretchy="true" symmetric="true" lspace="0" rspace="0.1667em">)</mo></mrow><mi>x</mi></mrow><annotation encoding="application/x-tex">\begin{pmatrix} \hline a \tag{1} \end{pmatrix} x</annotation></semantics></math>
+````````````````````````````````
+
 A positive length after the `\\` of an array, of `cases` or of a matrix other than `smallmatrix` pads the bottom of the row's strut, because LaTeX's `array` makes the row at least as deep as its strut and the length together. Any other length is added to the padding under the row's cells, which CSS keeps from going below zero.
 
 ```````````````````````````````` example mathml

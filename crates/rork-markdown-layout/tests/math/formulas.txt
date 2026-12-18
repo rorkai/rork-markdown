@@ -252,3 +252,7 @@ $\begin{array}{:c|c:} \hdashline a & b \\ \hline c & d \\ \hdashline \end{array}
 $\begin{array}{c} \hdashline 1 + 2 + 3 + 4 + 5 \\ \hdashline \end{array}$
 $\begin{array}{:c:} \dfrac{\dfrac{1}{2}}{\dfrac{3}{4}} \\ 5 \end{array}$
 $\begin{array}{c:c} a & b \\[1em] c & d \end{array}$
+$\begin{pmatrix} a & b \\ \hline c & d \end{pmatrix}$
+$\begin{matrix} \hline a \\ b \\ \hline \end{matrix}$
+$\begin{bmatrix} \hdashline x & y \\ \hline\hline z & w \\ \hdashline \end{bmatrix}$
+$x^{\begin{matrix} \hline a \end{matrix}}$

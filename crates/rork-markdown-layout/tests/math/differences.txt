@@ -1049,3 +1049,39 @@ $\begin{array}{:c|c:} \hdashline a & b \\ \hline c & d \\ \hdashline \end{array}
 $\begin{array}{c:c} a & b \\[1em] c & d \end{array}$	width	+0.0203	italic correction
 $\begin{array}{c:c} a & b \\[1em] c & d \end{array}$	x of glyph 1	+0.0078	italic correction
 $\begin{array}{c:c} a & b \\[1em] c & d \end{array}$	x of glyph 2	-0.0078	italic correction
+$\begin{pmatrix} a & b \\ \hline c & d \end{pmatrix}$	width	-0.0260	delimiter size, italic correction
+$\begin{pmatrix} a & b \\ \hline c & d \end{pmatrix}$	x of glyph 1	-0.0230	delimiter size
+$\begin{pmatrix} a & b \\ \hline c & d \end{pmatrix}$	x of glyph 2	+0.0075	italic correction
+$\begin{pmatrix} a & b \\ \hline c & d \end{pmatrix}$	x of glyph 3	-0.0075	italic correction
+$\begin{pmatrix} a & b \\ \hline c & d \end{pmatrix}$	x of glyph 5	+0.0200	italic correction
+$\begin{pmatrix} a & b \\ \hline c & d \end{pmatrix}$	left of rule 0	-0.0230	delimiter size
+$\begin{pmatrix} a & b \\ \hline c & d \end{pmatrix}$	right of rule 0	-0.0030	delimiter size, italic correction
+$\begin{pmatrix} a & b \\ \hline c & d \end{pmatrix}$	top of glyph 0	+0.1200	delimiter size
+$\begin{pmatrix} a & b \\ \hline c & d \end{pmatrix}$	bottom of glyph 0	-0.1200	delimiter size
+$\begin{pmatrix} a & b \\ \hline c & d \end{pmatrix}$	top of glyph 5	+0.1200	delimiter size
+$\begin{pmatrix} a & b \\ \hline c & d \end{pmatrix}$	bottom of glyph 5	-0.1200	delimiter size
+$\begin{matrix} \hline a \\ b \\ \hline \end{matrix}$	x of glyph 1	-0.0025	italic correction
+$\begin{bmatrix} \hdashline x & y \\ \hline\hline z & w \\ \hdashline \end{bmatrix}$	width	-0.0150	delimiter size, italic correction
+$\begin{bmatrix} \hdashline x & y \\ \hline\hline z & w \\ \hdashline \end{bmatrix}$	x of glyph 1	-0.0200	delimiter size
+$\begin{bmatrix} \hdashline x & y \\ \hline\hline z & w \\ \hdashline \end{bmatrix}$	x of glyph 2	+0.0100	italic correction
+$\begin{bmatrix} \hdashline x & y \\ \hline\hline z & w \\ \hdashline \end{bmatrix}$	x of glyph 3	-0.0100	italic correction
+$\begin{bmatrix} \hdashline x & y \\ \hline\hline z & w \\ \hdashline \end{bmatrix}$	x of glyph 4	+0.0100	italic correction
+$\begin{bmatrix} \hdashline x & y \\ \hline\hline z & w \\ \hdashline \end{bmatrix}$	x of glyph 5	+0.0150	italic correction
+$\begin{bmatrix} \hdashline x & y \\ \hline\hline z & w \\ \hdashline \end{bmatrix}$	left of rule 0	-0.0200	delimiter size
+$\begin{bmatrix} \hdashline x & y \\ \hline\hline z & w \\ \hdashline \end{bmatrix}$	right of rule 0	+0.0050	delimiter size, italic correction
+$\begin{bmatrix} \hdashline x & y \\ \hline\hline z & w \\ \hdashline \end{bmatrix}$	left of rule 1	-0.0200	delimiter size
+$\begin{bmatrix} \hdashline x & y \\ \hline\hline z & w \\ \hdashline \end{bmatrix}$	right of rule 1	+0.0050	delimiter size, italic correction
+$\begin{bmatrix} \hdashline x & y \\ \hline\hline z & w \\ \hdashline \end{bmatrix}$	bottom of rule 1	-0.0400	double rule
+$\begin{bmatrix} \hdashline x & y \\ \hline\hline z & w \\ \hdashline \end{bmatrix}$	left of rule 2	-0.0200	delimiter size
+$\begin{bmatrix} \hdashline x & y \\ \hline\hline z & w \\ \hdashline \end{bmatrix}$	top of rule 2	+0.0400	double rule
+$\begin{bmatrix} \hdashline x & y \\ \hline\hline z & w \\ \hdashline \end{bmatrix}$	right of rule 2	+0.0050	delimiter size, italic correction
+$\begin{bmatrix} \hdashline x & y \\ \hline\hline z & w \\ \hdashline \end{bmatrix}$	left of rule 3	-0.0200	delimiter size
+$\begin{bmatrix} \hdashline x & y \\ \hline\hline z & w \\ \hdashline \end{bmatrix}$	right of rule 3	+0.0050	delimiter size, italic correction
+$\begin{bmatrix} \hdashline x & y \\ \hline\hline z & w \\ \hdashline \end{bmatrix}$	top of glyph 0	+0.1200	delimiter size
+$\begin{bmatrix} \hdashline x & y \\ \hline\hline z & w \\ \hdashline \end{bmatrix}$	bottom of glyph 0	-0.1200	delimiter size
+$\begin{bmatrix} \hdashline x & y \\ \hline\hline z & w \\ \hdashline \end{bmatrix}$	top of glyph 5	+0.1200	delimiter size
+$\begin{bmatrix} \hdashline x & y \\ \hline\hline z & w \\ \hdashline \end{bmatrix}$	bottom of glyph 5	-0.1200	delimiter size
+$x^{\begin{matrix} \hline a \end{matrix}}$	width	+0.0100	italic correction
+$x^{\begin{matrix} \hline a \end{matrix}}$	x of glyph 1	+0.0100	italic correction
+$x^{\begin{matrix} \hline a \end{matrix}}$	left of rule 0	+0.0100	italic correction
+$x^{\begin{matrix} \hline a \end{matrix}}$	right of rule 0	+0.0100	italic correction

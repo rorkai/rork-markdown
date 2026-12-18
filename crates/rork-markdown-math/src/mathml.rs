@@ -60,7 +60,7 @@ pub(crate) fn write(formula: &Formula) -> Result<String, LimitError> {
             writer.push("<mtd style=\"padding:0\">");
             writer.row(list, style);
             writer.push("</mtd>");
-            writer.tag_cell(Some(tag), true, "0", false);
+            writer.tag_cell(Some(tag), true, "0", false, "0.5em");
             writer.push("</mtr></mtable>");
         }
         None => writer.row(list, style),
@@ -119,6 +119,12 @@ struct Table {
     tagged: bool,
     /// Whether the table spans the width of the display.
     spans: bool,
+    /// The padding at the outer edges of the table, which is 0 except in a matrix with a
+    /// horizontal rule, whose outer cells keep `\arraycolsep` for the rule to span.
+    edge_padding: &'static str,
+    /// The space between the last cell of a row and its tag, which is 0.5 em less the padding at
+    /// the edges.
+    tag_gap: &'static str,
 }
 
 impl Writer<'_> {
@@ -805,18 +811,25 @@ impl Writer<'_> {
     }
 
     /// Writes the `mtd` that holds a tag after a row, which takes half the width of the display
-    /// and puts the tag at its right edge when `spans` is set, with the row's padding `below`. The
-    /// cell sets the script level back to that of the text when `full_size` is set, as the other
-    /// cells of an alignment in a script do.
+    /// and puts the tag at its right edge when `spans` is set, with the row's padding `below` and
+    /// `gap` of space before the tag. The cell sets the script level back to that of the text when
+    /// `full_size` is set, as the other cells of an alignment in a script do.
     ///
     /// The cell aligns with `-webkit-right`, because Chrome lays out a table of full width as if it
     /// were narrow when one of its cells sets `text-align:right`, and the plain `right` before it
     /// is for engines without the prefixed value. The tag inside resets the alignment, because
     /// WebKit spreads the `mtext` elements of a row apart when they inherit it (Chrome 159 and
     /// WebKit 22625, 2026-12-17).
-    fn tag_cell(&mut self, tag: Option<&Tag>, spans: bool, below: &str, full_size: bool) {
+    fn tag_cell(
+        &mut self,
+        tag: Option<&Tag>,
+        spans: bool,
+        below: &str,
+        full_size: bool,
+        gap: &str,
+    ) {
         let level = if full_size { " scriptlevel=\"0\"" } else { "" };
-        let mut cell = format!("<mtd{level} style=\"padding:0 0 {below} 0.5em");
+        let mut cell = format!("<mtd{level} style=\"padding:0 0 {below} {gap}");
         if spans {
             cell.push_str(
                 ";width:50%;text-align:right;text-align:-webkit-right\">\
@@ -839,10 +852,15 @@ impl Writer<'_> {
     /// text size, and the table's lengths are in ems of the text size. The cells rather than the
     /// table set the script level back, so the table stays centered on the math axis of the
     /// script, as `\vcenter` centers it. A table whose outer columns have vertical rules reaches
-    /// past its box by half a rule, as LaTeX's rules take no width. `smallmatrix` has a thin space
-    /// on each side and sets its cells in script style, as amsmath does. The table's line height
-    /// is 0, because Firefox gives each cell a line box as tall as the line height of the cell's
-    /// font, which makes a row taller than its strut and its cells (Firefox 162, 2026-12-17).
+    /// past its box by half a rule, as LaTeX's rules take no width. A matrix with a horizontal rule
+    /// keeps `\arraycolsep` in its outer cells, so that the rule spans it, and takes it back with
+    /// negative margins, as amsmath does. In a script, the margins sit on an `mrow` at the text
+    /// size around the table, so that they are as wide as the padding of the cells. The space
+    /// before a tag takes the place of the right margin, and a table that spans the display, whose
+    /// padding stays even on both sides, needs no margins. `smallmatrix` has a thin space on each
+    /// side and sets its cells in script style, as amsmath does. The table's line height is 0,
+    /// because Firefox gives each cell a line box as tall as the line height of the cell's font,
+    /// which makes a row taller than its strut and its cells (Firefox 162, 2026-12-17).
     ///
     /// An alignment with a tagged row has a cell after each row for its tag. When the alignment is
     /// the whole display, the table spans the width of the display with an empty cell before each
@@ -875,6 +893,25 @@ impl Writer<'_> {
         if spans {
             css.push("width:100%");
         }
+        let ruled_matrix = alignment.kind == AlignmentKind::Matrix
+            && (!alignment.rules_after_rows.is_empty()
+                || alignment
+                    .rows
+                    .iter()
+                    .any(|row| !row.rules_before.is_empty()));
+        let mut margins = Vec::new();
+        if ruled_matrix && !spans {
+            margins.push("margin-left:-0.5em");
+            if !tagged {
+                margins.push("margin-right:-0.5em");
+            }
+        }
+        let wrapped = depth != 0 && !margins.is_empty();
+        if wrapped {
+            let _ = write!(element, " scriptlevel=\"{depth}\"");
+        } else {
+            css.append(&mut margins);
+        }
         if alignment.kind == AlignmentKind::Array {
             if alignment
                 .columns
@@ -888,12 +925,19 @@ impl Writer<'_> {
             }
         }
         let _ = write!(element, " style=\"{}\">", css.join(";"));
+        if wrapped {
+            self.push("<mrow scriptlevel=\"0\" style=\"");
+            self.push(&margins.join(";"));
+            self.push("\">");
+        }
         self.push(&element);
         let table = Table {
             columns,
             full_size: depth != 0,
             tagged,
             spans,
+            edge_padding: if ruled_matrix { "0.5em" } else { "0" },
+            tag_gap: if ruled_matrix { "0" } else { "0.5em" },
         };
         for (index, row) in alignment.rows.iter().enumerate() {
             if self.full {
@@ -902,6 +946,9 @@ impl Writer<'_> {
             self.alignment_row(alignment, index, row, table);
         }
         self.push("</mtable>");
+        if wrapped {
+            self.push("</mrow>");
+        }
         self.depth = depth;
         if small {
             self.space(Dimension::mu(3));
@@ -936,7 +983,7 @@ impl Writer<'_> {
             );
         let below = padding_below(gap, if deepens { Dimension::default() } else { space });
         for column in 0..table.columns {
-            let mut css = cell_style(alignment, column, table.columns, row.cells.len());
+            let mut css = cell_style(alignment, column, table, row.cells.len());
             let _ = write!(css, ";padding-top:0;padding-bottom:{below}");
             if let Some(rule) = rule(&row.rules_before) {
                 let _ = write!(css, ";border-top:{rule}");
@@ -974,7 +1021,13 @@ impl Writer<'_> {
             self.push("</mtd>");
         }
         if table.tagged {
-            self.tag_cell(row.tag.as_ref(), table.spans, &below, table.full_size);
+            self.tag_cell(
+                row.tag.as_ref(),
+                table.spans,
+                &below,
+                table.full_size,
+                table.tag_gap,
+            );
         }
         self.push("</mtr>");
     }
@@ -1261,19 +1314,19 @@ fn padding_below(gap: Option<&str>, space: Dimension) -> String {
 /// The space follows LaTeX. An `array` puts `\arraycolsep`, 5 points, on each side of every
 /// column, and a vertical rule sits on the middle of the space between two columns and takes no
 /// width, so the padding beside a rule leaves out half of its border. A matrix drops the space at
-/// the outer edges, `smallmatrix` puts amsmath's `\thickspace` between its columns, and `cases`
-/// puts a quad after its first column, whose template holds it. mathtools' cases put the quad at
-/// the start of the second column instead, so cases without a second column have none. An `aligned`
-/// alignment puts 1em before each pair of columns after the first, and `alignedat` puts nothing
-/// between its pairs.
+/// the outer edges unless `table` keeps it for a horizontal rule, `smallmatrix` puts amsmath's
+/// `\thickspace` between its columns, and `cases` puts a quad after its first column, whose
+/// template holds it. mathtools' cases put the quad at the start of the second column instead, so
+/// cases without a second column have none. An `aligned` alignment puts 1em before each pair of
+/// columns after the first, and `alignedat` puts nothing between its pairs.
 ///
 /// A rule is a border of the cell whose template LaTeX's preamble puts it in, which is the
 /// first cell for the rules before the first column and the cell before the rules otherwise,
 /// so a row without that cell has no such rule.
-fn cell_style(alignment: &Alignment, column: usize, columns: usize, cells: usize) -> String {
+fn cell_style(alignment: &Alignment, column: usize, table: Table, cells: usize) -> String {
     let first = column == 0;
-    let last = column + 1 == columns;
-    let outer = |edge: bool, width: &'static str| if edge { "0" } else { width };
+    let last = column + 1 == table.columns;
+    let outer = |edge: bool, width| if edge { table.edge_padding } else { width };
     let first_rules = alignment
         .columns
         .first()

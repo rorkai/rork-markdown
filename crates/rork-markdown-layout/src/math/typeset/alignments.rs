@@ -227,6 +227,8 @@ struct Columns {
     lefts: Vec<f64>,
     /// The vertical rules, from left to right.
     rules: Vec<VerticalRule>,
+    /// The left and right ends of a horizontal rule.
+    across: (f64, f64),
     /// The width of the alignment.
     width: f64,
 }
@@ -247,7 +249,10 @@ impl Columns {
     ///
     /// The columns sit as far apart as the environment's preamble puts them. A vertical rule sits
     /// on the middle of the space between two columns and takes no width, and a second rule sits
-    /// `\doublerulesep` past the first.
+    /// `\doublerulesep` past the first. A horizontal rule spans the alignment, and in a matrix
+    /// other than `smallmatrix` it also spans the `\arraycolsep` at each outer edge. amsmath builds
+    /// those matrices as an `array`, whose rule spans that space, and takes the space back outside
+    /// the `array` with `\hskip -\arraycolsep`, so the rule reaches past the matrix's box.
     fn of(alignment: &Alignment, rows: &[Vec<MathBox>], em: f64) -> Self {
         let mut widths: Vec<f64> = Vec::new();
         for cells in rows {
@@ -278,10 +283,16 @@ impl Columns {
                 x = vertical_rules(&mut rules, x, alignment.rules_after(column), column, em);
             }
         }
+        let outer = if alignment.kind == AlignmentKind::Matrix {
+            COLUMN_SPACE * em
+        } else {
+            0.0
+        };
         Self {
             widths,
             lefts,
             rules,
+            across: (-outer, x + outer),
             width: x,
         }
     }
@@ -315,11 +326,11 @@ impl Stack {
     /// which it works out from the rows alone, as if the length were not there.
     ///
     /// A horizontal rule from `\hline` or `\hdashline` takes its thickness of room between two rows
-    /// and spans the alignment. TeX puts no glue between rows next to a rule, but the space from
-    /// the length after the `\\` before it still comes first. Each row's vertical rules span the
-    /// row, so a dashed one starts and ends with half a dash, which joins the half of the next row
-    /// into a whole dash where the rows touch. arydshln dashes such a rule down all the rows at
-    /// once instead, so its dashes fall elsewhere along the rule.
+    /// and spans as far as [`Columns::of`] says. TeX puts no glue between rows next to a rule, but
+    /// the space from the length after the `\\` before it still comes first. Each row's vertical
+    /// rules span the row, so a dashed one starts and ends with half a dash, which joins the half
+    /// of the next row into a whole dash where the rows touch. arydshln dashes such a rule down all
+    /// the rows at once instead, so its dashes fall elsewhere along the rule.
     fn of(
         alignment: &Alignment,
         rows: &[Vec<MathBox>],
@@ -335,7 +346,7 @@ impl Stack {
         let mut y = 0.0;
         let mut previous_depth = None;
         for ((row, cells), &space) in alignment.rows.iter().zip(rows).zip(lengths) {
-            y = horizontal_rules(&mut rules, y, &row.rules_before, columns.width, em);
+            y = horizontal_rules(&mut rules, y, &row.rules_before, columns.across, em);
             if !row.rules_before.is_empty() {
                 previous_depth = None;
             }
@@ -372,7 +383,7 @@ impl Stack {
             &mut rules,
             y,
             &alignment.rules_after_rows,
-            columns.width,
+            columns.across,
             em,
         );
         Self {
@@ -417,10 +428,17 @@ fn vertical_rules(
     x
 }
 
-/// Adds the horizontal rules of `kinds` of `width` from `y` down and returns the y below them.
-/// LaTeX's `\hline` takes the rule's thickness of room, as arydshln's `\hdashline` does, and a
-/// second rule starts `\doublerulesep` below the first.
-fn horizontal_rules(rules: &mut Vec<Line>, y: f64, kinds: &[Rule], width: f64, em: f64) -> f64 {
+/// Adds the horizontal rules of `kinds` from `y` down, each from the left to the right end of
+/// `across`, and returns the y below them. LaTeX's `\hline` takes the rule's thickness of room, as
+/// arydshln's `\hdashline` does, and a second rule starts `\doublerulesep` below the first.
+fn horizontal_rules(
+    rules: &mut Vec<Line>,
+    y: f64,
+    kinds: &[Rule],
+    across: (f64, f64),
+    em: f64,
+) -> f64 {
+    let (left, right) = across;
     let thickness = RULE_THICKNESS * em;
     let mut y = y;
     for (index, &rule) in kinds.iter().enumerate() {
@@ -428,7 +446,7 @@ fn horizontal_rules(rules: &mut Vec<Line>, y: f64, kinds: &[Rule], width: f64, e
             y += DOUBLE_RULE_SPACE * em - thickness;
         }
         rules.push(Line {
-            bounds: [0.0, y, width, thickness],
+            bounds: [left, y, right - left, thickness],
             vertical: false,
             rule,
         });
