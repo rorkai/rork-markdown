@@ -525,6 +525,9 @@ pub fn shape(
         glyphs.truncate(start);
         return appended;
     }
+    if properties.direction == WritingDirection::LeftToRight {
+        give_kerning_to_first_glyph(&instance.font, &mut glyphs[start..]);
+    }
     mark_inner_line_starts(
         &instance.font,
         text,
@@ -713,6 +716,38 @@ impl Placement {
     /// Converts a distance in subunits, [`SUBUNITS`] to a font unit, to points.
     fn points(&self, subunits: i32) -> f32 {
         points(subunits, self.scale)
+    }
+}
+
+/// Moves the part of each kerning adjustment that HarfRust gives the second glyph of a pair in
+/// left-to-right text, as an offset and the same change to its advance, onto the first glyph's
+/// advance, where Core Text puts the whole adjustment. Every glyph still draws where it did, so
+/// only a line that ends between the two glyphs measures differently, as in Core Text.
+///
+/// HarfRust splits an adjustment so only when it kerns with a `kern` or `kerx` table, as
+/// [`Font::kerns_with_kern_table`] tells, and it skips marks, which have no advance. Any other
+/// glyph with an advance and an offset along the baseline in such a font got the offset from
+/// kerning.
+fn give_kerning_to_first_glyph(font: &Font, glyphs: &mut [ShapedGlyph]) {
+    let kerned = |glyph: &ShapedGlyph| glyph.x_advance != 0.0 && glyph.x_offset != 0.0;
+    if !glyphs.iter().skip(1).any(kerned) || !font.kerns_with_kern_table() {
+        return;
+    }
+    let mut first: Option<usize> = None;
+    for index in 0..glyphs.len() {
+        if glyphs[index].x_advance == 0.0 {
+            continue;
+        }
+        let shift = glyphs[index].x_offset;
+        if let Some(first) = first.filter(|_| shift != 0.0) {
+            glyphs[first].x_advance += shift;
+            for mark in &mut glyphs[first + 1..index] {
+                mark.x_offset -= shift;
+            }
+            glyphs[index].x_advance -= shift;
+            glyphs[index].x_offset = 0.0;
+        }
+        first = Some(index);
     }
 }
 

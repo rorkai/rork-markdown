@@ -234,6 +234,8 @@ The prototype decides with advances first and pixels second. For every sample of
 
 The core shapes a paragraph and breaks it on the shaped advances, and it never cuts shaped text at a line end without checking. At each candidate end, the breaker reads the break flag of the glyph after the break. If the break is unsafe, it shapes the end of the line and the start of the next line again, with the paragraph around them as context. If the reshaped line no longer fits, it backs up to the previous opportunity and checks again. A break inside a shaped cluster, where one glyph covers several grapheme clusters as a ligature does, is unsafe whatever the flags say, because no glyph starts there to carry a flag. Parley 0.14 breaks lines the same way, reshaping only the edges marked unsafe, treating a break inside a cluster as unsafe and checking whether the reshaped line still fits (parley 0.14.0, read 2026-12-15).
 
+Kerning sits on the advance of the first glyph of a pair, as Core Text puts it, so a line that ends between the two glyphs measures as Core Text measures it. HarfRust gives the second glyph half of the kerning from a font's `kern` or `kerx` table, as an offset and the same change to its advance. The HarfRust shaper moves that half onto the first glyph's advance, and every glyph draws where it did, as the [checks](TextEngineMeasurements.md#checks) record.
+
 Core Text reports no flag for an unsafe break, so the Core Text shaper marks every break unsafe. The breaker then shapes every line again as a `CTLine` of the paragraph's typesetter, checks its width and backs up if it overflows. The prototype measures what that costs before the shaper is chosen.
 
 ## Line breaking and bidi
