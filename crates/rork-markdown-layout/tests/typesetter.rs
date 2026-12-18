@@ -1362,6 +1362,11 @@ fn figure_and_narrow_no_break_spaces_hang_where_a_line_ends_at_a_break()
         assert_eq!((first.left, first.right), (0.0, 10.0));
         assert_eq!(ranges(&format!("ab{space} c"))?, [(0, 4), (4, 1)]);
         assert_eq!(ranges(&format!("ab{space}c"))?, [(0, 2), (2, 2)]);
+        assert_eq!(
+            ranges(&format!("ab{space}\u{2060} c"))?,
+            [(0, 2), (2, 3), (5, 1)]
+        );
+        assert_eq!(ranges(&format!("ab{space}\u{2060}"))?, [(0, 4)]);
     }
     Ok(())
 }
@@ -2008,8 +2013,8 @@ fn a_right_to_left_mark_moves_by_what_follows_it_on_its_own_line()
     );
     assert_eq!(widths("\u{591}\u{AD}\u{5D0}", width(7.0))?, [4.5, 6.0]);
     assert_eq!(
-        widths("\u{591}\u{AD}\u{2007}", right_to_left(4.6))?,
-        [4.5, 5.0]
+        widths("\u{591}\u{AD}\u{2007}\u{5D0}", right_to_left(4.6))?,
+        [4.5, 5.0, 6.0]
     );
     assert!(widths("\u{591}\u{AD}\u{2007}", right_to_left(4.0))?[0] <= 4.0);
     assert!(widths("\u{591}\u{AD}\t", right_to_left(4.0))?[0] <= 4.0);
@@ -2126,11 +2131,11 @@ fn a_right_to_left_line_that_drops_its_hyphen_keeps_its_mark_in_place()
     let fonts = [mark_and_hebrew()?];
     assert_eq!(
         line_widths(
-            "\u{591}\u{2007}\u{AD}\u{2007}\u{2007}",
+            "\u{591}\u{2007}\u{AD}\u{2007}\u{2007}\u{5D0}",
             &fonts,
-            &right_to_left(5.5)
+            &right_to_left(7.0)
         )?,
-        [5.0, 5.0, 5.0]
+        [5.0, 5.0, 5.0, 6.0]
     );
     Ok(())
 }
@@ -2155,13 +2160,13 @@ fn a_right_to_left_line_that_starts_inside_a_cluster_counts_the_mark_that_its_hy
             style: 0,
         },
         StyleRun {
-            range: 9..15,
+            range: 9..17,
             font: 0,
             style: 0,
         },
     ];
     let groups = laid_out(
-        "\u{5D0}\u{200B}\u{591}\u{AD}\u{2007}\u{2007}",
+        "\u{5D0}\u{200B}\u{591}\u{AD}\u{2007}\u{2007}\u{5D0}",
         &runs,
         &[small, large],
         &right_to_left(4.0),
@@ -2170,7 +2175,7 @@ fn a_right_to_left_line_that_starts_inside_a_cluster_counts_the_mark_that_its_hy
         .iter()
         .flat_map(|group| group.lines.iter().map(|line| line.right - line.left))
         .collect();
-    assert_eq!(widths, [3.0, 2.5, 2.5]);
+    assert_eq!(widths, [3.0, 2.5, 2.5, 3.0]);
     Ok(())
 }
 
@@ -2178,7 +2183,7 @@ fn a_right_to_left_line_that_starts_inside_a_cluster_counts_the_mark_that_its_hy
 fn a_right_to_left_soft_hyphen_before_another_style_counts_the_mark_it_moves()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [mark_and_hebrew()?];
-    let text = "\u{591}\u{AD}\u{2007}";
+    let text = "\u{591}\u{AD}\u{2007}\u{5D0}";
     let runs = [
         StyleRun {
             range: 0..4,
@@ -2186,7 +2191,7 @@ fn a_right_to_left_soft_hyphen_before_another_style_counts_the_mark_it_moves()
             style: 0,
         },
         StyleRun {
-            range: 4..7,
+            range: 4..9,
             font: 0,
             style: 1,
         },
@@ -2196,7 +2201,7 @@ fn a_right_to_left_soft_hyphen_before_another_style_counts_the_mark_it_moves()
         .iter()
         .flat_map(|group| group.lines.iter().map(|line| line.right - line.left))
         .collect();
-    assert_eq!(widths, [0.0, 5.0]);
+    assert_eq!(widths, [0.0, 5.0, 6.0]);
     Ok(())
 }
 

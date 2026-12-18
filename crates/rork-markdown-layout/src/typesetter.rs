@@ -9,15 +9,16 @@
 //! Whitespace at the end of a line does not count toward the width and hangs past the line's end,
 //! as in TextKit. That covers a no-break space, the invisible characters that rule L1 below treats
 //! as whitespace and the invisible directional marks. A figure space and a narrow no-break space
-//! hang only on a line that ends at a break opportunity or at the end of the text, as in TextKit 2,
-//! which counts them where a line breaks between grapheme clusters right after them. A tab counts,
-//! and so does a control character or a noncharacter such as U+001B or U+FFFF, which draws a glyph
-//! here. A grapheme cluster hangs only when all of its characters do. A line that breaks right
-//! after a soft hyphen draws it as the hyphen U+2010, or as a hyphen-minus when the font lacks
-//! that, and counts it toward the width, as TextKit 2 does. Anywhere else a soft hyphen stays
-//! invisible. When no opportunity fits, the line breaks between grapheme clusters, and it always
-//! holds at least one cluster. That break can pass a soft hyphen whose hyphen alone keeps the line
-//! from fitting, and the soft hyphen then stays invisible, as in TextKit 2.
+//! hang only on a line that ends at a break opportunity or at the end of the text, as in TextKit 2.
+//! At a mandatory break or the end of the text they hang like a space, and at another opportunity
+//! only when nothing but spaces follows them. A tab counts, and so does a control character or a
+//! noncharacter such as U+001B or U+FFFF, which draws a glyph here. A grapheme cluster hangs only
+//! when all of its characters do. A line that breaks right after a soft hyphen draws it as the
+//! hyphen U+2010, or as a hyphen-minus when the font lacks that, and counts it toward the width,
+//! as TextKit 2 does. Anywhere else a soft hyphen stays invisible. When no opportunity fits, the
+//! line breaks between grapheme clusters, and it always holds at least one cluster. That break
+//! can pass a soft hyphen whose hyphen alone keeps the line from fitting, and the soft hyphen
+//! then stays invisible, as in TextKit 2.
 //!
 //! The layout also does what TextKit 2's push-out does under the standard line break strategy,
 //! which the renderer sets. A line that starts the text or follows a character that ends a line
@@ -703,21 +704,26 @@ impl Typesetter {
 
     /// Records where the content of a line would end if the line ended at each break
     /// opportunity, and then at the end of the text, leaving out the grapheme clusters at its end
-    /// that hang there, as [`hangs_at_break`] tells. A soft hyphen right before the opportunity
+    /// that hang there, as [`Self::content_end`] tells. A soft hyphen right before the opportunity
     /// counts as content, because the line draws it as a hyphen.
     fn find_content_ends(&mut self, text: &str, length: u32) {
         self.content_ends.clear();
         let opportunities = self.analysis.break_opportunities();
-        let record = |offset: u32, end: u32, content_ends: &mut Vec<u32>| {
+        let record = |offset: u32, (soft, mandatory): (u32, u32), content_ends: &mut Vec<u32>| {
             while let Some(opportunity) = opportunities
                 .get(content_ends.len())
                 .filter(|opportunity| opportunity.offset <= offset)
             {
+                let end = if opportunity.mandatory {
+                    mandatory
+                } else {
+                    soft
+                };
                 content_ends.push(end.min(opportunity.offset));
             }
         };
-        let mut content_end = 0;
-        let mut hanging = true;
+        let (mut content_end, mut spaces_start, mut mandatory_end) = (0, 0, 0);
+        let (mut hanging, mut space, mut hanging_at_mandatory) = (true, true, true);
         let mut soft_hyphen = false;
         for (index, character) in text.char_indices() {
             let offset = offset_of(index);
@@ -728,19 +734,35 @@ impl Typesetter {
                 if !hanging {
                     content_end = offset;
                 }
-                let end = if soft_hyphen { offset } else { content_end };
-                record(offset, end, &mut self.content_ends);
-                hanging = true;
+                if !space {
+                    spaces_start = offset;
+                }
+                if !hanging_at_mandatory {
+                    mandatory_end = offset;
+                }
+                let ends = if soft_hyphen {
+                    (offset, offset)
+                } else {
+                    (content_end.min(spaces_start), mandatory_end)
+                };
+                record(offset, ends, &mut self.content_ends);
+                (hanging, space, hanging_at_mandatory) = (true, true, true);
                 soft_hyphen = true;
             }
-            hanging &= hangs_at_break(character);
+            hanging &= hangs(character);
+            space &= hangs_as_space(character);
+            hanging_at_mandatory &= hangs_at_mandatory_break(character);
             soft_hyphen &= character == SOFT_HYPHEN;
         }
-        if !hanging {
-            content_end = length;
+        if !hanging_at_mandatory {
+            mandatory_end = length;
         }
-        record(length, content_end, &mut self.content_ends);
-        self.content_ends.push(content_end);
+        record(
+            length,
+            (mandatory_end, mandatory_end),
+            &mut self.content_ends,
+        );
+        self.content_ends.push(mandatory_end);
     }
 
     /// Writes to `runs` the runs of `given` with the fonts that their grapheme clusters take before
@@ -1511,10 +1533,7 @@ impl Typesetter {
             next += 1;
             let candidate;
             (candidate, mandatory) = self.candidate(next, start, length);
-            if !text[bytes(&(hanging_to..candidate.end))]
-                .chars()
-                .all(hangs_at_break)
-            {
+            if !text[bytes(&(hanging_to..candidate.end))].chars().all(hangs) {
                 break;
             }
             hanging_to = candidate.end;
@@ -3409,20 +3428,24 @@ impl Typesetter {
     }
 
     /// Returns where the content of the line from `start` to `end` ends, before the grapheme
-    /// clusters at its end whose characters all hang. A line that ends at a break opportunity or
-    /// at the end of the text hangs the characters that [`hangs_at_break`] tells, and any other
-    /// line only those that [`hangs`] tells.
+    /// clusters at its end whose characters all hang, as [`hangs`] tells. A line that ends at a
+    /// mandatory break or at the end of the text hangs those that [`hangs_at_mandatory_break`]
+    /// tells instead. A line that ends at another break opportunity also hangs the spaces at its
+    /// end that [`hangs_as_space`] tells, so a figure space hangs there when only such spaces
+    /// follow it.
     fn content_end(&self, text: &str, start: u32, end: u32) -> u32 {
-        let at_break = index(end) == text.len()
-            || self
-                .analysis
-                .break_opportunities()
-                .binary_search_by_key(&end, |opportunity| opportunity.offset)
-                .is_ok();
-        if at_break {
-            self.trim_end(text, start, end, hangs_at_break)
+        let opportunities = self.analysis.break_opportunities();
+        let opportunity =
+            opportunities.binary_search_by_key(&end, |opportunity| opportunity.offset);
+        if index(end) == text.len() || opportunity.is_ok_and(|found| opportunities[found].mandatory)
+        {
+            return self.trim_end(text, start, end, hangs_at_mandatory_break);
+        }
+        let content_end = self.trim_end(text, start, end, hangs);
+        if opportunity.is_ok() {
+            content_end.min(self.trim_end(text, start, end, hangs_as_space))
         } else {
-            self.trim_end(text, start, end, hangs)
+            content_end
         }
     }
 
@@ -4762,38 +4785,52 @@ fn vertical_metrics(model: &model::Font) -> (f64, f64, f64) {
 
 /// Whether `character` can stand among the tabs and whitespace at the end of a line's content
 /// that hang or move the pen no further than the width together, as in TextKit 2. Besides a tab
-/// and the characters that [`hangs_at_break`] tells, these are the nonspacing marks that shaping
-/// hides because they are default ignorable code points, such as U+034F and the variation
-/// selectors.
+/// and the characters that hang, these are the figure space, the narrow no-break space, and the
+/// nonspacing marks that shaping hides because they are default ignorable code points, such as
+/// U+034F and the variation selectors.
 fn is_tab_whitespace(character: char) -> bool {
-    character == '\t'
-        || hangs_at_break(character)
+    matches!(character, '\t' | '\u{2007}' | '\u{202F}')
+        || hangs(character)
         || CodePointMapData::<GeneralCategory>::new().get(character)
             == GeneralCategory::NonspacingMark
             && CodePointSetData::new::<DefaultIgnorableCodePoint>().contains(character)
 }
 
-/// Whether a character hangs past the end of a line that ends at a break opportunity or at the
-/// end of the text, when only such characters follow it.
+/// Whether a character hangs past the end of a line that ends at a mandatory break or at the end
+/// of the text, when only such characters follow it.
 ///
-/// These are the characters that [`hangs`] tells, the figure space and the narrow no-break space.
-/// TextKit 2 counts those two toward the width where a line breaks between grapheme clusters right
-/// after them, while a no-break space hangs there too. In Arial at 17 points and 38 points wide,
-/// `aaaa` and a figure space stay on one line, while `aaaa`, a figure space and `b` break before
-/// the figure space, as on macOS 27.0.1 (2026-12-18).
-fn hangs_at_break(character: char) -> bool {
+/// These are the characters that [`hangs`] tells, the figure space and the narrow no-break
+/// space. TextKit 2 hangs those two there even before a word joiner, so `aaaa`, a figure space
+/// and a word joiner stay on one line in Arial at 17 points and 38 points wide, as on macOS
+/// 27.0.1 (2026-12-18).
+fn hangs_at_mandatory_break(character: char) -> bool {
     matches!(character, '\u{2007}' | '\u{202F}') || hangs(character)
+}
+
+/// Whether a character is a space that hangs past the end of a line that ends at a break
+/// opportunity other than a mandatory break, when only such spaces follow it.
+///
+/// These are the characters with the Unicode `White_Space` property other than the tab, so they
+/// add the figure space and the narrow no-break space to the spaces that [`hangs`] tells.
+/// TextKit 2 hangs those two at such a break only before such spaces, so a word joiner or U+200D
+/// after them keeps them counted. It also counts them where a line breaks between grapheme
+/// clusters right after them, while a no-break space hangs there. In Arial at 17 points and 38
+/// points wide, `aaaa`, a figure space, a space and `b` keep the figure space on the first line,
+/// while `aaaa`, a figure space and `b` break before it, and so do `aaaa`, a figure space, a word
+/// joiner, a space and `b`, as on macOS 27.0.1 (2026-12-18).
+fn hangs_as_space(character: char) -> bool {
+    character != '\t' && character.is_whitespace()
 }
 
 /// Whether a character hangs past the end of any line when only such characters follow it.
 ///
 /// These are the characters with the Unicode `White_Space` property other than the tab, which
 /// TextKit counts toward the width, and the figure space and the narrow no-break space, which
-/// [`hangs_at_break`] adds. They also include the invisible characters that rule L1 treats as
-/// whitespace, such as a zero-width space, and the directional marks U+061C, U+200E and U+200F,
-/// which are invisible too. A boundary neutral hangs only when it is a default ignorable code
-/// point, which shaping hides, so a control character such as U+001B or a noncharacter such as
-/// U+FFFF does not, because it shapes to a glyph.
+/// hang only as [`hangs_at_mandatory_break`] and [`hangs_as_space`] tell. They also include the
+/// invisible characters that rule L1 treats as whitespace, such as a zero-width space, and the
+/// directional marks U+061C, U+200E and U+200F, which are invisible too. A boundary neutral hangs
+/// only when it is a default ignorable code point, which shaping hides, so a control character
+/// such as U+001B or a noncharacter such as U+FFFF does not, because it shapes to a glyph.
 fn hangs(character: char) -> bool {
     match character {
         '\u{0A}'..='\u{0D}'
