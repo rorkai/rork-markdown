@@ -120,10 +120,12 @@
 //!
 //! The line of a paragraph that holds nothing but a line end of one character starts right at the
 //! bottom of the line before it and holds the line spacing at its own bottom instead, so the lines
-//! after it stay where they would be. A carriage return and line feed pair is two characters. When the last paragraph is such a paragraph, the empty line takes no
-//! metrics from a font and ignores the paragraph style. It is 14 points high with its baseline 11
-//! points below its top, starts 14 points below the top of the line before it, which it can
-//! overlap, and starts at the left edge in either direction. TextKit 2 does both on macOS 27.0.1
+//! after it stay where they would be. A carriage return and line feed pair is two characters, so
+//! its paragraph is laid out as any other. When the last paragraph is such a paragraph, the empty
+//! line after it takes no metrics from a font and ignores the paragraph's minimum line height and
+//! line spacing. It is 14 points high with its baseline 11 points below its top, starts 14 points
+//! below the top of the line before it, which it can overlap, and starts at the left edge in either
+//! direction while keeping the paragraph's direction. TextKit 2 does both on macOS 27.0.1
 //! (2026-12-18). The iOS 26.5 and 27.2 simulators make that empty line 13.8 points high with its
 //! baseline 11.04 points below its top, and they leave the ascent and descent of Arial unrounded
 //! too. TextKit 2 does not end a line at U+000B, which ends a line here, so the layout adds no
@@ -2465,7 +2467,7 @@ impl Typesetter {
         if overlap > INK_TOLERANCE {
             let raise = overlap.ceil();
             baseline += raise;
-            height = narrow(f64::from(height) + raise);
+            height += raise;
         }
         let mut lowest_ink = self.lowest_ink;
         for glyph in &mut self.staged_glyphs {
@@ -2486,7 +2488,7 @@ impl Typesetter {
         };
         let line = LineBox {
             top: narrow(top),
-            height,
+            height: narrow(height),
             baseline: narrow(baseline),
             left: narrow(origin + content_left),
             right: narrow(origin + content_right),
@@ -2502,8 +2504,8 @@ impl Typesetter {
         });
         let line_is_finite = [
             line.top,
-            height,
-            line.top + height,
+            line.height,
+            line.top + line.height,
             line.baseline,
             line.left,
             line.right,
@@ -2524,7 +2526,7 @@ impl Typesetter {
             &self.utf16,
             range.start,
         )?;
-        Ok((top + f64::from(height), content_right - content_left))
+        Ok((top + height, content_right - content_left))
     }
 
     /// Gives each tab of the line in `range`, whose content ends at `content_end`, the advance
@@ -3152,7 +3154,7 @@ impl LineHeight {
         fonts: &[FontInstance],
         style: &ParagraphStyle,
         top: f64,
-    ) -> (f32, f64) {
+    ) -> (f64, f64) {
         let spacing = match self {
             Self::EmptyParagraph(_) => style.line_spacing,
             Self::Fonts(_) | Self::AfterEmptyParagraph => 0.0,
@@ -3161,10 +3163,13 @@ impl LineHeight {
             Self::Fonts(metrics) | Self::EmptyParagraph(metrics) => {
                 let (ascent, descent, below) = line_metrics(runs, fonts, metrics);
                 let height = (ascent + descent).max(style.minimum_line_height) + (below - descent);
-                (height + spacing, top + f64::from(height - below))
+                (
+                    f64::from(height) + f64::from(spacing),
+                    top + f64::from(height - below),
+                )
             }
             Self::AfterEmptyParagraph => (
-                EMPTY_PARAGRAPH_LINE_HEIGHT,
+                f64::from(EMPTY_PARAGRAPH_LINE_HEIGHT),
                 top + f64::from(EMPTY_PARAGRAPH_BASELINE),
             ),
         }

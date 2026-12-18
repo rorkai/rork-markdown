@@ -2631,6 +2631,18 @@ fn the_empty_line_after_an_empty_last_paragraph_has_the_height_and_place_textkit
         let (before, last) = last_two(text, &style)?;
         assert_eq!(last, (before + 34.0, 30.0, before + 62.0), "{text:?}");
     }
+    let inked = TestFont::new(&[("a", 500), ("b", 500)])
+        .ink(1, -780, 500)
+        .ink(2, 0, 1600)
+        .instance()?;
+    let spaced = ParagraphStyle {
+        line_spacing: 0.4,
+        ..width(30.0)
+    };
+    assert_eq!(
+        line_boxes_with(inked, "a\n\nb", &one_run("a\n\nb"), &spaced)?,
+        [(0.0, 10.0, 8.0), (10.0, 10.4, 18.0), (20.8, 13.0, 31.8)]
+    );
     let fonts = [latin_and_hebrew()?];
     let right_to_left = ParagraphStyle {
         direction: Some(WritingDirection::RightToLeft),

@@ -54,9 +54,16 @@ package final class CoreFontState: Sendable {
         package var baseWritingDirection: NSWritingDirection
 
         /// The least height of a line box, in points.
+        ///
+        /// The empty line after a last paragraph that holds nothing but a line end of one
+        /// character ignores it, as in TextKit 2.
         package var minimumLineHeight: Float
 
         /// The space in points between the bottom of one line box and the top of the next.
+        ///
+        /// The line box of a paragraph that holds nothing but a line end of one character holds
+        /// the space before it at its bottom instead, and the empty line after such a last
+        /// paragraph ignores it and can overlap the line before it, as in TextKit 2.
         package var lineSpacing: Float
 
         /// The paragraph's language as a BCP 47 tag, such as `ja`, which fallback picks fonts
