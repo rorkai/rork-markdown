@@ -1300,7 +1300,9 @@ impl Typesetter {
                         last_end: offset,
                     });
                 }
-                advance.add(cluster.iter().map(|glyph| glyph.x_advance).sum());
+                for glyph in cluster {
+                    advance.add(glyph.x_advance);
+                }
             };
             if is_right_to_left(item.level) {
                 clusters.rev().for_each(&mut add);
@@ -2352,7 +2354,8 @@ impl Typesetter {
     /// text that follows it when it checks whether the line fits, which changes where the tab goes
     /// when its stop aligns left. With [`TabOrigin::Width`], the tabs and whitespace at the end of
     /// the content that hang, as [`Self::hanging_tabs`] finds them, still need tab stops, but the
-    /// content ends before them.
+    /// content ends before them. The pen then adds the advances of the tabs to the advance of the
+    /// glyphs, whether or not anything hangs, so that both sums round alike.
     #[expect(
         clippy::too_many_arguments,
         reason = "the pen needs the line, its measured advance, the width, where its stops lie and the glyphs that measure it"
@@ -2439,15 +2442,21 @@ impl Typesetter {
         let pen = match (placed, past_stops) {
             (Err(index), _) => TabPen::Unplaced(cuts[index]),
             (Ok(_), Some(tab)) => TabPen::Unplaced(tab),
-            (Ok(end), None) => hanging.map_or(TabPen::Placed(end), |hanging| {
-                let moved: f64 = cuts[..count]
-                    .iter()
-                    .zip(&advances)
-                    .filter(|&(&tab, _)| tab < hanging)
-                    .map(|(_, advance)| advance)
-                    .sum();
-                TabPen::Hanging(before[count + 1].total() + moved)
-            }),
+            (Ok(end), None) => match hanging {
+                Some(hanging) => {
+                    let moved: f64 = cuts[..count]
+                        .iter()
+                        .zip(&advances)
+                        .filter(|&(&tab, _)| tab < hanging)
+                        .map(|(_, advance)| advance)
+                        .sum();
+                    TabPen::Hanging(before[count + 1].total() + moved)
+                }
+                None if origin == TabOrigin::Width => {
+                    TabPen::Placed(plain + advances.iter().sum::<f64>())
+                }
+                None => TabPen::Placed(end),
+            },
         };
         self.tab_cuts = cuts;
         self.tab_before = before;
@@ -3922,7 +3931,7 @@ impl Typesetter {
                     starts_cluster: nth == 0,
                     pen: pen + advance,
                     x_offset: glyph.x_offset,
-                    advance: narrow(x_advance),
+                    advance: x_advance,
                     y_offset: glyph.y_offset,
                     ink,
                 });
@@ -4581,7 +4590,7 @@ struct StagedGlyph {
     starts_cluster: bool,
     pen: f64,
     x_offset: f32,
-    advance: f32,
+    advance: f64,
     y_offset: f32,
     ink: Option<(f32, f32)>,
 }
@@ -4897,7 +4906,7 @@ fn write_run(
     };
     let (text_start, text_end) = (units(range.start), units(range.end));
     let x = narrow(line.origin + first.pen);
-    let advance = narrow(glyphs.iter().map(|glyph| f64::from(glyph.advance)).sum());
+    let advance = narrow(glyphs.iter().map(|glyph| glyph.advance).sum());
     let position = |glyph: &StagedGlyph| narrow(glyph.pen - first.pen) + glyph.x_offset;
     let finite = |glyph: &StagedGlyph| {
         let position = position(glyph);

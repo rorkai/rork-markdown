@@ -3151,6 +3151,63 @@ fn a_right_to_left_tab_fills_a_left_stop_only_when_the_text_after_it_ends_short_
 }
 
 #[test]
+fn the_whole_paragraph_check_sums_a_line_alike_whether_or_not_a_tab_hangs_after_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [thousandths(17.0)?];
+    let stops = natural_stops(&[20.0, 40.0, 85.0]);
+    let style = ParagraphStyle {
+        first_line_head_indent: 12.0,
+        head_indent: 12.0,
+        tab_stops: &stops,
+        ..width(66.0)
+    };
+    for text in ["a\tbear", "a\tbear\t"] {
+        let groups = laid_out(text, &one_run(text), &fonts, &style)?;
+        assert_eq!(line_ranges(&groups), [(0, u32::try_from(text.len())?)]);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_cluster_of_several_glyphs_measures_as_the_tabs_after_it_add_its_glyphs_up()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [FontInstance {
+        point_size: 17.0,
+        ..TestFont::new(&[("a", 943), ("b", 704), ("c", 500), ("", 200), ("", 743)])
+            .table(*b"GSUB", multiple(1, 4, 5))
+            .instance()?
+    }];
+    let text = "ab\tc";
+    let groups = laid_out(text, &one_run(text), &fonts, &width(45.0))?;
+    assert_eq!(line_ranges(&groups), [(0, 2), (2, 2)]);
+    Ok(())
+}
+
+#[test]
+fn runs_side_by_side_on_a_long_line_meet_without_a_gap() -> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [thousandths(17.0)?];
+    let text = format!("{}b", "w".repeat(2_546));
+    let runs = [
+        StyleRun {
+            range: 0..2_546,
+            font: 0,
+            style: 0,
+        },
+        StyleRun {
+            range: 2_546..2_547,
+            font: 0,
+            style: 1,
+        },
+    ];
+    let groups = laid_out(&text, &runs, &fonts, &ParagraphStyle::default())?;
+    let [first, second] = groups[0].runs.as_slice() else {
+        return Err("the line has two runs".into());
+    };
+    assert_eq!(first.x + first.advance, second.x);
+    Ok(())
+}
+
+#[test]
 fn tabs_at_the_end_of_a_paragraph_hang_only_when_it_fits_with_stops_from_the_left_edge_of_the_width()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [latin_and_hebrew()?];

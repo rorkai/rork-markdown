@@ -337,6 +337,24 @@ struct ParagraphStyleSample: CustomTestStringConvertible, Sendable {
             fontName: "HelveticaNeue",
             pointSize: 14
         ),
+        ParagraphStyleSample(
+            name: "a paragraph that fits only with stops from the left edge of the width",
+            text: "a\tbear",
+            width: 66,
+            firstLineHeadIndent: 12,
+            headIndent: 12,
+            tabStops: [20, 40, 85],
+            fontName: "HelveticaNeue"
+        ),
+        ParagraphStyleSample(
+            name: "the same paragraph with a tab that hangs at its end",
+            text: "a\tbear\t",
+            width: 66,
+            firstLineHeadIndent: 12,
+            headIndent: 12,
+            tabStops: [20, 40, 85],
+            fontName: "HelveticaNeue"
+        ),
     ]
 
     /// The paragraph style that TextKit lays the sample out with, which breaks lines with the
