@@ -277,6 +277,11 @@ package final class ReplyLayout {
     ///
     /// A view that keeps state for a block by its id drops that state when the count changes.
     package private(set) var resets: UInt64 = 0
+
+    /// The number of times ``setStyle(_:)`` gave the reply new fonts, colors or spacing.
+    ///
+    /// A view that keeps pixels of the reply in one style shows none of them in the next.
+    package private(set) var styleChanges: UInt64 = 0
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
 
     /// The number of highlighter calls that have not returned yet.
@@ -371,7 +376,7 @@ package final class ReplyLayout {
         var liveRevision: UInt64 = 0
 
         /// The block's id if it is a code block, whose units draw on the code block's card and
-        /// never on the text layer.
+        /// never in strips.
         var codeBlock: UInt64? {
             !key.isPlainText && plan.rootKind == .code ? key.id : nil
         }
@@ -879,6 +884,7 @@ package final class ReplyLayout {
     /// lines of a streaming block take the new code style.
     package func setStyle(_ style: LayoutStyle) {
         self.style = style
+        styleChanges += 1
         let anchorLocation = locateAnchor()
         var hasCustomBlocks = false
         for index in entries.indices where entries[index].custom != nil {
@@ -2014,8 +2020,8 @@ package final class ReplyLayout {
     /// - Parameters:
     ///   - index: The index of the block's entry.
     ///   - unit: The index of the first unit to lay out.
-    ///   - preparesGlyphRuns: Whether to prepare the glyph runs of each unit for the text layer
-    ///     while laying it out. A code block never prepares them, because its units draw on its
+    ///   - preparesGlyphRuns: Whether to prepare the glyph runs of each unit for strips while
+    ///     laying it out. A code block never prepares them, because its units draw on its
     ///     card.
     /// - Returns: The work for ``layout(_:width:style:maximumUnitLength:while:)``.
     private func work(at index: Int, fromUnit unit: Int, preparesGlyphRuns: Bool = false) -> Work {

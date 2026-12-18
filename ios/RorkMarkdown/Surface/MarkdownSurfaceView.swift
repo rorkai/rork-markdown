@@ -36,10 +36,11 @@ package import UIKit
 /// If ``allowsTextSelection`` is on, the reader selects text with a long press or a double tap
 /// and copies it from the edit menu, as in a text view that cannot be edited.
 ///
-/// If ``drawsTextWithMetal`` is on, a ``MetalTextLayer`` draws the units that it can draw within a
-/// quarter of a screen of the visible area, and tiles draw only the other units. The layer
-/// draws again when the visible area comes within a sixteenth of a screen of the edge of the
-/// area that it covers, when one of its units changes or moves, and when the appearance changes.
+/// If ``drawsTextWithMetal`` is on, strips 128 points tall that ``StripRenderer`` draws off the
+/// main thread show the units that they can draw near the visible area, and tiles draw only the
+/// other units. A strip draws again when one of its units changes or moves, and when the
+/// appearance changes. Until every strip of the visible area is ready, tiles draw all units, and
+/// the view replaces them with strips in one layout pass.
 @MainActor
 package final class MarkdownSurfaceView: UIView {
     /// The reply that the view draws.
@@ -91,14 +92,14 @@ package final class MarkdownSurfaceView: UIView {
     /// Whether the view draws the text of paragraphs, headings, lists and quotes with Metal.
     ///
     /// The view draws a unit with Metal only if ``BlockLayout/isDrawableFromRuns`` is true for
-    /// its layout and it belongs to no code block. Until ``SharedGlyphRenderer`` is ready, every
-    /// unit draws in tiles. A new view takes the value of ``drawsTextWithMetalByDefault``.
+    /// its layout and it belongs to no code block. Until ``StripRenderer`` is ready, every unit
+    /// draws in tiles. A new view takes the value of ``drawsTextWithMetalByDefault``.
     package var drawsTextWithMetal = MarkdownSurfaceView.drawsTextWithMetalByDefault {
         didSet {
             guard drawsTextWithMetal != oldValue else {
                 return
             }
-            releaseTextLayer()
+            removeStrips()
             setNeedsLayout()
         }
     }
@@ -106,58 +107,51 @@ package final class MarkdownSurfaceView: UIView {
     /// The value of ``drawsTextWithMetal`` for views created later.
     package static var drawsTextWithMetalByDefault = false
 
-    /// The layer that draws the units near the visible area with Metal, or `nil` while
-    /// ``drawsTextWithMetal`` is off, the renderer is not ready or the view is off screen.
-    package private(set) var textLayer: MetalTextLayer?
+    /// The layers that show the strips near the visible area, by the strips' indices.
+    private var stripLayers: [Int: StripLayer] = [:]
 
-    /// What ``textLayer`` drew last, or `nil` when it needs to draw again.
-    private var textLayerContent: TextLayerContent?
+    /// The reply, width and appearance that ``stripLayers`` draw.
+    private var stripGeometry: StripKey?
 
-    /// The glyph runs and rectangles of the lines that ``textLayer`` draws, in the coordinates of
-    /// each unit, by the units' serials.
-    private var textLayerRuns: [UInt64: UnitRuns] = [:]
+    /// The signature that the last layout pass wanted for each strip in its range.
+    ///
+    /// A strip that finishes after a later pass wanted other units for its index is not shown.
+    private var wantedStripSignatures: [Int: StripSignature] = [:]
 
-    /// The area that a text layer covers and the parts of units that it draws there.
-    private struct TextLayerContent: Equatable {
-        var area: CGRect
-        var units: [DrawnUnit]
+    /// The IDs of the units that tiles drew beside strips in the last layout pass.
+    ///
+    /// The set is empty after a pass in which tiles drew all of the text.
+    private var tileDrawnUnitIDs: Set<ReplyUnitID> = []
+
+    /// Whether strips draw the units that ``isDrawnByStrips(_:)`` accepts, instead of tiles.
+    ///
+    /// While it is off, the layers of ready strips stay hidden. The view turns it on in the first
+    /// layout pass that finds a strip in the visible area and every strip there ready. It turns
+    /// it off whenever it removes its strips, and when a strip still shows text where tiles now
+    /// draw.
+    private var drawsWithStrips = false
+
+    /// The heights of the view's bounds when no scroll view encloses it, or `nil` inside a scroll
+    /// view.
+    ///
+    /// No strip shows past these heights. Inside a scroll view, the scroll view clips the strips.
+    private var stripClipHeights: Range<CGFloat>?
+
+    /// The frames of the layers that show strips, by the strips' indices.
+    ///
+    /// Strips that are ready while the view still draws tiles are left out.
+    package var stripFrames: [Int: CGRect] {
+        stripLayers.filter { !$0.value.isHidden }.mapValues(\.frame)
     }
 
-    /// The lines of a unit that a text layer draws, and where the unit's top is.
-    private struct DrawnUnit: Equatable {
-        var serial: UInt64
-        var lines: Range<Int>
-        var top: CGFloat
-    }
+    /// When a layout pass last found the visible area's top in a new place, that place, and the
+    /// speed that the pass measured.
+    private var lastScroll: (time: CFTimeInterval, top: CGFloat, velocity: CGFloat)?
 
-    /// The glyph runs and rectangles of some lines of a unit, and the horizontal extent of
-    /// their ink at a scale.
-    private struct UnitRuns {
-        var lines: Range<Int>
-        var runs: [GlyphRun]
-        var rectangles: [TextRectangle]
-        var scale: CGFloat
-        var horizontalInkExtent: ClosedRange<CGFloat>?
-
-        @MainActor
-        init(
-            lines: Range<Int>,
-            runs: [GlyphRun],
-            rectangles: [TextRectangle],
-            renderer: GlyphRenderer,
-            scale: CGFloat
-        ) {
-            self.lines = lines
-            self.runs = runs
-            self.rectangles = rectangles
-            self.scale = scale
-            horizontalInkExtent = renderer.horizontalInkExtent(
-                of: runs,
-                rectangles: rectangles,
-                scale: scale
-            )
-        }
-    }
+    /// The clock in seconds that the view measures the scroll's speed with.
+    ///
+    /// The default reads `CACurrentMediaTime()`. Tests replace it to scroll at a known speed.
+    package var currentTime: () -> CFTimeInterval = CACurrentMediaTime
 
     /// Whether the reader can select the text and copy it.
     ///
@@ -324,16 +318,6 @@ package final class MarkdownSurfaceView: UIView {
     /// placeholder until a later turn.
     private static let viewsOnScreenLimit = 0.005
 
-    /// How far in points the text layer reaches past a side of the view that the ink it draws
-    /// crosses.
-    ///
-    /// TextKit's rendering surface of a line reached up to 60 points past the view in the layout
-    /// samples, in headings that run right to left (iOS 27.2 simulator, 2026-12-16). A unit whose
-    /// surface reaches farther keeps its tiles. The layer is therefore as wide as the view or 64
-    /// or 128 points wider. Its drawables change width only when ink past a side comes into the
-    /// area that it covers or leaves it.
-    private static let textLayerHorizontalMargin: CGFloat = 64
-
     /// The boxes that stand in for views of blocks on screen that show no built-in text, until the
     /// views are made, by the ids of their blocks.
     private var placeholders: [UInt64: BackgroundLayer] = [:]
@@ -347,14 +331,14 @@ package final class MarkdownSurfaceView: UIView {
     private var cachedElements: [Any]?
 
     /// Observes the enclosing scroll view's content offset, moves the reply's anchor and asks for
-    /// a layout pass, which updates the tiles and the text layer.
+    /// a layout pass, which updates the tiles and the strips.
     ///
     /// The view does not draw when the offset changes. A collection view that sizes a cell above
     /// the visible area changes its content offset first and then moves the cells below in the
     /// same transaction, and the view learns of no move of its cell. The layout pass runs after
     /// both, so the view works from the visible area that the frame shows. On an iPhone, updating
-    /// at the offset change moved a text layer for one frame to where a long reply's visible area
-    /// would have been without the cell's move (2026-12-17). The anchor moves at once, because a
+    /// at the offset change moved the Metal text layer that strips replaced for one frame to where
+    /// a long reply's visible area would have been without the cell's move (2026-12-17). The anchor moves at once, because a
     /// layout job that completes before the layout pass reports its change from the anchor.
     ///
     /// UIKit changes a scroll view's content offset only on the main thread, so the observer runs
@@ -384,6 +368,10 @@ package final class MarkdownSurfaceView: UIView {
                 UITraitAccessibilityContrast.self,
                 UITraitDisplayScale.self,
                 UITraitDisplayGamut.self,
+                UITraitUserInterfaceLevel.self,
+                UITraitHorizontalSizeClass.self,
+                UITraitVerticalSizeClass.self,
+                UITraitUserInterfaceIdiom.self,
             ]
         ) { (view: Self, _: UITraitCollection) in
             view.redrawTiles()
@@ -408,7 +396,7 @@ package final class MarkdownSurfaceView: UIView {
     package override func didMoveToWindow() {
         super.didMoveToWindow()
         if window == nil {
-            releaseTextLayer()
+            removeStrips()
         }
         observeScrollView()
         setNeedsLayout()
@@ -628,12 +616,16 @@ package final class MarkdownSurfaceView: UIView {
             }
         }
         updateCodeBlocks(in: area, of: reply, scale: scale)
-        let textLayerDraws = updateTextLayer(visible: visible, of: reply, scale: scale)
+        let stripsDraw = updateStrips(visible: visible, area: area, of: reply, scale: scale)
+        var tileUnits: Set<ReplyUnitID> = []
         var needed: Set<TileKey> = []
         var tilesOffScreen: [(tile: TileLayer, distance: CGFloat)] = []
         for unit in reply.units(in: area) {
-            if textLayerDraws, isDrawnByTextLayer(unit) {
+            if stripsDraw, isDrawnByStrips(unit) {
                 continue
+            }
+            if stripsDraw {
+                tileUnits.insert(unit.id)
             }
             let unitTop = Self.round(unit.top, scale: scale)
             let host = tileHost(for: unit)
@@ -685,6 +677,7 @@ package final class MarkdownSurfaceView: UIView {
                 }
             }
         }
+        tileDrawnUnitIDs = tileUnits
         for (tile, _) in tilesOffScreen.sorted(by: { $0.distance < $1.distance }) {
             tile.waitsToDraw = true
             spareTimeQueue.add(tile)
@@ -696,187 +689,544 @@ package final class MarkdownSurfaceView: UIView {
         updateBackgrounds(in: area, of: reply, scale: scale)
     }
 
-    /// Updates ``textLayer`` for the visible area and returns whether it draws the units that
-    /// ``isDrawnByTextLayer(_:)`` accepts.
+    /// Shows the strips of the reply around the visible area, and returns whether they draw the
+    /// units that ``isDrawnByStrips(_:)`` accepts.
     ///
-    /// The layer covers at least the part of the reply within a quarter of the visible height above
-    /// and below the visible area. Its height is that part's height rounded up to a multiple of
-    /// ``MetalTextLayer/heightStep``, so a view that grows with its reply changes the height of its
-    /// drawables once for each step. At a fixed view width and display scale, their width changes
-    /// only when the lines that the layer draws gain or lose ink past a side of the view. The layer
-    /// draws whole runs of lines that reach into its part, so that ink can lie just outside the
-    /// part. In a scroll view, if the reply is at least as tall as the visible area and both
-    /// quarters, the layer instead takes that full height, counted from the visible height in whole
-    /// pixels, and stays inside the reply. Near an end of such a reply, it covers the reply's first
-    /// or last full height, so its drawables keep their size while the reader scrolls through the
-    /// reply. The height is at most what a drawable can hold. The layer spans the view's width, and
-    /// it reaches ``textLayerHorizontalMargin`` past a side if the ink that it draws crosses that
-    /// side. The layer draws only the reply's part, because the enclosing views might not clip it.
+    /// The view asks the cache for every strip within ``StripCache/lead(atVelocity:)`` of the
+    /// visible area in the direction of the scroll and within ``StripCache/trailingDistance`` on
+    /// the other side, those of the visible area first. Until each strip of the visible area is
+    /// ready, the view keeps the ready strips in hidden layers and its tiles draw every unit. In
+    /// the first layout pass that finds a strip in the visible area and each of them ready, it
+    /// shows those layers, and the tiles of units that strips draw go in the same pass.
     ///
-    /// The layer keeps what it drew, and its height, while the visible area, grown by a sixteenth
-    /// of its height, stays inside the part of the reply that it covers and its units have the
-    /// same serials, lines and tops. If none of the units that the layer draws lies within the
-    /// visible area and both quarters, the view gives the layer back to the pool. If that part of
-    /// the reply is taller than a drawable can be, or the view and both side margins are wider,
-    /// or the renderer does not draw at the display scale, the view keeps its tiles instead.
-    private func updateTextLayer(visible: CGRect, of reply: ReplyLayout, scale: CGFloat) -> Bool {
-        guard drawsTextWithMetal else {
+    /// From then on, a strip whose units changed shows its earlier pixels until the new ones are
+    /// ready, and a strip without earlier pixels leaves its area blank. If those earlier pixels
+    /// have text where tiles now draw in `area`, the view hides its strips and draws tiles until
+    /// each visible strip is ready again. A strip without units to draw gets no layer, and layers
+    /// of strips outside that range go. Until the strip renderer is ready, if
+    /// ``StripRenderer/draws(width:scale:)`` returns false for the view, or if a strip in range
+    /// fails to draw, the view keeps its tiles.
+    ///
+    /// Outside a scroll view, nothing clips the strips that reach past the view. There the view
+    /// asks only for the strips of its bounds and shows only their part within its bounds.
+    ///
+    /// - Parameters:
+    ///   - visible: The visible part of the view.
+    ///   - area: The part of the view in which tiles draw.
+    ///   - reply: The reply that the view shows.
+    ///   - scale: The number of pixels in a point.
+    /// - Returns: Whether strips draw the units that ``isDrawnByStrips(_:)`` accepts.
+    private func updateStrips(
+        visible: CGRect,
+        area: CGRect,
+        of reply: ReplyLayout,
+        scale: CGFloat
+    ) -> Bool {
+        guard drawsTextWithMetal, StripRenderer.draws(width: bounds.width, scale: scale),
+            reply.height > 0
+        else {
+            removeStrips()
             return false
         }
-        guard GlyphRenderer.draws(atScale: scale) else {
-            releaseTextLayer()
-            return false
-        }
-        guard let renderer = SharedGlyphRenderer.renderer?.glyphRenderer else {
-            SharedGlyphRenderer.load { [weak self] in
+        guard StripCache.shared.isRendererReady else {
+            StripCache.shared.loadRenderer { [weak self] in
                 self?.setNeedsLayout()
             }
+            removeStrips()
             return false
         }
-        let replyArea = CGRect(x: bounds.minX, y: 0, width: bounds.width, height: reply.height)
-        let verticalMargin = visible.height / 4
-        let grown = visible.insetBy(dx: 0, dy: -verticalMargin).intersection(replyArea)
-        guard !grown.isNull, !grown.isEmpty else {
-            releaseTextLayer()
-            return true
+        if let screen = window?.windowScene?.screen {
+            StripCache.shared.fitBudget(toScreen: screen.bounds.size, scale: scale)
         }
-        var top = (grown.minY * scale).rounded(.down) / scale
-        let bottom = (grown.maxY * scale).rounded(.up) / scale
-        let visiblePixels = (visible.height * scale).rounded()
-        let fullHeight = (visiblePixels + visiblePixels / 2).rounded(.up) / scale
-        let horizontalMargin = Self.textLayerHorizontalMargin
-        let maximumSide = MetalTextLayer.maximumSide(scale: scale)
-        let fillsFullHeight =
-            scrollView != nil && reply.height >= fullHeight && fullHeight <= maximumSide
-        let height =
-            fillsFullHeight
-            ? fullHeight : min(MetalTextLayer.height(covering: bottom - top), maximumSide)
-        guard bottom - top <= maximumSide, bounds.width + 2 * horizontalMargin <= maximumSide else {
-            releaseTextLayer()
-            return false
+        let geometry = Self.stripKey(of: reply, width: bounds.width, traits: traitCollection)
+        if geometry != stripGeometry {
+            removeStrips()
+            stripGeometry = geometry
         }
-        var area = CGRect(x: bounds.minX, y: top, width: bounds.width, height: bottom - top)
-        var units = drawnUnits(in: area, of: reply, scale: scale)
-        guard !units.isEmpty else {
-            releaseTextLayer()
-            return true
+        let indices: Range<Int>
+        if scrollView == nil {
+            let clip = Self.round(bounds.minY, scale: scale)..<Self.round(bounds.maxY, scale: scale)
+            stripClipHeights = clip
+            indices = Self.stripIndices(from: clip.lowerBound, to: clip.upperBound, of: reply)
+        } else {
+            stripClipHeights = nil
+            let velocity = scrollVelocity(of: visible)
+            let lead = StripCache.lead(atVelocity: velocity)
+            let trailing = StripCache.trailingDistance
+            indices = Self.stripIndices(
+                from: visible.minY - (velocity < 0 ? lead : trailing),
+                to: visible.maxY + (velocity > 0 ? lead : trailing),
+                of: reply
+            )
         }
-        if let textLayer, !textLayer.waitsForDrawable, let drawn = textLayerContent {
-            let needed = visible.insetBy(dx: 0, dy: -verticalMargin / 4).intersection(replyArea)
-            if needed.isNull || (drawn.area.minY <= needed.minY && drawn.area.maxY >= needed.maxY),
-                drawn.units == drawnUnits(in: drawn.area, of: reply, scale: scale).map(\.drawn)
-            {
-                return true
-            }
-        }
-        if fillsFullHeight {
-            top = max(0, min(top, (reply.height * scale).rounded(.down) / scale - fullHeight))
-            area = CGRect(x: bounds.minX, y: top, width: bounds.width, height: fullHeight)
-            units = drawnUnits(in: area, of: reply, scale: scale)
-        }
-        var unitRuns: [UInt64: UnitRuns] = [:]
-        var inkMinX = bounds.minX
-        var inkMaxX = bounds.maxX
-        for (unit, drawn) in units {
-            let content =
-                textLayerRuns[drawn.serial].flatMap {
-                    $0.lines == drawn.lines && $0.scale == scale ? $0 : nil
-                }
-                ?? UnitRuns(
-                    lines: drawn.lines,
-                    runs: unit.layout.glyphRuns(lines: drawn.lines),
-                    rectangles: unit.layout.rectangles(lines: drawn.lines),
-                    renderer: renderer,
+        let visibleIndices = Self.stripIndices(from: visible.minY, to: visible.maxY, of: reply)
+        var plans: [(index: Int, plan: StripPlan)] = []
+        for index in Self.visibleFirst(indices, visible: visibleIndices) {
+            guard
+                let plan = Self.stripPlan(
+                    of: reply,
+                    index: index,
+                    width: bounds.width,
                     scale: scale
-                )
-            unitRuns[drawn.serial] = content
-            if let ink = content.horizontalInkExtent {
-                inkMinX = min(inkMinX, ink.lowerBound)
-                inkMaxX = max(inkMaxX, ink.upperBound)
-            }
-        }
-        let leftMargin = inkMinX < bounds.minX ? horizontalMargin : 0
-        let rightMargin = inkMaxX > bounds.maxX ? horizontalMargin : 0
-        let left = ((bounds.minX - leftMargin) * scale).rounded(.down) / scale
-        let right = ((bounds.maxX + rightMargin) * scale).rounded(.up) / scale
-        guard let layer = textLayer ?? MetalTextLayer.dequeueReusableLayer(height: height) else {
-            return false
-        }
-        if layer.superlayer !== self.layer {
-            self.layer.insertSublayer(layer, above: backgroundContainer)
-        }
-        layer.setFrame(CGRect(x: left, y: top, width: right - left, height: height), scale: scale)
-        var runs: [GlyphRun] = []
-        var rectangles: [TextRectangle] = []
-        for (_, drawn) in units {
-            guard let content = unitRuns[drawn.serial] else {
+                ),
+                !plan.units.isEmpty
+            else {
+                if wantedStripSignatures.removeValue(forKey: index) != nil {
+                    stopWaiting(forStripAt: index)
+                }
+                stripLayers.removeValue(forKey: index)?.remove()
                 continue
             }
-            let offset = CGPoint(x: -left, y: drawn.top - top)
-            for var run in content.runs {
-                run.positions = run.positions.map {
-                    CGPoint(x: $0.x + offset.x, y: $0.y + offset.y)
-                }
-                runs.append(run)
+            var key = geometry
+            key.index = index
+            if StripCache.shared.hasFailed(key, of: reply, signature: plan.signature) {
+                removeStrips()
+                return false
             }
-            for var rectangle in content.rectangles {
-                rectangle.frame = rectangle.frame.offsetBy(dx: offset.x, dy: offset.y)
-                rectangles.append(rectangle)
+            plans.append((index, plan))
+        }
+        if drawsWithStrips,
+            stripsShowEarlierText(of: plans, underTilesIn: area, of: reply, scale: scale)
+                || stripsTakeUnitsFromTiles(
+                    of: plans,
+                    visible: visibleIndices,
+                    geometry: geometry,
+                    reply: reply
+                )
+        {
+            for strip in stripLayers.values {
+                strip.isHidden = true
+            }
+            drawsWithStrips = false
+        }
+        var hasVisibleStrip = false
+        var isVisibleAreaReady = true
+        for (index, plan) in plans {
+            wantedStripSignatures[index] = plan.signature
+            let isVisible = visibleIndices.contains(index)
+            hasVisibleStrip = hasVisibleStrip || isVisible
+            var key = geometry
+            key.index = index
+            if stripLayers[index]?.signature == plan.signature {
+                continue
+            }
+            if let image = StripCache.shared.image(for: key, of: reply, signature: plan.signature) {
+                showStrip(image, signature: plan.signature, unitIDs: plan.unitIDs, at: index)
+                continue
+            }
+            if isVisible {
+                if !drawsWithStrips {
+                    isVisibleAreaReady = false
+                    StripCache.shared.noteVisibleWait()
+                } else if stripLayers[index] == nil {
+                    StripCache.shared.noteVisibleMiss()
+                }
+            }
+            let width = bounds.width
+            let traits = traitCollection
+            let requested = plan.signature
+            let unitIDs = plan.unitIDs
+            StripCache.shared.request(
+                key,
+                of: reply,
+                signature: plan.signature,
+                content: {
+                    Self.stripContent(of: plan, width: width, scale: scale, traits: traits)
+                },
+                owner: ObjectIdentifier(self)
+            ) { [weak self, weak reply] image, signature in
+                guard let self, let reply, self.reply === reply, self.stripGeometry == geometry,
+                    let wanted = self.wantedStripSignatures[index]
+                else {
+                    return
+                }
+                guard let image, wanted == signature, requested == signature else {
+                    self.setNeedsLayout()
+                    return
+                }
+                self.showStrip(image, signature: signature, unitIDs: unitIDs, at: index)
+                if !self.drawsWithStrips {
+                    self.setNeedsLayout()
+                }
             }
         }
-        layer.setContent(runs, rectangles: rectangles, traits: traitCollection)
-        textLayer = layer
-        textLayerRuns = unitRuns
-        textLayerContent = TextLayerContent(area: area, units: units.map(\.drawn))
+        for (index, strip) in stripLayers where !indices.contains(index) {
+            strip.remove()
+            stripLayers[index] = nil
+        }
+        for strip in stripLayers.values {
+            strip.clipHeights = stripClipHeights
+        }
+        for index in wantedStripSignatures.keys where !indices.contains(index) {
+            stopWaiting(forStripAt: index)
+        }
+        wantedStripSignatures = wantedStripSignatures.filter { indices.contains($0.key) }
+        guard !drawsWithStrips else {
+            return true
+        }
+        guard hasVisibleStrip, isVisibleAreaReady,
+            !stripsShowEarlierText(of: plans, underTilesIn: area, of: reply, scale: scale)
+        else {
+            return false
+        }
+        for strip in stripLayers.values {
+            strip.isHidden = false
+        }
+        drawsWithStrips = true
+        StripCache.shared.noteStripsReplacedTiles()
         return true
     }
 
-    /// Returns the units in an area that the text layer draws, each with the lines that reach
-    /// into the area.
-    private func drawnUnits(
-        in area: CGRect,
+    /// Returns whether a visible strip that is not ready yet draws a unit that tiles drew in the
+    /// last layout pass.
+    ///
+    /// Such a unit leaves its tiles in this pass, so it would go blank until its strip is ready.
+    ///
+    /// - Parameters:
+    ///   - plans: What each strip in range draws as of the reply's current layout, by index.
+    ///   - visible: The indices of the strips in the visible area.
+    ///   - geometry: The key of the view's strips, with any index.
+    ///   - reply: The reply that the view shows.
+    /// - Returns: Whether neither a layer nor the cache has the strip of a visible plan that draws
+    ///   a unit from ``tileDrawnUnitIDs``.
+    private func stripsTakeUnitsFromTiles(
+        of plans: [(index: Int, plan: StripPlan)],
+        visible: Range<Int>,
+        geometry: StripKey,
+        reply: ReplyLayout
+    ) -> Bool {
+        guard !tileDrawnUnitIDs.isEmpty else {
+            return false
+        }
+        for (index, plan) in plans
+        where visible.contains(index) && stripLayers[index]?.signature != plan.signature
+            && plan.units.contains(where: { tileDrawnUnitIDs.contains($0.unit.id) })
+        {
+            var key = geometry
+            key.index = index
+            if !StripCache.shared.contains(key, of: reply, signature: plan.signature) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Returns whether a strip layer shows earlier pixels of a unit that tiles now draw, or text
+    /// where tiles now draw.
+    ///
+    /// - Parameters:
+    ///   - plans: What each strip in range draws as of the reply's current layout, by index.
+    ///   - area: The part of the view in which tiles draw.
+    ///   - reply: The reply that the view shows.
+    ///   - scale: The number of pixels in a point.
+    /// - Returns: Whether a unit that tiles draw in `area` has the ID of a unit in a layer's
+    ///   earlier pixels, or covers heights that such a unit covers.
+    private func stripsShowEarlierText(
+        of plans: [(index: Int, plan: StripPlan)],
+        underTilesIn area: CGRect,
         of reply: ReplyLayout,
         scale: CGFloat
-    ) -> [(unit: PlacedUnit, drawn: DrawnUnit)] {
-        var units: [(unit: PlacedUnit, drawn: DrawnUnit)] = []
-        for unit in reply.units(in: area) where isDrawnByTextLayer(unit) {
-            let unitTop = Self.round(unit.top, scale: scale)
-            var lines: Range<Int>?
-            for run in unit.lineRuns {
-                let top = Self.round(unitTop + unit.layout.top(ofLines: run), scale: scale)
-                let bottom = Self.round(unitTop + unit.layout.bottom(ofLines: run), scale: scale)
-                guard bottom > area.minY, top < area.maxY, bottom > top else {
+    ) -> Bool {
+        var tileUnitIDs: Set<ReplyUnitID>?
+        for (index, plan) in plans {
+            guard let layer = stripLayers[index], let shown = layer.signature,
+                shown != plan.signature
+            else {
+                continue
+            }
+            let strip = CGRect(x: 0, y: plan.top, width: bounds.width, height: shown.height)
+                .intersection(area)
+            guard !strip.isNull, !strip.isEmpty else {
+                continue
+            }
+            let tileIDs =
+                tileUnitIDs
+                ?? Set(reply.units(in: area).filter { !isDrawnByStrips($0) }.map(\.id))
+            tileUnitIDs = tileIDs
+            if !layer.unitIDs.isDisjoint(with: tileIDs) {
+                return true
+            }
+            for unit in reply.units(in: strip) where !isDrawnByStrips(unit) {
+                let lines = unit.layout.lines.indices
+                guard !lines.isEmpty else {
                     continue
                 }
-                lines = (lines?.lowerBound ?? run.lowerBound)..<run.upperBound
+                let top = Self.round(unit.top, scale: scale)
+                let heights =
+                    top + unit.layout.top(ofLines: lines)..<top
+                    + unit.layout.bottom(ofLines: lines)
+                if shown.units.contains(where: { $0.heights.overlaps(heights) }) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    /// Tells the cache that the view no longer waits for a strip of its current geometry.
+    private func stopWaiting(forStripAt index: Int) {
+        guard var key = stripGeometry else {
+            return
+        }
+        key.index = index
+        StripCache.shared.removeWaiter(ObjectIdentifier(self), for: key)
+    }
+
+    /// Returns the indices of a range of strips with those of the visible area first, then the
+    /// others from the nearest to the visible area.
+    private static func visibleFirst(_ indices: Range<Int>, visible: Range<Int>) -> [Int] {
+        func distance(_ index: Int) -> Int {
+            index < visible.lowerBound ? visible.lowerBound - index : index - visible.upperBound + 1
+        }
+        let others = indices.filter { !visible.contains($0) }.sorted { distance($0) < distance($1) }
+        return Array(visible.clamped(to: indices)) + others
+    }
+
+    /// Returns the speed at which the visible area moves through the view, in points per second.
+    ///
+    /// The speed comes from the last two layout passes that found the top in different places.
+    /// A pass that finds the top where the last one left it keeps that speed, because UIKit can
+    /// lay a view out more than once between two moves. The speed is 0 once the top has stayed in
+    /// place for a tenth of a second.
+    private func scrollVelocity(of visible: CGRect) -> CGFloat {
+        let now = currentTime()
+        guard let last = lastScroll, now - last.time <= 0.1 else {
+            lastScroll = (now, visible.minY, 0)
+            return 0
+        }
+        guard visible.minY != last.top, now > last.time else {
+            return last.velocity
+        }
+        let velocity = (visible.minY - last.top) / CGFloat(now - last.time)
+        lastScroll = (now, visible.minY, velocity)
+        return velocity
+    }
+
+    /// Shows a strip at an index, in a hidden layer until the view draws with strips.
+    private func showStrip(
+        _ image: StripImage,
+        signature: StripSignature,
+        unitIDs: Set<ReplyUnitID>,
+        at index: Int
+    ) {
+        let strip = stripLayers[index] ?? StripLayer()
+        strip.isHidden = !drawsWithStrips
+        strip.clipHeights = stripClipHeights
+        if strip.superlayer !== layer {
+            layer.insertSublayer(strip, above: backgroundContainer)
+        }
+        strip.show(
+            image,
+            signature: signature,
+            unitIDs: unitIDs,
+            top: CGFloat(index) * StripCache.stripHeight
+        )
+        stripLayers[index] = strip
+    }
+
+    /// Removes every strip layer.
+    private func removeStrips() {
+        for index in wantedStripSignatures.keys {
+            stopWaiting(forStripAt: index)
+        }
+        for strip in stripLayers.values {
+            strip.remove()
+        }
+        stripLayers.removeAll()
+        wantedStripSignatures.removeAll()
+        stripGeometry = nil
+        drawsWithStrips = false
+        lastScroll = nil
+    }
+
+    /// Asks for the strips of a reply in a range before a view shows the reply.
+    ///
+    /// Call it for the rows that a scroll is about to bring on screen, from the row positions of
+    /// your layout. The strips are then usually ready when the rows appear, instead of drawing
+    /// after them. The call does nothing until a view has started the strip renderer.
+    ///
+    /// - Parameters:
+    ///   - reply: The reply that a view will show.
+    ///   - range: The heights of the reply to draw, in points from its top.
+    ///   - width: The width of the view that will show the reply, in points.
+    ///   - traits: The traits of that view, which give the display scale and resolve colors.
+    package static func prepareStrips(
+        of reply: ReplyLayout,
+        in range: ClosedRange<CGFloat>,
+        width: CGFloat,
+        traits: UITraitCollection
+    ) {
+        let scale = max(1, traits.displayScale)
+        guard drawsTextWithMetalByDefault, StripCache.shared.isRendererReady,
+            StripRenderer.draws(width: width, scale: scale), reply.height > 0,
+            !reply.waitsForFirstScreen
+        else {
+            return
+        }
+        let geometry = stripKey(of: reply, width: width, traits: traits)
+        for index in stripIndices(from: range.lowerBound, to: range.upperBound, of: reply) {
+            var key = geometry
+            key.index = index
+            guard let plan = stripPlan(of: reply, index: index, width: width, scale: scale),
+                !plan.units.isEmpty,
+                !StripCache.shared.contains(key, of: reply, signature: plan.signature)
+            else {
+                continue
+            }
+            let startsRender = StripCache.shared.request(
+                key,
+                of: reply,
+                signature: plan.signature,
+                content: { stripContent(of: plan, width: width, scale: scale, traits: traits) }
+            )
+            if startsRender {
+                StripCache.shared.notePrepared()
+            }
+        }
+    }
+
+    private static func stripKey(
+        of reply: ReplyLayout,
+        width: CGFloat,
+        traits: UITraitCollection
+    ) -> StripKey {
+        StripKey(
+            reply: ObjectIdentifier(reply),
+            resets: reply.resets,
+            styleChanges: reply.styleChanges,
+            width: width,
+            scale: max(1, traits.displayScale),
+            style: traits.userInterfaceStyle,
+            contrast: traits.accessibilityContrast,
+            level: traits.userInterfaceLevel,
+            gamut: traits.displayGamut,
+            horizontalSizeClass: traits.horizontalSizeClass,
+            verticalSizeClass: traits.verticalSizeClass,
+            idiom: traits.userInterfaceIdiom,
+            index: 0
+        )
+    }
+
+    /// Returns the indices of the strips that reach into a range of a reply's heights.
+    private static func stripIndices(from top: CGFloat, to bottom: CGFloat, of reply: ReplyLayout)
+        -> Range<Int>
+    {
+        guard !top.isNaN, !bottom.isNaN else {
+            return 0..<0
+        }
+        let size = StripCache.stripHeight
+        let first = max(0, (top / size).rounded(.down))
+        let last = min((reply.height / size).rounded(.up), (bottom / size).rounded(.up))
+        return first < last ? Int(first)..<Int(last) : 0..<0
+    }
+
+    /// How far a line's box may lie outside a strip for the strip to draw the line, in points,
+    /// because a line's ink can reach past its box.
+    private static let stripReach: CGFloat = 48
+
+    /// The lines that a strip draws and what they look like, as of the reply's current layout.
+    private struct StripPlan {
+        var top: CGFloat
+        var signature: StripSignature
+        var units: [(unit: PlacedUnit, lines: Range<Int>, top: CGFloat)]
+
+        /// The IDs of the units that the strip draws.
+        var unitIDs: Set<ReplyUnitID> {
+            Set(units.map(\.unit.id))
+        }
+    }
+
+    /// Returns the lines that a strip of a reply draws, or `nil` past the reply's end.
+    private static func stripPlan(
+        of reply: ReplyLayout,
+        index: Int,
+        width: CGFloat,
+        scale: CGFloat
+    ) -> StripPlan? {
+        let top = CGFloat(index) * StripCache.stripHeight
+        let bottom = min((reply.height * scale).rounded(.up) / scale, top + StripCache.stripHeight)
+        guard bottom > top else {
+            return nil
+        }
+        let reach = stripReach
+        let area = CGRect(x: 0, y: top - reach, width: width, height: bottom - top + 2 * reach)
+        var units: [(unit: PlacedUnit, lines: Range<Int>, top: CGFloat)] = []
+        for unit in reply.units(in: area) where isDrawnByStrips(unit, width: width) {
+            let unitTop = round(unit.top, scale: scale)
+            var lines: Range<Int>?
+            for line in unit.layout.lines.indices {
+                let lineTop = unitTop + unit.layout.top(ofLines: line..<line + 1)
+                let lineBottom = unitTop + unit.layout.bottom(ofLines: line..<line + 1)
+                guard lineBottom > area.minY, lineTop < area.maxY else {
+                    continue
+                }
+                lines = (lines?.lowerBound ?? line)..<line + 1
             }
             if let lines {
-                units.append((unit, DrawnUnit(serial: unit.serial, lines: lines, top: unitTop)))
+                units.append((unit, lines, unitTop))
             }
         }
-        return units
+        return StripPlan(
+            top: top,
+            signature: StripSignature(
+                units: units.map {
+                    StripUnit(
+                        serial: $0.unit.serial,
+                        top: $0.top,
+                        heights: $0.top + $0.unit.layout.top(ofLines: $0.lines)..<$0.top
+                            + $0.unit.layout.bottom(ofLines: $0.lines)
+                    )
+                },
+                height: bottom - top
+            ),
+            units: units
+        )
     }
 
-    /// Returns whether the text layer draws a unit.
-    ///
-    /// The layer draws a unit outside code blocks if the unit's drawing stays within
-    /// ``textLayerHorizontalMargin`` of the view's sides and its layout's runs hold all that it
-    /// draws.
-    private func isDrawnByTextLayer(_ unit: PlacedUnit) -> Bool {
-        let drawing = unit.layout.drawingBounds
-        let margin = Self.textLayerHorizontalMargin
-        return unit.codeBlock == nil && drawing.minX >= bounds.minX - margin
-            && drawing.maxX <= bounds.maxX + margin && unit.layout.isDrawableFromRuns
-    }
-
-    /// Gives the text layer back to the pool.
-    private func releaseTextLayer() {
-        if let textLayer {
-            MetalTextLayer.addReusableLayer(textLayer)
+    /// Returns what a strip draws, in the strip's coordinates.
+    private static func stripContent(
+        of plan: StripPlan,
+        width: CGFloat,
+        scale: CGFloat,
+        traits: UITraitCollection
+    ) -> StripContent {
+        var runs: [GlyphRun] = []
+        var rectangles: [TextRectangle] = []
+        for (unit, lines, unitTop) in plan.units {
+            let dy = unitTop - plan.top
+            for var run in unit.layout.glyphRuns(lines: lines) {
+                run.positions = run.positions.map { CGPoint(x: $0.x, y: $0.y + dy) }
+                runs.append(run)
+            }
+            for var rectangle in unit.layout.rectangles(lines: lines) {
+                rectangle.frame = rectangle.frame.offsetBy(dx: 0, dy: dy)
+                rectangles.append(rectangle)
+            }
         }
-        textLayer = nil
-        textLayerContent = nil
-        textLayerRuns.removeAll()
+        return StripContent(
+            runs: runs,
+            rectangles: rectangles,
+            width: width,
+            height: plan.signature.height,
+            scale: scale,
+            traits: traits
+        )
+    }
+
+    /// Returns whether strips draw a unit.
+    ///
+    /// Strips draw a unit outside code blocks if the unit's drawing stays within
+    /// ``StripRenderer/horizontalMargin`` of the view's sides and its layout's runs hold all
+    /// that it draws.
+    private static func isDrawnByStrips(_ unit: PlacedUnit, width: CGFloat) -> Bool {
+        let drawing = unit.layout.drawingBounds
+        let margin = StripRenderer.horizontalMargin
+        return unit.codeBlock == nil && drawing.minX >= -margin
+            && drawing.maxX <= width + margin && unit.layout.isDrawableFromRuns
+    }
+
+    private func isDrawnByStrips(_ unit: PlacedUnit) -> Bool {
+        Self.isDrawnByStrips(unit, width: bounds.width)
     }
 
     /// Returns the part of the reply within half a screen of the visible area.
@@ -1578,14 +1928,13 @@ package final class MarkdownSurfaceView: UIView {
         for card in codeViews.values {
             card.updateColors(traits: traitCollection)
         }
-        if textLayer != nil {
-            textLayerContent = nil
+        if !stripLayers.isEmpty {
             setNeedsLayout()
         }
     }
 
     private func removeAllLayers() {
-        releaseTextLayer()
+        removeStrips()
         for tile in tiles.values {
             recycle(tile)
         }

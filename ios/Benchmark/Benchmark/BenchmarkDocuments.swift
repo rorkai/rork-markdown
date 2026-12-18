@@ -157,6 +157,19 @@ enum BenchmarkDocuments {
         }
     }
 
+    /// Returns the first 40 messages of ``transcript(messages:)`` with a long reply of six parts
+    /// after the 14th and the 28th.
+    static func reversalTranscript() -> [TestDocument] {
+        var documents = transcript(messages: 40)
+        for (position, seed) in [(28, 40), (14, 20)] {
+            documents.insert(
+                TestDocument((0..<6).flatMap { sectionBlocks(seed + $0 * 2) }),
+                at: position
+            )
+        }
+        return documents
+    }
+
     private static func sectionBlocks(_ section: Int) -> [TestBlock] {
         var blocks: [TestBlock] = [
             .heading(2, [.text("Part \(section + 1)")]),

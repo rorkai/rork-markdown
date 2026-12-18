@@ -10,7 +10,7 @@ These budgets are set before the prototype runs, so that the numbers judge the d
 | --- | --- |
 | Binary size that the layout crate and its dependencies add to a stripped arm64 app | At most 2 MB, on top of the core's 800 KB |
 | Memory that a laid-out reply keeps | At most a third of TextKit's estimate for the same reply, for the 318 KB reply, the tables reply and a CJK reply. The memory of open paragraphs is reported on its own. |
-| Process footprint while the 318 KB reply scrolls | At most `main` on the same run plus 40 MB, judged by five alternating pairs against `main` before Metal becomes the only renderer at step 6 of the [migration](TextEngine.md#migration). Steps 3 and 4 ship behind the runtime switch, so the bar does not gate them. In preliminary pairs on the phone, the Metal layer of `main` at 2b84d66 ended 83.6 MB above `main`'s tiles, and 61.7 MB above them once the layer shrank to 370 by 1,311 points (2026-12-16). Both miss the bar. Both arms of these runs still hold TextKit's layouts, which the Metal arm keeps until step 5. The bar includes the 25.7 to 26.1 MB that the GPU driver keeps for a process that draws with Metal. [Footprint on the phone](#footprint-on-the-phone) has the runs and the parts of the footprint. |
+| Process footprint while the 318 KB reply scrolls | At most `main` on the same run plus 40 MB, judged by five alternating pairs against `main` before Metal becomes the only renderer at step 6 of the [migration](TextEngine.md#migration). Steps 3 and 4 ship behind the runtime switch, so the bar does not gate them. In preliminary pairs on the phone, the Metal layer of `main` at 2b84d66 ended 83.6 MB above `main`'s tiles, and 61.7 MB above them once the layer shrank to 370 by 1,311 points (2026-12-16). Both miss the bar. Strips replaced the layer, and in five pairs they ended 36.2 MB above the tiles and peaked 43.0 MB above them (2026-12-17). Both arms of these runs still hold TextKit's layouts, which the Metal arm keeps until step 5. The bar includes the 25.7 to 26.1 MB that the GPU driver keeps for a process that draws with Metal. [Footprint on the phone](#footprint-on-the-phone) and [Strips on the phone](#strips-on-the-phone) have the runs and the parts of the footprint. |
 | Process footprint with several long replies open | At most `main` on the same run. The drawables and the atlas do not grow with the number of open documents. |
 | Analysis of one append to a paragraph of 20,000 UTF-16 units of Latin text, at the user-initiated quality of service | At most 2 ms on the phone, off the main thread |
 | One append to an open paragraph, with copying the input, building the rendered text, analysis and publishing together | At most 20 ms on the phone, a quarter of the 80 ms between appends, at each [streaming size](#streaming-sizes). A miss starts the changes that [Streaming](TextEngine.md#streaming) describes. |
@@ -280,6 +280,66 @@ A capture of the phone's screen over USB counted the frames apart with the marke
 | Thread | 52 | 29 | 162 | 87 |
 
 The layer's and the strips' frames apart were 2 to 3.5 pixels off, and the capture cannot tell offsets that small from its own noise. The layer can itself show a drawable a refresh late, as the section above records, so its offsets are no control for the strips'. A camera that films every refresh settles both. Each of their blank frames that was checked by eye showed both markers, with text under the pixel column that the count reads. The thread's offsets reached 76 points, and its blank rows were real.
+
+## Strips on the phone
+
+Strips replaced the layer at 30a7866. The runs below used 0e027c1, where a view keeps its tiles until each strip of its visible area is ready and the shaders come from a library compiled at build time. They ran on the iPhone 17 Pro with iOS 27.0.1, with the scenarios and the fixed heights of the section above (2026-12-18). The render queue draws two strips at a time, visible strips first. Each cell gives two runs of 20 seconds in rotated order.
+
+| Run | Turns over 8.3 ms in scroll-transcript | In fling-transcript | In the reversal | Longest turn |
+| --- | --- | --- | --- | --- |
+| TextKit | 4, 4 | 3, 3 | 0, 0 | 10.7 ms |
+| TextKit with fixed heights | 0, 0 | 0, 0 | 0, 0 | 7.6 ms |
+| Strips | 1, 2 | 1, 1 | 0, 0 | 9.6 ms |
+| Strips with fixed heights | 0, 0 | 0, 0 | 0, 0 | 7.5 ms |
+
+No run showed a visible strip without pixels, in the first second or after it. While the first screen showed, the tiles drew in place of 8 to 15 visible strips that were not ready yet, with a strip counted again in each layout pass that found it so. At 30a7866, the first pass after the renderer was ready removed the tiles before the strips were ready, so each of 37 runs showed 5 to 15 visible strips without text in its first second.
+
+Twenty launches timed the first screen from the start of the process to the first layout pass that showed strips in place of tiles. Each build launched five times right after an install, when Metal's shader cache is empty, and five times after a launch of the same build. Each cell gives the median and, in parentheses, the range.
+
+| Shaders | First launch after an install | Later launch |
+| --- | --- | --- |
+| Library compiled at build time | 0.263 s (0.244 to 0.291) | 0.199 s (0.195 to 0.210) |
+| Compiled at run time | 0.307 s (0.300 to 0.350) | 0.199 s (0.197 to 0.211) |
+
+No launch showed a visible strip without pixels, and the tiles drew in place of 8 to 18 visible strips in each. The library saved 44 ms at the median of the first launch. A probe at 30a7866 had measured 62 ms for the compile alone and 24 ms more for the pipelines.
+
+Five pairs of the footprint run scrolled the 318 KB reply for 15 seconds with tiles and with strips. Each run read the footprint and the peak from the kernel's footprint ledger when the scroll ended. A megabyte in this section is 1,048,576 bytes. The first three rows ran at 30a7866. Of those, the second ran a third arm in the same session as the first, with the shaders precompiled at build time, and the third ran five more pairs with a command queue of two command buffers. The last row ran at 0e027c1. Each cell gives the median and, in parentheses, the range.
+
+| Strips arm | Tiles at the end | Strips at the end | Strips above tiles | Tiles peak | Strips peak | Peak above tiles |
+| --- | --- | --- | --- | --- | --- | --- |
+| Shaders compiled at run time | 80.2 MB (79.9 to 80.6) | 116.2 MB (116.0 to 117.8) | 36.2 MB (35.4 to 37.6) | 95.4 MB (94.9 to 95.7) | 138.2 MB (138.0 to 141.9) | 43.0 MB (42.5 to 47.0) |
+| Precompiled shaders | 80.2 MB (79.9 to 80.6) | 116.3 MB (115.8 to 117.5) | 36.1 MB (35.8 to 36.8) | 95.4 MB (94.9 to 95.7) | 138.3 MB (138.3 to 140.1) | 42.9 MB (42.7 to 45.3) |
+| Command queue of two buffers | 80.5 MB (80.0 to 80.8) | 115.9 MB (115.9 to 117.8) | 35.8 MB (35.2 to 37.8) | 95.4 MB (95.3 to 96.8) | 138.5 MB (138.4 to 140.3) | 43.1 MB (42.9 to 44.8) |
+| Tiles until the strips are ready, at 0e027c1 | 80.5 MB (80.2 to 81.2) | 117.6 MB (116.3 to 118.4) | 36.5 MB (35.1 to 37.9) | 96.5 MB (95.0 to 97.1) | 138.4 MB (136.8 to 138.6) | 41.8 MB (40.3 to 43.3) |
+
+At the end the strips stay within 40 MB of the tiles. At the peak, the runs at 0e027c1 miss it by 1.8 MB, and those at 30a7866 by 2.9 to 3.1 MB. An earlier session of five pairs at 30a7866 gave 35.6 MB at the end and 43.7 MB at the peak. The strips peaked 0.6 seconds into the scroll, after the renderer had loaded and the strips around the visible area had drawn. The miss is an open check. Step 5 takes TextKit's layouts out of the strips arm, and the check closes there or with a fix of its own.
+
+A probe logged the footprint at each step of loading the renderer at 30a7866. With Metal's shader cache warm, compiling the shaders from source took 0.5 ms and 0.04 MB, and the device, the command queue, the pipelines and the first atlas page took 0.9 MB together. On the first launch after an install, the compile took 62 ms and the pipelines 24 ms more, while the tiles drew the first screen. The pairs show no memory saved by the library.
+
+A view outside a scroll view counts all of its bounds as visible, so it holds every strip of its bounds, in hidden layers until they are all ready. A probe at 0e027c1 showed the 318 KB reply in one view of a fixed height outside a scroll view, 370 points wide, and read the footprint 4 seconds later and the peak. The cache's budget is 44,465,220 bytes, about 26 strips of that width. Footprints are above the footprint before the view appeared.
+
+| Height | Strips shown | Strips at the end | Tiles at the end | Strips peak | Tiles peak |
+| --- | --- | --- | --- | --- | --- |
+| 2,000 points | 14 | 43.2 MB | 40.2 MB | 164.9 MB | 101.5 MB |
+| 4,000 points | 28 | 72.9 MB | 70.9 MB | 218.8 MB | 132.4 MB |
+| 8,000 points | 54 | 140.9 MB | 137.2 MB | 328.3 MB | 198.7 MB |
+
+From about 3,500 points, the shown strips need more bytes than the budget. At 8,000 points they hold 88.6 MB, 46.2 MB over it, and the view ends 3.7 MB above its tiles. The peak comes while the hidden strips and the tiles of the handoff are both alive. Inside a scroll view, each view counts only the part of it that the viewport shows, and the views together hold about a screen of strips, which the budget covers. None of the benchmark's scenarios has such a view.
+
+The graphics ledger grew by 27 MB when the GPU ran the first strip's command buffer. An empty render pass into a 16 by 16 texture at load took 26.4 MB of it at once, and a command queue of two command buffers took the same. This is the render pass pool that [Where the Metal arm's memory goes](#where-the-metal-arms-memory-goes) ties to the GPU driver. Tiles pay none of it, because Core Animation draws them in the render server.
+
+One run of each arm read the parts of the footprint one second into the scroll. The strips arm was 44.7 MB above the tiles.
+
+| Part | Tiles | Strips |
+| --- | --- | --- |
+| Footprint | 86.2 MB | 130.9 MB |
+| Graphics ledger | 0 MB | 30.6 MB |
+| Malloc's small regions | 56.3 MB | 64.6 MB |
+| Core Animation regions, the tiles' backing stores | 21.1 MB | 8.1 MB |
+| Other memory outside the ledger, mostly the shown strips' surfaces | 5.8 MB | 23.8 MB |
+| Other dirty memory | 3.0 MB | 3.8 MB |
+
+The heap holds 8.3 MB more. Layout prepares glyph runs only when strips draw, and the glyph bitmap cache keeps up to 4 MB, but this run does not split the 8.3 MB between them. The strips arm keeps one tile, for a code block, as the layer's runs did. Both arms still hold TextKit's layouts, which step 5 takes out of the strips arm.
 
 ## Footprint on the phone
 
