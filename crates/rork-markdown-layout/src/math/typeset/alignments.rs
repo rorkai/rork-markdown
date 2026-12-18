@@ -33,12 +33,10 @@ const DASH_GAP: f64 = 0.4;
 /// makes an exact number of dashes long can come out a few scaled points short.
 const DASH_ROUNDING: f64 = 1.0 / 1024.0;
 
-/// The height and depth of the strut in each row of an `array`, of amsmath's alignments of lines
-/// and of mathtools' cases, 0.7 and 0.3 of a 12 point `\baselineskip`.
+/// The height and depth of LaTeX's strut, 0.7 and 0.3 of a 12 point `\baselineskip`, which
+/// amsmath's alignments of lines and mathtools' cases use as it is and an `array` scales by its
+/// `\arraystretch`.
 const STRUT: (f64, f64) = (0.84, 0.36);
-
-/// The `\arraystretch` of amsmath's `cases`, which makes its strut taller and deeper.
-const CASES_STRETCH: f64 = 1.2;
 
 /// amsmath's `\minalignsep`, the space before each pair of columns of `aligned` after the first,
 /// 10 points.
@@ -338,7 +336,7 @@ impl Stack {
         columns: &Columns,
         em: f64,
     ) -> Self {
-        let (strut_height, strut_depth) = strut(alignment.kind);
+        let (strut_height, strut_depth) = strut(alignment);
         let spacing = LineSpacing::of(alignment.kind, em);
         let thickness = RULE_THICKNESS * em;
         let mut rules = Vec::new();
@@ -523,15 +521,17 @@ fn count(steps: usize) -> f64 {
     f64::from(u32::try_from(steps).unwrap_or(u32::MAX))
 }
 
-/// Returns the height and depth in ems of the strut in each row of an alignment of `kind`,
-/// which is none for `smallmatrix`.
-fn strut(kind: AlignmentKind) -> (f64, f64) {
-    match kind {
+/// Returns the height and depth in ems of the strut in each row of `alignment`, which is none for
+/// `smallmatrix`. The `\arraystretch` of the alignment scales the strut of an `array` and of the
+/// environments that amsmath builds on one.
+fn strut(alignment: &Alignment) -> (f64, f64) {
+    match alignment.kind {
         AlignmentKind::SmallMatrix => (0.0, 0.0),
-        AlignmentKind::Cases => (STRUT.0 * CASES_STRETCH, STRUT.1 * CASES_STRETCH),
-        AlignmentKind::Matrix
-        | AlignmentKind::Array
-        | AlignmentKind::Aligned
+        AlignmentKind::Matrix | AlignmentKind::Array | AlignmentKind::Cases => {
+            let stretch = f64::from(alignment.array_stretch) / 65_536.0;
+            (STRUT.0 * stretch, STRUT.1 * stretch)
+        }
+        AlignmentKind::Aligned
         | AlignmentKind::AlignedAt
         | AlignmentKind::Gathered
         | AlignmentKind::Equation

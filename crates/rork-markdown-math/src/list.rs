@@ -265,6 +265,14 @@ pub struct Alignment {
     pub rows: Vec<Row>,
     /// The horizontal rules after the last row, in order.
     pub rules_after_rows: Vec<Rule>,
+    /// The `\arraystretch` where the alignment starts, in units of 1/65,536, as TeX reads a
+    /// factor. It scales the strut of each row of an `array` and of the environments that amsmath
+    /// builds on one, which are `cases` and the matrices other than `smallmatrix`.
+    ///
+    /// It is 65,536, a factor of 1, except in amsmath's `cases` and anywhere inside one, because
+    /// `cases` sets it to 1.2 for the rest of the environment and LaTeX builds the strut of each
+    /// `array` from the `\arraystretch` where the `array` starts.
+    pub array_stretch: i32,
 }
 
 impl Alignment {

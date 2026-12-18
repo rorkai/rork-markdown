@@ -1547,6 +1547,26 @@ A positive length after the `\\` of an array, of `cases` or of a matrix other th
 <math><semantics><mtable displaystyle="true" style="line-height:0"><mtr><mtd style="text-align:center;padding-left:0;padding-right:0;padding-top:0;padding-bottom:calc(0.3em - 0.2em)"><mspace height="0.84em" depth="0.36em"/><mi>a</mi></mtd></mtr><mtr><mtd style="text-align:center;padding-left:0;padding-right:0;padding-top:0;padding-bottom:0"><mspace height="0.84em" depth="0.36em"/><mi>b</mi></mtd></mtr></mtable><annotation encoding="application/x-tex">\begin{gathered} a \\[-0.2em] b \end{gathered}</annotation></semantics></math>
 ````````````````````````````````
 
+amsmath's `cases` sets `\arraystretch` to 1.2 for the rest of the environment, and LaTeX builds the strut of each `array` from the `\arraystretch` where the `array` starts, so an array or a matrix anywhere inside `cases` has the strut of `cases`. mathtools' cases leave `\arraystretch` as it is, and it is back to 1 after `cases` ends.
+
+```````````````````````````````` example mathml
+\begin{cases} \begin{matrix} a \\ b \end{matrix} & x \end{cases}
+.
+<math><semantics><mrow><mo form="prefix" fence="true" stretchy="true" symmetric="true" lspace="0" rspace="0">{</mo><mtable displaystyle="false" style="line-height:0"><mtr><mtd style="text-align:left;padding-left:0;padding-right:1em;padding-top:0;padding-bottom:0"><mspace height="1.008em" depth="0.432em"/><mtable displaystyle="false" style="line-height:0"><mtr><mtd style="text-align:center;padding-left:0;padding-right:0;padding-top:0;padding-bottom:0"><mspace height="1.008em" depth="0.432em"/><mi>a</mi></mtd></mtr><mtr><mtd style="text-align:center;padding-left:0;padding-right:0;padding-top:0;padding-bottom:0"><mspace height="1.008em" depth="0.432em"/><mi>b</mi></mtd></mtr></mtable></mtd><mtd style="text-align:left;padding-left:0;padding-right:0;padding-top:0;padding-bottom:0"><mi>x</mi></mtd></mtr></mtable><mspace width="0.12em"/></mrow><annotation encoding="application/x-tex">\begin{cases} \begin{matrix} a \\ b \end{matrix} &amp; x \end{cases}</annotation></semantics></math>
+````````````````````````````````
+
+```````````````````````````````` example mathml
+\begin{rcases} \begin{matrix} a \end{matrix} \end{rcases}
+.
+<math><semantics><mrow><mspace width="0.12em"/><mtable displaystyle="false" style="line-height:0"><mtr><mtd style="text-align:left;padding-left:0;padding-right:0;padding-top:0;padding-bottom:0"><mspace height="0.84em" depth="0.36em"/><mtable displaystyle="false" style="line-height:0"><mtr><mtd style="text-align:center;padding-left:0;padding-right:0;padding-top:0;padding-bottom:0"><mspace height="0.84em" depth="0.36em"/><mi>a</mi></mtd></mtr></mtable></mtd></mtr></mtable><mo form="postfix" fence="true" stretchy="true" symmetric="true" lspace="0" rspace="0">}</mo></mrow><annotation encoding="application/x-tex">\begin{rcases} \begin{matrix} a \end{matrix} \end{rcases}</annotation></semantics></math>
+````````````````````````````````
+
+```````````````````````````````` example mathml
+\begin{cases} a \end{cases} \begin{matrix} b \end{matrix}
+.
+<math><semantics><mrow><mrow><mo form="prefix" fence="true" stretchy="true" symmetric="true" lspace="0" rspace="0">{</mo><mtable displaystyle="false" style="line-height:0"><mtr><mtd style="text-align:left;padding-left:0;padding-right:1em;padding-top:0;padding-bottom:0"><mspace height="1.008em" depth="0.432em"/><mi>a</mi></mtd></mtr></mtable><mspace width="0.12em"/></mrow><mspace width="0.1667em"/><mtable displaystyle="false" style="line-height:0"><mtr><mtd style="text-align:center;padding-left:0;padding-right:0;padding-top:0;padding-bottom:0"><mspace height="0.84em" depth="0.36em"/><mi>b</mi></mtd></mtr></mtable></mrow><annotation encoding="application/x-tex">\begin{cases} a \end{cases} \begin{matrix} b \end{matrix}</annotation></semantics></math>
+````````````````````````````````
+
 The second column of mathtools' cases starts with the quad, so cases without a second column have none, and their rows have `\jot` between them, as amsmath's alignments of lines do.
 
 ```````````````````````````````` example mathml
