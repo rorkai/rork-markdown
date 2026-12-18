@@ -530,6 +530,14 @@ pub unsafe extern "C" fn rmd_font_state_create(
 /// reads the map. The ranges can come in any order and overlap. A count of 0 leaves the character
 /// map alone to decide, so an empty set is one range that holds no code point.
 ///
+/// `enlarges_small_emoji` tells that the platform enlarges the small emoji of this instance. Core
+/// Text enlarges those of the installed Apple Color Emoji faces, and on the iOS 27.2 simulator
+/// those of a face that it creates from their data, but on macOS 27.0.1 not those of a face that
+/// it creates from the same file (2026-12-18), so the platform measures the instance it passes.
+/// The core then lays out the font's glyphs at the size that Core Text draws them at, adds the
+/// tracking of the font's `trak` table to each advance that is not zero and rounds the advance to
+/// a whole point, as the layout crate's `FontInstance` describes.
+///
 /// Shaping applies the features after its own defaults. As Core Text does in horizontal text, it
 /// ignores `falt` and most features for vertical text only, such as `vert`. As Core Text does,
 /// the matrix scales advances and offsets along the baseline by a, and what positioning features
@@ -576,6 +584,7 @@ pub unsafe extern "C" fn rmd_font_state_add_font(
     matrix: RmdFontMatrix,
     character_set: *const RmdCodePointRange,
     character_set_count: usize,
+    enlarges_small_emoji: bool,
     out_index: Option<&mut MaybeUninit<u16>>,
 ) -> RmdStatus {
     guarded(RMD_PANIC, || {
@@ -641,6 +650,7 @@ pub unsafe extern "C" fn rmd_font_state_add_font(
             point_size,
             features,
             matrix,
+            enlarges_small_emoji,
         };
         let mut fonts = state.fonts.lock().unwrap_or_else(PoisonError::into_inner);
         let Ok(index) = u16::try_from(fonts.len()) else {

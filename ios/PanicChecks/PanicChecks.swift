@@ -251,13 +251,13 @@ enum PanicChecks {
         var source = systemFontSource()
         var index: UInt16 = 99
         let status = panicking(in: check.export) {
-            rmd_font_state_add_font(state, &source, 17, nil, 0, nil, 0, identity, nil, 0, &index)
+            addSystemFont(state, &source, &index)
         }
         check.expect(status, RMD_PANIC)
         check.expect(index == 0, "left the index \(index) in its output")
         var later = systemFontSource()
         check.expect(
-            rmd_font_state_add_font(state, &later, 17, nil, 0, nil, 0, identity, nil, 0, &index)
+            addSystemFont(state, &later, &index)
                 == RMD_OK
                 && index == 0,
             "kept the font it panicked on or refused the next one"
@@ -522,6 +522,16 @@ enum PanicChecks {
         return check.result
     }
 
+    /// Adds the font that `source` reads to `state` at 17 points, with no variations, features
+    /// or character set and the identity matrix.
+    private static func addSystemFont(
+        _ state: OpaquePointer?,
+        _ source: inout RmdFontSource,
+        _ index: inout UInt16
+    ) -> RmdStatus {
+        rmd_font_state_add_font(state, &source, 17, nil, 0, nil, 0, identity, nil, 0, false, &index)
+    }
+
     /// Returns a source that reads the tables of the system font through `CTFontCopyTable`, and
     /// whose context is a retained `CTFont`.
     private static func systemFontSource() -> RmdFontSource {
@@ -564,7 +574,7 @@ enum PanicChecks {
         var source = systemFontSource()
         var index: UInt16 = 99
         guard
-            rmd_font_state_add_font(state, &source, 17, nil, 0, nil, 0, identity, nil, 0, &index)
+            addSystemFont(state, &source, &index)
                 == RMD_OK,
             index == 0
         else {
