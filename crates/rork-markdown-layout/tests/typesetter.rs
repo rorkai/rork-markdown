@@ -1317,7 +1317,7 @@ fn style_runs_that_split_a_grapheme_cluster_are_invalid() -> Result<(), Box<dyn 
 }
 
 #[test]
-fn no_break_spaces_hang_but_tabs_and_narrow_no_break_spaces_count()
+fn no_break_spaces_hang_but_tabs_and_narrow_no_break_spaces_inside_a_word_count()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [TestFont::new(&[("abc", 500), ("\u{A0}\u{202F}\t", 500)]).instance()?];
     let ranges = |text: &str| {
@@ -1330,6 +1330,25 @@ fn no_break_spaces_hang_but_tabs_and_narrow_no_break_spaces_count()
     assert_eq!((first.left, first.right), (0.0, 10.0));
     assert_eq!(ranges("ab\u{202F}\u{202F}c")?, [(0, 2), (2, 2), (4, 1)]);
     assert_eq!(ranges("ab\t\tc")?, [(0, 2), (2, 1), (3, 1), (4, 1)]);
+    Ok(())
+}
+
+#[test]
+fn figure_and_narrow_no_break_spaces_hang_where_a_line_ends_at_a_break()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("abc", 500), (" \u{2007}\u{202F}", 500)]).instance()?];
+    for space in ['\u{2007}', '\u{202F}'] {
+        let ranges = |text: &str| {
+            laid_out(text, &one_run(text), &fonts, &width(12.0)).map(|groups| line_ranges(&groups))
+        };
+        let text = format!("ab{space}");
+        let groups = laid_out(&text, &one_run(&text), &fonts, &width(12.0))?;
+        assert_eq!(line_ranges(&groups), [(0, 3)]);
+        let first = groups[0].lines[0];
+        assert_eq!((first.left, first.right), (0.0, 10.0));
+        assert_eq!(ranges(&format!("ab{space} c"))?, [(0, 4), (4, 1)]);
+        assert_eq!(ranges(&format!("ab{space}c"))?, [(0, 2), (2, 2)]);
+    }
     Ok(())
 }
 
