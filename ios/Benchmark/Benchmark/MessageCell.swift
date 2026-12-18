@@ -13,6 +13,7 @@ final class MessageCell: UICollectionViewCell {
         super.init(frame: frame)
         surface.frame = contentView.bounds
         surface.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        surface.setsReplyWidth = false
         contentView.addSubview(surface)
     }
 

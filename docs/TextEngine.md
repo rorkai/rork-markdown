@@ -536,7 +536,7 @@ The part of this type that sizes rows exists now as SPI. `@_spi(TextEngine) impo
 
 ### Sizing rows
 
-A host sizes each row from its document's `height`, so no cell measures itself while it enters. A collection view of cells that size themselves ran 7 to 14 self-sizing passes in a frame where a cell entered, and those passes held up to 9.4 ms of the frame, as [Strips](#strips) describes.
+A host sizes each row from its document's `height`, so no cell measures itself while it enters. A collection view of cells that size themselves ran 7 to 14 self-sizing passes in a frame where a cell entered, and the longest main-thread turn of such a frame took 9.4 ms, as [Strips](#strips) describes.
 
 In UIKit, keep one document for each message in the data that outlives the cells. Create it with the row's width and a theme that `MarkdownTheme(environment:)` builds from an `EnvironmentValues()` with the trait collection's Dynamic Type size and Bold Text setting. A `UICollectionViewFlowLayout` asks its delegate for each row's size, so return the document's height there, rounded up to whole pixels as the surface rounds its own height. Each cell places its view by frame with an autoresizing mask, so Auto Layout adds no pass.
 

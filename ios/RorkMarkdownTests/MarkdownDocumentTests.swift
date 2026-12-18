@@ -73,6 +73,35 @@ func markdownViewMeasuresWithoutResizingTheDocument() async {
     #expect(narrow >= height && narrow < height + 1)
 }
 
+/// Returns the surfaces in a view's hierarchy, the view's own first.
+@MainActor
+private func surfaces(in view: UIView) -> [MarkdownSurfaceView] {
+    if let surface = view as? MarkdownSurfaceView {
+        return [surface]
+    }
+    return view.subviews.flatMap { surfaces(in: $0) }
+}
+
+@MainActor
+@Test("A Markdown view laid out at another width leaves its document's width to the host")
+func markdownViewLeavesDocumentWidthToTheHost() async throws {
+    let document = makeDocument(text: "# Plan\n\nA first step that wraps when the view is narrow")
+    await document.reply.layout.laidOut()
+    let width = document.width
+    let window = try makeWindow()
+    window.isHidden = false
+    let host = UIHostingController(rootView: Markdown(document))
+    host.view.frame = CGRect(x: 0, y: 0, width: width / 2, height: 400)
+    window.addSubview(host.view)
+
+    host.view.layoutIfNeeded()
+    let surface = try #require(surfaces(in: host.view).first)
+    surface.layoutIfNeeded()
+
+    #expect(surface.bounds.width < width)
+    #expect(document.width == width)
+}
+
 @MainActor
 @Test("A document's height is an estimate until its layout finishes")
 func documentHeightIsEstimatedUntilLaidOut() async {

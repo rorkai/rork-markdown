@@ -139,6 +139,7 @@ private struct MarkdownSurface: UIViewRepresentable {
 
     func updateUIView(_ view: MarkdownSurfaceView, context: Context) {
         let document = context.coordinator.update(content, environment: context.environment)
+        view.setsReplyWidth = !context.coordinator.showsHostDocument
         if view.reply !== document.layout {
             view.reply = document.layout
         }
@@ -171,6 +172,11 @@ private final class MarkdownSurfaceCoordinator {
 
     /// The document that a host keeps and the view shows, or `nil` when the view owns its reply.
     private var hostDocument: MarkdownDocument?
+
+    /// Whether the view shows a document that a host keeps, whose width the host sets.
+    var showsHostDocument: Bool {
+        hostDocument != nil
+    }
 
     /// Returns the height of the reply at a width that SwiftUI proposes, or `nil` before the view
     /// shows content.
