@@ -742,9 +742,9 @@ impl Font {
     ///   chunk.
     ///
     ///   A font reads at most four times as many header bytes as its `sbix` table holds, which
-    ///   only entries that overlap entries at other offsets reach. Past that, an image counts
-    ///   when it starts with its format's signature, so in such a table the answer for a glyph
-    ///   can depend on the glyphs that were asked about before it.
+    ///   only entries that overlap entries at other offsets reach. An image whose read would take
+    ///   the bytes read past that counts when it starts with its format's signature, so in such a
+    ///   table the answer for a glyph can depend on the glyphs that were asked about before it.
     /// - A `COLR` gradient counts only when the header of its color line can be read. A color line
     ///   without stops still counts, and Core Text draws nothing for it.
     /// - A `COLR` transform counts only when its whole matrix can be read.
@@ -1519,8 +1519,9 @@ struct ImageHeader {
 /// read again, at least twice as many as the last time. The reads at one offset so take fewer than
 /// four times as many bytes as its longest entry holds, and the reads in a table where no entry
 /// overlaps an entry at another offset fewer than four times as many as the table holds. Entries
-/// at different offsets that overlap can make the reads take more, so once the reads reach that
-/// bound, an entry that would need more is judged by the signature at its start alone.
+/// at different offsets that overlap can make the reads take more, so an entry whose read would
+/// take the bytes read past that bound is judged by the signature at its start alone, and a later
+/// entry whose read still fits is read.
 fn is_sbix_image(table: &[u8], kind: Tag, data: &[u8], images: &Mutex<ImageHeaders>) -> bool {
     let offset = data.as_ptr().addr().wrapping_sub(table.as_ptr().addr());
     let Some(rest) = table.get(offset..).filter(|rest| data.len() <= rest.len()) else {
@@ -1537,7 +1538,7 @@ fn is_sbix_image(table: &[u8], kind: Tag, data: &[u8], images: &Mutex<ImageHeade
         if total.saturating_add(read) > table.len().saturating_mul(4) {
             return has_sbix_signature(kind, data);
         }
-        *total += read;
+        *total = total.saturating_add(read);
         *header = ImageHeader {
             read,
             length: rest
