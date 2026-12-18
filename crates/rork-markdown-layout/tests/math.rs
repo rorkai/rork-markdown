@@ -1390,3 +1390,17 @@ fn text_in_a_script_falls_back_at_the_script_size() -> Result<(), String> {
         Err(format!("the text of the superscript takes {text:?}"))
     }
 }
+
+#[test]
+fn fallback_never_splits_a_grapheme_cluster() -> Result<(), String> {
+    let fonts = fonts()?;
+    for (tex, unsupported) in [("Ա\u{301}", Some(0..2)), ("\\operatorname{Ա\u{301}}", None)] {
+        let formula = Formula::parse(tex, Mode::Inline).map_err(|error| error.to_string())?;
+        match (fonts.lay_out(&formula, POINT_SIZE), unsupported) {
+            (Err(Error::Unsupported(range)), Some(expected)) if range == expected => {}
+            (Ok(_), None) => {}
+            (result, _) => return Err(format!("{tex} gives {result:?}")),
+        }
+    }
+    Ok(())
+}
