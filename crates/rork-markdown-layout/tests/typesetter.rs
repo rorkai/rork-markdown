@@ -3871,6 +3871,22 @@ fn a_font_that_covers_only_the_start_of_a_cluster_gives_way_to_the_first_cascade
 }
 
 #[test]
+fn a_mark_after_a_tab_takes_its_own_fallback_font() -> Result<(), Box<dyn std::error::Error>> {
+    let fonts = vec![
+        TestFont::new(&[("ab", 500)]).instance()?,
+        TestFont::new(&[("\t", 250)]).instance()?,
+        TestFont::new(&[("\u{301}", 0)]).instance()?,
+    ];
+    let picks = [("\t\u{301}", 1), ("\t", 1), ("\u{301}", 2)];
+    let mut provider = Provider::new(fonts, &picks, &[]);
+    assert_eq!(
+        provider.runs("a\t\u{301}b", &[(5, 0)])?,
+        [(0, 0, 1), (1, 1, 1), (2, 2, 1), (0, 3, 1)]
+    );
+    Ok(())
+}
+
+#[test]
 fn a_cluster_that_no_font_can_show_keeps_the_missing_glyph_of_its_run_font()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut provider = Provider::new(fallback_fonts()?, &[], &[]);

@@ -1156,7 +1156,7 @@ impl Typesetter {
         if !self.analysis.keeps_with_tab(tab_end) {
             return Ok(true);
         }
-        let marks_end = self.next_grapheme_boundary(tab_end, length);
+        let marks_end = self.next_cluster_end(tab_end, length);
         self.fits_through(text, fonts, start, marks_end, width)
     }
 
@@ -2103,7 +2103,7 @@ impl Typesetter {
         if word.content_end <= start {
             return Ok(self.allowed_end(word.end, length));
         }
-        let first = self.next_grapheme_boundary(start, word.content_end);
+        let first = self.next_cluster_end(start, word.content_end);
         self.candidates.clear();
         let mut scan = Scan::default();
         let mut content_end = start;
@@ -2129,14 +2129,14 @@ impl Typesetter {
             if offset >= word.content_end {
                 break;
             }
-            offset = self.next_grapheme_boundary(offset, word.content_end);
+            offset = self.next_cluster_end(offset, word.content_end);
         }
         let fitting = self.last_fitting(text, fonts, start, width)?;
         let mut end = fitting.unwrap_or_else(|| self.allowed_end(first, length));
         let content_end = self.content_end(text, start, end);
         let mut checks = 0;
         while end < word.end {
-            let next = self.next_grapheme_boundary(end, word.end);
+            let next = self.next_cluster_end(end, word.end);
             if !self.can_end_at(next) || !text[bytes(&(end..next))].chars().all(hangs) {
                 break;
             }
@@ -2188,15 +2188,23 @@ impl Typesetter {
             } else if self.ends_cluster(offset) {
                 break;
             } else {
-                offset = self.next_grapheme_boundary(offset, limit);
+                offset = self.next_cluster_end(offset, limit);
             }
         }
         offset
     }
 
+    /// Returns the first grapheme cluster boundary after `offset`, or `limit` when none comes
+    /// before it.
+    fn next_grapheme_boundary(&self, offset: u32, limit: u32) -> u32 {
+        (offset + 1..limit)
+            .find(|&offset| self.analysis.is_grapheme_boundary(offset))
+            .unwrap_or(limit)
+    }
+
     /// Returns the first grapheme cluster boundary after `offset` that [`Self::ends_cluster`]
     /// lets a line end at, or `limit` when none comes before it.
-    fn next_grapheme_boundary(&self, offset: u32, limit: u32) -> u32 {
+    fn next_cluster_end(&self, offset: u32, limit: u32) -> u32 {
         (offset + 1..limit)
             .find(|&offset| self.ends_cluster(offset))
             .unwrap_or(limit)
