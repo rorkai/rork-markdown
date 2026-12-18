@@ -670,8 +670,9 @@ enum AfterTab {
 }
 
 impl AfterTab {
-    /// Returns what comes right before the character after `character`, whose class is
-    /// `resolved`, when this comes right before `character`.
+    /// Returns how the last tab bears on the break before the next character once `character`,
+    /// whose class is `resolved`, follows. A tab starts the state, a mark or U+200D that UAX #14
+    /// keeps with the tab carries it on, and any other character ends it.
     fn then(self, character: char, resolved: LineBreak) -> Self {
         match (self, resolved) {
             _ if character == '\t' => Self::Tab,
