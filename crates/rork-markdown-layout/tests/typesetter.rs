@@ -1217,6 +1217,9 @@ fn layout_takes_time_linear_in_the_number_of_lines() -> Result<(), Box<dyn std::
     assert_linear(&spaced, 5.0, 1_000, |count| {
         format!("{}\u{A0}b", "a".repeat(count))
     })?;
+    assert_linear(&spaced, 40.0, 1_000, |count| {
+        format!("a {}{}b", "\u{200D}".repeat(count), "\u{A0}".repeat(count))
+    })?;
     Ok(())
 }
 
@@ -1391,12 +1394,16 @@ fn figure_and_narrow_no_break_spaces_hang_where_a_line_ends_at_a_break()
 /// ends it between grapheme clusters, and hangs the spaces before that end as at a break. In
 /// Arial at 17 points and 60 points wide, `"aaaa\u{A0}bbbbbbbbbbbb"` ends its first line after
 /// the no-break space though a `b` still fits, and `"aaaa\u{2007}\u{A0}bbbbbbbbbbbb"` hangs both
-/// spaces there, as on macOS 27.0.1 (2026-12-18). At 20 points wide, `"aa\u{AD}\u{2007}\u{A0}b"`
-/// ends its first line at the soft hyphen, whose hyphen alone keeps it from fitting.
+/// spaces there, as on macOS 27.0.1 (2026-12-18). When that no-break space comes after a soft
+/// hyphen up to which the line fits, but not with the hyphen drawn there, the line breaks between
+/// grapheme clusters instead, and no space hangs at its end. At 20 points wide,
+/// `"aa\u{AD}\u{2007}\u{A0}b"` ends its first line at the soft hyphen, and at 26 points wide
+/// `"a\u{A0}b\u{AD}\u{A0}c"` does too, while at 29 points it ends that line after the second
+/// no-break space. At 26 points wide, `"a\u{A0}b\u{AD}a"` ends it after the first one.
 #[test]
 fn a_line_that_no_break_opportunity_fits_ends_after_a_no_break_space()
 -> Result<(), Box<dyn std::error::Error>> {
-    let fonts = [TestFont::new(&[("ab\u{2010}", 500), ("\u{A0}\u{2007}", 250)]).instance()?];
+    let fonts = [TestFont::new(&[("abc\u{2010}", 500), ("\u{A0}\u{2007}", 250)]).instance()?];
     let ranges = |text: &str, line_width: f32| {
         laid_out(text, &one_run(text), &fonts, &width(line_width))
             .map(|groups| line_ranges(&groups))
@@ -1407,6 +1414,9 @@ fn a_line_that_no_break_opportunity_fits_ends_after_a_no_break_space()
         [(0, 4), (4, 2), (6, 2), (8, 1)]
     );
     assert_eq!(ranges("aa\u{AD}\u{2007}\u{A0}b", 12.0)?, [(0, 3), (3, 3)]);
+    assert_eq!(ranges("a\u{A0}b\u{AD}\u{A0}c", 13.0)?, [(0, 4), (4, 2)]);
+    assert_eq!(ranges("a\u{A0}b\u{AD}\u{A0}c", 16.0)?, [(0, 5), (5, 1)]);
+    assert_eq!(ranges("a\u{A0}b\u{AD}a", 13.0)?, [(0, 2), (2, 3)]);
     Ok(())
 }
 
