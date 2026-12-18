@@ -1,5 +1,5 @@
-//! The text of `\text` and its relatives, which the fonts of the paragraph around the formula set
-//! as a line of text.
+//! The text of `\text` and its relatives, and the characters that the math font lacks, which the
+//! fonts of the paragraph around the formula set as a line of text.
 
 use std::mem;
 use std::ops::Range;
@@ -50,18 +50,61 @@ impl Typesetter<'_> {
                 }
                 TextRun::Undefined(range) => self.error(range.clone(), style)?,
             };
-            let paragraph = self.paragraph(&characters, &mut runs, source, style.size())?;
-            append(&mut row, paragraph);
-            append(&mut row, inner);
+            let scale = self.text_scale(style.size());
+            row.append(self.paragraph(&characters, &mut runs, source, scale)?);
+            row.append(inner);
             characters.clear();
             runs.clear();
         }
-        let paragraph = self.paragraph(&characters, &mut runs, source, style.size())?;
-        append(&mut row, paragraph);
+        let scale = self.text_scale(style.size());
+        row.append(self.paragraph(&characters, &mut runs, source, scale)?);
         Ok(row)
     }
 
-    /// Lays out `text`, whose style runs are `runs`, as a paragraph on one line at `size`, in a
+    /// Typesets `text`, whose characters the math font has no glyphs for, in the regular text
+    /// font at the math font's point size in `size`, as a browser falls back from the math font
+    /// for the characters of a token element. A cluster that the text font cannot show either
+    /// takes the font that fallback gives it. The glyphs show `source`, in the error style when
+    /// `error` is set.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::paragraph`].
+    pub(super) fn fallback_text(
+        &mut self,
+        text: &str,
+        source: &Range<usize>,
+        size: MathSize,
+        error: bool,
+    ) -> Result<MathBox, Error> {
+        let font = self.text_fonts.regular;
+        let points = narrow(self.points(size));
+        let scale = self
+            .fallback
+            .provider
+            .fonts()
+            .get(usize::from(font))
+            .map(|instance| points / instance.point_size);
+        let mut runs = vec![StyleRun {
+            range: 0..offset(text)?,
+            font,
+            style: 0,
+        }];
+        let mut characters = self.paragraph(text, &mut runs, source, scale)?;
+        for placed in &mut characters.glyphs {
+            placed.glyph.error = error;
+        }
+        Ok(characters)
+    }
+
+    /// Returns the share of the text fonts' point sizes that text in `size` sets at, the share
+    /// that the math font scales a script by, or `None` for text style.
+    fn text_scale(&self, size: MathSize) -> Option<f32> {
+        (size != MathSize::Text).then(|| narrow(self.font.scale_down(size)))
+    }
+
+    /// Lays out `text`, whose style runs are `runs`, as a paragraph on one line with the
+    /// provider's fonts at `scale` of their point sizes, or at their own sizes for `None`, in a
     /// box whose glyphs show `source`.
     ///
     /// A grapheme cluster that two runs share takes the font of its first character, as a mark
@@ -76,7 +119,7 @@ impl Typesetter<'_> {
         text: &str,
         runs: &mut Vec<StyleRun>,
         source: &Range<usize>,
-        size: MathSize,
+        scale: Option<f32>,
     ) -> Result<MathBox, Error> {
         if text.is_empty() {
             return Ok(MathBox::default());
@@ -92,19 +135,10 @@ impl Typesetter<'_> {
             ..ParagraphStyle::default()
         };
         let mut line_groups = mem::take(&mut self.line_groups);
-        let (laid_out, scaled_fonts) = if size == MathSize::Text {
-            let laid_out = self.paragraphs.lay_out_runs(
-                text,
-                runs,
-                &mut self.fallback,
-                &style,
-                &mut line_groups,
-            );
-            (laid_out, None)
-        } else {
+        let (laid_out, scaled_fonts) = if let Some(scale) = scale {
             let mut scaled = Scaled {
                 provider: &mut *self.fallback.provider,
-                scale: narrow(self.font.scale_down(size)),
+                scale,
                 fonts: Vec::new(),
             };
             scaled.update();
@@ -117,6 +151,15 @@ impl Typesetter<'_> {
                 self.paragraphs
                     .lay_out_runs(text, runs, &mut fallback, &style, &mut line_groups);
             (laid_out, Some(scaled.fonts))
+        } else {
+            let laid_out = self.paragraphs.lay_out_runs(
+                text,
+                runs,
+                &mut self.fallback,
+                &style,
+                &mut line_groups,
+            );
+            (laid_out, None)
         };
         let paragraph = laid_out.map_err(Error::Text).and_then(|()| {
             self.produce(line_groups.iter().map(|group| group.glyphs.len()).sum())?;
@@ -200,13 +243,6 @@ impl FallbackProvider for Scaled<'_> {
 /// Returns the length of `text` as an offset of a style run.
 fn offset(text: &str) -> Result<u32, Error> {
     u32::try_from(text.len()).map_err(|_| Error::TooLarge)
-}
-
-/// Appends `other` to the right of `row`.
-fn append(row: &mut MathBox, other: MathBox) {
-    let x = row.width;
-    row.width += other.width;
-    row.place(other, x, 0.0);
 }
 
 /// Returns the box of the paragraph of `text` with the style runs `runs` that `line_groups` lay

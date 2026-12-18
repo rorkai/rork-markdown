@@ -8,8 +8,8 @@ use rork_markdown_math::{Accent, Atom, Class, MathList, Position, Symbol};
 
 use super::stretch::Fit;
 use super::{Feature, MathStyle, Typesetter, lone_character};
+use crate::math::Error;
 use crate::math::boxes::MathBox;
-use crate::math::{Error, GlyphFont};
 
 /// The glyph that draws an accent.
 struct Mark {
@@ -129,8 +129,7 @@ impl Typesetter<'_> {
     fn attachment(&self, accentee: &MathBox, position: Position) -> f64 {
         if position == Position::Over
             && accentee.is_character
-            && let [placed] = accentee.glyphs.as_slice()
-            && placed.glyph.font == GlyphFont::Math
+            && let Some(placed) = accentee.math_glyph()
             && let Some(attachment) = self.font.top_accent_attachment(placed.glyph.id)
         {
             let points = f64::from(placed.glyph.point_size);
@@ -244,6 +243,12 @@ impl Typesetter<'_> {
     /// character map when that one grows, because an `ssty` alternate can lack the construction
     /// of its character, as that of U+20D7 does in STIX Two Math. An arrow over a script then
     /// still covers its base, as amsmath's arrow fill does in every style.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Unsupported`] with `range` when the math font lacks `character`, which
+    /// then does not fall back to the text font as other characters do, because the accent
+    /// needs the `MATH` table's attachment point and construction of its glyph.
     pub(super) fn mark_glyph(
         &mut self,
         character: char,
@@ -252,6 +257,9 @@ impl Typesetter<'_> {
         range: &Range<usize>,
         style: MathStyle,
     ) -> Result<MathBox, Error> {
+        if self.font.font().glyph(character).is_none() {
+            return Err(Error::Unsupported(range.clone()));
+        }
         let mut text = String::new();
         text.push(character);
         let shaped = self.character(&text, range.clone(), style.size(), feature)?;

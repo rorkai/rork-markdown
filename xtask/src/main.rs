@@ -102,7 +102,10 @@ Options:
   --bold-italic-text-font <font>
                             Set the text of formulas in these OpenType files, at nine tenths of
                             the formula's size, for fuzz-math, math-references and math-svg.
-                            Text in a style that no option names takes the math font.";
+                            Text in a style that no option names takes the math font.
+  --fallback-font <font>    Set a cluster that neither the math font nor the text font can show
+                            in this OpenType file, for the same commands. Without it, such a
+                            cluster takes the math font's missing glyph.";
 
 struct Arguments {
     command: String,
@@ -133,6 +136,7 @@ impl Arguments {
                     | "--bold-text-font"
                     | "--italic-text-font"
                     | "--bold-italic-text-font"
+                    | "--fallback-font"
             ) {
                 options.insert(argument, arguments.next()?);
             } else {
