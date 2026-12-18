@@ -51,10 +51,8 @@ package final class StripLayer: CALayer {
     }
 
     package override init(layer: Any) {
-        let source = layer as? StripLayer
-        drawing = Mutex(source?.drawing.withLock { $0 } ?? Drawing())
+        drawing = Mutex((layer as? StripLayer)?.drawing.withLock { $0 } ?? Drawing())
         super.init(layer: layer)
-        signature = source?.signature
     }
 
     package required init?(coder: NSCoder) {
