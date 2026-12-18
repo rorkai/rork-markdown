@@ -2760,6 +2760,27 @@ fn a_tab_takes_a_stop_again_when_negative_advances_move_the_pen_back_before_it()
 }
 
 #[test]
+fn right_to_left_text_that_fills_its_room_up_to_rounding_starts_at_a_left_aligned_stop()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("b", 593), ("e", 537), ("a", 537), ("r", 333)]).instance()?];
+    let text = format!("\t{}", "bear".repeat(33));
+    let stop = [TabStop {
+        location: 660.0,
+        alignment: TabAlignment::Left,
+    }];
+    let style = ParagraphStyle {
+        tab_stops: &stop,
+        default_tab_interval: 0.0,
+        ..right_to_left(760.0)
+    };
+    assert_eq!(
+        line_ranges(&laid_out(&text, &one_run(&text), &fonts, &style)?),
+        [(0, 1), (1, 132)]
+    );
+    Ok(())
+}
+
+#[test]
 fn a_tab_takes_a_stop_of_the_interval_that_lies_past_the_pen_by_more_than_rounding()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [latin_and_hebrew()?];

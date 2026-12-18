@@ -230,16 +230,17 @@
 //! draws them. In a right-to-left paragraph, the text after the line's last tab then runs on past
 //! the line, as far as the text from the start of the line fits the width while tabs advance by
 //! nothing, which matters when the stop of that tab aligns left. A line that does not fit that way
-//! still fits if it starts the text or follows a character that ends a line, ends the text or at
-//! such a character, and fits with each tab stop measured from the left edge of the width instead
-//! of the left edge of its box and without the thousandth of a point that content can otherwise
-//! reach past the width, as observed on macOS 27.0.1 (2026-12-18). In a right-to-left paragraph,
-//! that second step also counts all of the text after the line's last tab, whitespace included. A
-//! tab past the last stop where the line draws it still ends the line. Either way, the line can
-//! keep a tab whose stop lies past the width, and its content can come out wider than the width or
-//! reach past its box once its tabs move to their stops. The layout takes the second step before it
-//! looks for any other end of such a line, so a line that fits that way holds all of that text
-//! however many shorter ends do not fit.
+//! gets a second check only when it starts the text or follows a character that ends a line, and
+//! also ends the text or at such a character. In that check, the line fits when its content reaches
+//! no further than the width with each tab stop measured from the left edge of the width rather
+//! than of its box, and without the thousandth of a point that content can otherwise reach past the
+//! width, as observed on macOS 27.0.1 (2026-12-18). In a right-to-left paragraph, that second step
+//! also counts all of the text after the line's last tab, whitespace included. A tab past the last
+//! stop where the line draws it still ends the line. Either way, the line can keep a tab whose stop
+//! lies past the width, and its content can come out wider than the width or reach past its box
+//! once its tabs move to their stops. The layout takes the second step before it looks for any
+//! other end of such a line, so a line that fits that way holds all of that text however many
+//! shorter ends do not fit.
 //!
 //! The tabs and whitespace at the end of a line's content move the pen no further than the width
 //! together, and unlike the whitespace that hangs, they count toward the width of the line. A line
@@ -4047,7 +4048,11 @@ const INTERVAL_TOLERANCE: f64 = 1.0 / 65_536.0;
 /// How much less than the room up to a tab stop the text after a right-to-left tab can advance
 /// and still fill that room exactly, which covers the rounding of its glyph advances. TextKit 2
 /// ends that text at the stop when 1/1024 point is left over, but not when the rounding of the
-/// advances leaves a millionth of a point.
+/// advances leaves a millionth of a point. As with [`INTERVAL_TOLERANCE`], the tolerance grows to
+/// `f32::EPSILON` times the text's advance when that is more. In Helvetica Neue at 10 points, 33
+/// copies of `bear` fill 660 points exactly in TextKit 2, which starts them at a left-aligned stop
+/// at 660 and breaks the line after the tab at a width of 760, as observed on macOS 27.0.1
+/// (2026-12-18).
 const FILL_TOLERANCE: f64 = 1.0 / 65_536.0;
 
 /// The most UTF-16 code units that the text after a line can hold for TextKit 2's push-out to
@@ -5093,7 +5098,8 @@ fn tab_advance(
 ) -> Option<f64> {
     let (stop, alignment) = tabs.next(pen, field)?;
     let advance = stop - pen;
-    if right_to_left && alignment == TabAlignment::Left && following + FILL_TOLERANCE < advance {
+    let rounding = FILL_TOLERANCE.max(following.abs() * f64::from(f32::EPSILON));
+    if right_to_left && alignment == TabAlignment::Left && following + rounding < advance {
         Some(advance - following)
     } else {
         Some(advance)
