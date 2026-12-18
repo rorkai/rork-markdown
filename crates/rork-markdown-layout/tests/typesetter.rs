@@ -1623,7 +1623,7 @@ fn a_leading_mark_moves_when_the_font_replaces_a_mark_after_it()
     .instance()?];
     assert_eq!(
         placements("\u{301}\u{323}\u{F7F}a", &fonts)?,
-        [(11.0, vec![(1, 3.0), (2, 3.0), (4, 3.0), (5, 3.0), (3, 6.0)])]
+        [(11.0, vec![(2, 3.0), (1, 3.0), (4, 3.0), (5, 3.0), (3, 6.0)])]
     );
     let both = bytes(&[
         &2_u16.to_be_bytes(),
@@ -1993,11 +1993,18 @@ fn a_leading_cluster_keeps_the_text_order_in_a_left_to_right_line()
         placements("\u{6E3}\u{200D}1", &hidden)?,
         [(9.0, vec![(1, 4.0), (2, 4.0), (3, 4.0)])]
     );
+    Ok(())
+}
+
+#[test]
+fn a_leading_cluster_of_a_left_to_right_script_goes_back_in_the_text_order()
+-> Result<(), Box<dyn std::error::Error>> {
     let latin = [TestFont::new(&[
         ("\u{340}", 0),
         ("\u{300}", 200),
         ("\u{326}", 200),
         ("a", 500),
+        (" ", 250),
     ])
     .outline(1, (-300, -100), (500, 700))
     .table(*b"GDEF", base_glyph(3))
@@ -2005,6 +2012,58 @@ fn a_leading_cluster_keeps_the_text_order_in_a_left_to_right_line()
     assert_eq!(
         placements("\u{340}\u{326}a", &latin)?,
         [(10.0, vec![(2, 0.0), (3, 0.0), (4, 5.0)])]
+    );
+    assert_eq!(
+        placements("\u{34F}\u{340}\u{326}a", &latin)?,
+        [(10.0, vec![(5, 0.0), (2, 0.0), (3, 0.0), (4, 5.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_glyph_that_belongs_to_no_character_takes_the_place_that_its_characters_left()
+-> Result<(), Box<dyn std::error::Error>> {
+    let anchored = [TestFont::new(&[
+        ("\u{6DB}", 300),
+        ("\u{64B}", 0),
+        ("\u{651}", 0),
+        ("x", 0),
+        (" ", 250),
+        ("a", 500),
+    ])
+    .table(*b"GSUB", ligature(3, 2, 4))
+    .table(*b"GDEF", base_glyph(6))
+    .table(*b"GPOS", kerning(6, 6, -100))
+    .instance()?];
+    assert_eq!(
+        placements("\u{6DB}\u{200D}\u{64B}\u{651}\u{6DB}a", &anchored)?,
+        [(11.0, vec![(1, 0.0), (5, 3.0), (4, 3.0), (1, 3.0), (6, 6.0)])]
+    );
+    assert_eq!(
+        placements(
+            "\u{6DB}\u{64B}\u{651}\u{34F}\u{6DB}\u{64B}\u{651}a",
+            &anchored
+        )?,
+        [(
+            11.0,
+            vec![(1, 0.0), (4, 3.0), (5, 3.0), (1, 3.0), (4, 6.0), (6, 6.0)]
+        )]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_leading_cluster_keeps_an_order_that_the_font_chose() -> Result<(), Box<dyn std::error::Error>>
+{
+    let fonts = [
+        TestFont::new(&[("\u{323}", 0), ("\u{301}", 200), ("a", 500)])
+            .outline(1, (-300, -100), (500, 700))
+            .table(*b"morx", rearranging())
+            .instance()?,
+    ];
+    assert_eq!(
+        placements("\u{323}\u{301}a", &fonts)?,
+        [(8.0, vec![(2, 1.0), (1, 3.0), (3, 3.0)])]
     );
     Ok(())
 }
@@ -2055,6 +2114,18 @@ fn a_mark_whose_glyph_is_a_base_keeps_its_advance_after_a_leading_mark()
     assert_eq!(
         placements("\u{30F}\u{300}\u{340}a", &decomposing)?,
         [(10.0, vec![(1, 3.0), (3, 3.0), (3, 5.0), (4, 5.0)])]
+    );
+    let classed = [TestFont::new(&[
+        ("\u{340}", 200),
+        ("\u{300}", 200),
+        ("\u{301}", 0),
+        ("a", 500),
+    ])
+    .table(*b"GDEF", base_glyph(1))
+    .instance()?];
+    assert_eq!(
+        placements("\u{340}\u{301}a", &classed)?,
+        [(7.0, vec![(2, 0.0), (3, 2.0), (4, 2.0)])]
     );
     Ok(())
 }
