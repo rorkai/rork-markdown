@@ -121,6 +121,37 @@ package final class ReplyDocument {
         showModel(changes)
     }
 
+    /// The newest text, including text that waits for a parse off the main actor to end.
+    package var latestText: String {
+        textAfterParse?.text ?? text
+    }
+
+    /// Adds text to the end of an open reply, and reads only the added text.
+    ///
+    /// The reply keeps the only copy of its text, so an append costs time that grows with the
+    /// added text, not with the reply. After a complete reply, or before the first text, the
+    /// whole text is read again, as ``update(text:isComplete:)`` reads it.
+    ///
+    /// - Parameter added: The text to add.
+    package func append(_ added: String) {
+        guard !added.isEmpty else {
+            return
+        }
+        if textAfterParse != nil {
+            textAfterParse?.text.append(added)
+            textAfterParse?.isComplete = false
+            return
+        }
+        guard !isComplete, !text.isEmpty else {
+            update(text: text + added, isComplete: false)
+            return
+        }
+        consumer.append(added)
+        let changes = deliver { parser throws(CoreParser.Failure) in try parser.append(added[...]) }
+        text.append(added)
+        showModel(changes)
+    }
+
     /// Parses a whole text with a new parser off the main actor, and shows it once it is ready.
     ///
     /// The layout keeps a height estimated from the text meanwhile. Text that arrives before the

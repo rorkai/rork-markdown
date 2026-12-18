@@ -50,8 +50,7 @@ import UIKit
 /// that a change moves the text at the top of the visible area, so the text the reader sees stays
 /// where it is.
 public struct Markdown: View {
-    private let text: String
-    private let isComplete: Bool
+    private let content: MarkdownContent
 
     /// Creates a view that shows Markdown text.
     ///
@@ -61,13 +60,26 @@ public struct Markdown: View {
     ///     the end of the text, where later text may change what the syntax means. Pass `true`
     ///     once the text stops growing, and the view shows what a parse of the whole text gives.
     public init(_ text: String, isComplete: Bool = true) {
-        self.text = text
-        self.isComplete = isComplete
+        content = .text(text, isComplete: isComplete)
+    }
+
+    /// Creates a view that shows a document that a host keeps.
+    ///
+    /// The document's text, theme and width decide its layout, so the view ignores the font and
+    /// the styles of its environment and shows the text as the document laid it out. Give the view
+    /// the width that the document has. The environment's code highlighter, code block renderers,
+    /// selection setting and `openURL` action apply as they do for a view that takes text. The
+    /// views that show one document share its highlighter and renderers, so give them the same
+    /// ones.
+    ///
+    /// - Parameter document: The document to show.
+    @_spi(TextEngine) public init(_ document: MarkdownDocument) {
+        content = .document(document)
     }
 
     /// The view that draws the text.
     public var body: some View {
-        MarkdownSurface(text: text, isComplete: isComplete)
+        MarkdownSurface(content: content)
     }
 
     /// Whether Markdown views created from now on draw their text with Metal.
@@ -99,10 +111,18 @@ public struct Markdown: View {
     }
 }
 
+/// What a ``Markdown`` view shows.
+private enum MarkdownContent {
+    /// Text that the view parses and lays out with the style of its environment.
+    case text(String, isComplete: Bool)
+
+    /// A document that a host keeps, laid out with the document's theme.
+    case document(MarkdownDocument)
+}
+
 /// The UIKit view that draws a ``Markdown`` view's text.
 private struct MarkdownSurface: UIViewRepresentable {
-    let text: String
-    let isComplete: Bool
+    let content: MarkdownContent
 
     func makeCoordinator() -> MarkdownSurfaceCoordinator {
         MarkdownSurfaceCoordinator()
@@ -118,11 +138,8 @@ private struct MarkdownSurface: UIViewRepresentable {
     }
 
     func updateUIView(_ view: MarkdownSurfaceView, context: Context) {
-        let document = context.coordinator.update(
-            text: text,
-            isComplete: isComplete,
-            environment: context.environment
-        )
+        let document = context.coordinator.update(content, environment: context.environment)
+        view.setsReplyWidth = !context.coordinator.showsHostDocument
         if view.reply !== document.layout {
             view.reply = document.layout
         }
@@ -136,11 +153,10 @@ private struct MarkdownSurface: UIViewRepresentable {
         context: Context
     ) -> CGSize? {
         guard let width = proposal.width, width.isFinite, width > 0,
-            let layout = context.coordinator.document?.layout
+            let height = context.coordinator.height(forProposedWidth: width)
         else {
             return nil
         }
-        let height = layout.height(forProposedWidth: width)
         let scale = max(1, context.environment.displayScale)
         return CGSize(width: width, height: (height * scale).rounded(.up) / scale)
     }
@@ -154,13 +170,58 @@ private final class MarkdownSurfaceCoordinator {
     private var style: SharedLayoutStyle?
     private var openURL: OpenURLAction?
 
+    /// The document that a host keeps and the view shows, or `nil` when the view owns its reply.
+    private var hostDocument: MarkdownDocument?
+
+    /// Whether the view shows a document that a host keeps, whose width the host sets.
+    var showsHostDocument: Bool {
+        hostDocument != nil
+    }
+
+    /// Returns the height of the reply at a width that SwiftUI proposes, or `nil` before the view
+    /// shows content.
+    ///
+    /// A host's document keeps the width that the host gave it, so the view reports the
+    /// document's height for every proposal and never lays the document out at another width.
+    ///
+    /// - Parameter width: The proposed width in points.
+    /// - Returns: The height in points.
+    func height(forProposedWidth width: CGFloat) -> CGFloat? {
+        if let hostDocument {
+            return hostDocument.height
+        }
+        return document?.layout.height(forProposedWidth: width)
+    }
+
+    /// Shows new content and returns the reply that holds it.
+    func update(_ content: MarkdownContent, environment: EnvironmentValues) -> ReplyDocument {
+        openURL = environment.openURL
+        let document: ReplyDocument
+        switch content {
+        case .document(let hostDocument):
+            self.hostDocument = hostDocument
+            document = hostDocument.reply
+            self.document = document
+            inputs = nil
+            style = nil
+            document.layout.codeHighlighter = environment.markdownCodeHighlighter
+            document.layout.codeBlockRenderers = environment.markdownCodeBlockRenderers
+        case .text(let text, let isComplete):
+            if hostDocument != nil {
+                hostDocument = nil
+                self.document = nil
+            }
+            document = update(text: text, isComplete: isComplete, environment: environment)
+        }
+        return document
+    }
+
     /// Shows new text, after it lays the reply out again if the environment changed its style.
-    func update(
+    private func update(
         text: String,
         isComplete: Bool,
         environment: EnvironmentValues
     ) -> ReplyDocument {
-        openURL = environment.openURL
         let inputs = MarkdownStyleInputs(environment)
         let document: ReplyDocument
         if let current = self.document, inputs == self.inputs {
