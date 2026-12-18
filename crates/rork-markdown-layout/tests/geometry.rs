@@ -680,6 +680,20 @@ fn whitespace_that_hangs_past_the_width_keeps_its_carets_at_the_width() {
 }
 
 #[test]
+fn a_figure_space_that_hangs_past_the_width_keeps_its_caret_at_the_width() {
+    let text = utf16("ab\u{2007}");
+    for (right, caret) in [(20.0, 25.0), (30.0, 30.0)] {
+        let mut groups = contents(vec![line(0..3, 0.0, vec![run(0..3, false, 0.0, 10.0)])]);
+        groups.lines[0].right = right;
+        let bytes = bytes(vec![groups]);
+        let groups = readers(&bytes);
+        let geometry = Geometry::from_display_list(groups.as_slice(), &text, 25.0);
+
+        assert_eq!(caret_x(&geometry, upstream(3)), Some((caret, 0.0)));
+    }
+}
+
+#[test]
 fn a_range_whose_ends_lie_inside_one_grapheme_cluster_is_empty() {
     let text = utf16("e\u{301}x");
     let bytes = bytes(vec![contents(vec![line(
