@@ -1,17 +1,21 @@
 //! Measures where a browser draws the glyphs of formulas that the math crate writes as MathML, as
 //! `make math-references` does.
 //!
-//! The run serves one page and the math font from a local HTTP server, starts the browser on the
-//! page and waits for the page to send back its measurements. The page renders each formula with
-//! the font at 1,000 points, so a layout unit of the browser is far below the precision that the
-//! file keeps. A display formula renders inline in display style, which leaves its baseline on
-//! the line of a marker that measures it.
+//! The run serves one page, the math font and the faces of the text font from a local HTTP
+//! server, starts the browser on the page and waits for the page to send back its measurements.
+//! The page renders each formula with the math font at 1,000 points, so a layout unit of the
+//! browser is far below the precision that the file keeps. A display formula renders inline in
+//! display style, which leaves its baseline on the line of a marker that measures it. The text of
+//! each `mtext` outside an `merror` sits in a `span` in the text font at nine tenths of the size
+//! of the `mtext`, so it takes the size of the paragraph's text scaled down in a script as the
+//! math font is, as the math module sets it.
 //!
 //! The file that the run writes starts with the browser's user agent. Each formula follows as its
 //! line of the formula list, then a `box` line with the width, height and depth of the `math`
 //! element. Each token element that draws characters, such as an `mi` or an `mo`, follows with a
 //! `glyph` line for each of its characters and then an `ink` line. A `glyph` line holds the
-//! character's code point, the x of its origin from the left edge of the box and its font size.
+//! character's code point, the x of its origin from the left edge of the box and the font size of
+//! the element that holds its text.
 //! The origin of a token's only character is the left of the token's box after its leading space,
 //! which for a combining mark that WebKit fits to its ink is the left of the ink. The leading space
 //! is an operator's `lspace` when the browser draws that space inside the box, as WebKit and Gecko
@@ -47,6 +51,8 @@ use std::{fs, thread};
 use read_fonts::tables::math::MathConstant;
 use read_fonts::{FontRef, TableProvider as _};
 use rork_markdown_math::{Formula, Mode};
+
+use crate::math_font::{TEXT_FONT_OPTIONS, TEXT_SCALE};
 
 /// How long the browser has to load the page and send its measurements.
 const TIMEOUT: Duration = Duration::from_secs(120);
@@ -240,6 +246,7 @@ const measure = () => {
       const size = parseFloat(getComputedStyle(token).fontSize);
       const ink = token.getBoundingClientRect();
       for (const { node, offset, end, code } of found) {
+        const characterSize = parseFloat(getComputedStyle(node.parentElement).fontSize);
         let x = ink.left + leading(token, size);
         if (found.length > 1) {
           const range = document.createRange();
@@ -248,14 +255,23 @@ const measure = () => {
           x = range.getBoundingClientRect().left;
         }
         const name = 'U+' + code.toString(16).toUpperCase().padStart(4, '0');
-        lines.push('glyph ' + name + ' ' + number(x - box.left) + ' ' + number(size));
+        lines.push('glyph ' + name + ' ' + number(x - box.left) + ' ' + number(characterSize));
       }
       lines.push('ink ' + number(ink.top - baseline) + ' ' + number(ink.bottom - baseline));
     }
     rules(math, box, baseline);
   }
 };
-document.fonts.load('1em PinnedMath')
+for (const token of document.querySelectorAll(':not(merror) > mtext')) {
+  const span = document.createElement('span');
+  span.className = 'text';
+  span.append(...token.childNodes);
+  token.append(span);
+}
+Promise.all(
+  ['1em PinnedMath', '1em PinnedText', 'bold 1em PinnedText', 'italic 1em PinnedText',
+    'bold italic 1em PinnedText'].map((font) => document.fonts.load(font)),
+)
   .then(() => document.fonts.ready)
   .then(measure)
   .catch((error) => lines.push('error ' + error))
@@ -271,6 +287,13 @@ pub fn run(options: &HashMap<String, String>, arguments: &[String]) -> Result<u8
     else {
         return Err(crate::USAGE.to_owned());
     };
+    let text_fonts = TEXT_FONT_OPTIONS
+        .iter()
+        .map(|option| {
+            let path = options.get(*option).unwrap_or(font);
+            fs::read(path).map_err(|error| format!("{path} cannot be read: {error}"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     if browser.is_empty() {
         return Err(crate::USAGE.to_owned());
     }
@@ -280,7 +303,7 @@ pub fn run(options: &HashMap<String, String>, arguments: &[String]) -> Result<u8
     let font = fs::read(font).map_err(|error| format!("{font} cannot be read: {error}"))?;
     let constants = constants(&font)?;
     let page = page(&formulas, &constants)?;
-    let lines = measure(&page, &font, browser)?;
+    let lines = measure(&page, &font, &text_fonts, browser)?;
     let measurements = reference(&formulas, &lines)?;
     fs::write(output, measurements)
         .map_err(|error| format!("{output} cannot be written: {error}"))?;
@@ -314,10 +337,19 @@ fn page(formulas: &[(&str, Mode, &str)], constants: &str) -> Result<String, Stri
     let mut page = String::from(concat!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><style>",
         "@font-face{font-family:PinnedMath;src:url(/font.otf)}",
+        "@font-face{font-family:PinnedText;src:url(/text-0.otf)}",
+        "@font-face{font-family:PinnedText;font-weight:bold;src:url(/text-1.otf)}",
+        "@font-face{font-family:PinnedText;font-style:italic;src:url(/text-2.otf)}",
+        "@font-face{font-family:PinnedText;font-weight:bold;font-style:italic;src:url(/text-3.otf)}",
         "body{margin:0;font:1000pt/1.5 PinnedMath}p{margin:0;white-space:nowrap}",
         "math{font-family:PinnedMath}merror{border:none}.baseline{display:inline-block;width:0;height:0}",
-        "</style></head><body>",
+        ":not(merror)>mtext{font-family:PinnedText}",
     ));
+    write!(
+        page,
+        ".text{{font-size:{TEXT_SCALE}em}}</style></head><body>"
+    )
+    .map_err(|error| error.to_string())?;
     for (index, (line, mode, tex)) in formulas.iter().enumerate() {
         let formula = Formula::parse(tex, *mode)
             .map_err(|error| format!("{line} cannot be read: {error}"))?;
@@ -367,8 +399,14 @@ fn constants(font: &[u8]) -> Result<String, String> {
     ))
 }
 
-/// Serves the page and the font to the browser and returns the lines that the page sends back.
-fn measure(page: &str, font: &[u8], browser: &[String]) -> Result<String, String> {
+/// Serves the page, the math font and the faces of the text font to the browser and returns the
+/// lines that the page sends back.
+fn measure(
+    page: &str,
+    font: &[u8],
+    text_fonts: &[Vec<u8>],
+    browser: &[String],
+) -> Result<String, String> {
     let listener = TcpListener::bind("127.0.0.1:0")
         .map_err(|error| format!("The local server cannot start: {error}"))?;
     listener
@@ -392,7 +430,7 @@ fn measure(page: &str, font: &[u8], browser: &[String]) -> Result<String, String
     let mut child = command
         .spawn()
         .map_err(|error| format!("{program} cannot start: {error}"))?;
-    let result = serve(&listener, page, font, &mut child);
+    let result = serve(&listener, page, font, text_fonts, &mut child);
     stop(&mut child);
     result
 }
@@ -406,6 +444,7 @@ fn serve(
     listener: &TcpListener,
     page: &str,
     font: &[u8],
+    text_fonts: &[Vec<u8>],
     child: &mut Child,
 ) -> Result<String, String> {
     let started = Instant::now();
@@ -416,7 +455,7 @@ fn serve(
                 Ok((stream, _)) => {
                     let sender = sender.clone();
                     scope.spawn(move || {
-                        if let Ok(Some(body)) = answer(stream, page, font) {
+                        if let Ok(Some(body)) = answer(stream, page, font, text_fonts) {
                             let _ = sender.send(body);
                         }
                     });
@@ -445,7 +484,12 @@ fn serve(
 }
 
 /// Answers one request, and returns the body of a request that sends the measurements.
-fn answer(stream: TcpStream, page: &str, font: &[u8]) -> io::Result<Option<String>> {
+fn answer(
+    stream: TcpStream,
+    page: &str,
+    font: &[u8],
+    text_fonts: &[Vec<u8>],
+) -> io::Result<Option<String>> {
     stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(Duration::from_secs(10)))?;
     stream.set_write_timeout(Some(Duration::from_secs(10)))?;
@@ -473,6 +517,9 @@ fn answer(stream: TcpStream, page: &str, font: &[u8]) -> io::Result<Option<Strin
     let (status, content_type, content, result): (&str, &str, &[u8], _) = match (method, path) {
         ("GET", "/") => ("200 OK", "text/html; charset=utf-8", page.as_bytes(), None),
         ("GET", "/font.otf") => ("200 OK", "font/otf", font, None),
+        ("GET", path) if let Some(face) = text_face(path, text_fonts) => {
+            ("200 OK", "font/otf", face, None)
+        }
         ("POST", "/result") => (
             "204 No Content",
             "text/plain",
@@ -490,6 +537,16 @@ fn answer(stream: TcpStream, page: &str, font: &[u8]) -> io::Result<Option<Strin
     stream.write_all(content)?;
     stream.flush()?;
     Ok(result)
+}
+
+/// Returns the face of the text font that `path` asks for, such as `/text-1.otf` for the second.
+fn text_face<'f>(path: &str, text_fonts: &'f [Vec<u8>]) -> Option<&'f [u8]> {
+    let index: usize = path
+        .strip_prefix("/text-")?
+        .strip_suffix(".otf")?
+        .parse()
+        .ok()?;
+    text_fonts.get(index).map(Vec::as_slice)
 }
 
 /// Stops the browser, and on Unix every process that it started.

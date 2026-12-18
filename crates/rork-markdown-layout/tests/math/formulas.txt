@@ -259,3 +259,14 @@ $x^{\begin{matrix} \hline a \end{matrix}}$
 $\begin{cases} \begin{pmatrix} a \\ b \end{pmatrix} & x \\ y & z \end{cases}$
 $\begin{cases} \begin{array}{|c|} a \\ \hline b \end{array} & x \end{cases}$
 $\begin{cases} \begin{matrix} a \\[0.5em] b \end{matrix} & x \end{cases}$
+$x \text{ if } y$
+$$f(x) = 0 \text{ when } x < 0$$
+$x^{\text{max}}$
+$x^{y^{\text{max}}}$
+$\frac{\text{rise}}{\text{run}}$
+$\text{\textbf{bold} and \textit{italic} and \textbf{\textit{both}}}$
+$\text{area $= \pi r^2$ here}$
+$\text{Привет, мир}$
+$\text{a~b\quad c}$
+$\text{one \foo two}$
+$x^{y^{\mathrm{max}}}$

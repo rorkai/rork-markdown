@@ -20,11 +20,12 @@ use std::fs;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
 
-use rork_markdown_layout::math::{self, MathFont};
+use rork_markdown_layout::math;
 use rork_markdown_math::{Formula, LimitError, Mode};
 
 use super::case;
 use super::random::Random;
+use crate::math_font::MathFontFile;
 
 /// The tokens that a case is built from, apart from the repeated parts that reach a limit.
 const TOKENS: &[&str] = &[
@@ -231,7 +232,7 @@ pub fn case(random: &mut Random) -> MathCase {
 }
 
 /// Reads one case and returns the first problem, including a panic.
-pub fn run(case: &MathCase, font: &MathFont, random: &mut Random) -> Result<(), String> {
+pub fn run(case: &MathCase, font: &MathFontFile, random: &mut Random) -> Result<(), String> {
     case::forget_panic();
     match panic::catch_unwind(AssertUnwindSafe(|| check(case, font, random))) {
         Ok(result) => result,
@@ -240,7 +241,7 @@ pub fn run(case: &MathCase, font: &MathFont, random: &mut Random) -> Result<(), 
 }
 
 /// Checks one case.
-fn check(case: &MathCase, font: &MathFont, random: &mut Random) -> Result<(), String> {
+fn check(case: &MathCase, font: &MathFontFile, random: &mut Random) -> Result<(), String> {
     let MathCase { mode, tex } = case;
     let closed = read(Formula::parse(tex, *mode), font)?;
     let open = read(Formula::parse_open(tex, *mode), font)?;
@@ -274,7 +275,7 @@ fn check(case: &MathCase, font: &MathFont, random: &mut Random) -> Result<(), St
 /// returns its limit error otherwise, or the problem that its layout shows.
 fn read(
     formula: Result<Formula, LimitError>,
-    font: &MathFont,
+    font: &MathFontFile,
 ) -> Result<Result<(), LimitError>, String> {
     let formula = match formula {
         Ok(formula) => formula,
@@ -290,7 +291,7 @@ fn read(
 /// Lays out a formula and checks that every length is finite and every source range lies on
 /// character boundaries of the formula's source. A formula whose layout passes the bound on
 /// glyphs and rules passes the check, as a formula past a parser limit does.
-fn check_layout(formula: &Formula, font: &MathFont) -> Result<(), String> {
+fn check_layout(formula: &Formula, font: &MathFontFile) -> Result<(), String> {
     let source = formula.source();
     let within = |range: &std::ops::Range<usize>| {
         range.start <= range.end
@@ -308,7 +309,7 @@ fn check_layout(formula: &Formula, font: &MathFont) -> Result<(), String> {
         return Err(format!("the layout's box is {lengths:?}"));
     }
     for glyph in &layout.glyphs {
-        if ![glyph.x, glyph.y, glyph.advance]
+        if ![glyph.x, glyph.y, glyph.advance, glyph.point_size]
             .iter()
             .all(|length| length.is_finite())
             || !within(&glyph.source)

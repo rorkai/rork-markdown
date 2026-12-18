@@ -837,6 +837,15 @@ ord text 0..19
 ````````````````````````````````
 
 ```````````````````````````````` example
+\text{one \foo two}
+.
+ord text 0..19
+  characters "one " Normal
+  undefined "\\foo"
+  characters "two" Normal
+````````````````````````````````
+
+```````````````````````````````` example
 \boldsymbol{A+B}^2 \boldsymbol{a^2}^n
 .
 ord list 0..18
