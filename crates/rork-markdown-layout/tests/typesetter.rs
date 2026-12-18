@@ -1442,6 +1442,20 @@ fn a_no_break_space_after_a_soft_hyphen_counts_only_when_its_own_glyphs_fit()
 }
 
 #[test]
+fn a_soft_hyphen_after_the_word_that_breaks_leaves_its_spaces_hanging()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = "a b\u{AD}bbb";
+    let fonts = [
+        TestFont::new(&[("a", 500), (" ", 200), ("b", 300), ("\u{2010}", 500)])
+            .table(*b"GPOS", kerning(2, 3, -700))
+            .instance()?,
+    ];
+    let groups = laid_out(text, &one_run(text), &fonts, &width(4.0))?;
+    assert_eq!(line_ranges(&groups)[0], (0, 2));
+    Ok(())
+}
+
+#[test]
 fn characters_that_end_a_line_have_no_glyphs() -> Result<(), Box<dyn std::error::Error>> {
     let text = "a\u{B}b\u{C}c\u{85}d\r\ne";
     let groups = laid_out(

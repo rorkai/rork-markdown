@@ -1281,7 +1281,7 @@ impl Typesetter {
                 continue;
             }
             let fit = self.check(text, fonts, start, candidate, style.width, &mut scan)?;
-            if fit == (Fit::TooWide { hyphen_only: true }) {
+            if word.is_none() && fit == (Fit::TooWide { hyphen_only: true }) {
                 hyphen_break.get_or_insert(candidate.end);
             } else {
                 word.get_or_insert(index);
@@ -2592,12 +2592,12 @@ impl Typesetter {
     /// text.
     ///
     /// When `spaces_hang` is false, a space counts toward the width wherever it lies, and the line
-    /// takes no space after its end. TextKit 2 so breaks a line that fits up to a soft hyphen but
-    /// not with the hyphen drawn there, when the last no-break space after which the line fits
-    /// comes after that soft hyphen or there is none. In Arial at 17 points and 26 points wide,
-    /// `"a\u{A0}b\u{AD}\u{A0}c"` ends its first line at the soft hyphen, and at 29 points after the
-    /// second no-break space, while `"a\u{A0}b\u{AD}a"` ends it after the first no-break space at
-    /// 26 points, as on macOS 27.0.1 (2026-12-18).
+    /// takes no space after its end. TextKit 2 so breaks a line that fits up to a soft hyphen in
+    /// the word that it breaks but not with the hyphen drawn there, when the last no-break space
+    /// after which the line fits comes after that soft hyphen or there is none. In Arial at 17
+    /// points and 26 points wide, `"a\u{A0}b\u{AD}\u{A0}c"` ends its first line at the soft
+    /// hyphen, and at 29 points after the second no-break space, while `"a\u{A0}b\u{AD}a"` ends it
+    /// after the first no-break space at 26 points, as on macOS 27.0.1 (2026-12-18).
     #[expect(
         clippy::too_many_arguments,
         reason = "the break needs the line, the word it breaks, the width and whether spaces hang"
@@ -2683,8 +2683,8 @@ impl Typesetter {
     /// Returns the last end right after a no-break space inside the word whose content ends at
     /// `word.content_end` where the line that starts at `start` fits, or `None` when none fits.
     /// It also returns `None` when such an end fits past `hyphen_break`, the first break
-    /// opportunity that only its hyphen keeps from fitting, because the line then breaks between
-    /// grapheme clusters, as [`Self::cluster_break`] describes.
+    /// opportunity in that word that only its hyphen keeps from fitting, because the line then
+    /// breaks between grapheme clusters, as [`Self::cluster_break`] describes.
     ///
     /// When no break opportunity fits a line, TextKit 2 ends it right after the last no-break space
     /// that fits before it ends it between grapheme clusters, and the spaces before that end hang
