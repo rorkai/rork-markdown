@@ -462,6 +462,24 @@ fn kerning_on_second(first: u16, second: u16, adjustment: i16) -> Vec<u8> {
     lookups(*b"kern", 2, &subtable)
 }
 
+/// Returns a `GPOS` table whose `kern` feature moves `second` right by `placement` after `first`,
+/// as a font attaches a mark to the mark before it.
+fn placing_second(first: u16, second: u16, placement: i16) -> Vec<u8> {
+    let subtable = bytes(&[
+        &1_u16.to_be_bytes(),
+        &18_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &12_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &second.to_be_bytes(),
+        &placement.to_be_bytes(),
+        &coverage(first),
+    ]);
+    lookups(*b"kern", 2, &subtable)
+}
+
 /// Returns a `GPOS` table whose `dist` feature moves `glyph` by `adjustment` and adds as much to
 /// its advance wherever it stands, as `halt` does to an opening bracket.
 fn moving(glyph: u16, adjustment: i16) -> Vec<u8> {
@@ -2830,7 +2848,7 @@ fn a_mark_after_a_spacing_mark_keeps_its_advance_when_a_leading_mark_moves()
 }
 
 #[test]
-fn a_leading_mark_stays_in_place_when_characters_of_its_cluster_compose()
+fn a_leading_spacing_mark_stays_in_place_when_characters_of_its_cluster_compose()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [TestFont::new(&[
         ("\u{9C0}", 300),
@@ -2838,10 +2856,16 @@ fn a_leading_mark_stays_in_place_when_characters_of_its_cluster_compose()
         ("\u{9BE}", 300),
         ("\u{9CB}", 500),
         ("\u{995}", 500),
+        ("\u{9C1}", 0),
     ])
     .outline(1, (-400, -100), (500, 700))
+    .outline(6, (-400, -100), (-300, -100))
     .table(*b"morx", empty_morx())
     .instance()?];
+    assert_eq!(
+        placements("\u{9C1}\u{9C7}\u{9BE}\u{995}", &fonts)?,
+        placements("\u{9C1}\u{9CB}\u{995}", &fonts)?
+    );
     assert_eq!(
         placements("\u{9C0}\u{9CB}\u{995}", &fonts)?,
         [(17.0, vec![(1, 4.0), (4, 7.0), (5, 12.0)])]
@@ -3015,6 +3039,7 @@ fn a_leading_cluster_whose_later_marks_stack_with_advances_keeps_the_order_of_sh
             ("\u{F18}", 0),
             ("\u{F71}", 300),
             ("a", 500),
+            ("\u{F7F}", 300),
         ])
         .outline(1, (-400, -300), (-100, -100))
         .outline(4, (-400, -300), (-100, -100))
@@ -3031,6 +3056,23 @@ fn a_leading_cluster_whose_later_marks_stack_with_advances_keeps_the_order_of_sh
     assert_eq!(order("\u{323}\u{31B}a", &morx)?, [vec![1, 3, 6]]);
     assert_eq!(order("\u{31B}\u{327}\u{31B}a", &morx)?, [vec![2, 3, 3, 6]]);
     assert_eq!(order("\u{F18}\u{F71}a", &morx)?, [vec![4, 5, 6]]);
+    assert_eq!(order("\u{323}\u{327}\u{F7F}a", &morx)?, [vec![2, 1, 7, 6]]);
+    Ok(())
+}
+
+#[test]
+fn a_copy_of_a_glyph_that_the_font_attached_stays_after_the_glyph_it_follows()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [
+        TestFont::new(&[("\u{301}", 0), ("\u{302}", 0), ("\u{327}", 0), ("a", 500)])
+            .outline(1, (-400, -100), (500, 700))
+            .table(*b"GPOS", placing_second(3, 1, 200))
+            .instance()?,
+    ];
+    assert_eq!(
+        placements("\u{301}\u{302}\u{327}\u{301}a", &fonts)?,
+        [(9.0, vec![(1, 4.0), (2, 4.0), (3, 4.0), (1, 6.0), (4, 4.0)])]
+    );
     Ok(())
 }
 
