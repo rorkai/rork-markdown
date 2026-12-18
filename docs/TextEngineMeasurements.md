@@ -366,9 +366,18 @@ No scroll, fling or reversal with strips showed a visible strip without pixels. 
 | `stream-long-swiftui` | 1, 0 | 0, 0 |
 | `open-long-swiftui` | 1, 0 | 0, 0 |
 
-The other eleven scenarios had none in either build. The longest turn of `restyle-long` took 17.1 and 18.3 ms on `main` and 10.5 and 11.4 ms with this change. In `dark-mode-transcript` it took 21.5 and 18.6 ms against 11.0 and 6.7 ms. Why `stream-long-html` keeps one to three such turns on both builds is not known yet.
+The other eleven scenarios had none in either build. The longest turn of `restyle-long` took 17.1 and 18.3 ms on `main` and 10.5 and 11.4 ms with this change. In `dark-mode-transcript` it took 21.5 and 18.6 ms against 11.0 and 6.7 ms. Why `stream-long-html` keeps such turns on both builds, three to five on `main` and three with this change, is not known yet.
 
-No run of this change showed a frame with stale strips. `main` counted visible strips without pixels in every stream, 75 in each run of `stream-long`, 75, 73 and 79 in `stream-long-html`, 36 in `stream-long-swiftui`, 98 in `stream-scripts` and 32 in `stream-table`, and 22 in `restyle-long`. It counted a strip again in each layout pass that found it so.
+No run of this change showed a frame with stale strips. `main` counted visible strips without pixels in every stream and in `restyle-long`. It counted a strip again in each layout pass that found it so.
+
+| Scenario | Visible strips without pixels on `main` |
+| --- | --- |
+| `stream-long` | 75, 75 |
+| `stream-long-html` | 75, 73, 79 |
+| `stream-long-swiftui` | 36, 36 |
+| `stream-scripts` | 98, 98 |
+| `stream-table` | 32, 32 |
+| `restyle-long` | 22, 22 |
 
 | Scenario | Waits | Median | Longest | Longer than one frame |
 | --- | --- | --- | --- | --- |
