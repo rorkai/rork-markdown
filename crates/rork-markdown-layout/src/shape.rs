@@ -1154,13 +1154,14 @@ fn mark_inner_line_starts(
 }
 
 /// Returns the byte offset in `text` where the line of a mark that follows byte `base` starts for
-/// [`shape`]. That is the start of `line` or the end of the last character in the mark's font run,
-/// which starts where `properties` says, that ends a line, whichever comes later, or else the font
-/// run's start. Only characters that are [`hidden_before_mark`] in `font` may come between that
-/// point and `base`, at most [`HIDDEN_REACH`] together with the `hidden` ones after `base`, or
-/// else this returns `None`. The font run's start counts when the line starts there or the text
-/// before it does not end with a mark's glyph, or, for a font run that starts `text`, when
-/// `properties` says that the text starts a line.
+/// [`shape`]. The search goes back from `base` to the start of the mark's font run, which
+/// `properties` gives, and no further, so it does not see a start of `line` before that. It stops
+/// at the start of `line` or at the end of a character that ends a line, whichever it meets first,
+/// and else at the font run's start. Only characters that are [`hidden_before_mark`] in `font` may
+/// come between that point and `base`, at most [`HIDDEN_REACH`] together with the `hidden` ones
+/// after `base`, or else this returns `None`. The font run's start counts when the line starts
+/// there or the text before it does not end with a mark's glyph, or, for a font run that starts
+/// `text`, when `properties` says that the text starts a line.
 fn line_start(
     font: &Font,
     text: &str,
