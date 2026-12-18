@@ -2749,6 +2749,20 @@ fn a_decomposed_mark_keeps_the_advances_of_its_parts_when_its_own_glyph_has_an_a
     .instance()?];
     assert_eq!(
         placements("\u{F75}\u{F87}\u{F40}", &substituting)?,
+        [(11.0, vec![(2, 0.0), (3, 3.0), (4, 6.0), (5, 6.0)])]
+    );
+    let greek = [TestFont::new(&[
+        ("\u{344}", 300),
+        ("\u{308}", 300),
+        ("\u{301}", 300),
+        ("\u{338}", 0),
+        ("a", 500),
+    ])
+    .table(*b"GDEF", base_glyph(5))
+    .table(*b"GPOS", kerning(5, 5, -100))
+    .instance()?];
+    assert_eq!(
+        placements("\u{344}\u{338}a", &greek)?,
         [(5.0, vec![(2, 0.0), (3, 0.0), (4, 0.0), (5, 0.0)])]
     );
     Ok(())
@@ -2991,7 +3005,7 @@ fn a_leading_cluster_of_a_left_to_right_script_goes_back_in_the_text_order()
 }
 
 #[test]
-fn a_leading_cluster_whose_later_marks_stack_with_advances_keeps_the_order_of_shaping_with_morx()
+fn a_leading_cluster_whose_later_marks_stack_with_advances_keeps_the_order_of_shaping()
 -> Result<(), Box<dyn std::error::Error>> {
     let font = || {
         TestFont::new(&[
@@ -3011,7 +3025,7 @@ fn a_leading_cluster_whose_later_marks_stack_with_advances_keeps_the_order_of_sh
         let groups = laid_out(text, &one_run(text), fonts, &ParagraphStyle::default())?;
         Ok(line_glyphs(&groups))
     };
-    assert_eq!(order("\u{323}\u{327}a", &opentype)?, [vec![1, 2, 6]]);
+    assert_eq!(order("\u{323}\u{327}a", &opentype)?, [vec![2, 1, 6]]);
     assert_eq!(order("\u{323}\u{327}a", &morx)?, [vec![2, 1, 6]]);
     assert_eq!(order("\u{323}\u{327}\u{34F}a", &morx)?, [vec![2, 1, 6]]);
     assert_eq!(order("\u{323}\u{31B}a", &morx)?, [vec![1, 3, 6]]);

@@ -31,7 +31,7 @@ use icu_properties::props::{
     CanonicalCombiningClass, DefaultIgnorableCodePoint, GeneralCategory, GeneralCategoryGroup,
     VariationSelector, WhiteSpace,
 };
-use icu_properties::{CodePointMapData, CodePointSetData};
+use icu_properties::{CodePointMapData, CodePointSetData, props};
 use read_fonts::TableProvider;
 
 use crate::analysis::ends_line;
@@ -471,13 +471,14 @@ impl std::error::Error for Error {}
 /// line 32.2 points wide in Courier New Bold Italic. A moved nonspacing mark that shaping
 /// decomposes, as it decomposes U+0340 before another mark, takes no advance of its own, because
 /// Core Text draws the font's own glyph for it instead, unless the font's `GDEF` table classes that
-/// glyph as a base, or the font has a `morx` table and gives that glyph an advance, where Core Text
-/// draws the decomposition with its advances. A later mark that shaping decomposes stacks as one
-/// mark or keeps the advances of all its parts, as its own combining class and the class of its
-/// own glyph decide, or of its first part's glyph when the font does not map it. Core Text draws
-/// its own glyph instead of the parts, as it draws U+0340 after U+0300 in Georgia, where the grave
-/// accent does not move, so U+0300, U+0340 and `a` make a line 17.07 points wide in Core Text and
-/// 25.57 in the layout (macOS 27.0.1, 2026-12-18).
+/// glyph as a base. Core Text draws the decomposition with its advances instead for a mark of the
+/// Tibetan script, and for another mark in a font that has a `morx` table and gives that glyph an
+/// advance. A later mark that shaping decomposes stacks as one mark or keeps the advances of all
+/// its parts, as its own combining class and the class of its own glyph decide, or of its first
+/// part's glyph when the font does not map it. Core Text draws its own glyph instead of the parts,
+/// as it draws U+0340 after U+0300 in Georgia, where the grave accent does not move, so U+0300,
+/// U+0340 and `a` make a line 17.07 points wide in Core Text and 25.57 in the layout (macOS 27.0.1,
+/// 2026-12-18).
 ///
 /// In a left-to-right line, Core Text draws the glyphs of a cluster in the text's order, apart from
 /// an order that the font chose for a left-to-right script. HarfRust sorts the marks by combining
@@ -488,10 +489,11 @@ impl std::error::Error for Error {}
 /// the digit 1. U+0340, U+0326 and `a` make a line 23.66 points wide in Georgia, which gives the
 /// glyph of U+0326 an advance (macOS 27.0.1, 2026-12-18).
 ///
-/// The marks keep the order of shaping, though, in a font with a `morx` table when every later mark
-/// in the cluster is one that Core Text stacks and the font gives the glyph of one of them an
-/// advance. Core Text then draws such a mark where that order puts it, so U+0323, U+0327 and `g`
-/// draw the cedilla at 0.48 points in Cochin, and the layout at 0.56 (macOS 27.0.1, 2026-12-18).
+/// The marks of a script that runs left to right keep the order of shaping, though, when every
+/// later mark in the cluster is one that Core Text stacks and the font gives the glyph of one of
+/// them an advance. Core Text then draws such a mark where that order puts it, so U+0323, U+0327
+/// and `g` draw the cedilla at 0.48 points in Cochin, and the layout at 0.56 (macOS 27.0.1,
+/// 2026-12-18).
 ///
 /// The layout does not follow Core Text in Kailasa, which gives U+0F90 after U+0F7C no advance
 /// where shaping gives it 8.62 points, so that line before U+0F40 is 17.6 points wide in TextKit 2
@@ -562,12 +564,12 @@ impl std::error::Error for Error {}
 /// U+200D, which Core Text leaves in place. When shaping decomposes the mark, as it does U+0340
 /// before another mark, the cluster moves until the decomposed glyph's ink starts at the pen, and
 /// the advance grows by the ink of the glyph that the font maps the mark to, which Core Text draws.
-/// Core Text draws the decomposition instead when the mark is nonspacing and that glyph has an
-/// advance in a font with a `morx` table, as Kailasa's glyph for U+0F75 has, and the advance then
-/// grows by the ink of the first glyph of the decomposition. It measures that ink without the slant
-/// of the font's matrix, so U+0F75, U+0F87 and U+0F40 make a line 31.21 points wide in Kokonor
-/// slanted by a `c` of 0.25, as they do upright. A mark whose ink starts at or right of its origin
-/// does not move.
+/// Core Text draws the decomposition instead when the mark is a nonspacing mark of the Tibetan
+/// script, or when it is nonspacing and that glyph has an advance in a font with a `morx` table, as
+/// Kailasa's glyph for U+0F75 has, and the advance then grows by the ink of the first glyph of the
+/// decomposition. It measures that ink without the slant of the font's matrix, so U+0F75, U+0F87
+/// and U+0F40 make a line 31.21 points wide in Kokonor slanted by a `c` of 0.25, as they do
+/// upright. A mark whose ink starts at or right of its origin does not move.
 ///
 /// In a range of Thai, Lao, Khmer or one of the nine Indic scripts from Devanagari to Malayalam,
 /// no mark moves whatever its own script, as in Core Text. That holds only in a font without a
@@ -1916,14 +1918,17 @@ fn composes(source: &str, hidden: usize) -> bool {
 /// shaping. Myanmar MN draws U+103A before U+1037, and Kokonor joins U+0F72 of the first of two
 /// U+0F73 with the U+0F7E after it, and Core Text keeps both orders at 17 points.
 ///
-/// Sorted glyphs also keep the order of shaping in a font with a `morx` table when each mark after
-/// the moved one is one that Core Text stacks and the font draws one of them with an advance, as
-/// [`stacks_spacing_marks`] tells. Core Text draws such a glyph so that it ends where the mark
+/// Sorted glyphs of a script that runs left to right also keep the order of shaping when each mark
+/// after the moved one is one that Core Text stacks and the font draws one of them with an advance,
+/// as [`stacks_spacing_marks`] tells. Core Text draws such a glyph so that it ends where the mark
 /// before it sits, as the order of shaping puts it, and not on that mark. In Cochin, U+0323, U+0327
 /// and `g` draw the cedilla at 0.48 points in Core Text, at 0.56 in the order of shaping and at
 /// 4.96 in the text's order, and U+031B, U+0327, U+031B and `a` draw it at 0.2, 0 and 4.4. Cochin's
 /// horn has no advance, and U+0301, U+031B and `a` draw it at 4.74 points in Core Text and at 4.4
-/// in the text's order (macOS 27.0.1, 2026-12-18).
+/// in the text's order. Arial Unicode MS has no `morx` table and gives U+302C an advance of 17
+/// points, and U+0361, U+302C and `a` draw U+302C at 0 points in Core Text and in the order of
+/// shaping, where the text's order would stack it on the moved mark at 17 points (macOS 27.0.1,
+/// 2026-12-18).
 fn follow_text_order(
     cluster: &mut [ShapedGlyph],
     source: &str,
@@ -1947,8 +1952,7 @@ fn follow_text_order(
     let ranks = text_ranks(cluster, nominal, reversed);
     if right_to_left_script(script)
         || sorted_by_class(source, nominal, &ranks)
-            && !(font.model().tables().morx().is_ok()
-                && stacks_spacing_marks(font, source, nominal, hidden))
+            && !stacks_spacing_marks(font, source, nominal, hidden)
     {
         put_in_text_order(cluster, source, nominal, &ranks, reversed, font.glyph(' '));
         return Some(false);
@@ -2099,20 +2103,24 @@ fn reordered_by_font(
 
 /// Returns whether Core Text draws `decomposed`, the glyphs that shaping gives `mark` after it
 /// decomposes the mark, with their advances, rather than the glyph that the font maps the mark to.
-/// It does so for a nonspacing mark whose own glyph has an advance in a font with a `morx` table.
-/// Kailasa's `morx` table splits its glyph for U+0F75 into the glyphs of U+0F71 and U+0F74, which
-/// Core Text draws with their advances, so U+0F75, U+0F87 and U+0F40 make a line 27.42 points wide
-/// at 17 points. Iowan Old Style has no `morx` table, and though its glyph for U+0344 has an
-/// advance, U+0344, U+0301 and `a` make a line only as wide as `a`, 8.18 points (macOS 27.0.1,
-/// 2026-12-18).
+/// It does so for a nonspacing mark of the Tibetan script, and for any other nonspacing mark whose
+/// own glyph has an advance in a font with a `morx` table. Kailasa's `morx` table splits its glyph
+/// for U+0F75 into the glyphs of U+0F71 and U+0F74, which Core Text draws with their advances, so
+/// U+0F75, U+0F87 and U+0F40 make a line 27.42 points wide at 17 points. Arial Unicode MS has no
+/// `morx` table, and Core Text draws those glyphs with their advances there too, after a dotted
+/// circle, so U+0F75, U+0338 and U+0F40 make a line 40.81 points wide in Core Text and, without
+/// that circle, 30.61 in the layout. Iowan Old Style has no `morx` table, and though its glyph for
+/// U+0344 has an advance, U+0344, U+0301 and `a` make a line only as wide as `a`, 8.18 points
+/// (macOS 27.0.1, 2026-12-18).
 fn draws_decomposition(font: &Font, mark: char, decomposed: &[u16]) -> bool {
-    font.model().tables().morx().is_ok()
-        && font.glyph(mark).is_some_and(|glyph| {
-            decomposed.first() != Some(&glyph)
-                && CodePointMapData::<GeneralCategory>::new().get(mark)
-                    == GeneralCategory::NonspacingMark
-                && font.model().glyph_metrics().h_advance(GlyphId::from(glyph)) > 0.0
-        })
+    font.glyph(mark).is_some_and(|glyph| {
+        decomposed.first() != Some(&glyph)
+            && CodePointMapData::<GeneralCategory>::new().get(mark)
+                == GeneralCategory::NonspacingMark
+            && (CodePointMapData::<props::Script>::new().get(mark) == props::Script::Tibetan
+                || font.model().tables().morx().is_ok()
+                    && font.model().glyph_metrics().h_advance(GlyphId::from(glyph)) > 0.0)
+    })
 }
 
 /// Puts the glyphs of `cluster` in the text's order, in which Core Text draws a cluster in a
