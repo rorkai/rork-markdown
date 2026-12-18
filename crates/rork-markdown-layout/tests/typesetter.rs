@@ -1227,6 +1227,16 @@ fn layout_takes_time_linear_in_the_number_of_lines() -> Result<(), Box<dyn std::
     assert_linear(&spaced, 40.0, 1_000, |count| {
         format!("a {}{}b", "\u{200D}".repeat(count), "\u{A0}".repeat(count))
     })?;
+    let canceled_groups =
+        [
+            TestFont::new(&[("a", 200), ("b", 200), ("\u{A0}", 5), ("\u{2010}x", 10_000)])
+                .table(*b"GPOS", kerning(1, 2, -4_300))
+                .instance()?,
+        ];
+    assert_linear(&canceled_groups, 1.0, 100, |count| {
+        let group = format!("{}b{}", "a".repeat(20), "\u{A0}".repeat(20));
+        format!("{}\u{AD}\u{A0}x", group.repeat(count))
+    })?;
     Ok(())
 }
 

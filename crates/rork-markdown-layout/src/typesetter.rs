@@ -2693,12 +2693,14 @@ impl Typesetter {
     /// fits, as on macOS 27.0.1 (2026-12-18). Other characters that forbid a break there, such as
     /// the figure space and the word joiner, give no such end.
     ///
-    /// The search checks the ends that [`Self::no_break_space_ends`] holds, in order, and stops as
-    /// [`Scan`] tells, or at the first end past `hyphen_break` that measures as fitting. That end
-    /// settles the result when its width is exact or [`Self::fits_by_own_glyphs`] confirms it, and
-    /// otherwise neither it nor any later end counts. The search takes where the content ends
-    /// before each end from those records, and reads the grapheme cluster that the line starts
-    /// inside, if any, once, so that a line does not read its text again.
+    /// The search first checks the ends past `hyphen_break` that [`Self::no_break_space_ends`]
+    /// holds, in order, until [`Scan`] ends it or one measures as fitting. That end settles the
+    /// result when its width is exact or [`Self::fits_by_own_glyphs`] confirms it, and otherwise
+    /// neither it nor any later end counts. Only then does it check the ends before
+    /// `hyphen_break`, so that a line that breaks between grapheme clusters does not check them
+    /// all. The search takes where the content ends before each end from those records, and reads
+    /// the grapheme cluster that the line starts inside, if any, once, so that a line does not
+    /// read its text again.
     fn after_no_break_space(
         &mut self,
         text: &str,
@@ -2707,41 +2709,32 @@ impl Typesetter {
         (word, hyphen_break): (LineEnd, Option<u32>),
         width: f32,
     ) -> Result<Option<u32>, Error> {
-        let past_hyphen = |end: u32| hyphen_break.is_some_and(|hyphen_break| end > hyphen_break);
-        self.candidates.clear();
-        let mut scan = Scan::default();
-        let first = self
-            .no_break_space_ends
-            .partition_point(|&(end, _)| end <= start);
-        let partial = if first < self.no_break_space_ends.len() {
+        let ends = &self.no_break_space_ends;
+        let first = ends.partition_point(|&(end, _)| end <= start);
+        let last = ends
+            .partition_point(|&(end, _)| end <= word.content_end)
+            .max(first);
+        let hyphen = hyphen_break.map_or(last, |hyphen_break| {
+            ends.partition_point(|&(end, _)| end <= hyphen_break)
+                .clamp(first, last)
+        });
+        let partial = if first < last {
             self.partial_cluster(text, start)
         } else {
             None
         };
-        let mut next = first;
-        while let Some(&(end, [content_end, spaces_start])) = self.no_break_space_ends.get(next) {
-            if end > word.content_end || scan.ended() {
+        self.candidates.clear();
+        let mut scan = Scan::default();
+        for index in hyphen..last {
+            if scan.ended() {
                 break;
             }
-            let content_end = if self.must_break(text, end) && self.must_start_line(start) {
-                self.content_end(text, start, end)
-            } else {
-                let from_start = |content_end: u32, which: usize| match partial {
-                    _ if content_end <= start => start,
-                    Some((cluster_end, kept)) if content_end == cluster_end && !kept[which] => {
-                        start
-                    }
-                    _ => content_end,
-                };
-                from_start(content_end, 0).min(from_start(spaces_start, 1))
-            };
-            let candidate = LineEnd { end, content_end };
-            let fit = self.check(text, fonts, start, candidate, width, &mut scan)?;
-            if fit == Fit::Fits && past_hyphen(end) {
+            let candidate = self.no_break_space_end(text, start, partial, index);
+            if self.check(text, fonts, start, candidate, width, &mut scan)? == Fit::Fits {
                 let measured = self
                     .candidates
                     .last()
-                    .filter(|(last, _)| last.end == end)
+                    .filter(|(last, _)| last.end == candidate.end)
                     .map(|&(_, measured)| measured);
                 let fits = match measured {
                     Some(Measured::Exact) => true,
@@ -2751,18 +2744,46 @@ impl Typesetter {
                     None => false,
                 };
                 if fits {
+                    self.candidates.clear();
                     return Ok(None);
-                }
-                if measured.is_some() {
-                    self.candidates.pop();
                 }
                 break;
             }
-            next += 1;
         }
-        Ok(self
-            .last_fitting(text, fonts, start, width)?
-            .filter(|&end| !past_hyphen(end)))
+        self.candidates.clear();
+        let mut scan = Scan::default();
+        for index in first..hyphen {
+            if scan.ended() {
+                break;
+            }
+            let candidate = self.no_break_space_end(text, start, partial, index);
+            self.check(text, fonts, start, candidate, width, &mut scan)?;
+        }
+        self.last_fitting(text, fonts, start, width)
+    }
+
+    /// Returns the line end at the entry `index` of [`Self::no_break_space_ends`] for the line
+    /// that starts at `start`, where `partial` tells about the grapheme cluster that the line
+    /// starts inside, as [`Self::partial_cluster`] returns it.
+    fn no_break_space_end(
+        &self,
+        text: &str,
+        start: u32,
+        partial: Option<(u32, [bool; 2])>,
+        index: usize,
+    ) -> LineEnd {
+        let (end, [content_end, spaces_start]) = self.no_break_space_ends[index];
+        let content_end = if self.must_break(text, end) && self.must_start_line(start) {
+            self.content_end(text, start, end)
+        } else {
+            let from_start = |content_end: u32, which: usize| match partial {
+                _ if content_end <= start => start,
+                Some((cluster_end, kept)) if content_end == cluster_end && !kept[which] => start,
+                _ => content_end,
+            };
+            from_start(content_end, 0).min(from_start(spaces_start, 1))
+        };
+        LineEnd { end, content_end }
     }
 
     /// Returns, for a line that starts inside a grapheme cluster at `start`, where that cluster
