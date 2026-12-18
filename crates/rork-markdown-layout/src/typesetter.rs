@@ -1826,10 +1826,12 @@ impl Typesetter {
         Ok(width)
     }
 
-    /// Decides whether a fit check measures the mark that starts the line from `start` where the
-    /// line draws it. It returns `start` when it does. `None` leaves the mark where the glyphs
-    /// that measure the line place it, whether those are the whole text's glyphs or glyphs shaped
-    /// again at an unsafe break.
+    /// Decides whether a fit check shapes the line from `start` with the mark there as the first
+    /// character of a line, and returns `start` when it does. That check gives shaping the line's
+    /// end only when the line draws a hyphen, so a mark in a right-to-left run can move there
+    /// where the drawn line keeps it in place. `None` leaves the mark where the glyphs that
+    /// measure the line place it, whether those are the whole text's glyphs or glyphs shaped again
+    /// at an unsafe break.
     ///
     /// The check moves the mark when the line starts inside a grapheme cluster with a mark that
     /// [`shape::leading_mark`] finds there in the font of the item at `start`. The line must also
