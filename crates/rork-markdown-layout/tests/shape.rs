@@ -501,6 +501,143 @@ fn the_point_size_picks_the_tracking() {
 }
 
 #[test]
+fn an_instance_that_enlarges_small_emoji_tracks_and_rounds_its_advances() {
+    let emoji = |tables: Vec<([u8; 4], Vec<u8>)>| {
+        font(
+            character_map(&[(
+                (3, 10),
+                format_12(&[
+                    (u32::from('a'), 10),
+                    (u32::from('b'), 1),
+                    (u32::from('c'), 3),
+                    (u32::from('d'), 5),
+                ]),
+            )]),
+            tables,
+        )
+        .expect("the font has a character map")
+    };
+    let (tracked, described) = (
+        emoji(vec![(*b"trak", trak())]),
+        emoji(vec![(*b"STAT", stat()), (*b"trak", trak())]),
+    );
+    let advances_in = |font: &Font, text: &str, point_size: f32, enlarges_small_emoji: bool| {
+        let instance = FontInstance {
+            enlarges_small_emoji,
+            ..FontInstance::with_point_size(font.clone(), point_size)
+        };
+        shaped(&instance, text, 0..text.len()).map(|glyphs| {
+            glyphs
+                .iter()
+                .map(|glyph| glyph.x_advance)
+                .collect::<Vec<f32>>()
+        })
+    };
+    let advances = |text: &str, point_size: f32, enlarges_small_emoji: bool| {
+        advances_in(&tracked, text, point_size, enlarges_small_emoji)
+    };
+    assert_eq!(advances("ab", 20.0, false), Ok(vec![20.0, 2.0]));
+    assert_eq!(advances("ab", 17.0, true), Ok(vec![22.0, 3.0]));
+    assert_eq!(advances("ab", 12.0, true), Ok(vec![15.0, 2.0]));
+    assert_eq!(advances("ab", 32.0, true), Ok(vec![35.0, 6.0]));
+    assert_eq!(advances("ab", 10.98, true), Ok(vec![14.0, 1.0]));
+    assert_eq!(advances("c", 14.9, true), Ok(vec![7.0]));
+    assert_eq!(advances("d", 52.5, true), Ok(vec![32.0]));
+    assert_eq!(
+        advances_in(&described, "ab", 32.0, true),
+        Ok(vec![35.0, 6.0])
+    );
+}
+
+/// Core Text draws the second person of `"\u{1FAF1}\u{1F3FB}\u{200D}\u{1FAF2}\u{1F3FE}"` at
+/// the first one's origin and gives the first no advance, where shaping offsets the second back
+/// over the first, as on macOS 27.0.1 (2026-12-18). Between two Hebrew letters it draws them in
+/// visual order at one origin too, where shaping offsets the first forward over the second. Here
+/// `a` shapes into glyphs 1 and 2, and positioning moves glyph 2 back over glyph 1 left to right,
+/// and glyph 1 forward over glyph 2 right to left, where they keep their order.
+#[test]
+fn an_instance_that_enlarges_small_emoji_draws_glyphs_offset_over_their_cluster_at_one_origin() {
+    let multiple = bytes(&[
+        &1_u16.to_be_bytes(),
+        &14_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &8_u16.to_be_bytes(),
+        &2_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &2_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+    ]);
+    let pair = |glyph: u16, offset: i16| {
+        let moved = bytes(&[
+            &1_u16.to_be_bytes(),
+            &8_u16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &offset.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &glyph.to_be_bytes(),
+        ]);
+        font(
+            character_map(&[(
+                (3, 10),
+                format_12(&[(u32::from('a'), 1), (u32::from('b'), 3)]),
+            )]),
+            vec![
+                (*b"GSUB", lookups(*b"ccmp", 2, &multiple)),
+                (*b"GPOS", lookups(*b"kern", 1, &moved)),
+            ],
+        )
+        .expect("the font has a character map")
+    };
+    let placed = |(glyph, offset): (u16, i16), direction: WritingDirection, c: f32| {
+        let instance = FontInstance {
+            enlarges_small_emoji: true,
+            matrix: FontMatrix {
+                a: 1.0,
+                b: 0.0,
+                c,
+                d: 1.0,
+            },
+            ..FontInstance::with_point_size(pair(glyph, offset), 17.0)
+        };
+        let mut glyphs = Vec::new();
+        let mut pen = 0.0;
+        shape(
+            &instance,
+            "ab",
+            0..2,
+            &properties(direction, *b"Latn"),
+            &mut glyphs,
+        )
+        .map(|()| {
+            glyphs
+                .iter()
+                .map(|glyph| {
+                    let origin = pen + glyph.x_offset;
+                    pen += glyph.x_advance;
+                    (glyph.id, origin, glyph.x_advance)
+                })
+                .collect::<Vec<(u16, f32, f32)>>()
+        })
+    };
+    let together = vec![(1, 0.0, 0.0), (2, 0.0, 4.0), (3, 4.0, 6.0)];
+    assert_eq!(
+        placed((2, -100), WritingDirection::LeftToRight, 0.0),
+        Ok(together.clone())
+    );
+    assert_eq!(
+        placed((2, -100), WritingDirection::LeftToRight, 0.25),
+        Ok(together)
+    );
+    assert_eq!(
+        placed((1, 100), WritingDirection::RightToLeft, 0.0),
+        Ok(vec![(3, 0.0, 6.0), (1, 6.0, 0.0), (2, 6.0, 4.0)])
+    );
+}
+
+#[test]
 fn lookups_past_harfrust_limits_fail_to_shape() {
     let looping = font(
         character_map(&[((3, 10), format_12(&[(u32::from('a'), 1)]))]),

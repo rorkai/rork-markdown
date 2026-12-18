@@ -383,6 +383,7 @@ fn add_instance(
             matrix,
             ptr::null(),
             0,
+            false,
             Some(&mut index),
         )
     };
@@ -599,6 +600,7 @@ fn a_font_that_cannot_be_added_releases_its_context_before_the_call_returns() {
                 IDENTITY,
                 character_set,
                 1,
+                false,
                 Some(&mut index),
             )
         };
@@ -618,6 +620,7 @@ fn a_font_that_cannot_be_added_releases_its_context_before_the_call_returns() {
             IDENTITY,
             ptr::null(),
             0,
+            false,
             None,
         )
     };
@@ -1265,6 +1268,7 @@ fn a_character_that_a_font_maps_outside_its_character_set_takes_a_fallback_font(
             IDENTITY,
             first_half.as_ptr(),
             first_half.len(),
+            false,
             Some(&mut index),
         )
     };

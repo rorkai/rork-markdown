@@ -120,6 +120,7 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
                 matrix,
                 characterSet,
                 characterSet.count,
+                false,
                 &index
             ),
             rmd_font_state_set_fallback_provider(state, &provider),

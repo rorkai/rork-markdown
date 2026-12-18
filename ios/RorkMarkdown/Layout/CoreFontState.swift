@@ -384,12 +384,42 @@ package final class CoreFontState: Sendable {
             ),
             characterSet,
             characterSet.count,
+            Self.enlargesSmallEmoji(font),
             &index
         )
         guard status == RMD_OK else {
             throw .status(status)
         }
         return index
+    }
+
+    /// Returns whether Core Text enlarges the font's small emoji, as it does for the installed
+    /// Apple Color Emoji faces.
+    ///
+    /// At 12 points Core Text draws such a face's emoji at 15 points, so a 12-point copy advances
+    /// 😀 at least 1.25 times as far as its `hmtx` table says. The test asks Core Text, because
+    /// neither the font's tables nor its file tell. On the iOS 27.2 simulator a face that Core Text
+    /// creates from the data of the installed file is enlarged too, while on macOS 27.0.1 one that
+    /// it creates from that file's descriptors is not (2026-12-18). Only a font with color glyphs
+    /// counts, because the tracking of a `trak` table can widen an outline 😀 that far too.
+    private static func enlargesSmallEmoji(_ font: CTFont) -> Bool {
+        guard CTFontGetSymbolicTraits(font).contains(.traitColorGlyphs) else {
+            return false
+        }
+        var identity = CGAffineTransform.identity
+        let copy = CTFontCreateCopyWithAttributes(font, 12, &identity, nil)
+        let graphics = CTFontCopyGraphicsFont(copy, nil)
+        var characters = Array("\u{1F600}".utf16)
+        var glyphs = [CGGlyph](repeating: 0, count: characters.count)
+        var units: Int32 = 0
+        guard CTFontGetGlyphsForCharacters(copy, &characters, &glyphs, characters.count),
+            graphics.getGlyphAdvances(glyphs: &glyphs, count: 1, advances: &units),
+            units > 0
+        else {
+            return false
+        }
+        let plain = Double(units) * 12 / Double(graphics.unitsPerEm)
+        return CTFontGetAdvancesForGlyphs(copy, .horizontal, &glyphs, nil, 1) >= 1.25 * plain
     }
 
     /// Returns the ranges of the code points that Core Text limits a font to, or no ranges when

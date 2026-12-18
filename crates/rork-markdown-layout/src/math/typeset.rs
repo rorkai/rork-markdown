@@ -1036,6 +1036,7 @@ impl Typesetter<'_> {
                 }))
                 .collect(),
             matrix: FontMatrix::IDENTITY,
+            enlarges_small_emoji: false,
         };
         let properties = SegmentProperties {
             direction: WritingDirection::LeftToRight,

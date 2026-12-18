@@ -643,6 +643,13 @@ const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\
     \0\0\0\x0cIDAT\x78\xda\x63\x60\x38\xc1\0\0\x01\x94\0\xc9\x7f\xe5\x4e\x47\
     \0\0\0\0IEND\xae\x42\x60\x82";
 
+/// A PNG image whose header makes it 160 by 160 pixels, one em in a strike of 160 pixels to the
+/// em, with the data of [`PNG`].
+const PNG_EM: &[u8] = b"\x89PNG\r\n\x1a\n\
+    \0\0\0\x0dIHDR\0\0\0\xa0\0\0\0\xa0\x08\x02\0\0\0\x04\xad\xf0\x7a\
+    \0\0\0\x0cIDAT\x78\xda\x63\x60\x38\xc1\0\0\x01\x94\0\xc9\x7f\xe5\x4e\x47\
+    \0\0\0\0IEND\xae\x42\x60\x82";
+
 /// Returns an `sbix` table with one strike that holds `png` as the PNG image of `glyph`, in a font
 /// with `glyph_count` glyphs.
 fn sbix(glyph: u16, glyph_count: u16, png: &[u8]) -> Vec<u8> {
@@ -4173,6 +4180,27 @@ fn a_glyph_drawn_from_a_bitmap_covers_the_ascent_and_descent_of_its_font()
         (line.baseline, line.ink_top, line.ink_bottom),
         (8.0, 0.0, 10.5)
     );
+    Ok(())
+}
+
+#[test]
+fn an_instance_that_enlarges_small_emoji_draws_images_larger_and_every_glyph_lower()
+-> Result<(), Box<dyn std::error::Error>> {
+    let emoji = TestFont::new(&[("a", 960), ("b", 960)])
+        .line(800, -100, 0)
+        .ink(2, 0, 800)
+        .table(*b"sbix", sbix(1, 3, PNG_EM))
+        .instance()?;
+    let fonts = [FontInstance {
+        enlarges_small_emoji: true,
+        ..emoji
+    }];
+    let line = |text: &str| -> Result<_, Box<dyn std::error::Error>> {
+        let line = laid_out(text, &one_run(text), &fonts, &ParagraphStyle::default())?[0].lines[0];
+        Ok((line.baseline, line.ink_top, line.ink_bottom, line.right))
+    };
+    assert_eq!(line("a")?, (8.0, -2.0, 10.5, 12.0));
+    assert_eq!(line("b")?, (8.0, 2.5, 10.5, 12.0));
     Ok(())
 }
 
