@@ -24,9 +24,13 @@
 //! after a tab is the one exception, because it takes the tab's class as any combining mark
 //! does. ICU4X alone would break around a few of them, such as the Lao letter U+0EA3.
 //!
-//! Words follow UAX #29 through ICU4X's word segmenter for scripts that need no dictionary. Han,
-//! Hiragana and Thai text has no word boundaries of that kind, so each of its grapheme clusters is
-//! a word of its own, while a run of Katakana is one word.
+//! Words follow UAX #29 through ICU4X's word segmenter for scripts that need no dictionary, with
+//! two changes that TextKit 2 makes on macOS 27.0.1 and on the iOS 27.2 simulator (2026-12-18).
+//! A colon ends a word, as in `key:value`, where UAX #29 and the iOS 26.5 simulator let the colon
+//! join two letters, and a Hangul character and a letter or number of another script next to it
+//! belong to different words, as in `USB포트`. The colons are U+003A, U+FE55 and U+FF1A. Han, Hiragana and Thai text has no word boundaries of
+//! that kind, so each of its grapheme clusters is a word of its own, while a run of Katakana is
+//! one word.
 //!
 //! Bidi levels follow UAX #9. A line feed, a carriage return or the paragraph separator U+2029
 //! ends a paragraph, as in TextKit, and each paragraph takes its own direction. UAX #9 bounds its
@@ -52,7 +56,7 @@
 use std::fmt;
 use std::ops::Range;
 
-use icu_properties::props::{BidiClass, GeneralCategory, LineBreak, Script};
+use icu_properties::props::{BidiClass, GeneralCategory, GeneralCategoryGroup, LineBreak, Script};
 use icu_properties::{CodePointMapData, PropertyNamesShort, PropertyNamesShortBorrowed};
 use parley_engine::{AnalysisDataSources, AnalysisOptions, BaseDirection};
 
@@ -148,10 +152,10 @@ impl Analysis {
 
     /// The positions inside the text where a line can start, in increasing order.
     ///
-    /// Every opportunity lies on a grapheme cluster boundary, so one that ICU4X finds inside a
-    /// cluster, as between a space and an accent that combines with it, is left out. Neither end
-    /// of the text is included, because a paragraph always starts and ends a line there. A line
-    /// feed at the end of the text therefore adds no opportunity.
+    /// Every opportunity lies on a grapheme cluster boundary but the one between a space and a
+    /// combining mark or a joiner after it, which share a cluster, as the module describes.
+    /// Neither end of the text is included, because a paragraph always starts and ends a line
+    /// there. A line feed at the end of the text therefore adds no opportunity.
     #[must_use]
     pub fn break_opportunities(&self) -> &[BreakOpportunity] {
         &self.break_opportunities
@@ -195,11 +199,12 @@ impl Analysis {
     }
 
     /// Whether a word starts or ends at `offset`, a byte offset in the analyzed text, by the word
-    /// boundaries of UAX #29.
+    /// boundaries of UAX #29 with the changes that the module describes.
     ///
     /// The analysis carries no dictionary, so every grapheme cluster of a script that needs one to
     /// find its words, such as Han, Hiragana or Thai, starts a word of its own. Both ends of the
     /// text and of each paragraph are boundaries, and an offset past the end of the text is none.
+    /// Empty text has no words and so no boundaries.
     #[must_use]
     pub fn is_word_boundary(&self, offset: u32) -> bool {
         has_bit(&self.word_boundaries, offset)
@@ -498,13 +503,32 @@ impl Analyzer {
     }
 
     /// Marks in `analysis` each word boundary that `parley_engine` found in `paragraph`, the
-    /// paragraph that starts at byte `start` of the analyzed text.
+    /// paragraph that starts at byte `start` of the analyzed text, and each one that the module
+    /// adds around a colon and between Hangul and another script. A mark or a format character
+    /// stays with the character before it.
     fn mark_word_boundaries(&self, paragraph: &str, start: usize, analysis: &mut Analysis) {
+        let categories = CodePointMapData::<GeneralCategory>::new();
         let infos = self.analysis.char_info();
-        for ((offset, _), info) in paragraph.char_indices().zip(infos) {
-            if info.is_word_boundary() {
+        let mut before = None;
+        for ((offset, character), info) in paragraph.char_indices().zip(infos) {
+            let category = categories.get(character);
+            if GeneralCategoryGroup::Mark.contains(category) || category == GeneralCategory::Format
+            {
+                if info.is_word_boundary() {
+                    analysis.mark_word_boundary(byte_offset(start + offset));
+                }
+                continue;
+            }
+            let letter = GeneralCategoryGroup::Letter.contains(category)
+                || GeneralCategoryGroup::Number.contains(category);
+            let hangul = letter && info.script == Script::Hangul;
+            let splits = before.is_some_and(|(colon, letter_before, hangul_before)| {
+                colon || is_colon(character) || letter && letter_before && hangul != hangul_before
+            });
+            if info.is_word_boundary() || splits {
                 analysis.mark_word_boundary(byte_offset(start + offset));
             }
+            before = Some((is_colon(character), letter, hangul));
         }
     }
 }
@@ -534,6 +558,11 @@ fn script_code(names: PropertyNamesShortBorrowed<'static, Script>, script: Scrip
         .get(script)
         .and_then(|name| name.as_bytes().try_into().ok())
         .unwrap_or(COMMON)
+}
+
+/// Returns whether `character` is a colon that ends a word, as the module describes.
+fn is_colon(character: char) -> bool {
+    matches!(character, ':' | '\u{FE55}' | '\u{FF1A}')
 }
 
 /// The most isolates that the directional overrides of one paragraph can hold before the

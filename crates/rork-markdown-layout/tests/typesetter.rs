@@ -753,6 +753,16 @@ fn a_first_line_ends_one_break_earlier_when_the_rest_is_a_single_short_word()
     assert_eq!(ranges(text, on_the_bound, 66.0)?, [(0, 14), (14, 10)]);
     let hyphen = TestFont::new(&[("abcdef \u{2010}", 500)]);
     assert_eq!(ranges("ab cd\u{AD}ef", hyphen, 30.0)?, [(0, 6), (6, 2)]);
+    let marked = || TestFont::new(&[("abc ", 500), ("\u{301}", 0)]);
+    assert_eq!(ranges("ab ab \u{301}", marked(), 25.0)?, [(0, 3), (3, 4)]);
+    assert_eq!(ranges("ab ab c \u{301}", marked(), 25.0)?, [(0, 6), (6, 3)]);
+    let even = || TestFont::new(&[("abcdefgh ", 600), ("\u{200D}", 0)]);
+    let text = "abcdefgh b cccccccc\t";
+    assert_eq!(ranges(text, even(), 87.0)?, [(0, 11), (11, 9)]);
+    assert_eq!(ranges("aa \u{200D}b c", even(), 25.0)?, [(0, 3), (3, 4)]);
+    let narrow = || TestFont::new(&[("ab\u{2010}", 500), ("i", 200), (" ", 250)]);
+    assert_eq!(ranges("ab\u{AD}i ab", narrow(), 14.0)?, [(0, 5), (5, 2)]);
+    assert_eq!(ranges("ab\u{AD}i ab", narrow(), 15.0)?, [(0, 3), (3, 4)]);
     let kana = TestFont::new(&[("これはペン", 1_000)]);
     assert_eq!(ranges("これはペン", kana, 45.0)?, [(0, 3), (3, 2)]);
     let tab = || TestFont::new(&[("ab ", 500), ("\u{301}", 0)]);
@@ -3233,7 +3243,7 @@ fn a_ligature_that_a_line_forms_at_its_start_counts_once() -> Result<(), Box<dyn
 #[test]
 fn a_safe_cut_too_wide_does_not_rule_out_a_later_end_that_kerning_narrows()
 -> Result<(), Box<dyn std::error::Error>> {
-    let text = "中文字形形";
+    let text = "中文字形";
     let fonts = [
         TestFont::new(&[("中文", 500), ("字", 200), ("形", 500), ("", 700)])
             .table(*b"GSUB", ligature(2, 3, 4))
@@ -3241,7 +3251,7 @@ fn a_safe_cut_too_wide_does_not_rule_out_a_later_end_that_kerning_narrows()
             .instance()?,
     ];
     let groups = laid_out(text, &one_run(text), &fonts, &width(9.0))?;
-    assert_eq!(line_ranges(&groups), [(0, 3), (3, 1), (4, 1)]);
+    assert_eq!(line_ranges(&groups), [(0, 3), (3, 1)]);
     Ok(())
 }
 

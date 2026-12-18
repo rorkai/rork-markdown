@@ -1101,7 +1101,7 @@ impl Typesetter {
         if let Some(end) = self.last_fitting(text, fonts, start, style.width)? {
             let hyphenated = self.hyphenates(text, start, end)
                 && !self.ends_before_unplaced_tab(text, fonts, start, end, Glyphs::Own)?;
-            return self.push_out(text, fonts, start, (end, hyphenated));
+            return self.push_out(text, fonts, (start, length), (end, hyphenated), style.width);
         }
         let word_index = word.unwrap_or(index);
         let (word, _) = self.candidate(word_index, start, length);
@@ -1110,7 +1110,7 @@ impl Typesetter {
             end = self.hanging_end(text, word_index, start, length);
         }
         let hyphenated = self.hyphen_fits(text, fonts, start, end, style.width)?;
-        self.push_out(text, fonts, start, (end, hyphenated))
+        self.push_out(text, fonts, (start, length), (end, hyphenated), style.width)
     }
 
     /// Returns where the line from `start` ends once TextKit 2's push-out has moved a word to
@@ -1124,13 +1124,16 @@ impl Typesetter {
     /// before its end, where an opportunity before a tab counts only when the tab ends the line, as
     /// in TextKit 2 on macOS 27.0.1 and on the iOS 26.5 and 27.2 simulators (2026-12-18). After a
     /// tab followed by a character that UAX #14 keeps with it, such as U+0301 or U+200F, the line
-    /// so ends at the opportunity before that one. The word moves only when two bounds on widths
+    /// so ends at the opportunity before that one. The word moves only when the line up to that
+    /// opportunity fits `width` with its own glyphs and any hyphen that it draws at a soft hyphen
+    /// there, as TextKit 2 checked on macOS 27.0.1 (2026-12-18), and when two bounds on widths
     /// hold. The line up to that opportunity is at least three fifths as wide as the text from that
     /// opportunity to the next break where a line must end. The rest is no wider than the line up
     /// to that opportunity, or wider by less than 24/25 of the square of the width that moves to
-    /// the next line, divided by the width of both lines together. Where the rest was wider by
-    /// exactly that much, as Courier's equal advances allow, TextKit 2 kept the word on macOS
-    /// 27.0.1 (2026-12-18).
+    /// the next line, divided by the width of both lines together. The width that moves is that of
+    /// the text between the two opportunities as a line of its own, so a tab after it does not
+    /// count. Where the rest was wider by exactly that much, as Courier's equal advances allow,
+    /// TextKit 2 kept the word on macOS 27.0.1 (2026-12-18).
     ///
     /// That second bound is a fit to measurements in Lucida Grande on macOS 27.0.1, taken on
     /// 2026-12-17 with the moved text up to half as wide as the line it left. It never moved a
@@ -1143,8 +1146,9 @@ impl Typesetter {
         &mut self,
         text: &str,
         fonts: &[FontInstance],
-        start: u32,
+        (start, length): (u32, u32),
         chosen: (u32, bool),
+        width: f32,
     ) -> Result<(u32, bool), Error> {
         let (end, hyphenated) = chosen;
         if hyphenated || end >= self.next_mandatory || !self.must_break(text, start) {
@@ -1155,15 +1159,18 @@ impl Typesetter {
         else {
             return Ok(chosen);
         };
-        let Some(earlier) = opportunities[..at_end]
+        let Some(index) = opportunities[..at_end]
             .iter()
-            .rev()
-            .find(|opportunity| !opportunity.before_tab || opportunity.offset + 1 == end)
-            .map(|opportunity| opportunity.offset)
-            .filter(|&earlier| earlier > start && self.can_end_at(earlier))
+            .rposition(|opportunity| !opportunity.before_tab || opportunity.offset + 1 == end)
+            .filter(|&index| {
+                let earlier = opportunities[index].offset;
+                earlier > start && self.can_end_at(earlier)
+            })
         else {
             return Ok(chosen);
         };
+        let (candidate, _) = self.candidate(index, start, length);
+        let earlier = candidate.end;
         let rest_end = line_break_start(text, &(end..self.next_mandatory));
         if !self.holds_one_short_word(text, end, rest_end) {
             return Ok(chosen);
@@ -1172,11 +1179,11 @@ impl Typesetter {
             self.own_line_advance(start, earlier),
             self.own_line_advance(earlier, rest_end),
             self.own_line_advance(end, rest_end),
+            self.own_line_advance(earlier, end),
         );
-        let (Some(first), Some(last), Some(rest)) = widths else {
+        let (Some(first), Some(last), Some(rest), Some(moved)) = widths else {
             return Ok(chosen);
         };
-        let moved = last - rest;
         if 3.0 * last > 5.0 * first
             || 25.0 * (rest - first) * (first + last) >= 24.0 * moved * moved
         {
@@ -1184,6 +1191,14 @@ impl Typesetter {
         }
         let hyphenated = self.hyphenates(text, start, earlier)
             && !self.ends_before_unplaced_tab(text, fonts, start, earlier, Glyphs::Own)?;
+        let hyphen = if hyphenated {
+            self.hyphen_width(text, fonts, start, earlier)?
+        } else {
+            0.0
+        };
+        if !self.fits_own(text, fonts, start, candidate, hyphen, width)? {
+            return Ok(chosen);
+        }
         Ok((earlier, hyphenated))
     }
 
@@ -1193,10 +1208,12 @@ impl Typesetter {
     ///
     /// TextKit 2 looks for words in that text as if it stood alone, so a word starts at `start`
     /// even where the text before it continues the word, as after ペ in ペン. The word starts with
-    /// a letter or a number in the Basic Multilingual Plane, so a word that starts with a
-    /// character such as U+1D423 does not count, as in TextKit 2. Only characters other than
-    /// letters and numbers, such as punctuation and whitespace, can follow it, and the word ends
-    /// at the next word boundary that the analysis finds. The analysis carries no dictionary, so
+    /// a letter, a number or a mark in the Basic Multilingual Plane, so a word that starts with a
+    /// character such as U+1D423 does not count and a lone U+0301 does, as in TextKit 2 on macOS
+    /// 27.0.1 (2026-12-18). Only characters other than letters, numbers and marks, such as
+    /// punctuation, whitespace and emoji, can follow it, so the variation selector in ❤️ after
+    /// the word makes a second word. The word ends at the next word boundary that the analysis
+    /// finds. The analysis carries no dictionary, so
     /// two Han or Hiragana characters count as two words even where TextKit 2 finds one, as in
     /// 日本語, and a run of Katakana counts as one word even where TextKit 2 finds two, as in ンゴ.
     fn holds_one_short_word(&self, text: &str, start: u32, end: u32) -> bool {
@@ -1207,7 +1224,8 @@ impl Typesetter {
             units += character.len_utf16();
             let category = categories.get(character);
             let word_like = GeneralCategoryGroup::Letter.contains(category)
-                || GeneralCategoryGroup::Number.contains(category);
+                || GeneralCategoryGroup::Number.contains(category)
+                || GeneralCategoryGroup::Mark.contains(category);
             if units > PUSH_OUT_UNITS {
                 return false;
             }
@@ -1227,7 +1245,9 @@ impl Typesetter {
 
     /// Returns the advance of the text from `start` to `end` laid out as a line of its own, with
     /// the whole text's glyphs and with its tabs at their tab stops as [`tab_advances`] places
-    /// them, or `None` when a tab lies past the last tab stop.
+    /// them, or `None` when a tab lies past the last tab stop. A shaped cluster that `start` or
+    /// `end` falls inside counts as before it, as the space before a mark that starts the next
+    /// line belongs to the line that it ends.
     fn own_line_advance(&self, start: u32, end: u32) -> Option<f64> {
         let first = self.tabs.partition_point(|&tab| tab < start);
         let count = self.tabs[first..].partition_point(|&tab| tab < end);
@@ -1237,10 +1257,14 @@ impl Typesetter {
         let mut fields = [0.0; TAB_CUTS];
         let mut field_start = start;
         for (field, &tab) in fields.iter_mut().zip(&self.tabs[first..first + count]) {
-            *field = self.advance_at(tab).since(self.advance_at(field_start));
+            *field = self
+                .content_advance(tab)
+                .since(self.content_advance(field_start));
             field_start = tab;
         }
-        fields[count] = self.advance_at(end).since(self.advance_at(field_start));
+        fields[count] = self
+            .content_advance(end)
+            .since(self.content_advance(field_start));
         let right_to_left = self.direction_at(start) == WritingDirection::RightToLeft;
         let mut advances = [0.0; TAB_CUTS];
         tab_advances(&fields[..=count], 0.0, right_to_left, &mut advances).ok()

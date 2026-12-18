@@ -109,6 +109,22 @@ fn a_line_can_break_inside_a_grapheme_cluster_only_between_a_space_and_a_mark() 
 }
 
 #[test]
+fn a_colon_and_a_change_between_hangul_and_another_script_end_a_word() {
+    let boundaries = |text: &str| {
+        analyzed(text, None).map(|analysis| {
+            (0..=u32::try_from(text.len()).unwrap_or(u32::MAX))
+                .filter(|&offset| analysis.is_word_boundary(offset))
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(boundaries("key:value"), Ok(vec![0, 3, 4, 9]));
+    assert_eq!(boundaries("key.value"), Ok(vec![0, 9]));
+    assert_eq!(boundaries("USB포트"), Ok(vec![0, 3, 9]));
+    assert_eq!(boundaries("포트1"), Ok(vec![0, 6, 7]));
+    assert_eq!(boundaries("포트포트"), Ok(vec![0, 12]));
+}
+
+#[test]
 fn level_runs_keep_grapheme_clusters_whole() {
     let number = analyzed("\u{600}1", None).expect("the text is short");
     assert_eq!(
