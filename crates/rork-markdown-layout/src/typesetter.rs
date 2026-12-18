@@ -1207,11 +1207,11 @@ impl Typesetter {
     /// fits after the line, as [`before_tab`](crate::analysis::BreakOpportunity::before_tab)
     /// tells. When none fits, the line breaks inside the word that ends at the first opportunity
     /// it looked at. A soft hyphen whose hyphen alone keeps the content from fitting does not end
-    /// that word, as in TextKit 2. The line's own glyphs tell whether it fits without the hyphen
-    /// when the whole text's glyphs measured it. A line that breaks inside the word right after a
-    /// soft hyphen draws it as a hyphen when the hyphen fits, and a line that holds all of the
-    /// word also holds the text that hangs after it. Last, [`Self::push_out`] can end the line one
-    /// opportunity earlier, as TextKit 2's push-out does.
+    /// that word, as in TextKit 2. The line's own glyphs tell whether only the hyphen keeps it from
+    /// fitting when the whole text's glyphs measured it. A line that breaks inside the word right
+    /// after a soft hyphen draws it as a hyphen when the hyphen fits, and a line that holds all of
+    /// the word also holds the text that hangs after it. Last, [`Self::push_out`] can end the line
+    /// one opportunity earlier, as TextKit 2's push-out does.
     ///
     /// At an infinite width, the line ends at the next break opportunity where a line must end,
     /// or before the first tab on the way that no tab stop lies past. That opportunity stays in
@@ -1740,7 +1740,8 @@ impl Typesetter {
     /// Returns whether only the hyphen that the line from `start` to `candidate.end` draws at a
     /// soft hyphen keeps it from fitting `width`, given the `fit` that [`Self::check`] returned for
     /// it. When the whole text's glyphs measured the line, its own glyphs tell whether it fits
-    /// without the hyphen, as [`Self::fits_without_hyphen`] checks it.
+    /// with the hyphen, as [`Self::fits_by_own_glyphs`] checks it, and without, as
+    /// [`Self::fits_without_hyphen`] checks it.
     fn hyphen_alone(
         &mut self,
         text: &str,
@@ -1749,16 +1750,18 @@ impl Typesetter {
         (candidate, fit): (LineEnd, Fit),
         width: f32,
     ) -> Result<bool, Error> {
-        match fit {
-            Fit::TooWide { .. }
-                if self.recorded(candidate) == Some(Measured::TooWide)
-                    && self.hyphenates(text, start, candidate.end) =>
-            {
-                self.fits_without_hyphen(text, fonts, start, candidate, width)
-            }
-            Fit::TooWide { hyphen_only } => Ok(hyphen_only),
-            Fit::Fits => Ok(false),
+        let measured = self.recorded(candidate);
+        if !matches!(measured, Some(Measured::Fits | Measured::TooWide))
+            || !self.hyphenates(text, start, candidate.end)
+        {
+            return Ok(fit == Fit::TooWide { hyphen_only: true });
         }
+        if fit == Fit::Fits
+            && self.fits_by_own_glyphs(text, fonts, start, (candidate, Measured::Fits), width)?
+        {
+            return Ok(false);
+        }
+        self.fits_without_hyphen(text, fonts, start, candidate, width)
     }
 
     /// Returns how [`Self::check`] recorded `candidate` in [`Self::candidates`] when it was the
