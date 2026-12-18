@@ -397,6 +397,7 @@ pub struct Typesetter {
     line_start: u32,
     glyph_info: HashMap<u32, GlyphInfo, BuildHasherDefault<GlyphKeyHasher>>,
     tabs: Vec<u32>,
+    hidden_before_tabs: Vec<u32>,
     tab_fields: Vec<f64>,
     tab_widths: Vec<f64>,
     tab_advances: Vec<(u32, f32)>,
@@ -618,8 +619,17 @@ impl Typesetter {
             return Err(Error::InvalidRuns);
         }
         self.tabs.clear();
-        self.tabs
-            .extend(text.match_indices('\t').map(|(index, _)| offset_of(index)));
+        self.hidden_before_tabs.clear();
+        for (tab, _) in text.match_indices('\t') {
+            let hidden = text[..tab]
+                .char_indices()
+                .rev()
+                .take_while(|&(_, character)| hangs(character) && !character.is_whitespace())
+                .last()
+                .map_or(tab, |(hidden, _)| hidden);
+            self.tabs.push(offset_of(tab));
+            self.hidden_before_tabs.push(offset_of(hidden));
+        }
         self.find_content_ends(text, length);
         self.glyph_info.clear();
         runs.clear();
@@ -1090,7 +1100,7 @@ impl Typesetter {
                 &fonts[usize::from(item.font)],
                 text,
                 item.range.start..shaped_end,
-                (&item.properties(), &item.line(None, false)),
+                (&item.properties(), &item.line((None, None), false)),
                 &mut self.glyphs,
             )?;
             item.glyphs = start..self.glyphs.len();
@@ -1809,7 +1819,10 @@ impl Typesetter {
             text,
             fonts,
             start..end,
-            hyphenated.then_some(end),
+            (
+                self.checked_line_start(text, fonts, (start, content_end), hyphenated),
+                hyphenated.then_some(end),
+            ),
             hyphenated,
         )?;
         let mut width = 0.0;
@@ -1822,6 +1835,44 @@ impl Typesetter {
             width += content_width(glyphs, content_end);
         }
         Ok(width)
+    }
+
+    /// Decides whether a fit check shapes the line from `start` with the mark there as the first
+    /// character of a line, and returns `start` when it does. That check gives shaping the line's
+    /// end only when the line draws a hyphen, so a mark in a right-to-left run can move there
+    /// where the drawn line keeps it in place. `None` leaves the mark where the glyphs that
+    /// measure the line place it, whether those are the whole text's glyphs or glyphs shaped again
+    /// at an unsafe break.
+    ///
+    /// The check moves the mark when the line starts inside a grapheme cluster with a mark that
+    /// [`shape::leading_mark`] finds there in the font of the item at `start`. The line must also
+    /// draw a hyphen at a soft hyphen, as `hyphenated` tells, or hold a tab before `content_end`,
+    /// or end its content right before a tab, with at most invisible characters that hang, such as
+    /// U+200E, in between. TextKit 2 measures such a line with the mark where it draws it, as
+    /// [`Self::build_portions`] describes.
+    fn checked_line_start(
+        &self,
+        text: &str,
+        fonts: &[FontInstance],
+        (start, content_end): (u32, u32),
+        hyphenated: bool,
+    ) -> Option<u32> {
+        if self.analysis.is_grapheme_boundary(start) {
+            return None;
+        }
+        let next = self.tabs.partition_point(|&tab| tab < start);
+        let tabbed = self
+            .tabs
+            .get(next)
+            .is_some_and(|&tab| tab < content_end || self.hidden_before_tabs[next] <= content_end);
+        if !hyphenated && !tabbed {
+            return None;
+        }
+        let item = self
+            .items
+            .get(self.items.partition_point(|item| item.range.end <= start))?;
+        let font = &fonts[usize::from(item.font)].font;
+        shape::leading_mark(font, &text[index(start)..]).map(|_| start)
     }
 
     /// Returns the advance of the hyphen that the line from `start` to `end` draws at a soft
@@ -1850,7 +1901,8 @@ impl Typesetter {
     /// The line's own glyphs measure its start, and the whole text's glyphs measure the rest.
     /// When the line's own glyphs at its end can differ from those, its end is shaped again. The
     /// line's width counts the hyphen that it draws at a soft hyphen. When that hyphen can move a
-    /// mark in the line, as [`Self::hyphen_places_mark`] tells, the line's own glyphs measure it
+    /// mark in the line, as [`Self::hyphen_places_mark`] tells, or when the checks shape the line
+    /// from its start, as [`Self::checked_line_start`] tells, the line's own glyphs measure it
     /// when [`Self::spend`] lets them, and otherwise the result is not exact. Whether such a line
     /// fits without the hyphen is measured on a line that does not draw it. Widths compare as
     /// [`fits_width`] describes.
@@ -1869,28 +1921,35 @@ impl Typesetter {
         let mut hyphen = measure.hyphen;
         let drops_hyphen = hyphen != 0.0
             && self.ends_before_unplaced_tab(text, fonts, start, end, Glyphs::Measured)?;
-        let hyphen_places_mark =
-            self.hyphenates(text, start, end) && self.hyphen_places_mark(text, fonts, start, end);
+        let hyphenates = self.hyphenates(text, start, end);
+        let hyphen_places_mark = hyphenates && self.hyphen_places_mark(text, fonts, start, end);
+        let drawn = hyphenates && !drops_hyphen;
+        let moves_start = self
+            .checked_line_start(text, fonts, (start, content_end), drawn)
+            .is_some();
         let measured = if fits_width(measure.width, width) {
             Measured::Fits
         } else {
             Measured::TooWide
         };
-        let (mut own, exact, glyphs) =
-            if hyphen_places_mark && !drops_hyphen && self.spend(start, end, measured) {
-                let own = self.line_width(text, fonts, start, candidate, true)?;
-                (own + hyphen, true, Glyphs::Own)
-            } else if measure.open_end {
-                let (own, exact) =
-                    self.end_width(text, fonts, start, end, content_end, &measure)?;
-                (own, exact && !hyphen_places_mark, Glyphs::Measured)
-            } else {
-                (
-                    measure.width,
-                    measure.joins && !hyphen_places_mark,
-                    Glyphs::Measured,
-                )
-            };
+        let by_own = hyphen_places_mark && !drops_hyphen || moves_start;
+        let (mut own, exact, glyphs) = if by_own && self.spend(start, end, measured) {
+            let own = self.line_width(text, fonts, start, candidate, drawn)?;
+            (own + hyphen, true, Glyphs::Own)
+        } else if measure.open_end {
+            let (own, exact) = self.end_width(text, fonts, start, end, content_end, &measure)?;
+            (
+                own,
+                exact && !hyphen_places_mark && !moves_start,
+                Glyphs::Measured,
+            )
+        } else {
+            (
+                measure.width,
+                measure.joins && !hyphen_places_mark && !moves_start,
+                Glyphs::Measured,
+            )
+        };
         if drops_hyphen {
             own -= hyphen;
             hyphen = 0.0;
@@ -1908,7 +1967,7 @@ impl Typesetter {
                         own - hyphen,
                         width,
                         glyphs,
-                    )? || hyphen_places_mark
+                    )? || by_own
                         && self.fits_without_hyphen(text, fonts, start, candidate, width)?),
             }
         };
@@ -1954,10 +2013,10 @@ impl Typesetter {
         )
     }
 
-    /// Returns whether the line from `start` to `candidate.end`, which draws a hyphen that can
-    /// move a mark in it, fits `width` when it does not draw that hyphen, or `false` when the
-    /// check would shape too much, as [`Self::spend`] counts it among the lines that measured too
-    /// wide.
+    /// Returns whether the line from `start` to `candidate.end`, which its own glyphs measure with
+    /// the hyphen that it draws, fits `width` when it does not draw that hyphen, or `false` when
+    /// the check would shape too much, as [`Self::spend`] counts it among the lines that measured
+    /// too wide.
     fn fits_without_hyphen(
         &mut self,
         text: &str,
@@ -2769,8 +2828,8 @@ impl Typesetter {
     }
 
     /// Collects the part of each item that the line in `range` holds, with its glyphs, and shapes
-    /// a part again with `line_end` as the end of its line, which draws the soft hyphen before that
-    /// end as a hyphen when it is `hyphenated`.
+    /// a part again with `line_start` and `line_end` as the start and the end of its line, which
+    /// draws the soft hyphen before that end as a hyphen when it is `hyphenated`.
     ///
     /// TextKit 2 places a mark that starts a line by the text after the line while it chooses
     /// where the line ends, and only the line that it draws stops at that end. In Arial at 17
@@ -2782,12 +2841,31 @@ impl Typesetter {
     /// is drawn. [`Self::write_line`] passes the end that the checks chose. With a line end, the
     /// part of an item up to the item's end is shaped again too when it holds the mark whose place
     /// the line's end decides, because no glyph of the item tells that.
+    ///
+    /// TextKit 2 also measures a mark that starts a line after a space where the paragraph's
+    /// shaping puts it, beside the space, and moves it only on the line that it draws. A mark after
+    /// U+200B, which starts a cluster of its own, stays in place on a line that starts at it. In
+    /// Arial at 17 points and 24 points wide, `"ab \u{323}ab"` breaks after the space, and the
+    /// second line keeps `b` though the mark moves it to 25.41 points.
+    ///
+    /// TextKit 2 measures the line with the mark moved when the line holds a tab, ends right
+    /// before one or draws a hyphen. At 25 points wide, `"ab \u{301}ab\u{AD}cd"` draws no hyphen
+    /// after `b`, because the hyphen would end at 27.72 points. At 42 points wide,
+    /// `"abcd \u{301}abc\tx"` breaks before the tab. At 28 points wide, `"W \u{301}aa i\t!"` moves
+    /// `i` to the tab's line, because `i` would end at 30.56 points. TextKit 2 does all of this on
+    /// macOS 27.0.1 (2026-12-18).
+    ///
+    /// So the checks pass the start of a line that starts inside a grapheme cluster only for such
+    /// a line, as [`Self::checked_line_start`] tells, while [`Self::write_line`] passes it for
+    /// every line. The parts of the items from that start through the mark that
+    /// [`shape::leading_mark`] finds there are always shaped again, so the mark moves even where
+    /// the text's glyphs can be cut before it, as before U+200C or U+2066.
     fn build_portions(
         &mut self,
         text: &str,
         fonts: &[FontInstance],
         range: Range<u32>,
-        line_end: Option<u32>,
+        (line_start, line_end): (Option<u32>, Option<u32>),
         hyphenated: bool,
     ) -> Result<(), Error> {
         self.portions.clear();
@@ -2795,6 +2873,11 @@ impl Typesetter {
         let first = self
             .items
             .partition_point(|item| item.range.end <= range.start);
+        let mark_end = line_start.and_then(|line_start| {
+            let font = &fonts[usize::from(self.items.get(first)?.font)].font;
+            shape::leading_mark(font, &text[index(line_start)..])
+                .map(|(offset, mark, _)| line_start + offset_of(offset + mark.len_utf8()))
+        });
         for index in first..self.items.len() {
             let item = &self.items[index];
             if item.range.start >= range.end {
@@ -2802,7 +2885,9 @@ impl Typesetter {
             }
             let start = item.range.start.max(range.start);
             let end = item.range.end.min(range.end);
-            let reshape = (start > item.range.start && !self.is_safe(start))
+            let reshape = line_start == Some(start)
+                || mark_end.is_some_and(|mark_end| start < mark_end)
+                || (start > item.range.start && !self.is_safe(start))
                 || (end < item.range.end && !self.is_safe(end))
                 || (end == item.range.end
                     && line_end.is_some()
@@ -2813,7 +2898,10 @@ impl Typesetter {
                     &fonts[usize::from(item.font)],
                     text,
                     start..line_break_start(text, &(start..end)),
-                    (&item.properties(), &item.line(line_end, hyphenated)),
+                    (
+                        &item.properties(),
+                        &item.line((line_start, line_end), hyphenated),
+                    ),
                     &mut self.reshaped,
                 )?;
                 first_glyph..self.reshaped.len()
@@ -2852,7 +2940,9 @@ impl Typesetter {
         top: f64,
         writer: &mut Writer<'_>,
     ) -> Result<(f64, f64), Error> {
-        self.build_portions(text, fonts, range.clone(), Some(range.end), hyphenated)?;
+        let start = (!self.analysis.is_grapheme_boundary(range.start)).then_some(range.start);
+        let ends = (start, Some(range.end));
+        self.build_portions(text, fonts, range.clone(), ends, hyphenated)?;
         let content_end = if hyphenated {
             self.add_hyphen(fonts, range.end)?;
             range.end
@@ -3817,11 +3907,16 @@ impl Item {
         }
     }
 
-    /// Returns the properties of the item's line, which ends at `line_end` and draws the soft
-    /// hyphen before that end as a hyphen when it is `hyphenated`.
-    fn line(&self, line_end: Option<u32>, hyphenated: bool) -> LineProperties {
+    /// Returns the properties of the item's line, which runs from `line_start` to `line_end` and
+    /// draws the soft hyphen before that end as a hyphen when it is `hyphenated`.
+    fn line(
+        &self,
+        (line_start, line_end): (Option<u32>, Option<u32>),
+        hyphenated: bool,
+    ) -> LineProperties {
         LineProperties {
             paragraph_direction: self.paragraph_direction,
+            line_start: line_start.map(index),
             line_end: line_end.map(index),
             hyphenated,
         }
@@ -4451,7 +4546,7 @@ fn shape_alone(
         range.start..line_break_start(text, &range),
         (
             &item.properties(),
-            &item.line(hyphenated.then_some(range.end), hyphenated),
+            &item.line((None, hyphenated.then_some(range.end)), hyphenated),
         ),
         glyphs,
     )
