@@ -35,7 +35,7 @@ private final class FrameCompletions: Sendable {
     let serials = Mutex<[Int]>([])
 
     /// Whether an eviction waits for frames in flight, so the next completed command buffer
-    /// schedules it on the main actor.
+    /// schedules it on the render actor.
     let isEvictionWaiting = Mutex(false)
 }
 
@@ -43,8 +43,7 @@ private final class FrameCompletions: Sendable {
 ///
 /// The gray and the color pages each have a budget, and the atlas goes over it for as long as
 /// frames keep drawing from the extra pages. The atlas counts rendered frames, and all frames
-/// that draw in the same main run loop turn count as one, because Core Animation displays every
-/// layer of a commit in that turn. A frame start evicts only pages that no frame has drawn from
+/// that share a turn number count as one. A frame start evicts only pages that no frame has drawn from
 /// for ``unusedFrameLimit`` rendered frames, least recently drawn first, and it stops once the
 /// pages fit their budget. A screen that needs more pages than the budget therefore keeps all of
 /// them. Rendered frames stop while the app is idle, so call ``evictToBudget()`` on a memory
@@ -55,7 +54,7 @@ private final class FrameCompletions: Sendable {
 /// of a page. A glyph goes only into space that no frame in flight samples, so writing it needs
 /// no synchronization with the GPU. New glyphs go into the newest few pages that still have
 /// space, so placing a glyph takes the same time however many pages the atlas holds.
-@MainActor
+@TextRenderActor
 package final class GlyphAtlas {
     /// Where a glyph's bitmap lies in the atlas.
     package struct Entry: Sendable {
@@ -80,6 +79,10 @@ package final class GlyphAtlas {
 
     /// The number of pages the atlas has evicted since it was created.
     package private(set) var evictionCount = 0
+
+    /// The number of glyphs that ``entry(for:in:)`` returned `nil` for since the atlas was
+    /// created, because the glyph had no bitmap or Metal did not create a page for it.
+    package private(set) var failedGlyphs = 0
 
     /// The bytes of the pages that hold coverage of outline glyphs.
     package private(set) var grayAllocatedSize = 0
@@ -136,8 +139,7 @@ package final class GlyphAtlas {
         cache.noteEvicted(entries.keys)
     }
 
-    /// Starts a frame that draws in a main run loop turn, and tells the atlas when the GPU
-    /// finishes it through its command buffer.
+    /// Starts a frame, and tells the atlas when the GPU finishes it through its command buffer.
     ///
     /// The command buffer keeps the atlas, and with it every page the frame samples, alive until
     /// the GPU completes the buffer. A buffer made with
@@ -146,7 +148,8 @@ package final class GlyphAtlas {
     /// - Parameters:
     ///   - commandBuffer: The command buffer that the frame's drawing goes into. Commit it, or the
     ///     pages that the frame samples stay in the atlas for good.
-    ///   - turn: The number of the main run loop turn that the frame draws in.
+    ///   - turn: The rendered frame that the frame belongs to. Frames with the same number count
+    ///     as one rendered frame.
     /// - Returns: The frame to pass to ``entry(for:in:)``.
     package func beginFrame(commandBuffer: any MTLCommandBuffer, turn: UInt64) -> GlyphAtlasFrame {
         let frame = beginFrame(turn: turn)
@@ -157,7 +160,7 @@ package final class GlyphAtlas {
                 return isWaiting
             }
             if schedulesEviction {
-                Task { @MainActor in
+                Task { @TextRenderActor in
                     evictOnceBlockingFramesComplete()
                 }
             }
@@ -165,8 +168,7 @@ package final class GlyphAtlas {
         return frame
     }
 
-    /// Starts a frame that draws in a main run loop turn, and first evicts pages that frames
-    /// stopped drawing from.
+    /// Starts a frame, and first evicts pages that frames stopped drawing from.
     ///
     /// The first frame in a turn starts a new rendered frame, and later frames in the same turn
     /// belong to it. Every page that the frame samples counts as drawn in that rendered frame.
@@ -176,7 +178,8 @@ package final class GlyphAtlas {
     /// alive, so keep a reference to the atlas until the GPU completes the frame. A page that no
     /// frame in flight sampled can be evicted, whatever order the frames complete in.
     ///
-    /// - Parameter turn: The number of the main run loop turn that the frame draws in.
+    /// - Parameter turn: The rendered frame that the frame belongs to. Frames with the same
+    ///   number count as one rendered frame.
     /// - Returns: The frame to pass to ``entry(for:in:)``.
     package func beginFrame(turn: UInt64) -> GlyphAtlasFrame {
         if turn != lastRenderedTurn {
@@ -203,7 +206,7 @@ package final class GlyphAtlas {
     /// Call it when the system warns that memory is low and when the app moves to the background,
     /// because no rendered frames age the pages while the app is idle. Pages that a frame in
     /// flight samples stay until then. If they keep the atlas over a budget, the atlas evicts
-    /// again on the main actor once the command buffers of all frames now in flight complete.
+    /// again on the render actor once the command buffers of all frames now in flight complete.
     package func evictToBudget() {
         noteCompletedFrames()
         evictToBudgetRegardlessOfAge()
@@ -278,6 +281,7 @@ package final class GlyphAtlas {
             return entry
         }
         guard let bitmap = cache.take(key) else {
+            failedGlyphs += 1
             return nil
         }
         let metrics = bitmap.metrics
@@ -294,6 +298,7 @@ package final class GlyphAtlas {
             )
         else {
             cache.noteEvicted([key])
+            failedGlyphs += 1
             return nil
         }
         page.texture.replace(
@@ -415,7 +420,7 @@ package final class GlyphAtlas {
 }
 
 /// One texture of the atlas, filled in rows from the top.
-@MainActor
+@TextRenderActor
 private final class Page {
     let identifier: Int
     let texture: any MTLTexture

@@ -1,5 +1,6 @@
 import CRorkMarkdown
 package import CoreText
+import Synchronization
 package import UIKit
 
 /// The font instances that the core lays out paragraphs with, called through its C ABI.
@@ -7,6 +8,12 @@ package import UIKit
 /// The core reads a font's tables through `CTFontCopyTable` the first time a layout needs one,
 /// which can be on any thread, and it keeps each table until the state is freed. Every method may
 /// run on any thread at the same time as the others.
+///
+/// The state is the core's fallback provider. For a grapheme cluster that the font of its run
+/// cannot show, the core asks for the font that `CTFontCreateForStringWithLanguage` picks, and
+/// for the fonts of the run font's cascade list. That list holds the fonts of the run font's
+/// `kCTFontCascadeListAttribute`, then those of `CTFontCopyDefaultCascadeListForLanguages`. The
+/// state adds each font that it gives the core, unless it holds an equal font already.
 package final class CoreFontState: Sendable {
     /// A call that the core refused or that failed inside the core.
     package enum Failure: Error, Equatable {
@@ -40,33 +47,107 @@ package final class CoreFontState: Sendable {
     /// How the lines of a paragraph fill its width and stack, as `NSParagraphStyle` names them.
     package struct ParagraphStyle: Equatable, Sendable {
         /// The width in points that lines break to fit, or infinity for lines that end only where
-        /// a line must end.
+        /// a line must end or before a tab past the last tab stop.
         package var width: Float
 
         /// The direction of the paragraph.
         package var baseWritingDirection: NSWritingDirection
 
         /// The least height of a line box, in points.
+        ///
+        /// The empty line after a last paragraph that holds nothing but a line end of one Unicode
+        /// scalar, which a carriage return and line feed pair is not, ignores it, as in TextKit 2.
         package var minimumLineHeight: Float
 
         /// The space in points between the bottom of one line box and the top of the next.
+        ///
+        /// The line box of a paragraph that holds nothing but a line end of one Unicode scalar,
+        /// which a carriage return and line feed pair is not, holds the space before it at its
+        /// bottom instead, and the empty line after such a last paragraph ignores it and can
+        /// overlap the line before it, as in TextKit 2.
         package var lineSpacing: Float
+
+        /// The paragraph's language as a BCP 47 tag, such as `ja`, which fallback picks fonts
+        /// for, or nil when it is not known.
+        package var language: String?
 
         /// Creates a style.
         package init(
             width: Float,
             baseWritingDirection: NSWritingDirection = .natural,
             minimumLineHeight: Float = 0,
-            lineSpacing: Float = 0
+            lineSpacing: Float = 0,
+            language: String? = nil
         ) {
             self.width = width
             self.baseWritingDirection = baseWritingDirection
             self.minimumLineHeight = minimumLineHeight
             self.lineSpacing = lineSpacing
+            self.language = language
         }
     }
 
+    /// The fonts that the core holds, in the order of their indices, and the index of each font
+    /// that fallback can give again.
+    private struct Fonts {
+        var fonts: [SharedFont] = []
+        var indices: [SharedFont: UInt16] = [:]
+    }
+
+    /// A font that two fonts equal by `CFEqual` share as a dictionary key.
+    ///
+    /// It hashes the font's PostScript name and size instead of its `CFHash`, because two fonts
+    /// equal by `CFEqual` can have different values of `CFHash`. Fonts from the cascade list and
+    /// from `CTFontCreateForStringWithLanguage` showed that for PingFang SC, Hiragino Sans and
+    /// Menlo on macOS 27.0.1 (2026-12-17), and a dictionary that holds two such keys stops the
+    /// process.
+    ///
+    /// It is `@unchecked Sendable` because a `CTFont` never changes once it is created, and Core
+    /// Text lets several threads use one font at once, which the core relies on already when it
+    /// reads tables through `CTFontCopyTable` on any thread.
+    private struct SharedFont: Hashable, @unchecked Sendable {
+        let font: CTFont
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            CFEqual(lhs.font, rhs.font)
+        }
+
+        func hash(into hasher: inout Hasher) {
+            hasher.combine(CTFontCopyPostScriptName(font) as String)
+            hasher.combine(CTFontGetSize(font))
+        }
+    }
+
+    /// The cascade list of one font for one language, and the index of each font of the list that
+    /// the state has given the core.
+    ///
+    /// It is `@unchecked Sendable` because a `CTFontDescriptor` never changes once it is created,
+    /// and Core Text lets several threads use one descriptor at once.
+    private struct Cascade: @unchecked Sendable {
+        let descriptors: [CTFontDescriptor]
+        var indices: [Int: UInt16] = [:]
+    }
+
+    /// A font and a language that a cascade list belongs to.
+    private struct CascadeKey: Hashable {
+        let base: UInt16
+        let language: String?
+    }
+
     private nonisolated(unsafe) let state: OpaquePointer
+
+    /// The fonts that the core holds.
+    ///
+    /// Its lock is held across each call that adds a font to the core, so a font's index in the
+    /// array is the index that the core gave it.
+    private let fonts = Mutex(Fonts())
+
+    /// The cascade list of each font and language that fallback asked about, kept for as long as
+    /// the state lives.
+    ///
+    /// Building a list and creating a font for a position takes far longer than the lookup, and
+    /// the core walks the list from its start for each grapheme cluster that it looks up.
+    private let cascades = Mutex([CascadeKey: Cascade]())
 
     /// Creates a state without fonts.
     ///
@@ -82,6 +163,44 @@ package final class CoreFontState: Sendable {
             throw .status(status)
         }
         self.state = state
+        var provider = RmdFallbackProvider(
+            context: Unmanaged.passUnretained(self).toOpaque(),
+            fallback_font: { context, base, language, languageLength, cluster, clusterLength, out in
+                guard let context, let cluster, let out else {
+                    return false
+                }
+                let state = Unmanaged<CoreFontState>.fromOpaque(context).takeUnretainedValue()
+                let text = String(
+                    decoding: UnsafeBufferPointer(start: cluster, count: clusterLength),
+                    as: UTF8.self
+                )
+                let language = CoreFontState.language(language, languageLength)
+                guard let index = state.fallbackFont(for: text, base: base, language: language)
+                else {
+                    return false
+                }
+                out.pointee = index
+                return true
+            },
+            cascade_font: { context, base, language, languageLength, position, out in
+                guard let context, let out else {
+                    return false
+                }
+                let state = Unmanaged<CoreFontState>.fromOpaque(context).takeUnretainedValue()
+                let language = CoreFontState.language(language, languageLength)
+                guard let index = state.cascadeFont(at: position, base: base, language: language)
+                else {
+                    return false
+                }
+                out.pointee = index
+                return true
+            },
+            release_context: nil
+        )
+        let providerStatus = rmd_font_state_set_fallback_provider(state, &provider)
+        guard providerStatus == RMD_OK else {
+            throw .status(providerStatus)
+        }
     }
 
     deinit {
@@ -104,6 +223,119 @@ package final class CoreFontState: Sendable {
     ///   above 255, or when the state already holds 65,536 fonts. It also happens when the font's matrix has a value that is not
     ///   finite, an a that is not positive or a b that is not 0.
     package func add(_ font: CTFont) throws(Failure) -> UInt16 {
+        let shared = SharedFont(font: font)
+        return try fonts.withLock { fonts throws(Failure) in
+            let index = try addToCore(shared.font)
+            fonts.fonts.append(shared)
+            if fonts.indices[shared] == nil {
+                fonts.indices[shared] = index
+            }
+            return index
+        }
+    }
+
+    /// Returns the font that ``add(_:)`` or fallback gave `index`, or nil when the state holds no
+    /// font with that index.
+    package func font(at index: UInt16) -> CTFont? {
+        let shared = fonts.withLock { fonts in
+            fonts.fonts.indices.contains(Int(index)) ? fonts.fonts[Int(index)] : nil
+        }
+        return shared?.font
+    }
+
+    /// Returns the index of a font equal to `font`, after adding `font` when the state holds none,
+    /// or nil when the core cannot take it.
+    private func index(of font: CTFont) -> UInt16? {
+        let shared = SharedFont(font: font)
+        return fonts.withLock { fonts in
+            if let index = fonts.indices[shared] {
+                return index
+            }
+            guard let index = try? addToCore(shared.font) else {
+                return nil
+            }
+            fonts.fonts.append(shared)
+            fonts.indices[shared] = index
+            return index
+        }
+    }
+
+    /// Returns the index of the font that Core Text picks for a grapheme cluster that the font at
+    /// `base` cannot show.
+    private func fallbackFont(for cluster: String, base: UInt16, language: String?) -> UInt16? {
+        guard let font = font(at: base) else {
+            return nil
+        }
+        let picked = CTFontCreateForStringWithLanguage(
+            font,
+            cluster as CFString,
+            CFRange(location: 0, length: cluster.utf16.count),
+            language as CFString?
+        )
+        return index(of: picked)
+    }
+
+    /// Returns the index of the font at `position` of the cascade list of the font at `base`, with
+    /// that font's size and matrix.
+    ///
+    /// The list starts with the fonts that the font's descriptor holds under
+    /// `kCTFontCascadeListAttribute`, which `CTFontCopyDefaultCascadeListForLanguages` leaves out,
+    /// and goes on with that function's list. In Helvetica Neue whose descriptor lists PingFang SC
+    /// and then Hiragino Mincho W6, TextKit gives 中 followed by U+0301 Hiragino Mincho W6, where
+    /// the default list would give Hiragino Sans. The fonts of the list have no matrix of their
+    /// own, and `CTFontCreateForStringWithLanguage` gives its font the matrix of the font it starts
+    /// from (iOS 27.2 simulator, 2026-12-17).
+    ///
+    /// The state keeps one list for each font and language, and the index of each font it gives,
+    /// so a list that the system changes while the state lives stays as it was. Layouts that look
+    /// up a list for the first time at about the same time can each build it, and the state keeps
+    /// the one that it stores first.
+    private func cascadeFont(at position: Int, base: UInt16, language: String?) -> UInt16? {
+        let key = CascadeKey(base: base, language: language)
+        let kept = cascades.withLock { $0[key] }
+        if let index = kept?.indices[position] {
+            return index
+        }
+        guard let font = font(at: base) else {
+            return nil
+        }
+        let cascade = kept ?? cascadeList(of: font, key: key)
+        guard cascade.descriptors.indices.contains(position) else {
+            return nil
+        }
+        var matrix = CTFontGetMatrix(font)
+        let listed = CTFontCreateWithFontDescriptor(
+            cascade.descriptors[position],
+            CTFontGetSize(font),
+            &matrix
+        )
+        guard let index = index(of: listed) else {
+            return nil
+        }
+        cascades.withLock { $0[key]?.indices[position] = index }
+        return index
+    }
+
+    /// Returns the cascade list of `font` for the language of `key`, which the state keeps under
+    /// `key` unless another thread kept one first.
+    private func cascadeList(of font: CTFont, key: CascadeKey) -> Cascade {
+        let languages = key.language.map { [$0] as CFArray }
+        let descriptor = CTFontCopyFontDescriptor(font)
+        let own = CTFontDescriptorCopyAttribute(descriptor, kCTFontCascadeListAttribute)
+        let defaults = CTFontCopyDefaultCascadeListForLanguages(font, languages)
+        let listed = (own as? [CTFontDescriptor] ?? []) + (defaults as? [CTFontDescriptor] ?? [])
+        let built = Cascade(descriptors: listed)
+        return cascades.withLock { cascades in
+            if let kept = cascades[key] {
+                return kept
+            }
+            cascades[key] = built
+            return built
+        }
+    }
+
+    /// Adds a font to the core and returns the index that the core gave it.
+    private func addToCore(_ font: CTFont) throws(Failure) -> UInt16 {
         var source = RmdFontSource(
             context: Unmanaged.passRetained(font).toOpaque(),
             copy_table: { context, tag, table in
@@ -134,6 +366,7 @@ package final class CoreFontState: Sendable {
         .sorted { $0.tag < $1.tag }
         let features = Self.features(of: font)
         let matrix = CTFontGetMatrix(font)
+        let characterSet = Self.characterSet(of: font)
         var index: UInt16 = 0
         let status = rmd_font_state_add_font(
             state,
@@ -149,6 +382,9 @@ package final class CoreFontState: Sendable {
                 c: Float(matrix.c),
                 d: Float(matrix.d)
             ),
+            characterSet,
+            characterSet.count,
+            Self.enlargesSmallEmoji(font),
             &index
         )
         guard status == RMD_OK else {
@@ -157,10 +393,95 @@ package final class CoreFontState: Sendable {
         return index
     }
 
-    /// Lays out a paragraph and returns the line groups of its display list, from the top.
+    /// Returns whether Core Text enlarges the font's small emoji, as it does for the installed
+    /// Apple Color Emoji faces.
+    ///
+    /// At 12 points Core Text draws such a face's emoji at 15 points, so a 12-point copy advances
+    /// 😀 at least 1.25 times as far as its `hmtx` table says. The test asks Core Text, because
+    /// neither the font's tables nor its file tell. On the iOS 27.2 simulator a face that Core Text
+    /// creates from the data of the installed file is enlarged too, while on macOS 27.0.1 one that
+    /// it creates from that file's descriptors is not (2026-12-18). Only a font with color glyphs
+    /// counts, because the tracking of a `trak` table can widen an outline 😀 that far too.
+    private static func enlargesSmallEmoji(_ font: CTFont) -> Bool {
+        guard CTFontGetSymbolicTraits(font).contains(.traitColorGlyphs) else {
+            return false
+        }
+        var identity = CGAffineTransform.identity
+        let copy = CTFontCreateCopyWithAttributes(font, 12, &identity, nil)
+        let graphics = CTFontCopyGraphicsFont(copy, nil)
+        var characters = Array("\u{1F600}".utf16)
+        var glyphs = [CGGlyph](repeating: 0, count: characters.count)
+        var units: Int32 = 0
+        guard CTFontGetGlyphsForCharacters(copy, &characters, &glyphs, characters.count),
+            graphics.getGlyphAdvances(glyphs: &glyphs, count: 1, advances: &units),
+            units > 0
+        else {
+            return false
+        }
+        let plain = Double(units) * 12 / Double(graphics.unitsPerEm)
+        return CTFontGetAdvancesForGlyphs(copy, .horizontal, &glyphs, nil, 1) >= 1.25 * plain
+    }
+
+    /// Returns the ranges of the code points that Core Text limits a font to, or no ranges when
+    /// the font's descriptor holds no character set and the font's character map alone decides.
+    ///
+    /// An empty set gives one range that holds no code point, because the core reads no ranges as
+    /// no limit.
+    ///
+    /// The fonts that Core Text picks for fallback hold such a set. On the iOS 27.2 simulator, the
+    /// font that it picks for 漢 maps ㊗ to a glyph but leaves ㊗ out of its set, so Core Text takes
+    /// ㊗ from another font (2026-12-17).
+    private static func characterSet(of font: CTFont) -> [RmdCodePointRange] {
+        let descriptor = CTFontCopyFontDescriptor(font)
+        guard CTFontDescriptorCopyAttribute(descriptor, kCTFontCharacterSetAttribute) != nil,
+            let bitmap = CFCharacterSetCreateBitmapRepresentation(nil, CTFontCopyCharacterSet(font))
+        else {
+            return []
+        }
+        let bytes = [UInt8](bitmap as Data)
+        let planeLength = 8192
+        var ranges: [RmdCodePointRange] = []
+        var first: UInt32?
+        func mark(_ codePoint: UInt32, isMember: Bool) {
+            if isMember, first == nil {
+                first = codePoint
+            } else if !isMember, let start = first {
+                ranges.append(RmdCodePointRange(first: start, last: codePoint - 1))
+                first = nil
+            }
+        }
+        var offset = 0
+        var plane: UInt32 = 0
+        while offset + planeLength <= bytes.count {
+            let base = plane << 16
+            for index in 0..<planeLength {
+                let codePoint = base + UInt32(index) * 8
+                switch bytes[offset + index] {
+                case 0:
+                    mark(codePoint, isMember: false)
+                case 0xFF:
+                    mark(codePoint, isMember: true)
+                case let byte:
+                    for bit in 0..<8 {
+                        mark(codePoint + UInt32(bit), isMember: byte & 1 << bit != 0)
+                    }
+                }
+            }
+            mark(base + 0x10000, isMember: false)
+            offset += planeLength
+            guard offset < bytes.count else {
+                break
+            }
+            plane = UInt32(bytes[offset])
+            offset += 1
+        }
+        return ranges.isEmpty ? [RmdCodePointRange(first: 1, last: 0)] : ranges
+    }
+
+    /// Lays out a paragraph and returns its display list.
     ///
     /// The runs cover the text in order without gaps, and each names a font that ``add(_:)``
-    /// added to this state. Empty text gives no line groups.
+    /// added to this state. Empty text gives a display list without line groups.
     ///
     /// - Throws: ``Failure/status(_:)`` if the core refuses the runs or the style, or if a font
     ///   cannot shape the text. ``Failure/lineGroup(_:)`` if the core returns a line group that
@@ -169,7 +490,7 @@ package final class CoreFontState: Sendable {
         for text: String,
         runs: [StyleRun],
         style: ParagraphStyle
-    ) throws(Failure) -> [LineGroup] {
+    ) throws(Failure) -> CoreDisplayList {
         let coreRuns = runs.map { run in
             RmdStyleRun(
                 start: UInt32(clamping: run.range.lowerBound),
@@ -178,56 +499,34 @@ package final class CoreFontState: Sendable {
                 style: run.textStyle
             )
         }
-        var coreStyle = RmdParagraphStyle(
-            width: style.width,
-            direction: Self.direction(style.baseWritingDirection),
-            minimum_line_height: style.minimumLineHeight,
-            line_spacing: style.lineSpacing,
-            language: nil,
-            language_len: 0
-        )
         var text = text
+        var language = style.language ?? ""
         var displayList: OpaquePointer?
-        defer {
-            _ = rmd_display_list_free(&displayList)
-        }
         let status = text.withUTF8 { bytes in
-            rmd_display_list_create(
-                state,
-                bytes.baseAddress,
-                bytes.count,
-                coreRuns,
-                coreRuns.count,
-                &coreStyle,
-                &displayList
-            )
+            language.withUTF8 { language in
+                var coreStyle = RmdParagraphStyle(
+                    width: style.width,
+                    direction: Self.direction(style.baseWritingDirection),
+                    minimum_line_height: style.minimumLineHeight,
+                    line_spacing: style.lineSpacing,
+                    language: language.isEmpty ? nil : language.baseAddress,
+                    language_len: language.count
+                )
+                return rmd_display_list_create(
+                    state,
+                    bytes.baseAddress,
+                    bytes.count,
+                    coreRuns,
+                    coreRuns.count,
+                    &coreStyle,
+                    &displayList
+                )
+            }
         }
         guard status == RMD_OK, let displayList else {
             throw .status(status)
         }
-        var count = 0
-        let countStatus = rmd_display_list_line_group_count(displayList, &count)
-        guard countStatus == RMD_OK else {
-            throw .status(countStatus)
-        }
-        var lineGroups: [LineGroup] = []
-        lineGroups.reserveCapacity(count)
-        for index in 0..<count {
-            var bytes: UnsafePointer<UInt8>?
-            var length = 0
-            let bytesStatus = rmd_display_list_line_group_bytes(displayList, index, &bytes, &length)
-            guard bytesStatus == RMD_OK, let bytes else {
-                throw .status(bytesStatus)
-            }
-            do {
-                lineGroups.append(
-                    try LineGroup(bytes: Array(UnsafeBufferPointer(start: bytes, count: length)))
-                )
-            } catch {
-                throw .lineGroup(error)
-            }
-        }
-        return lineGroups
+        return try CoreDisplayList(taking: displayList)
     }
 
     /// A feature type and one of its selectors in Apple's font feature registry, such as
@@ -416,6 +715,11 @@ package final class CoreFontState: Sendable {
             return nil
         }
         return bytes.reduce(0) { $0 << 8 | UInt32($1) }
+    }
+
+    /// Returns the language that the core gives a fallback callback, or nil when it gives none.
+    private static func language(_ bytes: UnsafePointer<UInt8>?, _ count: Int) -> String? {
+        bytes.map { String(decoding: UnsafeBufferPointer(start: $0, count: count), as: UTF8.self) }
     }
 
     /// Returns the C ABI's value for a writing direction.

@@ -118,6 +118,16 @@ package final class BlockLayout {
     private var quoteRulesByLine: [[Int]] = []
     private var taskBoxes: [(frame: CGRect, isChecked: Bool, line: Int)] = []
 
+    /// The glyph runs and text backgrounds of each line, by line, after
+    /// ``prepareGlyphRuns()`` found that the block draws from runs.
+    private var preparedLines: [LineDrawing]?
+
+    /// The glyph runs and text backgrounds of one line, in the block's coordinates.
+    private struct LineDrawing {
+        var runs: [GlyphRun]
+        var backgrounds: [TextRectangle]
+    }
+
     /// Whether ``glyphRuns(lines:)`` and ``rectangles(lines:)`` hold everything that
     /// ``draw(lines:in:for:)`` draws, so that a glyph atlas can draw the block as TextKit does.
     ///
@@ -160,6 +170,69 @@ package final class BlockLayout {
     /// paragraph of 2,000 characters, the first read took 6.0 ms and the runs of its 45 lines
     /// 5.0 ms (Debug build on the iOS 27.2 simulator, 2026-12-16).
     package static let maximumLengthDrawnFromRuns = 2_048
+
+    /// Sets ``isDrawableFromRuns`` and, if the block draws from runs, keeps the glyph runs and
+    /// text backgrounds of every line for ``glyphRuns(lines:)`` and ``rectangles(lines:)``.
+    ///
+    /// Core Text lays out each line once, and the same line serves the checks behind
+    /// ``isDrawableFromRuns`` and the runs. Without this call, the first read of
+    /// ``isDrawableFromRuns``, ``glyphRuns(lines:)`` and ``rectangles(lines:)`` each lay out the
+    /// lines again. Call it where the block is laid out, off the main thread, so that drawing
+    /// the block on the main thread only copies the runs.
+    ///
+    /// ``retainedBytes`` counts the runs as 18 bytes for each glyph and 320 for each run. On an
+    /// iOS 27.2 simulator (2026-12-17), the malloc statistics grew by 26 bytes for each glyph of
+    /// a Latin paragraph, with 40 glyphs to a run, and by 56 bytes for each glyph of the text
+    /// correctness samples, with 8.5 glyphs to a run.
+    package func prepareGlyphRuns() {
+        guard preparedLines == nil else {
+            return
+        }
+        guard textLength <= Self.maximumLengthDrawnFromRuns, taskBoxes.isEmpty,
+            !hasTextThatRunsMiss()
+        else {
+            isDrawableFromRuns = false
+            return
+        }
+        let hasRightToLeftText = hasRightToLeftText
+        var typesetters = CoreTextTypesetters()
+        var drawings: [LineDrawing] = []
+        drawings.reserveCapacity(lineFragments.count)
+        var glyphCount = 0
+        var runCount = 0
+        for position in lineFragments.indices {
+            guard let (coreTextLine, origin) = coreTextLine(at: position, using: &typesetters)
+            else {
+                drawings.append(LineDrawing(runs: [], backgrounds: []))
+                continue
+            }
+            if coreTextLaysOut(
+                coreTextLine,
+                unlikeLineAt: position,
+                hasRightToLeftText: hasRightToLeftText
+            ) {
+                isDrawableFromRuns = false
+                return
+            }
+            let (fragment, index) = lineFragments[position]
+            let runs = Self.glyphRuns(of: coreTextLine, at: origin)
+            glyphCount += runs.reduce(0) { $0 + $1.glyphs.count }
+            runCount += runs.count
+            drawings.append(
+                LineDrawing(
+                    runs: runs,
+                    backgrounds: Self.backgrounds(
+                        of: coreTextLine,
+                        at: origin,
+                        in: fragment.textLineFragments[index].attributedString
+                    )
+                )
+            )
+        }
+        isDrawableFromRuns = true
+        preparedLines = drawings
+        retainedBytes += 18 * glyphCount + 320 * runCount
+    }
 
     /// Where the paragraph that holds a line starts.
     private struct LineParagraph {
@@ -591,32 +664,49 @@ package final class BlockLayout {
     /// - Returns: The runs in the order of the lines and of Core Text's runs on each line, with
     ///   origins in the block's coordinates.
     package func glyphRuns(lines range: Range<Int>) -> [GlyphRun] {
+        if let preparedLines {
+            return range.clamped(to: preparedLines.indices).flatMap { preparedLines[$0].runs }
+        }
         var runs: [GlyphRun] = []
         forEachCoreTextLine(lines: range) { line, origin, _ in
-            for (run, attributes) in Self.runsWithGlyphs(of: line) {
-                guard let font = attributes[.font] as? UIFont else {
-                    continue
-                }
-                let count = CTRunGetGlyphCount(run)
-                var glyphs = [CGGlyph](repeating: 0, count: count)
-                var positions = [CGPoint](repeating: .zero, count: count)
-                CTRunGetGlyphs(run, CFRange(), &glyphs)
-                CTRunGetPositions(run, CFRange(), &positions)
-                var glyphRun = GlyphRun(
-                    font: font,
-                    glyphs: [],
-                    positions: [],
-                    color: attributes[.foregroundColor] as? UIColor ?? .black
+            runs += Self.glyphRuns(of: line, at: origin)
+        }
+        return runs
+    }
+
+    /// Returns the glyphs of a Core Text line in the order of its runs.
+    ///
+    /// - Parameters:
+    ///   - line: The line.
+    ///   - origin: Where the line starts on its baseline, in the block's coordinates.
+    /// - Returns: The runs that have glyphs, with origins in the block's coordinates.
+    private static func glyphRuns(of line: CTLine, at origin: CGPoint) -> [GlyphRun] {
+        var runs: [GlyphRun] = []
+        for (run, attributes) in runsWithGlyphs(of: line) {
+            guard let font = attributes[.font] as? UIFont else {
+                continue
+            }
+            let count = CTRunGetGlyphCount(run)
+            var glyphs = [CGGlyph](repeating: 0, count: count)
+            var positions = [CGPoint](repeating: .zero, count: count)
+            CTRunGetGlyphs(run, CFRange(), &glyphs)
+            CTRunGetPositions(run, CFRange(), &positions)
+            var glyphRun = GlyphRun(
+                font: font,
+                glyphs: [],
+                positions: [],
+                color: attributes[.foregroundColor] as? UIColor ?? .black
+            )
+            glyphRun.glyphs.reserveCapacity(count)
+            glyphRun.positions.reserveCapacity(count)
+            for (glyph, position) in zip(glyphs, positions) where glyph != 0xFFFF {
+                glyphRun.glyphs.append(glyph)
+                glyphRun.positions.append(
+                    CGPoint(x: origin.x + position.x, y: origin.y - position.y)
                 )
-                for (glyph, position) in zip(glyphs, positions) where glyph != 0xFFFF {
-                    glyphRun.glyphs.append(glyph)
-                    glyphRun.positions.append(
-                        CGPoint(x: origin.x + position.x, y: origin.y - position.y)
-                    )
-                }
-                if !glyphRun.glyphs.isEmpty {
-                    runs.append(glyphRun)
-                }
+            }
+            if !glyphRun.glyphs.isEmpty {
+                runs.append(glyphRun)
             }
         }
         return runs
@@ -637,33 +727,13 @@ package final class BlockLayout {
     ///   coordinates.
     package func rectangles(lines range: Range<Int>) -> [TextRectangle] {
         var rectangles: [TextRectangle] = []
-        forEachCoreTextLine(lines: range) { line, origin, string in
-            var metrics: (ascent: CGFloat, descent: CGFloat)?
-            for (run, attributes) in Self.runsWithGlyphs(of: line) {
-                guard let color = attributes[.backgroundColor] as? UIColor else {
-                    continue
-                }
-                let first = CFRange(location: 0, length: 1)
-                var position = CGPoint.zero
-                var offset = CGPoint.zero
-                CTRunGetPositions(run, first, &position)
-                CTRunGetBaseAdvancesAndOrigins(run, first, nil, &offset)
-                let start = position.x - offset.x
-                let width = CTRunGetTypographicBounds(run, CFRange(), nil, nil, nil)
-                let (ascent, descent) = metrics ?? Self.ascentAndDescent(of: line, in: string)
-                metrics = (ascent, descent)
-                rectangles.append(
-                    TextRectangle(
-                        kind: .background,
-                        frame: CGRect(
-                            x: origin.x + start,
-                            y: origin.y - ascent,
-                            width: width,
-                            height: ascent + descent
-                        ),
-                        color: color
-                    )
-                )
+        if let preparedLines {
+            rectangles = range.clamped(to: preparedLines.indices).flatMap {
+                preparedLines[$0].backgrounds
+            }
+        } else {
+            forEachCoreTextLine(lines: range) { line, origin, string in
+                rectangles += Self.backgrounds(of: line, at: origin, in: string)
             }
         }
         var rules: Set<Int> = []
@@ -676,6 +746,50 @@ package final class BlockLayout {
             )
         }
         return rectangles
+    }
+
+    /// Returns the backgrounds of the text on a Core Text line.
+    ///
+    /// - Parameters:
+    ///   - line: The line.
+    ///   - origin: Where the line starts on its baseline, in the block's coordinates.
+    ///   - string: The attributed string of the line's paragraph, which the line's string range
+    ///     indexes.
+    /// - Returns: One background for each run with a background color, in the order of the runs.
+    private static func backgrounds(
+        of line: CTLine,
+        at origin: CGPoint,
+        in string: NSAttributedString
+    ) -> [TextRectangle] {
+        var backgrounds: [TextRectangle] = []
+        var metrics: (ascent: CGFloat, descent: CGFloat)?
+        for (run, attributes) in runsWithGlyphs(of: line) {
+            guard let color = attributes[.backgroundColor] as? UIColor else {
+                continue
+            }
+            let first = CFRange(location: 0, length: 1)
+            var position = CGPoint.zero
+            var offset = CGPoint.zero
+            CTRunGetPositions(run, first, &position)
+            CTRunGetBaseAdvancesAndOrigins(run, first, nil, &offset)
+            let start = position.x - offset.x
+            let width = CTRunGetTypographicBounds(run, CFRange(), nil, nil, nil)
+            let (ascent, descent) = metrics ?? ascentAndDescent(of: line, in: string)
+            metrics = (ascent, descent)
+            backgrounds.append(
+                TextRectangle(
+                    kind: .background,
+                    frame: CGRect(
+                        x: origin.x + start,
+                        y: origin.y - ascent,
+                        width: width,
+                        height: ascent + descent
+                    ),
+                    color: color
+                )
+            )
+        }
+        return backgrounds
     }
 
     /// Calls a closure with Core Text's layout of each of some lines, the origin of the line on
@@ -860,35 +974,69 @@ package final class BlockLayout {
     /// simulator, 2026-12-16). Without right-to-left characters, a paragraph keeps its characters
     /// in order, so only a block that has them compares the order of each line.
     private func hasLinesThatCoreTextLaysOutDifferently() -> Bool {
-        let hasRightToLeftText =
-            contentStorage.attributedString.map { Self.hasRightToLeftCharacters($0.string) } ?? true
+        let hasRightToLeftText = hasRightToLeftText
         var typesetters = CoreTextTypesetters()
-        for position in lineFragments.indices {
-            let (fragment, index) = lineFragments[position]
-            let line = fragment.textLineFragments[index]
-            let characters = line.characterRange
-            guard characters.length > 0 else {
+        for position in lineFragments.indices
+        where hasRightToLeftText || mayEndWithInsertedGlyph(lineAt: position) {
+            guard let (coreTextLine, _) = coreTextLine(at: position, using: &typesetters) else {
                 continue
             }
-            let text = line.attributedString.string as NSString
-            let last = Unicode.Scalar(text.character(at: characters.upperBound - 1))
-            let mayEndWithInsertedGlyph =
-                index < fragment.textLineFragments.count - 1
-                && !(last.map(CharacterSet.whitespacesAndNewlines.contains) ?? false)
-            guard mayEndWithInsertedGlyph || hasRightToLeftText,
-                let (coreTextLine, _) = coreTextLine(at: position, using: &typesetters)
-            else {
-                continue
-            }
-            let width = CTLineGetTypographicBounds(coreTextLine, nil, nil, nil)
-            if mayEndWithInsertedGlyph, abs(width - line.typographicBounds.width) > 0.01 {
-                return true
-            }
-            if hasRightToLeftText, Self.ordersCharacters(of: coreTextLine, unlike: line) {
+            if coreTextLaysOut(
+                coreTextLine,
+                unlikeLineAt: position,
+                hasRightToLeftText: hasRightToLeftText
+            ) {
                 return true
             }
         }
         return false
+    }
+
+    /// Whether the text holds a letter of a right-to-left script or a right-to-left mark.
+    private var hasRightToLeftText: Bool {
+        contentStorage.attributedString.map { Self.hasRightToLeftCharacters($0.string) } ?? true
+    }
+
+    /// Returns whether TextKit can end a line with a glyph that the text does not hold.
+    ///
+    /// - Parameter position: The index in ``lines``.
+    /// - Returns: `true` if the line has characters, ends without white space and is not the
+    ///   last line of its paragraph.
+    private func mayEndWithInsertedGlyph(lineAt position: Int) -> Bool {
+        let (fragment, index) = lineFragments[position]
+        let line = fragment.textLineFragments[index]
+        let characters = line.characterRange
+        guard characters.length > 0, index < fragment.textLineFragments.count - 1 else {
+            return false
+        }
+        let text = line.attributedString.string as NSString
+        let last = Unicode.Scalar(text.character(at: characters.upperBound - 1))
+        return !(last.map(CharacterSet.whitespacesAndNewlines.contains) ?? false)
+    }
+
+    /// Returns whether Core Text's layout of one of the block's lines differs from TextKit's in
+    /// a way that the runs would show.
+    ///
+    /// - Parameters:
+    ///   - coreTextLine: Core Text's layout of the line.
+    ///   - position: The index in ``lines``.
+    ///   - hasRightToLeftText: Whether the block's text has right-to-left characters.
+    /// - Returns: `true` if the line may end with an inserted glyph and Core Text gives it another
+    ///   width, or if the text has right-to-left characters and Core Text orders the line's
+    ///   characters differently.
+    private func coreTextLaysOut(
+        _ coreTextLine: CTLine,
+        unlikeLineAt position: Int,
+        hasRightToLeftText: Bool
+    ) -> Bool {
+        let (fragment, index) = lineFragments[position]
+        let line = fragment.textLineFragments[index]
+        let width = CTLineGetTypographicBounds(coreTextLine, nil, nil, nil)
+        let widthDifference = abs(width - line.typographicBounds.width)
+        if mayEndWithInsertedGlyph(lineAt: position), widthDifference > 0.01 {
+            return true
+        }
+        return hasRightToLeftText && Self.ordersCharacters(of: coreTextLine, unlike: line)
     }
 
     /// Returns whether a Core Text line puts the first or last character of one of its runs

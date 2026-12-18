@@ -1,15 +1,15 @@
-//! Math typesetting, which turns the math list of a formula into placed glyphs by the rules of
-//! Appendix G of The `TeXbook`.
+//! Math typesetting, which turns the math list of a formula into placed glyphs and rules by the
+//! rules of Appendix G of The `TeXbook`.
 //!
 //! [`MathFont`] reads a math font's OpenType `MATH` table once when it converts from a
 //! [`Font`], and [`MathFont::lay_out`] typesets one [`Formula`] at a point size into a
 //! [`FormulaLayout`]. The table supplies the font parameters that TeX reads from its math fonts,
-//! the italic corrections and the larger variants of operators. Each glyph sits at one of three
-//! sizes, which [`MathSize`] names, so a renderer draws it with the math font's instance at that
-//! size, whose point size [`MathFont::point_size`] gives. The script sizes come from the table's
-//! `ScriptPercentScaleDown` and `ScriptScriptPercentScaleDown` and stop at the scriptscript size,
-//! as TeX's do. Script style shapes with the first alternates of the font's `ssty` feature and
-//! scriptscript style with the second, as `XeTeX` with unicode-math does.
+//! the italic corrections and the larger variants of operators. Each glyph names its font and its
+//! point size, so a renderer draws it with that font's instance at that size. A glyph of the math
+//! font sits at the size of text, script or scriptscript style. The script sizes come from the
+//! table's `ScriptPercentScaleDown` and `ScriptScriptPercentScaleDown` and stop at the
+//! scriptscript size, as TeX's do. Script style shapes with the first alternates of the font's
+//! `ssty` feature and scriptscript style with the second, as `XeTeX` with unicode-math does.
 //!
 //! The space between two atoms is TeX's table in chapter 18 of The `TeXbook`, which
 //! [`Class::spacing`](rork_markdown_math::Class::spacing) gives, at the size of the second atom. A
@@ -18,28 +18,107 @@
 //! superscript after a character with a subscript moves right by that correction instead. Scripts
 //! follow rule 18 with the table's parameters in place of TeX's, and they shift by the baseline
 //! drops, taken at the size of the scripts, only when the nucleus is not a single character. An
-//! operator from a single character takes its first variant at least as tall as
-//! `DisplayOperatorMinHeight`, or its largest when none is, in display style and is centered on the
-//! math axis in every style, as rule 13 asks, which also makes it a box whose scripts shift by the
-//! drops. It takes no italic correction after it, as `XeTeX` sets an operator of an OpenType font,
-//! so its subscript moves left by the correction and a superscript over a subscript stays right of
-//! it by the correction. Primes at the start of a superscript stay on the baseline after the
-//! nucleus, because Unicode's prime characters already sit high, and the rest of the superscript
-//! and the subscript attach to the nucleus and its primes together, as the math crate's MathML
-//! writes them, so the subscript of an operator with primes keeps its place after them. The name of
-//! an operator shapes each run of letters as one text with the font's `math` script. The module
-//! reads no math kerning. An item that the math list marks as misplaced or undefined shows its
-//! source in upright letters of the math font, which a renderer draws in the error style.
+//! operator from a single character grows in display style to the larger of
+//! `DisplayOperatorMinHeight` and 1.25 times its own height and depth, as `XeTeX` grows it, and is
+//! centered on the math axis in every style, as rule 13 asks, which also makes it a box whose
+//! scripts shift by the drops. It takes no italic correction after it, as `XeTeX` sets an operator
+//! of an OpenType font, so its subscript moves left by the correction and a superscript over a
+//! subscript stays right of it by the correction. Primes at the start of a superscript beside the
+//! nucleus stay on the baseline after it, because Unicode's prime characters already sit high, and
+//! the rest of the superscript and the subscript attach to the nucleus and its primes together, as
+//! the math crate's MathML writes them, so the subscript of an operator with primes keeps its place
+//! after them. The name of an operator shapes each run of letters as one text with the font's
+//! `math` script. The module reads no math kerning. An item that the math list marks as misplaced
+//! or undefined shows its source in upright letters of the math font, which a renderer draws in the
+//! error style.
+//!
+//! A delimiter or a radical sign that grows takes the first of the font's variants that reaches its
+//! size, or else the font's glyph assembly, or else the largest variant, as `XeTeX`'s
+//! `var_delimiter` does. An assembly repeats its extenders the fewest times that reach the size and
+//! overlaps its parts by no more than their connectors allow, as `XeTeX` builds it, so it can come
+//! out larger than the size.
+//!
+//! A fraction follows rule 15 with the table's fraction and stack parameters and puts its bar on
+//! the math axis. A side of it without a delimiter has TeX's null delimiter space, and the
+//! delimiters of a fraction such as `\binom` grow to the `delim1` of Computer Modern in display
+//! style and to its `delim2` otherwise, which the table has no counterpart of. A radical follows
+//! rule 11 with the table's radical parameters. Its sign grows to the radicand, the gap and the
+//! rule together, and the radicand sits in the middle of the room that a taller sign leaves, as
+//! `XeTeX` does. Its degree sits at `RadicalDegreeBottomRaisePercent` of the sign.
+//!
+//! An accent follows rule 12 with `AccentBaseHeight` in place of the x-height and puts its top
+//! accent attachment over that of a character it accents. A spacing accent such as U+005E draws as
+//! its combining mark, such as U+0302, and the arrow of `\overrightarrow` as the combining arrow
+//! U+20D7, as unicode-math draws them, because a math font gives its combining marks attachment
+//! points. A wide accent such as `\widehat` takes the widest variant of its mark that is no wider
+//! than its base, or the glyph assembly when every variant is narrower, as `XeTeX`'s
+//! `make_math_accent` does. A stretchy accent whose combining mark the font cannot grow keeps its
+//! own character, as `\underleftrightarrow` keeps U+2194. An accent under its base, such as
+//! `\underrightarrow`, sits right below the base. A mark that the font does not design to sit over
+//! or under a base, such as the double arrow of `\Overrightarrow`, sits right on the base as
+//! amsmath's `\overarrow@` stacks an arrow. A character with an accent over it takes its `dtls`
+//! form, so `\dot{i}` has one dot, and an accent that does not stretch over a base taller than
+//! `FlattenedAccentBaseHeight` takes its `flac` form. The scripts of an accented character attach
+//! to the character before the accent, as in `XeTeX`, also when a group holds the accent, as in
+//! `{\hat{a}}^2`. Rules 9 and 10 draw overlines and underlines with the table's overbar and
+//! underbar parameters.
+//!
+//! Rule 13a puts limits above and below their nucleus with the table's limit parameters, for an op
+//! atom and for the base of `\overset`, `\underset` and `\stackrel` alike, and primes go into the
+//! limit above with the rest of the superscript. `\overbrace` and `\underbrace` are op atoms with
+//! limits around a wide accent, as unicode-math makes them. An extensible arrow such as
+//! `\xrightarrow` grows to its wider label with amsmath's padding and carries its labels as limits.
+//!
+//! The delimiters of `\left`, `\middle` and `\right` follow rule 19 and grow to twice the
+//! subformula's larger extent from the math axis, less the smaller of 9.9% of that and half an
+//! em, as plain TeX's `\delimiterfactor` and `\delimitershortfall` set them. `\big` and its
+//! relatives grow to 1.2, 1.8, 2.4 and 3 ems, the sizes that plain TeX gives them in a 10 point
+//! font. Every delimiter is centered on the math axis.
+//!
+//! An alignment follows LaTeX's `array` and the environments of amsmath. Each cell is a list of
+//! its own at the text size, or at the script size in `smallmatrix`, even when the alignment
+//! sits in a script, as TeX sets the cells of `\halign`, and the alignment is centered on the
+//! math axis, as `\vcenter` centers it. Each column is as wide as its widest cell, and the
+//! columns sit as far apart as the environment's preamble puts them. The rows stack as TeX
+//! stacks boxes, with the environment's `\baselineskip`, `\lineskip` and `\lineskiplimit`, and
+//! each row is at least as tall and as deep as the environment's strut. The rules of an `array`
+//! take no width between columns and their own thickness between rows, as LaTeX's `|` and
+//! `\hline` do. LaTeX's preamble puts a vertical rule in the template of the cell before it, or
+//! of the first cell for a rule before the first column, so a row draws the rule only when it
+//! has that cell. `\boxed` sets its subformula in display style inside a frame of `\fboxrule`
+//! at `\fboxsep` from it, as amsmath's `\fbox` draws it.
+//!
+//! The text of `\text` and its relatives takes the fonts of the paragraph around the formula,
+//! which [`TextFonts`] names, so it reads like the words around it. Each stretch of the text
+//! between the formulas inside it lays out as a paragraph of its own on one line, as the
+//! [`Typesetter`](crate::typesetter::Typesetter) lays out text, so it shapes and falls back as
+//! that text does and takes its direction from its first strong character. A grapheme cluster
+//! that two styles share, such as a mark at the start of `\textbf`, takes the font of its first
+//! character. The text sits at the paragraph's point size, scaled down in a script as the math
+//! font is, as TeX sets `\text`. Its box is as tall and as deep as its ink, as TeX's `\hbox` of
+//! the text is, and its spaces take their advance and no glyph. A formula inside the text, between
+//! dollar signs, sets in text style, or in the style of the text when that is smaller, as
+//! amsmath's `\text` starts a formula of its own at the size of its text.
+//!
+//! A character that the math font lacks sets in the regular font that [`TextFonts`] names, and a
+//! cluster that this font cannot show either takes the font that fallback gives it, as a browser
+//! falls back from the math font for the characters of a token element. It sits at the math
+//! font's point size in its style, as such a token does, and the math font shapes the characters
+//! on either side of it apart from it. Its box is as tall and as deep as its ink, it has no italic
+//! correction, and an accent over it attaches at its middle.
 //!
 //! [`MathFont::lay_out`] returns [`Error::Unsupported`] for a formula that holds something that
 //! the module does not typeset yet.
 //!
-//! - Fractions, radicals and accents
-//! - Rules over and under a subformula
-//! - Scripts above and below an operator
-//! - Delimiters that grow
-//! - Text, frames, alignments and tags
-//! - A character that the math font lacks, which needs fallback to other fonts
+//! - An extensible arrow whose labels are wider than its glyph when the font cannot grow the
+//!   glyph, as STIX Two Math cannot grow the equals sign of `\xlongequal{n}`
+//! - Tags
+//! - Text that holds a character that ends a line, such as U+2028
+//! - A delimiter, a radical sign or an accent that the math font lacks, because its place in the
+//!   formula comes from the `MATH` table's entries for its glyph
+//! - A character that the math font lacks whose grapheme cluster goes on into a symbol beside it,
+//!   such as a Devanagari consonant and the vowel sign after it, because each symbol sets apart
+//!   from the others and the text font would show the cluster in pieces
 
 mod boxes;
 mod parameters;
@@ -50,14 +129,16 @@ use std::ops::Range;
 
 use rork_markdown_math::Formula;
 
+use crate::fallback::{Fallback, FallbackCache, FallbackProvider, FixedFonts};
 use crate::font::Font;
-use crate::shape;
+use crate::shape::{self, FontInstance};
+use crate::typesetter;
 
 pub use parameters::MathFont;
 
-/// The size of a math glyph, which names the instance of the math font that draws it.
+/// The size of a glyph of the math font, which follows the style.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum MathSize {
+enum MathSize {
     /// The size of display and text style, which is the point size that
     /// [`MathFont::lay_out`] takes.
     #[default]
@@ -76,7 +157,8 @@ pub enum MathSize {
 pub struct FormulaLayout {
     /// The advance of the box, which counts the formula's spacing and is negative for a formula
     /// such as `\!`. Ink can reach past either edge, as the ink of `\mathcal{A}` starts left of
-    /// x 0, so the width is no bound for clipping.
+    /// x 0 and half of an outer vertical rule of an `array` hangs past its edge as in LaTeX, so
+    /// the width is no bound for clipping.
     pub width: f32,
     /// The height of the box above the baseline.
     pub height: f32,
@@ -85,15 +167,20 @@ pub struct FormulaLayout {
     /// The glyphs, in the order of the elements that the math crate's MathML writes for them, so
     /// each base comes before its subscript and its superscript.
     pub glyphs: Vec<MathGlyph>,
+    /// The rules, such as fraction bars, in the order of the elements that the math crate's
+    /// MathML writes for them, so a fraction's bar comes before the rules of its numerator.
+    pub rules: Vec<MathRule>,
 }
 
 /// A glyph of a typeset formula.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MathGlyph {
-    /// The glyph id in the math font.
+    /// The glyph id in its font.
     pub id: u16,
-    /// The size of the instance of the math font that draws the glyph.
-    pub size: MathSize,
+    /// The font that draws the glyph.
+    pub font: GlyphFont,
+    /// The size in points of the font's instance that draws the glyph.
+    pub point_size: f32,
     /// The x of the glyph's origin from the left edge of the formula's box.
     pub x: f32,
     /// The y of the glyph's origin below the formula's baseline, which is negative above it.
@@ -107,6 +194,56 @@ pub struct MathGlyph {
     pub source: Range<usize>,
 }
 
+/// The font that draws a [`MathGlyph`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum GlyphFont {
+    /// The math font.
+    #[default]
+    Math,
+    /// The font instance at this index of the fonts that set the formula's text, which
+    /// [`MathFont::lay_out`] takes or the provider of [`MathFont::lay_out_with_fallback`] holds.
+    /// The glyph's point size can differ from the instance's, because the text of a script is
+    /// smaller and a character that the math font lacks sets at the math font's size.
+    Text(u16),
+}
+
+/// The fonts of the paragraph around a formula that set the formula's text, by their indices
+/// among the font instances that [`MathFont::lay_out`] takes or the provider of
+/// [`MathFont::lay_out_with_fallback`] holds.
+///
+/// Each instance is at the paragraph's point size and has the paragraph's shaping features. The
+/// text of a script shapes with a copy of the instance at the smaller size, which keeps the
+/// instance's point on the variation axes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct TextFonts {
+    /// The font of upright text, which `\text`, `\textrm` and `\mbox` take.
+    pub regular: u16,
+    /// The font of `\textbf`.
+    pub bold: u16,
+    /// The font of `\textit` and `\emph`.
+    pub italic: u16,
+    /// The font of `\textbf` inside `\textit`, and of `\textit` inside `\textbf`.
+    pub bold_italic: u16,
+    /// The font of `\textsf`.
+    pub sans_serif: u16,
+    /// The font of `\texttt`.
+    pub monospace: u16,
+}
+
+/// A rule of a typeset formula, such as a fraction bar, the bar of a radical or a side of a frame,
+/// which a renderer fills as a rectangle of the rule kind.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MathRule {
+    /// The x of the left edge from the left edge of the formula's box.
+    pub x: f32,
+    /// The y of the top edge below the formula's baseline, which is negative above it.
+    pub y: f32,
+    /// The width, at least 0, which is the thickness of a vertical rule.
+    pub width: f32,
+    /// The height, at least 0, which is the thickness of a horizontal rule.
+    pub height: f32,
+}
+
 /// Why a formula cannot be typeset.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -117,11 +254,22 @@ pub enum Error {
     /// overflows `f32`.
     InvalidPointSize,
     /// The formula holds an item that this module does not typeset yet, whose range of the source
-    /// in bytes this gives. A tag gives the range of the whole formula, because the math list
-    /// keeps no range for it.
+    /// in bytes this gives. The math list keeps no range for a tag, so the tag of a formula gives
+    /// the range of the whole formula and the tag of an alignment's row that of the alignment.
     Unsupported(Range<usize>),
     /// The math font could not shape a character, as [`shape::shape`] describes.
     Shaping(shape::Error),
+    /// Typesetting the formula would produce more than 65,536 boxes, glyphs and rules, the bound
+    /// on the work of one formula, so the formula shows as its source as a formula past one of
+    /// the math crate's bounds does. The count takes a box for each item of a math list and each
+    /// cell of an alignment, even an empty one, and it includes the glyphs that a phantom hides
+    /// and those that the typesetter tries and drops, such as an accent's mark that the font
+    /// cannot grow.
+    TooLarge,
+    /// The text fonts could not lay out the formula's text or a character that the math font
+    /// lacks, as [`Typesetter::lay_out`](crate::typesetter::Typesetter::lay_out) describes, such
+    /// as when [`TextFonts`] names a font that is missing.
+    Text(typesetter::Error),
 }
 
 impl fmt::Display for Error {
@@ -135,6 +283,14 @@ impl fmt::Display for Error {
                 range.start, range.end
             ),
             Self::Shaping(error) => write!(formatter, "the math font cannot shape text: {error}"),
+            Self::TooLarge => formatter
+                .write_str("typesetting would produce more than 65,536 boxes, glyphs and rules"),
+            Self::Text(error) => {
+                write!(
+                    formatter,
+                    "the text fonts cannot lay out the formula's text: {error}"
+                )
+            }
         }
     }
 }
@@ -143,6 +299,7 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Shaping(error) => Some(error),
+            Self::Text(error) => Some(error),
             _ => None,
         }
     }
@@ -172,30 +329,79 @@ impl TryFrom<Font> for MathFont {
 }
 
 impl MathFont {
-    /// Returns the point size of the instance of the math font that draws glyphs of `size`, for
-    /// formulas that [`MathFont::lay_out`] typesets at `point_size`.
-    #[must_use]
-    pub fn point_size(&self, point_size: f32, size: MathSize) -> f32 {
-        narrow(self.scale_down(size) * f64::from(point_size))
-    }
-
     /// Typesets `formula` with its text style at `point_size`, which is the size of display and
-    /// text style.
+    /// text style, and sets its text and the characters that the math font lacks with the fonts
+    /// among `fonts` that `text` names.
     ///
     /// A display formula starts in display style and an inline one in text style. An empty
-    /// formula gives an empty box.
+    /// formula gives an empty box. Each character of the formula's text keeps the font that
+    /// `text` gives its style, as [`Typesetter::lay_out`](crate::typesetter::Typesetter::lay_out)
+    /// keeps the font of a style run.
     ///
     /// # Errors
     ///
     /// Returns [`Error::InvalidPointSize`] when `point_size` is negative or not finite, or a
     /// length of the layout overflows `f32`,
     /// [`Error::Unsupported`] when the formula holds an item that this module does not typeset
-    /// yet, and [`Error::Shaping`] when the math font cannot shape one of its characters.
-    pub fn lay_out(&self, formula: &Formula, point_size: f32) -> Result<FormulaLayout, Error> {
+    /// yet, [`Error::Shaping`] when the math font cannot shape one of its characters,
+    /// [`Error::TooLarge`] when typesetting would produce more than 65,536 boxes, glyphs and
+    /// rules, and [`Error::Text`] when the text fonts cannot lay out the formula's text or a
+    /// character that the math font lacks.
+    pub fn lay_out(
+        &self,
+        formula: &Formula,
+        point_size: f32,
+        fonts: &[FontInstance],
+        text: TextFonts,
+    ) -> Result<FormulaLayout, Error> {
+        let mut fonts = FixedFonts(fonts);
+        let fallback = Fallback {
+            provider: &mut fonts,
+            cache: None,
+            language: None,
+        };
+        self.lay_out_text(formula, point_size, fallback, text)
+    }
+
+    /// Typesets `formula` as [`Self::lay_out`] does, but gives each grapheme cluster of its text,
+    /// and of the characters that the math font lacks, that the text font cannot show a font
+    /// that `provider` picks, as
+    /// [`Typesetter::lay_out_with_fallback`](crate::typesetter::Typesetter::lay_out_with_fallback)
+    /// does for a paragraph with `cache`. `language` is the paragraph's language as a BCP 47 tag,
+    /// such as `"ja"`, or `None` when it is not known, which fallback gives to `provider`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::lay_out`], for the fonts that the clusters of the text took.
+    pub fn lay_out_with_fallback(
+        &self,
+        formula: &Formula,
+        point_size: f32,
+        provider: &mut dyn FallbackProvider,
+        cache: &FallbackCache,
+        text: TextFonts,
+        language: Option<&str>,
+    ) -> Result<FormulaLayout, Error> {
+        let fallback = Fallback {
+            provider,
+            cache: Some(cache),
+            language,
+        };
+        self.lay_out_text(formula, point_size, fallback, text)
+    }
+
+    /// Typesets `formula` with the fonts of `fallback`, which set its text.
+    fn lay_out_text<'a>(
+        &'a self,
+        formula: &'a Formula,
+        point_size: f32,
+        fallback: Fallback<'a>,
+        text: TextFonts,
+    ) -> Result<FormulaLayout, Error> {
         if !point_size.is_finite() || point_size < 0.0 {
             return Err(Error::InvalidPointSize);
         }
-        typeset::typeset(self, formula, f64::from(point_size))
+        typeset::typeset(self, formula, f64::from(point_size), fallback, text)
     }
 }
 

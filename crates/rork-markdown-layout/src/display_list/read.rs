@@ -439,7 +439,8 @@ impl<'a> LineGroup<'a> {
     /// Returns what the line group holds that this version of the format defines, as values.
     ///
     /// Header bytes, flag bits and reserved bytes that a newer minor version adds are left out, so
-    /// a caller that passes a line group on unchanged uses [`LineGroup::as_bytes`].
+    /// a caller that passes a line group on unchanged uses [`LineGroup::as_bytes`]. The bytes hold
+    /// no pen positions, so the contents have none.
     #[must_use]
     pub fn to_contents(&self) -> LineGroupContents {
         LineGroupContents {
@@ -460,6 +461,7 @@ impl<'a> LineGroup<'a> {
             formula_pieces: (0..self.formula_piece_count)
                 .map(|index| self.decode_formula_piece(index))
                 .collect(),
+            pen_positions: Vec::new(),
         }
     }
 

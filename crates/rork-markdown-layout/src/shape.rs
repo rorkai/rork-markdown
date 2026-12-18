@@ -21,8 +21,8 @@ use std::ops::Range;
 use std::str::FromStr;
 
 use harfrust::{
-    Buffer, BufferFlags, Direction, Feature, FontFuncs, GlyphId, GlyphInfo, GlyphPosition,
-    Language, Script, ShapeOptions, ShaperFont, Tag,
+    Buffer, BufferFlags, Direction, Feature, FontFuncs, GlyphExtents, GlyphId, GlyphInfo,
+    GlyphPosition, Language, Script, ShapeOptions, ShaperFont, Tag,
 };
 use icu_normalizer::properties::{
     CanonicalCompositionBorrowed, CanonicalDecompositionBorrowed, Decomposed,
@@ -57,6 +57,25 @@ pub struct FontInstance {
     pub features: Vec<FeatureSetting>,
     /// The matrix that transforms the font's glyphs, as `CTFontGetMatrix` gives it.
     pub matrix: FontMatrix,
+    /// Whether the platform enlarges the font's small emoji, as Core Text enlarges those of the
+    /// installed Apple Color Emoji faces.
+    ///
+    /// Such an instance has a drawn size larger than its point size below 24 points. That size is
+    /// 1.25 times the point size up to 16 points and 20 points plus half of what the point size
+    /// adds past 16 up to 24 points. Each advance with a width grows by the tracking of the font's
+    /// `trak` table at the point size, which shaping applies to no other font without a `STAT`
+    /// table, and both scale with the drawn size before the advance rounds to a whole point. The
+    /// instance draws images at the drawn size and outlines at the point size, and moves both down
+    /// by half of what the drawn size adds plus an eighth of the point size.
+    ///
+    /// Core Text does this for the installed faces and, on the iOS 27.2 simulator, for faces that
+    /// it creates from their data, but on macOS 27.0.1 a face that it creates from the same file
+    /// advances by its `hmtx` table alone, so the platform tells it rather than the font's tables.
+    /// The thumbs-up with a medium skin tone at 17 points takes glyph 1139 of the
+    /// system's emoji face, which Core Text draws 20.5 points wide. Its 800 units and 112 units of
+    /// tracking at 800 units to the em at that size advance 23 points, as on macOS 27.0.1 and the
+    /// iOS 26.5 and 27.2 simulators (2026-12-18).
+    pub enlarges_small_emoji: bool,
 }
 
 impl FontInstance {
@@ -68,8 +87,136 @@ impl FontInstance {
             point_size,
             features: Vec::new(),
             matrix: FontMatrix::IDENTITY,
+            enlarges_small_emoji: false,
         }
     }
+
+    /// Returns the size in points at which the instance draws its images and scales its advances,
+    /// from the point size as [`decimal`] reads it.
+    ///
+    /// That is the point size, unless [`Self::enlarges_small_emoji`] sets a larger drawn size.
+    /// The drawn sizes and the arithmetic in `f64` give the advances of both Apple Color Emoji
+    /// faces in Core Text at every half point from 6 to 80 points, at sizes 0.03 points apart in
+    /// that range, and at sizes such as 51.2 points where the tracking comes out whole, as on
+    /// macOS 27.0.1 (2026-12-18).
+    #[must_use]
+    pub(crate) fn drawn_size(&self) -> f64 {
+        let size = decimal(self.point_size);
+        if !self.enlarges_small_emoji || size >= 24.0 {
+            size
+        } else if size <= 16.0 {
+            size * 1.25
+        } else {
+            (size - 16.0).mul_add(0.5, 20.0)
+        }
+    }
+
+    /// Returns the tracking in font units that each advance of an instance that enlarges small
+    /// emoji grows by, and 0 for any other instance. It is 0 too for a font with a `STAT` table,
+    /// whose `trak` table HarfRust 0.16.2 applies at the point size itself.
+    ///
+    /// The tracking comes from the horizontal data of the font's `trak` table, from the track
+    /// whose value is 0, or the track nearest to 0 when the table has none, as Apple Color Emoji
+    /// has only a track of -1. Its values are interpolated between the two sizes of the table
+    /// around the point size, hold beyond the first and the last size, and lose their fraction,
+    /// which the advances of Apple Color Emoji at 55, 66.5 and 78.5 points tell.
+    #[must_use]
+    pub(crate) fn emoji_tracking(&self) -> i32 {
+        let tables = self.font.model().tables();
+        if !self.enlarges_small_emoji || tables.stat().is_ok() {
+            return 0;
+        }
+        let Ok(trak) = tables.trak() else {
+            return 0;
+        };
+        let Some(Ok(data)) = trak.horiz() else {
+            return 0;
+        };
+        let offsets = trak.offset_data();
+        let values = data
+            .track_table()
+            .iter()
+            .min_by_key(|track| track.track().to_bits().unsigned_abs())
+            .and_then(|track| track.per_size_values(offsets, data.n_sizes()));
+        let (Some(sizes), Some(values)) = (data.size_table(offsets), values) else {
+            return 0;
+        };
+        let size = decimal(self.point_size);
+        let at = |index: usize| (sizes[index].get().to_f64(), f64::from(values[index].get()));
+        let tracking = match sizes.iter().position(|edge| edge.get().to_f64() >= size) {
+            None if sizes.is_empty() => 0.0,
+            None => at(sizes.len() - 1).1,
+            Some(0) => at(0).1,
+            Some(index) => {
+                let ((below, from), (above, to)) = (at(index - 1), at(index));
+                if above > below {
+                    (to - from).mul_add((size - below) / (above - below), from)
+                } else {
+                    to
+                }
+            }
+        };
+        whole_units(tracking)
+    }
+
+    /// Returns where the instance draws a glyph whose box reaches from `bottom` to `top` in font
+    /// units, in font units at the point size, with `image` telling whether it draws the glyph's
+    /// image rather than its outline.
+    ///
+    /// An instance that enlarges small emoji scales an image by its drawn size over its point
+    /// size and moves every glyph down, as [`Self::enlarges_small_emoji`] describes. Core Text
+    /// draws the image of 😀 at 12 points from 3 points below the baseline to 12 points above it,
+    /// and the outline of 🇦 3 points below where its `glyf` table puts it, as on macOS 27.0.1
+    /// (2026-12-18).
+    #[must_use]
+    pub(crate) fn drawn_heights(&self, heights: [f32; 2], image: bool) -> [f32; 2] {
+        if !self.enlarges_small_emoji || self.point_size <= 0.0 {
+            return heights;
+        }
+        let enlarged = self.drawn_size() / decimal(self.point_size);
+        let units_per_em = f64::from(self.font.model().units_per_em().max(1));
+        let drop = (enlarged - 1.0).mul_add(0.5, 0.125) * units_per_em;
+        let scale = if image { enlarged } else { 1.0 };
+        heights.map(|height| narrow(f64::from(height).mul_add(scale, -drop)))
+    }
+}
+
+/// Converts a position or a length to the `f32` that the display list holds.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a value past f32's range becomes infinite, which the layout reports as an error"
+)]
+pub(crate) fn narrow(value: f64) -> f32 {
+    value as f32
+}
+
+/// Returns the `f64` nearest the shortest decimal that rounds to `value`, or `value` itself when no
+/// decimal with at most 15 digits after the point does.
+///
+/// A host holds a font's size and matrix as `CGFloat`, and the C ABI narrows them to `f32`. The
+/// shortest decimal is the value that the host most likely set, such as 0.9 for a d of 0.9.
+pub(crate) fn decimal(value: f32) -> f64 {
+    let wide = f64::from(value);
+    POWERS_OF_TEN
+        .iter()
+        .map(|scale| (wide * scale).round() / scale)
+        .find(|candidate| narrow(*candidate).to_bits() == value.to_bits())
+        .unwrap_or(wide)
+}
+
+const POWERS_OF_TEN: [f64; 16] = [
+    1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
+];
+
+/// Returns `value` without its fraction, held to the range of an `i16`.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the value lies between two values of a font's `trak` table, which are 16-bit"
+)]
+fn whole_units(value: f64) -> i32 {
+    value
+        .trunc()
+        .clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i32
 }
 
 /// The setting of one OpenType feature, such as `tnum` at 1 for tabular digits.
@@ -180,8 +327,36 @@ pub struct SegmentProperties<'a> {
     /// run, which is what [`TextBeforeFontRun::ends_with_mark`] returns for that text. It holds
     /// when the text ends with a mark and at most 255 characters that shaping hides, as Core Text
     /// then keeps the mark in place, and when it ends with more than 255 such characters, after
-    /// which no mark starts a line.
+    /// which no mark starts a line. A font run that starts the text has no text before it, so
+    /// [`text_starts_line`](Self::text_starts_line) decides for it instead.
     pub font_run_follows_mark: bool,
+    /// Whether the start of the text starts a line, as the start of a paragraph does. A mark that
+    /// opens a font run at the start of the text moves as one at the start of a line only when
+    /// this holds. A caller that shapes part of a line on its own, such as the hyphen at a line's
+    /// end, passes `false`, and such a mark then stays where the font puts it. A character inside
+    /// the text that ends a line, such as a line feed, starts a line after it either way.
+    pub text_starts_line: bool,
+}
+
+/// The line that holds the text that one call to [`shape_line`] shapes, which decides whether a
+/// mark that starts the line moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct LineProperties {
+    /// The direction of the paragraph that holds the line, which is the line's base direction.
+    pub(crate) paragraph_direction: WritingDirection,
+    /// The byte offset in the text where the line starts inside a grapheme cluster, at or before
+    /// the shaped range's start, so that a mark there starts the line. It is `None` for a line
+    /// that starts at a grapheme cluster boundary and for text that is not broken into lines yet,
+    /// where a mark starts a line only after a character that ends one or at its font run's start.
+    pub(crate) line_start: Option<usize>,
+    /// The byte offset in the text where the line ends, at or after the shaped range's end, or
+    /// `None` for text that is not broken into lines yet, which runs on to the next character that
+    /// ends a line.
+    pub(crate) line_end: Option<usize>,
+    /// Whether the line draws the soft hyphen right before `line_end` as a hyphen, which can move
+    /// a mark that starts the line. Shaping does not add the hyphen's glyphs, which the caller
+    /// draws after the line. Without a line end, this does not count.
+    pub(crate) hyphenated: bool,
 }
 
 /// A glyph that shaping placed.
@@ -322,7 +497,9 @@ impl std::error::Error for Error {}
 /// and nothing else, come between it and either a character that ends a line, such as a line feed
 /// or U+2028, or the start of its font run, which `properties` gives. The start of the font run
 /// counts only when `properties` says that the text before the run does not end with a mark, as
-/// [`TextBeforeFontRun`] works out, because Core Text keeps a mark in place after another mark. A
+/// [`TextBeforeFontRun`] works out, because Core Text keeps a mark in place after another mark.
+/// For a font run that starts `text`, it counts only when `properties` says that the text starts
+/// a line, so text shaped on its own, which starts no line, keeps such a mark in place. A
 /// mark stays in place, too, when its style run, which `properties` also gives, starts at or after
 /// that point and opens with the mark or with a hidden nonspacing mark other than a variation
 /// selector, such as U+034F. The exception is a style run that starts `text` or follows a line
@@ -399,17 +576,25 @@ impl std::error::Error for Error {}
 /// the letter before it on the line, as Telugu Sangam MN attaches U+0C56 to U+0C15, and moves it
 /// otherwise, as it moves U+0E34 before U+0E01 in Ayuthaya.
 ///
+/// A mark that the font's substitutions replace or that the script's rules give a dotted circle as
+/// a base never moves, and neither does a mark whose cluster holds visible text or the font's
+/// missing glyph, which would move into the text after it.
+///
 /// In a right-to-left range, a mark moves only when visible text follows it within 255 characters
 /// and before the next character that ends a line, as TextKit 2 leaves a right-to-left line that
-/// holds only a mark zero points wide. That search skips whitespace, control characters, other
-/// marks and characters that shaping hides. It also skips a default-ignorable character that
-/// shaping draws when the font does not map it, such as U+1BCA0 in Arial, which TextKit 2 does not
-/// count either. It reads the font of `range` for that, even for a character after `range` in
-/// another font, which `shape` does not see. TextKit 2 also ends the search at a soft line break,
-/// so a mark whose line wraps before the text after it keeps its overhang in the layout only. A
-/// mark that the font's substitutions replace or that the script's rules give a dotted circle as a
-/// base does not move either, and neither does a mark whose cluster holds visible text or the
-/// font's missing glyph, which would move into the text after it.
+/// holds only a mark zero points wide. TextKit 2 also ends the search where the mark's line ends,
+/// and it moves a right-to-left mark that starts a line of a left-to-right paragraph whatever
+/// follows it. The typesetter gives shaping the line's end and the paragraph's direction, which
+/// `shape` does not see.
+///
+/// The search skips whitespace, control characters, marks and characters that shaping hides. It
+/// does count a mark after whitespace as visible text, as TextKit 2 does, unless shaping hides the
+/// mark. In Arial at 17 points, U+0591, U+202F and U+05B0 are 4.97 points wide, because U+05B0
+/// moves U+0591. U+0591, U+202F and U+034F are 3.40 points wide, the width of U+202F alone,
+/// because shaping hides U+034F. The search also skips a default-ignorable character that shaping
+/// draws when the font does not map it, such as U+1BCA0 in Arial, which TextKit 2 does not count
+/// either. It reads the font of `range` for that, even for a character after `range` in another
+/// font, which `shape` does not see.
 ///
 /// Core Text decides some cases by the font of the text after the mark, which `shape` does not see.
 /// It moves a mark before Thai text in another font, which the layout keeps in place. After U+2028
@@ -419,10 +604,8 @@ impl std::error::Error for Error {}
 /// keeps those marks in place in Arial too when the font is created from the file's data rather
 /// than by name.
 ///
-/// For a right-to-left mark, Core Text also decides by the line's bidi levels and the paragraph's
-/// direction, which `shape` does not see either. A mark after U+202A U+200F stays in place before
-/// `a`, and a mark after U+200F moves in a left-to-right paragraph when nothing follows it, while
-/// the layout does the opposite in both cases.
+/// For a right-to-left mark, Core Text also decides by the line's bidi levels, which `shape` does
+/// not see either. A mark after U+202A U+200F stays in place before `a`, which the layout moves.
 ///
 /// Core Text keeps marks without a base in the order of the text, while shaping sorts them by
 /// combining class. Al Bayan thus forms no ligature of kasratan and shadda when sorting puts
@@ -436,18 +619,25 @@ impl std::error::Error for Error {}
 /// The glyphs of `range` up to and including the cluster of a mark that starts it, after any
 /// characters that shaping hides, are always [unsafe to
 /// concatenate](ShapedGlyph::unsafe_to_concat), because the text before the range decides where
-/// they go. So are the glyphs of the characters that shaping hides at the start of `range` when the
-/// first of them is a mark, such as a variation selector or U+034F, because the character before
-/// the range can take a variation selector as its own, and shaping decomposes a character that a
-/// mark follows, as it decomposes U+2126 into U+03A9 before U+034F. When such a mark starts a
-/// right-to-left line, so are the glyphs of `range` after it up to
-/// and including the character that decides whether it moves. When such a mark follows a
-/// character inside `range` that ends a line, after at most 255 characters that shaping hides, the
-/// glyphs whose clusters start from that line's start up to and including the mark's cluster are
-/// also [unsafe to break](ShapedGlyph::unsafe_to_break), because shaping from that line's start
-/// would move the mark. After more such characters, the layout leaves the mark in place, which
+/// they go. When that mark starts a right-to-left line, so are the glyphs of `range` after it up to
+/// and including the character that decides whether it moves. When it moves, those of them after
+/// its cluster are also [unsafe to break](ShapedGlyph::unsafe_to_break), because a line that ends
+/// before that character keeps the mark in place. When it stays in place, so are the glyphs right
+/// after a soft hyphen at or before that character, because a line that ends at the soft hyphen can
+/// draw a hyphen, which moves the mark. When a mark follows a character inside `range` that ends a
+/// line, after at most 255 characters that shaping hides, the glyphs whose clusters start from
+/// that line's start up to and including the mark's cluster are also [unsafe to
+/// break](ShapedGlyph::unsafe_to_break), because shaping from that line's start would move the
+/// mark. After more hidden characters, the layout leaves the mark in place, which
 /// TextKit 2 still moves. When shaping folds the line's start into the cluster of the character
 /// that ends the line, breaking there splits that cluster, which needs shaping again anyway.
+///
+/// Apart from those rules, the glyphs of the characters that shaping hides at the start of `range`
+/// are unsafe to concatenate when the first of them is itself a mark, such as a variation selector
+/// or U+034F, and no visible mark follows them. The character before the range can take a
+/// variation selector as its own, and shaping decomposes a character that a mark follows, as it
+/// decomposes U+2126 into U+03A9 before U+034F. Such a hidden mark alone extends the flag no
+/// further, even in a right-to-left range.
 ///
 /// Each glyph's cluster counts bytes from the start of `text`, not of `range`. An empty range
 /// appends nothing, and so can a range of characters that HarfRust hides, such as a zero-width
@@ -483,6 +673,7 @@ impl std::error::Error for Error {}
 ///     font_run_start: 0,
 ///     style_run_start: 0,
 ///     font_run_follows_mark: false,
+///     text_starts_line: true,
 /// };
 /// let mut glyphs = Vec::new();
 /// shape(&instance, "an apple", 3..8, &properties, &mut glyphs)?;
@@ -497,11 +688,63 @@ pub fn shape(
     properties: &SegmentProperties<'_>,
     glyphs: &mut Vec<ShapedGlyph>,
 ) -> Result<(), Error> {
+    let line = LineProperties {
+        paragraph_direction: properties.direction,
+        line_start: None,
+        line_end: None,
+        hyphenated: false,
+    };
+    shape_line(instance, text, range, properties, &line, glyphs)
+}
+
+/// Shapes `range` of `text` as [`shape`] does, on the line that `line` describes.
+///
+/// A mark also starts a line when [`leading_mark`] finds it in the text from `line.line_start`,
+/// as after a break between a space and the mark.
+///
+/// In a right-to-left range of a right-to-left paragraph, a mark that starts a line moves only
+/// when visible text follows it on that line, which ends at `line.line_end`, or else at the next
+/// character that ends a line. So U+0591 before U+05D0 in Arial at 17 points moves on a line 11.14
+/// points wide, and stays in place on a line of its own, which a width of 10 points gives it. In a
+/// left-to-right paragraph, a right-to-left mark that starts a line moves whatever follows it, as
+/// in TextKit 2, so no glyph after it decides that.
+///
+/// A mark after whitespace counts as visible text even when it comes right after the line end, so
+/// U+0591, U+202F and U+200B on a line that ends before U+05B0 still take 4.97 points. A character
+/// that shaping hides between the line end and the mark keeps it from counting, as U+200D does. A
+/// soft hyphen right before the line end counts as visible text when the line draws it as a
+/// hyphen, though shaping leaves the hyphen's glyphs to the caller. So U+0591 and U+00AD before
+/// U+05D0 take 1.57 points on a line 10 points wide, which the hyphen widens to 7.23, and 0 on a
+/// line 7 points wide, where the hyphen does not fit.
+///
+/// TextKit 2 chooses where a line ends with the mark placed as the text after the line decides, and
+/// the layout does the same by shaping without a line end until it has chosen one, unless the line
+/// draws a hyphen at its end. When the character that decides it lies after `range`, no glyph of
+/// `range` can say that a line end changes it, so the layout shapes the part of a line from such a
+/// mark to the end of its range again with the line's end.
+///
+/// # Errors
+///
+/// Returns the errors of [`shape`], and [`Error::InvalidRange`] when the line end comes before the
+/// end of `range`, or lies past `text` or off a character boundary.
+pub(crate) fn shape_line(
+    instance: &FontInstance,
+    text: &str,
+    range: Range<usize>,
+    properties: &SegmentProperties<'_>,
+    line: &LineProperties,
+    glyphs: &mut Vec<ShapedGlyph>,
+) -> Result<(), Error> {
     let shaped = text.get(range.clone()).ok_or(Error::InvalidRange)?;
     for run_start in [properties.font_run_start, properties.style_run_start] {
         if run_start > range.start || !text.is_char_boundary(run_start) {
             return Err(Error::InvalidRange);
         }
+    }
+    if let Some(line_end) = line.line_end
+        && (line_end < range.end || !text.is_char_boundary(line_end))
+    {
+        return Err(Error::InvalidRange);
     }
     u32::try_from(text.len()).map_err(|_| Error::InvalidRange)?;
     if !instance.point_size.is_finite() || instance.point_size < 0.0 {
@@ -532,17 +775,12 @@ pub fn shape(
                 .map(|setting| Feature::new(Tag::new(&setting.tag), u32::from(setting.value), ..)),
         )
         .collect();
-    let flags = if instance.font.model().tables().gsub().is_ok() {
-        BufferFlags::PRODUCE_UNSAFE_TO_CONCAT
-    } else {
-        BufferFlags::PRODUCE_UNSAFE_TO_CONCAT | BufferFlags::DO_NOT_INSERT_DOTTED_CIRCLE
-    };
     let input = Input {
         text,
         range,
         properties,
         script,
-        flags,
+        flags: buffer_flags(&instance.font),
     };
     let shaped = shape_buffer(&font, &input, instance.point_size, &features)?;
     let unpositioned = if matrix.c == 0.0 {
@@ -567,15 +805,17 @@ pub fn shape(
         })
     };
     let start = glyphs.len();
-    let placement = Placement {
-        matrix,
-        scale: instance.point_size / f32::from(units_per_em),
-        direction: properties.direction,
-    };
+    let placement = Placement::of(instance, properties.direction);
     let appended = placement.place(&shaped, unpositioned.as_ref(), glyphs);
     if appended.is_err() {
         glyphs.truncate(start);
         return appended;
+    }
+    if properties.direction == WritingDirection::LeftToRight
+        && !give_kerning_to_first_glyph(&instance.font, text, &mut glyphs[start..])
+    {
+        glyphs.truncate(start);
+        return Err(Error::InvalidPointSize);
     }
     mark_inner_line_starts(
         &instance.font,
@@ -587,11 +827,22 @@ pub fn shape(
         instance,
         text,
         input.range,
-        properties,
+        (properties, line),
         script,
         glyphs,
         start,
     )
+}
+
+/// Returns the flags of the buffer that shapes text in `font`, which keep HarfRust from adding a
+/// dotted circle as the base of a mark in a font without a `GSUB` table, as Core Text adds none
+/// there.
+fn buffer_flags(font: &Font) -> BufferFlags {
+    if font.model().tables().gsub().is_ok() {
+        BufferFlags::PRODUCE_UNSAFE_TO_CONCAT
+    } else {
+        BufferFlags::PRODUCE_UNSAFE_TO_CONCAT | BufferFlags::DO_NOT_INSERT_DOTTED_CIRCLE
+    }
 }
 
 /// The features that Core Text ignores in horizontal text even when a setting turns them on, which
@@ -664,10 +915,30 @@ struct Placement {
     matrix: FontMatrix,
     /// Points to a font unit.
     scale: f32,
+    /// The subunits that each advance with a width grows by.
+    tracking: i32,
+    /// The drawn size in points and the subunits to an em, when each advance rounds to a whole
+    /// point.
+    whole_points: Option<(f64, f64)>,
     direction: WritingDirection,
 }
 
 impl Placement {
+    /// Returns how the glyphs that `instance` shapes in `direction` take their places.
+    fn of(instance: &FontInstance, direction: WritingDirection) -> Self {
+        let units_per_em = instance.font.model().units_per_em().max(1);
+        let drawn_size = instance.drawn_size();
+        Self {
+            matrix: instance.matrix,
+            scale: narrow(drawn_size) / f32::from(units_per_em),
+            tracking: instance.emoji_tracking() * SUBUNITS,
+            whole_points: instance
+                .enlarges_small_emoji
+                .then(|| (drawn_size, f64::from(units_per_em) * f64::from(SUBUNITS))),
+            direction,
+        }
+    }
+
     /// Appends the glyphs of `shaped` to `glyphs`, from their positions with every feature and,
     /// in `unpositioned`, without what the font's `GPOS` and `kerx` tables add and with kerning
     /// off.
@@ -678,6 +949,15 @@ impl Placement {
     /// a + c. An offset
     /// across the baseline scales by d. `unpositioned` is `None` when the matrix does not slant,
     /// or when its glyphs differ, and then every position scales by a.
+    ///
+    /// On a face whose emoji Core Text enlarges, a glyph with an advance that HarfRust offsets
+    /// back over the glyph before it in its cluster starts at that glyph's origin instead, and the
+    /// glyph before it gives up the advance that the offset took back. Core Text places the two
+    /// people of `"\u{1FAF1}\u{1F3FB}\u{200D}\u{1FAF2}\u{1F3FE}"` so, and the pair then advances
+    /// and takes the tracking once (macOS 27.0.1, 2026-12-18). In a right-to-left run, whose
+    /// glyphs come in visual order, HarfRust 0.16.2 offsets the first of the two forward over the
+    /// second instead, so that glyph starts at its own origin and gives up the advance that its
+    /// offset adds.
     ///
     /// # Errors
     ///
@@ -693,17 +973,56 @@ impl Placement {
         let FontMatrix { a, c, d, .. } = self.matrix;
         let infos = shaped.glyph_infos();
         let positions = shaped.glyph_positions();
-        let plain = unpositioned.map_or(positions, Buffer::glyph_positions);
+        let plain_positions = unpositioned.map_or(positions, Buffer::glyph_positions);
+        let overlay = |index: usize| {
+            let position = positions.get(index)?;
+            let neighbor = match position.x_offset.signum() {
+                -1 => index.checked_sub(1)?,
+                1 => index + 1,
+                _ => return None,
+            };
+            let overlaid = self.whole_points.is_some()
+                && position.x_advance != 0
+                && infos.get(neighbor)?.cluster == infos[index].cluster;
+            overlaid.then_some(position.x_offset)
+        };
         let start = glyphs.len();
-        for ((info, position), plain) in infos.iter().zip(positions).zip(plain) {
-            let advance = self.points(position.x_advance);
-            let plain_advance = self.points(plain.x_advance);
-            let x = self.points(position.x_offset);
-            let plain_x = self.points(plain.x_offset);
+        for (index, ((info, position), plain)) in
+            infos.iter().zip(positions).zip(plain_positions).enumerate()
+        {
+            let tracked = |advance: i32| {
+                if advance == 0 {
+                    0
+                } else {
+                    advance.saturating_add(self.tracking)
+                }
+            };
+            let back = overlay(index + 1).filter(|&offset| offset < 0);
+            let forward = overlay(index).filter(|&offset| offset > 0);
+            let given_up = back.unwrap_or(0).saturating_sub(forward.unwrap_or(0));
+            let (advance, plain_advance) = (
+                tracked(position.x_advance.saturating_add(given_up)),
+                tracked(plain.x_advance.saturating_add(given_up)),
+            );
+            let (x, plain_x) = if overlay(index).is_some() {
+                (0.0, 0.0)
+            } else {
+                (self.points(position.x_offset), self.points(plain.x_offset))
+            };
+            let x_advance = if let Some((drawn_size, subunits_per_em)) = self.whole_points {
+                let subunits = f64::from(a).mul_add(
+                    f64::from(plain_advance),
+                    f64::from(a + c) * (f64::from(advance) - f64::from(plain_advance)),
+                );
+                narrow((drawn_size * subunits / subunits_per_em).round())
+            } else {
+                let (advance, plain_advance) = (self.points(advance), self.points(plain_advance));
+                a.mul_add(plain_advance, (a + c) * (advance - plain_advance))
+            };
             glyphs.push(ShapedGlyph {
                 id: u16::try_from(info.glyph_id).map_err(|_| Error::Shaping)?,
                 cluster: info.cluster,
-                x_advance: a.mul_add(plain_advance, (a + c) * (advance - plain_advance)),
+                x_advance,
                 x_offset: a.mul_add(plain_x, (a + c) * (x - plain_x)),
                 y_offset: d * self.points(position.y_offset),
                 unsafe_to_break: info.unsafe_to_break(),
@@ -712,7 +1031,7 @@ impl Placement {
         }
         let placed = &mut glyphs[start..];
         if unpositioned.is_some() && self.direction == WritingDirection::LeftToRight {
-            self.attach_marks(infos, positions, plain, placed);
+            self.attach_marks(infos, positions, plain_positions, placed);
         }
         let finite = placed.iter().all(|glyph| {
             glyph.x_advance.is_finite() && glyph.x_offset.is_finite() && glyph.y_offset.is_finite()
@@ -770,6 +1089,78 @@ impl Placement {
     }
 }
 
+/// Moves the part of each kerning adjustment that HarfRust gives the second glyph of a pair in
+/// left-to-right `text`, as an offset and the same change to its advance, onto the first glyph's
+/// advance, where Core Text puts the whole adjustment. Every glyph still draws where it did, so
+/// only a line that ends between the two glyphs measures differently, as in Core Text. Returns
+/// false when an advance or an offset stops being finite.
+///
+/// The move happens only in a font where [`Font::offsets_only_from_kern_table`] holds, so that
+/// such an offset on a glyph that starts a cluster comes from kerning. The first glyph of the pair
+/// is the glyph of the last cluster before that has one glyph with an advance, as long as every
+/// cluster between them is one that kerning passes over. Kerning passes over a cluster whose
+/// glyphs shaping hid and whose characters all [`passes_kerning`]. HarfRust hides a character by
+/// drawing it as the font's glyph for a space with no advance, and it hides none that a
+/// substitution has replaced (harfrust 0.16.2, read 2026-12-18). Any other cluster leaves
+/// the adjustment split, as a cluster where a mark follows the glyph does, because Core Text does
+/// not kern across a mark.
+fn give_kerning_to_first_glyph(font: &Font, text: &str, glyphs: &mut [ShapedGlyph]) -> bool {
+    let kerned = |glyph: &ShapedGlyph| glyph.x_advance != 0.0 && glyph.x_offset != 0.0;
+    let starts_kerned =
+        |pair: &[ShapedGlyph]| pair[0].cluster != pair[1].cluster && kerned(&pair[1]);
+    if !glyphs.windows(2).any(starts_kerned) || !font.offsets_only_from_kern_table() {
+        return true;
+    }
+    let hidden = font.glyph(' ');
+    let mut before: Option<usize> = None;
+    let mut start = 0;
+    while start < glyphs.len() {
+        let end = (start + 1..glyphs.len())
+            .find(|&end| glyphs[end].cluster != glyphs[start].cluster)
+            .unwrap_or(glyphs.len());
+        if let Some(first) = before
+            && kerned(&glyphs[start])
+        {
+            let shift = glyphs[start].x_offset;
+            glyphs[first].x_advance += shift;
+            for glyph in &mut glyphs[first + 1..start] {
+                glyph.x_offset -= shift;
+            }
+            glyphs[start].x_advance -= shift;
+            glyphs[start].x_offset = 0.0;
+        }
+        let Some(next) = glyphs.get(end) else {
+            break;
+        };
+        let characters = usize::try_from(glyphs[start].cluster)
+            .ok()
+            .zip(usize::try_from(next.cluster).ok())
+            .and_then(|(cluster, next)| text.get(cluster..next))
+            .unwrap_or_default();
+        let passed_over = glyphs[start..end]
+            .iter()
+            .all(|glyph| Some(glyph.id) == hidden && glyph.x_advance == 0.0)
+            && characters.chars().all(passes_kerning);
+        if !passed_over {
+            before = (end == start + 1 && glyphs[start].x_advance != 0.0).then_some(start);
+        }
+        start = end;
+    }
+    glyphs
+        .iter()
+        .all(|glyph| glyph.x_advance.is_finite() && glyph.x_offset.is_finite())
+}
+
+/// Returns whether Core Text kerns the glyphs on either side of `character` as a pair, which it
+/// does for a character that shaping hides, apart from U+200C, U+200D, U+034F and U+FE0F. Times New
+/// Roman showed this on macOS 27.0.1 (2026-12-18) between L and a space for U+00AD, U+200B, U+2060,
+/// U+2061 and U+FEFF, which it kerned across, and for U+200C, U+200D, U+034F, U+FE0F and U+0301,
+/// which it did not.
+fn passes_kerning(character: char) -> bool {
+    shaping_hides(character)
+        && !matches!(character, '\u{200C}' | '\u{200D}' | '\u{034F}' | '\u{FE0F}')
+}
+
 /// Whether the layout keeps a mark that starts a line in place when `font` shapes the mark in
 /// `direction` with text of `script` after it.
 ///
@@ -799,14 +1190,14 @@ fn keeps_leading_marks(font: &Font, script: Script, direction: WritingDirection)
 /// that [`shaping_hides`], or up to the first other character when the range starts with a mark
 /// that shaping hides, and moves the cluster of the mark that [`leading_mark`] finds as
 /// [`place_leading_mark`] describes when that mark starts a line and [`keeps_leading_marks`] does
-/// not hold for the instance's font, `script` and the range's direction. In a right-to-left range,
-/// it moves only when [`visible_text_follows`] the mark, and the glyphs up to the character that
-/// decides it are unsafe to concatenate too.
+/// not hold for the instance's font, `script` and the range's direction. In a right-to-left range
+/// of a right-to-left paragraph, it moves only when [`visible_text_follows`] the mark on its line,
+/// and [`mark_deciding_glyphs`] marks the glyphs that decide it.
 fn mark_leading_cluster(
     instance: &FontInstance,
     text: &str,
     range: Range<usize>,
-    properties: &SegmentProperties<'_>,
+    (properties, line): (&SegmentProperties<'_>, &LineProperties),
     script: Script,
     glyphs: &mut Vec<ShapedGlyph>,
     start: usize,
@@ -821,9 +1212,9 @@ fn mark_leading_cluster(
         .find(|&(_, character)| !shaping_hides(character))
     {
         Some((offset, character)) if is_mark(character) => offset + character.len_utf8(),
+        None => shaped.len(),
         _ if !starts_with_mark => 0,
         Some((offset, _)) => offset,
-        None => shaped.len(),
     };
     let prefix_end = u32::try_from(base + prefix_end).map_err(|_| Error::InvalidRange)?;
     for glyph in &mut glyphs[start..] {
@@ -836,13 +1227,14 @@ fn mark_leading_cluster(
     };
     let mark_offset = base + offset;
     let style_start = properties.style_run_start;
-    let starts_line = line_start(font, text, properties, base, hidden).is_some_and(|line_start| {
-        line_start > style_start
-            || starts_paragraph(text, style_start)
-            || !text[style_start..].chars().next().is_some_and(|first| {
-                is_mark(first) && !CodePointSetData::new::<VariationSelector>().contains(first)
-            })
-    });
+    let starts_line =
+        line_start(font, text, (properties, line), base, hidden).is_some_and(|line_start| {
+            line_start > style_start
+                || starts_paragraph(text, style_start)
+                || !text[style_start..].chars().next().is_some_and(|first| {
+                    is_mark(first) && !CodePointSetData::new::<VariationSelector>().contains(first)
+                })
+        });
     let mark_cluster = u32::try_from(mark_offset).map_err(|_| Error::InvalidRange)?;
     let leading = &mut glyphs[start..];
     let cluster_start = leading
@@ -868,18 +1260,18 @@ fn mark_leading_cluster(
     });
     let moves = starts_line
         && !keeps_leading_marks(font, script, direction)
-        && match direction {
-            WritingDirection::LeftToRight => true,
-            WritingDirection::RightToLeft => {
-                let (follows, decided_by) =
-                    visible_text_follows(font, text, mark_offset + mark.len_utf8());
-                let decided_by = u32::try_from(decided_by).unwrap_or(u32::MAX);
-                for glyph in leading.iter_mut() {
-                    if glyph.cluster <= decided_by {
-                        glyph.unsafe_to_concat = true;
-                    }
-                }
-                follows
+        && match (direction, line.paragraph_direction) {
+            (WritingDirection::LeftToRight, _) | (_, WritingDirection::LeftToRight) => true,
+            (WritingDirection::RightToLeft, WritingDirection::RightToLeft) => {
+                let decision = visible_text_follows(
+                    font,
+                    text,
+                    mark_offset + mark.len_utf8(),
+                    line.line_end,
+                    line.hyphenated,
+                );
+                mark_deciding_glyphs(leading, text, cluster_start, decision);
+                decision.0
             }
         };
     for glyph in leading.iter_mut() {
@@ -892,7 +1284,6 @@ fn mark_leading_cluster(
         let cluster_offset = usize::try_from(cluster_start).map_err(|_| Error::InvalidRange)?;
         let before_mark = text[cluster_offset..mark_offset].chars().count();
         let source = &text[cluster_offset..end];
-        let reversed = shapes_right_to_left(script, direction, shaped);
         place_leading_mark(
             instance,
             cluster,
@@ -900,7 +1291,7 @@ fn mark_leading_cluster(
             before_mark,
             direction,
             script,
-            reversed,
+            shapes_right_to_left(script, direction, shaped),
         );
     }
     if cluster
@@ -913,9 +1304,39 @@ fn mark_leading_cluster(
     Ok(())
 }
 
+/// Marks the glyphs of `glyphs` whose clusters start at or before byte `decided_by` of `text`,
+/// which holds the character that decided whether a mark that starts a right-to-left line `moves`,
+/// as unsafe to concatenate. Of the glyphs after the mark's cluster, which starts at
+/// `cluster_start`, it marks each one before which a line end would change that decision as unsafe
+/// to break. When the mark moves, those are all of them up to `decided_by`. When it stays in place,
+/// those are the ones right after a soft hyphen at or before `decided_by`, because a line that ends
+/// at the soft hyphen can draw a hyphen, which moves the mark.
+fn mark_deciding_glyphs(
+    glyphs: &mut [ShapedGlyph],
+    text: &str,
+    cluster_start: u32,
+    (moves, decided_by): (bool, usize),
+) {
+    for glyph in glyphs {
+        let cluster = usize::try_from(glyph.cluster).unwrap_or(usize::MAX);
+        if cluster <= decided_by {
+            glyph.unsafe_to_concat = true;
+        }
+        let changes_decision = if moves {
+            cluster <= decided_by
+        } else {
+            cluster <= decided_by + SOFT_HYPHEN.len_utf8()
+                && text
+                    .get(..cluster)
+                    .is_some_and(|before| before.ends_with(SOFT_HYPHEN))
+        };
+        glyph.unsafe_to_break |= glyph.cluster > cluster_start && changes_decision;
+    }
+}
+
 /// How many characters after a mark that starts a right-to-left line [`visible_text_follows`]
 /// reads at most, so that shaping a range costs no more than its own length.
-const VISIBLE_TEXT_REACH: usize = 255;
+pub(crate) const VISIBLE_TEXT_REACH: usize = 255;
 
 /// How many characters that [`shaping_hides`] can come before a mark that starts a line. Shaping a
 /// range skips at most that many before it and reads one more to find where the line starts, so
@@ -924,7 +1345,7 @@ const HIDDEN_REACH: usize = 255;
 
 /// Returns whether shaping hides `character`, which holds for the default-ignorable characters
 /// apart from the Hangul fillers and the shorthand format controls, as [`shape`] describes.
-fn shaping_hides(character: char) -> bool {
+pub(crate) fn shaping_hides(character: char) -> bool {
     CodePointSetData::new::<DefaultIgnorableCodePoint>().contains(character)
         && !matches!(
             character,
@@ -952,14 +1373,15 @@ fn substitutes_glyphs(font: &Font) -> bool {
 
 /// Returns the byte offset in `text` of a mark that follows nothing but characters that are
 /// [`hidden_before_mark`] in `font`, at most [`HIDDEN_REACH`] of them, with the mark and how many
-/// such characters come before it.
-fn leading_mark(font: &Font, text: &str) -> Option<(usize, char, usize)> {
+/// such characters come before it. A mark that [`shaping_hides`], such as a variation selector
+/// that the font maps, ends the search and is no such mark.
+pub(crate) fn leading_mark(font: &Font, text: &str) -> Option<(usize, char, usize)> {
     let (hidden, (offset, character)) = text
         .char_indices()
         .take(HIDDEN_REACH + 1)
         .enumerate()
         .find(|&(_, (_, character))| !hidden_before_mark(font, character))?;
-    is_mark(character).then_some((offset, character, hidden))
+    (is_mark(character) && !shaping_hides(character)).then_some((offset, character, hidden))
 }
 
 /// Returns whether `character` is a mark, which is a nonspacing, an enclosing or a spacing mark.
@@ -1025,15 +1447,18 @@ fn mark_inner_line_starts(
 }
 
 /// Returns the byte offset in `text` where the line of a mark that follows byte `base` starts for
-/// [`shape`]. That is the end of the last character in the mark's font run, which starts where
-/// `properties` says, that ends a line, or else the font run's start. Only characters that are
-/// [`hidden_before_mark`] in `font` may come between that point and `base`, at most
-/// [`HIDDEN_REACH`] together with the `hidden` ones after `base`, or else this returns `None`.
-/// The font run's start counts only when the text before it does not end with a mark's glyph.
+/// [`shape`]. The search goes back from `base` to the start of the mark's font run, which
+/// `properties` gives, and no further, so it does not see a start of `line` before that. It stops
+/// at the start of `line` or at the end of a character that ends a line, whichever it meets first,
+/// and else at the font run's start. Only characters that are [`hidden_before_mark`] in `font` may
+/// come between that point and `base`, at most [`HIDDEN_REACH`] together with the `hidden` ones
+/// after `base`, or else this returns `None`. The font run's start counts when the line starts
+/// there or the text before it does not end with a mark's glyph, or, for a font run that starts
+/// `text`, when `properties` says that the text starts a line.
 fn line_start(
     font: &Font,
     text: &str,
-    properties: &SegmentProperties<'_>,
+    (properties, line): (&SegmentProperties<'_>, &LineProperties),
     base: usize,
     hidden: usize,
 ) -> Option<usize> {
@@ -1041,9 +1466,12 @@ fn line_start(
     let mut after = None;
     let mut count = hidden;
     for (offset, character) in text[font_run_start..base].char_indices().rev() {
+        let end = font_run_start + offset + character.len_utf8();
+        if line.line_start == Some(end) {
+            return Some(end);
+        }
         if !hidden_before_mark(font, character) {
-            return ends_line(character, after)
-                .then_some(font_run_start + offset + character.len_utf8());
+            return ends_line(character, after).then_some(end);
         }
         count += 1;
         if count > HIDDEN_REACH {
@@ -1051,7 +1479,14 @@ fn line_start(
         }
         after = Some(character);
     }
-    (!properties.font_run_follows_mark).then_some(font_run_start)
+    let counts = if line.line_start == Some(font_run_start) {
+        true
+    } else if font_run_start == 0 {
+        properties.text_starts_line
+    } else {
+        !properties.font_run_follows_mark
+    };
+    counts.then_some(font_run_start)
 }
 
 /// How the text before a font run ends, which decides
@@ -1061,11 +1496,11 @@ fn line_start(
 ///
 /// These lines show the rule on macOS 27.0.1 (2026-12-17), with U+200B, U+0301 and `a` in Arial
 /// Bold at 17 points after text in Arial at 17 points. After `1` and U+0301, the whole line is
-/// 18.91 points wide, and after `1` alone 22.42, because the mark moves. The mark stays in place after `1` and U+0301 in Verdana, whose `GDEF`
-/// table classes the acute's glyph as a base, after U+0F40 and the spacing mark U+0F7F in Arial
-/// Unicode MS, and after `1` and U+FE0E in Lucida Grande, which maps U+FE0E. It moves after the
-/// same text in Arial, which does not map U+FE0E, and after the letter U+02CA in Tahoma, whose
-/// `GDEF` table classes its glyph as a mark.
+/// 18.91 points wide, and after `1` alone 22.42, because the mark moves. The mark stays in place
+/// after `1` and U+0301 in Verdana, whose `GDEF` table classes the acute's glyph as a base, after
+/// U+0F40 and the spacing mark U+0F7F in Arial Unicode MS, and after `1` and U+FE0E in Lucida
+/// Grande, which maps U+FE0E. It moves after the same text in Arial, which does not map U+FE0E, and
+/// after the letter U+02CA in Tahoma, whose `GDEF` table classes its glyph as a mark.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TextBeforeFontRun {
     hidden: usize,
@@ -1114,25 +1549,58 @@ fn starts_paragraph(text: &str, offset: usize) -> bool {
     offset == 0 || text[..offset].ends_with(['\n', '\r', '\u{2029}'])
 }
 
+/// The soft hyphen, which a line that breaks right after it draws as a hyphen.
+const SOFT_HYPHEN: char = '\u{AD}';
+
+/// Returns the offset in `text` of the last character that can decide whether a right-to-left
+/// mark that ends at byte `mark_end` and starts a line of a right-to-left paragraph moves, which
+/// is where [`visible_text_follows`] stops without a line end. A line end at or before that
+/// character can change the decision, and so can a line end right after a soft hyphen at or
+/// before it when the line draws the hyphen. No other line end can.
+pub(crate) fn line_end_reach(font: &Font, text: &str, mark_end: usize) -> usize {
+    visible_text_follows(font, text, mark_end, None, false).1
+}
+
 /// Returns whether visible text starts at or after byte `offset` of `text`, within
-/// [`VISIBLE_TEXT_REACH`] characters and before a mandatory line break, with the offset of the last
-/// character read to decide it.
+/// [`VISIBLE_TEXT_REACH`] characters, before a mandatory line break and before `line_end` when
+/// there is one, with the offset of the last character read to decide it.
 ///
-/// Visible text is any character that [`is_visible`] accepts in `font`.
-fn visible_text_follows(font: &Font, text: &str, offset: usize) -> (bool, usize) {
+/// Visible text is any character that [`is_visible`] accepts in `font`, and a mark after
+/// whitespace that shaping does not hide, which TextKit 2 counts as visible even when it comes
+/// right after the line end. So is a soft hyphen right before `line_end` when the line is
+/// `hyphenated`, which draws it as a hyphen.
+fn visible_text_follows(
+    font: &Font,
+    text: &str,
+    offset: usize,
+    line_end: Option<usize>,
+    hyphenated: bool,
+) -> (bool, usize) {
+    let hyphen_end = line_end.filter(|_| hyphenated);
+    let line_end = line_end.unwrap_or(text.len());
     let mut last = offset;
+    let mut after_whitespace = false;
     let mut characters = text[offset..].char_indices().peekable();
     for _ in 0..VISIBLE_TEXT_REACH {
         let Some((index, character)) = characters.next() else {
             break;
         };
         last = offset + index;
-        if ends_line(character, characters.peek().map(|&(_, next)| next)) {
+        let mark = GeneralCategoryGroup::Mark
+            .contains(CodePointMapData::<GeneralCategory>::new().get(character))
+            && !shaping_hides(character);
+        if last >= line_end {
+            return (after_whitespace && mark, last);
+        }
+        let next = characters.peek().map(|&(_, next)| next);
+        if ends_line(character, next) {
             return (false, last);
         }
-        if is_visible(font, character) {
+        let hyphen = character == SOFT_HYPHEN && hyphen_end == Some(last + SOFT_HYPHEN.len_utf8());
+        if is_visible(font, character) || (after_whitespace && mark) || hyphen {
             return (true, last);
         }
+        after_whitespace |= CodePointSetData::new::<WhiteSpace>().contains(character);
     }
     (false, last)
 }
@@ -1828,9 +2296,9 @@ fn is_stacked(character: char) -> bool {
 fn overhang(instance: &FontInstance, glyph: u16) -> Option<f32> {
     let model = instance.font.model();
     let id = GlyphId::from(glyph);
-    let extents = model
-        .glyph_metrics()
-        .extents(id)
+    let extents = instance
+        .font
+        .extents(glyph)
         .filter(|extents| extents.width > 0.0)?;
     let tables = model.tables();
     let moved = tables
@@ -1849,7 +2317,7 @@ fn overhang(instance: &FontInstance, glyph: u16) -> Option<f32> {
         extents.x_bearing + moved,
         (c * bottom).min(c * extents.y_bearing),
     );
-    let scale = instance.point_size / f32::from(model.units_per_em().max(1));
+    let scale = narrow(instance.drawn_size()) / f32::from(model.units_per_em().max(1));
     Some(-left * scale).filter(|&overhang| overhang > 0.0)
 }
 
@@ -1944,5 +2412,22 @@ impl FontFuncs for CharacterMap<'_> {
             .0
             .variation_glyph(char::from_u32(character)?, char::from_u32(selector)?)?;
         Some(GlyphId::from(glyph))
+    }
+
+    fn glyph_extents(&self, font: &ShaperFont<'_, '_>, glyph: GlyphId) -> Option<GlyphExtents> {
+        let sources = self.0.extents_sources(u16::try_from(glyph.to_u32()).ok()?);
+        let extents = self
+            .0
+            .model()
+            .glyph_metrics()
+            .scaled(font.scale())
+            .with_extents_source_order(sources)
+            .extents(glyph)?;
+        Some(GlyphExtents {
+            x_bearing: extents.x_bearing,
+            y_bearing: extents.y_bearing,
+            width: extents.width,
+            height: extents.height.saturating_neg(),
+        })
     }
 }

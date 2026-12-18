@@ -4,11 +4,18 @@ use std::ops::Range;
 
 use super::{Context, End, Font, Parser, RowTag, push_atom};
 use crate::Class;
+use crate::Mode;
 use crate::limits::{self, Limit};
 use crate::list::{
-    Alignment, AlignmentKind, Column, ColumnAlignment, Delimited, Item, ItemKind, MathList,
-    Nucleus, Row, Style, Tag,
+    Alignment, AlignmentKind, Column, ColumnAlignment, Delimited, Dimension, Item, ItemKind,
+    MathList, Nucleus, Row, Rule, Style, Tag,
 };
+
+/// LaTeX's own `\arraystretch`, a factor of 1 in units of 1/65,536.
+pub(super) const ARRAY_STRETCH: i32 = 65_536;
+
+/// The `\arraystretch` that amsmath's `cases` sets, 1.2 in units of 1/65,536 as TeX reads it.
+const CASES_ARRAY_STRETCH: i32 = 78_643;
 
 /// What an environment builds.
 struct Environment {
@@ -38,29 +45,35 @@ fn environment(name: &str) -> Option<Environment> {
     };
     Some(match name {
         "matrix" => plain(AlignmentKind::Matrix, Style::Text),
-        "smallmatrix" => plain(AlignmentKind::Matrix, Style::Script),
+        "smallmatrix" => plain(AlignmentKind::SmallMatrix, Style::Script),
         "pmatrix" => matrix(Some('('), Some(')')),
         "bmatrix" => matrix(Some('['), Some(']')),
         "Bmatrix" => matrix(Some('{'), Some('}')),
         "vmatrix" => matrix(Some('|'), Some('|')),
         "Vmatrix" => matrix(Some('‖'), Some('‖')),
-        "cases" | "dcases" | "rcases" => Environment {
+        "cases" => Environment {
             kind: AlignmentKind::Cases,
-            style: if name == "dcases" {
-                Style::Display
-            } else {
+            style: Style::Text,
+            left: Some('{'),
+            right: None,
+            delimited: true,
+        },
+        "dcases" | "rcases" | "drcases" => Environment {
+            kind: AlignmentKind::MathtoolsCases,
+            style: if name == "rcases" {
                 Style::Text
+            } else {
+                Style::Display
             },
-            left: (name != "rcases").then_some('{'),
-            right: (name == "rcases").then_some('}'),
+            left: (name == "dcases").then_some('{'),
+            right: (name != "dcases").then_some('}'),
             delimited: true,
         },
         "array" => plain(AlignmentKind::Array, Style::Text),
         "aligned" | "align" | "align*" | "split" => plain(AlignmentKind::Aligned, Style::Display),
         "alignat" | "alignat*" | "alignedat" => plain(AlignmentKind::AlignedAt, Style::Display),
-        "gathered" | "gather" | "gather*" | "equation" | "equation*" => {
-            plain(AlignmentKind::Gathered, Style::Display)
-        }
+        "gathered" | "gather" | "gather*" => plain(AlignmentKind::Gathered, Style::Display),
+        "equation" | "equation*" => plain(AlignmentKind::Equation, Style::Display),
         _ => return None,
     })
 }
@@ -86,27 +99,43 @@ impl Parser<'_> {
             "array" => self.column_specification(),
             "alignat" | "alignat*" | "alignedat" => {
                 let _ = self.raw_argument();
-                (Vec::new(), 0)
+                (Vec::new(), Vec::new())
             }
-            _ => (Vec::new(), 0),
+            _ => (Vec::new(), Vec::new()),
         };
         if !self.enter() {
             return;
         }
         let outer = std::mem::replace(&mut self.environment, name);
-        let (rows, rules_after_rows) = self.rows(environment.kind, font);
+        let array_stretch = if environment.kind == AlignmentKind::Cases {
+            CASES_ARRAY_STRETCH
+        } else {
+            self.array_stretch
+        };
+        let outer_stretch = std::mem::replace(&mut self.array_stretch, array_stretch);
+        let mut rows = self.rows(environment.kind, font);
         self.environment = outer;
+        self.array_stretch = outer_stretch;
         self.leave();
+        let kind = match environment.kind {
+            AlignmentKind::Equation if !is_one_line(&rows) => AlignmentKind::Gathered,
+            kind => kind,
+        };
+        let rules_after_rows = drop_blank_row(&mut rows);
         let alignment = Alignment {
-            kind: environment.kind,
+            kind,
             style: environment.style,
             columns,
             rules_after_columns,
             rows,
             rules_after_rows,
+            array_stretch,
         };
         let nucleus = Nucleus::Alignment(Box::new(alignment));
         let range = range.start..self.position;
+        if kind == AlignmentKind::Equation && self.context == Context::Top {
+            self.top_equation = Some(range.clone());
+        }
         if environment.delimited {
             let inner = MathList {
                 items: vec![Item {
@@ -135,21 +164,31 @@ impl Parser<'_> {
         }
     }
 
-    /// Reads the column specification of an `array`, such as `{l|cr}`, and returns its columns
-    /// and the rules after the last one.
-    fn column_specification(&mut self) -> (Vec<Column>, usize) {
+    /// Reads the column specification of an `array`, such as `{l|c:r}`, and returns its columns
+    /// and the rules after the last one. A comment runs from `%` to the end of its line, and a
+    /// backslash escapes the character after it, as elsewhere in TeX. A column past the limit ends
+    /// the specification, so the rules after the last column are those before it.
+    fn column_specification(&mut self) -> (Vec<Column>, Vec<Rule>) {
         let Some(specification) = self.raw_argument() else {
-            return (Vec::new(), 0);
+            return (Vec::new(), Vec::new());
         };
         let mut columns = Vec::new();
-        let mut rules = 0;
+        let mut rules = Vec::new();
         let mut skipping = 0_usize;
-        for character in self.source.get(specification).unwrap_or_default().chars() {
+        let mut characters = self.source.get(specification).unwrap_or_default().chars();
+        while let Some(character) = characters.next() {
             match character {
+                '%' => {
+                    let _ = characters.find(|&character| matches!(character, '\n' | '\r'));
+                }
+                '\\' => {
+                    let _ = characters.next();
+                }
                 '{' => skipping += 1,
                 '}' => skipping = skipping.saturating_sub(1),
                 _ if skipping > 0 => {}
-                '|' => rules += 1,
+                '|' => rules.push(Rule::Solid),
+                ':' => rules.push(Rule::Dashed),
                 'l' | 'c' | 'r' if columns.len() < limits::COLUMNS => {
                     columns.push(Column {
                         alignment: match character {
@@ -157,23 +196,23 @@ impl Parser<'_> {
                             'r' => ColumnAlignment::Right,
                             _ => ColumnAlignment::Center,
                         },
-                        rules_before: rules,
+                        rules_before: std::mem::take(&mut rules),
                     });
-                    rules = 0;
                 }
+                'l' | 'c' | 'r' => break,
                 _ => {}
             }
         }
         (columns, rules)
     }
 
-    /// Reads the rows of an alignment until its `\end` or the end of the source, and returns them
-    /// with the rules after the last row.
+    /// Reads the rows of an alignment until its `\end` or the end of the source, including the
+    /// blank row after a final `\\`.
     ///
     /// The second cell of each pair in an `aligned` or `alignedat` alignment starts with an empty
     /// ord atom, as amsmath's `{}` does, so that a relation or binary operator at its start keeps
     /// its space.
-    fn rows(&mut self, kind: AlignmentKind, font: Font) -> (Vec<Row>, usize) {
+    fn rows(&mut self, kind: AlignmentKind, font: Font) -> Vec<Row> {
         let outer_tag = std::mem::take(&mut self.row_tag);
         let mut rows: Vec<Row> = Vec::new();
         let mut finished = false;
@@ -206,7 +245,10 @@ impl Parser<'_> {
                 row.cells.push(cell);
                 match end {
                     End::Tab => {}
-                    End::Row => break,
+                    End::Row(space) => {
+                        row.space_after = space;
+                        break;
+                    }
                     End::Environment => {
                         let _ = self.raw_argument();
                         finished = true;
@@ -225,39 +267,30 @@ impl Parser<'_> {
             }
         }
         self.row_tag = outer_tag;
-        let mut rules_after_rows = 0;
-        if let Some(last) = rows.last()
-            && rows.len() > 1
-            && is_blank(last)
-        {
-            rules_after_rows = last.rules_before;
-            rows.pop();
-        }
-        (rows, rules_after_rows)
+        rows
     }
 
-    /// Reads the `\hline` and `\hdashline` commands at the start of a row and returns how many
-    /// there were.
-    fn horizontal_rules(&mut self) -> usize {
-        let mut rules = 0;
+    /// Reads the `\hline` and `\hdashline` commands at the start of a row and returns their
+    /// rules in order.
+    fn horizontal_rules(&mut self) -> Vec<Rule> {
+        let mut rules = Vec::new();
         loop {
             self.skip_spaces();
             let rest = self.rest();
-            let length = ["\\hline", "\\hdashline"]
-                .iter()
-                .find(|command| {
-                    rest.starts_with(**command)
+            let found = [("\\hline", Rule::Solid), ("\\hdashline", Rule::Dashed)]
+                .into_iter()
+                .find(|(command, _)| {
+                    rest.starts_with(command)
                         && !rest
                             .as_bytes()
                             .get(command.len())
                             .is_some_and(u8::is_ascii_alphabetic)
-                })
-                .map(|command| command.len());
-            let Some(length) = length else {
+                });
+            let Some((command, rule)) = found else {
                 return rules;
             };
-            self.position += length;
-            rules += 1;
+            self.position += command.len();
+            rules.push(rule);
         }
     }
 
@@ -273,13 +306,19 @@ impl Parser<'_> {
     }
 }
 
-/// Turns the first line of a display formula, which ended at `\\`, and the lines after it into a
-/// `gathered` alignment with one row per line.
-pub(super) fn gathered_lines(parser: &mut Parser<'_>, first: MathList, start: usize) -> MathList {
+/// Turns the first line of a display formula, which ended at `\\` with `space` after it, and the
+/// lines after it into a `gathered` alignment with one row per line.
+pub(super) fn gathered_lines(
+    parser: &mut Parser<'_>,
+    first: MathList,
+    space: Dimension,
+    start: usize,
+) -> MathList {
     let mut rows = vec![Row {
         cells: vec![first],
         tag: parser.tag.take(),
-        rules_before: 0,
+        rules_before: Vec::new(),
+        space_after: space,
     }];
     parser.cells += 1;
     loop {
@@ -289,15 +328,20 @@ pub(super) fn gathered_lines(parser: &mut Parser<'_>, first: MathList, start: us
             parser.fail(Limit::Cells);
         }
         let (line, end) = parser.list(Context::Top, Font::default());
+        let space = match end {
+            End::Row(space) => Some(space),
+            _ => None,
+        };
         rows.push(Row {
             cells: vec![line],
             tag: std::mem::take(&mut parser.row_tag).into_tag(),
-            rules_before: 0,
+            rules_before: Vec::new(),
+            space_after: space.unwrap_or_default(),
         });
-        if rows.len() > limits::ROWS && !(end != End::Row && rows.last().is_some_and(is_blank)) {
+        if rows.len() > limits::ROWS && !(space.is_none() && rows.last().is_some_and(is_blank)) {
             parser.fail(Limit::Rows);
         }
-        if end != End::Row {
+        if space.is_none() {
             break;
         }
     }
@@ -308,9 +352,10 @@ pub(super) fn gathered_lines(parser: &mut Parser<'_>, first: MathList, start: us
         kind: AlignmentKind::Gathered,
         style: Style::Display,
         columns: Vec::new(),
-        rules_after_columns: 0,
+        rules_after_columns: Vec::new(),
         rows,
-        rules_after_rows: 0,
+        rules_after_rows: Vec::new(),
+        array_stretch: parser.array_stretch,
     };
     let mut items = Vec::new();
     push_atom(
@@ -320,6 +365,55 @@ pub(super) fn gathered_lines(parser: &mut Parser<'_>, first: MathList, start: us
         start..parser.position,
     );
     MathList { items }
+}
+
+/// Returns the line of an `equation` that is the whole of a display formula, whose list `list`
+/// is, and gives the line's tag to the formula, or gives `list` back for any other formula.
+///
+/// amsmath's `equation` is a display of its own, so its line is the display's list, as if the
+/// environment were not there. Anywhere else LaTeX rejects the environment, even as the argument
+/// of a command such as `\mathbf` that joins its argument to the list around it, so only an
+/// `equation` that the parser read at the top level unwraps. An `equation` whose tag the formula
+/// already has stays the alignment of its line too.
+pub(super) fn whole_equation(parser: &mut Parser<'_>, mut list: MathList) -> MathList {
+    if parser.mode == Mode::Display
+        && let [
+            Item {
+                kind: ItemKind::Atom(atom),
+                range,
+            },
+        ] = list.items.as_mut_slice()
+        && parser.top_equation.as_ref() == Some(range)
+        && !atom.has_scripts()
+        && let Nucleus::Alignment(alignment) = &mut atom.nucleus
+        && alignment.kind == AlignmentKind::Equation
+        && let [row] = alignment.rows.as_mut_slice()
+        && (row.tag.is_none() || parser.tag.is_none())
+        && let Some(line) = row.cells.pop()
+    {
+        if let Some(tag) = row.tag.take() {
+            parser.tag = Some(tag);
+        }
+        return line;
+    }
+    list
+}
+
+/// Returns whether the rows of an `equation`, before its blank row after a final `\\` is
+/// dropped, are one line, which no `\\`, `&` or rule splits.
+fn is_one_line(rows: &[Row]) -> bool {
+    matches!(rows, [row] if row.cells.len() == 1 && row.rules_before.is_empty())
+}
+
+/// Drops the blank row after a final `\\` and returns the horizontal rules before it, which
+/// come after the last row of the alignment.
+fn drop_blank_row(rows: &mut Vec<Row>) -> Vec<Rule> {
+    if rows.len() > 1
+        && let Some(last) = rows.pop_if(|last| is_blank(last))
+    {
+        return last.rules_before;
+    }
+    Vec::new()
 }
 
 /// Returns whether a row holds one empty cell and no tag, as the row after a final `\\` does,

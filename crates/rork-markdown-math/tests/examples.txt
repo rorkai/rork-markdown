@@ -107,6 +107,56 @@ ord radical 9..23
     ord x 21..22
 ````````````````````````````````
 
+`\dots` takes the dots that amsmath's `\dots` picks from the token after it. Before a binary operator, a relation, `\not` or a command that amsmath marks for it, such as `\sum` and `\iff`, it is `\dotsb`, centered on the math axis. Before an integral it is `\dotsi`, before a comma `\dotsc`, and before anything else `\dotso`, on the baseline. At the end of an open formula nothing follows yet, so the dots sit on the baseline until the next token arrives. A `\dots` that is a whole argument by itself, as in `\frac1\dots`, has nothing after it in its list either.
+
+```````````````````````````````` example
+a + \dots + z
+.
+ord a 0..1
+bin + 2..3
+inner ⋯ 4..9
+bin + 10..11
+ord z 12..13
+````````````````````````````````
+
+```````````````````````````````` example
+a, \dots, z \dots
+.
+ord a 0..1
+punct , 1..2
+inner … 3..8
+punct , 8..9
+ord z 10..11
+inner … 12..17
+````````````````````````````````
+
+```````````````````````````````` example
+\dots \sum \dots \int \dots \to \dots \not= \dots x
+.
+inner ⋯ 0..5
+op ∑ 6..10
+inner ⋯ 11..16
+op ∫ nolimits 17..21
+inner ⋯ 22..27
+rel → 28..31
+inner ⋯ 32..37
+rel ≠ 38..43
+inner … 44..49
+ord x 50..51
+````````````````````````````````
+
+```````````````````````````````` example
+\frac1\dots + x
+.
+ord fraction 0..11
+  numerator
+    ord 1 5..6
+  denominator
+    inner … 6..11
+bin + 12..13
+ord x 14..15
+````````````````````````````````
+
 ## Bin atoms that become ord
 
 A bin atom becomes ord at the start of a list, after a bin, op, rel, open or punct atom, and before a rel, close or punct atom. At the end of a list it becomes ord once the list has closed, so a bin atom at the end of an open formula keeps its class.
@@ -837,6 +887,15 @@ ord text 0..19
 ````````````````````````````````
 
 ```````````````````````````````` example
+\text{one \foo two}
+.
+ord text 0..19
+  characters "one " Normal
+  undefined "\\foo"
+  characters "two" Normal
+````````````````````````````````
+
+```````````````````````````````` example
 \boldsymbol{A+B}^2 \boldsymbol{a^2}^n
 .
 ord list 0..18
@@ -964,16 +1023,105 @@ inner delimited { . 0..36
         ord c 23..24
 ````````````````````````````````
 
+mathtools' `dcases`, `rcases` and `drcases` are a kind of their own, because they space their rows as `gathered` does and put their quad at the start of the second column.
+
+```````````````````````````````` example
+\begin{rcases} a & b \\ c \end{rcases}
+.
+inner delimited . } 0..38
+  ord alignment MathtoolsCases text 0..38
+    row
+      cell
+        ord a 15..16
+      cell
+        ord b 19..20
+    row
+      cell
+        ord c 24..25
+````````````````````````````````
+
+A length in brackets right after `\\` stays with the row that it ends. `\cr` takes no length, as TeX's `\cr` reads no argument, so the brackets after it are characters of the next row.
+
+```````````````````````````````` example
+\begin{matrix} a \\[2pt] b \cr[1em] c \end{matrix}
+.
+ord alignment Matrix text 0..50
+  row space=2pt
+    cell
+      ord a 15..16
+  row
+    cell
+      ord b 25..26
+  row
+    cell
+      open [ 30..31
+      ord 1 31..32
+      ord e 32..33
+      ord m 33..34
+      close ] 34..35
+      ord c 36..37
+````````````````````````````````
+
+The lines of a display keep their lengths too.
+
+```````````````````````````````` example display
+a \\[-0.5em] b
+.
+ord alignment Gathered display 0..14
+  row space=-0.5em
+    cell
+      ord a 0..1
+  row
+    cell
+      ord b 13..14
+````````````````````````````````
+
 ```````````````````````````````` example
 \begin{array}{l|r} \hline a & b \\ \hline \end{array}
 .
 ord alignment Array text Left |Right 0..53
-  row rules=1
+  row rules=[Solid]
     cell
       ord a 26..27
     cell
       ord b 30..31
-  rules=1
+  rules=[Solid]
+````````````````````````````````
+
+```````````````````````````````` example
+\begin{array}{:l|:r:} \hdashline a & b \\ \hline\hdashline \end{array}
+.
+ord alignment Array text :Left |:Right : 0..70
+  row rules=[Dashed]
+    cell
+      ord a 33..34
+    cell
+      ord b 37..38
+  rules=[Solid, Dashed]
+````````````````````````````````
+
+```````````````````````````````` example
+\begin{array}{c% :
+c} a & b \end{array}
+.
+ord alignment Array text Center Center 0..39
+  row
+    cell
+      ord a 22..23
+    cell
+      ord b 26..27
+````````````````````````````````
+
+```````````````````````````````` example
+\begin{array}{c% {
+c:c} a & b \end{array}
+.
+ord alignment Array text Center Center :Center 0..41
+  row
+    cell
+      ord a 24..25
+    cell
+      ord b 28..29
 ````````````````````````````````
 
 ```````````````````````````````` example display
@@ -1036,6 +1184,85 @@ ord c 5..8
   superscript
     ord 2 7..8
 misplaced "\\tag{3}" 9..16
+````````````````````````````````
+
+amsmath's `equation` is a display of its own, so when it is the whole of a display formula, its line is the formula's list, as if the environment were not there, and its tag tags the formula. Lines that `\\` splits, even with an empty last line, are a `gathered` alignment, as the lines of a display are. Anywhere else LaTeX rejects the environment, even as the argument of `\mathbf`, so it stays an alignment of its line. It stays one too when both the formula and the line have a tag.
+
+```````````````````````````````` example display
+\begin{equation} E = mc^2 \tag{3} \end{equation}
+.
+ord E 17..18
+rel = 19..20
+ord m 21..22
+ord c 22..25
+  superscript
+    ord 2 24..25
+tag
+  characters "3" Normal
+````````````````````````````````
+
+```````````````````````````````` example display
+\begin{equation} a \tag{1} \end{equation} \label{e}
+.
+ord a 17..18
+tag
+  characters "1" Normal
+````````````````````````````````
+
+```````````````````````````````` example display
+\begin{equation*} a \\ b \end{equation*}
+.
+ord alignment Gathered display 0..40
+  row
+    cell
+      ord a 18..19
+  row
+    cell
+      ord b 23..24
+````````````````````````````````
+
+```````````````````````````````` example display
+\begin{equation} a \\ \end{equation}
+.
+ord alignment Gathered display 0..36
+  row
+    cell
+      ord a 17..18
+````````````````````````````````
+
+```````````````````````````````` example display
+\mathbf{\begin{equation} x \tag{1} \end{equation}}
+.
+ord alignment Equation display 0..50
+  row
+    cell
+      ord x Bold 25..26
+    tag
+      characters "1" Normal
+````````````````````````````````
+
+```````````````````````````````` example display
+x = \begin{equation*} y \end{equation*}
+.
+ord x 0..1
+rel = 2..3
+ord alignment Equation display 4..39
+  row
+    cell
+      ord y 22..23
+````````````````````````````````
+
+```````````````````````````````` example display
+\tag{1} \begin{equation} a \tag{2} \end{equation}
+.
+ord alignment Equation display 8..49
+  row
+    cell
+      ord a 25..26
+    tag
+      characters "2" Normal
+tag
+  characters "1" Normal
 ````````````````````````````````
 
 ```````````````````````````````` example open
@@ -1212,7 +1439,25 @@ a + b
 ```````````````````````````````` example mathml
 \left( \frac{a}{b} \right)
 .
-<math><semantics><mrow><mo form="prefix" fence="true" stretchy="true" symmetric="true" lspace="0" rspace="0">(</mo><mfrac><mi>a</mi><mi>b</mi></mfrac><mo form="postfix" fence="true" stretchy="true" symmetric="true" lspace="0" rspace="0">)</mo></mrow><annotation encoding="application/x-tex">\left( \frac{a}{b} \right)</annotation></semantics></math>
+<math><semantics><mrow><mo form="prefix" fence="true" stretchy="true" symmetric="true" lspace="0" rspace="0">(</mo><mfrac style="padding-inline:0.12em"><mi>a</mi><mi>b</mi></mfrac><mo form="postfix" fence="true" stretchy="true" symmetric="true" lspace="0" rspace="0">)</mo></mrow><annotation encoding="application/x-tex">\left( \frac{a}{b} \right)</annotation></semantics></math>
+````````````````````````````````
+
+```````````````````````````````` example mathml
+\left( a, \right)
+.
+<math><semantics><mrow><mo form="prefix" fence="true" stretchy="true" symmetric="true" lspace="0" rspace="0">(</mo><mi>a</mi><mo form="infix" stretchy="false" lspace="0" rspace="0.1667em">,</mo><mo form="postfix" fence="true" stretchy="true" symmetric="true" lspace="0" rspace="0">)</mo></mrow><annotation encoding="application/x-tex">\left( a, \right)</annotation></semantics></math>
+````````````````````````````````
+
+```````````````````````````````` example mathml
+\left( \scriptstyle a \middle| b \right)
+.
+<math><semantics><mrow><mo form="prefix" fence="true" stretchy="true" symmetric="true" lspace="0" rspace="0">(</mo><mstyle displaystyle="false" scriptlevel="1"><mi>a</mi></mstyle><mo form="infix" fence="true" stretchy="true" symmetric="true" lspace="0" rspace="0">|</mo><mstyle displaystyle="false" scriptlevel="1"><mi>b</mi></mstyle><mo form="postfix" fence="true" stretchy="true" symmetric="true" lspace="0" rspace="0">)</mo></mrow><annotation encoding="application/x-tex">\left( \scriptstyle a \middle| b \right)</annotation></semantics></math>
+````````````````````````````````
+
+```````````````````````````````` example mathml
+\left( \scriptstyle a, \middle| b, \right)
+.
+<math><semantics><mrow><mo form="prefix" fence="true" stretchy="true" symmetric="true" lspace="0" rspace="0">(</mo><mstyle displaystyle="false" scriptlevel="1"><mi>a</mi><mo form="infix" stretchy="false" lspace="0" rspace="0">,</mo></mstyle><mspace width="0.1667em"/><mo form="infix" fence="true" stretchy="true" symmetric="true" lspace="0" rspace="0">|</mo><mstyle displaystyle="false" scriptlevel="1"><mi>b</mi><mo form="infix" stretchy="false" lspace="0" rspace="0">,</mo></mstyle><mo form="postfix" fence="true" stretchy="true" symmetric="true" lspace="0.1667em" rspace="0">)</mo></mrow><annotation encoding="application/x-tex">\left( \scriptstyle a, \middle| b, \right)</annotation></semantics></math>
 ````````````````````````````````
 
 ```````````````````````````````` example mathml
@@ -1270,7 +1515,7 @@ The second cell of each pair in `aligned` starts with an empty `mrow`, as amsmat
 ```````````````````````````````` example mathml display
 \begin{aligned} a &= b \\ &= c \end{aligned}
 .
-<math display="block"><semantics><mtable displaystyle="true"><mtr><mtd style="text-align:right;padding-left:0;padding-right:0"><mi>a</mi></mtd><mtd style="text-align:left;padding-left:0;padding-right:0"><mrow><mrow></mrow><mo form="infix" stretchy="false" lspace="0.2778em" rspace="0.2778em">=</mo><mi>b</mi></mrow></mtd></mtr><mtr><mtd style="text-align:right;padding-left:0;padding-right:0"><mrow></mrow></mtd><mtd style="text-align:left;padding-left:0;padding-right:0"><mrow><mrow></mrow><mo form="infix" stretchy="false" lspace="0.2778em" rspace="0.2778em">=</mo><mi>c</mi></mrow></mtd></mtr></mtable><annotation encoding="application/x-tex">\begin{aligned} a &amp;= b \\ &amp;= c \end{aligned}</annotation></semantics></math>
+<math display="block"><semantics><mtable displaystyle="true" style="line-height:0"><mtr><mtd style="text-align:right;padding-left:0;padding-right:0;padding-top:0;padding-bottom:0.3em"><mspace height="0.84em" depth="0.36em"/><mi>a</mi></mtd><mtd style="text-align:left;padding-left:0;padding-right:0;padding-top:0;padding-bottom:0.3em"><mrow><mrow></mrow><mo form="infix" stretchy="false" lspace="0.2778em" rspace="0.2778em">=</mo><mi>b</mi></mrow></mtd></mtr><mtr><mtd style="text-align:right;padding-left:0;padding-right:0;padding-top:0;padding-bottom:0"><mspace height="0.84em" depth="0.36em"/><mrow></mrow></mtd><mtd style="text-align:left;padding-left:0;padding-right:0;padding-top:0;padding-bottom:0"><mrow><mrow></mrow><mo form="infix" stretchy="false" lspace="0.2778em" rspace="0.2778em">=</mo><mi>c</mi></mrow></mtd></mtr></mtable><annotation encoding="application/x-tex">\begin{aligned} a &amp;= b \\ &amp;= c \end{aligned}</annotation></semantics></math>
 ````````````````````````````````
 
 An alignment with a tag is a table as wide as the display, with an empty cell before each row and the tag in a cell after it, so the rows stay centered and the tags sit at the right edge.
@@ -1278,21 +1523,127 @@ An alignment with a tag is a table as wide as the display, with an empty cell be
 ```````````````````````````````` example mathml display
 \begin{align} a &= b \tag{1} \\ c &= d \end{align}
 .
-<math display="block" style="display:block;width:100%"><semantics style="display:block;width:100%"><mtable displaystyle="true" style="width:100%"><mtr><mtd style="padding:0;width:50%"></mtd><mtd style="text-align:right;padding-left:0;padding-right:0"><mi>a</mi></mtd><mtd style="text-align:left;padding-left:0;padding-right:0"><mrow><mrow></mrow><mo form="infix" stretchy="false" lspace="0.2778em" rspace="0.2778em">=</mo><mi>b</mi></mrow></mtd><mtd style="padding:0 0 0 0.5em;width:50%;text-align:right;text-align:-webkit-right"><mrow style="text-align:left"><mrow><mtext>(</mtext><mtext>1</mtext><mtext>)</mtext></mrow></mrow></mtd></mtr><mtr><mtd style="padding:0;width:50%"></mtd><mtd style="text-align:right;padding-left:0;padding-right:0"><mi>c</mi></mtd><mtd style="text-align:left;padding-left:0;padding-right:0"><mrow><mrow></mrow><mo form="infix" stretchy="false" lspace="0.2778em" rspace="0.2778em">=</mo><mi>d</mi></mrow></mtd><mtd style="padding:0 0 0 0.5em;width:50%;text-align:right;text-align:-webkit-right"><mrow style="text-align:left"></mrow></mtd></mtr></mtable><annotation encoding="application/x-tex">\begin{align} a &amp;= b \tag{1} \\ c &amp;= d \end{align}</annotation></semantics></math>
+<math display="block" style="display:block;width:100%"><semantics style="display:block;width:100%"><mtable displaystyle="true" style="line-height:0;width:100%"><mtr><mtd style="padding:0;width:50%"></mtd><mtd style="text-align:right;padding-left:0;padding-right:0;padding-top:0;padding-bottom:0.3em"><mspace height="0.84em" depth="0.36em"/><mi>a</mi></mtd><mtd style="text-align:left;padding-left:0;padding-right:0;padding-top:0;padding-bottom:0.3em"><mrow><mrow></mrow><mo form="infix" stretchy="false" lspace="0.2778em" rspace="0.2778em">=</mo><mi>b</mi></mrow></mtd><mtd style="padding:0 0 0.3em 0.5em;width:50%;text-align:right;text-align:-webkit-right"><mrow style="text-align:left"><mrow><mtext>(</mtext><mtext>1</mtext><mtext>)</mtext></mrow></mrow></mtd></mtr><mtr><mtd style="padding:0;width:50%"></mtd><mtd style="text-align:right;padding-left:0;padding-right:0;padding-top:0;padding-bottom:0"><mspace height="0.84em" depth="0.36em"/><mi>c</mi></mtd><mtd style="text-align:left;padding-left:0;padding-right:0;padding-top:0;padding-bottom:0"><mrow><mrow></mrow><mo form="infix" stretchy="false" lspace="0.2778em" rspace="0.2778em">=</mo><mi>d</mi></mrow></mtd><mtd style="padding:0 0 0 0.5em;width:50%;text-align:right;text-align:-webkit-right"><mrow style="text-align:left"></mrow></mtd></mtr></mtable><annotation encoding="application/x-tex">\begin{align} a &amp;= b \tag{1} \\ c &amp;= d \end{align}</annotation></semantics></math>
 ````````````````````````````````
 
-`\overline` draws a border over its base and hides its `mo`, as Temml does in Chrome and WebKit, because WebKit leaves a gap of about half an em between the `mo` and the base (Chrome 159 and WebKit 22625, 2026-12-17).
+`\overline` draws a border over its base and hides its `mo`, as Temml does in Chrome and WebKit, because WebKit leaves a gap of about half an em between the `mo` and the base (Chrome 159 and WebKit 22625, 2026-12-17). The padding and the border take the overbar gap and thickness of STIX Two Math, the web's math font. `\underline` draws its border under its base the same way, with the underbar gap and thickness and the underbar's extra descender as a margin.
 
 ```````````````````````````````` example mathml
 \overline{AB}
 .
-<math><semantics><mover accent="true" style="padding-top:0.1em;border-top:0.065em solid"><mrow><mi>A</mi><mi>B</mi></mrow><mo form="postfix" stretchy="true" lspace="0" rspace="0" style="display:none">‾</mo></mover><annotation encoding="application/x-tex">\overline{AB}</annotation></semantics></math>
+<math><semantics><mover accent="true" style="padding-top:0.175em;border-top:0.068em solid"><mrow><mi>A</mi><mi>B</mi></mrow><mo form="postfix" stretchy="true" lspace="0" rspace="0" style="display:none">‾</mo></mover><annotation encoding="application/x-tex">\overline{AB}</annotation></semantics></math>
+````````````````````````````````
+
+```````````````````````````````` example mathml
+\underline{AB}
+.
+<math><semantics><munder accentunder="true" style="padding-bottom:0.175em;border-bottom:0.068em solid;margin-bottom:0.068em"><mrow><mi>A</mi><mi>B</mi></mrow><mo form="postfix" stretchy="true" lspace="0" rspace="0" style="display:none">_</mo></munder><annotation encoding="application/x-tex">\underline{AB}</annotation></semantics></math>
 ````````````````````````````````
 
 ```````````````````````````````` example mathml
 \begin{array}{c|c} a & b \\ \hline c & d \end{array}
 .
-<math><semantics><mtable displaystyle="false"><mtr><mtd style="text-align:center;padding-left:0.5em;padding-right:0.5em"><mi>a</mi></mtd><mtd style="text-align:center;padding-left:0.5em;padding-right:0.5em;border-left:0.04em solid"><mi>b</mi></mtd></mtr><mtr><mtd style="text-align:center;padding-left:0.5em;padding-right:0.5em;border-top:0.04em solid"><mi>c</mi></mtd><mtd style="text-align:center;padding-left:0.5em;padding-right:0.5em;border-left:0.04em solid;border-top:0.04em solid"><mi>d</mi></mtd></mtr></mtable><annotation encoding="application/x-tex">\begin{array}{c|c} a &amp; b \\ \hline c &amp; d \end{array}</annotation></semantics></math>
+<math><semantics><mtable displaystyle="false" style="line-height:0"><mtr><mtd style="text-align:center;padding-left:0.5em;padding-right:0.48em;border-right:0.04em solid;padding-top:0;padding-bottom:0"><mspace height="0.84em" depth="0.36em"/><mi>a</mi></mtd><mtd style="text-align:center;padding-left:0.48em;padding-right:0.5em;padding-top:0;padding-bottom:0"><mi>b</mi></mtd></mtr><mtr><mtd style="text-align:center;padding-left:0.5em;padding-right:0.48em;border-right:0.04em solid;padding-top:0;padding-bottom:0;border-top:0.04em solid"><mspace height="0.84em" depth="0.36em"/><mi>c</mi></mtd><mtd style="text-align:center;padding-left:0.48em;padding-right:0.5em;padding-top:0;padding-bottom:0;border-top:0.04em solid"><mi>d</mi></mtd></mtr></mtable><annotation encoding="application/x-tex">\begin{array}{c|c} a &amp; b \\ \hline c &amp; d \end{array}</annotation></semantics></math>
+````````````````````````````````
+
+A vertical rule of an `array` belongs to the cell before it, or to the first cell for a rule before the first column, as LaTeX's preamble puts it in that cell's template, so a row without that cell has no such rule.
+
+```````````````````````````````` example mathml
+\begin{array}{c|c|} a & b \\ c \end{array}
+.
+<math><semantics><mtable displaystyle="false" style="line-height:0;margin-right:-0.02em"><mtr><mtd style="text-align:center;padding-left:0.5em;padding-right:0.48em;border-right:0.04em solid;padding-top:0;padding-bottom:0"><mspace height="0.84em" depth="0.36em"/><mi>a</mi></mtd><mtd style="text-align:center;padding-left:0.48em;padding-right:0.48em;border-right:0.04em solid;padding-top:0;padding-bottom:0"><mi>b</mi></mtd></mtr><mtr><mtd style="text-align:center;padding-left:0.5em;padding-right:0.48em;border-right:0.04em solid;padding-top:0;padding-bottom:0"><mspace height="0.84em" depth="0.36em"/><mi>c</mi></mtd><mtd style="text-align:center;padding-left:0.48em;padding-right:0.48em;padding-top:0;padding-bottom:0"></mtd></mtr></mtable><annotation encoding="application/x-tex">\begin{array}{c|c|} a &amp; b \\ c \end{array}</annotation></semantics></math>
+````````````````````````````````
+
+A rule from `\hdashline` or `:` is a dashed border. Two rules side by side are a solid double border even when one of them is dashed, because CSS has no dashed double border.
+
+```````````````````````````````` example mathml
+\begin{array}{c:c} a & b \\ \hdashline c & d \\ \hline\hdashline \end{array}
+.
+<math><semantics><mtable displaystyle="false" style="line-height:0"><mtr><mtd style="text-align:center;padding-left:0.5em;padding-right:0.48em;border-right:0.04em dashed;padding-top:0;padding-bottom:0"><mspace height="0.84em" depth="0.36em"/><mi>a</mi></mtd><mtd style="text-align:center;padding-left:0.48em;padding-right:0.5em;padding-top:0;padding-bottom:0"><mi>b</mi></mtd></mtr><mtr><mtd style="text-align:center;padding-left:0.5em;padding-right:0.48em;border-right:0.04em dashed;padding-top:0;padding-bottom:0;border-top:0.04em dashed;border-bottom:0.24em double"><mspace height="0.84em" depth="0.36em"/><mi>c</mi></mtd><mtd style="text-align:center;padding-left:0.48em;padding-right:0.5em;padding-top:0;padding-bottom:0;border-top:0.04em dashed;border-bottom:0.24em double"><mi>d</mi></mtd></mtr></mtable><annotation encoding="application/x-tex">\begin{array}{c:c} a &amp; b \\ \hdashline c &amp; d \\ \hline\hdashline \end{array}</annotation></semantics></math>
+````````````````````````````````
+
+The rows of `gathered` have no space between them and a horizontal rule, as TeX puts no glue next to a rule.
+
+```````````````````````````````` example mathml
+\begin{gathered} a \\ \hline b \end{gathered}
+.
+<math><semantics><mtable displaystyle="true" style="line-height:0"><mtr><mtd style="text-align:center;padding-left:0;padding-right:0;padding-top:0;padding-bottom:0"><mspace height="0.84em" depth="0.36em"/><mi>a</mi></mtd></mtr><mtr><mtd style="text-align:center;padding-left:0;padding-right:0;padding-top:0;padding-bottom:0;border-top:0.04em solid"><mspace height="0.84em" depth="0.36em"/><mi>b</mi></mtd></mtr></mtable><annotation encoding="application/x-tex">\begin{gathered} a \\ \hline b \end{gathered}</annotation></semantics></math>
+````````````````````````````````
+
+A horizontal rule in a matrix other than `smallmatrix` also spans the `\arraycolsep` at its outer edges, because amsmath sets the matrix as an `array` and takes that space back outside it. The outer cells keep the space and the table takes it back with negative margins.
+
+```````````````````````````````` example mathml
+\begin{pmatrix} a & b \\ \hline c & d \end{pmatrix}
+.
+<math><semantics><mrow><mo form="prefix" fence="true" stretchy="true" symmetric="true" lspace="0" rspace="0">(</mo><mtable displaystyle="false" style="line-height:0;margin-left:-0.5em;margin-right:-0.5em"><mtr><mtd style="text-align:center;padding-left:0.5em;padding-right:0.5em;padding-top:0;padding-bottom:0"><mspace height="0.84em" depth="0.36em"/><mi>a</mi></mtd><mtd style="text-align:center;padding-left:0.5em;padding-right:0.5em;padding-top:0;padding-bottom:0"><mi>b</mi></mtd></mtr><mtr><mtd style="text-align:center;padding-left:0.5em;padding-right:0.5em;padding-top:0;padding-bottom:0;border-top:0.04em solid"><mspace height="0.84em" depth="0.36em"/><mi>c</mi></mtd><mtd style="text-align:center;padding-left:0.5em;padding-right:0.5em;padding-top:0;padding-bottom:0;border-top:0.04em solid"><mi>d</mi></mtd></mtr></mtable><mo form="postfix" fence="true" stretchy="true" symmetric="true" lspace="0" rspace="0">)</mo></mrow><annotation encoding="application/x-tex">\begin{pmatrix} a &amp; b \\ \hline c &amp; d \end{pmatrix}</annotation></semantics></math>
+````````````````````````````````
+
+In a script, an `mrow` at the text size around the table holds the margins, so that they are as wide as the padding of the cells, and the table keeps the script level of the script. A tag takes its space from the right padding instead of a margin.
+
+```````````````````````````````` example mathml
+x^{\begin{matrix} \hline a \end{matrix}}
+.
+<math><semantics><msup><mi>x</mi><mrow scriptlevel="0" style="margin-left:-0.5em;margin-right:-0.5em"><mtable displaystyle="false" scriptlevel="1" style="line-height:0"><mtr><mtd scriptlevel="0" style="text-align:center;padding-left:0.5em;padding-right:0.5em;padding-top:0;padding-bottom:0;border-top:0.04em solid"><mspace height="0.84em" depth="0.36em"/><mi>a</mi></mtd></mtr></mtable></mrow></msup><annotation encoding="application/x-tex">x^{\begin{matrix} \hline a \end{matrix}}</annotation></semantics></math>
+````````````````````````````````
+
+```````````````````````````````` example mathml display
+\begin{pmatrix} \hline a \tag{1} \end{pmatrix} x
+.
+<math display="block"><semantics><mrow><mrow><mo form="prefix" fence="true" stretchy="true" symmetric="true" lspace="0" rspace="0">(</mo><mtable displaystyle="false" style="line-height:0;margin-left:-0.5em"><mtr><mtd style="text-align:center;padding-left:0.5em;padding-right:0.5em;padding-top:0;padding-bottom:0;border-top:0.04em solid"><mspace height="0.84em" depth="0.36em"/><mi>a</mi></mtd><mtd style="padding:0 0 0 0"><mrow><mtext>(</mtext><mtext>1</mtext><mtext>)</mtext></mrow></mtd></mtr></mtable><mo form="postfix" fence="true" stretchy="true" symmetric="true" lspace="0" rspace="0.1667em">)</mo></mrow><mi>x</mi></mrow><annotation encoding="application/x-tex">\begin{pmatrix} \hline a \tag{1} \end{pmatrix} x</annotation></semantics></math>
+````````````````````````````````
+
+A positive length after the `\\` of an array, of `cases` or of a matrix other than `smallmatrix` pads the bottom of the row's strut, because LaTeX's `array` makes the row at least as deep as its strut and the length together. Any other length is added to the padding under the row's cells, which CSS keeps from going below zero.
+
+```````````````````````````````` example mathml
+\begin{matrix} a \\[1em] b \end{matrix}
+.
+<math><semantics><mtable displaystyle="false" style="line-height:0"><mtr><mtd style="text-align:center;padding-left:0;padding-right:0;padding-top:0;padding-bottom:0"><mspace height="0.84em" depth="0.36em" style="padding-bottom:1em"/><mi>a</mi></mtd></mtr><mtr><mtd style="text-align:center;padding-left:0;padding-right:0;padding-top:0;padding-bottom:0"><mspace height="0.84em" depth="0.36em"/><mi>b</mi></mtd></mtr></mtable><annotation encoding="application/x-tex">\begin{matrix} a \\[1em] b \end{matrix}</annotation></semantics></math>
+````````````````````````````````
+
+```````````````````````````````` example mathml
+\begin{gathered} a \\[-0.2em] b \end{gathered}
+.
+<math><semantics><mtable displaystyle="true" style="line-height:0"><mtr><mtd style="text-align:center;padding-left:0;padding-right:0;padding-top:0;padding-bottom:calc(0.3em - 0.2em)"><mspace height="0.84em" depth="0.36em"/><mi>a</mi></mtd></mtr><mtr><mtd style="text-align:center;padding-left:0;padding-right:0;padding-top:0;padding-bottom:0"><mspace height="0.84em" depth="0.36em"/><mi>b</mi></mtd></mtr></mtable><annotation encoding="application/x-tex">\begin{gathered} a \\[-0.2em] b \end{gathered}</annotation></semantics></math>
+````````````````````````````````
+
+amsmath's `cases` sets `\arraystretch` to 1.2 for the rest of the environment, and LaTeX builds the strut of each `array` from the `\arraystretch` where the `array` starts, so an array or a matrix anywhere inside `cases` has the strut of `cases`. mathtools' cases leave `\arraystretch` as it is, and it is back to 1 after `cases` ends.
+
+```````````````````````````````` example mathml
+\begin{cases} \begin{matrix} a \\ b \end{matrix} & x \end{cases}
+.
+<math><semantics><mrow><mo form="prefix" fence="true" stretchy="true" symmetric="true" lspace="0" rspace="0">{</mo><mtable displaystyle="false" style="line-height:0"><mtr><mtd style="text-align:left;padding-left:0;padding-right:1em;padding-top:0;padding-bottom:0"><mspace height="1.008em" depth="0.432em"/><mtable displaystyle="false" style="line-height:0"><mtr><mtd style="text-align:center;padding-left:0;padding-right:0;padding-top:0;padding-bottom:0"><mspace height="1.008em" depth="0.432em"/><mi>a</mi></mtd></mtr><mtr><mtd style="text-align:center;padding-left:0;padding-right:0;padding-top:0;padding-bottom:0"><mspace height="1.008em" depth="0.432em"/><mi>b</mi></mtd></mtr></mtable></mtd><mtd style="text-align:left;padding-left:0;padding-right:0;padding-top:0;padding-bottom:0"><mi>x</mi></mtd></mtr></mtable><mspace width="0.12em"/></mrow><annotation encoding="application/x-tex">\begin{cases} \begin{matrix} a \\ b \end{matrix} &amp; x \end{cases}</annotation></semantics></math>
+````````````````````````````````
+
+```````````````````````````````` example mathml
+\begin{rcases} \begin{matrix} a \end{matrix} \end{rcases}
+.
+<math><semantics><mrow><mspace width="0.12em"/><mtable displaystyle="false" style="line-height:0"><mtr><mtd style="text-align:left;padding-left:0;padding-right:0;padding-top:0;padding-bottom:0"><mspace height="0.84em" depth="0.36em"/><mtable displaystyle="false" style="line-height:0"><mtr><mtd style="text-align:center;padding-left:0;padding-right:0;padding-top:0;padding-bottom:0"><mspace height="0.84em" depth="0.36em"/><mi>a</mi></mtd></mtr></mtable></mtd></mtr></mtable><mo form="postfix" fence="true" stretchy="true" symmetric="true" lspace="0" rspace="0">}</mo></mrow><annotation encoding="application/x-tex">\begin{rcases} \begin{matrix} a \end{matrix} \end{rcases}</annotation></semantics></math>
+````````````````````````````````
+
+```````````````````````````````` example mathml
+\begin{cases} a \end{cases} \begin{matrix} b \end{matrix}
+.
+<math><semantics><mrow><mrow><mo form="prefix" fence="true" stretchy="true" symmetric="true" lspace="0" rspace="0">{</mo><mtable displaystyle="false" style="line-height:0"><mtr><mtd style="text-align:left;padding-left:0;padding-right:1em;padding-top:0;padding-bottom:0"><mspace height="1.008em" depth="0.432em"/><mi>a</mi></mtd></mtr></mtable><mspace width="0.12em"/></mrow><mspace width="0.1667em"/><mtable displaystyle="false" style="line-height:0"><mtr><mtd style="text-align:center;padding-left:0;padding-right:0;padding-top:0;padding-bottom:0"><mspace height="0.84em" depth="0.36em"/><mi>b</mi></mtd></mtr></mtable></mrow><annotation encoding="application/x-tex">\begin{cases} a \end{cases} \begin{matrix} b \end{matrix}</annotation></semantics></math>
+````````````````````````````````
+
+The second column of mathtools' cases starts with the quad, so cases without a second column have none, and their rows have `\jot` between them, as amsmath's alignments of lines do.
+
+```````````````````````````````` example mathml
+\begin{rcases} a & b \\ c \end{rcases}
+.
+<math><semantics><mrow><mspace width="0.12em"/><mtable displaystyle="false" style="line-height:0"><mtr><mtd style="text-align:left;padding-left:0;padding-right:0;padding-top:0;padding-bottom:0.3em"><mspace height="0.84em" depth="0.36em"/><mi>a</mi></mtd><mtd style="text-align:left;padding-left:1em;padding-right:0;padding-top:0;padding-bottom:0.3em"><mi>b</mi></mtd></mtr><mtr><mtd style="text-align:left;padding-left:0;padding-right:0;padding-top:0;padding-bottom:0"><mspace height="0.84em" depth="0.36em"/><mi>c</mi></mtd><mtd style="text-align:left;padding-left:1em;padding-right:0;padding-top:0;padding-bottom:0"></mtd></mtr></mtable><mo form="postfix" fence="true" stretchy="true" symmetric="true" lspace="0" rspace="0">}</mo></mrow><annotation encoding="application/x-tex">\begin{rcases} a &amp; b \\ c \end{rcases}</annotation></semantics></math>
+````````````````````````````````
+
+```````````````````````````````` example mathml
+\begin{smallmatrix} a & b \\ c & d \end{smallmatrix}
+.
+<math><semantics><mrow><mspace width="0.1667em"/><mtable displaystyle="false" style="line-height:0"><mtr><mtd style="text-align:center;padding-left:0;padding-right:0;padding-top:0;padding-bottom:0.15em"><mstyle scriptlevel="1"><mi>a</mi></mstyle></mtd><mtd style="text-align:center;padding-left:0.2777em;padding-right:0;padding-top:0;padding-bottom:0.15em"><mstyle scriptlevel="1"><mi>b</mi></mstyle></mtd></mtr><mtr><mtd style="text-align:center;padding-left:0;padding-right:0;padding-top:0;padding-bottom:0"><mspace height="0.45em"/><mstyle scriptlevel="1"><mi>c</mi></mstyle></mtd><mtd style="text-align:center;padding-left:0.2777em;padding-right:0;padding-top:0;padding-bottom:0"><mstyle scriptlevel="1"><mi>d</mi></mstyle></mtd></mtr></mtable><mspace width="0.1667em"/></mrow><annotation encoding="application/x-tex">\begin{smallmatrix} a &amp; b \\ c &amp; d \end{smallmatrix}</annotation></semantics></math>
+````````````````````````````````
+
+```````````````````````````````` example mathml
+x^{\begin{matrix} a \\ b \end{matrix}}
+.
+<math><semantics><msup><mi>x</mi><mtable displaystyle="false" style="line-height:0"><mtr><mtd scriptlevel="0" style="text-align:center;padding-left:0;padding-right:0;padding-top:0;padding-bottom:0"><mspace height="0.84em" depth="0.36em"/><mi>a</mi></mtd></mtr><mtr><mtd scriptlevel="0" style="text-align:center;padding-left:0;padding-right:0;padding-top:0;padding-bottom:0"><mspace height="0.84em" depth="0.36em"/><mi>b</mi></mtd></mtr></mtable></msup><annotation encoding="application/x-tex">x^{\begin{matrix} a \\ b \end{matrix}}</annotation></semantics></math>
 ````````````````````````````````
 
 ```````````````````````````````` example mathml
@@ -1316,7 +1667,7 @@ An alignment with a tag is a table as wide as the display, with an empty cell be
 ```````````````````````````````` example mathml display
 \text{ratio $\frac12$} x^{\boxed{y}}
 .
-<math display="block"><semantics><mrow><mrow><mtext>ratio </mtext><mrow displaystyle="false"><mfrac><mn>1</mn><mn>2</mn></mfrac></mrow></mrow><msup><mi>x</mi><mrow displaystyle="true" scriptlevel="0" style="border:0.04em solid;padding:0.3em"><mi>y</mi></mrow></msup></mrow><annotation encoding="application/x-tex">\text{ratio $\frac12$} x^{\boxed{y}}</annotation></semantics></math>
+<math display="block"><semantics><mrow><mrow><mtext>ratio </mtext><mrow displaystyle="false"><mfrac style="padding-inline:0.12em"><mn>1</mn><mn>2</mn></mfrac></mrow></mrow><msup><mi>x</mi><mrow displaystyle="true" scriptlevel="0" style="border:0.04em solid;padding:0.3em"><mi>y</mi></mrow></msup></mrow><annotation encoding="application/x-tex">\text{ratio $\frac12$} x^{\boxed{y}}</annotation></semantics></math>
 ````````````````````````````````
 
 ```````````````````````````````` example mathml
@@ -1540,14 +1891,31 @@ EndMatrix
 Symbol(')')
 ````````````````````````````````
 
+Cases read cell by cell, as MathSpeak reads them, so a value stays apart from its condition. Cases with one cell in every row read as lines.
+
 ```````````````````````````````` example spoken
 \begin{cases} 1 & x \\ 0 \end{cases}
 .
 Symbol('{')
 StartLayout
 Row(1)
+Column(1)
 Number("1")
+Column(2)
 Symbol('x')
+Row(2)
+Column(1)
+Number("0")
+EndLayout
+````````````````````````````````
+
+```````````````````````````````` example spoken
+\begin{cases} 1 \\ 0 \end{cases}
+.
+Symbol('{')
+StartLayout
+Row(1)
+Number("1")
 Row(2)
 Number("0")
 EndLayout

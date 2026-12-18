@@ -21,6 +21,16 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     private var updateTimer: Timer?
     private var followsEnd = false
     private var scrollDirection: CGFloat = 0
+
+    /// When the current fling of `fling-transcript` or `fling-reversal` started and the content
+    /// offset it started from, or `nil` before the next fling starts.
+    private var fling: (start: CFTimeInterval, offset: CGFloat)?
+
+    /// The direction of the end that `fling-reversal` works toward, 1 for the bottom.
+    private var reversalGoal: CGFloat = 1
+
+    /// When the run last asked for strips ahead of the scroll, and the content offset then.
+    private var lastPreparation: (time: CFTimeInterval, offset: CGFloat)?
     private var startTime: CFTimeInterval = 0
     private var layoutMilliseconds: Double?
     private var style = LayoutStyle.standard(for: UITraitCollection.current)
@@ -40,8 +50,14 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// The highlighter of the run's streamed reply, or `nil` when the run colors no code.
     private var highlighter: BenchmarkHighlighter?
 
-    /// The counts of Metal text layers when the run started measuring.
-    private var textLayersAtStart = TextLayers()
+    /// The strip statistics before the run showed its views.
+    private var stripsAtStart = StripCache.shared.statistics
+
+    /// The strip statistics when the run's warm-up ended, or `nil` before it ends.
+    private var stripsAfterWarmUp: StripCache.Statistics?
+
+    /// The time in seconds from the start of a run until it measures.
+    private static let warmUp: CFTimeInterval = 1
 
     /// Whether the run still has to select the text of its last message.
     private var selectsLastMessage = false
@@ -172,11 +188,15 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     }
 
     private func start(_ scenario: Scenario, with next: [Message]) {
+        stripsAtStart = StripCache.shared.statistics
         messages = next
         collectionView.reloadData()
         collectionView.layoutIfNeeded()
         followsEnd = scenario.kind.rawValue.hasPrefix("stream")
         scrollDirection = followsEnd ? 0 : 1
+        fling = nil
+        reversalGoal = 1
+        lastPreparation = nil
         selectsLastMessage = scenario.selectsLastMessage
         selectedSurface = nil
         collectionView.contentOffset.y = -collectionView.adjustedContentInset.top
@@ -188,6 +208,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// A run that opens a reply starts with a short question, so the scroll view shows its end
     /// when the reply opens and keeps showing the end of the reply, as a chat does.
     private func startSwiftUI(_ scenario: Scenario) {
+        stripsAtStart = StripCache.shared.statistics
         let streamed = Int(scenario.seconds / Scenario.updateInterval) * Scenario.unitsPerUpdate
         openTime = nil
         switch scenario.kind {
@@ -232,8 +253,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             self?.frame(link)
         }
         startTime = CACurrentMediaTime()
-        textLayersAtStart = TextLayers()
-        meter.start(warmUp: 1)
+        stripsAfterWarmUp = nil
+        meter.start(warmUp: Self.warmUp)
         guard streams else {
             return
         }
@@ -295,8 +316,10 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             return earlier() + [Message(BenchmarkDocuments.scriptsReply(), streamingFrom: 0)]
         case .streamTable:
             return earlier() + [Message(BenchmarkDocuments.tableReply(), streamingFrom: 0)]
-        case .scrollTranscript, .scrollTranscriptCold:
+        case .scrollTranscript, .scrollTranscriptCold, .flingTranscript:
             return BenchmarkDocuments.transcript().map(Message.init)
+        case .flingReversal:
+            return BenchmarkDocuments.reversalTranscript().map(Message.init)
         case .scrollLong:
             return [Message(BenchmarkDocuments.longReply())]
         }
@@ -305,6 +328,9 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     private func frame(_ link: CADisplayLink) {
         let scenario = scenarios[current]
         let elapsed = link.timestamp - startTime
+        if stripsAfterWarmUp == nil, elapsed >= Self.warmUp {
+            stripsAfterWarmUp = StripCache.shared.statistics
+        }
         if scenario.kind.opensReply {
             if let reply = replyToOpen, elapsed > 1.5 {
                 replyToOpen = nil
@@ -340,6 +366,18 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             }
             return
         }
+        if scenario.kind == .flingTranscript || scenario.kind == .flingReversal {
+            if scenario.kind == .flingTranscript {
+                moveAlongFling(to: link.targetTimestamp, top: top, bottom: bottom)
+            } else {
+                moveAlongReversingFling(to: link.targetTimestamp, top: top, bottom: bottom)
+            }
+            prepareStripsAhead(at: link.targetTimestamp)
+            if elapsed > scenario.seconds + 1 {
+                finish()
+            }
+            return
+        }
         let step = Scenario.scrollSpeed * CGFloat(link.targetTimestamp - link.timestamp)
         var offset = collectionView.contentOffset.y + scrollDirection * step
         if scrollDirection > 0, offset >= bottom, elapsed > 1 {
@@ -347,8 +385,111 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             scrollDirection = -1
         }
         collectionView.contentOffset.y = min(max(top, offset), bottom)
+        prepareStripsAhead(at: link.targetTimestamp)
         if (scrollDirection < 0 && offset <= top) || elapsed > scenario.seconds + 1 {
             finish()
+        }
+    }
+
+    /// Sets the content offset that the current fling reaches at a time, and ends the fling once
+    /// it slows below ``Scenario/flingEndSpeed`` or reaches an end of the content.
+    ///
+    /// A scroll view that decelerates at a rate keeps that share of its speed after each
+    /// millisecond, so a fling that starts at a speed covers the integral of that decay. A fling
+    /// that reaches an end turns the next one around.
+    private func moveAlongFling(to time: CFTimeInterval, top: CGFloat, bottom: CGFloat) {
+        let current = fling ?? (start: time, offset: collectionView.contentOffset.y)
+        fling = current
+        let rate = Double(UIScrollView.DecelerationRate.normal.rawValue)
+        let decay = pow(rate, (time - current.start) * 1_000)
+        let speed = Double(Scenario.flingSpeed) * decay
+        let distance = Double(Scenario.flingSpeed) / 1_000 * (decay - 1) / log(rate)
+        let offset = min(max(top, current.offset + scrollDirection * CGFloat(distance)), bottom)
+        collectionView.contentOffset.y = offset
+        if scrollDirection > 0, offset >= bottom {
+            scrollDirection = -1
+            fling = nil
+        } else if scrollDirection < 0, offset <= top {
+            scrollDirection = 1
+            fling = nil
+        } else if speed < Double(Scenario.flingEndSpeed) {
+            fling = nil
+        }
+    }
+
+    /// Sets the content offset that the current fling of `fling-reversal` reaches at a time, and
+    /// turns the fling around once it slows below ``Scenario/reversalTurnSpeed``.
+    ///
+    /// The offset follows the same decay as ``moveAlongFling(to:top:bottom:)``. A fling that
+    /// reaches an end makes the other end the one that ``reversalGoal`` points to.
+    private func moveAlongReversingFling(to time: CFTimeInterval, top: CGFloat, bottom: CGFloat) {
+        let current = fling ?? (start: time, offset: collectionView.contentOffset.y)
+        fling = current
+        let initial = Double(
+            scrollDirection == reversalGoal ? Scenario.flingSpeed : Scenario.reversalSpeed
+        )
+        let rate = Double(UIScrollView.DecelerationRate.normal.rawValue)
+        let decay = pow(rate, (time - current.start) * 1_000)
+        let speed = initial * decay
+        let distance = initial / 1_000 * (decay - 1) / log(rate)
+        let offset = min(max(top, current.offset + scrollDirection * CGFloat(distance)), bottom)
+        collectionView.contentOffset.y = offset
+        if scrollDirection > 0, offset >= bottom {
+            reversalGoal = -1
+            scrollDirection = -1
+            fling = nil
+        } else if scrollDirection < 0, offset <= top {
+            reversalGoal = 1
+            scrollDirection = 1
+            fling = nil
+        } else if speed < Double(Scenario.reversalTurnSpeed) {
+            scrollDirection = -scrollDirection
+            fling = nil
+        }
+    }
+
+    /// Asks for the strips of the messages that the scroll reaches next, so that they are
+    /// usually drawn before their cells show.
+    ///
+    /// The area starts a strip inside the edge of the screen that the scroll moves toward and
+    /// reaches a screen and a half past it, plus the distance that the scroll covers in 0.15
+    /// seconds. It takes the frames of the cells in that area from the collection view's layout
+    /// and asks only for messages that already have a layout.
+    private func prepareStripsAhead(at time: CFTimeInterval) {
+        guard MarkdownSurfaceView.drawsTextWithMetalByDefault else {
+            return
+        }
+        let offset = collectionView.contentOffset.y
+        var velocity: CGFloat = 0
+        if let last = lastPreparation, time > last.time {
+            velocity = (offset - last.offset) / CGFloat(time - last.time)
+        }
+        lastPreparation = (time, offset)
+        let bounds = collectionView.bounds
+        let strip = StripCache.stripHeight
+        let lead = bounds.height * 1.5 + abs(velocity) * 0.15
+        let area = CGRect(
+            x: 0,
+            y: velocity >= 0 ? bounds.maxY - strip : bounds.minY - lead,
+            width: bounds.width,
+            height: lead + strip
+        )
+        let elements = collectionView.collectionViewLayout.layoutAttributesForElements(in: area)
+        for attributes in elements ?? [] where attributes.representedElementCategory == .cell {
+            let item = attributes.indexPath.item
+            let frame = attributes.frame
+            let heights = area.intersection(frame).offsetBy(dx: 0, dy: -frame.minY)
+            guard item < messages.count, !heights.isNull,
+                let reply = messages[item].existingReply
+            else {
+                continue
+            }
+            MarkdownSurfaceView.prepareStrips(
+                of: reply,
+                in: heights.minY...heights.maxY,
+                width: frame.width,
+                traits: traitCollection
+            )
         }
     }
 
@@ -387,6 +528,11 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         let result = meter.stop(
             maximumFramesPerSecond: view.window?.windowScene?.screen.maximumFramesPerSecond ?? 0
         )
+        let strips = Strips(
+            start: stripsAtStart,
+            warmUpEnd: stripsAfterWarmUp ?? StripCache.shared.statistics
+        )
+        let footprint = Footprint()
         if let transcript {
             transcript.willMove(toParent: nil)
             transcript.view.removeFromSuperview()
@@ -396,7 +542,6 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             collectionView.isHidden = false
         }
         let scenario = scenarios[current]
-        let textLayers = TextLayers(since: textLayersAtStart)
         let selectedLength = scenario.selectsLastMessage ? heldSelectionLength() : nil
         let streamed = messages.last
         let highlighter = highlighter
@@ -418,7 +563,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                 selectedLength: selectedLength,
                 layoutMilliseconds: layoutMilliseconds,
                 result: result,
-                textLayers: MarkdownSurfaceView.drawsTextWithMetalByDefault ? textLayers : nil,
+                strips: MarkdownSurfaceView.drawsTextWithMetalByDefault ? strips : nil,
+                footprint: footprint,
                 highlighter: highlighter?.calls,
                 colorLag: lags.isEmpty
                     ? nil
@@ -460,9 +606,12 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
 
         var result: FrameMeter.Result
 
-        /// What the Metal text layers cost during the run, or `nil` when the run draws text in
+        /// The strips that the run rendered and showed, or `nil` when the run draws text in
         /// tiles.
-        var textLayers: TextLayers?
+        var strips: Strips?
+
+        /// The process's memory when the run ended.
+        var footprint: Footprint?
 
         /// The calls of the run's highlighter, or `nil` when the run colors no code.
         var highlighter: BenchmarkHighlighter.Calls?
@@ -472,26 +621,92 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         var colorLag: ColorLag?
     }
 
-    /// The Metal text layers that a run created, the times their drawables changed size and the
-    /// times a layer's wait for the GPU timed out.
-    private struct TextLayers: Encodable {
-        var created: Int
-        var drawableResizes: Int
-        var gpuWaitTimeouts: Int
+    /// The strips that a run rendered, the strips it rendered before a surface asked for them,
+    /// and the times a surface showed a visible area without its strip.
+    private struct Strips: Encodable {
+        var rendered: Int
+        var prepared: Int
+        var visibleMisses: Int
 
-        /// Takes the counts since the app started.
-        @MainActor init() {
-            created = MetalTextLayer.creationCount
-            drawableResizes = MetalTextLayer.drawableResizeCount
-            gpuWaitTimeouts = MetalTextLayer.gpuWaitTimeoutCount
+        /// The visible strips that had nothing to show in the first second, counted again in each
+        /// layout pass that found them so.
+        ///
+        /// The first screen shows in that second.
+        var visibleMissesInWarmUp: Int
+
+        /// The visible strips that were not ready while their surface drew tiles in their place,
+        /// counted again in each layout pass that found them so.
+        var visibleWaits: Int
+
+        /// The visible strips that were not ready in the first second while their surface drew
+        /// tiles in their place, counted again in each layout pass that found them so.
+        var visibleWaitsInWarmUp: Int
+
+        /// The most bytes that the cache held at once since the app started.
+        var largestBytes: Int
+
+        /// The bytes that the cache keeps at most.
+        var budget: Int
+
+        /// The time from the start of the process to the layout pass in which a surface first
+        /// showed strips in place of its tiles, or `nil` if no surface has.
+        var secondsToFirstStrips: Double?
+
+        /// Takes the counts of the warm-up from `start` to `warmUpEnd`, and the other counts from
+        /// `warmUpEnd` on.
+        @MainActor init(start: StripCache.Statistics, warmUpEnd: StripCache.Statistics) {
+            let now = StripCache.shared.statistics
+            rendered = now.stripsRendered - warmUpEnd.stripsRendered
+            prepared = now.stripsPrepared - warmUpEnd.stripsPrepared
+            visibleMisses = now.visibleStripMisses - warmUpEnd.visibleStripMisses
+            visibleMissesInWarmUp = warmUpEnd.visibleStripMisses - start.visibleStripMisses
+            visibleWaits = now.visibleStripWaits - warmUpEnd.visibleStripWaits
+            visibleWaitsInWarmUp = warmUpEnd.visibleStripWaits - start.visibleStripWaits
+            largestBytes = now.largestBytes
+            budget = now.budget
+            secondsToFirstStrips = now.firstStripsTime.flatMap(Self.secondsSinceProcessStart)
         }
 
-        /// Takes the counts since `start` was taken.
-        @MainActor init(since start: TextLayers) {
-            self.init()
-            created -= start.created
-            drawableResizes -= start.drawableResizes
-            gpuWaitTimeouts -= start.gpuWaitTimeouts
+        /// Returns the time from the start of the process to a value of `CACurrentMediaTime()`,
+        /// or `nil` if `sysctl` does not return the start.
+        private static func secondsSinceProcessStart(at time: CFTimeInterval) -> Double? {
+            var process = kinfo_proc()
+            var size = MemoryLayout<kinfo_proc>.size
+            var name: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+            guard sysctl(&name, u_int(name.count), &process, &size, nil, 0) == 0 else {
+                return nil
+            }
+            let start = process.kp_proc.p_un.__p_starttime
+            let startSeconds = Double(start.tv_sec) + Double(start.tv_usec) / 1_000_000
+            let wallTime = Date().timeIntervalSince1970 - (CACurrentMediaTime() - time)
+            return wallTime - startSeconds
+        }
+    }
+
+    /// The footprint of the process that the kernel's footprint ledger reports, in megabytes of
+    /// 1,048,576 bytes.
+    private struct Footprint: Encodable {
+        var megabytes: Double
+
+        /// The largest footprint since the process launched.
+        var peakMegabytes: Double
+
+        /// Reads the ledger, or returns `nil` if `task_info` fails.
+        init?() {
+            var info = task_vm_info_data_t()
+            var count = mach_msg_type_number_t(
+                MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size
+            )
+            let result = withUnsafeMutablePointer(to: &info) {
+                $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                    task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+                }
+            }
+            guard result == KERN_SUCCESS else {
+                return nil
+            }
+            megabytes = Double(info.phys_footprint) / 1_048_576
+            peakMegabytes = Double(info.ledger_phys_footprint_peak) / 1_048_576
         }
     }
 

@@ -1,0 +1,1458 @@
+//! Finds where carets, selections and ranges of text lie in the display list of a paragraph, for
+//! selection, hit testing and accessibility.
+//!
+//! An offset counts UTF-16 code units of the paragraph's rendered text, as the text ranges of the
+//! display list do and as `UITextInput` and Android's text APIs do. A [`Position`] is an offset
+//! with an [`Affinity`]. The boundaries between grapheme clusters are the caret stops, with the
+//! extended grapheme clusters of UAX #29 as ICU4X finds them, and no query returns an offset inside
+//! a grapheme cluster. A query that takes an offset inside one treats it as the cluster's start.
+//!
+//! A caret lies on an edge of the glyphs of a grapheme cluster. When one shaped cluster holds
+//! several grapheme clusters, as the ligature of the Arabic lam and alef does, its advance is
+//! divided evenly among them in their logical order. TextKit 2 divides it the same way in a font
+//! without a ligature caret table, and none of the system fonts of iOS checked has one. In a font
+//! that has one, TextKit 2 places the carets by the table, as it does with the `lcar` table of
+//! Hoefler Text (macOS 27.0.1, 2026-12-18). These queries read no font tables, so their carets
+//! inside such a ligature differ from TextKit's.
+//!
+//! Between two glyphs that kern, the caret lies on the edge where the kerning put the second
+//! glyph. TextKit 2 does the same in a line of one font, but in a line that holds right-to-left
+//! text, a combining mark or text in a fallback font, it puts the caret where the edge would lie
+//! without the kerning. That lay up to 0.33 points away in the system font at 17 points (iOS 27.2
+//! simulator, 2026-12-18).
+//!
+//! Text that no glyph holds, such as a line feed, takes no width. It lies at the end of the
+//! grapheme cluster before it on its line, or at the start of the one after it when nothing on the
+//! line comes before it. Text that shaping hides takes no width either, even when it shares a
+//! glyph's cluster, as a zero-width space does in a font without a glyph for it. A character that
+//! ends a line lies at the line's end in the paragraph's direction.
+//!
+//! A formula has caret stops only at its outer edges, which the boxes of its pieces place, also
+//! when it wraps onto several lines. A query that takes an offset inside a formula treats it as
+//! the formula's start, and a selection that holds part of a formula holds all of it.
+//!
+//! At a boundary between two directions, and at the end of a line that wraps, one offset has two
+//! caret positions. [`Affinity::Downstream`] puts the caret at the start edge of the text after
+//! the offset, and [`Affinity::Upstream`] at the end edge of the text before it. The offset after
+//! a character that ends a line, such as a line feed, has only the caret at the start of the next
+//! line.
+//!
+//! A line's band reaches from the top of its box to the top of the next line, or to the bottom of
+//! its box for the last line, so the bands of a paragraph's lines touch. A selection rectangle
+//! fills its line's band. A caret and a line rectangle also cover the line's ink, which can reach
+//! past the band in scripts such as Burmese.
+//!
+//! A query reads only the line groups that hold the lines it needs, and its work grows with those
+//! lines, not with the paragraph. [`LineGroups`] tells a query where each line group lies, and a
+//! query finds the line groups it needs by binary search, so a caller that keeps line groups as
+//! bytes checks only the ones that a query reads.
+//!
+//! # Examples
+//!
+//! A line of two glyphs, each 10 points wide, has caret stops at 0, 10 and 20 points.
+//!
+//! ```
+//! use rork_markdown_layout::display_list::{Glyph, Line, LineGroup, LineGroupContents, Run};
+//! use rork_markdown_layout::geometry::{Affinity, Geometry, Point, Position};
+//!
+//! let mut contents = LineGroupContents::new();
+//! contents.lines.push(Line { height: 20.0, baseline: 16.0, right: 20.0, text_length: 2,
+//!     run_count: 1, ..Line::default() });
+//! contents.runs.push(Run { text_length: 2, advance: 20.0, glyph_count: 2, ..Run::default() });
+//! contents.glyphs.push(Glyph { id: 1, cluster: 0, x: 0.0 });
+//! contents.glyphs.push(Glyph { id: 2, cluster: 1, x: 10.0 });
+//! let bytes = contents.to_bytes()?;
+//! let groups = [LineGroup::new(&bytes)?];
+//! let text: Vec<u16> = "ab".encode_utf16().collect();
+//! let geometry = Geometry::from_display_list(groups.as_slice(), &text, f32::INFINITY);
+//! let position = geometry.closest_position(Point { x: 12.0, y: 5.0 });
+//! assert_eq!(position, Some(Position { offset: 1, affinity: Affinity::Downstream }));
+//! assert_eq!(geometry.caret_rect(Position { offset: 2, ..Position::default() }).map(|r| r.x),
+//!     Some(20.0));
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+
+use std::cmp::Ordering;
+use std::ops::Range;
+
+use icu_segmenter::GraphemeClusterSegmenter;
+
+use crate::display_list::{Line, LineGroup, LineGroupContents, WritingDirection};
+use crate::shape::shaping_hides;
+use crate::typesetter::{self, can_hang};
+
+/// Which of the two caret positions of an offset a [`Position`] means.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Affinity {
+    /// The caret lies at the start edge of the text after the offset.
+    #[default]
+    Downstream,
+    /// The caret lies at the end edge of the text before the offset.
+    Upstream,
+}
+
+/// A caret position in a paragraph's rendered text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Position {
+    /// The offset in UTF-16 code units from the start of the paragraph's text.
+    pub offset: u32,
+    /// Which of the offset's caret positions the position means.
+    pub affinity: Affinity,
+}
+
+/// A point in the paragraph's coordinates, in points.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Point {
+    /// The distance from the paragraph's left edge.
+    pub x: f32,
+    /// The distance from the paragraph's top.
+    pub y: f32,
+}
+
+/// A rectangle in the paragraph's coordinates, in points.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Rect {
+    /// The distance of the left edge from the paragraph's left edge.
+    pub x: f32,
+    /// The distance of the top from the paragraph's top.
+    pub y: f32,
+    /// The width, at least 0.
+    pub width: f32,
+    /// The height, at least 0.
+    pub height: f32,
+}
+
+impl Rect {
+    /// Returns whether the rectangle and the band of heights from `top` to `bottom` overlap or
+    /// touch.
+    ///
+    /// The comparison subtracts instead of adding the rectangle's height to its top, because a
+    /// rectangle that starts at negative infinity and is infinitely high has a bottom that is not
+    /// a number, and yet it meets every band.
+    fn meets_heights(&self, top: f32, bottom: f32) -> bool {
+        top - self.y <= self.height && bottom >= self.y
+    }
+}
+
+/// The part of a selection on one line, in one direction.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SelectionRect {
+    /// The area that the part covers.
+    pub rect: Rect,
+    /// The direction of the text in the part.
+    pub direction: WritingDirection,
+    /// Whether the part holds the start of the selected range.
+    pub contains_start: bool,
+    /// Whether the part holds the end of the selected range.
+    pub contains_end: bool,
+}
+
+/// Where a line group of a paragraph lies.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LineGroupExtent {
+    /// The top of the box of the line group's first line.
+    pub top: f32,
+    /// The bottom of the box of the line group's last line.
+    pub bottom: f32,
+    /// The text from the start of the first line to the end of the last line.
+    ///
+    /// A line that continues across line groups counts with the text of all its entries. The
+    /// entries of a right-to-left line follow one another in visual order, so the start of such a
+    /// line's text can lie in a later line group than its end.
+    pub text: Range<u32>,
+}
+
+/// Returns where each line group of one paragraph lies, from the contents that write the line
+/// groups, with `None` for a line group without lines.
+#[must_use]
+pub fn extents(groups: &[LineGroupContents]) -> Vec<Option<LineGroupExtent>> {
+    let ends = |index: usize| {
+        let group = groups.get(index)?;
+        Some(Ends {
+            first: *group.lines.first()?,
+            last: *group.lines.last()?,
+            line_count: group.lines.len(),
+            continues_from_previous: group.continues_from_previous,
+            continues_into_next: group.continues_into_next,
+        })
+    };
+    (0..groups.len())
+        .map(|index| extent(groups.len(), index, ends))
+        .collect()
+}
+
+/// The line groups of one paragraph's display list, from the top, which a [`Geometry`] reads.
+///
+/// A line group's extent agrees with what [`extents`] gives for the contents that wrote the line
+/// groups, and a query reads a line group only when its extent shows that the query needs it.
+pub trait LineGroups {
+    /// Returns the number of line groups.
+    fn count(&self) -> usize;
+
+    /// Returns where the line group at an index lies, or `None` past the last line group or for a
+    /// line group without lines.
+    fn extent(&self, index: usize) -> Option<LineGroupExtent>;
+
+    /// Returns the line group at an index, or `None` past the last line group.
+    fn group(&self, index: usize) -> Option<LineGroup<'_>>;
+
+    /// Returns the pen positions of the glyphs of the line group at an index, as
+    /// [`LineGroupContents::pen_positions`] holds them.
+    ///
+    /// The default gives none, for a caller that keeps only the bytes of its line groups. A query
+    /// then takes each glyph's origin for its pen position, and a mark whose offset moves it
+    /// outside its cluster moves the cluster's edge too.
+    fn pen_positions(&self, index: usize) -> &[f32] {
+        let _ = index;
+        &[]
+    }
+}
+
+impl LineGroups for [LineGroup<'_>] {
+    fn count(&self) -> usize {
+        self.len()
+    }
+
+    fn extent(&self, index: usize) -> Option<LineGroupExtent> {
+        extent(self.len(), index, |index| {
+            let group = self.get(index)?;
+            let line_count = group.line_count();
+            Some(Ends {
+                first: group.line(0)?,
+                last: group.line(line_count.checked_sub(1)?)?,
+                line_count,
+                continues_from_previous: group.continues_from_previous(),
+                continues_into_next: group.continues_into_next(),
+            })
+        })
+    }
+
+    fn group(&self, index: usize) -> Option<LineGroup<'_>> {
+        self.get(index).copied()
+    }
+}
+
+/// The geometry queries of one paragraph, over its display list and its rendered text.
+///
+/// A query that finds no line, as in a paragraph without lines, returns `None` or no rectangles.
+#[derive(Debug)]
+pub struct Geometry<'a, G: LineGroups + ?Sized> {
+    groups: &'a G,
+    text: &'a [u16],
+    width: f32,
+}
+
+impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
+    /// Creates the queries of a paragraph whose display list `groups` holds and whose rendered
+    /// text, in UTF-16 code units, `text` holds.
+    ///
+    /// `width` is the width in points at which the paragraph's lines broke, or infinity when they
+    /// did not wrap. A selection that goes on past the end of a line runs to that width, or to the
+    /// paragraph's left edge on a right-to-left line. Whitespace that hangs past that width at the
+    /// end of a line has its carets at the width, or at the left edge on a right-to-left line.
+    #[must_use]
+    pub fn from_display_list(groups: &'a G, text: &'a [u16], width: f32) -> Self {
+        Self {
+            groups,
+            text,
+            width,
+        }
+    }
+
+    /// Returns the position whose caret lies nearest a point.
+    ///
+    /// The point finds the line whose band holds its height, or the first or last line when it
+    /// lies above or below them all. Of the caret positions on that line, the one nearest the
+    /// point's x wins. When several lie as near, the smallest offset wins, and of one offset's two
+    /// positions the downstream one wins. So of the offsets around a zero-width space, which
+    /// share one caret, the offset before it wins. At the end of a line that wraps, the position
+    /// is upstream, because only that position puts its caret on the line. A point over a formula
+    /// gives the nearer of the formula's outer edges that its line holds, or the formula's start
+    /// when the line holds neither, as a line that holds only the middle of a formula does.
+    #[must_use]
+    pub fn closest_position(&self, point: Point) -> Option<Position> {
+        let line = self.line_at_height(point.y)?;
+        let is_last = self.next_line(&line).is_none();
+        let graphemes = self.graphemes(&line);
+        let paragraph_end = self.paragraph_end();
+        let (left, right) = graphemes.iter().fold(
+            (f32::INFINITY, f32::NEG_INFINITY),
+            |(left, right), grapheme| (left.min(grapheme.left()), right.max(grapheme.right())),
+        );
+        let point_x = if left <= right {
+            point.x.max(left).min(right)
+        } else {
+            point.x
+        };
+        let formula = graphemes
+            .iter()
+            .find(|grapheme| {
+                grapheme.formula.is_some()
+                    && grapheme.left() <= point_x
+                    && point_x <= grapheme.right()
+            })
+            .and_then(|grapheme| grapheme.formula.clone());
+        let mut best: Option<(f32, Position)> = None;
+        let mut consider = |x: f32, position: Position| {
+            let distance = (x - point_x).abs();
+            let wins = best.is_none_or(|(best_distance, best_position)| {
+                match distance.total_cmp(&best_distance) {
+                    Ordering::Less => true,
+                    Ordering::Equal => ranks_before(position, best_position),
+                    Ordering::Greater => false,
+                }
+            });
+            if wins {
+                best = Some((distance, position));
+            }
+        };
+        if graphemes.is_empty() {
+            consider(
+                line.empty_x(),
+                Position {
+                    offset: line.text.start,
+                    affinity: Affinity::Downstream,
+                },
+            );
+        }
+        let edges_formula = |offset: u32| {
+            formula
+                .as_ref()
+                .is_none_or(|formula| offset == formula.start || offset == formula.end)
+        };
+        for grapheme in &graphemes {
+            if grapheme.stops_at_start() && edges_formula(grapheme.text.start) {
+                consider(
+                    grapheme.start_edge(),
+                    Position {
+                        offset: grapheme.text.start,
+                        affinity: Affinity::Downstream,
+                    },
+                );
+            }
+            if (!grapheme.ends_line || is_last)
+                && grapheme.stops_at_end()
+                && edges_formula(grapheme.text.end)
+            {
+                let affinity = if grapheme.text.end >= paragraph_end {
+                    Affinity::Downstream
+                } else {
+                    Affinity::Upstream
+                };
+                consider(
+                    grapheme.end_edge(),
+                    Position {
+                        offset: grapheme.text.end,
+                        affinity,
+                    },
+                );
+            }
+        }
+        Some(
+            best.map_or_else(
+                || Position {
+                    offset: formula
+                        .map_or_else(|| self.normalize(line.text.start), |formula| formula.start),
+                    affinity: Affinity::Downstream,
+                },
+                |(_, position)| position,
+            ),
+        )
+    }
+
+    /// Returns the caret of a position, 0 points wide, across its line's band and ink.
+    ///
+    /// An offset past the end of the text means the end of the text.
+    #[must_use]
+    pub fn caret_rect(&self, position: Position) -> Option<Rect> {
+        let (line, x) = self.caret(position)?;
+        let (top, bottom) = self.ink_band(&line);
+        Some(Rect {
+            x,
+            y: top,
+            width: 0.0,
+            height: bottom - top,
+        })
+    }
+
+    /// Writes to `out` the rectangles that a selection of a range covers, replacing what `out`
+    /// held.
+    ///
+    /// Each rectangle covers the selected grapheme clusters of one line that lie side by side in
+    /// one direction and follow one another in the text, across the line's band, so the edges of a
+    /// rectangle that holds the range's start or end are carets of the range. A grapheme cluster
+    /// that a negative advance puts inside the rectangle before it, or whose end edge it puts
+    /// before its start edge, takes a rectangle of its own. The rectangles come line by line in the
+    /// order of the text, and from left to right on each line. Only the lines whose bands meet
+    /// `visible` and the lines that hold the range's start and end give rectangles, so a selection
+    /// of a long paragraph costs no more than the lines near `visible`. When the range goes on past
+    /// the end of a line, or holds the character that ends it, such as a line feed, the selection
+    /// runs on from the line's end to the width that [`Self::from_display_list`] took, or to the
+    /// left edge on a right-to-left line. It does so in the rectangle at the line's end, or in a
+    /// rectangle of its own when text that is not selected lies between them. An empty range gives
+    /// no rectangles.
+    pub fn selection_rects(&self, range: Range<u32>, visible: Rect, out: &mut Vec<SelectionRect>) {
+        out.clear();
+        let range = self.clamp(range);
+        if range.is_empty() {
+            return;
+        }
+        for line in self.lines_in(&range, visible, true) {
+            let graphemes = self.graphemes(&line);
+            let mut selected: Vec<&Grapheme> = graphemes
+                .iter()
+                .filter(|grapheme| {
+                    grapheme.text.start < range.end && grapheme.text.end > range.start
+                })
+                .collect();
+            let start = selected
+                .iter()
+                .map(|grapheme| grapheme.text.start)
+                .min()
+                .filter(|_| line.text.start <= range.start && range.start < line.text.end);
+            let end = selected
+                .iter()
+                .map(|grapheme| grapheme.text.end)
+                .max()
+                .filter(|_| line.text.start < range.end && range.end <= line.text.end);
+            let goes_past =
+                range.end > line.text.end || selected.iter().any(|grapheme| grapheme.ends_line);
+            selected.sort_by(|a, b| {
+                a.left()
+                    .total_cmp(&b.left())
+                    .then_with(|| a.is_right_to_left().cmp(&b.is_right_to_left()))
+                    .then_with(|| match a.direction {
+                        WritingDirection::LeftToRight => a.text.start.cmp(&b.text.start),
+                        WritingDirection::RightToLeft => b.text.start.cmp(&a.text.start),
+                    })
+            });
+            let (top, bottom) = self.band(&line);
+            let first = out.len();
+            let mut part_text = 0..0;
+            let mut part_is_reversed = false;
+            for grapheme in selected {
+                let holds_start = start == Some(grapheme.text.start);
+                let holds_end = end == Some(grapheme.text.end);
+                let follows = match grapheme.direction {
+                    WritingDirection::LeftToRight => grapheme.text.start == part_text.end,
+                    WritingDirection::RightToLeft => grapheme.text.end == part_text.start,
+                };
+                let is_reversed = grapheme.is_reversed();
+                if let Some(part) = out[first..].last_mut().filter(|part| {
+                    !is_reversed
+                        && !part_is_reversed
+                        && part.direction == grapheme.direction
+                        && follows
+                        && grapheme.left() <= part.rect.x + part.rect.width + EDGE_TOLERANCE
+                        && grapheme.right() >= part.rect.x + part.rect.width - EDGE_TOLERANCE
+                }) {
+                    let right = (part.rect.x + part.rect.width).max(grapheme.right());
+                    part.rect.width = right - part.rect.x;
+                    part.contains_start |= holds_start;
+                    part.contains_end |= holds_end;
+                    part_text = join(&part_text, &grapheme.text);
+                } else {
+                    part_text = grapheme.text.clone();
+                    part_is_reversed = is_reversed;
+                    out.push(SelectionRect {
+                        rect: Rect {
+                            x: grapheme.left(),
+                            y: top,
+                            width: grapheme.right() - grapheme.left(),
+                            height: bottom - top,
+                        },
+                        direction: grapheme.direction,
+                        contains_start: holds_start,
+                        contains_end: holds_end,
+                    });
+                }
+            }
+            if goes_past && self.width.is_finite() {
+                self.pad(&line, &graphemes, (top, bottom), out, first);
+            }
+        }
+    }
+
+    /// Writes to `out` one rectangle for each line that a range of text reaches, replacing what
+    /// `out` held.
+    ///
+    /// A rectangle spans the range's grapheme clusters on its line from the leftmost to the
+    /// rightmost, across the line's band and ink, so it can serve as the frame of a link or of an
+    /// accessibility element. Only the lines whose bands meet `visible` give rectangles, in the
+    /// order of the text. An empty range gives no rectangles.
+    pub fn line_rects(&self, range: Range<u32>, visible: Rect, out: &mut Vec<Rect>) {
+        out.clear();
+        let range = self.clamp(range);
+        if range.is_empty() {
+            return;
+        }
+        for line in self.lines_in(&range, visible, false) {
+            let selected: Vec<Grapheme> = self
+                .graphemes(&line)
+                .into_iter()
+                .filter(|grapheme| {
+                    grapheme.text.start < range.end && grapheme.text.end > range.start
+                })
+                .collect();
+            let left = selected
+                .iter()
+                .map(Grapheme::left)
+                .fold(f32::INFINITY, f32::min);
+            let right = selected
+                .iter()
+                .map(Grapheme::right)
+                .fold(f32::NEG_INFINITY, f32::max);
+            if left > right {
+                continue;
+            }
+            let (top, bottom) = self.ink_band(&line);
+            out.push(Rect {
+                x: left,
+                y: top,
+                width: right - left,
+                height: bottom - top,
+            });
+        }
+    }
+
+    /// Runs the selection rectangles of one line, which start at `first` in `out`, on from the
+    /// line's end to the width, or to the left edge on a right-to-left line.
+    ///
+    /// The rectangle at the line's end grows when nothing lies between it and the line's end and
+    /// its direction is the line's. Otherwise a rectangle of its own fills the space after the
+    /// line's text, so that the selection covers no text that it does not hold and the edge of a
+    /// rectangle in the other direction stays where its text ends.
+    fn pad(
+        &self,
+        line: &LineView,
+        graphemes: &[Grapheme],
+        (top, bottom): (f32, f32),
+        out: &mut Vec<SelectionRect>,
+        first: usize,
+    ) {
+        let part = |x: f32, width: f32| SelectionRect {
+            rect: Rect {
+                x,
+                y: top,
+                width,
+                height: bottom - top,
+            },
+            direction: line.direction,
+            contains_start: false,
+            contains_end: false,
+        };
+        match line.direction {
+            WritingDirection::LeftToRight => {
+                let end = graphemes
+                    .iter()
+                    .map(Grapheme::right)
+                    .fold(line.right, f32::max);
+                if end >= self.width {
+                    return;
+                }
+                match out[first..].last_mut() {
+                    Some(last)
+                        if last.direction == line.direction
+                            && last.rect.x + last.rect.width >= end - EDGE_TOLERANCE =>
+                    {
+                        last.rect.width = self.width - last.rect.x;
+                    }
+                    _ => out.push(part(end, self.width - end)),
+                }
+            }
+            WritingDirection::RightToLeft => {
+                let end = graphemes
+                    .iter()
+                    .map(Grapheme::left)
+                    .fold(line.left, f32::min);
+                if end <= 0.0 {
+                    return;
+                }
+                match out[first..].first_mut() {
+                    Some(leftmost)
+                        if leftmost.direction == line.direction
+                            && leftmost.rect.x <= end + EDGE_TOLERANCE =>
+                    {
+                        leftmost.rect.width += leftmost.rect.x;
+                        leftmost.rect.x = 0.0;
+                    }
+                    _ => out.insert(first, part(0.0, end)),
+                }
+            }
+        }
+    }
+
+    /// Returns the line that a position's caret lies on and the caret's x.
+    fn caret(&self, position: Position) -> Option<(LineView, f32)> {
+        let offset = position.offset.min(self.paragraph_end());
+        let mut line = self.line_at_offset(offset)?;
+        let mut graphemes = self.graphemes(&line);
+        let offset = stop_before(&graphemes, offset);
+        if offset < line.text.start {
+            line = self.line_at_offset(offset)?;
+            graphemes = self.graphemes(&line);
+        }
+        let index = graphemes.partition_point(|grapheme| grapheme.text.end <= offset);
+        if position.affinity == Affinity::Upstream
+            && offset == line.text.start
+            && let Some(previous) = self.previous_line(&line)
+            && let Some(x) = self
+                .graphemes(&previous)
+                .last()
+                .filter(|last| !last.ends_line)
+                .map(Grapheme::end_edge)
+        {
+            return Some((previous, x));
+        }
+        let x = match graphemes.get(index) {
+            Some(grapheme) if position.affinity == Affinity::Downstream || index == 0 => {
+                grapheme.start_edge()
+            }
+            Some(_) => graphemes[index - 1].end_edge(),
+            None => graphemes
+                .last()
+                .map_or_else(|| line.empty_x(), Grapheme::end_edge),
+        };
+        Some((line, x))
+    }
+
+    /// Returns the end of the paragraph's text.
+    fn paragraph_end(&self) -> u32 {
+        u32::try_from(self.text.len()).unwrap_or(u32::MAX)
+    }
+
+    /// Returns an offset within the paragraph's text, moved to the start of the grapheme cluster
+    /// or formula that it lies inside.
+    fn normalize(&self, offset: u32) -> u32 {
+        let offset = offset.min(self.paragraph_end());
+        self.line_at_offset(offset)
+            .map_or(offset, |line| stop_before(&self.graphemes(&line), offset))
+    }
+
+    /// Returns an offset within the paragraph's text, the start of the grapheme cluster that it
+    /// lies inside, and the text of the formula that it lies inside or starts.
+    fn enclosing(&self, offset: u32) -> (u32, u32, Option<Range<u32>>) {
+        let offset = offset.min(self.paragraph_end());
+        let Some(line) = self.line_at_offset(offset) else {
+            return (offset, offset, None);
+        };
+        let graphemes = self.graphemes(&line);
+        let index = graphemes.partition_point(|grapheme| grapheme.text.end <= offset);
+        graphemes
+            .get(index)
+            .map_or((offset, offset, None), |grapheme| {
+                (
+                    offset,
+                    grapheme.text.start.min(offset),
+                    grapheme.formula.clone(),
+                )
+            })
+    }
+
+    /// Returns a range within the paragraph's text whose ends lie between grapheme clusters and
+    /// outside formulas.
+    ///
+    /// An end inside a grapheme cluster moves to the cluster's start, so a range inside one
+    /// cluster is empty. A range that holds part of a formula grows to hold all of it, as
+    /// Math.md asks of a selection.
+    fn clamp(&self, range: Range<u32>) -> Range<u32> {
+        let start = self.normalize(range.start);
+        if range.end <= range.start {
+            return start..start;
+        }
+        let (end, cluster_start, formula) = self.enclosing(range.end);
+        let end = match formula {
+            Some(formula) if formula.start < end => formula.end,
+            _ => cluster_start,
+        };
+        start..end.max(start)
+    }
+
+    /// Returns the lines that a range reaches and whose bands meet `visible`, in the order of the
+    /// text, together with the lines that hold the range's ends when `with_ends` is true.
+    fn lines_in(&self, range: &Range<u32>, visible: Rect, with_ends: bool) -> Vec<LineView> {
+        let count = self.groups.count();
+        if count == 0 {
+            return Vec::new();
+        }
+        let first = partition(count, |index| {
+            self.groups
+                .extent(index)
+                .is_none_or(|extent| extent.text.end <= range.start)
+        })
+        .min(count - 1);
+        let end = partition(count, |index| {
+            self.groups
+                .extent(index)
+                .is_none_or(|extent| extent.text.start < range.end)
+        })
+        .clamp(first + 1, count);
+        let above = partition(count, |index| {
+            self.groups
+                .extent(index + 1)
+                .is_some_and(|next| next.top < visible.y)
+        });
+        let reaching = partition(count, |index| {
+            self.groups
+                .extent(index)
+                .is_some_and(|extent| extent.top - visible.y <= visible.height)
+        });
+        let mut group_indices: Vec<usize> = (first.max(above)..end.min(reaching)).collect();
+        if with_ends {
+            group_indices.extend([first, end - 1]);
+            group_indices.sort_unstable();
+            group_indices.dedup();
+        }
+        let mut lines: Vec<LineView> = Vec::new();
+        let mut assembled: Option<(usize, usize)> = None;
+        for group_index in group_indices {
+            let Some(group) = self.groups.group(group_index) else {
+                continue;
+            };
+            for index in 0..group.line_count() {
+                if assembled.is_some_and(|last| (group_index, index) <= last) {
+                    continue;
+                }
+                let Some(line) = self.line(group_index, index) else {
+                    continue;
+                };
+                assembled = Some(line.last);
+                let reached = line.text.start < range.end && line.text.end > range.start
+                    || line.text.is_empty() && range.contains(&line.text.start);
+                let holds_start = line.text.start <= range.start && range.start < line.text.end;
+                let holds_end = line.text.start < range.end && range.end <= line.text.end;
+                let (top, bottom) = self.band(&line);
+                let near = visible.meets_heights(top, bottom);
+                if reached && (near || with_ends && (holds_start || holds_end)) {
+                    lines.push(line);
+                }
+            }
+        }
+        lines
+    }
+
+    /// Returns the line group at an index.
+    fn group(&self, index: usize) -> Option<LineGroup<'a>> {
+        self.groups.group(index)
+    }
+
+    /// Returns the line whose entry is the line at `index` of the line group at `group`.
+    fn line(&self, mut group: usize, mut index: usize) -> Option<LineView> {
+        while index == 0 && group > 0 && self.group(group)?.continues_from_previous() {
+            group -= 1;
+            index = self.group(group)?.line_count().checked_sub(1)?;
+        }
+        let first = (group, index);
+        let mut entries = Vec::new();
+        loop {
+            let current = self.group(group)?;
+            entries.push((group, index, current.line(index)?));
+            let continues = index + 1 == current.line_count()
+                && current.continues_into_next()
+                && group + 1 < self.groups.count();
+            if !continues {
+                break;
+            }
+            group += 1;
+            index = 0;
+        }
+        LineView::new(first, entries)
+    }
+
+    /// Returns the text of the line at `index` of the line group at `group_index`, with the text
+    /// of all its entries when it continues across line groups.
+    fn line_text(
+        &self,
+        group: &LineGroup<'_>,
+        group_index: usize,
+        index: usize,
+    ) -> Option<Range<u32>> {
+        let continues = index == 0 && group.continues_from_previous()
+            || index + 1 == group.line_count() && group.continues_into_next();
+        if continues {
+            self.line(group_index, index).map(|line| line.text)
+        } else {
+            group.line(index).map(|line| text_of(&line))
+        }
+    }
+
+    /// Returns the line after `line`, or `None` after the last line.
+    fn next_line(&self, line: &LineView) -> Option<LineView> {
+        let (group, index) = line.last;
+        if index + 1 < self.group(group)?.line_count() {
+            self.line(group, index + 1)
+        } else if group + 1 < self.groups.count() {
+            self.line(group + 1, 0)
+        } else {
+            None
+        }
+    }
+
+    /// Returns the line before `line`, or `None` before the first line.
+    fn previous_line(&self, line: &LineView) -> Option<LineView> {
+        let (group, index) = line.first;
+        if index > 0 {
+            self.line(group, index - 1)
+        } else if group > 0 {
+            let previous = group - 1;
+            self.line(previous, self.group(previous)?.line_count().checked_sub(1)?)
+        } else {
+            None
+        }
+    }
+
+    /// Returns the line that holds an offset. An offset at the end of a line belongs to the line
+    /// after it, and an offset at or past the end of the text to the last line.
+    fn line_at_offset(&self, offset: u32) -> Option<LineView> {
+        let count = self.groups.count();
+        let group_index = partition(count, |index| {
+            self.groups
+                .extent(index)
+                .is_none_or(|extent| extent.text.end <= offset)
+        })
+        .min(count.checked_sub(1)?);
+        let group = self.group(group_index)?;
+        let index = partition(group.line_count(), |index| {
+            self.line_text(&group, group_index, index)
+                .is_none_or(|text| text.end <= offset)
+        })
+        .min(group.line_count().checked_sub(1)?);
+        self.line(group_index, index)
+    }
+
+    /// Returns the line whose band holds a height, or the first or last line when the height lies
+    /// above or below every line.
+    fn line_at_height(&self, y: f32) -> Option<LineView> {
+        let count = self.groups.count();
+        if count == 0 {
+            return None;
+        }
+        let group_index = partition(count, |index| {
+            self.groups
+                .extent(index)
+                .is_some_and(|extent| extent.top <= y)
+        })
+        .saturating_sub(1);
+        let group = self.group(group_index)?;
+        let index = partition(group.line_count(), |index| {
+            group.line(index).is_some_and(|line| line.top <= y)
+        })
+        .saturating_sub(1);
+        self.line(group_index, index)
+    }
+
+    /// Returns the top and bottom of a line's band.
+    fn band(&self, line: &LineView) -> (f32, f32) {
+        let (group, index) = line.last;
+        let next = if index + 1 < self.group(group).map_or(0, |group| group.line_count()) {
+            self.group(group).and_then(|group| group.line(index + 1))
+        } else {
+            self.group(group + 1).and_then(|group| group.line(0))
+        };
+        let bottom = next.map_or(line.top + line.height, |next| next.top.max(line.top));
+        (line.top, bottom)
+    }
+
+    /// Returns the top and bottom of a line's band, widened to hold the line's ink.
+    fn ink_band(&self, line: &LineView) -> (f32, f32) {
+        let (top, bottom) = self.band(line);
+        (top.min(line.ink_top), bottom.max(line.ink_bottom))
+    }
+
+    /// Returns the grapheme clusters of a line in the order of the text, each with the edges of
+    /// its glyphs.
+    ///
+    /// The work is linear in the length of the line. Boundaries, shaped clusters and formula
+    /// pieces all come in the order of the text, so each is visited once.
+    fn graphemes(&self, line: &LineView) -> Vec<Grapheme> {
+        let clusters = self.clusters(line);
+        let start = line.text.start as usize;
+        let end = (line.text.end as usize).min(self.text.len());
+        let text = self.text.get(start..end).unwrap_or_default();
+        let mut formulas = clusters
+            .iter()
+            .filter(|span| span.formula.is_some())
+            .peekable();
+        let mut boundaries = vec![line.text.start];
+        for boundary in SEGMENTER
+            .segment_utf16(text)
+            .filter_map(|boundary| u32::try_from(boundary).ok())
+            .map(|boundary| line.text.start + boundary)
+            .filter(|&boundary| boundary > line.text.start)
+        {
+            while formulas.next_if(|span| span.text.end <= boundary).is_some() {}
+            if formulas
+                .peek()
+                .is_none_or(|span| span.text.start >= boundary)
+            {
+                boundaries.push(boundary);
+            }
+        }
+        let mut graphemes: Vec<Grapheme> = Vec::with_capacity(boundaries.len());
+        let (mut unit_start, mut unit_cluster, mut cluster) = (0, 0, 0);
+        for pair in boundaries.windows(2) {
+            let (from, to) = (pair[0], pair[1]);
+            let units = text
+                .get((from - line.text.start) as usize..(to - line.text.start) as usize)
+                .unwrap_or_default();
+            graphemes.push(Grapheme::new(from..to, units));
+            while clusters
+                .get(cluster)
+                .is_some_and(|span| span.text.end <= to)
+            {
+                cluster += 1;
+            }
+            let inside = clusters
+                .get(cluster)
+                .is_some_and(|span| span.text.start < to && to < span.text.end);
+            if !inside {
+                spread(
+                    &mut graphemes[unit_start..],
+                    &clusters[unit_cluster..cluster],
+                );
+                unit_start = graphemes.len();
+                unit_cluster = cluster;
+            }
+        }
+        spread(
+            &mut graphemes[unit_start..],
+            clusters.get(unit_cluster..).unwrap_or_default(),
+        );
+        place_text_without_glyphs(&mut graphemes, line);
+        self.hold_hanging_whitespace(&mut graphemes, line);
+        graphemes
+    }
+
+    /// Moves the edges of text that hangs past the width at the end of a line to the width, or to
+    /// the left edge on a right-to-left line, so that its carets and selection stay inside the
+    /// paragraph. That text is the whitespace and the invisible characters at the line's end in
+    /// the order of the text that can hang, as [`can_hang`] tells. Where the line counts such a
+    /// character toward the width, as it counts a figure space before a break between grapheme
+    /// clusters, the character lies inside the line's content and keeps its edges. A space that
+    /// other text follows keeps its edges, also where a negative advance after it brings the line back inside the
+    /// width, and so does text wider than the width.
+    fn hold_hanging_whitespace(&self, graphemes: &mut [Grapheme], line: &LineView) {
+        if !self.width.is_finite() {
+            return;
+        }
+        let whitespace = graphemes
+            .iter_mut()
+            .rev()
+            .take_while(|grapheme| grapheme.can_hang);
+        match line.direction {
+            WritingDirection::LeftToRight => {
+                let limit = self.width.max(line.right);
+                for grapheme in whitespace {
+                    grapheme.start = grapheme.start.min(limit);
+                    grapheme.end = grapheme.end.min(limit);
+                }
+            }
+            WritingDirection::RightToLeft => {
+                let limit = line.left.min(0.0);
+                for grapheme in whitespace {
+                    grapheme.start = grapheme.start.max(limit);
+                    grapheme.end = grapheme.end.max(limit);
+                }
+            }
+        }
+    }
+
+    /// Returns the shaped clusters and formula pieces of a line in the order of the text, each
+    /// with the edges where its text starts and ends.
+    ///
+    /// A shaped cluster starts at the smallest pen position among its glyphs, which the line
+    /// groups give. The first glyph's pen would not do, because a mark can have a negative advance
+    /// that puts its base letter left of it, as Hebrew and Arabic marks in a right-to-left run do.
+    /// A glyph's origin would not do either, because an offset can move the glyph outside its
+    /// cluster, as it moves a holam over a Hebrew lamed or narrows a punctuation mark with the
+    /// `palt` feature.
+    fn clusters(&self, line: &LineView) -> Vec<Span> {
+        let mut spans = Vec::new();
+        for (group_index, _, entry) in &line.entries {
+            let Some(group) = self.group(*group_index) else {
+                continue;
+            };
+            let pen_positions = self.groups.pen_positions(*group_index);
+            let mut piece_runs = Vec::new();
+            for piece in group.formula_pieces_of(entry) {
+                spans.push(Span {
+                    text: piece.text_start..piece.text_start + piece.text_length,
+                    start: piece.left,
+                    end: piece.right.max(piece.left),
+                    direction: WritingDirection::LeftToRight,
+                    formula: Some(
+                        piece.formula_text_start
+                            ..piece
+                                .formula_text_start
+                                .saturating_add(piece.formula_text_length),
+                    ),
+                });
+                piece_runs.push(piece.first_run..piece.first_run + piece.run_count);
+            }
+            for (run_index, run) in (entry.first_run..).zip(group.runs_of(entry)) {
+                if piece_runs.iter().any(|runs| runs.contains(&run_index)) {
+                    continue;
+                }
+                let first = spans.len();
+                let direction = if run.bidi_level % 2 == 1 {
+                    WritingDirection::RightToLeft
+                } else {
+                    WritingDirection::LeftToRight
+                };
+                let mut previous = None;
+                let first_glyph = usize::try_from(run.first_glyph).unwrap_or(usize::MAX);
+                for (index, glyph) in (first_glyph..).zip(group.glyphs_of(&run)) {
+                    let pen = pen_positions.get(index).copied().unwrap_or(glyph.x);
+                    let x = run.x + pen;
+                    match spans.last_mut() {
+                        Some(span) if previous == Some(glyph.cluster) => {
+                            span.start = span.start.min(x);
+                        }
+                        _ => spans.push(Span {
+                            text: u32::from(glyph.cluster)..0,
+                            start: x,
+                            end: x,
+                            direction,
+                            formula: None,
+                        }),
+                    }
+                    previous = Some(glyph.cluster);
+                }
+                let run_spans = &mut spans[first..];
+                if let Some(span) = run_spans.first_mut() {
+                    span.start = span.start.min(run.x);
+                }
+                let run_end = run.x + run.advance;
+                for index in 0..run_spans.len() {
+                    let right = run_spans.get(index + 1).map_or(run_end, |next| next.start);
+                    run_spans[index].end = right;
+                }
+                if direction == WritingDirection::RightToLeft {
+                    for span in run_spans.iter_mut() {
+                        std::mem::swap(&mut span.start, &mut span.end);
+                    }
+                }
+                let mut starts: Vec<u32> = run_spans.iter().map(|span| span.text.start).collect();
+                starts.sort_unstable();
+                starts.dedup();
+                for span in run_spans.iter_mut() {
+                    let start = span.text.start;
+                    let next = starts.partition_point(|&other| other <= start);
+                    let end = starts
+                        .get(next)
+                        .copied()
+                        .unwrap_or(u32::from(run.text_length));
+                    span.text = run.text_start + start..run.text_start + end;
+                }
+            }
+        }
+        spans.sort_by_key(|span| span.text.start);
+        let mut merged: Vec<Span> = Vec::with_capacity(spans.len());
+        for span in spans {
+            match merged.last_mut() {
+                Some(last) if span.text.start < last.text.end => {
+                    let left = last.left().min(span.left());
+                    let right = last.right().max(span.right());
+                    (last.start, last.end) = if last.direction == WritingDirection::RightToLeft {
+                        (right, left)
+                    } else {
+                        (left, right)
+                    };
+                    last.text.end = last.text.end.max(span.text.end);
+                    last.formula = last.formula.take().or(span.formula);
+                }
+                _ => merged.push(span),
+            }
+        }
+        merged
+    }
+}
+
+/// The grapheme cluster segmenter of ICU4X with its compiled data.
+const SEGMENTER: icu_segmenter::GraphemeClusterSegmenterBorrowed<'static> =
+    GraphemeClusterSegmenter::new();
+
+/// How far apart in points two spans can lie and still count as side by side.
+const EDGE_TOLERANCE: f32 = 0.001;
+
+/// The first and last lines of a line group, and whether they continue in the line groups around
+/// it.
+struct Ends {
+    first: Line,
+    last: Line,
+    line_count: usize,
+    continues_from_previous: bool,
+    continues_into_next: bool,
+}
+
+/// Returns where the line group at `index` of `count` line groups lies, with `ends` giving the
+/// first and last lines of each line group.
+fn extent(
+    count: usize,
+    index: usize,
+    ends: impl Fn(usize) -> Option<Ends>,
+) -> Option<LineGroupExtent> {
+    let this = ends(index)?;
+    let mut first = text_of(&this.first);
+    let (mut group, mut continues) = (index, this.continues_from_previous);
+    while continues && group > 0 {
+        group -= 1;
+        let previous = ends(group)?;
+        first = join(&first, &text_of(&previous.last));
+        continues = previous.line_count == 1 && previous.continues_from_previous;
+    }
+    let mut last = if this.line_count == 1 {
+        first.clone()
+    } else {
+        text_of(&this.last)
+    };
+    let (mut group, mut continues) = (index, this.continues_into_next);
+    while continues && group + 1 < count {
+        group += 1;
+        let next = ends(group)?;
+        last = join(&last, &text_of(&next.first));
+        continues = next.line_count == 1 && next.continues_into_next;
+    }
+    if this.line_count == 1 {
+        first = last.clone();
+    }
+    Some(LineGroupExtent {
+        top: this.first.top,
+        bottom: this.last.top + this.last.height,
+        text: first.start..last.end,
+    })
+}
+
+/// Returns the text range of one entry of a line.
+fn text_of(line: &Line) -> Range<u32> {
+    line.text_start..line.text_start.saturating_add(line.text_length)
+}
+
+/// Returns the smallest range that holds two ranges.
+fn join(a: &Range<u32>, b: &Range<u32>) -> Range<u32> {
+    a.start.min(b.start)..a.end.max(b.end)
+}
+
+/// Returns the start of the grapheme cluster or formula that an offset lies inside, given the
+/// grapheme clusters of the line that holds the offset, or the offset when it lies inside neither.
+fn stop_before(graphemes: &[Grapheme], offset: u32) -> u32 {
+    let index = graphemes.partition_point(|grapheme| grapheme.text.end <= offset);
+    graphemes.get(index).map_or(offset, |grapheme| {
+        grapheme
+            .formula
+            .as_ref()
+            .map_or(grapheme.text.start, |formula| formula.start)
+            .min(offset)
+    })
+}
+
+/// Returns whether `position` ranks before `other` when their carets lie equally near a point.
+fn ranks_before(position: Position, other: Position) -> bool {
+    (position.offset, position.affinity == Affinity::Upstream)
+        < (other.offset, other.affinity == Affinity::Upstream)
+}
+
+/// Returns the number of indices from 0 for which `before` holds, given that it holds for every
+/// index before the first one for which it does not.
+fn partition(count: usize, before: impl Fn(usize) -> bool) -> usize {
+    let (mut low, mut high) = (0, count);
+    while low < high {
+        let middle = low + (high - low) / 2;
+        if before(middle) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    low
+}
+
+/// Gives the grapheme clusters of one unit, which no shaped cluster crosses the edges of, the
+/// span from the start of its shaped clusters to their end, divided evenly in logical order among
+/// the grapheme clusters that shaping does not hide.
+///
+/// A hidden grapheme cluster, such as a zero-width space that shared a glyph's cluster because
+/// the font has no glyph for it, takes no width where it stands, and so does a line feed that
+/// shares the cluster of the space before it. A unit that holds no shaped
+/// cluster keeps its edges unset, for [`place_text_without_glyphs`] to set.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "a unit holds far fewer grapheme clusters than a float counts exactly"
+)]
+fn spread(unit: &mut [Grapheme], clusters: &[Span]) {
+    let (Some(first), Some(last)) = (unit.first(), unit.last()) else {
+        return;
+    };
+    let text = first.text.start..last.text.end;
+    let covering: Vec<&Span> = clusters
+        .iter()
+        .filter(|span| span.text.start < text.end && span.text.end > text.start)
+        .collect();
+    let (Some(head), Some(tail)) = (covering.first(), covering.last()) else {
+        return;
+    };
+    let direction = head.direction;
+    let (start, end) = if covering.iter().all(|span| span.direction == direction) {
+        (head.start, tail.end)
+    } else {
+        let left = covering
+            .iter()
+            .map(|span| span.left())
+            .fold(f32::INFINITY, f32::min);
+        let right = covering
+            .iter()
+            .map(|span| span.right())
+            .fold(f32::NEG_INFINITY, f32::max);
+        if direction == WritingDirection::RightToLeft {
+            (right, left)
+        } else {
+            (left, right)
+        }
+    };
+    let formula = covering.iter().find_map(|span| span.formula.clone());
+    if formula.is_some() {
+        for grapheme in unit.iter_mut() {
+            grapheme.ends_line = false;
+            grapheme.is_hidden = false;
+            grapheme.can_hang = false;
+        }
+    }
+    let shown = unit
+        .iter()
+        .filter(|grapheme| grapheme.takes_width())
+        .count();
+    let shares = if shown == 0 { unit.len() } else { shown };
+    let share = (end - start) / shares as f32;
+    let mut index = 0.0;
+    for grapheme in unit.iter_mut() {
+        let from = start + share * index;
+        if !grapheme.takes_width() && shown > 0 {
+            grapheme.start = from;
+            grapheme.end = from;
+        } else {
+            grapheme.start = from;
+            grapheme.end = start + share * (index + 1.0);
+            index += 1.0;
+        }
+        grapheme.direction = direction;
+        grapheme.formula.clone_from(&formula);
+    }
+}
+
+/// Gives each grapheme cluster that no glyph holds no width, at the end edge of the nearest
+/// cluster before it on the line that has glyphs, or at the start edge of the nearest one after
+/// it, or where the line's text would start.
+///
+/// A character that ends the line, such as a line feed, lies at the line's end in the line's
+/// direction instead, because rule L1 of UAX #9 gives it the paragraph's level whatever text
+/// comes before it.
+fn place_text_without_glyphs(graphemes: &mut [Grapheme], line: &LineView) {
+    let (left, right) = graphemes
+        .iter()
+        .filter(|grapheme| !grapheme.start.is_nan())
+        .fold((line.left, line.right), |(left, right), grapheme| {
+            (left.min(grapheme.left()), right.max(grapheme.right()))
+        });
+    let line_end = match line.direction {
+        WritingDirection::LeftToRight => right,
+        WritingDirection::RightToLeft => left,
+    };
+    let mut before: Option<(f32, WritingDirection)> = None;
+    let mut unplaced = Vec::new();
+    for (index, grapheme) in graphemes.iter_mut().enumerate() {
+        if !grapheme.start.is_nan() {
+            before = Some((grapheme.end_edge(), grapheme.direction));
+        } else if grapheme.ends_line {
+            grapheme.place(line_end, line.direction);
+        } else if let Some((x, direction)) = before {
+            grapheme.place(x, direction);
+        } else {
+            unplaced.push(index);
+        }
+    }
+    let after = graphemes
+        .iter()
+        .find(|grapheme| !grapheme.start.is_nan())
+        .map(|grapheme| (grapheme.start_edge(), grapheme.direction));
+    let (x, direction) = after.unwrap_or((line.empty_x(), line.direction));
+    for index in unplaced {
+        graphemes[index].place(x, direction);
+    }
+}
+
+/// A shaped cluster or a formula piece, with the text it holds and the edges where that text
+/// starts and ends.
+#[derive(Debug)]
+struct Span {
+    text: Range<u32>,
+    start: f32,
+    end: f32,
+    direction: WritingDirection,
+    formula: Option<Range<u32>>,
+}
+
+impl Span {
+    /// Returns the x of the span's left edge.
+    fn left(&self) -> f32 {
+        self.start.min(self.end)
+    }
+
+    /// Returns the x of the span's right edge.
+    fn right(&self) -> f32 {
+        self.start.max(self.end)
+    }
+}
+
+/// A grapheme cluster of a line, with the edges where its text starts and ends.
+///
+/// The edges keep their direction. A glyph with a negative advance ends left of where it
+/// starts in left-to-right text, and only a rectangle orders the edges.
+#[derive(Debug)]
+struct Grapheme {
+    text: Range<u32>,
+    start: f32,
+    end: f32,
+    direction: WritingDirection,
+    ends_line: bool,
+    is_hidden: bool,
+    can_hang: bool,
+    formula: Option<Range<u32>>,
+}
+
+impl Grapheme {
+    /// Returns a grapheme cluster without edges, whose text in UTF-16 code units is `units`.
+    fn new(text: Range<u32>, units: &[u16]) -> Self {
+        let characters = || char::decode_utf16(units.iter().copied());
+        Self {
+            text,
+            start: f32::NAN,
+            end: f32::NAN,
+            direction: WritingDirection::LeftToRight,
+            ends_line: characters()
+                .next()
+                .is_some_and(|character| character.is_ok_and(typesetter::ends_line)),
+            is_hidden: !units.is_empty()
+                && characters().all(|character| character.is_ok_and(shaping_hides)),
+            can_hang: !units.is_empty()
+                && characters().all(|character| character.is_ok_and(can_hang)),
+            formula: None,
+        }
+    }
+
+    /// Returns whether the cluster takes a share of the advance of the shaped cluster that holds
+    /// it, which neither text that shaping hides nor a character that ends the line does.
+    fn takes_width(&self) -> bool {
+        !self.is_hidden && !self.ends_line
+    }
+
+    /// Returns whether the cluster's text runs from right to left.
+    fn is_right_to_left(&self) -> bool {
+        self.direction == WritingDirection::RightToLeft
+    }
+
+    /// Returns whether the caret stops at the cluster's start, which it does unless the start
+    /// lies inside a formula.
+    fn stops_at_start(&self) -> bool {
+        self.formula
+            .as_ref()
+            .is_none_or(|formula| formula.start == self.text.start)
+    }
+
+    /// Returns whether the caret stops at the cluster's end, which it does unless the end lies
+    /// inside a formula.
+    fn stops_at_end(&self) -> bool {
+        self.formula
+            .as_ref()
+            .is_none_or(|formula| formula.end == self.text.end)
+    }
+
+    /// Returns whether a negative advance puts the cluster's end edge before its start edge in
+    /// its direction.
+    fn is_reversed(&self) -> bool {
+        match self.direction {
+            WritingDirection::LeftToRight => self.end < self.start - EDGE_TOLERANCE,
+            WritingDirection::RightToLeft => self.end > self.start + EDGE_TOLERANCE,
+        }
+    }
+
+    /// Returns the x of the edge where the cluster's text starts.
+    fn start_edge(&self) -> f32 {
+        self.start
+    }
+
+    /// Returns the x of the edge where the cluster's text ends.
+    fn end_edge(&self) -> f32 {
+        self.end
+    }
+
+    /// Returns the x of the cluster's left edge.
+    fn left(&self) -> f32 {
+        self.start.min(self.end)
+    }
+
+    /// Returns the x of the cluster's right edge.
+    fn right(&self) -> f32 {
+        self.start.max(self.end)
+    }
+
+    /// Places the cluster with no width at `x`.
+    fn place(&mut self, x: f32, direction: WritingDirection) {
+        self.start = x;
+        self.end = x;
+        self.direction = direction;
+    }
+}
+
+/// One line of the paragraph, whose entries in consecutive line groups together hold it.
+#[derive(Debug)]
+struct LineView {
+    first: (usize, usize),
+    last: (usize, usize),
+    entries: Vec<(usize, usize, Line)>,
+    top: f32,
+    height: f32,
+    ink_top: f32,
+    ink_bottom: f32,
+    left: f32,
+    right: f32,
+    text: Range<u32>,
+    direction: WritingDirection,
+}
+
+impl LineView {
+    /// Joins the entries of one line, from its first entry, which is at `first`.
+    fn new(first: (usize, usize), entries: Vec<(usize, usize, Line)>) -> Option<Self> {
+        let head = entries.first()?.2;
+        let &(last_group, last_index, _) = entries.last()?;
+        let mut view = Self {
+            first,
+            last: (last_group, last_index),
+            top: head.top,
+            height: head.height,
+            ink_top: head.ink_top,
+            ink_bottom: head.ink_bottom,
+            left: head.left,
+            right: head.right,
+            text: text_of(&head),
+            direction: head.direction,
+            entries: Vec::new(),
+        };
+        for (_, _, entry) in &entries {
+            view.ink_top = view.ink_top.min(entry.ink_top);
+            view.ink_bottom = view.ink_bottom.max(entry.ink_bottom);
+            view.left = view.left.min(entry.left);
+            view.right = view.right.max(entry.right);
+            view.text = join(&view.text, &text_of(entry));
+        }
+        view.entries = entries;
+        Some(view)
+    }
+
+    /// Returns the x where the line's text would start if it held text with glyphs.
+    fn empty_x(&self) -> f32 {
+        match self.direction {
+            WritingDirection::LeftToRight => self.left,
+            WritingDirection::RightToLeft => self.right,
+        }
+    }
+}

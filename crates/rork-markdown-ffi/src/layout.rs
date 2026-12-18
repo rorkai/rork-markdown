@@ -6,13 +6,19 @@
 //! `docs/DisplayList.md` specifies. The font state can be shared by every thread, and a display
 //! list never changes once it is created.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::mem::{self, MaybeUninit};
 use std::ptr;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use rork_markdown_layout::display_list::WritingDirection;
+use rork_markdown_layout::fallback::{FallbackCache, FallbackProvider};
 use rork_markdown_layout::font::{Font, TableData};
+use rork_markdown_layout::geometry::{
+    self as geometry, Affinity, Geometry, LineGroupExtent, LineGroups, Point, Position, Rect,
+};
 use rork_markdown_layout::shape::{FeatureSetting, FontInstance, FontMatrix};
 use rork_markdown_layout::typesetter::{self, ParagraphStyle, StyleRun, Typesetter};
 
@@ -35,7 +41,7 @@ use crate::{
 pub struct RmdFontState {
     fonts: Mutex<Arc<Vec<FontInstance>>>,
     typesetters: Mutex<Vec<Typesetter>>,
-    fallback_provider: Mutex<Option<Arc<FallbackProvider>>>,
+    fallback_provider: Mutex<Option<Arc<Provider>>>,
 }
 
 /// The longest paragraph, in bytes of UTF-8, whose typesetter goes back to the pool.
@@ -61,6 +67,8 @@ const POOL_LIMIT: usize = 4;
 #[derive(Debug)]
 pub struct RmdDisplayList {
     line_groups: Box<[LineGroup]>,
+    text: Box<[u16]>,
+    width: f32,
 }
 
 /// The bytes of one line group, kept in 4-byte words so that they start on a 4-byte boundary.
@@ -68,10 +76,12 @@ pub struct RmdDisplayList {
 struct LineGroup {
     words: Box<[u32]>,
     len: usize,
+    extent: Option<LineGroupExtent>,
+    pen_positions: Box<[f32]>,
 }
 
 impl LineGroup {
-    fn new(bytes: &[u8]) -> Self {
+    fn new(bytes: &[u8], extent: Option<LineGroupExtent>, pen_positions: &[f32]) -> Self {
         let words = bytes
             .chunks(4)
             .map(|chunk| {
@@ -83,7 +93,67 @@ impl LineGroup {
         Self {
             words,
             len: bytes.len(),
+            extent,
+            pen_positions: pen_positions.into(),
         }
+    }
+
+    fn bytes(&self) -> &[u8] {
+        // SAFETY: `new` keeps `len` bytes in whole words, so `words` holds at least `len` bytes.
+        // A `u32` has no padding, so each of its bytes is an initialized `u8`, and `u8` needs no
+        // alignment.
+        unsafe { std::slice::from_raw_parts(self.words.as_ptr().cast(), self.len) }
+    }
+}
+
+/// The line groups of a display list as one geometry query reads them.
+///
+/// Reading a line group checks all its bytes, and one query can read a line group many times, so
+/// the query keeps the reader of each line group it has checked.
+struct CheckedLineGroups<'a> {
+    display_list: &'a RmdDisplayList,
+    readers: RefCell<HashMap<usize, Option<rork_markdown_layout::display_list::LineGroup<'a>>>>,
+}
+
+impl<'a> CheckedLineGroups<'a> {
+    fn new(display_list: &'a RmdDisplayList) -> Self {
+        Self {
+            display_list,
+            readers: RefCell::new(HashMap::new()),
+        }
+    }
+
+    /// Returns the geometry queries over the display list's line groups and text.
+    fn geometry(&self) -> Geometry<'_, Self> {
+        Geometry::from_display_list(self, &self.display_list.text, self.display_list.width)
+    }
+}
+
+impl LineGroups for CheckedLineGroups<'_> {
+    fn count(&self) -> usize {
+        self.display_list.line_groups.len()
+    }
+
+    fn extent(&self, index: usize) -> Option<LineGroupExtent> {
+        self.display_list.line_groups.get(index)?.extent.clone()
+    }
+
+    fn group(&self, index: usize) -> Option<rork_markdown_layout::display_list::LineGroup<'_>> {
+        if let Some(reader) = self.readers.borrow().get(&index) {
+            return *reader;
+        }
+        let reader = self.display_list.line_groups.get(index).and_then(|group| {
+            rork_markdown_layout::display_list::LineGroup::new(group.bytes()).ok()
+        });
+        self.readers.borrow_mut().insert(index, reader);
+        reader
+    }
+
+    fn pen_positions(&self, index: usize) -> &[f32] {
+        self.display_list
+            .line_groups
+            .get(index)
+            .map_or(&[], |group| &group.pen_positions)
     }
 }
 
@@ -151,6 +221,17 @@ pub struct RmdVariation {
     pub value: f32,
 }
 
+/// The Unicode code points from `first` to `last`, both included. A range whose last code point
+/// lies below its first holds none.
+#[derive(Debug)]
+#[repr(C)]
+pub struct RmdCodePointRange {
+    /// The first code point of the range.
+    pub first: u32,
+    /// The last code point of the range.
+    pub last: u32,
+}
+
 /// The setting of one OpenType feature of a font, such as tabular figures.
 #[derive(Debug)]
 #[repr(C)]
@@ -189,7 +270,8 @@ pub struct RmdFontMatrix {
 /// The font may show only the start of the cluster, such as a Chinese font that shows 中 but not
 /// a combining acute accent after it, and the core works out from the font's tables how much it
 /// covers.
-/// `base_font` is the index of the run's font, which cannot show the cluster. `language` holds
+/// `base_font` is the index of the run's font, which lacks a glyph for the cluster or draws it in
+/// the wrong presentation, such as the keycap 1️⃣ in outline glyphs. `language` holds
 /// the paragraph's language as `RmdParagraphStyle` gives it, and is null with a length of 0 when
 /// the language is not known. `cluster` holds the cluster's UTF-8, which is never empty. Neither
 /// ends with a null byte. `out_font` points to a `uint16_t` of the core that it has set to 0. The
@@ -208,15 +290,17 @@ pub type RmdFallbackFontCallback = Option<
     ) -> bool,
 >;
 
-/// Gives one font of a base font's cascade list, as `CTFontCopyDefaultCascadeListForLanguages`
-/// gives the list.
+/// Gives one font of a base font's cascade list, the fonts that Core Text falls back through.
+///
+/// On iOS the list starts with the fonts of the base font's `kCTFontCascadeListAttribute` and goes
+/// on with those of `CTFontCopyDefaultCascadeListForLanguages`, which leaves the attribute out.
 ///
 /// `base_font` and `language` are as in `RmdFallbackFontCallback`, and `position` counts the
 /// fonts of the list from 0. `out_font` points to a `uint16_t` of the core that it has set to 0.
 /// The callback writes the index of the font at that position, which belongs to the same state,
-/// and returns true, or returns false when the list holds fewer fonts. The core treats an index
-/// that the state does not hold as no font. The language and `out_font` are valid only during the
-/// call.
+/// and returns true, or returns false when the list holds fewer fonts. The core passes over a
+/// position whose index the state does not hold, and asks about the next one. The language and
+/// `out_font` are valid only during the call.
 pub type RmdCascadeFontCallback = Option<
     unsafe extern "C" fn(
         context: *mut c_void,
@@ -245,8 +329,29 @@ pub type RmdCascadeFontCallback = Option<
 /// function of the core on the state. The core never passes it a null context, so a null context
 /// is never released, and `release_context` may be null when there is nothing to release.
 ///
-/// This version of the core never calls `fallback_font` or `cascade_font`. A later version calls
-/// them for text that a run's font cannot show.
+/// The core asks `fallback_font` about a grapheme cluster that the font of its run cannot show.
+/// It does not ask when the cluster keeps the fallback font of the cluster before it. That needs
+/// the cluster to hold no variation selector and the run font to have no glyph for its first
+/// character. It also needs the cluster before it to have the same run font, to not end with a
+/// variation selector and to have taken a fallback font that covers this cluster too. It also
+/// asks about a cluster whose glyphs, once shaped, hold the missing glyph or do not fit the
+/// cluster's presentation.
+///
+/// For a cluster with a variation selector other than U+FE0E and U+FE0F after its first character,
+/// such as 辻 followed by U+E0100, which the run font does not cover with each of its selectors, the
+/// core first asks `cascade_font` for the fonts of the list from position 0 until one covers the
+/// cluster with each such selector, the callback returns false or it has asked about 256 positions.
+/// A font covers such a selector when the `character_set` that `rmd_font_state_add_font` limited it
+/// to holds the selector. A font added with no ranges covers it when it has a glyph for the
+/// selector or a record for it among its variation sequences. The core asks `fallback_font` only
+/// when no font does and the run font does not cover the cluster apart from those selectors. When
+/// the font that `fallback_font` gives cannot show the whole cluster and is not a last-resort font,
+/// the core asks `cascade_font` again from position 0 until a font can show it, within the same
+/// bounds. It keeps the font that it settles on for each run font, language and cluster text of at
+/// most 64 bytes for as long as the state holds the provider. It therefore asks about each such
+/// cluster once, unless layouts on several threads look the same one up at about the same time. It
+/// asks about a longer cluster each time a layout needs its font. `docs/TextEngine.md` describes
+/// the rules.
 #[derive(Debug)]
 #[repr(C)]
 pub struct RmdFallbackProvider {
@@ -277,19 +382,26 @@ pub const RMD_WRITING_DIRECTION_NATURAL: RmdWritingDirection = 2_u32;
 #[repr(C)]
 pub struct RmdParagraphStyle {
     /// The width in points that lines break to fit, or infinity for lines that end only where a
-    /// line must end, such as after a line feed.
+    /// line must end, such as after a line feed, or before a tab past the last tab stop.
     pub width: f32,
     /// The direction of every paragraph of the text.
     pub direction: RmdWritingDirection,
-    /// The least height of a line box, in points.
+    /// The least height of a line box, in points. The empty line after a last paragraph that
+    /// holds nothing but a line end of one Unicode scalar, which a carriage return and line feed
+    /// pair is not, ignores it, as in TextKit 2.
     pub minimum_line_height: f32,
-    /// The space in points between the bottom of one line box and the top of the next.
+    /// The space in points between the bottom of one line box and the top of the next. The line
+    /// box of a paragraph that holds nothing but a line end of one Unicode scalar, which a
+    /// carriage return and line feed pair is not, holds the space before it at its bottom
+    /// instead, and the empty line after such a last paragraph ignores it and can overlap the line
+    /// before it, as in TextKit 2.
     pub line_spacing: f32,
     /// The paragraph's language as a BCP 47 tag in UTF-8, such as `en` or `zh-Hans`, without a
     /// null byte at the end. It is null with a length of 0 when the language is not known.
     ///
-    /// This version of the core checks that the tag is UTF-8 but does not use it yet. A later
-    /// version shapes the text with it and gives it to the fallback provider.
+    /// The core gives it to the fallback provider and keeps the provider's answers for each
+    /// language apart. This version of the core does not shape the text with it, and a later
+    /// version does.
     pub language: *const u8,
     /// The length of `language` in bytes.
     pub language_len: usize,
@@ -307,6 +419,71 @@ pub struct RmdStyleRun {
     pub font: u16,
     /// The index of the run's text style in the host's theme, which the display list keeps.
     pub style: u16,
+}
+
+/// Which of the two caret positions of an offset a text position means, as TextKit's
+/// `NSTextSelection.Affinity` names them.
+///
+/// An offset has two caret positions at a boundary between two directions and at the end of a
+/// line that wraps.
+pub type RmdAffinity = u32;
+
+/// The caret lies at the start edge of the text after the offset.
+pub const RMD_AFFINITY_DOWNSTREAM: RmdAffinity = 0_u32;
+
+/// The caret lies at the end edge of the text before the offset.
+pub const RMD_AFFINITY_UPSTREAM: RmdAffinity = 1_u32;
+
+/// A caret position in a paragraph's text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(C)]
+pub struct RmdTextPosition {
+    /// The offset in UTF-16 code units from the start of the paragraph's text.
+    pub offset: u32,
+    /// Which of the offset's caret positions the position means, one of the `RMD_AFFINITY`
+    /// values.
+    pub affinity: RmdAffinity,
+}
+
+/// A point in a paragraph's coordinates, in points from its top left corner, with y growing down.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(C)]
+pub struct RmdPoint {
+    /// The distance from the paragraph's left edge.
+    pub x: f32,
+    /// The distance from the paragraph's top.
+    pub y: f32,
+}
+
+/// A rectangle in a paragraph's coordinates, in points from its top left corner, with y growing
+/// down.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(C)]
+pub struct RmdRect {
+    /// The distance of the left edge from the paragraph's left edge.
+    pub x: f32,
+    /// The distance of the top from the paragraph's top.
+    pub y: f32,
+    /// The width, which is never negative in a rectangle that a query returns.
+    pub width: f32,
+    /// The height, which is never negative in a rectangle that a query returns.
+    pub height: f32,
+}
+
+/// The part of a selection on one line whose text runs in one direction, as a
+/// `UITextSelectionRect` describes it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(C)]
+pub struct RmdSelectionRect {
+    /// The area that the part covers.
+    pub rect: RmdRect,
+    /// The direction of the part's text, `RMD_WRITING_DIRECTION_LEFT_TO_RIGHT` or
+    /// `RMD_WRITING_DIRECTION_RIGHT_TO_LEFT`.
+    pub direction: RmdWritingDirection,
+    /// Whether the part holds the start of the selected text.
+    pub contains_start: bool,
+    /// Whether the part holds the end of the selected text.
+    pub contains_end: bool,
 }
 
 /// Creates an empty font state.
@@ -346,6 +523,21 @@ pub unsafe extern "C" fn rmd_font_state_create(
 /// glyphs. On `RMD_OK`, `*out_index` holds the index that style runs and the display list's runs
 /// name the instance by. The state keeps the instance until it is freed.
 ///
+/// `character_set` points to `character_set_count` ranges of the code points that the platform
+/// limits the font to, as Core Text limits a font whose descriptor holds a character set to the
+/// characters that `CTFontCopyCharacterSet` reports. Fallback then takes a character outside them
+/// from another font, although the font's character map gives it a glyph, while shaping still
+/// reads the map. The ranges can come in any order and overlap. A count of 0 leaves the character
+/// map alone to decide, so an empty set is one range that holds no code point.
+///
+/// `enlarges_small_emoji` tells that the platform enlarges the small emoji of this instance. Core
+/// Text enlarges those of the installed Apple Color Emoji faces, and on the iOS 27.2 simulator
+/// those of a face that it creates from their data, but on macOS 27.0.1 not those of a face that
+/// it creates from the same file (2026-12-18), so the platform measures the instance it passes.
+/// The core then lays out the font's glyphs at the size that Core Text draws them at, adds the
+/// tracking of the font's `trak` table to each advance that is not zero and rounds the advance to
+/// a whole point, as the layout crate's `FontInstance` describes.
+///
 /// Shaping applies the features after its own defaults. As Core Text does in horizontal text, it
 /// ignores `falt` and most features for vertical text only, such as `vert`. As Core Text does,
 /// the matrix scales advances and offsets along the baseline by a, and what positioning features
@@ -358,13 +550,13 @@ pub unsafe extern "C" fn rmd_font_state_create(
 ///
 /// The call takes ownership of `source->context` as soon as it begins, whatever status it returns,
 /// and the core calls `source->release_context` once it no longer needs the context. When the call
-/// fails, that happens before it returns. The call borrows `state`, `source`, `variations` and
-/// `features` only while it runs. It returns `RMD_INVALID_ARGUMENT` when `state`, `source`,
-/// `source->copy_table` or `out_index` is null, when `variations` or `features` is null with a
-/// count that is not 0, when a feature's value is above 255, when `matrix` has a value that is
-/// not finite, an a that is not positive or a b that is not 0, when the source gives no `cmap`
-/// table or one whose list of subtables is cut short, and when the state already holds 65,536
-/// fonts. A point size that is negative or not finite fails each layout that uses the font with
+/// fails, that happens before it returns. The call borrows each pointer it takes only while it
+/// runs. It returns `RMD_INVALID_ARGUMENT` when `state`, `source`, `source->copy_table` or
+/// `out_index` is null, when `variations`, `features` or `character_set` is null with a count
+/// that is not 0, when a feature's value is above 255, when `matrix` has a value that is not
+/// finite, an a that is not positive or a b that is not 0, when the source gives no `cmap` table
+/// or one whose list of subtables is cut short, and when the state already holds 65,536 fonts. A
+/// point size that is negative or not finite fails each layout that uses the font with
 /// `RMD_LAYOUT_FAILED`. A panic leaves `*out_index` at 0, and the core still releases the context
 /// once it no longer needs it.
 ///
@@ -376,9 +568,10 @@ pub unsafe extern "C" fn rmd_font_state_create(
 /// `variation_count` readable values unless `variation_count` is 0, and `features` points to
 /// `feature_count` readable values unless `feature_count` is 0. The source, the variations and
 /// the features stay unchanged until the call returns, also while the source's callbacks run.
-/// `out_index` is null or points to aligned storage for a `uint16_t`, which may be uninitialized
-/// and which nothing else reads or writes until the call returns, the source's callbacks
-/// included.
+/// `character_set` is null or points to `character_set_count` readable values unless
+/// `character_set_count` is 0, and they stay unchanged until the call returns. `out_index` is null
+/// or points to aligned storage for a `uint16_t`, which may be uninitialized and which nothing
+/// else reads or writes until the call returns, the source's callbacks included.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_font_state_add_font(
     state: Option<&RmdFontState>,
@@ -389,6 +582,9 @@ pub unsafe extern "C" fn rmd_font_state_add_font(
     features: *const RmdFeature,
     feature_count: usize,
     matrix: RmdFontMatrix,
+    character_set: *const RmdCodePointRange,
+    character_set_count: usize,
+    enlarges_small_emoji: bool,
     out_index: Option<&mut MaybeUninit<u16>>,
 ) -> RmdStatus {
     guarded(RMD_PANIC, || {
@@ -405,6 +601,10 @@ pub unsafe extern "C" fn rmd_font_state_add_font(
         // SAFETY: The caller guarantees that `features` points to `feature_count` readable values
         // unless `feature_count` is 0, and `values` checks the null pointer.
         let features = unsafe { values(features, feature_count) };
+        // SAFETY: The caller guarantees that `character_set` points to `character_set_count`
+        // readable values unless `character_set_count` is 0, and `values` checks the null
+        // pointer.
+        let character_set = unsafe { values(character_set, character_set_count) };
         let matrix = FontMatrix {
             a: matrix.a,
             b: matrix.b,
@@ -423,8 +623,8 @@ pub unsafe extern "C" fn rmd_font_state_add_font(
                 })
                 .collect()
         });
-        let (Some(variations), Some(features), true) =
-            (variations, features, matrix.is_supported())
+        let (Some(variations), Some(features), Some(character_set), true) =
+            (variations, features, character_set, matrix.is_supported())
         else {
             return RMD_INVALID_ARGUMENT;
         };
@@ -437,11 +637,20 @@ pub unsafe extern "C" fn rmd_font_state_add_font(
             .iter()
             .map(|variation| (variation.tag.to_be_bytes(), variation.value))
             .collect();
+        let mut font = font.with_variation(&axes);
+        if !character_set.is_empty() {
+            let ranges: Vec<_> = character_set
+                .iter()
+                .map(|range| range.first..=range.last)
+                .collect();
+            font = font.with_character_set(&ranges);
+        }
         let instance = FontInstance {
-            font: font.with_variation(&axes),
+            font,
             point_size,
             features,
             matrix,
+            enlarges_small_emoji,
         };
         let mut fonts = state.fonts.lock().unwrap_or_else(PoisonError::into_inner);
         let Ok(index) = u16::try_from(fonts.len()) else {
@@ -459,10 +668,11 @@ pub unsafe extern "C" fn rmd_font_state_add_font(
 /// The call takes ownership of `provider->context` as soon as it begins, whatever status it
 /// returns, and the core calls `provider->release_context` once it no longer needs the context.
 /// When the call fails, that happens before it returns. The earlier provider's context is released
-/// once no layout uses it any longer, which is during the call when no layout is running. The call
-/// borrows `state` and `provider` only while it runs. It returns `RMD_INVALID_ARGUMENT` when
-/// `state` is null. A panic leaves the earlier provider in place, and the core still releases the
-/// new context once it no longer needs it.
+/// once no layout uses it any longer, which is during the call when no layout is running. The
+/// fonts that the earlier provider picked stay in the state, but layouts no longer use its
+/// answers. The call borrows `state` and `provider` only while it runs. It returns
+/// `RMD_INVALID_ARGUMENT` when `state` is null. A panic leaves the earlier provider in place, and
+/// the core still releases the new context once it no longer needs it.
 ///
 /// # Safety
 ///
@@ -478,7 +688,7 @@ pub unsafe extern "C" fn rmd_font_state_set_fallback_provider(
     guarded(RMD_PANIC, || {
         // SAFETY: The caller guarantees that the provider's callbacks keep the promises that
         // `RmdFallbackProvider` describes, and the call owns its context from here on.
-        let provider = provider.map(|provider| unsafe { FallbackProvider::adopt(provider) });
+        let provider = provider.map(|provider| unsafe { Provider::adopt(provider) });
         let Some(state) = state else {
             return RMD_INVALID_ARGUMENT;
         };
@@ -541,7 +751,9 @@ pub unsafe extern "C" fn rmd_font_state_free(state: Option<&mut *mut RmdFontStat
 ///
 /// On `RMD_OK`, `*out_display_list` holds a display list that the caller owns and frees with
 /// `rmd_display_list_free`. The call borrows `state`, `text`, `runs` and `style` only while it
-/// runs, and it keeps no pointer to them. It may call the sources of the fonts that the runs name.
+/// runs, and it keeps no pointer to them. It may call the state's fallback provider, and the
+/// sources of the fonts that the runs name or that the provider picks. The display list's glyph
+/// runs name the fonts that their text took, which `RmdFallbackProvider` describes.
 ///
 /// The call returns `RMD_INVALID_ARGUMENT` when `state`, `style` or `out_display_list` is null,
 /// when `text` or `runs` is null with a nonzero count, and when the text is not UTF-8 or is 4 GiB
@@ -562,7 +774,7 @@ pub unsafe extern "C" fn rmd_font_state_free(state: Option<&mut *mut RmdFontStat
 /// unless `run_count` is 0. `style` is null or points to a readable style whose `language` points
 /// to `language_len` readable bytes unless `language_len` is 0. The text, the runs, the style and
 /// its language stay unchanged until the call returns, also while the callbacks of a font source
-/// run.
+/// or of the fallback provider run.
 /// `out_display_list` is null or points to aligned storage for a pointer, which may be
 /// uninitialized and which nothing else reads or writes until the call returns, the callbacks
 /// included.
@@ -598,7 +810,8 @@ pub unsafe extern "C" fn rmd_display_list_create(
             RMD_WRITING_DIRECTION_NATURAL => Some(None),
             _ => None,
         };
-        let (Some(text), Some(runs), Some(direction), Some(_)) = (text, runs, direction, language)
+        let (Some(text), Some(runs), Some(direction), Some(language)) =
+            (text, runs, direction, language)
         else {
             return RMD_INVALID_ARGUMENT;
         };
@@ -616,6 +829,7 @@ pub unsafe extern "C" fn rmd_display_list_create(
             direction,
             minimum_line_height: style.minimum_line_height,
             line_spacing: style.line_spacing,
+            language: Some(language).filter(|language| !language.is_empty()),
         };
         match state.lay_out(text, &runs, &style) {
             Ok(display_list) => {
@@ -692,6 +906,245 @@ pub unsafe extern "C" fn rmd_display_list_line_group_bytes(
     })
 }
 
+/// Finds the text position whose caret lies nearest a point.
+///
+/// The point's height picks a line, the one whose band holds it, or the first or last line when the
+/// point lies above or below them all. A line's band reaches from the top of its box to the top of
+/// the next line, or to the bottom of its box for the last line. The caret on that line nearest the
+/// point's x wins. When several lie as near, the smallest offset wins, and of one offset's two
+/// positions the downstream one does. At the end of a line that wraps, the position is upstream,
+/// because only that position puts its caret on the line. No position falls inside a formula, and a
+/// point over a formula gives the nearer of the formula's outer edges that its line holds, or the
+/// formula's start when the line holds neither. A display list without lines gives offset 0,
+/// downstream.
+///
+/// The call returns `RMD_INVALID_ARGUMENT` when `display_list` or `out_position` is null, and
+/// when a coordinate of the point is not a number. It borrows `display_list` only while it runs.
+/// A panic leaves `*out_position` at offset 0, downstream.
+///
+/// # Safety
+///
+/// `display_list` is null or a display list from `rmd_display_list_create` that is not being
+/// freed. `out_position` is null or points to aligned storage for a text position, which may be
+/// uninitialized and which nothing else reads or writes during the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_display_list_closest_position(
+    display_list: Option<&RmdDisplayList>,
+    point: RmdPoint,
+    out_position: Option<&mut MaybeUninit<RmdTextPosition>>,
+) -> RmdStatus {
+    guarded(RMD_PANIC, || {
+        let out_position = clear(out_position, RmdTextPosition::default());
+        let (Some(display_list), Some(out_position)) = (display_list, out_position) else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        if point.x.is_nan() || point.y.is_nan() {
+            return RMD_INVALID_ARGUMENT;
+        }
+        panic_if_selected(Function::DisplayListClosestPosition);
+        let point = Point {
+            x: point.x,
+            y: point.y,
+        };
+        if let Some(position) = CheckedLineGroups::new(display_list)
+            .geometry()
+            .closest_position(point)
+        {
+            *out_position = RmdTextPosition {
+                offset: position.offset,
+                affinity: match position.affinity {
+                    Affinity::Downstream => RMD_AFFINITY_DOWNSTREAM,
+                    Affinity::Upstream => RMD_AFFINITY_UPSTREAM,
+                },
+            };
+        }
+        RMD_OK
+    })
+}
+
+/// Returns the caret of a text position, a rectangle 0 points wide that crosses its line's band
+/// and ink.
+///
+/// An offset inside a grapheme cluster or a formula means the start of the cluster or the formula,
+/// and an offset past the end of the text means its end. The offset after a character that ends a
+/// line, such as a line feed, has its caret only at the start of the next line, whatever its
+/// affinity. A display list without lines gives a rectangle of zeros.
+///
+/// The call returns `RMD_INVALID_ARGUMENT` when `display_list` or `out_rect` is null, and when
+/// the position's affinity is not one of the `RMD_AFFINITY` values. It borrows `display_list`
+/// only while it runs. A panic leaves `*out_rect` at zeros.
+///
+/// # Safety
+///
+/// `display_list` is null or a display list from `rmd_display_list_create` that is not being
+/// freed. `out_rect` is null or points to aligned storage for a rectangle, which may be
+/// uninitialized and which nothing else reads or writes during the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_display_list_caret_rect(
+    display_list: Option<&RmdDisplayList>,
+    position: RmdTextPosition,
+    out_rect: Option<&mut MaybeUninit<RmdRect>>,
+) -> RmdStatus {
+    guarded(RMD_PANIC, || {
+        let out_rect = clear(out_rect, RmdRect::default());
+        let (Some(display_list), Some(out_rect)) = (display_list, out_rect) else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        let affinity = match position.affinity {
+            RMD_AFFINITY_DOWNSTREAM => Affinity::Downstream,
+            RMD_AFFINITY_UPSTREAM => Affinity::Upstream,
+            _ => return RMD_INVALID_ARGUMENT,
+        };
+        panic_if_selected(Function::DisplayListCaretRect);
+        let position = Position {
+            offset: position.offset,
+            affinity,
+        };
+        if let Some(rect) = CheckedLineGroups::new(display_list)
+            .geometry()
+            .caret_rect(position)
+        {
+            *out_rect = RmdRect::from(rect);
+        }
+        RMD_OK
+    })
+}
+
+/// Finds the rectangles that a selection of the text from `start` to `end` covers.
+///
+/// `start` and `end` are offsets in UTF-16 code units, and an offset past the end of the text means
+/// its end. An end inside a grapheme cluster moves to the cluster's start, and a selection that
+/// holds part of a formula holds all of it. Each rectangle covers the selected grapheme clusters of
+/// one line that lie side by side, run in one direction and follow one another in the text, across
+/// the line's band. A grapheme cluster that a negative advance puts inside the rectangle before it,
+/// or whose end edge it puts before its start edge, takes a rectangle of its own. The rectangles
+/// come line by line in the order of the text, and from left to right on each line. Only the lines
+/// whose bands meet `visible` and the lines that hold the start and the end give rectangles, so a
+/// selection of a long paragraph costs no more than the lines near `visible`. When the selection
+/// goes on past the end of a line, or holds the character that ends it, such as a line feed, it
+/// runs on to the width that the paragraph was laid out at, or to the left edge on a right-to-left
+/// line, unless that width is infinite. It does so in the rectangle at the line's end, or in a
+/// rectangle of its own when text that it leaves out or text in the other direction lies at the
+/// line's end. An empty selection gives no rectangles.
+///
+/// The call writes up to `capacity` rectangles to `out_rects` and sets `*out_count` to the number
+/// of rectangles that the selection has, which can exceed `capacity`. A caller whose array was
+/// too small calls again with a larger one. `out_rects` may be null when `capacity` is 0.
+///
+/// The call returns `RMD_INVALID_ARGUMENT` when `display_list` or `out_count` is null, when
+/// `out_rects` is null with a nonzero capacity, when `start` exceeds `end`, and when a value of
+/// `visible` is not a number. It borrows `display_list` only while it runs. A panic leaves
+/// `*out_count` at 0.
+///
+/// # Safety
+///
+/// `display_list` is null or a display list from `rmd_display_list_create` that is not being
+/// freed. `out_rects` points to `capacity` writable selection rectangles unless `capacity` is 0,
+/// and they may be uninitialized. `out_count` is null or points to aligned storage for a
+/// `size_t`, which may be uninitialized. The outputs do not overlap, and nothing else reads or
+/// writes them during the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_display_list_selection_rects(
+    display_list: Option<&RmdDisplayList>,
+    start: u32,
+    end: u32,
+    visible: RmdRect,
+    out_rects: *mut RmdSelectionRect,
+    capacity: usize,
+    out_count: Option<&mut MaybeUninit<usize>>,
+) -> RmdStatus {
+    guarded(RMD_PANIC, || {
+        let out_count = clear(out_count, 0);
+        // SAFETY: The caller guarantees that `out_rects` points to `capacity` writable values
+        // that nothing else uses during the call, unless `capacity` is 0, and `outputs` checks
+        // the null pointer.
+        let out_rects = unsafe { outputs(out_rects, capacity) };
+        let (Some(display_list), Some(out_rects), Some(out_count)) =
+            (display_list, out_rects, out_count)
+        else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        let Some(visible) = visible_area(visible).filter(|_| start <= end) else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        panic_if_selected(Function::DisplayListSelectionRects);
+        let mut rects = Vec::new();
+        CheckedLineGroups::new(display_list)
+            .geometry()
+            .selection_rects(start..end, visible, &mut rects);
+        let rects = rects.into_iter().map(|part| RmdSelectionRect {
+            rect: RmdRect::from(part.rect),
+            direction: match part.direction {
+                WritingDirection::LeftToRight => RMD_WRITING_DIRECTION_LEFT_TO_RIGHT,
+                WritingDirection::RightToLeft => RMD_WRITING_DIRECTION_RIGHT_TO_LEFT,
+            },
+            contains_start: part.contains_start,
+            contains_end: part.contains_end,
+        });
+        *out_count = write(rects, out_rects);
+        RMD_OK
+    })
+}
+
+/// Finds one rectangle for each line that the text from `start` to `end` reaches.
+///
+/// `start` and `end` are offsets in UTF-16 code units, and an offset past the end of the text
+/// means its end. An end inside a grapheme cluster moves to the cluster's start, and text that
+/// holds part of a formula holds all of it. A rectangle spans the text's grapheme clusters on its
+/// line from the leftmost to the rightmost and crosses the line's band and ink, so it can frame a
+/// link or an accessibility element. Only the lines whose bands meet `visible` give rectangles, in
+/// the order of the text. Empty text gives no rectangles.
+///
+/// The call writes up to `capacity` rectangles to `out_rects` and sets `*out_count` to the number
+/// of rectangles that the text has, which can exceed `capacity`. A caller whose array was too
+/// small calls again with a larger one. `out_rects` may be null when `capacity` is 0.
+///
+/// The call returns `RMD_INVALID_ARGUMENT` when `display_list` or `out_count` is null, when
+/// `out_rects` is null with a nonzero capacity, when `start` exceeds `end`, and when a value of
+/// `visible` is not a number. It borrows `display_list` only while it runs. A panic leaves
+/// `*out_count` at 0.
+///
+/// # Safety
+///
+/// `display_list` is null or a display list from `rmd_display_list_create` that is not being
+/// freed. `out_rects` points to `capacity` writable rectangles unless `capacity` is 0, and they
+/// may be uninitialized. `out_count` is null or points to aligned storage for a `size_t`, which
+/// may be uninitialized. The outputs do not overlap, and nothing else reads or writes them during
+/// the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_display_list_line_rects(
+    display_list: Option<&RmdDisplayList>,
+    start: u32,
+    end: u32,
+    visible: RmdRect,
+    out_rects: *mut RmdRect,
+    capacity: usize,
+    out_count: Option<&mut MaybeUninit<usize>>,
+) -> RmdStatus {
+    guarded(RMD_PANIC, || {
+        let out_count = clear(out_count, 0);
+        // SAFETY: The caller guarantees that `out_rects` points to `capacity` writable values
+        // that nothing else uses during the call, unless `capacity` is 0, and `outputs` checks
+        // the null pointer.
+        let out_rects = unsafe { outputs(out_rects, capacity) };
+        let (Some(display_list), Some(out_rects), Some(out_count)) =
+            (display_list, out_rects, out_count)
+        else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        let Some(visible) = visible_area(visible).filter(|_| start <= end) else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        panic_if_selected(Function::DisplayListLineRects);
+        let mut rects = Vec::new();
+        CheckedLineGroups::new(display_list)
+            .geometry()
+            .line_rects(start..end, visible, &mut rects);
+        *out_count = write(rects.into_iter().map(RmdRect::from), out_rects);
+        RMD_OK
+    })
+}
+
 /// Frees a display list and sets the caller's pointer to null.
 ///
 /// The call takes ownership of the display list that `*display_list` holds, and the pointer is
@@ -728,6 +1181,41 @@ pub unsafe extern "C" fn rmd_display_list_free(
     })
 }
 
+impl From<Rect> for RmdRect {
+    fn from(rect: Rect) -> Self {
+        Self {
+            x: rect.x,
+            y: rect.y,
+            width: rect.width,
+            height: rect.height,
+        }
+    }
+}
+
+/// Returns the area that a rectangle query looks at, or `None` when a value is not a number.
+fn visible_area(rect: RmdRect) -> Option<Rect> {
+    let values = [rect.x, rect.y, rect.width, rect.height];
+    if values.iter().any(|value| value.is_nan()) {
+        return None;
+    }
+    Some(Rect {
+        x: rect.x,
+        y: rect.y,
+        width: rect.width,
+        height: rect.height,
+    })
+}
+
+/// Writes values into an export's output array until either runs out, and returns how many
+/// values there were.
+fn write<T>(values: impl ExactSizeIterator<Item = T>, out: &mut [MaybeUninit<T>]) -> usize {
+    let count = values.len();
+    for (slot, value) in out.iter_mut().zip(values) {
+        slot.write(value);
+    }
+    count
+}
+
 impl RmdFontState {
     /// Lays out a paragraph with a typesetter from the pool, which goes back to the pool when the
     /// layout ends without a panic and [`Self::give_back`] keeps it.
@@ -745,7 +1233,31 @@ impl RmdFontState {
             .pop()
             .unwrap_or_default();
         let mut contents = Vec::new();
-        let laid_out = typesetter.lay_out(text, runs, &fonts, style, &mut contents);
+        let provider = self
+            .fallback_provider
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .filter(|provider| provider.fallback_font.is_some() || provider.cascade_font.is_some());
+        let laid_out = match &provider {
+            Some(provider) => {
+                let mut fonts = ProviderFonts {
+                    state: self,
+                    provider,
+                    fonts,
+                };
+                let answers = &provider.answers;
+                typesetter.lay_out_with_fallback(
+                    text,
+                    runs,
+                    &mut fonts,
+                    answers,
+                    style,
+                    &mut contents,
+                )
+            }
+            None => typesetter.lay_out(text, runs, &fonts, style, &mut contents),
+        };
         self.give_back(typesetter, text.len());
         laid_out.map_err(|error| match error {
             typesetter::Error::TextTooLong
@@ -755,10 +1267,19 @@ impl RmdFontState {
         })?;
         let line_groups = contents
             .iter()
-            .map(|line_group| line_group.to_bytes().map(|bytes| LineGroup::new(&bytes)))
+            .zip(geometry::extents(&contents))
+            .map(|(line_group, extent)| {
+                line_group
+                    .to_bytes()
+                    .map(|bytes| LineGroup::new(&bytes, extent, &line_group.pen_positions))
+            })
             .collect::<Result<_, _>>()
             .map_err(|_| RMD_LAYOUT_FAILED)?;
-        Ok(RmdDisplayList { line_groups })
+        Ok(RmdDisplayList {
+            line_groups,
+            text: text.encode_utf16().collect(),
+            width: style.width,
+        })
     }
 
     /// Puts a typesetter that laid out `len` bytes back in the pool, or drops it, outside the
@@ -864,55 +1385,129 @@ impl Drop for Source {
     }
 }
 
-/// A host's fallback provider, which owns its context and releases it when it is dropped.
+/// A host's fallback provider, which owns its context and releases it when it is dropped, with
+/// the fonts that layouts settled on from its answers.
 ///
 /// The state holds it in an [`Arc`], so a layout that clones the `Arc` keeps the context alive
 /// after the state replaces the provider, and the context is released after the last clone goes.
 #[derive(Debug)]
-struct FallbackProvider {
+struct Provider {
     context: *mut c_void,
-    #[expect(
-        dead_code,
-        reason = "layout calls the provider in a later version of the core"
-    )]
     fallback_font: RmdFallbackFontCallback,
-    #[expect(
-        dead_code,
-        reason = "layout calls the provider in a later version of the core"
-    )]
     cascade_font: RmdCascadeFontCallback,
     release_context: RmdReleaseCallback,
+    answers: FallbackCache,
 }
 
 // SAFETY: `rmd_font_state_set_fallback_provider` requires the provider's callbacks to work from
 // any thread and at the same time on several threads, and its context to stay valid until
 // `release_context`.
-unsafe impl Send for FallbackProvider {}
+unsafe impl Send for Provider {}
 
 // SAFETY: As above. The core never writes through the context, it only passes it to the callbacks.
-unsafe impl Sync for FallbackProvider {}
+unsafe impl Sync for Provider {}
 
-impl FallbackProvider {
+impl Provider {
     /// Takes ownership of a provider's context.
     ///
     /// # Safety
     ///
     /// The provider's callbacks keep the promises that `RmdFallbackProvider` describes, and
     /// nothing else releases its context.
-    const unsafe fn adopt(provider: &RmdFallbackProvider) -> Self {
+    unsafe fn adopt(provider: &RmdFallbackProvider) -> Self {
         Self {
             context: provider.context,
             fallback_font: provider.fallback_font,
             cascade_font: provider.cascade_font,
             release_context: provider.release_context,
+            answers: FallbackCache::new(),
         }
     }
 }
 
-impl Drop for FallbackProvider {
+impl Drop for Provider {
     fn drop(&mut self) {
         // SAFETY: The provider owns its context, and this is the only place that releases it.
         unsafe { Source::release(self.release_context, self.context) };
+    }
+}
+
+/// The fonts of one layout with a host's fallback provider.
+///
+/// The provider's callbacks can add fonts to the state, so the layout takes the state's fonts
+/// again after each call, and it holds no lock and no reference into the state while one runs.
+struct ProviderFonts<'a> {
+    state: &'a RmdFontState,
+    provider: &'a Provider,
+    fonts: Arc<Vec<FontInstance>>,
+}
+
+impl ProviderFonts<'_> {
+    /// Returns the font that a callback wrote to `font` when it returned true, after taking the
+    /// state's fonts again.
+    fn answer(&mut self, found: bool, font: u16) -> Option<u16> {
+        self.refresh_fonts();
+        found.then_some(font)
+    }
+}
+
+impl FallbackProvider for ProviderFonts<'_> {
+    fn fonts(&self) -> &[FontInstance] {
+        &self.fonts
+    }
+
+    fn refresh_fonts(&mut self) {
+        self.fonts = Arc::clone(
+            &self
+                .state
+                .fonts
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+    }
+
+    fn fallback_font(&mut self, base: u16, language: Option<&str>, cluster: &str) -> Option<u16> {
+        let callback = self.provider.fallback_font?;
+        let (language, language_len) = language.map_or((ptr::null(), 0), |language| {
+            (language.as_ptr(), language.len())
+        });
+        let mut font = 0;
+        // SAFETY: `rmd_font_state_set_fallback_provider` requires the callback to keep the
+        // promises of `RmdFallbackFontCallback`, and the context stays valid while the provider
+        // lives. The language and the cluster are readable UTF-8 of the lengths given, and `font`
+        // is a `u16` set to 0, all valid until the call returns. No lock of the state is held.
+        let found = unsafe {
+            callback(
+                self.provider.context,
+                base,
+                language,
+                language_len,
+                cluster.as_ptr(),
+                cluster.len(),
+                &raw mut font,
+            )
+        };
+        self.answer(found, font)
+    }
+
+    fn cascade_font(&mut self, base: u16, language: Option<&str>, position: usize) -> Option<u16> {
+        let callback = self.provider.cascade_font?;
+        let (language, language_len) = language.map_or((ptr::null(), 0), |language| {
+            (language.as_ptr(), language.len())
+        });
+        let mut font = 0;
+        // SAFETY: As in `fallback_font`, for the promises of `RmdCascadeFontCallback`.
+        let found = unsafe {
+            callback(
+                self.provider.context,
+                base,
+                language,
+                language_len,
+                position,
+                &raw mut font,
+            )
+        };
+        self.answer(found, font)
     }
 }
 
@@ -967,4 +1562,24 @@ unsafe fn values<'a, T>(values: *const T, count: usize) -> Option<&'a [T]> {
     // SAFETY: The caller guarantees that `values` points to `count` readable values, and it is
     // not null.
     Some(unsafe { std::slice::from_raw_parts(values, count) })
+}
+
+/// Returns the array that an export writes up to `capacity` values to, or `None` for a null
+/// pointer with a nonzero capacity.
+///
+/// # Safety
+///
+/// `values` points to `capacity` writable values, which may be uninitialized and which nothing
+/// else reads or writes during the call, unless `capacity` is 0.
+unsafe fn outputs<'a, T>(values: *mut T, capacity: usize) -> Option<&'a mut [MaybeUninit<T>]> {
+    if capacity == 0 {
+        return Some(&mut []);
+    }
+    if values.is_null() {
+        return None;
+    }
+    // SAFETY: The caller guarantees that `values` points to `capacity` writable values that
+    // nothing else uses during the call, and it is not null. `MaybeUninit<T>` has the layout of
+    // `T`.
+    Some(unsafe { std::slice::from_raw_parts_mut(values.cast(), capacity) })
 }

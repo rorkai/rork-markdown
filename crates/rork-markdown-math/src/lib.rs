@@ -26,7 +26,7 @@
 //!     })
 //!     .collect();
 //! assert_eq!(classes, [Class::Ord, Class::Bin, Class::Ord]);
-//! assert!(formula.to_mathml()?.contains("<mfrac>"));
+//! assert!(formula.to_mathml()?.contains("<mfrac"));
 //! # Ok::<(), rork_markdown_math::LimitError>(())
 //! ```
 
@@ -48,7 +48,7 @@ pub use limits::{Limit, LimitError};
 pub use list::{
     Accent, Alignment, AlignmentKind, Atom, BigDelimiter, Column, ColumnAlignment, Delimited,
     Dimension, Fraction, Item, ItemKind, Limits, MathList, Nucleus, Phantom, PhantomDimensions,
-    Position, Radical, Row, Style, Symbol, Tag, Text, TextRun, Unit,
+    Position, Radical, Row, Rule, Style, Symbol, Tag, Text, TextRun, Unit,
 };
 pub use spoken::Spoken;
 pub use variant::Variant;

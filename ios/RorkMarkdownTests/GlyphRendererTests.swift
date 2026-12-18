@@ -1,10 +1,12 @@
 import CoreText
+import CryptoKit
+import Foundation
 import Metal
 import RorkMarkdown
 import Testing
 import UIKit
 
-@MainActor
+@TextRenderActor
 @Test(
     "Metal draws each glyph with exactly the pixels of its bitmap at its origin pixel, twice in a row",
     arguments: [CGFloat(2), CGFloat(3)]
@@ -42,7 +44,7 @@ func metalDrawsTheRasterizedPixels(scale: CGFloat) async throws {
     }
 }
 
-@MainActor
+@TextRenderActor
 @Test("Metal scales each glyph by its run's opacity and clamps wide colors to sRGB, within a level")
 func metalDrawsTranslucentGlyphs() async throws {
     let device = try #require(MTLCreateSystemDefaultDevice())
@@ -75,7 +77,7 @@ func metalDrawsTranslucentGlyphs() async throws {
     #expect(largestDifference(drawn, expected) <= 1)
 }
 
-@MainActor
+@TextRenderActor
 @Test("A later glyph draws over an earlier one on another atlas page, whichever page came first")
 func laterGlyphsDrawOverEarlierOnes() async throws {
     let device = try #require(MTLCreateSystemDefaultDevice())
@@ -100,7 +102,7 @@ func laterGlyphsDrawOverEarlierOnes() async throws {
     #expect(largestDifference(drawnReversed, reversed) <= 1)
 }
 
-@MainActor
+@TextRenderActor
 @Test(
     "Glyphs draw their pixels in a pass with depth and stencil attachments whatever cull mode, fill mode and depth and stencil tests the encoder had"
 )
@@ -139,7 +141,7 @@ func glyphsDrawWhateverStateTheEncoderHad() async throws {
     #expect(different == 0, "\(different) of \(drawn.count) bytes differ")
 }
 
-@MainActor
+@TextRenderActor
 @Test(
     "A large frame's vertex buffer is released once its frame completes if the next frame draws nothing"
 )
@@ -170,20 +172,20 @@ func largeVertexBuffersAreReleasedWhenTheirFramesComplete() async throws {
     for commandBuffer in commandBuffers {
         commitAndWait(commandBuffer)
     }
-    await runJobsEnqueuedOnMainActor()
+    await runJobsEnqueuedOnRenderActor()
     #expect(renderer.vertexBufferAllocatedSize == 0)
 }
 
-/// Returns once the main actor has run every job that was enqueued on it before the call.
+/// Returns once the render actor has run every job that was enqueued on it before the call.
 ///
-/// The main actor's executor is the main dispatch queue, which runs jobs in the order they are
+/// The render actor's executor is a serial dispatch queue, which runs jobs in the order they are
 /// enqueued. A task that this function enqueues therefore runs after them.
-@MainActor
-private func runJobsEnqueuedOnMainActor() async {
-    await Task { @MainActor in }.value
+@TextRenderActor
+private func runJobsEnqueuedOnRenderActor() async {
+    await Task { @TextRenderActor in }.value
 }
 
-@MainActor
+@TextRenderActor
 @Test("A frame's command buffer keeps the renderer and its vertex buffer alive until it completes")
 func commandBuffersKeepTheRendererAlive() async throws {
     let device = try #require(MTLCreateSystemDefaultDevice())
@@ -224,9 +226,9 @@ private func commitAndWait(_ commandBuffer: any MTLCommandBuffer) {
     commandBuffer.waitUntilCompleted()
 }
 
-@MainActor
+@TextRenderActor
 @Test(
-    "Frames that the main actor renders one after another without yielding keep at most three vertex buffers"
+    "Frames that the render actor renders one after another without yielding keep at most three vertex buffers"
 )
 func framesRenderedWithoutYieldingReuseVertexBuffers() async throws {
     let device = try #require(MTLCreateSystemDefaultDevice())
@@ -255,7 +257,7 @@ private func largestDifference(_ drawn: [UInt8], _ expected: [UInt8]) -> Int {
     zip(drawn, expected).map { abs(Int($0) - Int($1)) }.max() ?? 0
 }
 
-@MainActor
+@TextRenderActor
 private func makeRenderer(
     on device: any MTLDevice,
     pageSide: Int = 512,
@@ -283,7 +285,7 @@ private func glyphs(of text: String, in font: UIFont) -> [CGGlyph] {
 }
 
 /// A transparent BGRA canvas that a renderer draws into and that the expected pixels fill.
-@MainActor
+@TextRenderActor
 private struct RenderCanvas {
     let size: CGSize
     let scale: CGFloat
@@ -452,4 +454,19 @@ private struct RenderCanvas {
         }
         return pixels
     }
+}
+
+@Test("The compiled glyph shaders come from the current source and load on this device")
+func compiledShadersMatchTheirSource() throws {
+    let device = try #require(MTLCreateSystemDefaultDevice())
+    let digest = SHA256.hash(data: Data(GlyphShaders.source.utf8))
+        .map { String(format: "%02x", $0) }
+        .joined()
+    #expect(digest == GlyphShaders.librarySourceDigest)
+    #if !targetEnvironment(macCatalyst)
+        let library = try #require(GlyphShaders.compiledLibrary(device: device))
+        #expect(
+            Set(library.functionNames) == ["glyphVertex", "glyphFragment", "rectangleFragment"]
+        )
+    #endif
 }

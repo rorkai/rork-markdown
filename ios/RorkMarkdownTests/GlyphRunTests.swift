@@ -3,7 +3,7 @@ import RorkMarkdown
 import Testing
 import UIKit
 
-@MainActor
+@TextRenderActor
 @Test("The glyph renderer draws the runs and rectangles of each sample as TextKit draws the block")
 func glyphRendererDrawsBlocksLikeTextKit() async throws {
     let device = try #require(MTLCreateSystemDefaultDevice())
@@ -163,7 +163,55 @@ func blocksThatRunsCannotDrawFallBack() throws {
             sample.layouts(style: style).allSatisfy { !$0.isDrawableFromRuns },
             "\(sample.name)"
         )
+        #expect(
+            sample.layouts(style: style).allSatisfy {
+                $0.prepareGlyphRuns()
+                return !$0.isDrawableFromRuns
+            },
+            "\(sample.name) with prepared runs"
+        )
     }
+}
+
+@Test(
+    "Runs that the layout prepares in one pass equal the runs and rectangles that it builds for each request"
+)
+func preparedRunsMatchRunsBuiltForEachRequest() throws {
+    let style = LayoutStyle.standard(for: .standard)
+    var compared = 0
+    for sample in try LayoutSamples.all() + drawingSamples {
+        for (built, prepared) in zip(sample.layouts(style: style), sample.layouts(style: style)) {
+            prepared.prepareGlyphRuns()
+            #expect(prepared.isDrawableFromRuns == built.isDrawableFromRuns, "\(sample.name)")
+            guard built.isDrawableFromRuns else {
+                continue
+            }
+            let count = built.lines.count
+            for lines in [0..<count, 1..<max(1, count - 1), max(0, count - 1)..<count + 2] {
+                let builtRuns = built.glyphRuns(lines: lines)
+                let preparedRuns = prepared.glyphRuns(lines: lines)
+                #expect(
+                    builtRuns.count == preparedRuns.count
+                        && zip(builtRuns, preparedRuns).allSatisfy {
+                            $0.font == $1.font && $0.glyphs == $1.glyphs
+                                && $0.positions == $1.positions && $0.color == $1.color
+                        },
+                    "\(sample.name), lines \(lines)"
+                )
+                let builtRectangles = built.rectangles(lines: lines)
+                let preparedRectangles = prepared.rectangles(lines: lines)
+                #expect(
+                    builtRectangles.count == preparedRectangles.count
+                        && zip(builtRectangles, preparedRectangles).allSatisfy {
+                            $0.kind == $1.kind && $0.frame == $1.frame && $0.color == $1.color
+                        },
+                    "\(sample.name), lines \(lines)"
+                )
+            }
+            compared += 1
+        }
+    }
+    #expect(compared > 60)
 }
 
 /// Returns the number of pixels in the largest group of adjacent pixels that each differ by more
@@ -305,7 +353,7 @@ private let drawingSamples: [LayoutSample] = {
 
 /// Draws runs and rectangles at the scale of ``InkCanvas`` and returns premultiplied RGBA
 /// pixels from the top row down.
-@MainActor
+@TextRenderActor
 private func drawRGBA(
     _ runs: [GlyphRun],
     rectangles: [TextRectangle],

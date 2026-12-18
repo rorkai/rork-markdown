@@ -96,3 +96,188 @@ $\not V^2$
 ${V}_n$
 $a^{}c$
 $V_n$
+$\frac{a}{c}$
+$$\frac{a}{c}$$
+$\frac{a+c}{m}$
+$$\frac{a+c}{m}$$
+$\tfrac{a}{c}$
+$\dfrac{a}{c}$
+$\frac{1}{2}$
+$a^{\frac{1}{2}}$
+$\frac{\frac{a}{c}}{e}$
+$$\frac{a^2}{c_n}$$
+$\frac{a}{c}^2$
+$a \over c$
+$\genfrac{}{}{0pt}{}{a}{c}$
+$$\genfrac{}{}{0pt}{}{a}{c}$$
+$\genfrac{}{}{2pt}{}{a}{c}$
+$\sqrt{a}$
+$$\sqrt{a}$$
+$\sqrt{A}$
+$\sqrt{g}$
+$\sqrt{a+c}$
+$\sqrt{\frac{a}{c}}$
+$$\sqrt{\frac{a}{c}}$$
+$\sqrt[3]{a}$
+$\sqrt[n]{a}$
+$a^{\sqrt{c}}$
+$\sqrt{\sqrt{a}}$
+$\hat{a}$
+$\bar{a}$
+$\vec{a}$
+$\dot{a}$
+$\ddot{a}$
+$\tilde{a}$
+$\check{a}$
+$\breve{a}$
+$\acute{a}$
+$\grave{a}$
+$\mathring{a}$
+$\dddot{a}$
+$\hat{A}$
+$\hat{f}$
+$\dot{i}$
+$\hat{a}^2$
+${\hat{a}}^2$
+$\hat{a}_n$
+$\bar{a+c}$
+$\vec{AL}$
+$\frac{\vec{AB}}{c}$
+$\overline{a}$
+$\overline{A}$
+$\overline{a+c}$
+$\overline{a}^2$
+$\underline{a}$
+$\underline{g}$
+$$\sum_{n=1}^{m} a$$
+$$\sum_{n} a$$
+$$\sum^{m} a$$
+$\sum\limits_{n=1}^{m} a$
+$$\prod_{n} a$$
+$$\int\limits_0^1 a$$
+$$\lim_{n \to \infty} a$$
+$$\max_{n} a$$
+$\overset{a}{=}$
+$\overset{1}{V}$
+$\underset{a}{=}$
+$\stackrel{a}{=}$
+$$\bigcup_{n} A$$
+$\left( a \right)$
+$\left( \frac{a}{b} \right)$
+$$\left( \frac{a}{b} \right)$$
+$$\left[ \frac{\frac{a}{b}}{c} \right]$$
+$$\left\{ \frac{\frac{\frac{a}{b}}{c}}{d} \right\}$$
+$$\left( \frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f} \right)$$
+$\left. \frac{a}{b} \right|$
+$\left( a \middle| b \right)$
+$$\left\langle \frac{a}{b} \middle| c \right\rangle$$
+$\left( a \right)^2$
+$\left( a, \right)$
+$\left( \scriptstyle a \middle| b \right)$
+$\bigl( a \bigr)$
+$\Bigl[ a \Bigr]$
+$\biggl\{ a \biggr\}$
+$\Biggl( a \Biggr)$
+$\big| a$
+$\binom{n}{k}$
+$$\binom{n}{k}$$
+$\dbinom{n}{k}$
+$$\sqrt{\frac{\frac{\frac{a}{b}}{c}}{d}}$$
+$$\sqrt{\frac{\frac{\frac{\frac{\frac{a}{b}}{c}}{d}}{e}}{f}}$$
+$\widehat{ab}$
+$\widehat{abcdef}$
+$\widetilde{xyz}$
+$\widecheck{ab}$
+$\widehat{x}^2$
+$\overrightarrow{AB}$
+$\overrightarrow{ABCDEFGH}$
+$\frac{\overrightarrow{AB}}{c}$
+$\overleftarrow{AB}$
+$\overleftrightarrow{AB}$
+$\overleftrightarrow{x}$
+$\Overrightarrow{GH}$
+$\underrightarrow{AB}$
+$\underleftarrow{x}$
+$\underleftrightarrow{AB}$
+$\utilde{AB}$
+$\utilde{f}^i$
+$\utilde{i}$
+$\overbrace{a+b+c}$
+$\overbrace{SCCA}$
+$$\overbrace{a+b+c}^{n}$$
+$$\underbrace{a+b+c}_{n}$$
+$a \xrightarrow{n} b$
+$a \xrightarrow[m]{n} b$
+$a \xleftarrow{a+c} b$
+$a \xrightarrow{} b$
+$$a \xRightarrow{n} b$$
+$a \xmapsto{n} b$
+$$\begin{matrix} a & b \\ c & d \end{matrix}$$
+$\begin{pmatrix} 1 & 0 \\ 0 & 1 \end{pmatrix}$
+$$\begin{bmatrix} a & b & c \\ d & e & f \end{bmatrix}$$
+$x^{\begin{matrix} a \\ b \end{matrix}}$
+$\begin{smallmatrix} a & b \\ c & d \end{smallmatrix}$
+$\left( \begin{smallmatrix} 1 & x \\ y & 2 \end{smallmatrix} \right)$
+$\begin{smallmatrix} y \\ x \end{smallmatrix}$
+$$\begin{array}{c|c} a & b \\ \hline c & d \end{array}$$
+$$\begin{array}{|l|r|} \hline a & bb \\ \hline\hline ccc & d \\ \hline \end{array}$$
+$$\begin{array}{c||c} x & y \end{array}$$
+$\begin{array}{c|c|} a & b \\ c \end{array}$
+$$f(x) = \begin{cases} 0 & x < 0 \\ 1 & x \ge 0 \end{cases}$$
+$$\begin{aligned} a &= b + c \\ &= d \end{aligned}$$
+$$\begin{aligned} a &= b & c &= d \\ e &= \frac{f}{g} & h &= i \end{aligned}$$
+$$\begin{alignedat}{2} a &= b & c &= d \end{alignedat}$$
+$$\begin{gathered} a + b \\ c \end{gathered}$$
+$$\begin{gathered} a \\ \hline b \end{gathered}$$
+$\left( \begin{gathered} x \\ y \\ z \end{gathered} \right)$
+$\boxed{x^2}$
+$$\boxed{\frac{a}{b}}$$
+$$\begin{dcases} \frac{1}{2} & n = 0 \\ \frac{1}{n} & n > 0 \end{dcases}$$
+$\begin{rcases} a & b \\ c \end{rcases}$
+$\begin{rcases} a \\ b \end{rcases}$
+$$\begin{equation*} \frac{1}{2} \end{equation*}$$
+$\begin{matrix} a \\[1em] b \end{matrix}$
+$\begin{matrix} \vphantom{\dfrac{1}{2}} a \\[0.1em] b \end{matrix}$
+$\begin{aligned} a &= b \\[1ex] c &= d \end{aligned}$
+$\begin{matrix} a \\[-0.5em] b \end{matrix}$
+$$a \\[0.5em] b$$
+$\begin{array}{|c|} a \\[0.4em] \hline b \end{array}$
+$\begin{gathered} a \\[-0.2em] b \end{gathered}$
+$\begin{gathered} a \\[-0.5em] b \end{gathered}$
+$\begin{cases} a & b \\[0.5em] c & d \end{cases}$
+$\begin{smallmatrix} a \\[0.3em] b \end{smallmatrix}$
+$\begin{pmatrix} \dfrac{1}{2} \\[-0.3em] \end{pmatrix}$
+$\begin{array}{c:c} a & b \\ \hdashline c & d \end{array}$
+$\begin{array}{:c|c:} \hdashline a & b \\ \hline c & d \\ \hdashline \end{array}$
+$\begin{array}{c} \hdashline 1 + 2 + 3 + 4 + 5 \\ \hdashline \end{array}$
+$\begin{array}{:c:} \dfrac{\dfrac{1}{2}}{\dfrac{3}{4}} \\ 5 \end{array}$
+$\begin{array}{c:c} a & b \\[1em] c & d \end{array}$
+$\begin{pmatrix} a & b \\ \hline c & d \end{pmatrix}$
+$\begin{matrix} \hline a \\ b \\ \hline \end{matrix}$
+$\begin{bmatrix} \hdashline x & y \\ \hline\hline z & w \\ \hdashline \end{bmatrix}$
+$x^{\begin{matrix} \hline a \end{matrix}}$
+$\begin{cases} \begin{pmatrix} a \\ b \end{pmatrix} & x \\ y & z \end{cases}$
+$\begin{cases} \begin{array}{|c|} a \\ \hline b \end{array} & x \end{cases}$
+$\begin{cases} \begin{matrix} a \\[0.5em] b \end{matrix} & x \end{cases}$
+$x \text{ if } y$
+$$f(x) = 0 \text{ when } x < 0$$
+$x^{\text{max}}$
+$x^{y^{\text{max}}}$
+$\frac{\text{rise}}{\text{run}}$
+$\text{\textbf{bold} and \textit{italic} and \textbf{\textit{both}}}$
+$\text{area $= \pi r^2$ here}$
+$\text{Привет, мир}$
+$\text{a~b\quad c}$
+$\text{one \foo two}$
+$x^{y^{\mathrm{max}}}$
+$Ա + Բ = Գ$
+$x^{Ա} + y_{Բ}$
+$\frac{Ա}{Բ}$
+$\operatorname{sinԱ} x$
+$\hat{Ա}$
+$\sqrt{Ա}$
+$\text{Ա and x}$
+$\Ա + x$
+$a_1 + a_2 + \dots + a_n$
+$x_1, x_2, \dots, x_n$
+$x_1 \le \dots \le x_n$

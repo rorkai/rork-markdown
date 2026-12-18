@@ -60,6 +60,7 @@ $\begin{Bmatrix} p & q \end{Bmatrix} \begin{vmatrix} a & b \\ c & d \end{vmatrix
 $\left( \begin{smallmatrix} a & b \\ c & d \end{smallmatrix} \right)$
 $|x| = \begin{cases} x & \text{if } x \ge 0 \\ -x & \text{otherwise} \end{cases}$
 $\begin{dcases} \frac{1}{2} & n = 0 \\ \frac{1}{n} & n > 0 \end{dcases} + \begin{rcases} a & b \\ c & d \end{rcases}$
+$$\begin{drcases} \frac{1}{2} & n = 0 \\ 0 & n > 0 \end{drcases}$$
 $\begin{array}{l|c|r} \hline a & b & c \\ \hline d & e & f \\ \hdashline \end{array}$
 $\begin{array}{||cc||} 1 & 2 \\ 3 & 4 \end{array}$
 $\begin{aligned} f(x) &= (x + 1)^2 \\ &= x^2 + 2x + 1 \end{aligned}$
@@ -144,3 +145,4 @@ $x \lrcorner x \rVert x \rangle x \rbrace x \rbrack x \rceil x \rfloor x \rgroup
 $x \rvert x \urcorner x \}$
 $a \cdotp b a \colon b a \ldotp b$
 $a \cdots b a \ddots b a \dots b a \dotsb b a \dotsc b a \dotsi b a \dotsm b a \dotso b a \ldots b a \mathellipsis b$
+$$\begin{aligned} a &= b \\[2pt] c &= d \\[-1ex] e &= f \end{aligned}$$

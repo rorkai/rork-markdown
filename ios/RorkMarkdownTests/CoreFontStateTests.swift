@@ -19,7 +19,26 @@ struct ShapingSample: CustomTestStringConvertible, Sendable {
                 font: { UIFont.systemFont(ofSize: size) },
                 text: "Quick brown foxes jump over 0123456789 lazy dogs."
             )
+        }
+        + [9, 12, 17, 20, 32, 55].map { (size: CGFloat) in
+            ShapingSample(
+                name: "the emoji font after the system font at \(Int(size)) points",
+                font: {
+                    CTFontCreateForString(
+                        UIFont.systemFont(ofSize: size),
+                        "\u{1F600}" as CFString,
+                        CFRange(location: 0, length: 2)
+                    )
+                },
+                text: "\u{1F44D}\u{1F3FD}\u{1F600}\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"
+                    + "\u{1F1EF}\u{1F1F5}\u{2764}\u{FE0F}"
+            )
         } + [
+            ShapingSample(
+                name: "Apple Color Emoji by name at 17 points",
+                font: { UIFont(name: "AppleColorEmoji", size: 17) ?? .systemFont(ofSize: 17) },
+                text: "\u{1F44D}\u{1F3FD}\u{1F600}\u{2764}\u{FE0F}"
+            ),
             ShapingSample(
                 name: "the bold system font",
                 font: { UIFont.systemFont(ofSize: 17, weight: .bold) },
@@ -423,7 +442,7 @@ private func coreGlyphs(
             CoreFontState.StyleRun(range: 0..<text.utf8.count, fontInstance: instance, textStyle: 0)
         ],
         style: CoreFontState.ParagraphStyle(width: .infinity)
-    )
+    ).lineGroups
     return lineGroups.flatMap { group in
         group.lines.flatMap { line in
             line.runIndices.flatMap { runIndex in
@@ -481,6 +500,30 @@ private func expectCoreShapesLikeCoreText(_ font: CTFont, _ text: String) throws
 )
 func providerShapesLikeCoreText(sample: ShapingSample) throws {
     try expectCoreShapesLikeCoreText(sample.font(), sample.text)
+}
+
+@Test("A face created from the data of the emoji font's file shapes like Core Text")
+func emojiFaceFromItsDataShapesLikeCoreText() throws {
+    let installed = CTFontCreateForString(
+        UIFont.systemFont(ofSize: 17),
+        "\u{1F600}" as CFString,
+        CFRange(location: 0, length: 2)
+    )
+    let name = CTFontCopyPostScriptName(installed) as String
+    let url = try #require(CTFontCopyAttribute(installed, kCTFontURLAttribute) as? URL)
+    let descriptors = try #require(
+        CTFontManagerCreateFontDescriptorsFromData(try Data(contentsOf: url) as CFData)
+            as? [CTFontDescriptor]
+    )
+    let descriptor = try #require(
+        descriptors.first {
+            CTFontDescriptorCopyAttribute($0, kCTFontNameAttribute) as? String == name
+        }
+    )
+    try expectCoreShapesLikeCoreText(
+        CTFontCreateWithFontDescriptor(descriptor, 17, nil),
+        "\u{1F44D}\u{1F3FD}\u{1F600}\u{2764}\u{FE0F}"
+    )
 }
 
 @Test(
@@ -555,10 +598,299 @@ func lineBoxRoundsCoreTextMetrics(name: String, size: CGFloat, d: CGFloat) throw
             CoreFontState.StyleRun(range: 0..<text.utf8.count, fontInstance: instance, textStyle: 0)
         ],
         style: CoreFontState.ParagraphStyle(width: .infinity)
-    )
+    ).lineGroups
     let line = try #require(lineGroups.first?.lines.first)
     let ascent = CTFontGetAscent(font).rounded()
     let height = ascent + CTFontGetDescent(font).rounded() + max(CTFontGetLeading(font), 0)
     #expect(CGFloat(line.baseline - line.top) == ascent)
     #expect(abs(CGFloat(line.height) - height) < 0.001)
+}
+
+/// Text in the system font at 17 points that needs fonts the system font lacks, with an optional
+/// range of UTF-16 code units in the bold system font.
+struct FallbackSample: CustomTestStringConvertible, Sendable {
+    let name: String
+    let text: String
+    var bold: Range<Int>? = nil
+
+    /// The PostScript name of the font that the text is set in, or nil for the system font.
+    var font: String? = nil
+
+    /// The characters that the descriptor of the font limits it to, or nil for a descriptor that
+    /// holds no character set.
+    var characterSet: String? = nil
+
+    /// The PostScript names of the fonts that the descriptor of the font lists as its cascade
+    /// list, or nil for a descriptor that lists none.
+    var cascade: [String]? = nil
+
+    var testDescription: String { name }
+
+    static let all: [FallbackSample] = [
+        FallbackSample(name: "Han after a space", text: "abc 漢字"),
+        FallbackSample(name: "Han after Hangul", text: "한국어漢字"),
+        FallbackSample(name: "an ideographic comma after Hangul", text: "한국어、"),
+        FallbackSample(name: "Han, then Hangul, then Han", text: "漢字한국어漢字"),
+        FallbackSample(name: "Han with a combining acute accent", text: "中\u{301}"),
+        FallbackSample(name: "Han with its second character bold", text: "漢字", bold: 1..<2),
+        FallbackSample(name: "a heart in emoji presentation", text: "❤️"),
+        FallbackSample(name: "a heart in text presentation", text: "❤︎"),
+        FallbackSample(
+            name: "hearts in emoji, then text presentation",
+            text: "❤️❤︎"
+        ),
+        FallbackSample(
+            name: "hearts in text, then emoji presentation",
+            text: "❤︎❤️"
+        ),
+        FallbackSample(name: "a bare heart after a heart in emoji presentation", text: "❤️❤"),
+        FallbackSample(name: "a keycap", text: "1️⃣"),
+        FallbackSample(name: "a flag", text: "🇯🇵"),
+        FallbackSample(name: "a lone regional indicator", text: "🇯"),
+        FallbackSample(name: "an emoji between Latin letters", text: "a😀b"),
+        FallbackSample(name: "Thai", text: "สวัสดีครับ"),
+        FallbackSample(name: "Burmese", text: "မြန်မာစာ"),
+        FallbackSample(name: "Arabic", text: "مرحبا بالعالم"),
+        FallbackSample(name: "Hebrew", text: "שלום עולם"),
+        FallbackSample(name: "Devanagari", text: "नमस्ते"),
+        FallbackSample(name: "a bare heart after an emoji", text: "😀❤"),
+        FallbackSample(name: "a bare sun after an emoji", text: "😀☀"),
+        FallbackSample(name: "a bare heart after a flag", text: "🇯🇵❤"),
+        FallbackSample(name: "a coffee cup after an envelope after an emoji", text: "😀✉☕"),
+        FallbackSample(
+            name: "an envelope after an envelope in text presentation",
+            text: "✉︎✉"
+        ),
+        FallbackSample(name: "a coffee cup in Menlo", text: "☕", font: "Menlo-Regular"),
+        FallbackSample(
+            name: "a coffee cup after an envelope in text presentation after an emoji",
+            text: "😀✉︎☕"
+        ),
+        FallbackSample(name: "Han after Hangul and an emoji", text: "가♨️漢"),
+        FallbackSample(name: "Han after a private use character", text: "\u{E000}你好世界"),
+        FallbackSample(name: "a circled ideograph after Han", text: "漢㊗"),
+        FallbackSample(
+            name: "a smiling face in text presentation in Menlo",
+            text: "☺︎",
+            font: "Menlo-Regular"
+        ),
+        FallbackSample(name: "a bare smiling face in Menlo", text: "☺", font: "Menlo-Regular"),
+        FallbackSample(
+            name: "Han with a combining acute accent in a font with its own cascade list",
+            text: "中\u{301}",
+            font: "HelveticaNeue",
+            cascade: ["PingFangSC-Regular", "HiraMinProN-W6"]
+        ),
+        FallbackSample(
+            name: "a gear in text presentation after a playing card",
+            text: "🂡⚙︎"
+        ),
+        FallbackSample(
+            name: "Han with an ideographic variation selector after kana in Georgia",
+            text: "あ辻\u{E0100}",
+            font: "Georgia"
+        ),
+        FallbackSample(name: "Han with an ideographic variation selector", text: "辻\u{E0100}"),
+        FallbackSample(name: "a letter with a standardized variation selector", text: "A\u{FE00}"),
+        FallbackSample(
+            name: "Han with a variation selector that a later font of the cascade list has",
+            text: "辻\u{E010A}"
+        ),
+        FallbackSample(
+            name: "Han with a variation selector that no font has, in PingFang SC",
+            text: "辻\u{E01EF}",
+            font: "PingFangSC-Regular"
+        ),
+        FallbackSample(
+            name: "Han with an ideographic variation sequence that Hiragino Sans lists",
+            text: "辻\u{E0100}",
+            font: "HiraginoSans-W3"
+        ),
+        FallbackSample(
+            name: "a letter with a combining low line after kana in Georgia",
+            text: "あe\u{332}",
+            font: "Georgia"
+        ),
+        FallbackSample(
+            name: "a letter in Menlo with an empty character set",
+            text: "e",
+            font: "Menlo-Regular",
+            characterSet: ""
+        ),
+        FallbackSample(
+            name: "Han with an ideographic variation selector that the character set leaves out",
+            text: "辻\u{E0100}",
+            font: "HiraginoSans-W3",
+            characterSet: "辻"
+        ),
+        FallbackSample(
+            name: "an emoji with both a text presentation selector and a standardized one",
+            text: "\u{26F3}\u{FE0E}\u{FE00}",
+            font: "AppleColorEmoji"
+        ),
+        FallbackSample(
+            name: "a Hangul filler with a standardized variation selector",
+            text: "\u{115F}\u{FE00}"
+        ),
+        FallbackSample(
+            name: "a symbol in text presentation with a standardized variation selector",
+            text: "\u{2600}\u{FE0E}\u{FE00}",
+            font: "AppleSymbols"
+        ),
+        FallbackSample(
+            name: "an emoji with a standardized variation selector that its font holds",
+            text: "\u{26AA}\u{FE00}",
+            font: "HiraginoSans-W3"
+        ),
+        FallbackSample(
+            name: "a Mongolian free variation selector on its own",
+            text: "\u{180B}"
+        ),
+        FallbackSample(
+            name: "a copyright sign in text presentation",
+            text: "©︎"
+        ),
+        FallbackSample(name: "a digit in text presentation", text: "1︎"),
+        FallbackSample(name: "an arrow in text presentation", text: "↔︎"),
+    ]
+}
+
+/// Returns whether two fonts draw each of `glyphs` with the same outline and advance, which holds
+/// for every font that equals itself and can hold for two fonts with different names.
+private func drawTheSame(_ glyphs: [CGGlyph], _ font: CTFont, _ other: CTFont) -> Bool {
+    let advances = { (font: CTFont) in
+        var advances = [CGSize](repeating: .zero, count: glyphs.count)
+        CTFontGetAdvancesForGlyphs(font, .horizontal, glyphs, &advances, glyphs.count)
+        return advances
+    }
+    return advances(font) == advances(other)
+        && glyphs.allSatisfy { glyph in
+            CTFontCreatePathForGlyph(font, glyph, nil)
+                == CTFontCreatePathForGlyph(other, glyph, nil)
+        }
+}
+
+@Test(
+    "Fallback gives each grapheme cluster a font that draws it as TextKit's font fixing does",
+    arguments: FallbackSample.all
+)
+func fallbackPicksTheFontsOfTextKit(sample: FallbackSample) throws {
+    let named =
+        try sample.font.map { try #require(UIFont(name: $0, size: 17)) }
+        ?? UIFont.systemFont(ofSize: 17)
+    let cascaded =
+        sample.cascade.map { names in
+            UIFont(
+                descriptor: named.fontDescriptor.addingAttributes([
+                    .cascadeList: names.map { UIFontDescriptor(name: $0, size: 17) }
+                ]),
+                size: 17
+            )
+        } ?? named
+    let regular =
+        sample.characterSet.map { characters in
+            let limit = [
+                UIFontDescriptor.AttributeName.characterSet: CharacterSet(charactersIn: characters)
+            ]
+            return UIFont(descriptor: cascaded.fontDescriptor.addingAttributes(limit), size: 17)
+        } ?? cascaded
+    let bold = UIFont.boldSystemFont(ofSize: 17)
+    let text = sample.text
+    let given = NSMutableAttributedString(string: text, attributes: [.font: regular])
+    if let range = sample.bold {
+        given.addAttribute(.font, value: bold, range: NSRange(range))
+    }
+    let fixed = NSMutableAttributedString(attributedString: given)
+    fixed.fixAttributes(in: NSRange(location: 0, length: fixed.length))
+
+    let state = try CoreFontState()
+    let instances = [try state.add(regular), try state.add(bold)]
+    var runs: [CoreFontState.StyleRun] = []
+    let whole = NSRange(location: 0, length: given.length)
+    given.enumerateAttribute(.font, in: whole) { value, range, _ in
+        let utf8 = { (offset: Int) in
+            text.utf8.distance(
+                from: text.startIndex,
+                to: String.Index(utf16Offset: offset, in: text)
+            )
+        }
+        runs.append(
+            CoreFontState.StyleRun(
+                range: utf8(range.lowerBound)..<utf8(range.upperBound),
+                fontInstance: instances[value as? UIFont == bold ? 1 : 0],
+                textStyle: 0
+            )
+        )
+    }
+    let lineGroups = try state.displayList(
+        for: text,
+        runs: runs,
+        style: CoreFontState.ParagraphStyle(width: .infinity)
+    ).lineGroups
+    var core: [CGGlyph] = []
+    for group in lineGroups {
+        for line in group.lines {
+            for runIndex in line.runIndices {
+                let run = group.run(at: runIndex)
+                let font = try #require(state.font(at: run.fontInstance))
+                let glyphs = run.glyphIndices.map { group.glyph(at: $0).id }
+                let drawn = withoutSelectorGlyphs(
+                    run.glyphIndices.map { group.glyph(at: $0) },
+                    of: run,
+                    in: text,
+                    font: font
+                )
+                for offset in run.textRange {
+                    let attribute = fixed.attribute(.font, at: offset, effectiveRange: nil)
+                    let expected = try #require(attribute as? UIFont)
+                    #expect(
+                        drawTheSame(glyphs, font, expected),
+                        """
+                        UTF-16 offset \(offset) takes \(CTFontCopyPostScriptName(font)), where \
+                        TextKit gives \(expected.fontName).
+                        """
+                    )
+                }
+                core += drawn
+            }
+        }
+    }
+    let line = CTLineCreateWithAttributedString(fixed)
+    let coreText = (CTLineGetGlyphRuns(line) as? [CTRun] ?? []).flatMap { run in
+        let count = CTRunGetGlyphCount(run)
+        var glyphs = [CGGlyph](repeating: 0, count: count)
+        CTRunGetGlyphs(run, CFRange(location: 0, length: count), &glyphs)
+        return glyphs
+    }
+    #expect(core == coreText)
+}
+
+/// Returns the ids of `glyphs` without the blank glyphs of unlisted variation selectors.
+///
+/// `glyphs` are the glyphs of `run` of `text` in `font`. Shaping gives a variation selector that
+/// the font lists no sequence for a blank glyph after the other glyphs of its cluster, where Core
+/// Text draws no glyph for it. A glyph counts as blank when it has neither an outline nor bounds,
+/// so a color glyph, which has bounds and no outline, stays.
+private func withoutSelectorGlyphs(
+    _ glyphs: [LineGroup.Glyph],
+    of run: LineGroup.Run,
+    in text: String,
+    font: CTFont
+) -> [CGGlyph] {
+    let starts = Set(glyphs.map(\.cluster)).sorted()
+    let utf16 = text as NSString
+    var seen: Set<UInt16> = []
+    return glyphs.compactMap { glyph in
+        let first = seen.insert(glyph.cluster).inserted
+        let start = run.textRange.lowerBound + Int(glyph.cluster)
+        let next = starts.first { $0 > glyph.cluster }
+        let end = next.map { run.textRange.lowerBound + Int($0) } ?? run.textRange.upperBound
+        let cluster = utf16.substring(with: NSRange(location: start, length: end - start))
+        let holdsSelector = cluster.unicodeScalars.contains { $0.properties.isVariationSelector }
+        var id = glyph.id
+        var bounds = CGRect.zero
+        CTFontGetBoundingRectsForGlyphs(font, .horizontal, &id, &bounds, 1)
+        let blank = bounds.isEmpty && (CTFontCreatePathForGlyph(font, id, nil)?.isEmpty ?? true)
+        return !first && holdsSelector && blank ? nil : glyph.id
+    }
 }

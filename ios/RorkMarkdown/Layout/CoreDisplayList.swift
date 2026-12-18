@@ -1,0 +1,283 @@
+import CRorkMarkdown
+package import UIKit
+
+/// The core's layout of one paragraph, which holds its line groups and finds where carets,
+/// selections and ranges of text lie in them.
+///
+/// Offsets count UTF-16 code units of the paragraph's text, as `NSString` and `UITextInput` do.
+/// Points and rectangles are in points from the paragraph's top left corner, with y growing down.
+/// The caret stops are the boundaries between grapheme clusters, and no query returns an offset
+/// inside a grapheme cluster. A query reads only the lines it needs, never lays out again, and may
+/// run on any thread at the same time as the others.
+package final class CoreDisplayList: Sendable {
+    /// Which of the two caret positions of an offset a ``TextPosition`` means.
+    ///
+    /// An offset has two caret positions at a boundary between two directions and at the end of a
+    /// line that wraps.
+    package enum Affinity: Hashable, Sendable {
+        /// The caret lies at the start edge of the text after the offset.
+        case downstream
+
+        /// The caret lies at the end edge of the text before the offset.
+        case upstream
+    }
+
+    /// A caret position in the paragraph's text.
+    package struct TextPosition: Hashable, Sendable {
+        /// The offset in UTF-16 code units from the start of the paragraph's text.
+        package var offset: Int
+
+        /// Which of the offset's caret positions the position means.
+        package var affinity: Affinity
+
+        /// Creates a position.
+        package init(offset: Int, affinity: Affinity = .downstream) {
+            self.offset = offset
+            self.affinity = affinity
+        }
+    }
+
+    /// The part of a selection on one line whose text runs in one direction, as a
+    /// `UITextSelectionRect` describes it.
+    package struct SelectionRect: Equatable, Sendable {
+        /// The area that the part covers.
+        package var rect: CGRect
+
+        /// The direction of the part's text, `.leftToRight` or `.rightToLeft`.
+        package var writingDirection: NSWritingDirection
+
+        /// Whether the part holds the start of the selected text.
+        package var containsStart: Bool
+
+        /// Whether the part holds the end of the selected text.
+        package var containsEnd: Bool
+    }
+
+    /// The line groups of the paragraph, from the top.
+    package let lineGroups: [LineGroup]
+
+    /// The core's display list, which this object owns and frees when it is deinitialized.
+    ///
+    /// It is `nonisolated(unsafe)` because the core never changes a display list once it creates
+    /// it, and every call on one except the free call may run on any thread at the same time as
+    /// others. Only `deinit` frees it, and no other call can run by then.
+    private nonisolated(unsafe) let displayList: OpaquePointer
+
+    /// Takes ownership of a display list from `rmd_display_list_create` and reads its line groups.
+    ///
+    /// The display list is freed when the initializer throws.
+    ///
+    /// - Throws: ``CoreFontState/Failure/status(_:)`` if the core does not give a line group.
+    ///   ``CoreFontState/Failure/lineGroup(_:)`` if a line group breaks the format.
+    init(taking displayList: OpaquePointer) throws(CoreFontState.Failure) {
+        self.displayList = displayList
+        var lineGroups: [LineGroup] = []
+        do throws(CoreFontState.Failure) {
+            var count = 0
+            let status = rmd_display_list_line_group_count(displayList, &count)
+            guard status == RMD_OK else {
+                throw .status(status)
+            }
+            lineGroups.reserveCapacity(count)
+            for index in 0..<count {
+                var bytes: UnsafePointer<UInt8>?
+                var length = 0
+                let status = rmd_display_list_line_group_bytes(displayList, index, &bytes, &length)
+                guard status == RMD_OK, let bytes else {
+                    throw .status(status)
+                }
+                do {
+                    lineGroups.append(
+                        try LineGroup(
+                            bytes: Array(UnsafeBufferPointer(start: bytes, count: length))
+                        )
+                    )
+                } catch {
+                    throw .lineGroup(error)
+                }
+            }
+        } catch {
+            var displayList: OpaquePointer? = displayList
+            _ = rmd_display_list_free(&displayList)
+            throw error
+        }
+        self.lineGroups = lineGroups
+    }
+
+    deinit {
+        var displayList: OpaquePointer? = displayList
+        _ = rmd_display_list_free(&displayList)
+    }
+
+    /// Returns the position whose caret lies nearest a point.
+    ///
+    /// The point's height picks a line, the one whose band holds it, or the first or last line
+    /// when the point lies above or below them all. A line's band reaches from the top of its box
+    /// to the top of the next line. The caret on that line nearest the point's x wins. When several
+    /// lie as near, the smallest offset wins, and of one offset's two positions the downstream one
+    /// does. At the end of a line that wraps, the position is upstream. A paragraph without lines
+    /// gives offset 0.
+    ///
+    /// - Throws: ``CoreFontState/Failure/status(_:)`` if a coordinate of the point is not a
+    ///   number.
+    package func closestPosition(to point: CGPoint) throws(CoreFontState.Failure) -> TextPosition {
+        var position = RmdTextPosition()
+        let status = rmd_display_list_closest_position(
+            displayList,
+            RmdPoint(x: Float(point.x), y: Float(point.y)),
+            &position
+        )
+        guard status == RMD_OK else {
+            throw .status(status)
+        }
+        return TextPosition(
+            offset: Int(position.offset),
+            affinity: position.affinity == RMD_AFFINITY_UPSTREAM ? .upstream : .downstream
+        )
+    }
+
+    /// Returns the caret of a position, a rectangle 0 points wide that crosses its line's band and
+    /// ink.
+    ///
+    /// An offset inside a grapheme cluster means the start of the cluster, and an offset past the
+    /// end of the text means its end. The offset after a character that ends a line, such as a
+    /// line feed, has its caret only at the start of the next line. A paragraph without lines
+    /// gives `.zero`.
+    ///
+    /// - Throws: ``CoreFontState/Failure/status(_:)`` if the core fails.
+    package func caretRect(for position: TextPosition) throws(CoreFontState.Failure) -> CGRect {
+        var rect = RmdRect()
+        let status = rmd_display_list_caret_rect(
+            displayList,
+            RmdTextPosition(
+                offset: Self.offset(position.offset),
+                affinity: position.affinity == .upstream
+                    ? RMD_AFFINITY_UPSTREAM : RMD_AFFINITY_DOWNSTREAM
+            ),
+            &rect
+        )
+        guard status == RMD_OK else {
+            throw .status(status)
+        }
+        return CGRect(rect)
+    }
+
+    /// Returns the rectangles that a selection of a range of the text covers.
+    ///
+    /// Each rectangle covers the selected grapheme clusters of one line that lie side by side and
+    /// run in one direction, across the line's band. The rectangles come line by line in the
+    /// order of the text, and from left to right on each line. Only the lines whose bands meet
+    /// `visibleRect` and the lines that hold the range's ends give rectangles, so a selection of a
+    /// long paragraph costs no more than the lines near `visibleRect`. When the range goes on past
+    /// the end of a line, the rectangle at the line's end edge runs on to the width that the
+    /// paragraph was laid out at, unless that width is infinite. An empty range gives no
+    /// rectangles.
+    ///
+    /// - Throws: ``CoreFontState/Failure/status(_:)`` if a value of `visibleRect` is not a
+    ///   number.
+    package func selectionRects(
+        for range: Range<Int>,
+        in visibleRect: CGRect
+    ) throws(CoreFontState.Failure) -> [SelectionRect] {
+        let rects = try Self.fetch(empty: RmdSelectionRect()) { rects, capacity, count in
+            rmd_display_list_selection_rects(
+                displayList,
+                Self.offset(range.lowerBound),
+                Self.offset(range.upperBound),
+                RmdRect(visibleRect),
+                rects,
+                capacity,
+                count
+            )
+        }
+        return rects.map { part in
+            SelectionRect(
+                rect: CGRect(part.rect),
+                writingDirection: part.direction == RMD_WRITING_DIRECTION_RIGHT_TO_LEFT
+                    ? .rightToLeft : .leftToRight,
+                containsStart: part.contains_start,
+                containsEnd: part.contains_end
+            )
+        }
+    }
+
+    /// Returns one rectangle for each line that a range of the text reaches.
+    ///
+    /// A rectangle spans the range's grapheme clusters on its line from the leftmost to the
+    /// rightmost and crosses the line's band and ink, so it can frame a link or an accessibility
+    /// element. Only the lines whose bands meet `visibleRect` give rectangles, in the order of the
+    /// text. An empty range gives no rectangles.
+    ///
+    /// - Throws: ``CoreFontState/Failure/status(_:)`` if a value of `visibleRect` is not a
+    ///   number.
+    package func lineRects(
+        for range: Range<Int>,
+        in visibleRect: CGRect
+    ) throws(CoreFontState.Failure) -> [CGRect] {
+        try Self.fetch(empty: RmdRect()) { rects, capacity, count in
+            rmd_display_list_line_rects(
+                displayList,
+                Self.offset(range.lowerBound),
+                Self.offset(range.upperBound),
+                RmdRect(visibleRect),
+                rects,
+                capacity,
+                count
+            )
+        }
+        .map(CGRect.init)
+    }
+
+    /// Returns the values that a call of the core writes to an array, calling it again with a
+    /// larger array when the first one was too small.
+    private static func fetch<Value>(
+        empty: Value,
+        _ call: (UnsafeMutablePointer<Value>, Int, UnsafeMutablePointer<Int>) -> RmdStatus
+    ) throws(CoreFontState.Failure) -> [Value] {
+        var values = [Value](repeating: empty, count: 8)
+        var count = 0
+        while true {
+            let capacity = values.count
+            let status = values.withUnsafeMutableBufferPointer { values in
+                values.baseAddress.map { call($0, capacity, &count) } ?? RMD_INVALID_ARGUMENT
+            }
+            guard status == RMD_OK else {
+                throw .status(status)
+            }
+            guard count > capacity else {
+                return Array(values.prefix(count))
+            }
+            values = [Value](repeating: empty, count: count)
+        }
+    }
+
+    /// Returns an offset as the core takes it, where an offset past the end means the end.
+    private static func offset(_ offset: Int) -> UInt32 {
+        UInt32(clamping: offset)
+    }
+}
+
+extension CGRect {
+    fileprivate init(_ rect: RmdRect) {
+        self.init(
+            x: CGFloat(rect.x),
+            y: CGFloat(rect.y),
+            width: CGFloat(rect.width),
+            height: CGFloat(rect.height)
+        )
+    }
+}
+
+extension RmdRect {
+    /// Converts a rectangle after making its width and height nonnegative, as
+    /// `CGRect.standardized` does, because the core reads a negative height as covering nothing.
+    fileprivate init(_ rect: CGRect) {
+        let rect = rect.standardized
+        self.init(
+            x: Float(rect.origin.x),
+            y: Float(rect.origin.y),
+            width: Float(rect.size.width),
+            height: Float(rect.size.height)
+        )
+    }
+}

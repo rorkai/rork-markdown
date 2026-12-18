@@ -1,15 +1,37 @@
 //! Text analysis with `parley_engine`, which finds where the lines of a text can break, the bidi
-//! level and script of each character, and the text's grapheme clusters.
+//! level and script of each character, and the text's grapheme clusters and words.
 //!
-//! Break opportunities follow UAX #14 through ICU4X's line segmenter, with one change that keeps
+//! Break opportunities follow UAX #14 through ICU4X's line segmenter, with two changes. One keeps
 //! a Korean word whole, as TextKit's Hangul word priority does. A Hangul character has no
-//! opportunity before it when the grapheme cluster before it starts with a Hangul character.
+//! opportunity before it when the grapheme cluster before it starts with a Hangul character. The
+//! other follows TextKit 2 around tabs. After a tab, a line can break wherever UAX #14 lets a
+//! line break after a character of the class Break After. That holds even after a Hebrew letter,
+//! where UAX #14 keeps a tab with the text after it, and after the combining marks that follow a
+//! tab, such as a right-to-left mark, which take the tab's class by UAX #14. Before a tab where
+//! UAX #14 has no opportunity, the analysis adds one that a line takes only when the tab's stop
+//! does not fit or when TextKit 2's push-out moves a tab that ends the line to the next line, as
+//! [`BreakOpportunity::before_tab`] tells.
+//!
+//! Every opportunity lies between grapheme clusters but one. A combining mark or a joiner right
+//! after a space shares the space's grapheme cluster, yet UAX #14 gives it the class of a letter
+//! and so lets a line break before it. TextKit 2 takes that opportunity and starts the next line
+//! with the mark on macOS 27.0.1 and on the iOS 26.5 and 27.2 simulators (2026-12-18), so the
+//! analysis keeps it.
 //!
 //! UAX #14 leaves the words of scripts such as Thai, Lao, Khmer and Myanmar to a dictionary, and
 //! gives their letters and marks the class SA. The analysis carries no dictionary, so two
-//! characters of the class SA never have an opportunity between them, and such text breaks only
-//! where other rules allow, such as after a space or a punctuation mark. ICU4X alone would break
-//! around a few of them, such as the Lao letter U+0EA3.
+//! characters of the class SA have no opportunity between them, and such text breaks only where
+//! other rules allow, such as after a space or a punctuation mark. A mark of the class SA right
+//! after a tab is the one exception, because it takes the tab's class as any combining mark
+//! does. ICU4X alone would break around a few of them, such as the Lao letter U+0EA3.
+//!
+//! Words follow UAX #29 through ICU4X's word segmenter for scripts that need no dictionary, with
+//! two changes that TextKit 2 makes on macOS 27.0.1 and on the iOS 27.2 simulator (2026-12-18).
+//! A colon ends a word, as in `key:value`, where UAX #29 and the iOS 26.5 simulator let the colon
+//! join two letters, and a Hangul character and a letter or number of another script next to it
+//! belong to different words, as in `USB포트`. The colons are U+003A, U+FE55 and U+FF1A. Han, Hiragana and Thai text has no word boundaries of
+//! that kind, so each of its grapheme clusters is a word of its own, while a run of Katakana is
+//! one word.
 //!
 //! Bidi levels follow UAX #9. A line feed, a carriage return or the paragraph separator U+2029
 //! ends a paragraph, as in TextKit, and each paragraph takes its own direction. UAX #9 bounds its
@@ -28,12 +50,14 @@
 //!
 //! Every behavior of `parley_engine` and ICU4X that this module describes is that of
 //! `parley_engine` 0.14.0 and `icu_segmenter` 2.4.0, and TextKit's paragraphs are those that
-//! `NSString` finds on macOS 27.0.1, all observed on 2026-12-16.
+//! `NSString` finds on macOS 27.0.1, all observed on 2026-12-16. TextKit 2's breaks around tabs
+//! are those of macOS 27.0.1, observed on 2026-12-17. The word boundaries were observed on
+//! 2026-12-17.
 
 use std::fmt;
 use std::ops::Range;
 
-use icu_properties::props::{BidiClass, LineBreak, Script};
+use icu_properties::props::{BidiClass, GeneralCategory, GeneralCategoryGroup, LineBreak, Script};
 use icu_properties::{CodePointMapData, PropertyNamesShort, PropertyNamesShortBorrowed};
 use parley_engine::{AnalysisDataSources, AnalysisOptions, BaseDirection};
 
@@ -46,6 +70,10 @@ pub struct BreakOpportunity {
     pub offset: u32,
     /// Whether the line before it must end there, as after a line feed.
     pub mandatory: bool,
+    /// Whether it lies before a tab where UAX #14 has no opportunity, so that a line ends there
+    /// only when the tab's stop does not fit after the line or when push-out moves a tab that ends
+    /// the line to the next line, as in TextKit 2.
+    pub before_tab: bool,
 }
 
 /// A paragraph of a text and the direction that it takes.
@@ -102,6 +130,8 @@ pub struct Analysis {
     level_runs: Vec<LevelRun>,
     script_runs: Vec<ScriptRun>,
     grapheme_boundaries: Vec<u64>,
+    tab_marks: Vec<u64>,
+    word_boundaries: Vec<u64>,
 }
 
 impl Analysis {
@@ -124,10 +154,10 @@ impl Analysis {
 
     /// The positions inside the text where a line can start, in increasing order.
     ///
-    /// Every opportunity lies on a grapheme cluster boundary, so one that ICU4X finds inside a
-    /// cluster, as between a space and an accent that combines with it, is left out. Neither end
-    /// of the text is included, because a paragraph always starts and ends a line there. A line
-    /// feed at the end of the text therefore adds no opportunity.
+    /// Every opportunity lies on a grapheme cluster boundary but the one between a space and a
+    /// combining mark or a joiner after it, which share a cluster, as the module describes.
+    /// Neither end of the text is included, because a paragraph always starts and ends a line
+    /// there. A line feed at the end of the text therefore adds no opportunity.
     #[must_use]
     pub fn break_opportunities(&self) -> &[BreakOpportunity] {
         &self.break_opportunities
@@ -160,10 +190,29 @@ impl Analysis {
     /// no grapheme clusters and so no boundaries.
     #[must_use]
     pub fn is_grapheme_boundary(&self, offset: u32) -> bool {
-        let word = usize::try_from(offset / 64).unwrap_or(usize::MAX);
-        self.grapheme_boundaries
-            .get(word)
-            .is_some_and(|bits| bits & (1 << (offset % 64)) != 0)
+        has_bit(&self.grapheme_boundaries, offset)
+    }
+
+    /// Whether a grapheme cluster that UAX #14 keeps with the tab before it and that holds a
+    /// mark starts at `offset`, as U+17B6 after a tab does, or U+0301 after a tab and U+200D.
+    /// A grapheme cluster starts there, but Core Text holds the mark in the tab's cluster, and
+    /// TextKit 2 never ends a line before it, even where the tab and the mark overflow the line
+    /// together. A directional mark such as U+200F also takes the tab's class by UAX #14, but
+    /// it is a format character rather than a mark, and Core Text gives it a cluster of its own.
+    pub(crate) fn keeps_with_tab(&self, offset: u32) -> bool {
+        has_bit(&self.tab_marks, offset)
+    }
+
+    /// Whether a word starts or ends at `offset`, a byte offset in the analyzed text, by the word
+    /// boundaries of UAX #29 with the changes that the module describes.
+    ///
+    /// The analysis carries no dictionary, so every grapheme cluster of a script that needs one to
+    /// find its words, such as Han, Hiragana or Thai, starts a word of its own. Both ends of the
+    /// text and of each paragraph are boundaries, and an offset past the end of the text is none.
+    /// Empty text has no words and so no boundaries.
+    #[must_use]
+    pub fn is_word_boundary(&self, offset: u32) -> bool {
+        has_bit(&self.word_boundaries, offset)
     }
 
     /// Adds the character in `character`, of the paragraph that starts at `paragraph_start`, to
@@ -206,11 +255,43 @@ impl Analysis {
         }
     }
 
-    fn mark_grapheme_boundary(&mut self, offset: u32) {
-        let word = usize::try_from(offset / 64).unwrap_or(usize::MAX);
-        if let Some(bits) = self.grapheme_boundaries.get_mut(word) {
-            *bits |= 1 << (offset % 64);
+    /// Adds the character in `character`, whose bidi level is `level`, to the level runs. A
+    /// character that does not start a grapheme cluster stays in the run of its cluster.
+    fn add_to_level_runs(&mut self, character: Range<u32>, level: u8, grapheme_start: bool) {
+        match self.level_runs.last_mut() {
+            Some(run) if run.level == level || !grapheme_start => run.range.end = character.end,
+            _ => self.level_runs.push(LevelRun {
+                range: character,
+                level,
+            }),
         }
+    }
+
+    fn mark_grapheme_boundary(&mut self, offset: u32) {
+        set_bit(&mut self.grapheme_boundaries, offset);
+    }
+
+    fn keep_with_tab(&mut self, offset: u32) {
+        set_bit(&mut self.tab_marks, offset);
+    }
+
+    fn mark_word_boundary(&mut self, offset: u32) {
+        set_bit(&mut self.word_boundaries, offset);
+    }
+}
+
+/// Returns whether `bits`, a bit for each byte offset of the text, has the bit of `offset` set.
+fn has_bit(bits: &[u64], offset: u32) -> bool {
+    let word = usize::try_from(offset / 64).unwrap_or(usize::MAX);
+    bits.get(word)
+        .is_some_and(|bits| bits & (1 << (offset % 64)) != 0)
+}
+
+/// Sets the bit of `offset` in `bits`, a bit for each byte offset of the text.
+fn set_bit(bits: &mut [u64], offset: u32) {
+    let word = usize::try_from(offset / 64).unwrap_or(usize::MAX);
+    if let Some(bits) = bits.get_mut(word) {
+        *bits |= 1 << (offset % 64);
     }
 }
 
@@ -224,7 +305,11 @@ impl Analysis {
 /// let mut analyzer = Analyzer::new();
 /// let mut analysis = Analysis::new();
 /// analyzer.analyze("Hello, world", None, &mut analysis)?;
-/// let opportunity = BreakOpportunity { offset: 7, mandatory: false };
+/// let opportunity = BreakOpportunity {
+///     offset: 7,
+///     mandatory: false,
+///     before_tab: false,
+/// };
 /// assert_eq!(analysis.break_opportunities(), [opportunity]);
 /// # Ok::<(), rork_markdown_layout::analysis::Error>(())
 /// ```
@@ -281,8 +366,12 @@ impl Analyzer {
         analysis.level_runs.clear();
         analysis.script_runs.clear();
         analysis.grapheme_boundaries.clear();
+        analysis.tab_marks.clear();
+        analysis.word_boundaries.clear();
         if !text.is_empty() {
             analysis.grapheme_boundaries.resize(text.len() / 64 + 1, 0);
+            analysis.tab_marks.resize(text.len() / 64 + 1, 0);
+            analysis.word_boundaries.resize(text.len() / 64 + 1, 0);
         }
         let mut start = 0;
         while start < text.len() {
@@ -291,6 +380,7 @@ impl Analyzer {
             start = end;
         }
         analysis.mark_grapheme_boundary(byte_offset(text.len()));
+        analysis.mark_word_boundary(byte_offset(text.len()));
         Ok(())
     }
 
@@ -320,29 +410,18 @@ impl Analyzer {
             &mut self.analysis,
             &AnalysisDataSources::default(),
         );
-
-        analysis.paragraph_directions.push(ParagraphDirection {
-            range: byte_offset(range.start)..byte_offset(range.end),
-            direction: if self.analysis.paragraph_level().is_rtl() {
-                WritingDirection::RightToLeft
-            } else {
-                WritingDirection::LeftToRight
-            },
-        });
-        if range.start > 0 {
-            analysis.break_opportunities.push(BreakOpportunity {
-                offset: byte_offset(range.start),
-                mandatory: true,
-            });
-        }
+        self.start_paragraph(&range, analysis);
         let line_breaks = CodePointMapData::<LineBreak>::new();
         let script_names = PropertyNamesShort::<Script>::new();
         let levels = self.analysis.bidi_levels();
         let mut mandatory_at = None;
         let mut after_hangul_cluster = false;
         let mut after_complex_context = false;
+        let mut after_tab = AfterTab::Other;
+        let mut after_space = false;
         let mut characters = paragraph.char_indices().peekable();
         let mut cluster_start = 0;
+        let mut tab_cluster = None;
         let mut cluster_has_script = false;
         let mut index = 0;
         while let Some((start, character)) = characters.next() {
@@ -351,32 +430,44 @@ impl Analyzer {
             let info = self.analysis.char_info().get(index);
             let grapheme_start = info.is_none_or(|info| info.is_grapheme_start());
             let hangul = info.is_some_and(|info| info.script == Script::Hangul);
-            let complex_context = line_breaks.get(character) == LineBreak::ComplexContext;
+            let class = line_breaks.get(character);
+            let complex_context = class == LineBreak::ComplexContext;
+            let resolved = resolved_class(character, class);
+            let with_tab = after_tab != AfterTab::Other && resolved == LineBreak::CombiningMark;
+            let joins_tab = with_tab || after_tab != AfterTab::Other && resolved == LineBreak::ZWJ;
+            let leaves_space =
+                after_space && matches!(resolved, LineBreak::CombiningMark | LineBreak::ZWJ);
             if start > 0 {
-                let soft = grapheme_start
-                    && !(after_hangul_cluster && hangul)
-                    && !(after_complex_context && complex_context)
-                    && info.is_some_and(|info| info.is_soft_wrap_opportunity());
+                let kept_together =
+                    after_hangul_cluster && hangul || after_complex_context && complex_context;
+                let wraps = (grapheme_start || leaves_space)
+                    && (after_tab == AfterTab::Tab && breaks_after_tab(character, resolved)
+                        || !(kept_together || with_tab)
+                            && info.is_some_and(|info| info.is_soft_wrap_opportunity()));
                 let mandatory = mandatory_at == Some(offset);
-                if mandatory || soft {
-                    analysis
-                        .break_opportunities
-                        .push(BreakOpportunity { offset, mandatory });
-                }
-            }
-            if grapheme_start {
-                after_hangul_cluster = hangul;
+                let tab = grapheme_start && character == '\t';
+                let opportunity = break_opportunity(offset, mandatory, wraps, tab);
+                analysis.break_opportunities.extend(opportunity);
             }
             after_complex_context = complex_context;
+            after_tab = after_tab.then(character, resolved);
+            after_space = character == ' ';
             let next = characters.peek().map(|&(_, next)| next);
             if ends_line(character, next) {
                 mandatory_at = Some(end);
             }
 
             if grapheme_start {
+                after_hangul_cluster = hangul;
                 analysis.mark_grapheme_boundary(offset);
+                tab_cluster = joins_tab.then_some(offset);
                 cluster_start = offset;
                 cluster_has_script = false;
+            }
+            if let Some(cluster) = tab_cluster
+                && is_mark(character)
+            {
+                analysis.keep_with_tab(cluster);
             }
             let script = info.map_or(Script::Unknown, |info| info.script);
             let code = (!cluster_has_script
@@ -394,14 +485,59 @@ impl Analyzer {
             } else {
                 levels.get(index).map_or(0, |level| level.to_u8())
             };
-            match analysis.level_runs.last_mut() {
-                Some(run) if run.level == level || !grapheme_start => run.range.end = end,
-                _ => analysis.level_runs.push(LevelRun {
-                    range: offset..end,
-                    level,
-                }),
-            }
+            analysis.add_to_level_runs(offset..end, level, grapheme_start);
             index += 1;
+        }
+        self.mark_word_boundaries(paragraph, range.start, analysis);
+    }
+
+    /// Adds to `analysis` the direction that `parley_engine` found for the paragraph in `range`,
+    /// and the break before it where a line must end, unless the paragraph starts the text.
+    fn start_paragraph(&self, range: &Range<usize>, analysis: &mut Analysis) {
+        analysis.paragraph_directions.push(ParagraphDirection {
+            range: byte_offset(range.start)..byte_offset(range.end),
+            direction: if self.analysis.paragraph_level().is_rtl() {
+                WritingDirection::RightToLeft
+            } else {
+                WritingDirection::LeftToRight
+            },
+        });
+        if range.start > 0 {
+            analysis.break_opportunities.push(BreakOpportunity {
+                offset: byte_offset(range.start),
+                mandatory: true,
+                before_tab: false,
+            });
+        }
+    }
+
+    /// Marks in `analysis` each word boundary that `parley_engine` found in `paragraph`, the
+    /// paragraph that starts at byte `start` of the analyzed text, and each one that the module
+    /// adds around a colon and between Hangul and another script. A mark or a format character
+    /// stays with the character before it.
+    fn mark_word_boundaries(&self, paragraph: &str, start: usize, analysis: &mut Analysis) {
+        let categories = CodePointMapData::<GeneralCategory>::new();
+        let infos = self.analysis.char_info();
+        let mut before = None;
+        for ((offset, character), info) in paragraph.char_indices().zip(infos) {
+            let category = categories.get(character);
+            if GeneralCategoryGroup::Mark.contains(category) || category == GeneralCategory::Format
+            {
+                if info.is_word_boundary() {
+                    analysis.mark_word_boundary(byte_offset(start + offset));
+                }
+                continue;
+            }
+            let letter = GeneralCategoryGroup::Letter.contains(category)
+                || GeneralCategoryGroup::Number.contains(category);
+            let hangul = letter && info.script == Script::Hangul;
+            let splits = before.is_some_and(|(colon, letter_before, hangul_before)| {
+                colon || is_colon(character) || letter && letter_before && hangul != hangul_before
+            });
+            if info.is_word_boundary() || splits {
+                analysis.mark_word_boundary(byte_offset(start + offset));
+            }
+            before = Some((is_colon(character), letter, hangul));
         }
     }
 }
@@ -468,6 +604,11 @@ fn script_code(names: PropertyNamesShortBorrowed<'static, Script>, script: Scrip
         .get(script)
         .and_then(|name| name.as_bytes().try_into().ok())
         .unwrap_or(COMMON)
+}
+
+/// Returns whether `character` is a colon that ends a word, as the module describes.
+fn is_colon(character: char) -> bool {
+    matches!(character, ':' | '\u{FE55}' | '\u{FF1A}')
 }
 
 /// The most isolates that the directional overrides of one paragraph can hold before the
@@ -598,6 +739,108 @@ fn paragraph_end(text: &str, start: usize) -> usize {
             };
             start + index + length
         })
+}
+
+/// Returns the opportunity to break a line at `offset`, given whether a line must break there,
+/// whether a line can break there by UAX #14 or after a tab, and whether a tab starts there.
+fn break_opportunity(
+    offset: u32,
+    mandatory: bool,
+    wraps: bool,
+    tab: bool,
+) -> Option<BreakOpportunity> {
+    let before_tab = tab && !wraps && !mandatory;
+    (mandatory || wraps || before_tab).then_some(BreakOpportunity {
+        offset,
+        mandatory,
+        before_tab,
+    })
+}
+
+/// Returns whether `character` is a nonspacing, spacing or enclosing mark.
+fn is_mark(character: char) -> bool {
+    matches!(
+        CodePointMapData::<GeneralCategory>::new().get(character),
+        GeneralCategory::NonspacingMark
+            | GeneralCategory::SpacingMark
+            | GeneralCategory::EnclosingMark
+    )
+}
+
+/// Returns `class`, the class of `character`, as UAX #14 resolves it, which turns a character of
+/// the class Complex Context into a Combining Mark when it is a nonspacing or spacing mark, such
+/// as the Thai vowel sign U+0E34.
+fn resolved_class(character: char, class: LineBreak) -> LineBreak {
+    let mark = matches!(
+        CodePointMapData::<GeneralCategory>::new().get(character),
+        GeneralCategory::NonspacingMark | GeneralCategory::SpacingMark
+    );
+    if class == LineBreak::ComplexContext && mark {
+        LineBreak::CombiningMark
+    } else {
+        class
+    }
+}
+
+/// What comes right before a character since the last tab, for the breaks after a tab that
+/// [`breaks_after_tab`] allows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AfterTab {
+    /// No tab, or a character after the last tab that UAX #14 does not keep with it.
+    Other,
+    /// A tab, or a mark that UAX #14 keeps with the tab before it.
+    Tab,
+    /// U+200D after a tab, after which no line breaks, as after any U+200D. A mark after it still
+    /// stays with the tab.
+    Joiner,
+}
+
+impl AfterTab {
+    /// Returns how the last tab bears on the break before the next character once `character`,
+    /// whose class is `resolved`, follows. A tab starts the state, a mark or U+200D that UAX #14
+    /// keeps with the tab carries it on, and any other character ends it.
+    fn then(self, character: char, resolved: LineBreak) -> Self {
+        match (self, resolved) {
+            _ if character == '\t' => Self::Tab,
+            (Self::Tab | Self::Joiner, LineBreak::CombiningMark) => Self::Tab,
+            (Self::Tab | Self::Joiner, LineBreak::ZWJ) => Self::Joiner,
+            _ => Self::Other,
+        }
+    }
+}
+
+/// Returns whether a line can break between a tab and `character` after it, whose class is
+/// `class`. That is where UAX #14 lets a line break after a character of the class Break After,
+/// and before the opening quotation marks U+2018 and U+201C, where TextKit 2 also breaks a line
+/// after a tab, though not before other opening quotation marks such as guillemets.
+fn breaks_after_tab(character: char, class: LineBreak) -> bool {
+    if class == LineBreak::Quotation {
+        return matches!(character, '\u{2018}' | '\u{201C}');
+    }
+    !matches!(
+        class,
+        LineBreak::MandatoryBreak
+            | LineBreak::CarriageReturn
+            | LineBreak::LineFeed
+            | LineBreak::NextLine
+            | LineBreak::Space
+            | LineBreak::ZWSpace
+            | LineBreak::CombiningMark
+            | LineBreak::ZWJ
+            | LineBreak::WordJoiner
+            | LineBreak::ClosePunctuation
+            | LineBreak::CloseParenthesis
+            | LineBreak::Exclamation
+            | LineBreak::InfixNumeric
+            | LineBreak::BreakSymbols
+            | LineBreak::Quotation
+            | LineBreak::BreakAfter
+            | LineBreak::Hyphen
+            | LineBreak::UnambiguousHyphen
+            | LineBreak::Nonstarter
+            | LineBreak::ConditionalJapaneseStarter
+            | LineBreak::Inseparable
+    )
 }
 
 /// Whether a line must end after `character` when `next` follows it, by UAX #14's classes BK,

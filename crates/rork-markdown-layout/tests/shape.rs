@@ -335,6 +335,7 @@ fn properties(direction: WritingDirection, script: [u8; 4]) -> SegmentProperties
         font_run_start: 0,
         style_run_start: 0,
         font_run_follows_mark: false,
+        text_starts_line: true,
     }
 }
 
@@ -441,6 +442,47 @@ fn shaping_maps_characters_as_the_font_does() {
     assert_eq!(ids, [0, 2]);
 }
 
+/// Without layout tables, HarfRust puts a presentation form in place of a Hebrew letter and its
+/// point, of lam and alef, or of an Arabic letter where it joins, whenever the character map gives
+/// the form a glyph.
+#[test]
+fn macintosh_subtables_shape_presentation_forms_as_a_core_text_line_does() {
+    let macintosh = font(
+        character_map(&[
+            ((1, 4), format_4(0xE4, 5)),
+            ((1, 4), format_4(0xC7, 9)),
+            ((1, 4), format_4(0xCE, 10)),
+            ((1, 4), format_4(0xEC, 11)),
+            ((1, 5), format_4(0xE1, 3)),
+            ((1, 5), format_4(0xC6, 4)),
+            ((1, 5), format_4(0xCC, 7)),
+            ((1, 5), format_4(0xE5, 6)),
+            ((1, 5), format_4(0xC8, 8)),
+            ((1, 5), format_4(0xE9, 1)),
+            ((1, 5), format_4(0x81, 2)),
+        ]),
+        Vec::new(),
+    )
+    .expect("the font has a character map");
+    let instance = FontInstance::with_point_size(macintosh, 10.0);
+    let ids = |text: &str, script| {
+        let mut glyphs = Vec::new();
+        shape(
+            &instance,
+            text,
+            0..text.len(),
+            &properties(WritingDirection::RightToLeft, script),
+            &mut glyphs,
+        )
+        .map(|()| glyphs.iter().map(|glyph| glyph.id).collect::<Vec<u16>>())
+    };
+    assert_eq!(ids("لا", *b"Arab"), Ok(vec![9, 5]));
+    assert_eq!(ids("خ", *b"Arab"), Ok(vec![10]));
+    assert_eq!(ids("בּ", *b"Hebr"), Ok(vec![4, 3]));
+    assert_eq!(ids("וּ", *b"Hebr"), Ok(vec![8]));
+    assert_eq!(ids("יַ", *b"Hebr"), Ok(vec![7, 1]));
+}
+
 #[test]
 fn the_point_size_picks_the_tracking() {
     let tracked = font(
@@ -456,6 +498,143 @@ fn the_point_size_picks_the_tracking() {
     assert_eq!(advance(20.0), Ok(4.0));
     let between = advance(15.25).expect("the text shapes");
     assert!((between - 152.5 * 0.015_25).abs() < 1e-4, "{between}");
+}
+
+#[test]
+fn an_instance_that_enlarges_small_emoji_tracks_and_rounds_its_advances() {
+    let emoji = |tables: Vec<([u8; 4], Vec<u8>)>| {
+        font(
+            character_map(&[(
+                (3, 10),
+                format_12(&[
+                    (u32::from('a'), 10),
+                    (u32::from('b'), 1),
+                    (u32::from('c'), 3),
+                    (u32::from('d'), 5),
+                ]),
+            )]),
+            tables,
+        )
+        .expect("the font has a character map")
+    };
+    let (tracked, described) = (
+        emoji(vec![(*b"trak", trak())]),
+        emoji(vec![(*b"STAT", stat()), (*b"trak", trak())]),
+    );
+    let advances_in = |font: &Font, text: &str, point_size: f32, enlarges_small_emoji: bool| {
+        let instance = FontInstance {
+            enlarges_small_emoji,
+            ..FontInstance::with_point_size(font.clone(), point_size)
+        };
+        shaped(&instance, text, 0..text.len()).map(|glyphs| {
+            glyphs
+                .iter()
+                .map(|glyph| glyph.x_advance)
+                .collect::<Vec<f32>>()
+        })
+    };
+    let advances = |text: &str, point_size: f32, enlarges_small_emoji: bool| {
+        advances_in(&tracked, text, point_size, enlarges_small_emoji)
+    };
+    assert_eq!(advances("ab", 20.0, false), Ok(vec![20.0, 2.0]));
+    assert_eq!(advances("ab", 17.0, true), Ok(vec![22.0, 3.0]));
+    assert_eq!(advances("ab", 12.0, true), Ok(vec![15.0, 2.0]));
+    assert_eq!(advances("ab", 32.0, true), Ok(vec![35.0, 6.0]));
+    assert_eq!(advances("ab", 10.98, true), Ok(vec![14.0, 1.0]));
+    assert_eq!(advances("c", 14.9, true), Ok(vec![7.0]));
+    assert_eq!(advances("d", 52.5, true), Ok(vec![32.0]));
+    assert_eq!(
+        advances_in(&described, "ab", 32.0, true),
+        Ok(vec![35.0, 6.0])
+    );
+}
+
+/// Core Text draws the second person of `"\u{1FAF1}\u{1F3FB}\u{200D}\u{1FAF2}\u{1F3FE}"` at
+/// the first one's origin and gives the first no advance, where shaping offsets the second back
+/// over the first, as on macOS 27.0.1 (2026-12-18). Between two Hebrew letters it draws them in
+/// visual order at one origin too, where shaping offsets the first forward over the second. Here
+/// `a` shapes into glyphs 1 and 2, and positioning moves glyph 2 back over glyph 1 left to right,
+/// and glyph 1 forward over glyph 2 right to left, where they keep their order.
+#[test]
+fn an_instance_that_enlarges_small_emoji_draws_glyphs_offset_over_their_cluster_at_one_origin() {
+    let multiple = bytes(&[
+        &1_u16.to_be_bytes(),
+        &14_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &8_u16.to_be_bytes(),
+        &2_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &2_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+    ]);
+    let pair = |glyph: u16, offset: i16| {
+        let moved = bytes(&[
+            &1_u16.to_be_bytes(),
+            &8_u16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &offset.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &glyph.to_be_bytes(),
+        ]);
+        font(
+            character_map(&[(
+                (3, 10),
+                format_12(&[(u32::from('a'), 1), (u32::from('b'), 3)]),
+            )]),
+            vec![
+                (*b"GSUB", lookups(*b"ccmp", 2, &multiple)),
+                (*b"GPOS", lookups(*b"kern", 1, &moved)),
+            ],
+        )
+        .expect("the font has a character map")
+    };
+    let placed = |(glyph, offset): (u16, i16), direction: WritingDirection, c: f32| {
+        let instance = FontInstance {
+            enlarges_small_emoji: true,
+            matrix: FontMatrix {
+                a: 1.0,
+                b: 0.0,
+                c,
+                d: 1.0,
+            },
+            ..FontInstance::with_point_size(pair(glyph, offset), 17.0)
+        };
+        let mut glyphs = Vec::new();
+        let mut pen = 0.0;
+        shape(
+            &instance,
+            "ab",
+            0..2,
+            &properties(direction, *b"Latn"),
+            &mut glyphs,
+        )
+        .map(|()| {
+            glyphs
+                .iter()
+                .map(|glyph| {
+                    let origin = pen + glyph.x_offset;
+                    pen += glyph.x_advance;
+                    (glyph.id, origin, glyph.x_advance)
+                })
+                .collect::<Vec<(u16, f32, f32)>>()
+        })
+    };
+    let together = vec![(1, 0.0, 0.0), (2, 0.0, 4.0), (3, 4.0, 6.0)];
+    assert_eq!(
+        placed((2, -100), WritingDirection::LeftToRight, 0.0),
+        Ok(together.clone())
+    );
+    assert_eq!(
+        placed((2, -100), WritingDirection::LeftToRight, 0.25),
+        Ok(together)
+    );
+    assert_eq!(
+        placed((1, 100), WritingDirection::RightToLeft, 0.0),
+        Ok(vec![(3, 0.0, 6.0), (1, 6.0, 0.0), (2, 6.0, 4.0)])
+    );
 }
 
 #[test]
@@ -644,6 +823,65 @@ fn a_hidden_mark_that_starts_a_range_is_unsafe_to_concatenate_up_to_the_text_aft
             "{text:?}"
         );
     }
+}
+
+#[test]
+fn a_range_of_hidden_characters_before_a_mark_is_unsafe_to_concatenate() {
+    let instance = FontInstance::with_point_size(
+        font(
+            character_map(&[(
+                (3, 10),
+                format_12(&[(0x0301, 1), (u32::from('a'), 2), (u32::from(' '), 3)]),
+            )]),
+            Vec::new(),
+        )
+        .expect("the font has a character map"),
+        10.0,
+    );
+    let text = "\u{200B}\u{200B}\u{200B}\u{301}a";
+    let mut glyphs = Vec::new();
+    shape(
+        &instance,
+        text,
+        0..6,
+        &properties(WritingDirection::LeftToRight, *b"Latn"),
+        &mut glyphs,
+    )
+    .expect("the text shapes");
+    assert_eq!(glyphs.len(), 2);
+    assert!(glyphs.iter().all(|glyph| glyph.unsafe_to_concat));
+}
+
+#[test]
+fn a_selector_that_the_font_maps_is_no_leading_mark_in_right_to_left_text() {
+    let instance = FontInstance::with_point_size(
+        font(
+            character_map(&[(
+                (3, 10),
+                format_12(&[(0x05D0, 1), (u32::from(' '), 2), (0xFE0E, 3)]),
+            )]),
+            Vec::new(),
+        )
+        .expect("the font has a character map"),
+        10.0,
+    );
+    let text = "\u{200B}\u{FE0E}  \u{5D0}";
+    let mut glyphs = Vec::new();
+    shape(
+        &instance,
+        text,
+        0..text.len(),
+        &properties(WritingDirection::RightToLeft, *b"Hebr"),
+        &mut glyphs,
+    )
+    .expect("the text shapes");
+    let after_selector = glyphs.iter().filter(|glyph| glyph.cluster >= 6);
+    assert_eq!(after_selector.clone().count(), 3);
+    assert!(
+        after_selector
+            .into_iter()
+            .all(|glyph| !glyph.unsafe_to_concat)
+    );
 }
 
 #[test]
@@ -1082,6 +1320,89 @@ fn a_point_size_without_finite_positions_is_rejected() {
         assert_eq!(result, Err(Error::InvalidPointSize), "{point_size}");
     }
     assert_eq!(glyphs, [ShapedGlyph::default()]);
+}
+
+#[test]
+fn kerning_that_moves_an_advance_past_finite_values_is_rejected() {
+    let kern = bytes(&[
+        &0_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &20_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &6_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &8_u16.to_be_bytes(),
+        &3_u16.to_be_bytes(),
+        &400_i16.to_be_bytes(),
+    ]);
+    let kerned = font(
+        character_map(&[(
+            (3, 10),
+            format_12(&[(u32::from('a'), 8), (u32::from('b'), 3)]),
+        )]),
+        vec![(*b"kern", kern)],
+    )
+    .expect("the font has a character map");
+    let latin = properties(WritingDirection::LeftToRight, *b"Latn");
+    let mut glyphs = vec![ShapedGlyph::default()];
+    let instance = FontInstance::with_point_size(kerned, 3.2e38);
+    let result = shape(&instance, "ab", 0..2, &latin, &mut glyphs);
+    assert_eq!(result, Err(Error::InvalidPointSize));
+    assert_eq!(glyphs, [ShapedGlyph::default()]);
+}
+
+#[test]
+fn kerning_after_a_hidden_character_that_the_font_draws_moves_onto_its_glyph() {
+    let shaped = |kerning: i16| {
+        let substitution = lookups(
+            *b"ccmp",
+            1,
+            &bytes(&[
+                &1_u16.to_be_bytes(),
+                &6_u16.to_be_bytes(),
+                &2_i16.to_be_bytes(),
+                &1_u16.to_be_bytes(),
+                &1_u16.to_be_bytes(),
+                &3_u16.to_be_bytes(),
+            ]),
+        );
+        let kern = bytes(&[
+            &0_u16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &0_u16.to_be_bytes(),
+            &20_u16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &6_u16.to_be_bytes(),
+            &0_u16.to_be_bytes(),
+            &0_u16.to_be_bytes(),
+            &5_u16.to_be_bytes(),
+            &5_u16.to_be_bytes(),
+            &kerning.to_be_bytes(),
+        ]);
+        let drawn = font(
+            character_map(&[((3, 10), format_12(&[(u32::from('b'), 2), (0x200B, 3)]))]),
+            vec![(*b"GSUB", substitution), (*b"kern", kern)],
+        )
+        .expect("the font has a character map");
+        let latin = properties(WritingDirection::LeftToRight, *b"Latn");
+        let mut glyphs = Vec::new();
+        let instance = FontInstance::with_point_size(drawn, 10.0);
+        let text = "b\u{200B}\u{200B}\u{200B}";
+        shape(&instance, text, 0..text.len(), &latin, &mut glyphs).expect("the text shapes");
+        glyphs
+            .iter()
+            .map(|glyph| (glyph.id, glyph.x_advance, glyph.x_offset))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        shaped(-100),
+        [(2, 2.0, 0.0), (5, 4.0, 0.0), (5, 4.0, 0.0), (5, 5.0, 0.0)]
+    );
+    assert_eq!(shaped(-1000)[0], (2, 2.0, 0.0));
 }
 
 #[test]

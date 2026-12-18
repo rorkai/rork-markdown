@@ -44,8 +44,10 @@ pub(crate) fn parse(source: &str, mode: Mode, open: bool) -> Result<Parsed, Limi
         open,
         tag: None,
         row_tag: RowTag::Outside,
+        top_equation: None,
         context: Context::Top,
         environment: "",
+        array_stretch: alignment::ARRAY_STRETCH,
         error: None,
     };
     let list = parser.top_level();
@@ -88,8 +90,9 @@ enum End {
     Right,
     /// `&`.
     Tab,
-    /// `\\` or `\cr`, which the parser has read.
-    Row,
+    /// `\\` or `\cr`, which the parser has read, with the length in brackets after `\\`, or zero
+    /// without one.
+    Row(Dimension),
     /// `\end`, which the parser has read but not its name.
     Environment,
     /// A dollar sign.
@@ -209,24 +212,30 @@ struct Parser<'a> {
     tag: Option<Tag>,
     /// The tag of the row of an alignment being read.
     row_tag: RowTag,
+    /// The source range of the last `equation` that the parser read at the top level of the
+    /// formula, the only one that may be the whole of a display.
+    top_equation: Option<Range<usize>>,
     /// The innermost list being read.
     context: Context,
     /// The name of the innermost environment being read, which only its own `\end` closes.
     environment: &'a str,
+    /// The `\arraystretch` in effect, in units of 1/65,536.
+    array_stretch: i32,
     /// The limit that the formula went past, after which the parser reads no more.
     error: Option<LimitError>,
 }
 
 impl<'a> Parser<'a> {
     /// Reads the whole formula. A display formula whose top level holds `\\` becomes a
-    /// `gathered` alignment of its lines, as TeX's own display environments would set them.
+    /// `gathered` alignment of its lines, as TeX's own display environments would set them, and
+    /// the line of an `equation` that is the whole display formula becomes its list.
     fn top_level(&mut self) -> MathList {
         let start = self.position;
         let (list, end) = self.list(Context::Top, Font::default());
-        if end != End::Row {
-            return list;
-        }
-        self.gathered_lines(list, start)
+        let End::Row(space) = end else {
+            return alignment::whole_equation(self, list);
+        };
+        alignment::gathered_lines(self, list, space, start)
     }
 
     /// Returns the remaining source.
@@ -382,6 +391,8 @@ impl<'a> Parser<'a> {
         let mut items = items;
         let mut font = font;
         let mut numerator: Option<(Vec<Item>, Infix, Range<usize>)> = None;
+        let ends_rows =
+            context == Context::Cell || context == Context::Top && self.mode == Mode::Display;
         let end = loop {
             let Some((token, range)) = self.token() else {
                 break End::Source;
@@ -406,13 +417,8 @@ impl<'a> Parser<'a> {
                     }
                     misplaced(&mut items, range.start..self.position);
                 }
-                Token::ControlSymbol('\\') | Token::Word("cr")
-                    if context == Context::Cell
-                        || context == Context::Top && self.mode == Mode::Display =>
-                {
-                    self.row_spacing();
-                    break End::Row;
-                }
+                Token::ControlSymbol('\\') if ends_rows => break End::Row(self.row_spacing()),
+                Token::Word("cr") if ends_rows => break End::Row(Dimension::default()),
                 Token::Superscript | Token::Subscript => {
                     self.script(&mut items, token, range, font);
                 }
@@ -429,7 +435,7 @@ impl<'a> Parser<'a> {
                 Token::Word(name @ ("rm" | "bf" | "it" | "sf" | "tt" | "cal" | "mit")) => {
                     font.variant = switch_variant(name);
                 }
-                token => self.item(&mut items, token, range, font),
+                token => self.item(&mut items, token, range, font, false),
             }
         };
         self.context = outer;
@@ -445,8 +451,16 @@ impl<'a> Parser<'a> {
         (list, end)
     }
 
-    /// Reads one item that `token` starts and appends what it makes to `items`.
-    fn item(&mut self, items: &mut Vec<Item>, token: Token<'a>, range: Range<usize>, font: Font) {
+    /// Reads one item that `token` starts and appends what it makes to `items`. `alone` is set
+    /// when the token is a whole argument, so the tokens after it lie outside the item's list.
+    fn item(
+        &mut self,
+        items: &mut Vec<Item>,
+        token: Token<'a>,
+        range: Range<usize>,
+        font: Font,
+        alone: bool,
+    ) {
         match token {
             Token::Character(character) => {
                 push_character(items, character, range, font);
@@ -464,6 +478,11 @@ impl<'a> Parser<'a> {
             Token::Tilde => push(items, ItemKind::Space(CONTROL_SPACE), range),
             Token::Word(name) => {
                 if !self.command(items, name, range.clone(), font) {
+                    let name = if name == "dots" {
+                        dots(if alone { None } else { self.peek_token() })
+                    } else {
+                        name
+                    };
                     push_symbol_command(items, name, range, font);
                     self.overlays(items, font);
                 }
@@ -577,7 +596,7 @@ impl<'a> Parser<'a> {
                 let mut items = Vec::new();
                 match token {
                     Token::Prime => self.primes(&mut items, range, font),
-                    token => self.item(&mut items, token, range, font),
+                    token => self.item(&mut items, token, range, font, true),
                 }
                 self.leave();
                 let mut list = MathList { items };
@@ -705,21 +724,23 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Reads the optional spacing in brackets after `\\`, which this crate does not keep.
-    fn row_spacing(&mut self) {
+    /// Reads the length in brackets after `\\` and returns it, or zero when no length in brackets
+    /// follows.
+    fn row_spacing(&mut self) -> Dimension {
         let position = self.position;
         self.skip_spaces();
         if self.peek() == Some('[') {
             self.bump();
-            if self.dimension().is_some() {
+            if let Some(length) = self.dimension() {
                 self.skip_spaces();
                 if self.peek() == Some(']') {
                     self.bump();
-                    return;
+                    return length;
                 }
             }
         }
         self.position = position;
+        Dimension::default()
     }
 
     /// Reads a length such as `3pt` or `-0.5em`, after any spaces. A length in scaled points comes
@@ -796,7 +817,7 @@ impl<'a> Parser<'a> {
 
     /// Reads the text of an argument in braces without parsing it, such as the name of a color or
     /// an environment, and returns its range. A missing or unclosed brace gives the text that has
-    /// arrived.
+    /// arrived. A brace in a comment does not count, as in TeX, but the range keeps the comment.
     fn raw_argument(&mut self) -> Option<Range<usize>> {
         self.skip_spaces();
         if self.peek() != Some('{') {
@@ -817,17 +838,15 @@ impl<'a> Parser<'a> {
                 '\\' => {
                     self.bump();
                 }
+                '%' => {
+                    self.skip_comment();
+                    continue;
+                }
                 _ => {}
             }
             self.bump();
         }
         Some(start..self.position)
-    }
-
-    /// Turns a top-level list that ended at `\\` into a `gathered` alignment of all the lines of
-    /// the formula.
-    fn gathered_lines(&mut self, first: MathList, start: usize) -> MathList {
-        alignment::gathered_lines(self, first, start)
     }
 }
 
@@ -1028,6 +1047,33 @@ fn push_character(items: &mut Vec<Item>, character: char, range: Range<usize>, f
     match symbols::typed(character) {
         Some(command) => push_command(items, command, range, font),
         None => misplaced(items, range),
+    }
+}
+
+/// Returns the command that `\dots` stands for before `next`, as amsmath's `\dots` picks one
+/// from the token after it. It is `\dotsb`, on the math axis, before a binary operator or a
+/// relation, before `\not` and before the commands that amsmath marks for it, such as `\sum` and
+/// `\iff`. It is `\dotsi` before an integral, `\dotsc` before a comma, and `\dotso`, on the
+/// baseline, before anything else.
+fn dots(next: Option<Token<'_>>) -> &'static str {
+    let class = match next {
+        Some(Token::Character(',')) => return "dotsc",
+        Some(Token::Character(character)) => symbols::typed(character).map(|typed| typed.class),
+        Some(Token::Word("int" | "oint" | "iint" | "iiint" | "iiiint" | "idotsint")) => {
+            return "dotsi";
+        }
+        Some(Token::Word(
+            "not" | "implies" | "impliedby" | "iff" | "xrightarrow" | "xleftarrow" | "coprod"
+            | "prod" | "sum" | "bigcap" | "bigcup" | "bigodot" | "bigoplus" | "bigotimes"
+            | "bigsqcup" | "biguplus" | "bigvee" | "bigwedge",
+        )) => return "dotsb",
+        Some(Token::Word(name)) => symbols::command(name).map(|command| command.class),
+        _ => None,
+    };
+    if matches!(class, Some(Class::Bin | Class::Rel)) {
+        "dotsb"
+    } else {
+        "dotso"
     }
 }
 

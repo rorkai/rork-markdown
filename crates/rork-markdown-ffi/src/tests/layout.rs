@@ -3,8 +3,9 @@
 
 use std::ffi::c_void;
 use std::ops::Range;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
 
+use rork_markdown_layout::display_list::{HEADER_LENGTH, LINE_LENGTH, RUN_LENGTH};
 use rork_markdown_layout::typesetter::Typesetter;
 
 use super::*;
@@ -30,6 +31,13 @@ const IDENTITY: RmdFontMatrix = RmdFontMatrix {
 /// Returns the tables of a font with 1,000 units to the em, in which the space and each lowercase
 /// Latin letter have a glyph of their own that is 500 units wide.
 fn tables() -> Vec<([u8; 4], Vec<u8>)> {
+    tables_mapping(&[[0x20, 0x20, 1], [0x61, 0x7A, 2]])
+}
+
+/// Returns the tables of a font with 1,000 units to the em and 28 glyphs that are 500 units
+/// wide, whose character map holds `groups` of a first character, a last character and the glyph
+/// of the first.
+fn tables_mapping(groups: &[[u32; 3]]) -> Vec<([u8; 4], Vec<u8>)> {
     const GLYPHS: u16 = 28;
     let mut cmap = Vec::new();
     for value in [0_u16, 1, 3, 10] {
@@ -39,10 +47,10 @@ fn tables() -> Vec<([u8; 4], Vec<u8>)> {
     for value in [12_u16, 0] {
         cmap.extend(value.to_be_bytes());
     }
-    let groups = [[0x20, 0x20, 1], [0x61, 0x7A, 2]];
-    for value in [16 + 12 * 2, 0, 2]
+    let count = u32::try_from(groups.len()).unwrap_or(0);
+    for value in [16 + 12 * count, 0, count]
         .into_iter()
-        .chain(groups.into_iter().flatten())
+        .chain(groups.iter().flatten().copied())
     {
         cmap.extend(u32::to_be_bytes(value));
     }
@@ -211,18 +219,39 @@ impl Drop for Fonts {
 /// The host side of a fallback provider, which counts how often the core calls it and releases
 /// its context.
 ///
-/// The core gets the provider as an `Arc` pointer, so Miri reports a context that the core never
+/// When it has fonts to give, each callback adds a font with the tables it holds to the state
+/// that the provider serves, from inside the layout that called it, and gives the new index. The
+/// core gets the provider as an `Arc` pointer, so Miri reports a context that the core never
 /// releases as a leak.
 struct TestProvider {
     calls: AtomicUsize,
     contexts_released: AtomicUsize,
+    state: AtomicPtr<RmdFontState>,
+    picked: Option<Vec<([u8; 4], Vec<u8>)>>,
+    cascade: Option<Vec<([u8; 4], Vec<u8>)>>,
+    added: Mutex<Vec<Arc<TestSource>>>,
 }
 
 impl TestProvider {
     fn new() -> Arc<Self> {
+        Self::adding(ptr::null_mut(), None, None)
+    }
+
+    /// Returns a provider whose `fallback_font` adds a font with the tables `picked` to `state`
+    /// and gives it, and whose `cascade_font` gives a list that holds only a font with the tables
+    /// `cascade`, which it adds the same way.
+    fn adding(
+        state: *mut RmdFontState,
+        picked: Option<Vec<([u8; 4], Vec<u8>)>>,
+        cascade: Option<Vec<([u8; 4], Vec<u8>)>>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             calls: AtomicUsize::new(0),
             contexts_released: AtomicUsize::new(0),
+            state: AtomicPtr::new(state),
+            picked,
+            cascade,
+            added: Mutex::new(Vec::new()),
         })
     }
 
@@ -236,15 +265,47 @@ impl TestProvider {
         }
     }
 
-    /// Returns how many contexts the core has released, after checking that it never called the
-    /// provider.
+    fn calls(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+
     fn contexts_released(&self) -> usize {
-        assert_eq!(self.calls.load(Ordering::SeqCst), 0);
         self.contexts_released.load(Ordering::SeqCst)
+    }
+
+    /// Returns how many contexts the core released of each font that the provider added.
+    fn added_contexts_released(&self) -> Vec<usize> {
+        self.added
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|source| source.contexts_released())
+            .collect()
+    }
+
+    /// Adds a font with `tables` to the state that the provider serves and writes its index to
+    /// `out_font`, after counting the call.
+    fn give(&self, tables: Option<&Vec<([u8; 4], Vec<u8>)>>, out_font: *mut u16) -> bool {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        // SAFETY: The test that sets the state frees it only after its last layout returns, and
+        // the core calls the provider only during a layout.
+        let state = unsafe { self.state.load(Ordering::SeqCst).as_ref() };
+        let Some(tables) = tables else {
+            return false;
+        };
+        let source = TestSource::new(tables.clone());
+        let (status, index) = add(state, Some(&source.source()), &[]);
+        self.added
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(source);
+        assert_eq!(status, RMD_OK);
+        // SAFETY: The core passes a valid `uint16_t` for the answer.
+        unsafe { out_font.write(index) };
+        true
     }
 }
 
-/// Counts a call of the provider, which this version of the core never makes.
 unsafe extern "C" fn fallback_font(
     context: *mut c_void,
     _base_font: u16,
@@ -252,28 +313,28 @@ unsafe extern "C" fn fallback_font(
     _language_len: usize,
     _cluster: *const u8,
     _cluster_len: usize,
-    _out_font: *mut u16,
+    out_font: *mut u16,
 ) -> bool {
     // SAFETY: The context is a strong count of a `TestProvider` that the core holds until it
     // calls `release_context`.
     let provider = unsafe { &*context.cast_const().cast::<TestProvider>() };
-    provider.calls.fetch_add(1, Ordering::SeqCst);
-    false
+    provider.give(provider.picked.as_ref(), out_font)
 }
 
-/// Counts a call of the provider, which this version of the core never makes.
 unsafe extern "C" fn cascade_font(
     context: *mut c_void,
     _base_font: u16,
     _language: *const u8,
     _language_len: usize,
-    _position: usize,
-    _out_font: *mut u16,
+    position: usize,
+    out_font: *mut u16,
 ) -> bool {
     // SAFETY: As in `fallback_font`.
     let provider = unsafe { &*context.cast_const().cast::<TestProvider>() };
-    provider.calls.fetch_add(1, Ordering::SeqCst);
-    false
+    provider.give(
+        provider.cascade.as_ref().filter(|_| position == 0),
+        out_font,
+    )
 }
 
 unsafe extern "C" fn release_provider(context: *mut c_void) {
@@ -320,6 +381,9 @@ fn add_instance(
             features.as_ptr(),
             features.len(),
             matrix,
+            ptr::null(),
+            0,
+            false,
             Some(&mut index),
         )
     };
@@ -512,9 +576,14 @@ fn a_font_that_cannot_be_added_releases_its_context_before_the_call_returns() {
         tag: u32::from_be_bytes(*b"tnum"),
         value: 1,
     }];
-    for (variations, features) in [
-        (ptr::null(), feature.as_ptr()),
-        (variation.as_ptr(), ptr::null()),
+    let character_set = [RmdCodePointRange {
+        first: 0x61,
+        last: 0x7A,
+    }];
+    for (variations, features, character_set) in [
+        (ptr::null(), feature.as_ptr(), character_set.as_ptr()),
+        (variation.as_ptr(), ptr::null(), character_set.as_ptr()),
+        (variation.as_ptr(), feature.as_ptr(), ptr::null()),
     ] {
         let mut index = MaybeUninit::new(u16::MAX);
         // SAFETY: Each list is null or holds one readable value, and the call rejects the null
@@ -529,6 +598,9 @@ fn a_font_that_cannot_be_added_releases_its_context_before_the_call_returns() {
                 features,
                 1,
                 IDENTITY,
+                character_set,
+                1,
+                false,
                 Some(&mut index),
             )
         };
@@ -546,6 +618,9 @@ fn a_font_that_cannot_be_added_releases_its_context_before_the_call_returns() {
             ptr::null(),
             0,
             IDENTITY,
+            ptr::null(),
+            0,
+            false,
             None,
         )
     };
@@ -764,6 +839,286 @@ fn the_other_layout_exports_reject_a_null_argument_and_empty_their_outputs() {
     assert_eq!(status, RMD_OK);
 }
 
+/// Lays out `ab cd` at 5 points a letter in lines 20 points wide, so that `ab ` fills the first
+/// line and `cd` the second.
+fn wrapped(fonts: &Fonts) -> *mut RmdDisplayList {
+    let style = RmdParagraphStyle {
+        width: 20.0,
+        ..STYLE
+    };
+    let (status, display_list) = create(fonts.state(), b"ab cd", &[run(0..5, 0, 0)], Some(&style));
+    assert_eq!(status, RMD_OK);
+    display_list
+}
+
+/// Returns the caret position that `rmd_display_list_closest_position` finds nearest a point.
+fn closest(display_list: *mut RmdDisplayList, x: f32, y: f32) -> (RmdStatus, RmdTextPosition) {
+    let mut position = MaybeUninit::new(RmdTextPosition {
+        offset: u32::MAX,
+        affinity: u32::MAX,
+    });
+    // SAFETY: The display list came from `rmd_display_list_create` and has not been freed.
+    let status = unsafe {
+        rmd_display_list_closest_position(
+            display_list.as_ref(),
+            RmdPoint { x, y },
+            Some(&mut position),
+        )
+    };
+    // SAFETY: `rmd_display_list_closest_position` writes its output before anything else.
+    (status, unsafe { position.assume_init() })
+}
+
+/// Returns the caret rectangle that `rmd_display_list_caret_rect` gives a position.
+fn caret(
+    display_list: *mut RmdDisplayList,
+    offset: u32,
+    affinity: RmdAffinity,
+) -> (RmdStatus, RmdRect) {
+    let mut rect = MaybeUninit::new(RmdRect {
+        x: f32::NAN,
+        ..RmdRect::default()
+    });
+    let position = RmdTextPosition { offset, affinity };
+    // SAFETY: The display list came from `rmd_display_list_create` and has not been freed.
+    let display_list = unsafe { display_list.as_ref() };
+    // SAFETY: As above, and the call only reads the display list while it runs.
+    let status = unsafe { rmd_display_list_caret_rect(display_list, position, Some(&mut rect)) };
+    // SAFETY: `rmd_display_list_caret_rect` writes its output before anything else.
+    (status, unsafe { rect.assume_init() })
+}
+
+/// Returns the selection rectangles of a range that meet `visible`, from an array that holds
+/// `capacity` of them, and how many there are.
+fn selection(
+    display_list: *mut RmdDisplayList,
+    range: Range<u32>,
+    visible: RmdRect,
+    capacity: usize,
+) -> (RmdStatus, Vec<RmdSelectionRect>, usize) {
+    let mut rects = vec![RmdSelectionRect::default(); capacity];
+    let mut count = MaybeUninit::new(usize::MAX);
+    // SAFETY: The display list came from `rmd_display_list_create` and has not been freed, and
+    // `rects` holds `capacity` writable rectangles.
+    let status = unsafe {
+        rmd_display_list_selection_rects(
+            display_list.as_ref(),
+            range.start,
+            range.end,
+            visible,
+            rects.as_mut_ptr(),
+            capacity,
+            Some(&mut count),
+        )
+    };
+    // SAFETY: `rmd_display_list_selection_rects` writes `*out_count` before anything else.
+    let count = unsafe { count.assume_init() };
+    rects.truncate(count);
+    (status, rects, count)
+}
+
+/// Returns the line rectangles of a range that meet `visible`, and how many there are.
+fn line_rects(
+    display_list: *mut RmdDisplayList,
+    range: Range<u32>,
+    visible: RmdRect,
+) -> (RmdStatus, Vec<RmdRect>) {
+    let mut rects = vec![RmdRect::default(); 4];
+    let mut count = MaybeUninit::new(usize::MAX);
+    // SAFETY: The display list came from `rmd_display_list_create` and has not been freed, and
+    // `rects` holds 4 writable rectangles.
+    let status = unsafe {
+        rmd_display_list_line_rects(
+            display_list.as_ref(),
+            range.start,
+            range.end,
+            visible,
+            rects.as_mut_ptr(),
+            rects.len(),
+            Some(&mut count),
+        )
+    };
+    // SAFETY: `rmd_display_list_line_rects` writes `*out_count` before anything else.
+    rects.truncate(unsafe { count.assume_init() });
+    (status, rects)
+}
+
+/// A rectangle that every line meets.
+const EVERYWHERE: RmdRect = RmdRect {
+    x: f32::NEG_INFINITY,
+    y: f32::NEG_INFINITY,
+    width: f32::INFINITY,
+    height: f32::INFINITY,
+};
+
+fn rect(x: f32, y: f32, width: f32, height: f32) -> RmdRect {
+    RmdRect {
+        x,
+        y,
+        width,
+        height,
+    }
+}
+
+fn selection_rect(rect: RmdRect, contains_start: bool, contains_end: bool) -> RmdSelectionRect {
+    RmdSelectionRect {
+        rect,
+        direction: RMD_WRITING_DIRECTION_LEFT_TO_RIGHT,
+        contains_start,
+        contains_end,
+    }
+}
+
+#[test]
+fn a_display_list_finds_its_carets_and_the_rectangles_of_its_text() {
+    let _exclusive = exclusive();
+    let source = TestSource::new(tables());
+    let fonts = Fonts::new();
+    assert_eq!(fonts.add(&source.source(), &[]), (RMD_OK, 0));
+    let mut display_list = wrapped(&fonts);
+
+    let upstream = RmdTextPosition {
+        offset: 3,
+        affinity: RMD_AFFINITY_UPSTREAM,
+    };
+    let downstream = RmdTextPosition {
+        offset: 3,
+        affinity: RMD_AFFINITY_DOWNSTREAM,
+    };
+    assert_eq!(closest(display_list, 100.0, 5.0), (RMD_OK, upstream));
+    assert_eq!(closest(display_list, 1.0, 15.0), (RMD_OK, downstream));
+    assert_eq!(
+        caret(display_list, 3, RMD_AFFINITY_UPSTREAM),
+        (RMD_OK, rect(15.0, 0.0, 0.0, 10.0))
+    );
+    assert_eq!(
+        caret(display_list, 3, RMD_AFFINITY_DOWNSTREAM),
+        (RMD_OK, rect(0.0, 10.0, 0.0, 10.0))
+    );
+
+    let both = vec![
+        selection_rect(rect(5.0, 0.0, 15.0, 10.0), true, false),
+        selection_rect(rect(0.0, 10.0, 5.0, 10.0), false, true),
+    ];
+    assert_eq!(
+        selection(display_list, 1..4, EVERYWHERE, 4),
+        (RMD_OK, both.clone(), 2)
+    );
+    assert_eq!(
+        selection(display_list, 1..4, EVERYWHERE, 1),
+        (RMD_OK, both[..1].to_vec(), 2)
+    );
+    assert_eq!(
+        selection(display_list, 1..4, EVERYWHERE, 0),
+        (RMD_OK, Vec::new(), 2)
+    );
+    assert_eq!(
+        line_rects(display_list, 0..5, EVERYWHERE),
+        (
+            RMD_OK,
+            vec![rect(0.0, 0.0, 15.0, 10.0), rect(0.0, 10.0, 10.0, 10.0)]
+        )
+    );
+    assert_eq!(
+        line_rects(display_list, 0..5, rect(0.0, 12.0, 1.0, 1.0)),
+        (RMD_OK, vec![rect(0.0, 10.0, 10.0, 10.0)])
+    );
+
+    // SAFETY: The display list came from `rmd_display_list_create`, and nothing reads its bytes.
+    let status = unsafe { rmd_display_list_free(Some(&mut display_list)) };
+    assert_eq!(status, RMD_OK);
+    let (status, empty) = fonts.lay_out("", &[]);
+    assert_eq!(status, RMD_OK);
+    assert_eq!(
+        closest(empty, 1.0, 1.0),
+        (RMD_OK, RmdTextPosition::default())
+    );
+    assert_eq!(
+        caret(empty, 0, RMD_AFFINITY_DOWNSTREAM),
+        (RMD_OK, RmdRect::default())
+    );
+    assert_eq!(
+        selection(empty, 0..1, EVERYWHERE, 4),
+        (RMD_OK, Vec::new(), 0)
+    );
+    assert_eq!(take_line_groups(empty).len(), 0);
+}
+
+#[test]
+fn a_geometry_query_with_an_invalid_argument_empties_its_outputs() {
+    let _exclusive = exclusive();
+    let source = TestSource::new(tables());
+    let fonts = Fonts::new();
+    assert_eq!(fonts.add(&source.source(), &[]), (RMD_OK, 0));
+    let display_list = wrapped(&fonts);
+    let invalid = (RMD_INVALID_ARGUMENT, RmdTextPosition::default());
+    assert_eq!(closest(ptr::null_mut(), 1.0, 1.0), invalid);
+    assert_eq!(closest(display_list, f32::NAN, 1.0), invalid);
+    assert_eq!(closest(display_list, 1.0, f32::NAN), invalid);
+    assert_eq!(
+        closest(display_list, f32::NEG_INFINITY, f32::INFINITY),
+        (
+            RMD_OK,
+            RmdTextPosition {
+                offset: 3,
+                affinity: RMD_AFFINITY_DOWNSTREAM
+            }
+        )
+    );
+    let invalid = (RMD_INVALID_ARGUMENT, RmdRect::default());
+    assert_eq!(caret(ptr::null_mut(), 0, RMD_AFFINITY_DOWNSTREAM), invalid);
+    assert_eq!(caret(display_list, 0, 2), invalid);
+    let invalid = (RMD_INVALID_ARGUMENT, Vec::new(), 0);
+    assert_eq!(selection(ptr::null_mut(), 0..1, EVERYWHERE, 4), invalid);
+    #[expect(
+        clippy::reversed_empty_ranges,
+        reason = "the range is the invalid argument"
+    )]
+    let reversed = 2..1;
+    assert_eq!(
+        selection(display_list, reversed.clone(), EVERYWHERE, 4),
+        invalid
+    );
+    let not_a_number = rect(0.0, 0.0, f32::NAN, 1.0);
+    assert_eq!(selection(display_list, 0..1, not_a_number, 4), invalid);
+    assert_eq!(
+        line_rects(display_list, reversed, EVERYWHERE),
+        (RMD_INVALID_ARGUMENT, Vec::new())
+    );
+
+    let mut count = MaybeUninit::new(usize::MAX);
+    // SAFETY: The display list came from `rmd_display_list_create` and has not been freed, and
+    // every output is aligned storage or null.
+    let statuses = unsafe {
+        [
+            rmd_display_list_closest_position(display_list.as_ref(), RmdPoint::default(), None),
+            rmd_display_list_caret_rect(display_list.as_ref(), RmdTextPosition::default(), None),
+            rmd_display_list_selection_rects(
+                display_list.as_ref(),
+                0,
+                1,
+                EVERYWHERE,
+                ptr::null_mut(),
+                1,
+                Some(&mut count),
+            ),
+            rmd_display_list_line_rects(
+                display_list.as_ref(),
+                0,
+                1,
+                EVERYWHERE,
+                ptr::null_mut(),
+                0,
+                None,
+            ),
+        ]
+    };
+    assert_eq!(statuses, [RMD_INVALID_ARGUMENT; 4]);
+    // SAFETY: `rmd_display_list_selection_rects` writes `*out_count` before anything else.
+    assert_eq!(unsafe { count.assume_init() }, 0);
+    take_line_groups(display_list);
+}
+
 #[test]
 fn a_fallback_provider_is_released_once_when_it_is_replaced_cleared_or_freed() {
     let _exclusive = exclusive();
@@ -774,6 +1129,7 @@ fn a_fallback_provider_is_released_once_when_it_is_replaced_cleared_or_freed() {
         TestProvider::new(),
     ];
     let released = || {
+        assert!(providers.iter().all(|provider| provider.calls() == 0));
         providers
             .each_ref()
             .map(|provider| provider.contexts_released())
@@ -820,6 +1176,113 @@ fn a_fallback_provider_is_released_once_when_it_is_replaced_cleared_or_freed() {
     );
     assert_eq!(released(), [2, 2, 1]);
     assert_eq!(set_provider(None, None), RMD_INVALID_ARGUMENT);
+}
+
+/// Returns the font of each glyph run of a display list's only line group, which holds one line.
+fn run_fonts(display_list: *mut RmdDisplayList) -> Vec<u32> {
+    let line_groups = take_line_groups(display_list);
+    let line_group = &line_groups[0];
+    assert_eq!(field(line_group, 16), 1);
+    (0..field(line_group, 20) as usize)
+        .map(|run| field(line_group, HEADER_LENGTH + LINE_LENGTH + RUN_LENGTH * run) & 0xFFFF)
+        .collect()
+}
+
+#[test]
+fn a_fallback_provider_can_add_the_font_it_picks_while_the_layout_that_asks_waits() {
+    let _exclusive = exclusive();
+    let latin = TestSource::new(tables());
+    let greek = tables_mapping(&[[0x3A9, 0x3A9, 1]]);
+    let fonts = Fonts::new();
+    assert_eq!(fonts.add(&latin.source(), &[]), (RMD_OK, 0));
+    let provider = TestProvider::adding(fonts.state, Some(greek), None);
+    assert_eq!(
+        set_provider(fonts.state(), Some(&provider.provider())),
+        RMD_OK
+    );
+    let lay_out = || {
+        let (status, display_list) = fonts.lay_out("aΩa", &[run(0..4, 0, 0)]);
+        assert_eq!(status, RMD_OK);
+        run_fonts(display_list)
+    };
+    let laid_out: Vec<Vec<u32>> = thread::scope(|scope| {
+        let threads: Vec<_> = (0..2).map(|_| scope.spawn(lay_out)).collect();
+        threads
+            .into_iter()
+            .map(|thread| thread.join().unwrap())
+            .collect()
+    });
+    let calls = provider.calls();
+    assert!((1..=2).contains(&calls));
+    assert!(laid_out.windows(2).all(|pair| pair[0] == pair[1]));
+    let picked = laid_out[0][1];
+    assert_eq!(laid_out[0], [0, picked, 0]);
+    assert!((1..=2).contains(&picked));
+    assert_eq!(lay_out(), [0, picked, 0]);
+    assert_eq!(provider.calls(), calls);
+    drop(fonts);
+    assert_eq!(provider.contexts_released(), 1);
+    assert_eq!(provider.added_contexts_released(), vec![1; calls]);
+    assert_eq!(latin.contexts_released(), 1);
+}
+
+#[test]
+fn a_cluster_that_the_picked_font_cannot_show_takes_a_font_that_the_cascade_list_adds() {
+    let _exclusive = exclusive();
+    let latin = TestSource::new(tables());
+    let greek = tables_mapping(&[[0x3A9, 0x3A9, 1]]);
+    let fonts = Fonts::new();
+    assert_eq!(fonts.add(&latin.source(), &[]), (RMD_OK, 0));
+    let provider = TestProvider::adding(fonts.state, Some(tables()), Some(greek));
+    assert_eq!(
+        set_provider(fonts.state(), Some(&provider.provider())),
+        RMD_OK
+    );
+    let (status, display_list) = fonts.lay_out("aΩ", &[run(0..3, 0, 0)]);
+    assert_eq!(status, RMD_OK);
+    assert_eq!(run_fonts(display_list), [0, 2]);
+    assert_eq!(provider.calls(), 2);
+}
+
+#[test]
+fn a_character_that_a_font_maps_outside_its_character_set_takes_a_fallback_font() {
+    let _exclusive = exclusive();
+    let latin = TestSource::new(tables());
+    let fonts = Fonts::new();
+    let first_half = [RmdCodePointRange {
+        first: 0x61,
+        last: 0x6D,
+    }];
+    let mut index = MaybeUninit::new(u16::MAX);
+    // SAFETY: `first_half` holds one readable value, and the source's callbacks keep the promises
+    // of `RmdFontSource`.
+    let status = unsafe {
+        rmd_font_state_add_font(
+            fonts.state(),
+            Some(&latin.source()),
+            10.0,
+            ptr::null(),
+            0,
+            ptr::null(),
+            0,
+            IDENTITY,
+            first_half.as_ptr(),
+            first_half.len(),
+            false,
+            Some(&mut index),
+        )
+    };
+    // SAFETY: `rmd_font_state_add_font` writes its output before anything else.
+    assert_eq!((status, unsafe { index.assume_init() }), (RMD_OK, 0));
+    let provider = TestProvider::adding(fonts.state, Some(tables()), None);
+    assert_eq!(
+        set_provider(fonts.state(), Some(&provider.provider())),
+        RMD_OK
+    );
+    let (status, display_list) = fonts.lay_out("az", &[run(0..2, 0, 0)]);
+    assert_eq!(status, RMD_OK);
+    assert_eq!(run_fonts(display_list), [0, 1]);
+    assert_eq!(provider.calls(), 1);
 }
 
 #[test]
@@ -900,6 +1363,22 @@ fn an_injected_panic_in_a_layout_export_empties_its_outputs_and_frees_what_it_in
     // SAFETY: `rmd_display_list_line_group_bytes` writes its outputs before anything else.
     let outputs = unsafe { (bytes.assume_init(), len.assume_init()) };
     assert_eq!((status, outputs), (RMD_PANIC, (ptr::null(), 0)));
+    let outcome = inject(Function::DisplayListClosestPosition, || {
+        closest(display_list, 1.0, 1.0)
+    });
+    assert_eq!(outcome, (RMD_PANIC, RmdTextPosition::default()));
+    let outcome = inject(Function::DisplayListCaretRect, || {
+        caret(display_list, 1, RMD_AFFINITY_DOWNSTREAM)
+    });
+    assert_eq!(outcome, (RMD_PANIC, RmdRect::default()));
+    let outcome = inject(Function::DisplayListSelectionRects, || {
+        selection(display_list, 0..3, EVERYWHERE, 4)
+    });
+    assert_eq!(outcome, (RMD_PANIC, Vec::new(), 0));
+    let outcome = inject(Function::DisplayListLineRects, || {
+        line_rects(display_list, 0..3, EVERYWHERE)
+    });
+    assert_eq!(outcome, (RMD_PANIC, Vec::new()));
     // SAFETY: The display list came from `rmd_display_list_create`, and nothing reads its bytes.
     let status = inject(Function::DisplayListFree, || unsafe {
         rmd_display_list_free(Some(&mut display_list))

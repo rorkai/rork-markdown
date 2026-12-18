@@ -259,41 +259,92 @@ pub struct Alignment {
     /// The columns that an `array` declares. It is empty for the other environments, whose
     /// columns follow from their kind.
     pub columns: Vec<Column>,
-    /// The vertical rules after the last column that an `array` declares.
-    pub rules_after_columns: usize,
+    /// The vertical rules after the last column that an `array` declares, in order.
+    pub rules_after_columns: Vec<Rule>,
     /// The rows.
     pub rows: Vec<Row>,
-    /// The horizontal rules from `\hline` after the last row.
-    pub rules_after_rows: usize,
+    /// The horizontal rules after the last row, in order.
+    pub rules_after_rows: Vec<Rule>,
+    /// The `\arraystretch` where the alignment starts, in units of 1/65,536, as TeX reads a
+    /// factor. It scales the strut of each row of an `array` and of the environments that amsmath
+    /// builds on one, which are `cases` and the matrices other than `smallmatrix`.
+    ///
+    /// It is 65,536, a factor of 1, except in amsmath's `cases` and anywhere inside one, because
+    /// `cases` sets it to 1.2 for the rest of the environment and LaTeX builds the strut of each
+    /// `array` from the `\arraystretch` where the `array` starts.
+    pub array_stretch: i32,
+}
+
+impl Alignment {
+    /// Returns the vertical rules that follow the column at the zero-based index `column` of an
+    /// `array`, in order. The slice is empty for a column without rules after it and for a column
+    /// that the `array` does not declare.
+    ///
+    /// LaTeX's preamble puts the rules between two columns and those after the last column into
+    /// the template of the column before them, so a row draws them only when it has a cell in
+    /// that column.
+    #[must_use]
+    pub fn rules_after(&self, column: usize) -> &[Rule] {
+        let next = column.saturating_add(1);
+        match self.columns.get(next) {
+            Some(next) => &next.rules_before,
+            None if next == self.columns.len() => &self.rules_after_columns,
+            None => &[],
+        }
+    }
 }
 
 /// The family of environments that an alignment belongs to.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum AlignmentKind {
-    /// Centered columns, as in `matrix`, `pmatrix` and `smallmatrix`.
+    /// Centered columns, as in `matrix` and `pmatrix`.
     #[default]
     Matrix,
+    /// Centered columns of cells in script style, closer together than a matrix's, as in
+    /// `smallmatrix`.
+    SmallMatrix,
     /// The columns that an `array` declares.
     Array,
-    /// Two columns aligned to the left, as in `cases`.
+    /// Two columns aligned to the left with a quad after the first column, as in amsmath's
+    /// `cases`, which builds an `array` with an `\arraystretch` of 1.2.
     Cases,
+    /// Two columns aligned to the left with a quad at the start of the second column and the rows
+    /// spaced as those of `gathered`, as in mathtools' `dcases`, `rcases` and `drcases`.
+    MathtoolsCases,
     /// Pairs of columns, the first of each pair aligned to the right and the second to the left,
     /// as in `aligned`, `align` and `split`.
     Aligned,
     /// Pairs of columns as in `Aligned`, with no space between the pairs, as in `alignat` and
     /// `alignedat`.
     AlignedAt,
-    /// One centered column, as in `gathered`, `gather` and `equation`.
+    /// Centered columns, as in `gathered` and `gather`, in the lines of a display and in an
+    /// `equation` that `\\` or `&` splits. In an environment, each `&` starts another column.
     Gathered,
+    /// The one line of amsmath's `equation` or `equation*`, set as `gathered` sets a line.
+    ///
+    /// The math list keeps it only where the environment is not the whole of a display formula,
+    /// which LaTeX rejects, because the line of a whole display `equation` is the formula's list.
+    Equation,
 }
 
 /// A column that an `array` declares.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Column {
     /// How the cells of the column align.
     pub alignment: ColumnAlignment,
-    /// The vertical rules, from `|`, before the column.
-    pub rules_before: usize,
+    /// The vertical rules before the column, in order.
+    pub rules_before: Vec<Rule>,
+}
+
+/// A horizontal or vertical rule of an alignment.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Rule {
+    /// A solid rule, from `\hline` or from `|` in the column specification of an `array`.
+    #[default]
+    Solid,
+    /// A dashed rule, from `\hdashline` or from `:` in the column specification of an `array`,
+    /// as the arydshln package draws them.
+    Dashed,
 }
 
 /// How the cells of a column align.
@@ -315,8 +366,17 @@ pub struct Row {
     pub cells: Vec<MathList>,
     /// The tag that `\tag` gives the row.
     pub tag: Option<Tag>,
-    /// The horizontal rules from `\hline` before the row.
-    pub rules_before: usize,
+    /// The horizontal rules before the row, in order.
+    pub rules_before: Vec<Rule>,
+    /// The length in brackets after the `\\` that ends the row, or zero without one. An `em` or
+    /// `ex` in it is one of the text size even in a script, because TeX measures it with the
+    /// current text font, which a script does not change.
+    ///
+    /// LaTeX's `array`, on which amsmath builds `cases` and its matrices other than
+    /// `smallmatrix`, makes a row with a positive length at least as deep as its strut and the
+    /// length together, and puts any other length below the row. amsmath's other environments
+    /// always put the length below the row.
+    pub space_after: Dimension,
 }
 
 /// The tag of an equation, from `\tag` or `\tag*`.
@@ -407,6 +467,15 @@ impl Atom {
     /// Returns whether the atom has a superscript or a subscript.
     pub(crate) fn has_scripts(&self) -> bool {
         self.superscript.is_some() || self.subscript.is_some()
+    }
+
+    /// Returns whether the atom is an arrow that grows under or over its labels, as
+    /// `\xrightarrow` makes, which the list holds as a rel atom whose nucleus is an accent
+    /// without a base.
+    #[must_use]
+    pub fn is_extensible_arrow(&self) -> bool {
+        self.class == Class::Rel
+            && matches!(&self.nucleus, Nucleus::Accent(accent) if accent.base.items.is_empty())
     }
 
     /// Returns whether the atom is a function name such as `sin`, an op atom whose name is in

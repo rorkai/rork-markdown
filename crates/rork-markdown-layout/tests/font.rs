@@ -129,24 +129,52 @@ const FIRST_DELTA: usize = 6 + 512 + 4;
 const SECOND_RANGE_OFFSET: usize = 6 + 512 + 8 + 6;
 
 fn format_4(character: u16, glyph: u16) -> Vec<u8> {
-    let delta = glyph.wrapping_sub(character);
+    format_4_entries(&[(character, glyph)])
+}
+
+/// Returns a format 4 subtable with one segment for each character and its glyph, in the order of
+/// the characters.
+fn format_4_entries(entries: &[(u16, u16)]) -> Vec<u8> {
+    let segments = u16::try_from(entries.len() + 1).unwrap_or(u16::MAX);
+    let selector = segments.ilog2();
+    let search_range = 2_u16 << selector;
+    let mut subtable = bytes(&[
+        &4_u16.to_be_bytes(),
+        &(16 + 8 * segments).to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &(2 * segments).to_be_bytes(),
+        &search_range.to_be_bytes(),
+        &u16::try_from(selector).unwrap_or(0).to_be_bytes(),
+        &(2 * segments - search_range).to_be_bytes(),
+    ]);
+    let codes = entries.iter().map(|&(character, _)| character);
+    subtable.extend(codes.clone().chain([0xFFFF]).flat_map(u16::to_be_bytes));
+    subtable.extend(0_u16.to_be_bytes());
+    subtable.extend(codes.chain([0xFFFF]).flat_map(u16::to_be_bytes));
+    let deltas = entries
+        .iter()
+        .map(|&(character, glyph)| glyph.wrapping_sub(character));
+    subtable.extend(deltas.chain([1]).flat_map(u16::to_be_bytes));
+    subtable.extend(
+        entries
+            .iter()
+            .chain([&(0, 0)])
+            .flat_map(|_| 0_u16.to_be_bytes()),
+    );
+    subtable
+}
+
+/// Returns a format 0 subtable that gives each byte the glyph that `glyphs` lists for it.
+fn format_0(glyphs: &[(u8, u8)]) -> Vec<u8> {
+    let mut array = [0_u8; 256];
+    for &(byte, glyph) in glyphs {
+        array[usize::from(byte)] = glyph;
+    }
     bytes(&[
-        &4_u16.to_be_bytes(),
-        &32_u16.to_be_bytes(),
         &0_u16.to_be_bytes(),
-        &4_u16.to_be_bytes(),
-        &4_u16.to_be_bytes(),
-        &1_u16.to_be_bytes(),
+        &262_u16.to_be_bytes(),
         &0_u16.to_be_bytes(),
-        &character.to_be_bytes(),
-        &0xFFFF_u16.to_be_bytes(),
-        &0_u16.to_be_bytes(),
-        &character.to_be_bytes(),
-        &0xFFFF_u16.to_be_bytes(),
-        &delta.to_be_bytes(),
-        &1_u16.to_be_bytes(),
-        &0_u16.to_be_bytes(),
-        &0_u16.to_be_bytes(),
+        &array,
     ])
 }
 
@@ -193,6 +221,20 @@ fn format_14() -> Vec<u8> {
     ])
 }
 
+fn format_14_default(character: u32, selector: u32) -> Vec<u8> {
+    bytes(&[
+        &14_u16.to_be_bytes(),
+        &29_u32.to_be_bytes(),
+        &1_u32.to_be_bytes(),
+        &u24(selector),
+        &21_u32.to_be_bytes(),
+        &0_u32.to_be_bytes(),
+        &1_u32.to_be_bytes(),
+        &u24(character),
+        &[0],
+    ])
+}
+
 fn character_map(subtables: &[((u16, u16), Vec<u8>)]) -> Vec<u8> {
     let count = u16::try_from(subtables.len()).unwrap_or(0);
     let mut offset = 4 + 8 * u32::from(count);
@@ -224,10 +266,174 @@ fn maxp() -> Vec<u8> {
 
 const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
 
-const JPEG_SIGNATURE: [u8; 3] = [0xFF, 0xD8, 0xFF];
-
 fn length(data: &[u8]) -> u32 {
     u32::try_from(data.len()).unwrap_or(u32::MAX)
+}
+
+fn crc32(parts: &[&[u8]]) -> u32 {
+    let mut crc = u32::MAX;
+    for byte in parts.concat() {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            crc = if crc & 1 == 1 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
+}
+
+fn chunk(kind: [u8; 4], contents: &[u8]) -> Vec<u8> {
+    bytes(&[
+        &length(contents).to_be_bytes(),
+        &kind,
+        contents,
+        &crc32(&[&kind, contents]).to_be_bytes(),
+    ])
+}
+
+/// Returns the `IHDR` chunk of a PNG image one pixel high and `width` pixels wide, with eight
+/// bits for each sample of its `color_type`.
+fn png_header(width: u32, color_type: u8) -> Vec<u8> {
+    chunk(
+        *b"IHDR",
+        &bytes(&[
+            &width.to_be_bytes(),
+            &1_u32.to_be_bytes(),
+            &[8, color_type, 0, 0, 0],
+        ]),
+    )
+}
+
+/// Returns the `IDAT` chunk of a PNG image of one green pixel in RGB.
+fn png_pixel() -> Vec<u8> {
+    chunk(*b"IDAT", &[120, 218, 99, 96, 56, 193, 0, 0, 1, 148, 0, 201])
+}
+
+fn png(chunks: &[Vec<u8>]) -> Vec<u8> {
+    bytes(&[&PNG_SIGNATURE, &chunks.concat()])
+}
+
+/// Returns a PNG image of one green pixel.
+fn sbix_png() -> Vec<u8> {
+    png(&[png_header(1, 2), png_pixel(), chunk(*b"IEND", &[])])
+}
+
+fn segment(marker: u8, contents: &[u8]) -> Vec<u8> {
+    let length = u16::try_from(contents.len() + 2).unwrap_or(u16::MAX);
+    bytes(&[&[0xFF, marker], &length.to_be_bytes(), contents])
+}
+
+/// Returns the marker segments of a baseline JPEG image of one gray component, 8 pixels high and
+/// `width` wide, from its quantization table to its scan header.
+fn jpeg_header(width: u16) -> Vec<Vec<u8>> {
+    vec![
+        segment(0xDB, &bytes(&[&[0], &[1; 64]])),
+        segment(
+            0xC0,
+            &bytes(&[
+                &[8],
+                &8_u16.to_be_bytes(),
+                &width.to_be_bytes(),
+                &[1, 1, 0x11, 0],
+            ]),
+        ),
+        segment(0xC4, &bytes(&[&[0x00, 1], &[0; 15], &[0]])),
+        segment(0xC4, &bytes(&[&[0x10, 1], &[0; 15], &[0]])),
+        segment(0xDA, &[1, 1, 0x00, 0, 63, 0]),
+    ]
+}
+
+/// The contents of a JFIF `APP0` segment, version 1.1 with a density of 1 by 1 and no thumbnail.
+const JFIF: [u8; 14] = *b"JFIF\0\x01\x01\0\0\x01\0\x01\0\0";
+
+/// The scan of a JPEG image of one gray block, which codes its DC difference and the end of its
+/// block with one bit each and pads the byte with ones.
+const JPEG_SCAN: [u8; 1] = [0x3F];
+
+fn jpeg(parts: &[&[u8]]) -> Vec<u8> {
+    bytes(&[&[0xFF, 0xD8], &parts.concat(), &[0xFF, 0xD9]])
+}
+
+/// Returns a JPEG image of one gray block.
+fn sbix_jpeg() -> Vec<u8> {
+    jpeg(&[&jpeg_header(8).concat(), &JPEG_SCAN])
+}
+
+/// A field of a TIFF image file directory, given as its tag, its type, its count and its value.
+type TiffField = (u16, u16, u64, u64);
+
+/// The width field of a TIFF image one pixel wide.
+const ONE_PIXEL_WIDE: TiffField = (256, 3, 1, 1);
+
+/// Returns a TIFF image of one gray pixel whose header gives its width in each field of `widths`,
+/// with 64-bit offsets when `is_big` and its numbers in little-endian byte order when
+/// `is_little_endian`. A value too large for its field follows the directory.
+fn tiff(widths: &[TiffField], is_big: bool, is_little_endian: bool) -> Vec<u8> {
+    let number = |value: u64, size: usize| -> Vec<u8> {
+        let digits = value.to_le_bytes().into_iter().take(size);
+        if is_little_endian {
+            digits.collect()
+        } else {
+            digits.rev().collect()
+        }
+    };
+    let (offset_size, count_size, header) = if is_big {
+        (8, 8, bytes(&[&number(43, 2), &number(8, 2), &number(0, 2)]))
+    } else {
+        (4, 2, number(42, 2))
+    };
+    let order: &[u8] = if is_little_endian { b"II" } else { b"MM" };
+    let pixel = order.len() + header.len() + offset_size;
+    let directory = pixel + 2;
+    let others = [
+        (257, 3, 1, 1),
+        (258, 3, 1, 8),
+        (259, 3, 1, 1),
+        (262, 3, 1, 1),
+        (273, 4, 1, u64::try_from(pixel).unwrap_or(0)),
+        (278, 3, 1, 1),
+        (279, 4, 1, 1),
+    ];
+    let fields: Vec<TiffField> = widths.iter().copied().chain(others).collect();
+    let values = directory + count_size + fields.len() * (4 + 2 * offset_size) + offset_size;
+    let mut entries = number(u64::try_from(fields.len()).unwrap_or(0), count_size);
+    let mut large_values = Vec::new();
+    for (tag, kind, count, value) in fields {
+        let value_size = match kind {
+            1 | 6 => 1,
+            3 | 8 => 2,
+            16 | 17 => 8,
+            _ => 4,
+        };
+        let field = if value_size > offset_size {
+            let at = u64::try_from(values + large_values.len()).unwrap_or(0);
+            large_values.extend(number(value, value_size));
+            number(at, offset_size)
+        } else {
+            bytes(&[
+                &number(value, value_size),
+                &vec![0; offset_size - value_size],
+            ])
+        };
+        entries.extend(bytes(&[
+            &number(u64::from(tag), 2),
+            &number(u64::from(kind), 2),
+            &number(count, offset_size),
+            &field,
+        ]));
+    }
+    bytes(&[
+        order,
+        &header,
+        &number(u64::try_from(directory).unwrap_or(0), offset_size),
+        &[0x80, 0],
+        &entries,
+        &number(0, offset_size),
+        &large_values,
+    ])
 }
 
 fn sbix(entries: &[(u16, [u8; 4], Vec<u8>)]) -> Vec<u8> {
@@ -479,7 +685,7 @@ fn tables() -> HashMap<[u8; 4], TableData> {
     let tables: [([u8; 4], Vec<u8>); 7] = [
         (*b"cmap", cmap()),
         (*b"maxp", maxp()),
-        (*b"sbix", sbix(&[(3, *b"png ", PNG_SIGNATURE.to_vec())])),
+        (*b"sbix", sbix(&[(3, *b"png ", sbix_png())])),
         (*b"CBLC", cblc),
         (*b"CBDT", cbdt),
         (*b"COLR", colr(1)),
@@ -550,6 +756,75 @@ fn only_a_format_4_symbol_subtable_maps_ascii_to_private_use() {
 }
 
 #[test]
+fn a_format_4_symbol_subtable_lists_latin_1_only_0xf000_higher() {
+    let entries = [(0x20, 4), (0x41, 2), (0x2010, 6), (0xF020, 5), (0xF042, 3)];
+    let symbol = font_with_character_map(character_map(&[((3, 0), format_4_entries(&entries))]))
+        .expect("the font has a character map");
+    let characters = ['A', 'B', '\u{F042}', ' ', '\u{A0}', '\u{2010}'];
+    let glyphs: Vec<Option<u16>> = characters.iter().map(|c| symbol.glyph(*c)).collect();
+    assert_eq!(glyphs, [None, Some(3), Some(3), Some(5), Some(4), Some(6)]);
+    let with_roman = font_with_character_map(character_map(&[
+        ((1, 0), format_4(0x41, 7)),
+        ((3, 0), format_4(0x41, 2)),
+    ]))
+    .expect("the font has a character map");
+    assert_eq!(with_roman.glyph('A'), None);
+    let missing = font_with_character_map(character_map(&[(
+        (3, 0),
+        format_4_entries(&[(0x2D, 0), (0xF02D, 12)]),
+    )]))
+    .expect("the font has a character map");
+    assert_eq!(missing.glyph('\u{2010}'), Some(12));
+}
+
+#[test]
+fn a_symbol_subtable_gives_latin_1_its_own_entry_before_a_variation_selector() {
+    let entries = [(0x0C, 6), (0x41, 2), (0x42, 4), (0xF042, 3)];
+    let symbol = font_with_character_map(character_map(&[((3, 0), format_4_entries(&entries))]))
+        .expect("the font has a character map");
+    let selectors = [
+        '\u{FE0E}',
+        '\u{FE00}',
+        '\u{E0100}',
+        '\u{FE0F}',
+        '\u{180B}',
+        'B',
+    ];
+    let glyphs: Vec<Option<u16>> = selectors
+        .iter()
+        .map(|selector| symbol.variation_glyph('A', *selector))
+        .collect();
+    assert_eq!(glyphs, [Some(2), Some(2), Some(2), Some(2), None, None]);
+    assert_eq!(symbol.variation_glyph('B', '\u{FE0E}'), None);
+    assert_eq!(symbol.variation_glyph('\u{C}', '\u{FE0E}'), Some(6));
+    assert_eq!((symbol.glyph('A'), symbol.glyph('B')), (None, Some(3)));
+    let listed = |character: u32, selector: u32| {
+        font_with_character_map(character_map(&[
+            ((0, 5), format_14_default(character, selector)),
+            ((3, 0), format_4_entries(&entries)),
+        ]))
+        .expect("the font has a character map")
+    };
+    assert_eq!(
+        listed(0x42, 0xFE0F).variation_glyph('B', '\u{FE0F}'),
+        Some(4)
+    );
+    assert_eq!(listed(0x41, 0x180B).variation_glyph('A', '\u{180B}'), None);
+}
+
+#[test]
+fn a_ranked_format_0_subtable_gives_no_glyphs() {
+    for record in [(3, 1), (3, 0), (0, 3)] {
+        let font = font_with_character_map(character_map(&[
+            (record, format_0(&[(0x41, 50)])),
+            ((1, 0), format_4(0x41, 60)),
+        ]))
+        .expect("the font has a character map");
+        assert_eq!(font.glyph('A'), None, "{record:?}");
+    }
+}
+
+#[test]
 fn a_format_10_subtable_gives_no_glyphs() {
     let preferred = font_with_character_map(character_map(&[
         ((0, 4), format_10(0x1F600, 5)),
@@ -597,6 +872,65 @@ fn the_best_ranked_subtable_answers_whatever_its_format() {
     ]))
     .expect("the font has a character map");
     assert_eq!(ranked_lower.glyph('A'), Some(1));
+}
+
+#[test]
+fn a_subtable_cut_short_gives_the_glyphs_of_the_entries_that_the_character_map_holds()
+-> Result<(), Error> {
+    let format_6 = bytes(&[
+        &6_u16.to_be_bytes(),
+        &14_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &0x41_u16.to_be_bytes(),
+        &4_u16.to_be_bytes(),
+        &5_u16.to_be_bytes(),
+        &6_u16.to_be_bytes(),
+    ]);
+    assert_eq!(
+        glyphs_in(&[((3, 1), format_6)], &['A', 'B', 'C'])?,
+        [Some(5), Some(6), None]
+    );
+    let past_the_plane = bytes(&[
+        &6_u16.to_be_bytes(),
+        &14_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &0xFFFF_u16.to_be_bytes(),
+        &3_u16.to_be_bytes(),
+        &5_u16.to_be_bytes(),
+        &6_u16.to_be_bytes(),
+    ]);
+    assert_eq!(
+        glyphs_in(&[((3, 1), past_the_plane)], &['\u{FFFF}', '\u{10000}'])?,
+        [Some(5), None]
+    );
+    let mut format_12_cut_short = format_12(&[(0x41, 1)]);
+    format_12_cut_short[12..16].copy_from_slice(&3_u32.to_be_bytes());
+    let group = bytes(&[
+        &0x42_u32.to_be_bytes(),
+        &0x42_u32.to_be_bytes(),
+        &2_u32.to_be_bytes(),
+    ]);
+    assert_eq!(
+        glyphs_in(
+            &[((3, 10), format_12_cut_short), ((1, 0), group)],
+            &['A', 'B', 'C']
+        )?,
+        [Some(1), Some(2), None]
+    );
+    let mut out_of_order = format_12(&[(0x41, 1), (0x42, 2), (0x43, 3), (0x44, 4), (0, 0)]);
+    out_of_order[12..16].copy_from_slice(&6_u32.to_be_bytes());
+    assert_eq!(
+        glyphs_in(&[((3, 10), out_of_order)], &['A', 'B', 'C', 'D'])?,
+        [Some(1), Some(2), None, None]
+    );
+    let mut past_the_last_glyph = format_12(&[(0x41, u32::MAX)]);
+    past_the_last_glyph[20..24].copy_from_slice(&0x43_u32.to_be_bytes());
+    past_the_last_glyph[12..16].copy_from_slice(&2_u32.to_be_bytes());
+    assert_eq!(
+        glyphs_in(&[((3, 10), past_the_last_glyph)], &['A', 'B', 'C'])?,
+        [None, None, Some(1)]
+    );
+    Ok(())
 }
 
 #[test]
@@ -754,6 +1088,51 @@ fn macintosh_subtables_answer_by_script_each_in_its_own_encoding() -> Result<(),
 }
 
 #[test]
+fn macintosh_symbol_dingbats_and_keyboard_glyphs_read_their_own_encodings() -> Result<(), Error> {
+    let symbol = [((1, 33), format_4(0x41, 5))];
+    assert_eq!(glyphs_in(&symbol, &['\u{391}', 'A'])?, [Some(5), None]);
+    let dingbats = [((1, 34), format_4(0x8A, 6))];
+    assert_eq!(
+        glyphs_in(&dingbats, &['\u{2772}', '\u{3014}', '\u{8A}'])?,
+        [Some(6), Some(6), None]
+    );
+    let keyboard_glyphs = [((1, 41), format_4(0x0D, 7))];
+    assert_eq!(
+        glyphs_in(&keyboard_glyphs, &['\r', '\u{2028}', '\u{2029}'])?,
+        [Some(7), Some(7), Some(7)]
+    );
+    Ok(())
+}
+
+#[test]
+fn macintosh_single_byte_subtables_read_every_byte_of_their_encoding() -> Result<(), Error> {
+    let cyrillic = [((1, 7), format_4(0x80, 5))];
+    assert_eq!(glyphs_in(&cyrillic, &['\u{410}'])?, [Some(5)]);
+    let arabic = [((1, 4), format_4_entries(&[(0x30, 3), (0xC2, 6), (0xEE, 7)]))];
+    assert_eq!(
+        glyphs_in(
+            &arabic,
+            &['0', '\u{660}', '\u{6F0}', '\u{622}', '\u{FE82}', '\u{64E}']
+        )?,
+        [Some(3), Some(3), None, Some(6), Some(6), Some(7)]
+    );
+    let farsi = [((1, 4), with_language(format_4(0x30, 3), 32))];
+    assert_eq!(
+        glyphs_in(&farsi, &['0', '\u{660}', '\u{6F0}'])?,
+        [Some(3), None, Some(3)]
+    );
+    let thai = [(
+        (1, 21),
+        format_4_entries(&[(0xD2, 2), (0xD3, 4), (0xE8, 7)]),
+    )];
+    assert_eq!(
+        glyphs_in(&thai, &['\u{E32}', '\u{E33}', '\u{E48}'])?,
+        [Some(2), Some(4), Some(7)]
+    );
+    Ok(())
+}
+
+#[test]
 fn macintosh_subtables_take_the_other_platforms_in_record_order() -> Result<(), Error> {
     let with_windows_korean = [
         ((1, 0), format_4(0x42, 5)),
@@ -830,7 +1209,7 @@ fn glyph_65535_in_a_format_12_or_13_subtable_is_no_glyph() {
 }
 
 #[test]
-fn a_missing_character_takes_the_glyph_of_its_stand_in() {
+fn a_missing_character_takes_the_glyph_of_its_stand_in() -> Result<(), Error> {
     let font = font_with_character_map(character_map(&[(
         (3, 10),
         format_12(&[
@@ -845,13 +1224,13 @@ fn a_missing_character_takes_the_glyph_of_its_stand_in() {
     )]))
     .expect("the font has a character map");
     let characters = [
-        '\t', '\n', '\r', '\u{A0}', '\u{2028}', '\u{2029}', '\u{2010}', '\u{2011}', '\u{A789}',
-        '\u{2060}', '\u{FEFF}', '\u{202F}', '\u{2012}',
+        '\t', '\n', '\u{B}', '\u{C}', '\r', '\u{85}', '\u{A0}', '\u{2028}', '\u{2029}', '\u{2010}',
+        '\u{2011}', '\u{A789}', '\u{2060}', '\u{FEFF}', '\u{202F}', '\u{2012}',
     ];
     let glyphs: Vec<Option<u16>> = characters.iter().map(|c| font.glyph(*c)).collect();
-    let expected = [6, 1, 1, 1, 1, 1, 2, 2, 3, 4, 5, 8].map(Some);
-    assert_eq!(glyphs[..12], expected);
-    assert_eq!(glyphs[12], None);
+    let expected = [6, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 3, 4, 5, 8].map(Some);
+    assert_eq!(glyphs[..15], expected);
+    assert_eq!(glyphs[15], None);
     let hyphen = font_with_character_map(character_map(&[(
         (3, 10),
         format_12(&[(0x2D, 2), (0x2005, 9), (0x2010, 7), (0xFEFF, 5)]),
@@ -860,6 +1239,27 @@ fn a_missing_character_takes_the_glyph_of_its_stand_in() {
     assert_eq!(hyphen.glyph('\u{2011}'), Some(7));
     assert_eq!(hyphen.glyph('\u{202F}'), Some(9));
     assert_eq!(hyphen.glyph('\u{2060}'), Some(5));
+    let roman_then_arabic = [
+        ((1, 0), format_4_entries(&[(0x20, 5), (0x3A, 6)])),
+        ((1, 4), format_4_entries(&[(0xA0, 7), (0xBA, 8)])),
+    ];
+    assert_eq!(
+        glyphs_in(&roman_then_arabic, &['\u{85}', '\u{A789}'])?,
+        [Some(5), Some(6)]
+    );
+    let arabic_colons = [((1, 4), format_4(0x3A, 6)), ((1, 5), format_4(0xBA, 8))];
+    assert_eq!(
+        glyphs_in(&arabic_colons, &[':', '\u{A789}'])?,
+        [Some(6), Some(8)]
+    );
+    let arabic_colon = [((1, 4), format_4(0x3A, 6))];
+    assert_eq!(glyphs_in(&arabic_colon, &['\u{A789}'])?, [None]);
+    let roman_then_devanagari = [((1, 0), format_4(0x2D, 5)), ((1, 9), format_4(0x2D, 7))];
+    assert_eq!(
+        glyphs_in(&roman_then_devanagari, &['-', '\u{2010}'])?,
+        [Some(5), Some(7)]
+    );
+    Ok(())
 }
 
 #[test]
@@ -916,7 +1316,7 @@ fn a_color_glyph_can_use_other_glyphs_artwork() {
         (
             *b"sbix",
             sbix(&[
-                (2, *b"png ", PNG_SIGNATURE.to_vec()),
+                (2, *b"png ", sbix_png()),
                 (3, *b"dupe", 2_u16.to_be_bytes().to_vec()),
                 (10, *b"flip", 2_u16.to_be_bytes().to_vec()),
             ]),
@@ -944,11 +1344,11 @@ fn color_artwork_counts_in_the_formats_that_core_text_draws() {
         (
             *b"sbix",
             sbix(&[
-                (1, *b"jpg ", JPEG_SIGNATURE.to_vec()),
-                (2, *b"tiff", b"MM\0*".to_vec()),
-                (3, *b"tiff", b"II*\0".to_vec()),
-                (8, *b"tiff", b"II+\0".to_vec()),
-                (9, *b"tiff", b"MM\0+".to_vec()),
+                (1, *b"jpg ", sbix_jpeg()),
+                (2, *b"tiff", tiff(&[ONE_PIXEL_WIDE], false, false)),
+                (3, *b"tiff", tiff(&[ONE_PIXEL_WIDE], false, true)),
+                (8, *b"tiff", tiff(&[ONE_PIXEL_WIDE], true, true)),
+                (9, *b"tiff", tiff(&[ONE_PIXEL_WIDE], true, false)),
                 (10, *b"emjc", b"emj1".to_vec()),
                 (11, *b"flip", 10_u16.to_be_bytes().to_vec()),
             ]),
@@ -1009,14 +1409,14 @@ fn color_tables_without_artwork_mark_no_glyph() {
         ),
         (vec![(*b"CBLC", cycle_cblc), (*b"CBDT", cycle_cbdt)], 9),
         (vec![(*b"CBLC", strikes_cblc), (*b"CBDT", strikes_cbdt)], 9),
-        sbix_entry(b"zzzz", PNG_SIGNATURE.to_vec()),
-        sbix_entry(b"png ", JPEG_SIGNATURE.to_vec()),
-        sbix_entry(b"emjc", PNG_SIGNATURE.to_vec()),
+        sbix_entry(b"zzzz", sbix_png()),
+        sbix_entry(b"png ", sbix_jpeg()),
+        sbix_entry(b"emjc", sbix_png()),
         (
             vec![(
                 *b"sbix",
                 sbix(&[
-                    (2, *b"zzzz", PNG_SIGNATURE.to_vec()),
+                    (2, *b"zzzz", sbix_png()),
                     (3, *b"dupe", 2_u16.to_be_bytes().to_vec()),
                 ]),
             )],
@@ -1067,6 +1467,360 @@ fn color_tables_without_artwork_mark_no_glyph() {
         let font = font_replacing(replaced).expect("the font has a character map");
         assert!(!font.is_color_glyph(glyph), "{tags:?}");
     }
+}
+
+fn sbix_image_counts(kind: [u8; 4], image: Vec<u8>) -> Result<bool, Error> {
+    Ok(font_replacing(vec![(*b"sbix", sbix(&[(3, kind, image)]))])?.is_color_glyph(3))
+}
+
+#[test]
+fn png_images_whose_headers_core_text_cannot_read_mark_no_glyph() {
+    let end = chunk(*b"IEND", &[]);
+    let mut wrong_crc = png_header(1, 2);
+    if let Some(last) = wrong_crc.last_mut() {
+        *last ^= 0xFF;
+    }
+    let images = [
+        ("a PNG signature alone", PNG_SIGNATURE.to_vec()),
+        (
+            "a PNG signature and text",
+            bytes(&[&PNG_SIGNATURE, b"garbage"]),
+        ),
+        (
+            "an IHDR chunk with a wrong CRC",
+            png(&[wrong_crc, png_pixel(), end.clone()]),
+        ),
+        (
+            "a PNG image 0 pixels wide",
+            png(&[png_header(0, 2), png_pixel(), end.clone()]),
+        ),
+        (
+            "a PNG color type that does not exist",
+            png(&[png_header(1, 5), png_pixel(), end.clone()]),
+        ),
+        (
+            "a PNG image without an IDAT chunk",
+            png(&[png_header(1, 2), end.clone()]),
+        ),
+        (
+            "indexed color without a palette",
+            png(&[png_header(1, 3), png_pixel(), end.clone()]),
+        ),
+        (
+            "a chunk before the IHDR chunk",
+            png(&[
+                chunk(*b"tEXt", b"a\0b"),
+                png_header(1, 2),
+                png_pixel(),
+                end.clone(),
+            ]),
+        ),
+        (
+            "an unknown critical chunk",
+            png(&[png_header(1, 2), chunk(*b"ABCD", &[]), png_pixel(), end]),
+        ),
+    ];
+    for (case, image) in images {
+        let counts = sbix_image_counts(*b"png ", image).expect("the font has a character map");
+        assert!(!counts, "{case}");
+    }
+}
+
+#[test]
+fn png_images_damaged_past_their_headers_still_count() {
+    let mut wrong_crc = png_pixel();
+    if let Some(last) = wrong_crc.last_mut() {
+        *last ^= 0xFF;
+    }
+    let mut text_with_wrong_crc = chunk(*b"tEXt", b"a\0b");
+    if let Some(last) = text_with_wrong_crc.last_mut() {
+        *last ^= 0xFF;
+    }
+    let images = [
+        (
+            "an IDAT chunk with a wrong CRC and no IEND chunk",
+            png(&[png_header(1, 2), wrong_crc]),
+        ),
+        (
+            "an IDAT chunk of text",
+            png(&[png_header(1, 2), chunk(*b"IDAT", b"garbage")]),
+        ),
+        (
+            "an ancillary chunk with a wrong CRC",
+            png(&[png_header(1, 2), text_with_wrong_crc, png_pixel()]),
+        ),
+        (
+            "indexed color with a palette",
+            png(&[
+                png_header(1, 3),
+                chunk(*b"PLTE", &[0, 200, 0]),
+                chunk(*b"IDAT", &[120, 218, 99, 96, 0, 0, 0, 2, 0, 1]),
+            ]),
+        ),
+        (
+            "an iDOT chunk before the IHDR chunk",
+            png(&[chunk(*b"iDOT", &[]), png_header(1, 2), png_pixel()]),
+        ),
+        (
+            "a cICP chunk before the IHDR chunk",
+            png(&[
+                chunk(*b"cICP", &[1, 13, 0, 1]),
+                png_header(1, 2),
+                png_pixel(),
+            ]),
+        ),
+        (
+            "a CgBI chunk before the IHDR chunk",
+            png(&[
+                chunk(*b"CgBI", &[0x50, 0, 0x20, 2]),
+                png_header(1, 2),
+                png_pixel(),
+            ]),
+        ),
+    ];
+    for (case, image) in images {
+        let counts = sbix_image_counts(*b"png ", image).expect("the font has a character map");
+        assert!(counts, "{case}");
+    }
+}
+
+#[test]
+fn jpeg_images_whose_headers_core_text_cannot_read_mark_no_glyph() {
+    let header = jpeg_header(8);
+    let images = [
+        (
+            "a JPEG start and text",
+            bytes(&[&[0xFF, 0xD8, 0xFF], b"garbage"]),
+        ),
+        (
+            "a JPEG image that ends before its scan",
+            jpeg(&[&header[..4].concat()]),
+        ),
+        (
+            "text between JPEG segments",
+            jpeg(&[&header[0], b"garbage", &header[1..].concat(), &JPEG_SCAN]),
+        ),
+        (
+            "a JPEG segment shorter than its length",
+            jpeg(&[&[0xFF, 0xE1, 0, 1], &header.concat(), &JPEG_SCAN]),
+        ),
+        (
+            "an SOI marker without a length before the first APP0 segment",
+            jpeg(&[&[0xFF, 0xD8], &header.concat(), &JPEG_SCAN]),
+        ),
+        (
+            "a DRI segment of 1 byte",
+            jpeg(&[&segment(0xDD, &[0]), &header.concat(), &JPEG_SCAN]),
+        ),
+        (
+            "text before the first APP0 segment",
+            jpeg(&[
+                &header[0],
+                b"garbage",
+                &segment(0xE0, &JFIF),
+                &header[1..].concat(),
+                &JPEG_SCAN,
+            ]),
+        ),
+        (
+            "a JFIF segment shorter than a JFIF header",
+            jpeg(&[&segment(0xE0, &JFIF[..13]), &header.concat(), &JPEG_SCAN]),
+        ),
+        (
+            "a JPEG frame 0 pixels wide",
+            jpeg(&[&jpeg_header(0).concat(), &JPEG_SCAN]),
+        ),
+    ];
+    for (case, image) in images {
+        let counts = sbix_image_counts(*b"jpg ", image).expect("the font has a character map");
+        assert!(!counts, "{case}");
+    }
+}
+
+#[test]
+fn jpeg_images_damaged_past_their_headers_still_count() {
+    let header = jpeg_header(8);
+    let jfif = segment(0xE0, &JFIF);
+    let images = [
+        ("a JPEG scan of text", jpeg(&[&header.concat(), b"garbage"])),
+        (
+            "fill bytes before a JPEG marker",
+            jpeg(&[&header[0], &[0xFF, 0xFF], &header[1..].concat(), &JPEG_SCAN]),
+        ),
+        (
+            "a JPEG image that ends after its scan header",
+            bytes(&[&[0xFF, 0xD8], &header.concat()]),
+        ),
+        (
+            "text between JPEG segments after an APP0 segment",
+            jpeg(&[
+                &jfif,
+                &header[0],
+                b"garbage",
+                &header[1..].concat(),
+                &JPEG_SCAN,
+            ]),
+        ),
+        (
+            "a JPEG segment shorter than its length after an APP0 segment",
+            jpeg(&[&jfif, &[0xFF, 0xE1, 0, 1], &header.concat(), &JPEG_SCAN]),
+        ),
+        (
+            "an APP0 segment shorter than its length",
+            jpeg(&[&[0xFF, 0xE0, 0, 1], &header.concat(), &JPEG_SCAN]),
+        ),
+        (
+            "a repeated SOI marker after an APP0 segment",
+            jpeg(&[&jfif, &[0xFF, 0xD8], &header.concat(), &JPEG_SCAN]),
+        ),
+        (
+            "an RST marker with a length before the frame",
+            jpeg(&[&[0xFF, 0xD0, 0, 2], &header.concat(), &JPEG_SCAN]),
+        ),
+        (
+            "an empty arithmetic frame header before the frame",
+            jpeg(&[&[0xFF, 0xC9, 0, 2], &header.concat(), &JPEG_SCAN]),
+        ),
+        (
+            "a JPEG marker that Core Text skips before the frame",
+            jpeg(&[&[0xFF, 0xC8, 0, 2], &header.concat(), &JPEG_SCAN]),
+        ),
+    ];
+    for (case, image) in images {
+        let counts = sbix_image_counts(*b"jpg ", image).expect("the font has a character map");
+        assert!(counts, "{case}");
+    }
+}
+
+#[test]
+fn tiff_images_whose_headers_core_text_cannot_read_mark_no_glyph() {
+    let mut cut_directory = tiff(&[ONE_PIXEL_WIDE], false, true);
+    cut_directory.truncate(cut_directory.len() - 4);
+    let mut cut_width = tiff(&[(256, 16, 1, 1)], false, true);
+    cut_width.truncate(cut_width.len() - 4);
+    let mut small_offsets = tiff(&[ONE_PIXEL_WIDE], true, true);
+    small_offsets[4] = 4;
+    let mut reserved = tiff(&[ONE_PIXEL_WIDE], true, true);
+    reserved[6] = 1;
+    let images = [
+        ("a TIFF signature alone", b"II*\0".to_vec()),
+        (
+            "a TIFF image without its directory",
+            bytes(&[b"II*\0", &8_u32.to_le_bytes()]),
+        ),
+        (
+            "a TIFF directory without the offset of the next one",
+            cut_directory,
+        ),
+        (
+            "a TIFF image 0 pixels wide",
+            tiff(&[(256, 3, 1, 0)], false, true),
+        ),
+        (
+            "a TIFF width without a value",
+            tiff(&[(256, 3, 0, 1)], false, true),
+        ),
+        (
+            "a negative TIFF width",
+            tiff(&[(256, 8, 1, 0xFFFF)], false, true),
+        ),
+        ("a 64-bit TIFF width that the data cuts short", cut_width),
+        ("a BigTIFF header with 32-bit offsets", small_offsets),
+        ("a BigTIFF header whose reserved field is not 0", reserved),
+    ];
+    for (case, image) in images {
+        let counts = sbix_image_counts(*b"tiff", image).expect("the font has a character map");
+        assert!(!counts, "{case}");
+    }
+}
+
+#[test]
+fn tiff_sizes_count_in_each_integer_type() {
+    let images = [
+        (
+            "an unsigned 8-bit width",
+            tiff(&[(256, 1, 1, 1)], false, true),
+        ),
+        (
+            "a signed 16-bit width",
+            tiff(&[(256, 8, 1, 1)], false, false),
+        ),
+        (
+            "a signed 32-bit width",
+            tiff(&[(256, 9, 1, 1)], false, true),
+        ),
+        (
+            "an unsigned 64-bit width with 64-bit offsets",
+            tiff(&[(256, 16, 1, 1)], true, false),
+        ),
+        (
+            "a signed 64-bit width with 32-bit offsets",
+            tiff(&[(256, 17, 1, 1)], false, false),
+        ),
+    ];
+    for (case, image) in images {
+        let counts = sbix_image_counts(*b"tiff", image).expect("the font has a character map");
+        assert!(counts, "{case}");
+    }
+}
+
+#[test]
+fn a_repeated_tiff_size_counts_by_its_first_field() {
+    let without_value = (256, 3, 0, 1);
+    let undefined = (256, 7, 1, 1);
+    for (widths, draws) in [
+        ([ONE_PIXEL_WIDE, without_value], true),
+        ([ONE_PIXEL_WIDE, undefined], true),
+        ([without_value, ONE_PIXEL_WIDE], false),
+        ([undefined, ONE_PIXEL_WIDE], false),
+    ] {
+        let image = tiff(&widths, false, true);
+        let counts = sbix_image_counts(*b"tiff", image).expect("the font has a character map");
+        assert_eq!(counts, draws, "{widths:?}");
+    }
+}
+
+/// Returns an `sbix` table whose glyphs 1, 3 and 9 have entries that start at one PNG image and
+/// hold the first `lengths` bytes of `image`, in that order. Glyphs 2 and 8 have entries that end
+/// before they start, and the other glyphs have none.
+fn sbix_at_one_offset(image: &[u8], lengths: [usize; 3]) -> Vec<u8> {
+    let start = 4 + 4 * (u32::from(GLYPH_COUNT) + 1);
+    let [a, b, c] = lengths.map(|length| start + 8 + u32::try_from(length).unwrap_or(u32::MAX));
+    let offsets: Vec<u8> = [start, start, a, start, b, b, b, b, b, start, c, c, c]
+        .into_iter()
+        .flat_map(u32::to_be_bytes)
+        .collect();
+    bytes(&[
+        &1_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &1_u32.to_be_bytes(),
+        &12_u32.to_be_bytes(),
+        &160_u16.to_be_bytes(),
+        &72_u16.to_be_bytes(),
+        &offsets,
+        &0_i16.to_be_bytes(),
+        &0_i16.to_be_bytes(),
+        b"png ",
+        image,
+    ])
+}
+
+#[test]
+fn entries_at_one_image_count_when_they_hold_its_header_in_any_order() -> Result<(), Error> {
+    let image = sbix_png();
+    let header = PNG_SIGNATURE.len() + png_header(1, 2).len() + 8;
+    for lengths in [
+        [header - 1, header, image.len()],
+        [image.len(), header, header - 1],
+    ] {
+        let font = font_replacing(vec![(*b"sbix", sbix_at_one_offset(&image, lengths))])?;
+        assert_eq!(
+            [1, 3, 9].map(|glyph| font.is_color_glyph(glyph)),
+            lengths.map(|length| length >= header),
+            "{lengths:?}"
+        );
+    }
+    Ok(())
 }
 
 #[test]

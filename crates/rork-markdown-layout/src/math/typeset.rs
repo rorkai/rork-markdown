@@ -1,20 +1,30 @@
 //! The rules of Appendix G of The `TeXbook` that turn a math list into a box.
 
+mod accents;
+mod alignments;
+mod delimiters;
+mod fractions;
+mod frames;
+mod limits;
+mod radicals;
+mod stretch;
+mod text;
+
 use std::collections::HashMap;
 use std::ops::Range;
 
-use icu_properties::CodePointMapData;
-use icu_properties::props::{GeneralCategory, GeneralCategoryGroup};
-
-use read_fonts::tables::math::MathConstant;
+use read_fonts::tables::math::{MathConstant, StretchAxis};
 use rork_markdown_math::{
-    Atom, Class, Dimension, Formula, Item, ItemKind, Limits, MathList, Mode, Nucleus, Phantom,
-    PhantomDimensions, Style, Symbol, Unit,
+    Accent, Atom, Class, Dimension, Formula, Item, ItemKind, Limits, MathList, Mode, Nucleus,
+    Phantom, PhantomDimensions, Style, Symbol, Unit,
 };
 
+use self::stretch::Fit;
 use super::boxes::{MathBox, PlacedGlyph};
-use super::{Error, FormulaLayout, MathFont, MathGlyph, MathSize, narrow};
-use crate::display_list::WritingDirection;
+use super::{Error, FormulaLayout, GlyphFont, MathFont, MathGlyph, MathSize, TextFonts, narrow};
+use crate::analysis::{Analysis, Analyzer};
+use crate::display_list::{LineGroupContents, WritingDirection};
+use crate::fallback::Fallback;
 use crate::shape::{
     self, FeatureSetting, FontInstance, FontMatrix, SegmentProperties, ShapedGlyph,
 };
@@ -25,15 +35,26 @@ const TEX_POINT: f64 = 72.0 / 72.27;
 /// The length of a didot point in TeX points.
 const DIDOT_POINT: f64 = 1238.0 / 1157.0;
 
+/// How much taller than its glyph in text style `XeTeX` makes an operator in display style at
+/// least, when the font's `DisplayOperatorMinHeight` asks for less.
+const DISPLAY_OPERATOR_GROWTH: f64 = 1.25;
+
+/// The most boxes, glyphs and rules that the layout of one formula produces, the bound on the
+/// work of one formula that `docs/Math.md` sets for layout.
+const MAX_ITEMS: usize = 65_536;
+
 /// The ISO 15924 code of mathematical notation, which HarfRust shapes with the font's `math`
 /// script.
 const MATH_SCRIPT: [u8; 4] = *b"Zmth";
 
-/// Typesets a formula at `point_size`, the size of display and text style.
-pub(super) fn typeset(
-    font: &MathFont,
-    formula: &Formula,
+/// Typesets a formula at `point_size`, the size of display and text style, with the text fonts
+/// that `text` names among those of `fallback`.
+pub(super) fn typeset<'a>(
+    font: &'a MathFont,
+    formula: &'a Formula,
     point_size: f64,
+    fallback: Fallback<'a>,
+    text: TextFonts,
 ) -> Result<FormulaLayout, Error> {
     if formula.tag().is_some() {
         return Err(Error::Unsupported(0..formula.source().len()));
@@ -50,14 +71,28 @@ pub(super) fn typeset(
         source: formula.source(),
         point_size,
         shaped: Vec::new(),
-        texts: Default::default(),
+        texts: HashMap::new(),
+        items_left: MAX_ITEMS,
+        fallback,
+        text_fonts: text,
+        paragraphs: crate::typesetter::Typesetter::new(),
+        line_groups: Vec::new(),
+        source_analysis: None,
     };
     let formula_box = typesetter.items(&formula.list().items, style)?;
+    if formula_box.glyphs.len() + formula_box.rules.len() > MAX_ITEMS {
+        return Err(Error::TooLarge);
+    }
+    let width = narrow(formula_box.width);
+    let height = narrow(formula_box.height);
+    let depth = narrow(formula_box.depth);
+    let (glyphs, rules) = formula_box.into_parts();
     let layout = FormulaLayout {
-        width: narrow(formula_box.width),
-        height: narrow(formula_box.height),
-        depth: narrow(formula_box.depth),
-        glyphs: formula_box.into_glyphs(),
+        width,
+        height,
+        depth,
+        glyphs,
+        rules,
     };
     let finite = [layout.width, layout.height, layout.depth]
         .into_iter()
@@ -65,7 +100,13 @@ pub(super) fn typeset(
             layout
                 .glyphs
                 .iter()
-                .flat_map(|glyph| [glyph.x, glyph.y, glyph.advance]),
+                .flat_map(|glyph| [glyph.point_size, glyph.x, glyph.y, glyph.advance]),
+        )
+        .chain(
+            layout
+                .rules
+                .iter()
+                .flat_map(|rule| [rule.x, rule.y, rule.width, rule.height]),
         )
         .all(f32::is_finite);
     if finite {
@@ -108,6 +149,14 @@ impl MathStyle {
             cramped: true,
         }
     }
+
+    /// Returns the cramped form of this style.
+    fn cramped(self) -> Self {
+        Self {
+            cramped: true,
+            ..self
+        }
+    }
 }
 
 /// The state of typesetting one formula.
@@ -116,9 +165,45 @@ struct Typesetter<'a> {
     source: &'a str,
     point_size: f64,
     shaped: Vec<ShapedGlyph>,
-    /// The texts that the formula shaped, for each of the three sizes, so a symbol that repeats
+    /// The texts that the formula shaped, for each size and feature, so a symbol that repeats
     /// shapes once.
-    texts: [HashMap<String, ShapedText>; 3],
+    texts: HashMap<(MathSize, Option<Feature>), HashMap<String, ShapedText>>,
+    /// How many more boxes, glyphs and rules the formula may produce before its layout passes
+    /// [`MAX_ITEMS`].
+    items_left: usize,
+    /// The provider whose fonts set the formula's text, with the paragraph's language.
+    fallback: Fallback<'a>,
+    /// The indices of the text fonts among the provider's fonts.
+    text_fonts: TextFonts,
+    /// The typesetter that lays out each stretch of text as a paragraph, which keeps its buffers
+    /// from one stretch to the next.
+    paragraphs: crate::typesetter::Typesetter,
+    /// The display list of the last stretch of text.
+    line_groups: Vec<LineGroupContents>,
+    /// The grapheme clusters of the formula's source, which the first character that the math
+    /// font lacks analyzes.
+    source_analysis: Option<Analysis>,
+}
+
+/// An OpenType feature that shapes a character of an accent, besides the `ssty` alternate of its
+/// size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Feature {
+    /// `dtls`, which gives an accented character its form without a dot, such as `i` without
+    /// the dot that would sit under the accent.
+    DotlessForms,
+    /// `flac`, which gives an accent its flatter form over a character taller than the font's
+    /// `FlattenedAccentBaseHeight`.
+    FlattenedAccentForms,
+}
+
+impl Feature {
+    fn tag(self) -> [u8; 4] {
+        match self {
+            Self::DotlessForms => *b"dtls",
+            Self::FlattenedAccentForms => *b"flac",
+        }
+    }
 }
 
 /// A text that the math font shaped at one size, without the sources of its glyphs.
@@ -141,10 +226,40 @@ struct TextGlyph {
     advance: f32,
 }
 
+/// An item of a list that [`Typesetter::pieces`] typeset and [`Typesetter::join`] puts in a row.
+enum Piece<'i> {
+    Atom(Class, MathBox, MathStyle),
+    Space(f64),
+    Delimiter(Delimiter<'i>),
+    Error(MathBox),
+}
+
+/// A delimiter that grows with the list around it, with the classes it takes for the spacing
+/// before and after it.
+struct Delimiter<'i> {
+    /// The delimiter, or `None` for the null delimiter `.`.
+    character: Option<char>,
+    before: Class,
+    after: Class,
+    source: &'i Range<usize>,
+    style: MathStyle,
+}
+
 impl Typesetter<'_> {
     /// Returns the font size in points of glyphs of `size`.
     fn points(&self, size: MathSize) -> f64 {
         self.point_size * self.font.scale_down(size)
+    }
+
+    /// Counts `count` more boxes, glyphs or rules against the formula's bound before they are
+    /// placed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::TooLarge`] when they would pass [`MAX_ITEMS`].
+    fn produce(&mut self, count: usize) -> Result<(), Error> {
+        self.items_left = self.items_left.checked_sub(count).ok_or(Error::TooLarge)?;
+        Ok(())
     }
 
     /// Returns a constant of the `MATH` table in points at the size of `style`.
@@ -153,14 +268,22 @@ impl Typesetter<'_> {
     }
 
     /// Typesets the items of a list in `style` as one box, with TeX's spacing between its atoms.
-    ///
-    /// Explicit space and changes of style between two atoms do not separate them, and an item
-    /// that shows its source as an error neither takes nor causes space, as rule 20 reads.
     fn items(&mut self, items: &[Item], style: MathStyle) -> Result<MathBox, Error> {
+        let pieces = self.pieces(items, style)?;
+        self.join(pieces)
+    }
+
+    /// Typesets each item of a list that starts in `style`, which [`Typesetter::join`] then puts
+    /// in a row.
+    ///
+    /// A `\middle` delimiter takes the style that the list starts in, whatever style changes come
+    /// before it, as TeX's `make_left_right` sizes it.
+    fn pieces<'i>(&mut self, items: &'i [Item], style: MathStyle) -> Result<Vec<Piece<'i>>, Error> {
+        let enclosing = style;
         let mut style = style;
-        let mut row = MathBox::default();
-        let mut previous: Option<Class> = None;
+        let mut pieces = Vec::with_capacity(items.len());
         for item in items {
+            self.produce(1)?;
             match &item.kind {
                 ItemKind::Style(new) => {
                     style = MathStyle {
@@ -168,41 +291,136 @@ impl Typesetter<'_> {
                         cramped: false,
                     };
                 }
-                ItemKind::Space(width) => row.width += self.space(*width, style),
+                ItemKind::Space(width) => pieces.push(Piece::Space(self.space(*width, style))),
                 ItemKind::Atom(atom) => {
-                    if let Some(before) = previous {
-                        row.width += self.mu(before.spacing(atom.class, style.style).mu(), style);
-                    }
-                    let atom_box = self.atom(atom, item, style)?;
-                    let x = row.width;
-                    row.width += atom_box.width;
-                    row.place(atom_box, x, 0.0);
-                    previous = Some(atom.class);
+                    let atom_box = self.atom(atom, &item.range, style)?;
+                    pieces.push(Piece::Atom(atom.class, atom_box, style));
                 }
-                ItemKind::Middle(_) => return Err(Error::Unsupported(item.range.clone())),
+                ItemKind::Middle(character) => pieces.push(Piece::Delimiter(Delimiter {
+                    character: *character,
+                    before: Class::Close,
+                    after: Class::Open,
+                    source: &item.range,
+                    style: enclosing,
+                })),
                 ItemKind::Misplaced => {
-                    let error = self.error(item.range.clone(), style)?;
-                    let x = row.width;
-                    row.width += error.width;
-                    row.place(error, x, 0.0);
+                    pieces.push(Piece::Error(self.error(item.range.clone(), style)?));
                 }
             }
+        }
+        Ok(pieces)
+    }
+
+    /// Puts typeset pieces in a row with TeX's spacing between its atoms, and grows each
+    /// delimiter to the height and depth of the other pieces as rule 19 of Appendix G does.
+    ///
+    /// Explicit space and changes of style between two atoms do not separate them, and an item
+    /// that shows its source as an error neither takes nor causes space, as rule 20 reads.
+    fn join(&mut self, pieces: Vec<Piece<'_>>) -> Result<MathBox, Error> {
+        let (height, depth) = pieces
+            .iter()
+            .filter_map(|piece| match piece {
+                Piece::Atom(_, atom_box, _) | Piece::Error(atom_box) => Some(atom_box),
+                Piece::Space(_) | Piece::Delimiter(_) => None,
+            })
+            .fold((0.0_f64, 0.0_f64), |(height, depth), atom_box| {
+                (height.max(atom_box.height), depth.max(atom_box.depth))
+            });
+        let mut row = MathBox::default();
+        let mut previous: Option<Class> = None;
+        for piece in pieces {
+            let (piece_box, classes) = match piece {
+                Piece::Space(width) => {
+                    row.width += width;
+                    continue;
+                }
+                Piece::Error(error) => (error, None),
+                Piece::Atom(class, atom_box, style) => (atom_box, Some((class, class, style))),
+                Piece::Delimiter(delimiter) => {
+                    let size = self.delimiter_size(height, depth, delimiter.style);
+                    let grown = self.delimiter(
+                        delimiter.character,
+                        size,
+                        delimiter.source,
+                        delimiter.style,
+                    )?;
+                    (
+                        grown,
+                        Some((delimiter.before, delimiter.after, delimiter.style)),
+                    )
+                }
+            };
+            if let Some((before, after, style)) = classes {
+                if let Some(last) = previous {
+                    row.width += self.mu(last.spacing(before, style.style).mu(), style);
+                }
+                previous = Some(after);
+            }
+            let x = row.width;
+            row.width += piece_box.width;
+            row.place(piece_box, x, 0.0);
         }
         Ok(row)
     }
 
-    /// Typesets an atom with its scripts.
-    fn atom(&mut self, atom: &Atom, item: &Item, style: MathStyle) -> Result<MathBox, Error> {
+    /// Typesets an atom with its scripts, whose source `range` gives.
+    fn atom(
+        &mut self,
+        atom: &Atom,
+        range: &Range<usize>,
+        style: MathStyle,
+    ) -> Result<MathBox, Error> {
         let has_scripts = atom.superscript.is_some() || atom.subscript.is_some();
         let above = match atom.limits {
             Limits::Limits => true,
             Limits::NoLimits => false,
             Limits::Display => atom.class == Class::Op && style.style == Style::Display,
         };
-        if above && has_scripts {
-            return Err(Error::Unsupported(item.range.clone()));
+        if let Nucleus::Accent(accent) = &atom.nucleus
+            && atom.is_extensible_arrow()
+        {
+            return self.extensible_arrow(atom, accent, range, style);
         }
-        let mut nucleus = self.nucleus(atom, item, style)?;
+        if above && has_scripts {
+            let nucleus = self.nucleus(atom, range, style)?;
+            let subscript = atom
+                .subscript
+                .as_ref()
+                .map(|list| self.items(&list.items, style.subscript()))
+                .transpose()?;
+            let superscript = atom
+                .superscript
+                .as_ref()
+                .map(|list| self.items(&list.items, style.superscript()))
+                .transpose()?;
+            return Ok(self.limits(
+                nucleus,
+                is_operator_character(atom),
+                subscript,
+                superscript,
+                style,
+            ));
+        }
+        if has_scripts
+            && let Some((accent, accent_range)) = accent_nucleus(atom, range)
+            && let Some(accentee) = lone_character(&accent.base)
+        {
+            return self.accent_with_scripts(atom, accent, accentee, accent_range, style);
+        }
+        let nucleus = self.nucleus(atom, range, style)?;
+        self.attach_scripts(nucleus, atom, is_operator_character(atom), style)
+    }
+
+    /// Attaches the primes and scripts of `atom` to its typeset nucleus, which is an operator
+    /// character when `operator` is set.
+    fn attach_scripts(
+        &mut self,
+        nucleus: MathBox,
+        atom: &Atom,
+        operator: bool,
+        style: MathStyle,
+    ) -> Result<MathBox, Error> {
+        let mut nucleus = nucleus;
         let superscript = atom.superscript.as_ref().map(|list| list.items.as_slice());
         let primes = superscript.map_or(0, |items| {
             items.iter().take_while(|item| is_prime(item)).count()
@@ -210,7 +428,7 @@ impl Typesetter<'_> {
         let rest = superscript
             .and_then(|items| items.get(primes..))
             .filter(|items| primes == 0 || !items.is_empty());
-        if is_operator_character(atom) {
+        if operator {
             if atom.subscript.is_some() && primes == 0 {
                 nucleus.width -= nucleus.italic_correction;
             } else {
@@ -227,7 +445,7 @@ impl Typesetter<'_> {
             base.place(nucleus, 0.0, 0.0);
             for prime in superscript.unwrap_or_default().iter().take(primes) {
                 if let ItemKind::Atom(prime_atom) = &prime.kind {
-                    let prime_box = self.atom(prime_atom, prime, style)?;
+                    let prime_box = self.atom(prime_atom, &prime.range, style)?;
                     let x = base.width;
                     base.width += prime_box.width;
                     base.place(prime_box, x, 0.0);
@@ -325,91 +543,126 @@ impl Typesetter<'_> {
         Ok(scripted)
     }
 
-    /// Typesets the nucleus of an atom, whose width leaves out its italic correction.
+    /// Typesets the nucleus of an atom whose source `range` gives, and whose width leaves out
+    /// its italic correction.
     ///
     /// A group that holds one ord atom of one symbol without scripts is that symbol, as TeX's
     /// `math_group` makes it, so the symbol keeps its italic correction and its scripts shift as
     /// a character's do.
-    fn nucleus(&mut self, atom: &Atom, item: &Item, style: MathStyle) -> Result<MathBox, Error> {
+    fn nucleus(
+        &mut self,
+        atom: &Atom,
+        range: &Range<usize>,
+        style: MathStyle,
+    ) -> Result<MathBox, Error> {
         match &atom.nucleus {
-            Nucleus::Symbol(symbol) => self.symbol(*symbol, atom.class, item.range.clone(), style),
+            Nucleus::Symbol(symbol) => self.symbol(*symbol, atom.class, range.clone(), style, None),
             Nucleus::List(list) => match lone_character(list) {
-                Some((symbol, range)) => self.symbol(symbol, atom.class, range.clone(), style),
+                Some((symbol, inner)) => {
+                    self.symbol(symbol, atom.class, inner.clone(), style, None)
+                }
                 None => self.items(&list.items, style),
             },
             Nucleus::Operator(list) => self.operator_name(&list.items, style),
+            Nucleus::Fraction(fraction) => self.fraction(fraction, range, style),
+            Nucleus::Radical(radical) => self.radical(radical, range, style),
+            Nucleus::Accent(accent) => self.accent(accent, range, style),
+            Nucleus::Overline(list) => self.overline(list, style),
+            Nucleus::Underline(list) => self.underline(list, style),
             Nucleus::Phantom(phantom) => self.phantom(phantom, style),
             Nucleus::Undefined(range) => self.error(range.clone(), style),
-            Nucleus::Fraction(_)
-            | Nucleus::Radical(_)
-            | Nucleus::Accent(_)
-            | Nucleus::Overline(_)
-            | Nucleus::Underline(_)
-            | Nucleus::Delimited(_)
-            | Nucleus::BigDelimiter(_)
-            | Nucleus::Text(_)
-            | Nucleus::Boxed(_)
-            | Nucleus::Alignment(_) => Err(Error::Unsupported(item.range.clone())),
+            Nucleus::Delimited(delimited) => self.delimited(delimited, range, style),
+            Nucleus::BigDelimiter(big) => self.big_delimiter(*big, range, style),
+            Nucleus::Boxed(list) => self.boxed(list),
+            Nucleus::Alignment(alignment) => self.alignment(alignment, range, style),
+            Nucleus::Text(text) => self.text_atom(text, range, style),
         }
     }
 
-    /// Typesets a symbol as a character box.
+    /// Typesets a symbol as a character box, shaped with `feature` besides the `ssty` alternate
+    /// of its size.
     ///
     /// The symbol of an op atom takes its larger variant in display style and is centered on the
     /// math axis, as rule 13 of Appendix G asks. Rule 13 turns it into a box that is no longer a
     /// character, so its scripts shift by the baseline drops.
-    ///
-    /// A combining mark that shaping moves sits at its origin in a box of its own advance instead,
-    /// as `XeTeX`'s `char_box` makes it. Shaping moves a mark that starts the text right until its
-    /// ink starts at the pen, as Core Text does at the start of a line, and it leaves a mark
-    /// without ink, such as U+034F, in place with no advance.
     fn symbol(
         &mut self,
         symbol: Symbol,
         class: Class,
         source: Range<usize>,
         style: MathStyle,
+        feature: Option<Feature>,
     ) -> Result<MathBox, Error> {
         let mut text = String::new();
         text.push(symbol.styled_character());
         if symbol.negated {
             text.push('\u{338}');
         }
-        let mut character = self.text(&text, &[(0, source)], style.size(), false)?;
-        if let [placed] = character.glyphs.as_slice()
-            && placed.x != 0.0
-            && is_combining_mark(symbol.styled_character())
-        {
-            let glyph = placed.glyph.id;
-            self.set_glyph(&mut character, glyph, style.size());
+        let character = self.character(&text, source, style.size(), feature)?;
+        if class != Class::Op {
+            let mut character = character;
+            character.is_character = true;
+            return Ok(character);
         }
-        character.is_character = class != Class::Op;
-        if class == Class::Op {
-            if style.style == Style::Display {
-                self.enlarge(&mut character, style);
-            }
-            let shift = (character.height - character.depth) / 2.0
-                - self.length(MathConstant::AxisHeight, style);
-            for placed in &mut character.glyphs {
-                placed.y += shift;
-            }
-            character.height -= shift;
-            character.depth += shift;
-        }
-        Ok(character)
+        let character = if style.style == Style::Display {
+            let minimum = self
+                .length(MathConstant::DisplayOperatorMinHeight, style)
+                .max(DISPLAY_OPERATOR_GROWTH * (character.height + character.depth));
+            self.grow(character, minimum, StretchAxis::Vertical, Fit::Cover, style)?
+        } else {
+            character
+        };
+        Ok(self.center_on_axis(character, style))
     }
 
-    /// Replaces the one glyph of an operator's character box with its first variant at least as
-    /// tall as `DisplayOperatorMinHeight`, or its largest variant when none is.
-    fn enlarge(&self, character: &mut MathBox, style: MathStyle) {
-        let [placed] = character.glyphs.as_slice() else {
-            return;
+    /// Typesets `text`, one character and any marks on it, shaped with `feature` besides the `ssty`
+    /// alternate of `size`, in a box as `XeTeX`'s `char_box` makes one for a math character. A
+    /// combining mark that starts the text stays where the font puts it, as `XeTeX` leaves it.
+    fn character(
+        &mut self,
+        text: &str,
+        source: Range<usize>,
+        size: MathSize,
+        feature: Option<Feature>,
+    ) -> Result<MathBox, Error> {
+        self.text(text, &[(0, source)], size, feature, false)
+    }
+
+    /// Returns the box of the glyph that the font's character map gives `character`, without
+    /// shaping, as `XeTeX` reads a delimiter. A delimiter or radical sign in a script therefore
+    /// keeps the glyph whose variants the `MATH` table lists rather than taking an `ssty`
+    /// alternate.
+    fn mapped_character(
+        &mut self,
+        character: char,
+        source: Range<usize>,
+        size: MathSize,
+    ) -> Result<MathBox, Error> {
+        let id = self
+            .font
+            .font()
+            .glyph(character)
+            .ok_or_else(|| Error::Unsupported(source.clone()))?;
+        self.produce(1)?;
+        let mut mapped = MathBox {
+            glyphs: vec![PlacedGlyph {
+                glyph: MathGlyph {
+                    id,
+                    font: GlyphFont::Math,
+                    point_size: narrow(self.points(size)),
+                    x: 0.0,
+                    y: 0.0,
+                    advance: 0.0,
+                    error: false,
+                    source,
+                },
+                x: 0.0,
+                y: 0.0,
+            }],
+            ..MathBox::default()
         };
-        let minimum = f64::from(self.font.constant(MathConstant::DisplayOperatorMinHeight));
-        let Some(variant) = self.font.vertical_variant(placed.glyph.id, minimum) else {
-            return;
-        };
-        self.set_glyph(character, variant, style.size());
+        self.set_glyph(&mut mapped, id, size);
+        Ok(mapped)
     }
 
     /// Makes `glyph` at `size` the one glyph of a character box, at its origin, and gives the
@@ -429,6 +682,22 @@ impl Typesetter<'_> {
         character.height = self.font.points(ink.height, points);
         character.depth = self.font.points(ink.depth, points);
         character.italic_correction = self.font.points(self.font.italic_correction(glyph), points);
+    }
+
+    /// Moves a box so that the middle of its height and depth sits on the math axis.
+    fn center_on_axis(&self, centered: MathBox, style: MathStyle) -> MathBox {
+        let mut centered = centered;
+        let shift =
+            (centered.height - centered.depth) / 2.0 - self.length(MathConstant::AxisHeight, style);
+        for placed in &mut centered.glyphs {
+            placed.y += shift;
+        }
+        for rule in &mut centered.rules {
+            rule.y += shift;
+        }
+        centered.height -= shift;
+        centered.depth += shift;
+        centered
     }
 
     /// Typesets the name of an operator, whose runs of letters shape as one text each, as TeX's
@@ -474,7 +743,7 @@ impl Typesetter<'_> {
         if text.is_empty() {
             return Ok(());
         }
-        let run = self.text(text, sources, style.size(), false)?;
+        let run = self.text(text, sources, style.size(), None, false)?;
         let x = row.width;
         row.width += run.width;
         row.place(run, x, 0.0);
@@ -508,27 +777,152 @@ impl Typesetter<'_> {
         if text.is_empty() {
             return Ok(MathBox::default());
         }
-        self.text(text, &[(0, range)], style.size(), true)
+        self.text(text, &[(0, range)], style.size(), None, true)
     }
 
-    /// Shapes `text` with the math font at `size` into a box whose height and depth are its ink.
+    /// Shapes `text` with the math font at `size`, with `feature` besides the `ssty` alternate of
+    /// the size, into a box whose height and depth are its ink.
     ///
     /// `sources` pairs the byte offset in `text` where each item's characters start with the
     /// item's range of the formula's source, in increasing order. Each glyph takes the ranges of
     /// every item that its cluster covers. The box's italic correction is that of its last glyph.
     ///
+    /// Each stretch of clusters that the math font has no glyph for sets in the text font instead,
+    /// as [`Self::fallback_text`] describes, and its glyphs take the ranges of every item that
+    /// the stretch covers. The math font shapes the text on either side of it on its own.
+    ///
     /// # Errors
     ///
-    /// Returns [`Error::Unsupported`] with the item's range when the math font has no glyph for
-    /// one of the item's characters, because fallback to other fonts comes in a later step.
+    /// Returns [`Error::Text`] when the text fonts cannot lay out such a stretch, and
+    /// [`Error::Unsupported`] with the stretch's ranges when it holds a character that ends a
+    /// line or when those ranges start or end inside a grapheme cluster of the source, as a
+    /// Devanagari consonant does when a vowel sign follows it.
     fn text(
         &mut self,
         text: &str,
         sources: &[(usize, Range<usize>)],
         size: MathSize,
+        feature: Option<Feature>,
         error: bool,
     ) -> Result<MathBox, Error> {
-        let shaped = self.shaped_text(text, size)?;
+        let missing = self.missing_stretches(text, size, feature)?;
+        if missing.is_empty() {
+            return self.font_text(text, sources, size, feature, error);
+        }
+        let mut parts = Vec::with_capacity(2 * missing.len() + 1);
+        let mut start = 0;
+        for stretch in missing {
+            if start < stretch.start {
+                parts.push((start..stretch.start, false));
+            }
+            start = stretch.end;
+            parts.push((stretch, true));
+        }
+        if start < text.len() {
+            parts.push((start..text.len(), false));
+        }
+        let mut row = MathBox::default();
+        let mut first = 0;
+        for (range, missing) in parts {
+            let part = text.get(range.clone()).unwrap_or_default();
+            let part_sources = stretch_sources(sources, &range, &mut first);
+            let part = if missing {
+                let source = match part_sources.as_slice() {
+                    [(_, first), .., (_, last)] => first.start..last.end,
+                    [(_, only)] => only.clone(),
+                    [] => Range::default(),
+                };
+                if !self.is_between_graphemes(&source)? {
+                    return Err(Error::Unsupported(source));
+                }
+                self.fallback_text(part, &source, size, error)?
+            } else {
+                self.font_text(part, &part_sources, size, feature, error)?
+            };
+            row.italic_correction = part.italic_correction;
+            row.append(part);
+        }
+        Ok(row)
+    }
+
+    /// Returns the stretches of `text`, in increasing order, whose clusters the math font shapes
+    /// at `size` and with `feature` to the missing glyph, glyph 0, after charging the glyphs of
+    /// those clusters against the formula's bound, because the formula drops them.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::TooLarge`] when those glyphs pass the bound.
+    fn missing_stretches(
+        &mut self,
+        text: &str,
+        size: MathSize,
+        feature: Option<Feature>,
+    ) -> Result<Vec<Range<usize>>, Error> {
+        let glyphs = &self.shaped_text(text, size, feature)?.glyphs;
+        let mut stretches: Vec<Range<usize>> = Vec::new();
+        let mut dropped = 0;
+        let mut start = 0;
+        while let Some(first) = glyphs.get(start) {
+            let cluster = first.cluster;
+            let end = glyphs[start..]
+                .iter()
+                .position(|glyph| glyph.cluster != cluster)
+                .map_or(glyphs.len(), |offset| start + offset);
+            let cluster_end = glyphs.get(end).map_or(text.len(), |glyph| glyph.cluster);
+            if glyphs[start..end].iter().any(|glyph| glyph.id == 0) {
+                dropped += end - start;
+                match stretches.last_mut() {
+                    Some(last) if last.end == cluster => last.end = cluster_end,
+                    _ => stretches.push(cluster..cluster_end),
+                }
+            }
+            start = end;
+        }
+        self.produce(dropped)?;
+        Ok(stretches)
+    }
+
+    /// Whether `range` of the formula's source starts and ends on grapheme cluster boundaries, so
+    /// a font that sets it apart from the characters beside it shows whole clusters.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Text`] when the source is too long to analyze.
+    fn is_between_graphemes(&mut self, range: &Range<usize>) -> Result<bool, Error> {
+        if self.source_analysis.is_none() {
+            let mut analysis = Analysis::new();
+            Analyzer::new()
+                .analyze(self.source, None, &mut analysis)
+                .map_err(|_| Error::Text(crate::typesetter::Error::TextTooLong))?;
+            self.source_analysis = Some(analysis);
+        }
+        let Some(analysis) = &self.source_analysis else {
+            return Ok(false);
+        };
+        Ok([range.start, range.end].into_iter().all(|offset| {
+            u32::try_from(offset).is_ok_and(|offset| analysis.is_grapheme_boundary(offset))
+        }))
+    }
+
+    /// Shapes `text` with the math font as [`Self::text`] does, for text whose characters the
+    /// math font has glyphs for.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Unsupported`] with the item's range when the math font has no glyph for
+    /// one of the item's characters.
+    fn font_text(
+        &mut self,
+        text: &str,
+        sources: &[(usize, Range<usize>)],
+        size: MathSize,
+        feature: Option<Feature>,
+        error: bool,
+    ) -> Result<MathBox, Error> {
+        let count = self.shaped_text(text, size, feature)?.glyphs.len();
+        self.produce(count)?;
+        let point_size = narrow(self.points(size));
+        let shaped = self.shaped_text(text, size, feature)?;
         let mut run = MathBox {
             width: shaped.width,
             height: shaped.height,
@@ -570,7 +964,8 @@ impl Typesetter<'_> {
                 run.glyphs.push(PlacedGlyph {
                     glyph: MathGlyph {
                         id: glyph.id,
-                        size,
+                        font: GlyphFont::Math,
+                        point_size,
                         x: 0.0,
                         y: 0.0,
                         advance: glyph.advance,
@@ -586,25 +981,40 @@ impl Typesetter<'_> {
         Ok(run)
     }
 
-    /// Returns `text` shaped with the math font at `size`, which it shapes only the first time.
-    fn shaped_text(&mut self, text: &str, size: MathSize) -> Result<&ShapedText, Error> {
-        let index = match size {
-            MathSize::Text => 0,
-            MathSize::Script => 1,
-            MathSize::ScriptScript => 2,
-        };
-        if !self.texts[index].contains_key(text) {
-            let shaped = self.shape(text, size)?;
-            self.texts[index].insert(text.to_owned(), shaped);
+    /// Returns `text` shaped with the math font at `size` and with `feature`, which it shapes
+    /// only the first time.
+    fn shaped_text(
+        &mut self,
+        text: &str,
+        size: MathSize,
+        feature: Option<Feature>,
+    ) -> Result<&ShapedText, Error> {
+        let key = (size, feature);
+        if !self
+            .texts
+            .get(&key)
+            .is_some_and(|texts| texts.contains_key(text))
+        {
+            let shaped = self.shape(text, size, feature)?;
+            self.texts
+                .entry(key)
+                .or_default()
+                .insert(text.to_owned(), shaped);
         }
-        self.texts[index]
-            .get(text)
+        self.texts
+            .get(&key)
+            .and_then(|texts| texts.get(text))
             .ok_or(Error::Unsupported(Range::default()))
     }
 
-    /// Shapes `text` with the math font at `size`, with the font's `math` script and the
-    /// alternate of `ssty` that the size takes, as `XeTeX` with unicode-math does.
-    fn shape(&mut self, text: &str, size: MathSize) -> Result<ShapedText, Error> {
+    /// Shapes `text` with the math font at `size`, with the font's `math` script, the alternate
+    /// of `ssty` that the size takes, as `XeTeX` with unicode-math does, and `feature`.
+    fn shape(
+        &mut self,
+        text: &str,
+        size: MathSize,
+        feature: Option<Feature>,
+    ) -> Result<ShapedText, Error> {
         let points = self.points(size);
         let alternate = match size {
             MathSize::Text => None,
@@ -620,8 +1030,13 @@ impl Typesetter<'_> {
                     value,
                 })
                 .into_iter()
+                .chain(feature.map(|feature| FeatureSetting {
+                    tag: feature.tag(),
+                    value: 1,
+                }))
                 .collect(),
             matrix: FontMatrix::IDENTITY,
+            enlarges_small_emoji: false,
         };
         let properties = SegmentProperties {
             direction: WritingDirection::LeftToRight,
@@ -630,6 +1045,7 @@ impl Typesetter<'_> {
             font_run_start: 0,
             style_run_start: 0,
             font_run_follows_mark: false,
+            text_starts_line: false,
         };
         self.shaped.clear();
         shape::shape(
@@ -696,18 +1112,36 @@ impl Typesetter<'_> {
     }
 }
 
+/// Returns the items of `sources`, as [`Typesetter::text`] takes them, whose characters overlap
+/// `stretch` of the text, with their offsets from the start of the stretch.
+///
+/// The search starts at the item at index `first` and moves `first` to the last item that it
+/// returns, so stretches that follow each other in the text read each item about once.
+fn stretch_sources(
+    sources: &[(usize, Range<usize>)],
+    stretch: &Range<usize>,
+    first: &mut usize,
+) -> Vec<(usize, Range<usize>)> {
+    let mut overlapping = Vec::new();
+    for (index, (offset, range)) in sources.iter().enumerate().skip(*first) {
+        if *offset >= stretch.end {
+            break;
+        }
+        let end = sources.get(index + 1).map_or(usize::MAX, |(next, _)| *next);
+        if end > stretch.start {
+            overlapping.push((offset.saturating_sub(stretch.start), range.clone()));
+            *first = index;
+        }
+    }
+    overlapping
+}
+
 /// Returns the style of the scripts of an atom in `style`.
 fn script_style(style: Style) -> Style {
     match style {
         Style::Display | Style::Text => Style::Script,
         Style::Script | Style::ScriptScript => Style::ScriptScript,
     }
-}
-
-/// Returns whether `character` is a combining mark, which is a nonspacing, an enclosing or a
-/// spacing mark, as shaping moves each of them when it starts the text.
-fn is_combining_mark(character: char) -> bool {
-    GeneralCategoryGroup::Mark.contains(CodePointMapData::<GeneralCategory>::new().get(character))
 }
 
 /// Returns whether an item is a prime without scripts, as `'` makes, crossed out or not, as the
@@ -747,6 +1181,36 @@ fn lone_character(list: &MathList) -> Option<(Symbol, &Range<usize>)> {
         ] => match nucleus {
             Nucleus::Symbol(symbol) => Some((*symbol, range)),
             Nucleus::List(list) => lone_character(list),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Returns the accent that the nucleus of an atom is, with the accent's range of the source. The
+/// nucleus of an ord atom may also be a group that holds one accent without scripts, because
+/// TeX's `math_group` puts such an accent in place of the ord atom as the group closes, so the
+/// scripts of `{\vec{a}}^2` attach as those of `\vec{a}^2` do.
+fn accent_nucleus<'a>(
+    atom: &'a Atom,
+    range: &'a Range<usize>,
+) -> Option<(&'a Accent, &'a Range<usize>)> {
+    match &atom.nucleus {
+        Nucleus::Accent(accent) => Some((accent, range)),
+        Nucleus::List(list) if atom.class == Class::Ord => match list.items.as_slice() {
+            [
+                Item {
+                    kind:
+                        ItemKind::Atom(
+                            inner @ Atom {
+                                superscript: None,
+                                subscript: None,
+                                ..
+                            },
+                        ),
+                    range,
+                },
+            ] => accent_nucleus(inner, range),
             _ => None,
         },
         _ => None,

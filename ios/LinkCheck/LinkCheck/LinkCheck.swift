@@ -73,6 +73,9 @@ enum LinkCheck {
             nil,
             0,
             RmdFontMatrix(a: 1, b: 0, c: 0, d: 1),
+            nil,
+            0,
+            false,
             &index
         )
         guard added == RMD_OK, index == 0 else {

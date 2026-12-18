@@ -277,6 +277,11 @@ package final class ReplyLayout {
     ///
     /// A view that keeps state for a block by its id drops that state when the count changes.
     package private(set) var resets: UInt64 = 0
+
+    /// The number of times ``setStyle(_:)`` gave the reply new fonts, colors or spacing.
+    ///
+    /// A view that keeps pixels of the reply in one style shows none of them in the next.
+    package private(set) var styleChanges: UInt64 = 0
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
 
     /// The number of highlighter calls that have not returned yet.
@@ -370,6 +375,12 @@ package final class ReplyLayout {
         /// it streams.
         var liveRevision: UInt64 = 0
 
+        /// The block's id if it is a code block, whose units draw on the code block's card and
+        /// never in strips.
+        var codeBlock: UInt64? {
+            !key.isPlainText && plan.rootKind == .code ? key.id : nil
+        }
+
         /// Whether a renderer's view shows the block in place of its laid-out units, which the
         /// block then lacks.
         var isCustom: Bool {
@@ -459,6 +470,9 @@ package final class ReplyLayout {
 
         /// The colors of the lines of a code block.
         let codeColors: CodeColors
+
+        /// Whether the layout calls ``BlockLayout/prepareGlyphRuns()`` on each unit.
+        let preparesGlyphRuns: Bool
     }
 
     /// The lines of a code block that a highlighter call colors.
@@ -870,6 +884,7 @@ package final class ReplyLayout {
     /// lines of a streaming block take the new code style.
     package func setStyle(_ style: LayoutStyle) {
         self.style = style
+        styleChanges += 1
         let anchorLocation = locateAnchor()
         var hasCustomBlocks = false
         for index in entries.indices where entries[index].custom != nil {
@@ -1257,7 +1272,7 @@ package final class ReplyLayout {
             lineRuns: unit.lineRuns,
             top: entry.top + unit.offset,
             isHeading: entry.plan.rootKind == .heading,
-            codeBlock: !entry.key.isPlainText && entry.plan.rootKind == .code ? entry.key.id : nil
+            codeBlock: entry.codeBlock
         )
     }
 
@@ -1763,6 +1778,7 @@ package final class ReplyLayout {
                 areas.append(lower..<upper)
             }
         }
+        let preparesGlyphRuns = MarkdownSurfaceView.drawsTextWithMetalByDefault
         var work: [(work: Work, height: CGFloat)] = []
         var next = 0
         for area in areas {
@@ -1777,7 +1793,12 @@ package final class ReplyLayout {
                 if !entry.isCustom, entry.laidOutRevision == nil,
                     pending[entry.key, default: 0] == 0, startsInArea
                 {
-                    work.append((self.work(at: index, fromUnit: 0), area.upperBound - entry.top))
+                    work.append(
+                        (
+                            self.work(at: index, fromUnit: 0, preparesGlyphRuns: preparesGlyphRuns),
+                            area.upperBound - entry.top
+                        )
+                    )
                     pending[entry.key] = nil
                 }
                 index += 1
@@ -1994,7 +2015,16 @@ package final class ReplyLayout {
         return (lines * font.lineHeight + CGFloat(paragraphs) * style.paragraphSpacing).rounded(.up)
     }
 
-    private func work(at index: Int, fromUnit unit: Int) -> Work {
+    /// Returns what laying out the units of a block from one of them needs.
+    ///
+    /// - Parameters:
+    ///   - index: The index of the block's entry.
+    ///   - unit: The index of the first unit to lay out.
+    ///   - preparesGlyphRuns: Whether to prepare the glyph runs of each unit for strips while
+    ///     laying it out. A code block never prepares them, because its units draw on its
+    ///     card.
+    /// - Returns: The work for ``layout(_:width:style:maximumUnitLength:while:)``.
+    private func work(at index: Int, fromUnit unit: Int, preparesGlyphRuns: Bool = false) -> Work {
         let entry = entries[index]
         let first = min(unit, entry.plan.count)
         return Work(
@@ -2005,7 +2035,8 @@ package final class ReplyLayout {
             unitCount: entry.plan.count,
             firstUnit: first,
             units: entry.plan.units(from: first),
-            codeColors: entry.codeColors
+            codeColors: entry.codeColors,
+            preparesGlyphRuns: preparesGlyphRuns && entry.codeBlock == nil
         )
     }
 
@@ -2021,9 +2052,12 @@ package final class ReplyLayout {
 
     /// Takes the blocks that wait for layout and lays them out off the main actor.
     private func runJob() {
+        let preparesGlyphRuns = MarkdownSurfaceView.drawsTextWithMetalByDefault
         let work = pending.compactMap { key, unit in
             positions[key].flatMap {
-                entries[$0].isCustom ? nil : self.work(at: $0, fromUnit: unit)
+                entries[$0].isCustom
+                    ? nil
+                    : self.work(at: $0, fromUnit: unit, preparesGlyphRuns: preparesGlyphRuns)
             }
         }
         pending.removeAll()
@@ -2202,6 +2236,9 @@ package final class ReplyLayout {
                 codeColors: work.codeColors,
                 firstCodeLine: (work.firstUnit + units.count) * LayoutUnits.linesPerUnit
             )
+            if work.preparesGlyphRuns {
+                layout.prepareGlyphRuns()
+            }
             if let previous = units.last {
                 offset += previous.layout.advance + layout.leadingSpacing
             }

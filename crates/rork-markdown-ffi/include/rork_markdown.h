@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 2u
+#define RMD_ABI_VERSION 5u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -230,12 +230,28 @@ typedef struct {
 } RmdFontMatrix;
 
 /**
+ * The Unicode code points from `first` to `last`, both included. A range whose last code point
+ * lies below its first holds none.
+ */
+typedef struct {
+  /**
+   * The first code point of the range.
+   */
+  uint32_t first;
+  /**
+   * The last code point of the range.
+   */
+  uint32_t last;
+} RmdCodePointRange;
+
+/**
  * Picks a font for one grapheme cluster, as `CTFontCreateForStringWithLanguage` does.
  *
  * The font may show only the start of the cluster, such as a Chinese font that shows 中 but not
  * a combining acute accent after it, and the core works out from the font's tables how much it
  * covers.
- * `base_font` is the index of the run's font, which cannot show the cluster. `language` holds
+ * `base_font` is the index of the run's font, which lacks a glyph for the cluster or draws it in
+ * the wrong presentation, such as the keycap 1️⃣ in outline glyphs. `language` holds
  * the paragraph's language as `RmdParagraphStyle` gives it, and is null with a length of 0 when
  * the language is not known. `cluster` holds the cluster's UTF-8, which is never empty. Neither
  * ends with a null byte. `out_font` points to a `uint16_t` of the core that it has set to 0. The
@@ -252,15 +268,17 @@ typedef bool (*RmdFallbackFontCallback)(void *context,
                                         uint16_t *out_font);
 
 /**
- * Gives one font of a base font's cascade list, as `CTFontCopyDefaultCascadeListForLanguages`
- * gives the list.
+ * Gives one font of a base font's cascade list, the fonts that Core Text falls back through.
+ *
+ * On iOS the list starts with the fonts of the base font's `kCTFontCascadeListAttribute` and goes
+ * on with those of `CTFontCopyDefaultCascadeListForLanguages`, which leaves the attribute out.
  *
  * `base_font` and `language` are as in `RmdFallbackFontCallback`, and `position` counts the
  * fonts of the list from 0. `out_font` points to a `uint16_t` of the core that it has set to 0.
  * The callback writes the index of the font at that position, which belongs to the same state,
- * and returns true, or returns false when the list holds fewer fonts. The core treats an index
- * that the state does not hold as no font. The language and `out_font` are valid only during the
- * call.
+ * and returns true, or returns false when the list holds fewer fonts. The core passes over a
+ * position whose index the state does not hold, and asks about the next one. The language and
+ * `out_font` are valid only during the call.
  */
 typedef bool (*RmdCascadeFontCallback)(void *context,
                                        uint16_t base_font,
@@ -287,8 +305,29 @@ typedef bool (*RmdCascadeFontCallback)(void *context,
  * function of the core on the state. The core never passes it a null context, so a null context
  * is never released, and `release_context` may be null when there is nothing to release.
  *
- * This version of the core never calls `fallback_font` or `cascade_font`. A later version calls
- * them for text that a run's font cannot show.
+ * The core asks `fallback_font` about a grapheme cluster that the font of its run cannot show.
+ * It does not ask when the cluster keeps the fallback font of the cluster before it. That needs
+ * the cluster to hold no variation selector and the run font to have no glyph for its first
+ * character. It also needs the cluster before it to have the same run font, to not end with a
+ * variation selector and to have taken a fallback font that covers this cluster too. It also
+ * asks about a cluster whose glyphs, once shaped, hold the missing glyph or do not fit the
+ * cluster's presentation.
+ *
+ * For a cluster with a variation selector other than U+FE0E and U+FE0F after its first character,
+ * such as 辻 followed by U+E0100, which the run font does not cover with each of its selectors, the
+ * core first asks `cascade_font` for the fonts of the list from position 0 until one covers the
+ * cluster with each such selector, the callback returns false or it has asked about 256 positions.
+ * A font covers such a selector when the `character_set` that `rmd_font_state_add_font` limited it
+ * to holds the selector. A font added with no ranges covers it when it has a glyph for the
+ * selector or a record for it among its variation sequences. The core asks `fallback_font` only
+ * when no font does and the run font does not cover the cluster apart from those selectors. When
+ * the font that `fallback_font` gives cannot show the whole cluster and is not a last-resort font,
+ * the core asks `cascade_font` again from position 0 until a font can show it, within the same
+ * bounds. It keeps the font that it settles on for each run font, language and cluster text of at
+ * most 64 bytes for as long as the state holds the provider. It therefore asks about each such
+ * cluster once, unless layouts on several threads look the same one up at about the same time. It
+ * asks about a longer cluster each time a layout needs its font. `docs/TextEngine.md` describes
+ * the rules.
  */
 typedef struct {
   /**
@@ -342,7 +381,7 @@ typedef uint32_t RmdWritingDirection;
 typedef struct {
   /**
    * The width in points that lines break to fit, or infinity for lines that end only where a
-   * line must end, such as after a line feed.
+   * line must end, such as after a line feed, or before a tab past the last tab stop.
    */
   float width;
   /**
@@ -350,19 +389,26 @@ typedef struct {
    */
   RmdWritingDirection direction;
   /**
-   * The least height of a line box, in points.
+   * The least height of a line box, in points. The empty line after a last paragraph that
+   * holds nothing but a line end of one Unicode scalar, which a carriage return and line feed
+   * pair is not, ignores it, as in TextKit 2.
    */
   float minimum_line_height;
   /**
-   * The space in points between the bottom of one line box and the top of the next.
+   * The space in points between the bottom of one line box and the top of the next. The line
+   * box of a paragraph that holds nothing but a line end of one Unicode scalar, which a
+   * carriage return and line feed pair is not, holds the space before it at its bottom
+   * instead, and the empty line after such a last paragraph ignores it and can overlap the line
+   * before it, as in TextKit 2.
    */
   float line_spacing;
   /**
    * The paragraph's language as a BCP 47 tag in UTF-8, such as `en` or `zh-Hans`, without a
    * null byte at the end. It is null with a length of 0 when the language is not known.
    *
-   * This version of the core checks that the tag is UTF-8 but does not use it yet. A later
-   * version shapes the text with it and gives it to the fallback provider.
+   * The core gives it to the fallback provider and keeps the provider's answers for each
+   * language apart. This version of the core does not shape the text with it, and a later
+   * version does.
    */
   const uint8_t *language;
   /**
@@ -370,6 +416,91 @@ typedef struct {
    */
   size_t language_len;
 } RmdParagraphStyle;
+
+/**
+ * A point in a paragraph's coordinates, in points from its top left corner, with y growing down.
+ */
+typedef struct {
+  /**
+   * The distance from the paragraph's left edge.
+   */
+  float x;
+  /**
+   * The distance from the paragraph's top.
+   */
+  float y;
+} RmdPoint;
+
+/**
+ * Which of the two caret positions of an offset a text position means, as TextKit's
+ * `NSTextSelection.Affinity` names them.
+ *
+ * An offset has two caret positions at a boundary between two directions and at the end of a
+ * line that wraps.
+ */
+typedef uint32_t RmdAffinity;
+
+/**
+ * A caret position in a paragraph's text.
+ */
+typedef struct {
+  /**
+   * The offset in UTF-16 code units from the start of the paragraph's text.
+   */
+  uint32_t offset;
+  /**
+   * Which of the offset's caret positions the position means, one of the `RMD_AFFINITY`
+   * values.
+   */
+  RmdAffinity affinity;
+} RmdTextPosition;
+
+/**
+ * A rectangle in a paragraph's coordinates, in points from its top left corner, with y growing
+ * down.
+ */
+typedef struct {
+  /**
+   * The distance of the left edge from the paragraph's left edge.
+   */
+  float x;
+  /**
+   * The distance of the top from the paragraph's top.
+   */
+  float y;
+  /**
+   * The width, which is never negative in a rectangle that a query returns.
+   */
+  float width;
+  /**
+   * The height, which is never negative in a rectangle that a query returns.
+   */
+  float height;
+} RmdRect;
+
+/**
+ * The part of a selection on one line whose text runs in one direction, as a
+ * `UITextSelectionRect` describes it.
+ */
+typedef struct {
+  /**
+   * The area that the part covers.
+   */
+  RmdRect rect;
+  /**
+   * The direction of the part's text, `RMD_WRITING_DIRECTION_LEFT_TO_RIGHT` or
+   * `RMD_WRITING_DIRECTION_RIGHT_TO_LEFT`.
+   */
+  RmdWritingDirection direction;
+  /**
+   * Whether the part holds the start of the selected text.
+   */
+  bool contains_start;
+  /**
+   * Whether the part holds the end of the selected text.
+   */
+  bool contains_end;
+} RmdSelectionRect;
 
 /**
  * The call succeeded and its outputs are set.
@@ -446,6 +577,16 @@ typedef struct {
  * The direction of each paragraph's first strong character, as UAX #9 finds it.
  */
 #define RMD_WRITING_DIRECTION_NATURAL 2u
+
+/**
+ * The caret lies at the start edge of the text after the offset.
+ */
+#define RMD_AFFINITY_DOWNSTREAM 0u
+
+/**
+ * The caret lies at the end edge of the text before the offset.
+ */
+#define RMD_AFFINITY_UPSTREAM 1u
 
 #ifdef __cplusplus
 extern "C" {
@@ -690,6 +831,21 @@ RmdStatus rmd_font_state_create(RmdFontState **out_state);
  * glyphs. On `RMD_OK`, `*out_index` holds the index that style runs and the display list's runs
  * name the instance by. The state keeps the instance until it is freed.
  *
+ * `character_set` points to `character_set_count` ranges of the code points that the platform
+ * limits the font to, as Core Text limits a font whose descriptor holds a character set to the
+ * characters that `CTFontCopyCharacterSet` reports. Fallback then takes a character outside them
+ * from another font, although the font's character map gives it a glyph, while shaping still
+ * reads the map. The ranges can come in any order and overlap. A count of 0 leaves the character
+ * map alone to decide, so an empty set is one range that holds no code point.
+ *
+ * `enlarges_small_emoji` tells that the platform enlarges the small emoji of this instance. Core
+ * Text enlarges those of the installed Apple Color Emoji faces, and on the iOS 27.2 simulator
+ * those of a face that it creates from their data, but on macOS 27.0.1 not those of a face that
+ * it creates from the same file (2026-12-18), so the platform measures the instance it passes.
+ * The core then lays out the font's glyphs at the size that Core Text draws them at, adds the
+ * tracking of the font's `trak` table to each advance that is not zero and rounds the advance to
+ * a whole point, as the layout crate's `FontInstance` describes.
+ *
  * Shaping applies the features after its own defaults. As Core Text does in horizontal text, it
  * ignores `falt` and most features for vertical text only, such as `vert`. As Core Text does,
  * the matrix scales advances and offsets along the baseline by a, and what positioning features
@@ -702,13 +858,13 @@ RmdStatus rmd_font_state_create(RmdFontState **out_state);
  *
  * The call takes ownership of `source->context` as soon as it begins, whatever status it returns,
  * and the core calls `source->release_context` once it no longer needs the context. When the call
- * fails, that happens before it returns. The call borrows `state`, `source`, `variations` and
- * `features` only while it runs. It returns `RMD_INVALID_ARGUMENT` when `state`, `source`,
- * `source->copy_table` or `out_index` is null, when `variations` or `features` is null with a
- * count that is not 0, when a feature's value is above 255, when `matrix` has a value that is
- * not finite, an a that is not positive or a b that is not 0, when the source gives no `cmap`
- * table or one whose list of subtables is cut short, and when the state already holds 65,536
- * fonts. A point size that is negative or not finite fails each layout that uses the font with
+ * fails, that happens before it returns. The call borrows each pointer it takes only while it
+ * runs. It returns `RMD_INVALID_ARGUMENT` when `state`, `source`, `source->copy_table` or
+ * `out_index` is null, when `variations`, `features` or `character_set` is null with a count
+ * that is not 0, when a feature's value is above 255, when `matrix` has a value that is not
+ * finite, an a that is not positive or a b that is not 0, when the source gives no `cmap` table
+ * or one whose list of subtables is cut short, and when the state already holds 65,536 fonts. A
+ * point size that is negative or not finite fails each layout that uses the font with
  * `RMD_LAYOUT_FAILED`. A panic leaves `*out_index` at 0, and the core still releases the context
  * once it no longer needs it.
  *
@@ -720,9 +876,10 @@ RmdStatus rmd_font_state_create(RmdFontState **out_state);
  * `variation_count` readable values unless `variation_count` is 0, and `features` points to
  * `feature_count` readable values unless `feature_count` is 0. The source, the variations and
  * the features stay unchanged until the call returns, also while the source's callbacks run.
- * `out_index` is null or points to aligned storage for a `uint16_t`, which may be uninitialized
- * and which nothing else reads or writes until the call returns, the source's callbacks
- * included.
+ * `character_set` is null or points to `character_set_count` readable values unless
+ * `character_set_count` is 0, and they stay unchanged until the call returns. `out_index` is null
+ * or points to aligned storage for a `uint16_t`, which may be uninitialized and which nothing
+ * else reads or writes until the call returns, the source's callbacks included.
  */
 RmdStatus rmd_font_state_add_font(const RmdFontState *state,
                                   const RmdFontSource *source,
@@ -732,6 +889,9 @@ RmdStatus rmd_font_state_add_font(const RmdFontState *state,
                                   const RmdFeature *features,
                                   size_t feature_count,
                                   RmdFontMatrix matrix,
+                                  const RmdCodePointRange *character_set,
+                                  size_t character_set_count,
+                                  bool enlarges_small_emoji,
                                   uint16_t *out_index);
 
 /**
@@ -741,10 +901,11 @@ RmdStatus rmd_font_state_add_font(const RmdFontState *state,
  * The call takes ownership of `provider->context` as soon as it begins, whatever status it
  * returns, and the core calls `provider->release_context` once it no longer needs the context.
  * When the call fails, that happens before it returns. The earlier provider's context is released
- * once no layout uses it any longer, which is during the call when no layout is running. The call
- * borrows `state` and `provider` only while it runs. It returns `RMD_INVALID_ARGUMENT` when
- * `state` is null. A panic leaves the earlier provider in place, and the core still releases the
- * new context once it no longer needs it.
+ * once no layout uses it any longer, which is during the call when no layout is running. The
+ * fonts that the earlier provider picked stay in the state, but layouts no longer use its
+ * answers. The call borrows `state` and `provider` only while it runs. It returns
+ * `RMD_INVALID_ARGUMENT` when `state` is null. A panic leaves the earlier provider in place, and
+ * the core still releases the new context once it no longer needs it.
  *
  * # Safety
  *
@@ -788,7 +949,9 @@ RmdStatus rmd_font_state_free(RmdFontState **state);
  *
  * On `RMD_OK`, `*out_display_list` holds a display list that the caller owns and frees with
  * `rmd_display_list_free`. The call borrows `state`, `text`, `runs` and `style` only while it
- * runs, and it keeps no pointer to them. It may call the sources of the fonts that the runs name.
+ * runs, and it keeps no pointer to them. It may call the state's fallback provider, and the
+ * sources of the fonts that the runs name or that the provider picks. The display list's glyph
+ * runs name the fonts that their text took, which `RmdFallbackProvider` describes.
  *
  * The call returns `RMD_INVALID_ARGUMENT` when `state`, `style` or `out_display_list` is null,
  * when `text` or `runs` is null with a nonzero count, and when the text is not UTF-8 or is 4 GiB
@@ -809,7 +972,7 @@ RmdStatus rmd_font_state_free(RmdFontState **state);
  * unless `run_count` is 0. `style` is null or points to a readable style whose `language` points
  * to `language_len` readable bytes unless `language_len` is 0. The text, the runs, the style and
  * its language stay unchanged until the call returns, also while the callbacks of a font source
- * run.
+ * or of the fallback provider run.
  * `out_display_list` is null or points to aligned storage for a pointer, which may be
  * uninitialized and which nothing else reads or writes until the call returns, the callbacks
  * included.
@@ -856,6 +1019,134 @@ RmdStatus rmd_display_list_line_group_bytes(const RmdDisplayList *display_list,
                                             size_t index,
                                             const uint8_t **out_bytes,
                                             size_t *out_len);
+
+/**
+ * Finds the text position whose caret lies nearest a point.
+ *
+ * The point's height picks a line, the one whose band holds it, or the first or last line when the
+ * point lies above or below them all. A line's band reaches from the top of its box to the top of
+ * the next line, or to the bottom of its box for the last line. The caret on that line nearest the
+ * point's x wins. When several lie as near, the smallest offset wins, and of one offset's two
+ * positions the downstream one does. At the end of a line that wraps, the position is upstream,
+ * because only that position puts its caret on the line. No position falls inside a formula, and a
+ * point over a formula gives the nearer of the formula's outer edges that its line holds, or the
+ * formula's start when the line holds neither. A display list without lines gives offset 0,
+ * downstream.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` when `display_list` or `out_position` is null, and
+ * when a coordinate of the point is not a number. It borrows `display_list` only while it runs.
+ * A panic leaves `*out_position` at offset 0, downstream.
+ *
+ * # Safety
+ *
+ * `display_list` is null or a display list from `rmd_display_list_create` that is not being
+ * freed. `out_position` is null or points to aligned storage for a text position, which may be
+ * uninitialized and which nothing else reads or writes during the call.
+ */
+RmdStatus rmd_display_list_closest_position(const RmdDisplayList *display_list,
+                                            RmdPoint point,
+                                            RmdTextPosition *out_position);
+
+/**
+ * Returns the caret of a text position, a rectangle 0 points wide that crosses its line's band
+ * and ink.
+ *
+ * An offset inside a grapheme cluster or a formula means the start of the cluster or the formula,
+ * and an offset past the end of the text means its end. The offset after a character that ends a
+ * line, such as a line feed, has its caret only at the start of the next line, whatever its
+ * affinity. A display list without lines gives a rectangle of zeros.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` when `display_list` or `out_rect` is null, and when
+ * the position's affinity is not one of the `RMD_AFFINITY` values. It borrows `display_list`
+ * only while it runs. A panic leaves `*out_rect` at zeros.
+ *
+ * # Safety
+ *
+ * `display_list` is null or a display list from `rmd_display_list_create` that is not being
+ * freed. `out_rect` is null or points to aligned storage for a rectangle, which may be
+ * uninitialized and which nothing else reads or writes during the call.
+ */
+RmdStatus rmd_display_list_caret_rect(const RmdDisplayList *display_list,
+                                      RmdTextPosition position,
+                                      RmdRect *out_rect);
+
+/**
+ * Finds the rectangles that a selection of the text from `start` to `end` covers.
+ *
+ * `start` and `end` are offsets in UTF-16 code units, and an offset past the end of the text means
+ * its end. An end inside a grapheme cluster moves to the cluster's start, and a selection that
+ * holds part of a formula holds all of it. Each rectangle covers the selected grapheme clusters of
+ * one line that lie side by side, run in one direction and follow one another in the text, across
+ * the line's band. A grapheme cluster that a negative advance puts inside the rectangle before it,
+ * or whose end edge it puts before its start edge, takes a rectangle of its own. The rectangles
+ * come line by line in the order of the text, and from left to right on each line. Only the lines
+ * whose bands meet `visible` and the lines that hold the start and the end give rectangles, so a
+ * selection of a long paragraph costs no more than the lines near `visible`. When the selection
+ * goes on past the end of a line, or holds the character that ends it, such as a line feed, it
+ * runs on to the width that the paragraph was laid out at, or to the left edge on a right-to-left
+ * line, unless that width is infinite. It does so in the rectangle at the line's end, or in a
+ * rectangle of its own when text that it leaves out or text in the other direction lies at the
+ * line's end. An empty selection gives no rectangles.
+ *
+ * The call writes up to `capacity` rectangles to `out_rects` and sets `*out_count` to the number
+ * of rectangles that the selection has, which can exceed `capacity`. A caller whose array was
+ * too small calls again with a larger one. `out_rects` may be null when `capacity` is 0.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` when `display_list` or `out_count` is null, when
+ * `out_rects` is null with a nonzero capacity, when `start` exceeds `end`, and when a value of
+ * `visible` is not a number. It borrows `display_list` only while it runs. A panic leaves
+ * `*out_count` at 0.
+ *
+ * # Safety
+ *
+ * `display_list` is null or a display list from `rmd_display_list_create` that is not being
+ * freed. `out_rects` points to `capacity` writable selection rectangles unless `capacity` is 0,
+ * and they may be uninitialized. `out_count` is null or points to aligned storage for a
+ * `size_t`, which may be uninitialized. The outputs do not overlap, and nothing else reads or
+ * writes them during the call.
+ */
+RmdStatus rmd_display_list_selection_rects(const RmdDisplayList *display_list,
+                                           uint32_t start,
+                                           uint32_t end,
+                                           RmdRect visible,
+                                           RmdSelectionRect *out_rects,
+                                           size_t capacity,
+                                           size_t *out_count);
+
+/**
+ * Finds one rectangle for each line that the text from `start` to `end` reaches.
+ *
+ * `start` and `end` are offsets in UTF-16 code units, and an offset past the end of the text
+ * means its end. An end inside a grapheme cluster moves to the cluster's start, and text that
+ * holds part of a formula holds all of it. A rectangle spans the text's grapheme clusters on its
+ * line from the leftmost to the rightmost and crosses the line's band and ink, so it can frame a
+ * link or an accessibility element. Only the lines whose bands meet `visible` give rectangles, in
+ * the order of the text. Empty text gives no rectangles.
+ *
+ * The call writes up to `capacity` rectangles to `out_rects` and sets `*out_count` to the number
+ * of rectangles that the text has, which can exceed `capacity`. A caller whose array was too
+ * small calls again with a larger one. `out_rects` may be null when `capacity` is 0.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` when `display_list` or `out_count` is null, when
+ * `out_rects` is null with a nonzero capacity, when `start` exceeds `end`, and when a value of
+ * `visible` is not a number. It borrows `display_list` only while it runs. A panic leaves
+ * `*out_count` at 0.
+ *
+ * # Safety
+ *
+ * `display_list` is null or a display list from `rmd_display_list_create` that is not being
+ * freed. `out_rects` points to `capacity` writable rectangles unless `capacity` is 0, and they
+ * may be uninitialized. `out_count` is null or points to aligned storage for a `size_t`, which
+ * may be uninitialized. The outputs do not overlap, and nothing else reads or writes them during
+ * the call.
+ */
+RmdStatus rmd_display_list_line_rects(const RmdDisplayList *display_list,
+                                      uint32_t start,
+                                      uint32_t end,
+                                      RmdRect visible,
+                                      RmdRect *out_rects,
+                                      size_t capacity,
+                                      size_t *out_count);
 
 /**
  * Frees a display list and sets the caller's pointer to null.

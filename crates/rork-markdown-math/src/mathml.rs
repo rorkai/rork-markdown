@@ -15,7 +15,7 @@ use crate::limits::{self, Limit, LimitError};
 use crate::list::{
     Accent, Alignment, AlignmentKind, Atom, BigDelimiter, ColumnAlignment, Dimension, Fraction,
     Item, ItemKind, Limits, MathList, Nucleus, Phantom, PhantomDimensions, Position, Radical, Row,
-    Style, Symbol, Tag, Text, TextRun, Unit,
+    Rule, Style, Symbol, Tag, Text, TextRun, Unit,
 };
 use crate::{Class, Formula, Mode, Variant};
 
@@ -60,7 +60,7 @@ pub(crate) fn write(formula: &Formula) -> Result<String, LimitError> {
             writer.push("<mtd style=\"padding:0\">");
             writer.row(list, style);
             writer.push("</mtd>");
-            writer.tag_cell(Some(tag), true);
+            writer.tag_cell(Some(tag), true, "0", false, "0.5em");
             writer.push("</mtr></mtable>");
         }
         None => writer.row(list, style),
@@ -105,6 +105,26 @@ struct Spacing {
 struct Edges {
     left: bool,
     right: bool,
+}
+
+/// What every row of an alignment's table shares.
+#[derive(Clone, Copy, Debug)]
+struct Table {
+    /// The number of columns of the table, which is that of its longest row.
+    columns: usize,
+    /// Whether the cells set the script level back to that of text, because the table sits in a
+    /// script.
+    full_size: bool,
+    /// Whether the alignment has a tagged row, so that each row has a cell for its tag.
+    tagged: bool,
+    /// Whether the table spans the width of the display.
+    spans: bool,
+    /// The padding at the outer edges of the table, which is 0 except in a matrix with a
+    /// horizontal rule, whose outer cells keep `\arraycolsep` for the rule to span.
+    edge_padding: &'static str,
+    /// The space between the last cell of a row and its tag, which is 0.5 em less the padding at
+    /// the edges.
+    tag_gap: &'static str,
 }
 
 impl Writer<'_> {
@@ -189,8 +209,21 @@ impl Writer<'_> {
 
     /// Writes the items of a list in order, with TeX's spacing between its atoms.
     fn items(&mut self, list: &MathList, style: Style) {
+        self.items_before(list, style, None);
+    }
+
+    /// Writes the items of a list in order, with TeX's spacing between its atoms and before the
+    /// `\right` delimiter that closes the list, whose edges `right` gives, and returns the part
+    /// of that last space that goes into the delimiter's `lspace`.
+    ///
+    /// A `\middle` or `\right` delimiter and the space before it take the style that the list
+    /// starts in, as TeX sizes them, even after a command such as `\scriptstyle` changes the
+    /// style of the atoms around it. The `mstyle` elements of such commands close before the
+    /// delimiter, so that it stretches with the whole list, and a `\middle` delimiter opens one
+    /// again after it.
+    fn items_before(&mut self, list: &MathList, style: Style, right: Option<Edges>) -> u8 {
         let depth = self.depth;
-        let spacing = spacing(list, style);
+        let spacing = spacing(list, style, right);
         let mut style = style;
         let mut styles = 0;
         let mut index = 0;
@@ -198,6 +231,9 @@ impl Writer<'_> {
             && !self.full
         {
             let around = spacing.get(index).copied().unwrap_or_default();
+            if matches!(item.kind, ItemKind::Middle(_)) {
+                self.close_styles(styles, depth);
+            }
             if around.space != 0 {
                 self.space(Dimension::mu(i32::from(around.space)));
             }
@@ -213,18 +249,14 @@ impl Writer<'_> {
                 }
                 ItemKind::Middle(delimiter) => {
                     self.fence(*delimiter, "infix", Spacing::default());
+                    if styles > 0 {
+                        self.open_style(style);
+                        styles = 1;
+                    }
                 }
                 ItemKind::Style(new) => {
                     style = *new;
-                    self.depth = level(style);
-                    let mut element = String::new();
-                    let _ = write!(
-                        element,
-                        "<mstyle displaystyle=\"{}\" scriptlevel=\"{}\">",
-                        style == Style::Display,
-                        self.depth
-                    );
-                    self.push(&element);
+                    self.open_style(style);
                     styles += 1;
                 }
                 ItemKind::Space(width) => self.space(*width),
@@ -232,10 +264,33 @@ impl Writer<'_> {
             }
             index += 1;
         }
+        self.close_styles(styles, depth);
+        let end = spacing.last().copied().unwrap_or_default();
+        if end.space != 0 {
+            self.space(Dimension::mu(i32::from(end.space)));
+        }
+        end.lspace
+    }
+
+    /// Closes the `mstyle` elements of `styles` style changes and returns to `depth`.
+    fn close_styles(&mut self, styles: usize, depth: u8) {
         for _ in 0..styles {
             self.push("</mstyle>");
         }
         self.depth = depth;
+    }
+
+    /// Opens an `mstyle` that sets `style`, which the caller closes.
+    fn open_style(&mut self, style: Style) {
+        self.depth = level(style);
+        let mut element = String::new();
+        let _ = write!(
+            element,
+            "<mstyle displaystyle=\"{}\" scriptlevel=\"{}\">",
+            style == Style::Display,
+            self.depth
+        );
+        self.push(&element);
     }
 
     /// Writes a run of digits, with a decimal point between them, as one `mn`.
@@ -261,7 +316,7 @@ impl Writer<'_> {
                 Limits::Display => atom.class == Class::Op && style == Style::Display,
             };
             let padding = match &atom.nucleus {
-                Nucleus::Accent(accent) if accent.base.items.is_empty() => {
+                Nucleus::Accent(accent) if atom.is_extensible_arrow() => {
                     Some(arrow_padding(accent.character))
                 }
                 _ => None,
@@ -388,7 +443,7 @@ impl Writer<'_> {
             Nucleus::Accent(accent) => self.accent(accent, style, around),
             Nucleus::Overline(list) => {
                 self.push(
-                    "<mover accent=\"true\" style=\"padding-top:0.1em;border-top:0.065em solid\">",
+                    "<mover accent=\"true\" style=\"padding-top:0.175em;border-top:0.068em solid\">",
                 );
                 self.row(list, style);
                 self.push(
@@ -397,10 +452,13 @@ impl Writer<'_> {
                 );
             }
             Nucleus::Underline(list) => {
-                self.push("<munder accentunder=\"true\">");
+                self.push(
+                    "<munder accentunder=\"true\" style=\"padding-bottom:0.175em;border-bottom:0.068em solid;margin-bottom:0.068em\">",
+                );
                 self.row(list, style);
                 self.push(
-                    "<mo form=\"postfix\" stretchy=\"true\" lspace=\"0\" rspace=\"0\">_</mo></munder>",
+                    "<mo form=\"postfix\" stretchy=\"true\" lspace=\"0\" rspace=\"0\" \
+                     style=\"display:none\">_</mo></munder>",
                 );
             }
             Nucleus::Delimited(delimited) => {
@@ -409,12 +467,17 @@ impl Writer<'_> {
                     lspace: around.lspace,
                     ..Spacing::default()
                 };
+                self.fence(delimited.left, "prefix", left);
+                let edges = Edges {
+                    left: delimited.right.is_some(),
+                    right: false,
+                };
+                let lspace = self.items_before(&delimited.list, style, Some(edges));
                 let right = Spacing {
+                    lspace,
                     rspace: around.rspace,
                     ..Spacing::default()
                 };
-                self.fence(delimited.left, "prefix", left);
-                self.items(&delimited.list, style);
                 self.fence(delimited.right, "postfix", right);
                 self.push("</mrow>");
             }
@@ -581,27 +644,25 @@ impl Writer<'_> {
         let depth = self.depth;
         let style = match fraction.style {
             Some(set) => {
-                self.depth = level(set);
-                let mut element = String::new();
-                let _ = write!(
-                    element,
-                    "<mstyle displaystyle=\"{}\" scriptlevel=\"{}\">",
-                    set == Style::Display,
-                    self.depth
-                );
-                self.push(&element);
+                self.open_style(set);
                 set
             }
             None => style,
         };
-        match fraction.thickness {
-            Some(thickness) => {
-                let mut element = String::new();
-                let _ = write!(element, "<mfrac linethickness=\"{}\">", length(thickness));
-                self.push(&element);
-            }
-            None => self.push("<mfrac>"),
+        let padding = match (fraction.left, fraction.right) {
+            (None, None) => " style=\"padding-inline:0.12em\"",
+            (Some(_), None) => " style=\"padding-right:0.12em\"",
+            (None, Some(_)) => " style=\"padding-left:0.12em\"",
+            (Some(_), Some(_)) => "",
+        };
+        self.push("<mfrac");
+        if let Some(thickness) = fraction.thickness {
+            let mut attribute = String::new();
+            let _ = write!(attribute, " linethickness=\"{}\"", length(thickness));
+            self.push(&attribute);
         }
+        self.push(padding);
+        self.push(">");
         let (part, levels) = match style {
             Style::Display => (Style::Text, 0),
             other => (script_style(other), 1),
@@ -750,22 +811,34 @@ impl Writer<'_> {
     }
 
     /// Writes the `mtd` that holds a tag after a row, which takes half the width of the display
-    /// and puts the tag at its right edge when `spans` is set.
+    /// and puts the tag at its right edge when `spans` is set, with the row's padding `below` and
+    /// `gap` of space before the tag. The cell sets the script level back to that of the text when
+    /// `full_size` is set, as the other cells of an alignment in a script do.
     ///
     /// The cell aligns with `-webkit-right`, because Chrome lays out a table of full width as if it
     /// were narrow when one of its cells sets `text-align:right`, and the plain `right` before it
     /// is for engines without the prefixed value. The tag inside resets the alignment, because
     /// WebKit spreads the `mtext` elements of a row apart when they inherit it (Chrome 159 and
     /// WebKit 22625, 2026-12-17).
-    fn tag_cell(&mut self, tag: Option<&Tag>, spans: bool) {
+    fn tag_cell(
+        &mut self,
+        tag: Option<&Tag>,
+        spans: bool,
+        below: &str,
+        full_size: bool,
+        gap: &str,
+    ) {
+        let level = if full_size { " scriptlevel=\"0\"" } else { "" };
+        let mut cell = format!("<mtd{level} style=\"padding:0 0 {below} {gap}");
         if spans {
-            self.push(
-                "<mtd style=\"padding:0 0 0 0.5em;width:50%;text-align:right;\
-                 text-align:-webkit-right\"><mrow style=\"text-align:left\">",
+            cell.push_str(
+                ";width:50%;text-align:right;text-align:-webkit-right\">\
+                 <mrow style=\"text-align:left\">",
             );
         } else {
-            self.push("<mtd style=\"padding:0 0 0 0.5em\">");
+            cell.push_str("\">");
         }
+        self.push(&cell);
         if let Some(tag) = tag {
             self.tag(tag);
         }
@@ -774,6 +847,20 @@ impl Writer<'_> {
 
     /// Writes an alignment as an `mtable`, with the CSS that MathML Core allows for what TeX's
     /// alignments do and Core has no attribute for.
+    ///
+    /// TeX sets the cells of an alignment as lists of their own, so a matrix in a script keeps the
+    /// text size, and the table's lengths are in ems of the text size. The cells rather than the
+    /// table set the script level back, so the table stays centered on the math axis of the
+    /// script, as `\vcenter` centers it. A table whose outer columns have vertical rules reaches
+    /// past its box by half a rule, as LaTeX's rules take no width. A matrix with a horizontal rule
+    /// keeps `\arraycolsep` in its outer cells, so that the rule spans it, and takes it back with
+    /// negative margins, as amsmath does. In a script, the margins sit on an `mrow` at the text
+    /// size around the table, so that they are as wide as the padding of the cells. The space
+    /// before a tag takes the place of the right margin, and a table that spans the display, whose
+    /// padding stays even on both sides, needs no margins. `smallmatrix` has a thin space on each
+    /// side and sets its cells in script style, as amsmath does. The table's line height is 0,
+    /// because Firefox gives each cell a line box as tall as the line height of the cell's font,
+    /// which makes a row taller than its strut and its cells (Firefox 162, 2026-12-17).
     ///
     /// An alignment with a tagged row has a cell after each row for its tag. When the alignment is
     /// the whole display, the table spans the width of the display with an empty cell before each
@@ -784,76 +871,163 @@ impl Writer<'_> {
         let tagged = is_tagged(alignment);
         let spans = std::mem::take(&mut self.spans_display) && tagged;
         let depth = self.depth;
+        let small = alignment.kind == AlignmentKind::SmallMatrix;
         let columns = alignment
             .rows
             .iter()
             .map(|row| row.cells.len())
             .max()
             .unwrap_or(0);
+        if small {
+            self.push("<mrow>");
+            self.space(Dimension::mu(3));
+        }
         let mut element = String::new();
         let _ = write!(
             element,
             "<mtable displaystyle=\"{}\"",
             alignment.style == Style::Display
         );
-        if alignment.style == Style::Script && depth == 0 {
-            element.push_str(" scriptlevel=\"1\"");
-            self.depth = 1;
-        }
+        self.depth = 0;
+        let mut css = vec!["line-height:0"];
         if spans {
-            element.push_str(" style=\"width:100%\"");
+            css.push("width:100%");
         }
-        element.push('>');
+        let ruled_matrix = alignment.kind == AlignmentKind::Matrix
+            && (!alignment.rules_after_rows.is_empty()
+                || alignment
+                    .rows
+                    .iter()
+                    .any(|row| !row.rules_before.is_empty()));
+        let mut margins = Vec::new();
+        if ruled_matrix && !spans {
+            margins.push("margin-left:-0.5em");
+            if !tagged {
+                margins.push("margin-right:-0.5em");
+            }
+        }
+        let wrapped = depth != 0 && !margins.is_empty();
+        if wrapped {
+            let _ = write!(element, " scriptlevel=\"{depth}\"");
+        } else {
+            css.append(&mut margins);
+        }
+        if alignment.kind == AlignmentKind::Array {
+            if alignment
+                .columns
+                .first()
+                .is_some_and(|column| !column.rules_before.is_empty())
+            {
+                css.push("margin-left:-0.02em");
+            }
+            if columns > 0 && !alignment.rules_after(columns - 1).is_empty() {
+                css.push("margin-right:-0.02em");
+            }
+        }
+        let _ = write!(element, " style=\"{}\">", css.join(";"));
+        if wrapped {
+            self.push("<mrow scriptlevel=\"0\" style=\"");
+            self.push(&margins.join(";"));
+            self.push("\">");
+        }
         self.push(&element);
-        let last = alignment.rows.len().saturating_sub(1);
+        let table = Table {
+            columns,
+            full_size: depth != 0,
+            tagged,
+            spans,
+            edge_padding: if ruled_matrix { "0.5em" } else { "0" },
+            tag_gap: if ruled_matrix { "0" } else { "0.5em" },
+        };
         for (index, row) in alignment.rows.iter().enumerate() {
             if self.full {
                 break;
             }
-            let rules_after = if index == last {
-                alignment.rules_after_rows
-            } else {
-                0
-            };
-            self.alignment_row(alignment, row, columns, rules_after, tagged, spans);
+            self.alignment_row(alignment, index, row, table);
         }
         self.push("</mtable>");
+        if wrapped {
+            self.push("</mrow>");
+        }
         self.depth = depth;
+        if small {
+            self.space(Dimension::mu(3));
+            self.push("</mrow>");
+        }
     }
 
-    /// Writes one row of an alignment as an `mtr`, with a cell for its tag when `tagged` is set and
-    /// an empty cell before it when `spans` is set.
-    fn alignment_row(
-        &mut self,
-        alignment: &Alignment,
-        row: &Row,
-        columns: usize,
-        rules_after: usize,
-        tagged: bool,
-        spans: bool,
-    ) {
+    /// Writes `row`, which sits at `index` in an alignment, as an `mtr`, with the strut that
+    /// [`strut`] gives it in its first cell, a cell for its tag when the alignment is tagged and an
+    /// empty cell before it when it spans the display.
+    fn alignment_row(&mut self, alignment: &Alignment, index: usize, row: &Row, table: Table) {
+        let last = index + 1 == alignment.rows.len();
         self.push("<mtr>");
-        if spans {
+        if table.spans {
             self.push(SPACER_CELL);
         }
-        for column in 0..columns {
-            let mut css = cell_style(alignment, column, columns);
-            if let Some(rule) = rule(row.rules_before) {
+        let small = alignment.kind == AlignmentKind::SmallMatrix;
+        let gap = if alignment
+            .rows
+            .get(index + 1)
+            .is_none_or(|next| !next.rules_before.is_empty())
+        {
+            None
+        } else {
+            row_gap(alignment.kind)
+        };
+        let space = row.space_after;
+        let deepens = space.scaled > 0
+            && matches!(
+                alignment.kind,
+                AlignmentKind::Matrix | AlignmentKind::Array | AlignmentKind::Cases
+            );
+        let below = padding_below(gap, if deepens { Dimension::default() } else { space });
+        for column in 0..table.columns {
+            let mut css = cell_style(alignment, column, table, row.cells.len());
+            let _ = write!(css, ";padding-top:0;padding-bottom:{below}");
+            if let Some(rule) = rule(&row.rules_before) {
                 let _ = write!(css, ";border-top:{rule}");
             }
-            if let Some(rule) = rule(rules_after) {
+            if last && let Some(rule) = rule(&alignment.rules_after_rows) {
                 let _ = write!(css, ";border-bottom:{rule}");
             }
-            self.push("<mtd style=\"");
+            self.push(if table.full_size {
+                "<mtd scriptlevel=\"0\" style=\""
+            } else {
+                "<mtd style=\""
+            });
             self.push(&css);
             self.push("\">");
+            if column == 0
+                && let Some(strut) = strut(
+                    alignment,
+                    index > 0 && row.rules_before.is_empty(),
+                    deepens.then_some(space),
+                )
+            {
+                self.push(&strut);
+            }
             if let Some(cell) = row.cells.get(column) {
+                if small {
+                    self.push("<mstyle scriptlevel=\"1\">");
+                    self.depth = 1;
+                }
                 self.row(cell, alignment.style);
+                if small {
+                    self.push("</mstyle>");
+                    self.depth = 0;
+                }
             }
             self.push("</mtd>");
         }
-        if tagged {
-            self.tag_cell(row.tag.as_ref(), spans);
+        if table.tagged {
+            self.tag_cell(
+                row.tag.as_ref(),
+                table.spans,
+                &below,
+                table.full_size,
+                table.tag_gap,
+            );
         }
         self.push("</mtr>");
     }
@@ -890,15 +1064,21 @@ fn is_single(list: &MathList) -> bool {
     }
 }
 
-/// Returns, for each item of a list, the space that TeX puts before it and where that space goes.
+/// Returns, for each item of a list and then for the `\right` delimiter that may close it, the
+/// space that TeX puts before it and where that space goes.
 ///
 /// The space between two atoms goes into the `rspace` of the first when it is an `mo` whose class
 /// causes the space, then into the `lspace` of the second when it starts with an `mo`, then into
 /// the `rspace` of the first, and otherwise into an `mspace` before the second. Explicit space and
-/// style changes between two atoms do not separate them, as rule 20 of Appendix G reads.
-fn spacing(list: &MathList, style: Style) -> Vec<Spacing> {
-    let mut spacing = vec![Spacing::default(); list.items.len()];
+/// style changes between two atoms do not separate them, as rule 20 of Appendix G reads. A
+/// `\middle` or `\right` delimiter counts as a close atom in the style that the list starts in,
+/// as TeX's `make_left_right` sets it. After a style change, the space before such a delimiter
+/// goes into its `lspace` or an `mspace` before it, which sit outside the change's `mstyle`.
+fn spacing(list: &MathList, style: Style, right: Option<Edges>) -> Vec<Spacing> {
+    let mut spacing = vec![Spacing::default(); list.items.len() + 1];
+    let enclosing = style;
     let mut style = style;
+    let mut restyled = false;
     let mut previous: Option<(usize, Class, Edges)> = None;
     for (index, item) in list.items.iter().enumerate() {
         let (class, after, edges) = match &item.kind {
@@ -906,31 +1086,70 @@ fn spacing(list: &MathList, style: Style) -> Vec<Spacing> {
             ItemKind::Middle(_) => (Class::Close, Class::Open, Edges::default()),
             ItemKind::Style(new) => {
                 style = *new;
+                restyled = true;
                 continue;
             }
             ItemKind::Space(_) | ItemKind::Misplaced => continue,
         };
-        if let Some((before, before_class, before_edges)) = previous {
-            let width = before_class.spacing(class, style).mu();
-            let causes = matches!(
-                before_class,
-                Class::Op | Class::Bin | Class::Rel | Class::Punct | Class::Inner
+        if let Some(before) = previous {
+            let fence = matches!(item.kind, ItemKind::Middle(_));
+            let style = if fence { enclosing } else { style };
+            place(
+                &mut spacing,
+                before,
+                (index, class, edges),
+                style,
+                fence && restyled,
             );
-            if width != 0 {
-                if before_edges.right && causes {
-                    spacing[before].rspace = width;
-                } else if edges.left {
-                    spacing[index].lspace = width;
-                } else if before_edges.right {
-                    spacing[before].rspace = width;
-                } else {
-                    spacing[index].space = width;
-                }
-            }
         }
         previous = Some((index, after, edges));
     }
+    if let (Some(before), Some(edges)) = (previous, right) {
+        place(
+            &mut spacing,
+            before,
+            (list.items.len(), Class::Close, edges),
+            enclosing,
+            restyled,
+        );
+    }
     spacing
+}
+
+/// Puts the space between two atoms, each given by its index, its class and its edges, where
+/// [`spacing`] says it goes, or before the second when `outside` keeps it out of the first.
+fn place(
+    spacing: &mut [Spacing],
+    (before, before_class, before_edges): (usize, Class, Edges),
+    (index, class, edges): (usize, Class, Edges),
+    style: Style,
+    outside: bool,
+) {
+    let width = before_class.spacing(class, style).mu();
+    if width == 0 {
+        return;
+    }
+    if outside {
+        if edges.left {
+            spacing[index].lspace = width;
+        } else {
+            spacing[index].space = width;
+        }
+        return;
+    }
+    let causes = matches!(
+        before_class,
+        Class::Op | Class::Bin | Class::Rel | Class::Punct | Class::Inner
+    );
+    if before_edges.right && causes {
+        spacing[before].rspace = width;
+    } else if edges.left {
+        spacing[index].lspace = width;
+    } else if before_edges.right {
+        spacing[before].rspace = width;
+    } else {
+        spacing[index].space = width;
+    }
 }
 
 /// Returns whether the `mo` at each edge of an atom can carry the space beside it.
@@ -988,13 +1207,17 @@ fn level(style: Style) -> u8 {
     }
 }
 
-/// Returns the padding of the scripts of an extensible arrow, which are the kerns of 5 mu at the
-/// tail and 9 mu at the head that amsmath's `\ext@arrow` adds to the arrow's width.
+/// Returns the padding of the scripts of an extensible arrow.
+///
+/// amsmath's `\ext@arrow` makes the arrow 14 mu wider than its wider script and centers each
+/// script over it with a kern of 3 mu on the side of the arrow's head, which puts the script
+/// 5.5 mu from the tail of an arrow that fits it. The padding is therefore 5.5 mu at the tail and
+/// 8.5 mu at the head.
 fn arrow_padding(arrow: char) -> &'static str {
     if matches!(arrow, '←' | '⇐' | '↩' | '↞' | '↼' | '↽') {
-        "padding-left:0.5em;padding-right:0.2778em"
+        "padding-left:0.4722em;padding-right:0.3056em"
     } else {
-        "padding-left:0.2778em;padding-right:0.5em"
+        "padding-left:0.3056em;padding-right:0.4722em"
     }
 }
 
@@ -1013,42 +1236,141 @@ fn text_style(variant: Variant) -> &'static str {
     }
 }
 
-/// Returns the CSS border of `count` rules, which are 0.4 points wide and 2 points apart as in
-/// LaTeX, or `None` for no rule.
-fn rule(count: usize) -> Option<&'static str> {
-    match count {
-        0 => None,
-        1 => Some("0.04em solid"),
-        _ => Some("0.28em double"),
+/// Returns the CSS border of `rules`, or `None` for no rule.
+///
+/// One rule is LaTeX's `\arrayrulewidth`, 0.4 points, and a dashed one is a dashed border. Two or
+/// more draw as a double border as wide as LaTeX's two rules with `\doublerulesep`, 2 points,
+/// between their centers, whose two lines CSS makes a third of the border's width each. CSS has
+/// no dashed double border, so two rules draw as a double border even when they are dashed.
+fn rule(rules: &[Rule]) -> Option<&'static str> {
+    match rules {
+        [] => None,
+        [Rule::Solid] => Some("0.04em solid"),
+        [Rule::Dashed] => Some("0.04em dashed"),
+        _ => Some("0.24em double"),
     }
 }
 
-/// Returns the CSS of a cell of an alignment, which sets how it aligns, the space on each side and
-/// its vertical rules.
+/// Returns the strut at the start of a row of `alignment`, which is as tall and as deep as LaTeX's
+/// strut of a 12 point `\baselineskip`, and `deeper` deeper than that, as LaTeX's `array` makes a
+/// row whose `\\` has a positive length. The `\arraystretch` of the alignment scales the strut of
+/// an `array` and of the environments that amsmath builds on one.
+///
+/// amsmath sets the rows of `smallmatrix` without a strut, 6 points from baseline to baseline
+/// unless they come closer than 1.5 points. Each row right below another row has a strut of 4.5
+/// points above its baseline instead, so that with the row gap it keeps rows without descenders
+/// 6 points apart and taller rows 1.5 points apart. A row below a horizontal rule needs none,
+/// because TeX puts no glue next to a rule.
+fn strut(alignment: &Alignment, below_row: bool, deeper: Option<Dimension>) -> Option<String> {
+    let stretched = |stretch: f64| {
+        format!(
+            "<mspace height=\"{}\" depth=\"{}\"",
+            css_length(0.84 * stretch, "em"),
+            css_length(0.36 * stretch, "em")
+        )
+    };
+    let mut strut = match alignment.kind {
+        AlignmentKind::SmallMatrix if !below_row => return None,
+        AlignmentKind::SmallMatrix => "<mspace height=\"0.45em\"".to_owned(),
+        AlignmentKind::Matrix | AlignmentKind::Array | AlignmentKind::Cases => {
+            stretched(f64::from(alignment.array_stretch) / 65_536.0)
+        }
+        AlignmentKind::MathtoolsCases
+        | AlignmentKind::Aligned
+        | AlignmentKind::AlignedAt
+        | AlignmentKind::Gathered
+        | AlignmentKind::Equation => stretched(1.0),
+    };
+    if let Some(deeper) = deeper {
+        let _ = write!(strut, " style=\"padding-bottom:{}\"", length(deeper));
+    }
+    strut.push_str("/>");
+    Some(strut)
+}
+
+/// Returns the space below a row of an alignment that another row follows with no horizontal
+/// rule between them, which is amsmath's `\jot` in the alignments of lines and mathtools' cases
+/// and the `\lineskip` of `smallmatrix`, 3 and 1.5 points. The rows of an array touch, as LaTeX
+/// stacks them, and TeX puts no glue next to a rule.
+fn row_gap(kind: AlignmentKind) -> Option<&'static str> {
+    match kind {
+        AlignmentKind::Aligned
+        | AlignmentKind::AlignedAt
+        | AlignmentKind::Gathered
+        | AlignmentKind::Equation
+        | AlignmentKind::MathtoolsCases => Some("0.3em"),
+        AlignmentKind::SmallMatrix => Some("0.15em"),
+        AlignmentKind::Matrix | AlignmentKind::Array | AlignmentKind::Cases => None,
+    }
+}
+
+/// Returns the CSS padding under a row from its row gap and the space after it. CSS padding
+/// cannot be negative, so a negative space takes off no more than the gap.
+fn padding_below(gap: Option<&str>, space: Dimension) -> String {
+    let magnitude = length(Dimension::new(space.scaled.saturating_abs(), space.unit));
+    let sign = if magnitude == "0" {
+        0
+    } else {
+        space.scaled.signum()
+    };
+    match (gap, sign) {
+        (Some(gap), 0) => gap.to_owned(),
+        (Some(gap), 1) => format!("calc({gap} + {magnitude})"),
+        (Some(gap), _) => format!("calc({gap} - {magnitude})"),
+        (None, 1) => magnitude,
+        (None, _) => "0".to_owned(),
+    }
+}
+
+/// Returns the CSS of the cell at `column` of a row with `cells` cells, which sets how it aligns,
+/// the space on each side and its vertical rules.
 ///
 /// The space follows LaTeX. An `array` puts `\arraycolsep`, 5 points, on each side of every
-/// column. A matrix drops it at the outer edges, and `cases` puts a quad between its two columns.
-/// An `aligned` alignment puts 1em before each pair of columns after the first, and `alignedat`
-/// puts nothing between its pairs.
-fn cell_style(alignment: &Alignment, column: usize, columns: usize) -> String {
+/// column, and a vertical rule sits on the middle of the space between two columns and takes no
+/// width, so the padding beside a rule leaves out half of its border. A matrix drops the space at
+/// the outer edges unless `table` keeps it for a horizontal rule, `smallmatrix` puts amsmath's
+/// `\thickspace` between its columns, and `cases` puts a quad after its first column, whose
+/// template holds it. mathtools' cases put the quad at the start of the second column instead, so
+/// cases without a second column have none. An `aligned` alignment puts 1em before each pair of
+/// columns after the first, and `alignedat` puts nothing between its pairs.
+///
+/// A rule is a border of the cell whose template LaTeX's preamble puts it in, which is the
+/// first cell for the rules before the first column and the cell before the rules otherwise,
+/// so a row without that cell has no such rule.
+fn cell_style(alignment: &Alignment, column: usize, table: Table, cells: usize) -> String {
     let first = column == 0;
-    let last = column + 1 == columns;
-    let outer = |edge: bool, width: &'static str| if edge { "0" } else { width };
+    let last = column + 1 == table.columns;
+    let outer = |edge: bool, width| if edge { table.edge_padding } else { width };
+    let first_rules = alignment
+        .columns
+        .first()
+        .map_or(&[][..], |column| &column.rules_before);
+    let beside_rule = |rules: &[Rule]| if rules.is_empty() { "0.5em" } else { "0.48em" };
     let (align, left, right) = match alignment.kind {
-        AlignmentKind::Matrix | AlignmentKind::Gathered => (
+        AlignmentKind::Matrix | AlignmentKind::Gathered | AlignmentKind::Equation => (
             ColumnAlignment::Center,
             outer(first, "0.5em"),
             outer(last, "0.5em"),
         ),
+        AlignmentKind::SmallMatrix => (ColumnAlignment::Center, outer(first, "0.2777em"), "0"),
         AlignmentKind::Array => (
             alignment
                 .columns
                 .get(column)
                 .map_or(ColumnAlignment::Center, |column| column.alignment),
-            "0.5em",
-            "0.5em",
+            beside_rule(if first {
+                first_rules
+            } else {
+                alignment.rules_after(column - 1)
+            }),
+            beside_rule(alignment.rules_after(column)),
         ),
-        AlignmentKind::Cases => (ColumnAlignment::Left, "0", outer(last, "1em")),
+        AlignmentKind::Cases => (ColumnAlignment::Left, "0", if first { "1em" } else { "0" }),
+        AlignmentKind::MathtoolsCases => (
+            ColumnAlignment::Left,
+            if column == 1 { "1em" } else { "0" },
+            "0",
+        ),
         AlignmentKind::Aligned if column.is_multiple_of(2) => {
             (ColumnAlignment::Right, outer(first, "1em"), "0")
         }
@@ -1061,15 +1383,11 @@ fn cell_style(alignment: &Alignment, column: usize, columns: usize) -> String {
         ColumnAlignment::Center => "center",
     };
     let mut css = format!("text-align:{align};padding-left:{left};padding-right:{right}");
-    if alignment.kind == AlignmentKind::Array {
-        let before = alignment
-            .columns
-            .get(column)
-            .map_or(0, |column| column.rules_before);
-        if let Some(rule) = rule(before) {
+    if alignment.kind == AlignmentKind::Array && column < cells {
+        if first && let Some(rule) = rule(first_rules) {
             let _ = write!(css, ";border-left:{rule}");
         }
-        if last && let Some(rule) = rule(alignment.rules_after_columns) {
+        if let Some(rule) = rule(alignment.rules_after(column)) {
             let _ = write!(css, ";border-right:{rule}");
         }
     }
@@ -1110,6 +1428,11 @@ fn length(dimension: Dimension) -> String {
         Unit::Dd => (value * DIDOT, "pt"),
         Unit::Cc => (value * 12.0 * DIDOT, "pt"),
     };
+    css_length(value, unit)
+}
+
+/// Returns `value` in `unit` as a CSS length, rounded to four decimal places.
+fn css_length(value: f64, unit: &str) -> String {
     let rounded = (value * 10_000.0).round() / 10_000.0;
     if rounded == 0.0 {
         "0".to_owned()
