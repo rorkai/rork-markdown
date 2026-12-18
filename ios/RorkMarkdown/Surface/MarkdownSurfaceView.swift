@@ -121,9 +121,16 @@ package final class MarkdownSurfaceView: UIView {
     /// Whether strips draw the units that ``isDrawnByStrips(_:)`` accepts, instead of tiles.
     ///
     /// While it is off, the layers of ready strips stay hidden. The view turns it on in the first
-    /// layout pass that finds a strip in the visible area and every strip there ready, and off
-    /// whenever it removes its strips.
+    /// layout pass that finds a strip in the visible area and every strip there ready. It turns
+    /// it off whenever it removes its strips, and when a strip still shows text where tiles now
+    /// draw.
     private var drawsWithStrips = false
+
+    /// The heights of the view's bounds when no scroll view encloses it, or `nil` inside a scroll
+    /// view.
+    ///
+    /// No strip shows past these heights. Inside a scroll view, the scroll view clips the strips.
+    private var stripClipHeights: Range<CGFloat>?
 
     /// The frames of the layers that show strips, by the strips' indices.
     ///
@@ -356,6 +363,9 @@ package final class MarkdownSurfaceView: UIView {
                 UITraitAccessibilityContrast.self,
                 UITraitDisplayScale.self,
                 UITraitDisplayGamut.self,
+                UITraitUserInterfaceLevel.self,
+                UITraitHorizontalSizeClass.self,
+                UITraitVerticalSizeClass.self,
             ]
         ) { (view: Self, _: UITraitCollection) in
             view.redrawTiles()
@@ -600,7 +610,7 @@ package final class MarkdownSurfaceView: UIView {
             }
         }
         updateCodeBlocks(in: area, of: reply, scale: scale)
-        let stripsDraw = updateStrips(visible: visible, of: reply, scale: scale)
+        let stripsDraw = updateStrips(visible: visible, area: area, of: reply, scale: scale)
         var needed: Set<TileKey> = []
         var tilesOffScreen: [(tile: TileLayer, distance: CGFloat)] = []
         for unit in reply.units(in: area) {
@@ -679,11 +689,28 @@ package final class MarkdownSurfaceView: UIView {
     /// shows those layers, and the tiles of units that strips draw go in the same pass.
     ///
     /// From then on, a strip whose units changed shows its earlier pixels until the new ones are
-    /// ready, and a strip without earlier pixels leaves its area blank. A strip without units to
-    /// draw gets no layer, and layers of strips outside that range go. Until the strip renderer is
-    /// ready, if ``StripRenderer/draws(width:scale:)`` returns false for the view, or if a strip
-    /// in range fails to draw, the view keeps its tiles.
-    private func updateStrips(visible: CGRect, of reply: ReplyLayout, scale: CGFloat) -> Bool {
+    /// ready, and a strip without earlier pixels leaves its area blank. If those earlier pixels
+    /// have text where tiles now draw in `area`, the view hides its strips and draws tiles until
+    /// each visible strip is ready again. A strip without units to draw gets no layer, and layers
+    /// of strips outside that range go. Until the strip renderer is ready, if
+    /// ``StripRenderer/draws(width:scale:)`` returns false for the view, or if a strip in range
+    /// fails to draw, the view keeps its tiles.
+    ///
+    /// Outside a scroll view, nothing clips the strips that reach past the view. There the view
+    /// asks only for the strips of its bounds and shows only their part within its bounds.
+    ///
+    /// - Parameters:
+    ///   - visible: The visible part of the view.
+    ///   - area: The part of the view in which tiles draw.
+    ///   - reply: The reply that the view shows.
+    ///   - scale: The number of pixels in a point.
+    /// - Returns: Whether strips draw the units that ``isDrawnByStrips(_:)`` accepts.
+    private func updateStrips(
+        visible: CGRect,
+        area: CGRect,
+        of reply: ReplyLayout,
+        scale: CGFloat
+    ) -> Bool {
         guard drawsTextWithMetal, StripRenderer.draws(width: bounds.width, scale: scale),
             reply.height > 0
         else {
@@ -705,14 +732,22 @@ package final class MarkdownSurfaceView: UIView {
             removeStrips()
             stripGeometry = geometry
         }
-        let velocity = scrollVelocity(of: visible)
-        let lead = StripCache.lead(atVelocity: velocity)
-        let trailing = StripCache.trailingDistance
-        let indices = Self.stripIndices(
-            from: visible.minY - (velocity < 0 ? lead : trailing),
-            to: visible.maxY + (velocity > 0 ? lead : trailing),
-            of: reply
-        )
+        let indices: Range<Int>
+        if scrollView == nil {
+            let clip = Self.round(bounds.minY, scale: scale)..<Self.round(bounds.maxY, scale: scale)
+            stripClipHeights = clip
+            indices = Self.stripIndices(from: clip.lowerBound, to: clip.upperBound, of: reply)
+        } else {
+            stripClipHeights = nil
+            let velocity = scrollVelocity(of: visible)
+            let lead = StripCache.lead(atVelocity: velocity)
+            let trailing = StripCache.trailingDistance
+            indices = Self.stripIndices(
+                from: visible.minY - (velocity < 0 ? lead : trailing),
+                to: visible.maxY + (velocity > 0 ? lead : trailing),
+                of: reply
+            )
+        }
         let visibleIndices = Self.stripIndices(from: visible.minY, to: visible.maxY, of: reply)
         var plans: [(index: Int, plan: StripPlan)] = []
         for index in Self.visibleFirst(indices, visible: visibleIndices) {
@@ -736,6 +771,14 @@ package final class MarkdownSurfaceView: UIView {
                 return false
             }
             plans.append((index, plan))
+        }
+        if drawsWithStrips,
+            stripsShowEarlierText(of: plans, underTilesIn: area, of: reply, scale: scale)
+        {
+            for strip in stripLayers.values {
+                strip.isHidden = true
+            }
+            drawsWithStrips = false
         }
         var hasVisibleStrip = false
         var isVisibleAreaReady = true
@@ -790,6 +833,9 @@ package final class MarkdownSurfaceView: UIView {
             strip.remove()
             stripLayers[index] = nil
         }
+        for strip in stripLayers.values {
+            strip.clipHeights = stripClipHeights
+        }
         for index in wantedStripSignatures.keys where !indices.contains(index) {
             stopWaiting(forStripAt: index)
         }
@@ -797,7 +843,9 @@ package final class MarkdownSurfaceView: UIView {
         guard !drawsWithStrips else {
             return true
         }
-        guard hasVisibleStrip, isVisibleAreaReady else {
+        guard hasVisibleStrip, isVisibleAreaReady,
+            !stripsShowEarlierText(of: plans, underTilesIn: area, of: reply, scale: scale)
+        else {
             return false
         }
         for strip in stripLayers.values {
@@ -806,6 +854,47 @@ package final class MarkdownSurfaceView: UIView {
         drawsWithStrips = true
         StripCache.shared.noteStripsReplacedTiles()
         return true
+    }
+
+    /// Returns whether a strip layer shows earlier pixels with text where tiles now draw.
+    ///
+    /// - Parameters:
+    ///   - plans: What each strip in range draws as of the reply's current layout, by index.
+    ///   - area: The part of the view in which tiles draw.
+    ///   - reply: The reply that the view shows.
+    ///   - scale: The number of pixels in a point.
+    /// - Returns: Whether a unit that tiles draw in `area` covers heights that a unit of a
+    ///   layer's earlier pixels covers.
+    private func stripsShowEarlierText(
+        of plans: [(index: Int, plan: StripPlan)],
+        underTilesIn area: CGRect,
+        of reply: ReplyLayout,
+        scale: CGFloat
+    ) -> Bool {
+        for (index, plan) in plans {
+            guard let shown = stripLayers[index]?.signature, shown != plan.signature else {
+                continue
+            }
+            let strip = CGRect(x: 0, y: plan.top, width: bounds.width, height: shown.height)
+                .intersection(area)
+            guard !strip.isNull, !strip.isEmpty else {
+                continue
+            }
+            for unit in reply.units(in: strip) where !isDrawnByStrips(unit) {
+                let lines = unit.layout.lines.indices
+                guard !lines.isEmpty else {
+                    continue
+                }
+                let top = Self.round(unit.top, scale: scale)
+                let heights =
+                    top + unit.layout.top(ofLines: lines)..<top
+                    + unit.layout.bottom(ofLines: lines)
+                if shown.units.contains(where: { $0.heights.overlaps(heights) }) {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     /// Tells the cache that the view no longer waits for a strip of its current geometry.
@@ -851,6 +940,7 @@ package final class MarkdownSurfaceView: UIView {
     private func showStrip(_ image: StripImage, signature: StripSignature, at index: Int) {
         let strip = stripLayers[index] ?? StripLayer()
         strip.isHidden = !drawsWithStrips
+        strip.clipHeights = stripClipHeights
         if strip.superlayer !== layer {
             layer.insertSublayer(strip, above: backgroundContainer)
         }
@@ -933,6 +1023,8 @@ package final class MarkdownSurfaceView: UIView {
             contrast: traits.accessibilityContrast,
             level: traits.userInterfaceLevel,
             gamut: traits.displayGamut,
+            horizontalSizeClass: traits.horizontalSizeClass,
+            verticalSizeClass: traits.verticalSizeClass,
             index: 0
         )
     }
@@ -992,7 +1084,14 @@ package final class MarkdownSurfaceView: UIView {
         return StripPlan(
             top: top,
             signature: StripSignature(
-                units: units.map { StripUnit(serial: $0.unit.serial, top: $0.top) },
+                units: units.map {
+                    StripUnit(
+                        serial: $0.unit.serial,
+                        top: $0.top,
+                        heights: $0.top + $0.unit.layout.top(ofLines: $0.lines)..<$0.top
+                            + $0.unit.layout.bottom(ofLines: $0.lines)
+                    )
+                },
                 height: bottom - top
             ),
             units: units

@@ -30,6 +30,12 @@ package struct StripKey: Hashable, Sendable {
     /// The display gamut that resolves dynamic colors.
     package var gamut: UIDisplayGamut
 
+    /// The horizontal size class that resolves dynamic colors.
+    package var horizontalSizeClass: UIUserInterfaceSizeClass
+
+    /// The vertical size class that resolves dynamic colors.
+    package var verticalSizeClass: UIUserInterfaceSizeClass
+
     /// The strip's index from the top of the reply.
     package var index: Int
 
@@ -44,6 +50,8 @@ package struct StripKey: Hashable, Sendable {
     ///   - contrast: The contrast that resolves dynamic colors.
     ///   - level: The elevation that resolves dynamic colors.
     ///   - gamut: The display gamut that resolves dynamic colors.
+    ///   - horizontalSizeClass: The horizontal size class that resolves dynamic colors.
+    ///   - verticalSizeClass: The vertical size class that resolves dynamic colors.
     ///   - index: The strip's index from the top of the reply.
     package init(
         reply: ObjectIdentifier,
@@ -54,6 +62,8 @@ package struct StripKey: Hashable, Sendable {
         contrast: UIAccessibilityContrast,
         level: UIUserInterfaceLevel,
         gamut: UIDisplayGamut = .unspecified,
+        horizontalSizeClass: UIUserInterfaceSizeClass = .unspecified,
+        verticalSizeClass: UIUserInterfaceSizeClass = .unspecified,
         index: Int
     ) {
         self.reply = reply
@@ -64,13 +74,15 @@ package struct StripKey: Hashable, Sendable {
         self.contrast = contrast
         self.level = level
         self.gamut = gamut
+        self.horizontalSizeClass = horizontalSizeClass
+        self.verticalSizeClass = verticalSizeClass
         self.index = index
     }
 }
 
 /// The units that a strip draws and its height, which change whenever its pixels do.
 package struct StripSignature: Hashable, Sendable {
-    /// The serial and the top of each unit that the strip draws, from the top.
+    /// Each unit that the strip draws, from the top.
     package var units: [StripUnit]
 
     /// The strip's height in points.
@@ -79,7 +91,7 @@ package struct StripSignature: Hashable, Sendable {
     /// Describes what a strip draws.
     ///
     /// - Parameters:
-    ///   - units: The serial and the top of each unit that the strip draws, from the top.
+    ///   - units: Each unit that the strip draws, from the top.
     ///   - height: The strip's height in points.
     package init(units: [StripUnit], height: CGFloat) {
         self.units = units
@@ -95,14 +107,20 @@ package struct StripUnit: Hashable, Sendable {
     /// The distance from the top of the reply to the top of the unit, in points.
     package var top: CGFloat
 
+    /// The heights of the reply that the unit's lines in the strip cover, in points from the
+    /// reply's top.
+    package var heights: Range<CGFloat>
+
     /// Describes a unit that a strip draws.
     ///
     /// - Parameters:
     ///   - serial: The unit's serial.
     ///   - top: The distance from the top of the reply to the top of the unit, in points.
-    package init(serial: UInt64, top: CGFloat) {
+    ///   - heights: The heights of the reply that the unit's lines in the strip cover.
+    package init(serial: UInt64, top: CGFloat, heights: Range<CGFloat>) {
         self.serial = serial
         self.top = top
+        self.heights = heights
     }
 }
 
@@ -558,13 +576,21 @@ package final class StripCache {
     /// Starts the pending strips that the limit on renders allows, those that a view waits for
     /// first and then in the order that views asked for them.
     ///
-    /// Nothing starts while the app is in the background.
+    /// Nothing starts while the app is in the background. If the reply of a pending strip no
+    /// longer exists or has reset since the request, the cache drops the strip instead.
     private func startPendingRenders() {
         while !isSuspended, rendersInFlight < Self.maximumRendersInFlight,
             !pendingRenders.isEmpty
         {
             let index = pendingRenders.firstIndex { !$0.entry.waiters.isEmpty } ?? 0
             let next = pendingRenders.remove(at: index)
+            guard let reply = next.entry.reply, reply.resets == next.key.resets else {
+                next.entry.rendering = nil
+                if entries[next.key] === next.entry {
+                    dropEntry(for: next.key)
+                }
+                continue
+            }
             rendersInFlight += 1
             Task {
                 let image = await StripRenderer.shared?.render(next.content)

@@ -11,7 +11,26 @@ package final class StripLayer: CALayer {
     private(set) var signature: StripSignature?
 
     private var content: StripContent?
-    private var contentOriginX: CGFloat = 0
+
+    /// The point of the strip's content at the layer's top-left corner, from the view's left edge
+    /// and the strip's top.
+    private var contentOrigin: CGPoint = .zero
+
+    /// The strip's frame in the view, which is the layer's frame unless ``clipHeights`` cuts it.
+    private var stripFrame: CGRect = .zero
+
+    /// The heights of the view, in points from its top, outside which the layer shows nothing, or
+    /// `nil` to show the whole strip.
+    ///
+    /// The layer cuts its frame to these heights and shows the matching part of the strip, so no
+    /// pixel of the strip moves.
+    var clipHeights: Range<CGFloat>? {
+        didSet {
+            if clipHeights != oldValue {
+                updateFrame()
+            }
+        }
+    }
 
     /// The strip that the layer shows and ``StripCache`` counts as shown, or `nil` for a copy
     /// that Core Animation makes.
@@ -20,7 +39,9 @@ package final class StripLayer: CALayer {
     package override init() {
         super.init()
         actions = [
-            "bounds": NSNull(), "position": NSNull(), "contents": NSNull(), "hidden": NSNull(),
+            "bounds": NSNull(), "position": NSNull(), "contents": NSNull(),
+            "contentsRect": NSNull(),
+            "hidden": NSNull(),
         ]
     }
 
@@ -29,7 +50,7 @@ package final class StripLayer: CALayer {
         if let layer = layer as? StripLayer {
             signature = layer.signature
             content = layer.content
-            contentOriginX = layer.contentOriginX
+            contentOrigin = layer.contentOrigin
         }
     }
 
@@ -63,10 +84,34 @@ package final class StripLayer: CALayer {
         }
         contents = image.surface
         contentsScale = image.content.scale
-        frame = image.frame.offsetBy(dx: 0, dy: top)
+        stripFrame = image.frame.offsetBy(dx: 0, dy: top)
+        updateFrame()
         self.signature = signature
         content = image.content
-        contentOriginX = image.frame.minX
+    }
+
+    /// Sets the frame, the part of the strip that the layer shows, and the content's origin from
+    /// the strip's frame and ``clipHeights``.
+    private func updateFrame() {
+        var shown = stripFrame
+        if let clipHeights {
+            let top = min(max(stripFrame.minY, clipHeights.lowerBound), stripFrame.maxY)
+            shown.origin.y = top
+            shown.size.height = max(min(stripFrame.maxY, clipHeights.upperBound), top) - top
+        }
+        frame = shown
+        let offset = shown.minY - stripFrame.minY
+        contentOrigin = CGPoint(x: stripFrame.minX, y: offset)
+        guard stripFrame.height > 0 else {
+            contentsRect = CGRect(x: 0, y: 0, width: 1, height: 1)
+            return
+        }
+        contentsRect = CGRect(
+            x: 0,
+            y: offset / stripFrame.height,
+            width: 1,
+            height: shown.height / stripFrame.height
+        )
     }
 
     /// Stops showing the strip and removes the layer from its superlayer.
@@ -86,15 +131,16 @@ package final class StripLayer: CALayer {
     /// into.
     ///
     /// A snapshot through `render(in:)` then holds the same text as the strip, drawn by Core
-    /// Graphics instead of copied from the strip's surface.
+    /// Graphics instead of copied from the strip's surface. A hidden layer draws nothing, as on
+    /// screen.
     package override func render(in ctx: CGContext) {
-        guard let content else {
+        guard !isHidden, let content else {
             return
         }
         ctx.saveGState()
         defer { ctx.restoreGState() }
         ctx.clip(to: bounds)
-        ctx.translateBy(x: bounds.minX - contentOriginX, y: bounds.minY)
+        ctx.translateBy(x: bounds.minX - contentOrigin.x, y: bounds.minY - contentOrigin.y)
         content.traits.performAsCurrent {
             GlyphRenderer.draw(content.runs, rectangles: content.rectangles, in: ctx)
         }

@@ -203,8 +203,8 @@ func stripAskedForWhileDrawingHandsOverTheNewestUnits() async throws {
         level: .base,
         index: 0
     )
-    let first = StripSignature(units: [StripUnit(serial: 1, top: 0)], height: 128)
-    let second = StripSignature(units: [StripUnit(serial: 2, top: 0)], height: 64)
+    let first = StripSignature(units: [StripUnit(serial: 1, top: 0, heights: 0..<20)], height: 128)
+    let second = StripSignature(units: [StripUnit(serial: 2, top: 0, heights: 0..<20)], height: 64)
     var heights: [CGFloat] = []
     for signature in [first, second] {
         cache.request(
@@ -232,7 +232,10 @@ func stripCacheDropsTheLeastRecentlyUsedStrip() async throws {
     cache.fitBudget(toScreen: CGSize(width: 20, height: 0), scale: 1)
     let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
     let reply = document.layout
-    let signature = StripSignature(units: [StripUnit(serial: 1, top: 0)], height: 128)
+    let signature = StripSignature(
+        units: [StripUnit(serial: 1, top: 0, heights: 0..<20)],
+        height: 128
+    )
     func key(_ index: Int) -> StripKey {
         StripKey(
             reply: ObjectIdentifier(reply),
@@ -285,7 +288,10 @@ func hiddenStripIsPurgeable() async throws {
         level: .base,
         index: 0
     )
-    let signature = StripSignature(units: [StripUnit(serial: 1, top: 0)], height: 128)
+    let signature = StripSignature(
+        units: [StripUnit(serial: 1, top: 0, heights: 0..<20)],
+        height: 128
+    )
     func request() {
         cache.request(
             key,
@@ -329,7 +335,10 @@ func waitedForStripDrawsFirst() async throws {
     let cache = StripCache()
     let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
     let reply = document.layout
-    let signature = StripSignature(units: [StripUnit(serial: 1, top: 0)], height: 128)
+    let signature = StripSignature(
+        units: [StripUnit(serial: 1, top: 0, heights: 0..<20)],
+        height: 128
+    )
     func request(_ index: Int, completion: ((StripImage?, StripSignature) -> Void)? = nil) {
         cache.request(
             StripKey(
@@ -381,7 +390,10 @@ func mainActorColorDrawsInAStrip() async throws {
         positions: [CGPoint(x: 10, y: 40)],
         color: color
     )
-    let signature = StripSignature(units: [StripUnit(serial: 1, top: 0)], height: 128)
+    let signature = StripSignature(
+        units: [StripUnit(serial: 1, top: 0, heights: 0..<20)],
+        height: 128
+    )
     let key = StripKey(
         reply: ObjectIdentifier(reply),
         width: 100,
@@ -417,7 +429,10 @@ func stripsDrawnTogetherHaveDifferentSerials() async throws {
     let cache = StripCache()
     let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
     let reply = document.layout
-    let signature = StripSignature(units: [StripUnit(serial: 1, top: 0)], height: 128)
+    let signature = StripSignature(
+        units: [StripUnit(serial: 1, top: 0, heights: 0..<20)],
+        height: 128
+    )
     let keys = (0..<4).map { index in
         StripKey(
             reply: ObjectIdentifier(reply),
@@ -494,6 +509,120 @@ func visibleStripsOverTheBudgetReplaceTheTiles() async throws {
 }
 
 @MainActor
+@Test("Strips of a surface outside a scroll view end at the bottom of the surface")
+func stripsOutsideAScrollViewEndAtTheSurface() async throws {
+    try await loadStripRenderer()
+    let window = try makeWindow()
+    window.isHidden = false
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    let text = Array(repeating: LayoutSamples.latin, count: 6).joined(separator: "\n\n")
+    document.update(text: text, isComplete: true)
+    await document.layout.laidOut()
+    let surface = MarkdownSurfaceView(
+        frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 40)
+    )
+    surface.drawsTextWithMetal = true
+    window.addSubview(surface)
+    surface.reply = document.layout
+    surface.layoutIfNeeded()
+    await StripCache.shared.rendersFinished()
+    surface.layoutIfNeeded()
+    let strips = surface.stripFrames
+    #expect(!strips.isEmpty)
+    #expect(strips.values.allSatisfy { $0.maxY <= 40 })
+}
+
+@MainActor
+@Test("Ready strips that wait hidden for the rest of the visible area stay out of a snapshot")
+func hiddenStripsStayOutOfASnapshot() async throws {
+    try await loadStripRenderer()
+    let text = Array(repeating: LayoutSamples.latin, count: 40).joined(separator: "\n\n")
+    let tiles = try await HostedSurface(text: text, drawsTextWithMetal: false)
+    let hosted = try await HostedSurface(text: text, drawsTextWithMetal: true)
+    let offset = hosted.scrollView.bounds.height
+    try #require(!hosted.surface.stripFrames.isEmpty)
+    try #require(hosted.surface.bounds.height > 3 * offset)
+    hosted.surface.drawsTextWithMetal = false
+    hosted.surface.drawsTextWithMetal = true
+    hosted.scrollView.contentOffset.y = offset
+    hosted.surface.layoutIfNeeded()
+    tiles.scrollView.contentOffset.y = offset
+    tiles.surface.layoutIfNeeded()
+    CATransaction.flush()
+    let hiddenStrips = (hosted.surface.layer.sublayers ?? []).count {
+        $0 is StripLayer && $0.isHidden
+    }
+    #expect(hiddenStrips > 0)
+    #expect(hosted.surface.stripFrames.isEmpty)
+    let scale = hosted.surface.traitCollection.displayScale
+    let rowBytes = Int(hosted.surface.bounds.width * scale) * 4
+    let visibleBytes = Int(offset * scale) * rowBytes..<Int(2 * offset * scale) * rowBytes
+    let expected = tiles.renderedPixels()[visibleBytes]
+    let rendered = hosted.renderedPixels()[visibleBytes]
+    let ink = stride(from: visibleBytes.lowerBound, to: visibleBytes.upperBound, by: 4).count {
+        expected[$0 + 3] >= 24
+    }
+    #expect(ink > 10_000)
+    #expect(rendered == expected)
+}
+
+@MainActor
+@Test("A strip whose earlier pixels hold a unit that tiles now draw gives way to tiles")
+func earlierStripTextGivesWayToTiles() async throws {
+    try await loadStripRenderer()
+    let hosted = try await HostedSurface(
+        text: "A first paragraph.\n\na",
+        drawsTextWithMetal: true,
+        isComplete: false
+    )
+    try #require(!hosted.surface.stripFrames.isEmpty)
+    try #require(hosted.tileCount == 0)
+    hosted.document.update(
+        text: "A first paragraph.\n\na" + String(repeating: " ", count: 1_000) + "b\n\nA third.",
+        isComplete: false
+    )
+    await hosted.document.layout.laidOut()
+    hosted.surface.layoutIfNeeded()
+    #expect(hosted.surface.stripFrames.isEmpty)
+    #expect(hosted.tileCount >= 2)
+    await StripCache.shared.rendersFinished()
+    hosted.surface.layoutIfNeeded()
+    #expect(!hosted.surface.stripFrames.isEmpty)
+    #expect(hosted.tileCount >= 1)
+}
+
+@MainActor
+@Test("A change of size class draws the strips again in the colors that it resolves")
+func sizeClassChangeDrawsStripsAgain() async throws {
+    try await loadStripRenderer()
+    var style = TextSize.standard.style
+    style.body.color = UIColor { $0.horizontalSizeClass == .regular ? .blue : .red }
+    let hosted = try await HostedSurface(
+        text: "A paragraph in a color that follows the size class.",
+        drawsTextWithMetal: true,
+        style: style
+    )
+    try #require(hosted.surface.traitCollection.horizontalSizeClass == .compact)
+    try #require(!hosted.surface.stripFrames.isEmpty)
+    func ink() -> (red: Int, blue: Int) {
+        let pixels = hosted.renderedPixels()
+        let starts = stride(from: 0, to: pixels.count, by: 4)
+        return (
+            starts.count { pixels[$0] > 64 && pixels[$0 + 2] < 16 },
+            starts.count { pixels[$0 + 2] > 64 && pixels[$0] < 16 }
+        )
+    }
+    try #require(ink().red > 100)
+    hosted.surface.traitOverrides.horizontalSizeClass = .regular
+    hosted.surface.layoutIfNeeded()
+    await StripCache.shared.rendersFinished()
+    hosted.surface.layoutIfNeeded()
+    #expect(!hosted.surface.stripFrames.isEmpty)
+    #expect(ink().red == 0)
+    #expect(ink().blue > 100)
+}
+
+@MainActor
 private func emptyStrip(width: CGFloat, height: CGFloat, scale: CGFloat) -> StripContent {
     StripContent(
         runs: [],
@@ -521,14 +650,22 @@ private struct HostedSurface {
     ///   - drawsTextWithMetal: The surface's ``MarkdownSurfaceView/drawsTextWithMetal``.
     ///   - waitsForStrips: Whether the surface draws its strips and shows them before the
     ///     initializer returns. Otherwise the strips are still drawing when it returns.
+    ///   - style: The fonts, colors and spacing of the reply.
+    ///   - isComplete: Whether the reply has all of its text, or more streams in later.
     /// - Throws: The error from `makeWindow()` if UIKit does not create a window.
-    init(text: String, drawsTextWithMetal: Bool, waitsForStrips: Bool = true) async throws {
+    init(
+        text: String,
+        drawsTextWithMetal: Bool,
+        waitsForStrips: Bool = true,
+        style: LayoutStyle = TextSize.standard.style,
+        isComplete: Bool = true
+    ) async throws {
         window = try makeWindow()
         scrollView = UIScrollView(frame: window.bounds)
         window.addSubview(scrollView)
         window.isHidden = false
-        document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
-        document.update(text: text, isComplete: true)
+        document = ReplyDocument(width: LayoutSample.width, style: style)
+        document.update(text: text, isComplete: isComplete)
         await document.layout.laidOut()
         surface = MarkdownSurfaceView(frame: scrollView.bounds)
         surface.drawsTextWithMetal = drawsTextWithMetal
