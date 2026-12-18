@@ -1941,7 +1941,7 @@ fn a_style_run_that_opens_with_a_hidden_mark_keeps_a_mark_in_place_wherever_shap
         .outline(1, (-300, -100), (500, 700))
         .instance()?;
     let text = "\u{200B}\u{34F}\u{200B}\u{301}a";
-    let width = |style_run_start: usize, start: usize| -> Result<f32, Box<dyn std::error::Error>> {
+    let width = |style_run_start: usize, start: usize| -> Result<f64, Box<dyn std::error::Error>> {
         let properties = SegmentProperties {
             direction: WritingDirection::LeftToRight,
             script: *b"Latn",
@@ -2987,22 +2987,38 @@ fn the_rest_of_a_paragraph_fits_on_one_line_with_its_tab_stops_measured_from_the
 }
 
 #[test]
-fn text_that_exactly_fills_the_width_after_a_tab_stays_on_one_line_at_a_size_with_an_inexact_scale()
+fn tabs_and_fit_checks_measure_text_by_advances_that_are_not_rounded_to_f32()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [FontInstance {
         point_size: 17.0,
-        ..TestFont::new(&[("a", 537), ("n", 556), ("il", 222)]).instance()?
+        ..TestFont::new(&[
+            ("a", 537),
+            ("n", 556),
+            ("il", 222),
+            ("go", 574),
+            ("t", 315),
+            ("h", 556),
+            ("r", 333),
+            ("w", 758),
+        ])
+        .instance()?
     }];
-    let text = "a\tnil";
+    let ranges = |text: &str, style: &ParagraphStyle| {
+        laid_out(text, &one_run(text), &fonts, style).map(|groups| line_ranges(&groups))
+    };
     let stops = natural_stops(&[20.0, 40.0]);
-    let style = ParagraphStyle {
+    let indented = |width: f32| ParagraphStyle {
         first_line_head_indent: 12.0,
         head_indent: 12.0,
         tab_stops: &stops,
-        ..width(49.0)
+        ..ParagraphStyle {
+            width,
+            ..ParagraphStyle::default()
+        }
     };
-    let groups = laid_out(text, &one_run(text), &fonts, &style)?;
-    assert_eq!(line_ranges(&groups), [(0, 5)]);
+    assert_eq!(ranges("a\tnil", &indented(49.0))?, [(0, 5)]);
+    assert_eq!(ranges("a\tgoat", &indented(66.0))?, [(0, 6)]);
+    assert_eq!(ranges("hrw\ta", &width(45.0))?, [(0, 3), (3, 2)]);
     Ok(())
 }
 

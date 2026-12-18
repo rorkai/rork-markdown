@@ -264,6 +264,21 @@ struct ParagraphStyleSample: CustomTestStringConvertible, Sendable {
             tabStops: [20, 40],
             fontName: "HelveticaNeue"
         ),
+        ParagraphStyleSample(
+            name: "longer text after a tab that exactly fills the width in the same font",
+            text: "a\tgoat",
+            width: 66,
+            firstLineHeadIndent: 12,
+            headIndent: 12,
+            tabStops: [20, 40],
+            fontName: "HelveticaNeue"
+        ),
+        ParagraphStyleSample(
+            name: "a tab after text that ends a thousandth of a point before a default stop",
+            text: "hrw\ta",
+            width: 45,
+            fontName: "HelveticaNeue"
+        ),
     ]
 
     /// The paragraph style that TextKit lays the sample out with, which breaks lines with the

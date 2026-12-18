@@ -545,7 +545,7 @@ pub struct Typesetter {
     tab_pen_advances: Vec<f64>,
     tab_fields: Vec<f64>,
     tab_widths: Vec<f64>,
-    tab_advances: Vec<(u32, f32)>,
+    tab_advances: Vec<(u32, f64)>,
     next_mandatory: u32,
     next_hanging: u32,
     suffix: Suffix,
@@ -1303,7 +1303,7 @@ impl Typesetter {
                         last_end: offset,
                     });
                 }
-                advance.add(cluster.iter().map(|glyph| f64::from(glyph.x_advance)).sum());
+                advance.add(cluster.iter().map(|glyph| glyph.x_advance).sum());
             };
             if is_right_to_left(item.level) {
                 clusters.rev().for_each(&mut add);
@@ -1827,7 +1827,7 @@ impl Typesetter {
         let hyphen: f64 = self
             .hyphen_glyphs(fonts, end)?
             .iter()
-            .map(|glyph| f64::from(glyph.x_advance))
+            .map(|glyph| glyph.x_advance)
             .sum();
         self.fits_own(text, fonts, start, candidate, Some(hyphen), width)
     }
@@ -2106,7 +2106,7 @@ impl Typesetter {
         Ok(self
             .hyphen_glyphs(fonts, end)?
             .iter()
-            .map(|glyph| f64::from(glyph.x_advance))
+            .map(|glyph| glyph.x_advance)
             .sum())
     }
 
@@ -2591,7 +2591,7 @@ impl Typesetter {
                     for glyph in &shaped[portion.glyphs.clone()] {
                         for (&cut, before) in cuts.iter().zip(&mut *before) {
                             if glyph.cluster < cut {
-                                *before += f64::from(glyph.x_advance);
+                                *before += glyph.x_advance;
                             }
                         }
                     }
@@ -2831,7 +2831,7 @@ impl Typesetter {
         self.window_widths.extend(
             self.window_glyphs
                 .iter()
-                .map(|glyph| (glyph.cluster, f64::from(glyph.x_advance))),
+                .map(|glyph| (glyph.cluster, glyph.x_advance)),
         );
         self.window_widths
             .sort_unstable_by_key(|&(cluster, _)| cluster);
@@ -3356,7 +3356,7 @@ impl Typesetter {
                 &self.glyphs[portion.glyphs.clone()]
             };
             for glyph in glyphs {
-                let advance = f64::from(glyph.x_advance);
+                let advance = glyph.x_advance;
                 if glyph.cluster < content_end {
                     self.tab_fields[tabs.partition_point(|&tab| tab < glyph.cluster)] += advance;
                 }
@@ -3377,7 +3377,7 @@ impl Typesetter {
             &mut widths[..placed],
         );
         for (&tab, &advance) in tabs.iter().zip(&widths) {
-            self.tab_advances.push((tab, narrow(advance)));
+            self.tab_advances.push((tab, advance));
             if tab < suffix {
                 before_suffix += advance;
             }
@@ -3395,14 +3395,14 @@ impl Typesetter {
                 glyphs
                     .iter()
                     .filter(|glyph| (suffix..content_end).contains(&glyph.cluster))
-                    .map(|glyph| (glyph.cluster, f64::from(glyph.x_advance))),
+                    .map(|glyph| (glyph.cluster, glyph.x_advance)),
             );
         }
         clusters.extend(
             self.tab_advances
                 .iter()
                 .filter(|&&(tab, _)| tab >= suffix)
-                .map(|&(tab, advance)| (tab, f64::from(advance))),
+                .map(|&(tab, advance)| (tab, advance)),
         );
         clusters.sort_by_key(|&(cluster, _)| cluster);
         clusters.dedup_by(|(cluster, advance), (kept, total)| {
@@ -3906,11 +3906,11 @@ impl Typesetter {
                     starts_cluster: nth == 0,
                     pen: pen + advance,
                     x_offset: glyph.x_offset,
-                    advance: x_advance,
+                    advance: narrow(x_advance),
                     y_offset: glyph.y_offset,
                     ink,
                 });
-                advance += f64::from(x_advance);
+                advance += x_advance;
             }
             position += count;
         }
@@ -4502,7 +4502,7 @@ impl Suffix {
     /// kept for that cluster, so each glyph takes its own advance or the part of that advance
     /// that the glyphs before it left, whichever is less, and that part shrinks by what it
     /// takes.
-    fn spend(&mut self, cluster: u32, advance: f32) -> f32 {
+    fn spend(&mut self, cluster: u32, advance: f64) -> f64 {
         if !self.range.contains(&cluster) {
             return advance;
         }
@@ -4513,9 +4513,9 @@ impl Suffix {
             return advance;
         };
         let left = &mut self.clusters[found].1;
-        let spent = f64::from(advance).min(*left);
+        let spent = advance.min(*left);
         *left -= spent;
-        narrow(spent)
+        spent
     }
 }
 
@@ -5068,7 +5068,7 @@ fn shape_text(
                 .map_err(shaping_error)?;
         }
         let advance =
-            |glyphs: &[ShapedGlyph]| glyphs.iter().map(|glyph| glyph.x_advance).sum::<f32>();
+            |glyphs: &[ShapedGlyph]| glyphs.iter().map(|glyph| glyph.x_advance).sum::<f64>();
         let kerning = advance(&glyphs[at..end]) - advance(&alone);
         let offsets = (end - at == alone.len()).then_some(&alone);
         for (place, glyph) in glyphs[at..end].iter_mut().enumerate() {
@@ -5165,7 +5165,7 @@ fn content_width(glyphs: &[ShapedGlyph], content_end: u32) -> f64 {
     glyphs
         .iter()
         .filter(|glyph| glyph.cluster < content_end)
-        .map(|glyph| f64::from(glyph.x_advance))
+        .map(|glyph| glyph.x_advance)
         .sum()
 }
 
