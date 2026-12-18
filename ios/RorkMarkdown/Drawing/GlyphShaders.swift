@@ -1,10 +1,13 @@
-import Metal
+import Foundation
+package import Metal
 
 /// The Metal shaders that draw glyph quads from atlas pages and filled rectangles.
 ///
-/// The package carries the shaders as source and compiles them at run time, so an app that adds
-/// the package does not need the Metal Toolchain.
-enum GlyphShaders {
+/// The package carries the shaders as source and as libraries that `make shaders` compiled from
+/// it for iOS devices and the simulator, in Swift files, so an app that adds the package needs
+/// neither the Metal Toolchain nor a resource bundle. Loading a compiled library skips the
+/// compiler's front end at run time.
+package enum GlyphShaders {
     /// The Metal Shading Language source of the glyph shaders.
     ///
     /// Each instance is one quad. Its frame and its texture frame are in pixels, with the origin at
@@ -14,7 +17,7 @@ enum GlyphShaders {
     /// right and bottom edges in pixels instead, and its fragment function covers each pixel by
     /// the area of the pixel inside those edges. All three write premultiplied color for
     /// source-over blending.
-    static let source = """
+    package static let source = """
         #include <metal_stdlib>
         using namespace metal;
 
@@ -96,7 +99,39 @@ enum GlyphShaders {
     /// The error that `makePipelines` throws if the device returns no depth and stencil state.
     struct DepthStencilStateUnavailable: Error {}
 
-    /// Compiles the shaders and builds the pipelines that draw glyph quads and rectangles.
+    /// Returns the library that `make shaders` compiled for the platform, or `nil` if the device
+    /// does not load it.
+    ///
+    /// - Parameter device: The device that loads the library.
+    /// - Returns: The library, or `nil` in Mac Catalyst, which has no compiled library.
+    package static func compiledLibrary(device: any MTLDevice) -> (any MTLLibrary)? {
+        #if targetEnvironment(macCatalyst)
+            return nil
+        #else
+            #if targetEnvironment(simulator)
+                let text = simulatorLibrary
+            #else
+                let text = deviceLibrary
+            #endif
+            guard let data = Data(base64Encoded: text, options: .ignoreUnknownCharacters) else {
+                return nil
+            }
+            return data.withUnsafeBytes { bytes in
+                try? device.makeLibrary(data: DispatchData(bytes: bytes))
+            }
+        #endif
+    }
+
+    /// Returns the compiled library of the platform, or compiles ``source`` if the device does
+    /// not load it.
+    private static func makeLibrary(device: any MTLDevice) async throws -> any MTLLibrary {
+        if let library = compiledLibrary(device: device) {
+            return library
+        }
+        return try await device.makeLibrary(source: source, options: nil)
+    }
+
+    /// Builds the pipelines that draw glyph quads and rectangles from the shaders.
     ///
     /// - Parameters:
     ///   - device: The device that compiles the shaders and owns the pipelines.
@@ -118,7 +153,7 @@ enum GlyphShaders {
         stencilAttachmentPixelFormat: MTLPixelFormat,
         sampleCount: Int
     ) async throws -> Pipelines {
-        let library = try await device.makeLibrary(source: source, options: nil)
+        let library = try await makeLibrary(device: device)
         let descriptor = MTLRenderPipelineDescriptor()
         descriptor.vertexFunction = library.makeFunction(name: "glyphVertex")
         descriptor.rasterSampleCount = sampleCount

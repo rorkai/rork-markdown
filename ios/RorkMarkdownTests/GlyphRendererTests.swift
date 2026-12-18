@@ -1,4 +1,6 @@
 import CoreText
+import CryptoKit
+import Foundation
 import Metal
 import RorkMarkdown
 import Testing
@@ -452,4 +454,15 @@ private struct RenderCanvas {
         }
         return pixels
     }
+}
+
+@Test("The compiled glyph shaders come from the current source and load on this device")
+func compiledShadersMatchTheirSource() throws {
+    let device = try #require(MTLCreateSystemDefaultDevice())
+    let digest = SHA256.hash(data: Data(GlyphShaders.source.utf8))
+        .map { String(format: "%02x", $0) }
+        .joined()
+    #expect(digest == GlyphShaders.librarySourceDigest)
+    let library = try #require(GlyphShaders.compiledLibrary(device: device))
+    #expect(Set(library.functionNames) == ["glyphVertex", "glyphFragment", "rectangleFragment"])
 }

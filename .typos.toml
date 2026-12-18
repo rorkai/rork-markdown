@@ -9,6 +9,7 @@ extend-exclude = [
   "**/crates/rork-markdown-math/symbol-differences.txt",
   "**/crates/rork-markdown-math/symbols.txt",
   "**/NOTICE",
+  "**/ios/RorkMarkdown/Drawing/GlyphShaderLibraries.swift",
 ]
 
 [default]

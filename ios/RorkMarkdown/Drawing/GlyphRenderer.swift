@@ -103,9 +103,9 @@ package final class GlyphRenderer {
     private var vertexBuffersInFlight: [Int: any MTLBuffer] = [:]
     private var frameCount = 0
 
-    /// Compiles the shaders and creates a renderer that draws into one kind of render pass.
+    /// Loads the shaders and creates a renderer that draws into one kind of render pass.
     ///
-    /// The shaders compile off the main thread.
+    /// The shaders load and their pipelines build off the main thread.
     ///
     /// - Parameters:
     ///   - device: The device that draws.
