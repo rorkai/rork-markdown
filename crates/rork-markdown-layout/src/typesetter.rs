@@ -18,6 +18,16 @@
 //! whose hyphen alone keeps the line from fitting, and the soft hyphen then stays invisible, as in
 //! TextKit 2.
 //!
+//! The layout also does what TextKit 2's push-out does under the standard line break strategy,
+//! which the renderer sets. A line that starts the text or follows a character that ends a line
+//! ends one break opportunity earlier when the text after it, up to the next such character, is a
+//! single word of at most 10 UTF-16 code units, so that the word does not stand alone on the next
+//! line. The line keeps its end when it ends at a soft hyphen drawn as a hyphen, or when the
+//! widths of the two lines it would leave are too far apart. A line that follows another line
+//! never moves a word, so the last line of a paragraph of three lines can still hold one word.
+//! The opportunity that push-out ends a line at can lie before a tab that ends the line, even
+//! when the tab's stop fits.
+//!
 //! The text is shaped once as a whole, leaving out each character that ends a line, such as a line
 //! feed or a form feed, which has no glyph, as it has no width in TextKit. A line can end where
 //! HarfRust marks a break unsafe, or inside a shaped cluster such as a ligature. The text on each
@@ -191,7 +201,8 @@
 //! line metrics and the size of Apple Color Emoji from 28 points. `docs/TextEngineMeasurements.md`
 //! records those for macOS 27.0.1 and the iOS 27.2 simulator on 2026-12-17. The empty line after a
 //! line end, the minimum line height, the tolerance of the width and the tab stops were observed on
-//! macOS 27.0.1 on 2026-12-17.
+//! macOS 27.0.1 on 2026-12-17. Push-out was observed on macOS 27.0.1 and on the iOS 26.5 and 27.2
+//! simulators on 2026-12-17, and it moved the same words on all three.
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
@@ -683,7 +694,10 @@ impl Typesetter {
         let mut soft_hyphen = false;
         for (index, character) in text.char_indices() {
             let offset = offset_of(index);
-            if self.analysis.is_grapheme_boundary(offset) {
+            let opportunity = opportunities
+                .get(self.content_ends.len())
+                .is_some_and(|opportunity| opportunity.offset == offset);
+            if opportunity || self.analysis.is_grapheme_boundary(offset) {
                 if !hanging {
                     content_end = offset;
                 }
@@ -1049,7 +1063,8 @@ impl Typesetter {
     /// it looked at. A soft hyphen whose hyphen alone keeps the content from fitting does not end
     /// that word, as in TextKit 2. A line that breaks inside the word right after a soft hyphen
     /// draws it as a hyphen when the hyphen fits, and a line that holds all of the word also
-    /// holds the text that hangs after it.
+    /// holds the text that hangs after it. Last, [`Self::push_out`] can end the line one
+    /// opportunity earlier, as TextKit 2's push-out does.
     ///
     /// At an infinite width, the line ends at the next break opportunity where a line must end,
     /// or before the first tab on the way that no tab stop lies past. That opportunity stays in
@@ -1143,7 +1158,7 @@ impl Typesetter {
         if let Some(end) = self.last_fitting(text, fonts, start, style.width)? {
             let hyphenated = self.hyphenates(text, start, end)
                 && !self.ends_before_unplaced_tab(text, fonts, start, end, Glyphs::Own)?;
-            return Ok((end, hyphenated));
+            return self.push_out(text, fonts, (start, length), (end, hyphenated), style.width);
         }
         let word_index = word.unwrap_or(index);
         let (word, _) = self.candidate(word_index, start, length);
@@ -1152,7 +1167,166 @@ impl Typesetter {
             end = self.hanging_end(text, word_index, start, length);
         }
         let hyphenated = self.hyphen_fits(text, fonts, start, end, style.width)?;
-        Ok((end, hyphenated))
+        self.push_out(text, fonts, (start, length), (end, hyphenated), style.width)
+    }
+
+    /// Returns where the line from `start` ends once TextKit 2's push-out has moved a word to
+    /// the next line, and whether it ends at a soft hyphen that it draws as a hyphen, given the
+    /// end that `chosen` holds when no word moves.
+    ///
+    /// A word moves only on a line that starts the text or follows a break where a line must end,
+    /// and that does not end at a soft hyphen drawn as a hyphen. It moves only when the rest of the
+    /// text up to the next such break, which the next line would hold alone, holds a single short
+    /// word, as [`Self::holds_one_short_word`] tells. The line then ends at the break opportunity
+    /// before its end, where an opportunity before a tab counts only when the tab ends the line, as
+    /// in TextKit 2 on macOS 27.0.1 and on the iOS 26.5 and 27.2 simulators (2026-12-18). After a
+    /// tab followed by a character that UAX #14 keeps with it, such as U+0301 or U+200F, the line
+    /// so ends at the opportunity before that one. The word moves only when the line up to that
+    /// opportunity fits `width` with its own glyphs and any hyphen that it draws at a soft hyphen
+    /// there, as TextKit 2 checked on macOS 27.0.1 (2026-12-18), and when two bounds on widths
+    /// hold. The line up to that opportunity is at least three fifths as wide as the text from that
+    /// opportunity to the next break where a line must end. The rest is no wider than the line up
+    /// to that opportunity, or wider by less than 24/25 of the square of the width that moves to
+    /// the next line, divided by the width of both lines together. The width that moves is that of
+    /// the text between the two opportunities as a line of its own, so a tab after it does not
+    /// count. Where the rest was wider by exactly that much, as Courier's equal advances allow,
+    /// TextKit 2 kept the word on macOS 27.0.1 (2026-12-18).
+    ///
+    /// That second bound is a fit to measurements in Lucida Grande on macOS 27.0.1, taken on
+    /// 2026-12-17 with the moved text up to half as wide as the line it left. It never moved a word
+    /// that TextKit 2 kept, and the widest rest it accepted fell short of the widest that TextKit 2
+    /// accepted by at most 9 units of an em of 2048. The widths are those of
+    /// [`Self::own_line_advance`]. Nothing checks that the new next line fits, so it can break
+    /// again. Measuring the rest reads at most [`PUSH_OUT_UNITS`] UTF-16 code units and
+    /// [`TAB_STOPS`] placed tabs, and the fit check measures the shortened line once more with its
+    /// own glyphs, so push-out adds work in proportion to the line and the layout stays linear in
+    /// the text.
+    fn push_out(
+        &mut self,
+        text: &str,
+        fonts: &[FontInstance],
+        (start, length): (u32, u32),
+        chosen: (u32, bool),
+        width: f32,
+    ) -> Result<(u32, bool), Error> {
+        let (end, hyphenated) = chosen;
+        if hyphenated || end >= self.next_mandatory || !self.must_break(text, start) {
+            return Ok(chosen);
+        }
+        let opportunities = self.analysis.break_opportunities();
+        let Ok(at_end) = opportunities.binary_search_by_key(&end, |opportunity| opportunity.offset)
+        else {
+            return Ok(chosen);
+        };
+        let Some(index) = opportunities[..at_end]
+            .iter()
+            .rposition(|opportunity| !opportunity.before_tab || opportunity.offset + 1 == end)
+            .filter(|&index| {
+                let earlier = opportunities[index].offset;
+                earlier > start && self.can_end_at(earlier)
+            })
+        else {
+            return Ok(chosen);
+        };
+        let (candidate, _) = self.candidate(index, start, length);
+        let earlier = candidate.end;
+        let rest_end = line_break_start(text, &(end..self.next_mandatory));
+        if !self.holds_one_short_word(text, end, rest_end) {
+            return Ok(chosen);
+        }
+        let widths = (
+            self.own_line_advance(start, earlier),
+            self.own_line_advance(earlier, rest_end),
+            self.own_line_advance(end, rest_end),
+            self.own_line_advance(earlier, end),
+        );
+        let (Some(first), Some(last), Some(rest), Some(moved)) = widths else {
+            return Ok(chosen);
+        };
+        if 3.0 * last > 5.0 * first
+            || 25.0 * (rest - first) * (first + last) >= 24.0 * moved * moved
+        {
+            return Ok(chosen);
+        }
+        let hyphenated = self.hyphenates(text, start, earlier)
+            && !self.ends_before_unplaced_tab(text, fonts, start, earlier, Glyphs::Own)?;
+        let hyphen = if hyphenated {
+            self.hyphen_width(text, fonts, start, earlier)?
+        } else {
+            0.0
+        };
+        if !self.fits_own(text, fonts, start, candidate, hyphen, width)? {
+            return Ok(chosen);
+        }
+        Ok((earlier, hyphenated))
+    }
+
+    /// Returns whether the text from `start` to `end` holds at most [`PUSH_OUT_UNITS`] UTF-16
+    /// code units and one word, as TextKit 2's push-out asks of the word it leaves alone on a
+    /// last line.
+    ///
+    /// TextKit 2 looks for words in that text as if it stood alone, so a word starts at `start`
+    /// even where the text before it continues the word, as after ペ in ペン. The word starts with
+    /// a letter, a number or a mark in the Basic Multilingual Plane, so a word that starts with a
+    /// character such as U+1D423 does not count and a lone U+0301 does, as in TextKit 2 on macOS
+    /// 27.0.1 (2026-12-18). Only characters other than letters, numbers and marks, such as
+    /// punctuation, whitespace and emoji, can follow it, so the variation selector in ❤️ after
+    /// the word makes a second word. The word ends at the next word boundary that the analysis
+    /// finds. The analysis carries no dictionary, so
+    /// two Han or Hiragana characters count as two words even where TextKit 2 finds one, as in
+    /// 日本語, and a run of Katakana counts as one word even where TextKit 2 finds two, as in ンゴ.
+    fn holds_one_short_word(&self, text: &str, start: u32, end: u32) -> bool {
+        let categories = CodePointMapData::<GeneralCategory>::new();
+        let mut units = 0;
+        let mut after_word = false;
+        for (index, character) in text[bytes(&(start..end))].char_indices() {
+            units += character.len_utf16();
+            let category = categories.get(character);
+            let word_like = GeneralCategoryGroup::Letter.contains(category)
+                || GeneralCategoryGroup::Number.contains(category)
+                || GeneralCategoryGroup::Mark.contains(category);
+            if units > PUSH_OUT_UNITS {
+                return false;
+            }
+            if index == 0 {
+                if !word_like || character.len_utf16() > 1 {
+                    return false;
+                }
+                continue;
+            }
+            after_word |= self.analysis.is_word_boundary(start + offset_of(index));
+            if after_word && word_like {
+                return false;
+            }
+        }
+        start < end
+    }
+
+    /// Returns the advance of the text from `start` to `end` laid out as a line of its own, with
+    /// the whole text's glyphs and with its tabs at their tab stops as [`tab_advances`] places
+    /// them, or `None` when a tab lies past the last tab stop. A shaped cluster that `start` or
+    /// `end` falls inside counts as before it, as the space before a mark that starts the next
+    /// line belongs to the line that it ends.
+    fn own_line_advance(&self, start: u32, end: u32) -> Option<f64> {
+        let first = self.tabs.partition_point(|&tab| tab < start);
+        let count = self.tabs[first..].partition_point(|&tab| tab < end);
+        if count > usize::from(TAB_STOPS) {
+            return None;
+        }
+        let mut fields = [0.0; TAB_CUTS];
+        let mut field_start = start;
+        for (field, &tab) in fields.iter_mut().zip(&self.tabs[first..first + count]) {
+            *field = self
+                .content_advance(tab)
+                .since(self.content_advance(field_start));
+            field_start = tab;
+        }
+        fields[count] = self
+            .content_advance(end)
+            .since(self.content_advance(field_start));
+        let right_to_left = self.direction_at(start) == WritingDirection::RightToLeft;
+        let mut advances = [0.0; TAB_CUTS];
+        tab_advances(&fields[..=count], 0.0, right_to_left, &mut advances).ok()
     }
 
     /// Returns the offset past which the search for the end of the line from `start` goes straight
@@ -3124,6 +3298,12 @@ const FILL_TOLERANCE: f64 = 1.0 / 65_536.0;
 /// are its tabs up to the last tab stop, the tab after those or the end of its content, and
 /// where its tabs start to hang.
 const TAB_CUTS: usize = TAB_STOPS as usize + 2;
+
+/// The most UTF-16 code units that the text after a line can hold for TextKit 2's push-out to
+/// move a word down to it, counting the whitespace and punctuation after its word but not the
+/// characters that end the line. A word of 10 code units took the word before it, and one of 11
+/// did not, at every width and font size tried on macOS 27.0.1 (2026-12-17).
+const PUSH_OUT_UNITS: usize = 10;
 
 /// How high TextKit 2 makes the empty line after a last paragraph that holds nothing but a line
 /// end of one character, and how far below the top of that paragraph's line it starts the empty
