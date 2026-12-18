@@ -92,10 +92,15 @@ impl Typesetter<'_> {
             ..ParagraphStyle::default()
         };
         let mut line_groups = mem::take(&mut self.line_groups);
-        let laid_out = if size == MathSize::Text {
-            self.paragraphs
-                .lay_out_runs(text, runs, &mut self.fallback, &style, &mut line_groups)
-                .map(|()| paragraph_box(text, &line_groups, self.fallback.provider.fonts(), source))
+        let (laid_out, scaled_fonts) = if size == MathSize::Text {
+            let laid_out = self.paragraphs.lay_out_runs(
+                text,
+                runs,
+                &mut self.fallback,
+                &style,
+                &mut line_groups,
+            );
+            (laid_out, None)
         } else {
             let mut scaled = Scaled {
                 provider: &mut *self.fallback.provider,
@@ -108,14 +113,20 @@ impl Typesetter<'_> {
                 cache: self.fallback.cache,
                 language: self.fallback.language,
             };
-            self.paragraphs
-                .lay_out_runs(text, runs, &mut fallback, &style, &mut line_groups)
-                .map(|()| paragraph_box(text, &line_groups, &scaled.fonts, source))
+            let laid_out =
+                self.paragraphs
+                    .lay_out_runs(text, runs, &mut fallback, &style, &mut line_groups);
+            (laid_out, Some(scaled.fonts))
         };
+        let paragraph = laid_out.map_err(Error::Text).and_then(|()| {
+            self.produce(line_groups.iter().map(|group| group.glyphs.len()).sum())?;
+            let fonts = scaled_fonts
+                .as_deref()
+                .unwrap_or_else(|| self.fallback.provider.fonts());
+            Ok(paragraph_box(text, runs, &line_groups, fonts, source))
+        });
         self.line_groups = line_groups;
-        let paragraph = laid_out.map_err(Error::Text)?;
-        self.produce(paragraph.glyphs.len())?;
-        Ok(paragraph)
+        paragraph
     }
 }
 
@@ -198,22 +209,31 @@ fn append(row: &mut MathBox, other: MathBox) {
     row.place(other, x, 0.0);
 }
 
-/// Returns the box of the paragraph that `line_groups` lay out on one line, whose glyphs show
-/// `source` and take their sizes from `fonts`.
+/// Returns the box of the paragraph of `text` with the style runs `runs` that `line_groups` lay
+/// out on one line, whose glyphs show `source` and take their sizes from `fonts`.
 ///
 /// The box starts at the line's left edge and is as wide as the advances of its runs, so it holds
 /// any spaces at either end. A glyph without ink whose cluster starts with a space draws nothing
-/// and is left out. The glyphs follow their runs in the order of the runs' text, which is the order
-/// of the `mtext` elements that the MathML writes for them, whatever order the line shows them in.
+/// and is left out. The glyphs follow the order of their style runs, which is the order of the
+/// `mtext` elements that the MathML writes for them, whatever order the line shows them in.
 fn paragraph_box(
     text: &str,
+    runs: &[StyleRun],
     line_groups: &[LineGroupContents],
     fonts: &[FontInstance],
     source: &Range<usize>,
 ) -> MathBox {
-    let utf16: Vec<char> = text
-        .chars()
-        .flat_map(|character| std::iter::repeat_n(character, character.len_utf16()))
+    let utf16: Vec<(char, usize)> = runs
+        .iter()
+        .enumerate()
+        .flat_map(|(element, run)| {
+            text.get(run.range.start as usize..run.range.end as usize)
+                .unwrap_or_default()
+                .chars()
+                .flat_map(move |character| {
+                    std::iter::repeat_n((character, element), character.len_utf16())
+                })
+        })
         .collect();
     let left = line_groups
         .iter()
@@ -222,6 +242,7 @@ fn paragraph_box(
         .reduce(f32::min)
         .unwrap_or_default();
     let mut paragraph = MathBox::default();
+    let mut placed = Vec::new();
     for group in line_groups {
         for line in &group.lines {
             if line.ink_bottom > line.ink_top {
@@ -233,9 +254,7 @@ fn paragraph_box(
                     .max(f64::from(line.ink_bottom - line.baseline));
             }
         }
-        let mut runs: Vec<_> = group.runs.iter().collect();
-        runs.sort_by_key(|run| run.text_start);
-        for run in runs {
+        for run in &group.runs {
             paragraph.width += f64::from(run.advance);
             let instance = fonts.get(usize::from(run.font));
             let first = run.first_glyph as usize;
@@ -245,9 +264,8 @@ fn paragraph_box(
                 .unwrap_or_default();
             for (index, glyph) in glyphs.iter().enumerate() {
                 let cluster = run.text_start as usize + usize::from(glyph.cluster);
-                let blank = utf16
-                    .get(cluster)
-                    .is_some_and(|character| character.is_whitespace())
+                let (character, element) = utf16.get(cluster).copied().unzip();
+                let blank = character.is_some_and(char::is_whitespace)
                     && instance.is_none_or(|instance| {
                         instance
                             .font
@@ -267,7 +285,7 @@ fn paragraph_box(
                     0.0
                 };
                 let next = glyphs.get(index + 1).map_or(run.advance, |next| next.x);
-                paragraph.glyphs.push(PlacedGlyph {
+                let glyph = PlacedGlyph {
                     glyph: MathGlyph {
                         id: glyph.id,
                         font: GlyphFont::Text(run.font),
@@ -280,9 +298,14 @@ fn paragraph_box(
                     },
                     x: f64::from(run.x - left + glyph.x),
                     y: f64::from(y),
-                });
+                };
+                placed.push((element, glyph));
             }
         }
     }
+    placed.sort_by_key(|(element, _)| *element);
+    paragraph
+        .glyphs
+        .extend(placed.into_iter().map(|(_, glyph)| glyph));
     paragraph
 }

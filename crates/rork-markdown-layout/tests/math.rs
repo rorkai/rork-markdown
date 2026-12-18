@@ -1312,26 +1312,29 @@ fn right_to_left_text_keeps_its_glyphs_in_the_order_of_its_styles() -> Result<()
     let fonts = fonts()?;
     let formula =
         Formula::parse("\\text{א\\textbf{ב}}", Mode::Inline).map_err(|error| error.to_string())?;
-    let layout = fonts
-        .lay_out(&formula, POINT_SIZE)
-        .map_err(|error| error.to_string())?;
-    let text: Vec<GlyphFont> = layout.glyphs.iter().map(|glyph| glyph.font).collect();
-    let styles = [
-        GlyphFont::Text(TEXT_FONTS.regular),
-        GlyphFont::Text(TEXT_FONTS.bold),
-    ];
-    let bold_is_left = layout
-        .glyphs
-        .first()
-        .zip(layout.glyphs.last())
-        .is_some_and(|(regular, bold)| bold.x < regular.x);
-    if text == styles && bold_is_left {
-        Ok(())
-    } else {
-        Err(format!(
-            "the text takes {text:?}, bold on the left: {bold_is_left}"
-        ))
+    let faces: Vec<FontInstance> = fonts
+        .text
+        .iter()
+        .map(|face| FontInstance::with_point_size(face.font.clone(), POINT_SIZE))
+        .collect();
+    for (instances, text) in [
+        (&faces[..], TEXT_FONTS),
+        (&faces[..1], TextFonts::default()),
+    ] {
+        let layout = fonts
+            .math
+            .lay_out(&formula, POINT_SIZE, instances, text)
+            .map_err(|error| error.to_string())?;
+        let order: Vec<(GlyphFont, f32)> = layout
+            .glyphs
+            .iter()
+            .map(|glyph| (glyph.font, glyph.x))
+            .collect();
+        if !matches!(order[..], [(_, alef), (_, bet)] if bet < alef) {
+            return Err(format!("the glyphs of {text:?} are {order:?}"));
+        }
     }
+    Ok(())
 }
 
 #[test]
