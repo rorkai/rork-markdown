@@ -535,6 +535,7 @@ pub struct Typesetter {
     tab_stops: Vec<TabStop>,
     tab_stop_maxima: Vec<f32>,
     tab_interval: f64,
+    advances_back: bool,
     indents: Indents,
     tab_cuts: Vec<u32>,
     tab_before: Vec<f64>,
@@ -849,6 +850,7 @@ impl Typesetter {
         }
         let fonts = fallback.provider.fonts();
         let runs: &[StyleRun] = runs;
+        self.advances_back = self.glyphs.iter().any(|glyph| glyph.x_advance < 0.0);
         self.find_endable();
         self.end_widths.clear();
         self.next_mandatory = 0;
@@ -1365,7 +1367,7 @@ impl Typesetter {
     /// it start in [`Self::next_hanging`], so that the lines before it do not search for them
     /// again. At a finite width, when the line fits up to that opportunity with those tabs and
     /// whitespace hanging, as [`Self::hanging_skip`] tells, and the line holds no more tabs up to
-    /// that opportunity than [`MAX_LINE_TABS`], the search skips the opportunities among
+    /// that opportunity than [`Self::most_placed_tabs`], the search skips the opportunities among
     /// them, which could only use up the opportunities that the search looks at before it gets
     /// there.
     ///
@@ -1426,7 +1428,7 @@ impl Typesetter {
         {
             return Ok((mandatory_end.end, false));
         }
-        let hanging = if tabs <= MAX_LINE_TABS {
+        let hanging = if tabs <= self.most_placed_tabs() {
             self.hanging_skip(text, fonts, start, mandatory_end, width)?
         } else {
             None
@@ -1506,7 +1508,7 @@ impl Typesetter {
     /// stops at 18 and 52, where the bounds move both. The widths are those of
     /// [`Self::own_line_advance`]. Nothing checks that the new next line fits, so it can break
     /// again. Measuring the rest reads at most [`PUSH_OUT_UNITS`] UTF-16 code units and
-    /// [`MAX_LINE_TABS`] placed tabs, and the fit check measures the shortened line once
+    /// [`Self::most_placed_tabs`] placed tabs, and the fit check measures the shortened line once
     /// more with its own glyphs, so push-out adds work in proportion to the line and the layout
     /// stays linear in the text.
     fn push_out(
@@ -1620,7 +1622,7 @@ impl Typesetter {
     fn own_line_advance(&self, start: u32, end: u32) -> Option<f64> {
         let first = self.tabs.partition_point(|&tab| tab < start);
         let count = self.tabs[first..].partition_point(|&tab| tab < end);
-        if count > MAX_LINE_TABS {
+        if count > self.most_placed_tabs() {
             return None;
         }
         let mut fields = Vec::with_capacity(count + 1);
@@ -2372,7 +2374,7 @@ impl Typesetter {
         if total == 0 {
             return Ok(TabPen::Placed(plain));
         }
-        let most = MAX_LINE_TABS;
+        let most = self.most_placed_tabs();
         let count = total.min(most);
         let past_stops = (total > most).then(|| self.tabs[first + most]);
         let hanging = (origin == TabOrigin::Width && past_stops.is_none())
@@ -3306,7 +3308,7 @@ impl Typesetter {
 
     /// Gives each tab of the line in `range`, whose content ends at `content_end`, the advance
     /// that [`tab_advances`] gives it from the line's own glyphs, keeping it in
-    /// [`Self::tab_advances`]. A tab past the last tab stop or past [`MAX_LINE_TABS`],
+    /// [`Self::tab_advances`]. A tab past the last tab stop or past [`Self::most_placed_tabs`],
     /// which only a line that cannot end before it holds, advances by nothing.
     ///
     /// The tabs and whitespace at the end of the line's content, when they hold a tab, move the pen
@@ -3364,7 +3366,7 @@ impl Typesetter {
         let mut widths = mem::take(&mut self.tab_widths);
         widths.clear();
         widths.resize(tabs.len(), 0.0);
-        let placed = tabs.len().min(MAX_LINE_TABS);
+        let placed = tabs.len().min(self.most_placed_tabs());
         let _ = tab_advances(
             self.line_tabs(text, range.start),
             &self.tab_fields[..=placed],
@@ -3601,6 +3603,20 @@ impl Typesetter {
             }
         } else {
             self.frame(text, start)
+        }
+    }
+
+    /// Returns the most tabs that a line places, which is [`MAX_LINE_TABS`] or, without a default
+    /// tab interval, the number of tab stops when that is less and no glyph of the paragraph
+    /// advances backward. Each tab then moves the pen past a stop that no later tab can take
+    /// again, while a glyph with a negative advance can move the pen back before a stop that a
+    /// later tab then takes again. It is at least 1, for a tab that starts a line without a stop
+    /// past it.
+    fn most_placed_tabs(&self) -> usize {
+        if self.tab_interval > 0.0 || self.advances_back {
+            MAX_LINE_TABS
+        } else {
+            self.tab_stops.len().clamp(1, MAX_LINE_TABS)
         }
     }
 
