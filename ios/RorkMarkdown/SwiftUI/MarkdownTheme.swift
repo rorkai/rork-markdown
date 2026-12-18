@@ -1,4 +1,4 @@
-import SwiftUI
+public import SwiftUI
 import UIKit
 
 /// The parts of a view's environment that its layout style depends on.
@@ -41,11 +41,16 @@ struct MarkdownStyleInputs: Equatable {
     }
 }
 
-/// The look of a reply in SwiftUI values, after the styles in the environment ran.
+/// The fonts, colors and spacing of a Markdown document.
 ///
-/// A view lays the reply out again only when its theme changes, so a style that the environment
-/// creates again with the same result costs no layout.
-struct MarkdownTheme: Equatable {
+/// A theme holds the font, the line height, the Dynamic Type size, the Bold Text setting and the
+/// layout direction that a ``Markdown`` view reads from its environment, and the styles that the
+/// view's modifiers set. Build one from the environment that your rows have, so a
+/// ``MarkdownDocument`` lays out its text as the ``Markdown`` view in the row draws it.
+///
+/// A document lays out again only when its theme changes, so a theme that you build again from
+/// the same environment costs no layout.
+@_spi(TextEngine) public struct MarkdownTheme: Equatable {
     var font: Font
     var lineHeight: AttributedString.LineHeight?
     var fontContext: Font.Context
@@ -90,6 +95,18 @@ struct MarkdownTheme: Equatable {
             .padding(.trailing, insets.right)
             .background(Color(uiColor: card.color), in: .rect(cornerRadius: card.cornerRadius))
             .border(Color(uiColor: card.borderColor), width: card.borderWidth)
+    }
+
+    /// Creates the theme that a ``Markdown`` view uses in an environment.
+    ///
+    /// In a SwiftUI view, read the environment with `@Environment(\.self)` below the modifiers
+    /// that style your rows. In UIKit, start from `EnvironmentValues()` and set the values that
+    /// differ from the defaults, such as `dynamicTypeSize` from the trait collection.
+    ///
+    /// - Parameter environment: The environment of the views that show the documents.
+    @MainActor
+    public init(environment: EnvironmentValues) {
+        self.init(MarkdownStyleInputs(environment))
     }
 
     /// Runs the styles of the environment.

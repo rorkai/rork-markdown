@@ -1,0 +1,176 @@
+public import CoreGraphics
+
+/// One Markdown text and its layout, which a host keeps for a row of its own scroll view.
+///
+/// A document outlives the views that show it, so a host can size its row from the document's
+/// layout before the row appears, and a row that scrolls away and back does not lay the text out
+/// again. A ``Markdown`` view created with ``Markdown/init(_:)`` shows the document.
+///
+/// Give the document the width that its row shows it at. The document lays out on the main actor
+/// what ``layoutIfNeeded(for:)`` asks for and the rest off the main thread, and it calls
+/// ``layoutChangeHandler`` in the run-loop turn that changes its height. A host that resizes the
+/// row in that call never shows the row at a height other than its text's.
+///
+/// ```swift
+/// let document = MarkdownDocument(theme: theme, width: rowWidth, text: message.text)
+/// document.layoutChangeHandler = { [weak self] _ in
+///     self?.resizeRow(of: message)
+/// }
+/// ```
+@_spi(TextEngine) @MainActor public final class MarkdownDocument {
+    /// The parsed text and the layout that shows it.
+    package let reply: ReplyDocument
+
+    /// The theme and the layout style that the document lays out with.
+    private var sharedStyle: SharedLayoutStyle
+
+    /// The text so far, including text that waits for a parse off the main thread.
+    private var currentText: String
+
+    /// Whether ``finish()`` ended the text.
+    public private(set) var isFinished = false
+
+    /// Called in the run-loop turn that changes ``height``, before the next frame can draw the
+    /// new layout.
+    ///
+    /// A change of the text, the theme or the width, and layout work that finishes off the main
+    /// thread, all report here. The document does not call it for a change that leaves the height
+    /// as it was.
+    public var layoutChangeHandler: ((MarkdownLayoutChange) -> Void)? {
+        didSet {
+            observeHeight()
+        }
+    }
+
+    /// Creates a document.
+    ///
+    /// The text stays open for ``append(_:)`` until you call ``finish()``.
+    ///
+    /// - Parameters:
+    ///   - theme: The fonts, colors and spacing of the text.
+    ///   - width: The width in points that the text wraps at.
+    ///   - text: The Markdown text so far.
+    public init(theme: MarkdownTheme, width: CGFloat, text: String = "") {
+        sharedStyle = SharedLayoutStyle.of(theme)
+        reply = ReplyDocument(width: width, style: sharedStyle.style)
+        currentText = text
+        if !text.isEmpty {
+            reply.update(text: text, isComplete: false)
+        }
+    }
+
+    /// The Markdown text so far.
+    ///
+    /// Setting it starts a new text, which stays open until ``finish()``. If the new text starts
+    /// with the old one, the parser reads only what it adds.
+    public var text: String {
+        get { currentText }
+        set {
+            currentText = newValue
+            isFinished = false
+            reply.update(text: newValue, isComplete: false)
+        }
+    }
+
+    /// Adds text to the end of an open text, as a streamed reply grows.
+    ///
+    /// The parser reads only the added text, so an append costs time that grows with the added
+    /// text, not with the document.
+    ///
+    /// - Parameter text: The text to add. Calling this after ``finish()`` is a programming error.
+    public func append(_ text: String) {
+        precondition(!isFinished, "MarkdownDocument takes no text after finish().")
+        currentText += text
+        reply.update(text: currentText, isComplete: false)
+    }
+
+    /// Ends the text, so the document shows what a parse of the whole text gives.
+    ///
+    /// While the text is open, the parser can hold back its end, where later text may change what
+    /// the syntax means.
+    public func finish() {
+        isFinished = true
+        reply.update(text: currentText, isComplete: true)
+    }
+
+    /// The fonts, colors and spacing of the text.
+    ///
+    /// A new theme lays the text out again only if a font or a metric changed.
+    public var theme: MarkdownTheme {
+        get { sharedStyle.theme }
+        set {
+            guard newValue != sharedStyle.theme else {
+                return
+            }
+            sharedStyle = SharedLayoutStyle.of(newValue)
+            reply.layout.setStyle(sharedStyle.style)
+        }
+    }
+
+    /// The width in points that the text wraps at.
+    ///
+    /// A new width lays the whole text out again, and the height reports the new layout through
+    /// ``layoutChangeHandler`` as it arrives.
+    public var width: CGFloat {
+        get { reply.layout.width }
+        set { reply.layout.setWidth(newValue) }
+    }
+
+    /// The height of the laid-out text in points, with estimates for blocks that are not laid out.
+    ///
+    /// Round it up to whole pixels of the display before you give it to a row, as a ``Markdown``
+    /// view rounds its own height.
+    public var height: CGFloat {
+        reply.layout.height
+    }
+
+    /// Whether ``height`` can still change without a change to the text, the theme or the width.
+    ///
+    /// The height is an estimate before the first layout and while blocks wait for layout work
+    /// off the main thread. A long text that a parse off the main thread reads also keeps an
+    /// estimate until the parse ends. Each change of the height reports through
+    /// ``layoutChangeHandler``.
+    public var isHeightEstimated: Bool {
+        reply.layout.isHeightEstimated
+    }
+
+    /// Lays out on the main actor what a rectangle of the document still needs.
+    ///
+    /// Call it before a row first shows the document, with the part of the document that the row
+    /// shows, so the row's first frame has text and its height is exact there. The rest of the
+    /// document lays out off the main thread. A first layout stops after a few milliseconds and
+    /// leaves the rest to that work, so one call cannot stall a frame.
+    ///
+    /// - Parameter visibleRect: The rectangle in the document's coordinates that a row shows.
+    public func layoutIfNeeded(for visibleRect: CGRect) {
+        let visible = visibleRect.minY..<max(visibleRect.minY, visibleRect.maxY)
+        if reply.layout.needsLayout(in: visible) {
+            reply.layout.ensureLayout(in: visible)
+        }
+    }
+
+    /// Connects the layout's height changes to ``layoutChangeHandler``.
+    private func observeHeight() {
+        guard layoutChangeHandler != nil else {
+            reply.layout.onHeightChange = nil
+            return
+        }
+        reply.layout.onHeightChange = { [weak self] oldHeight in
+            guard let self else {
+                return
+            }
+            layoutChangeHandler?(MarkdownLayoutChange(oldHeight: oldHeight, newHeight: height))
+        }
+    }
+}
+
+/// The height of a document before and after a change of its layout.
+///
+/// ``MarkdownDocument/layoutChangeHandler`` receives one for each change of the height.
+@_spi(TextEngine) public struct MarkdownLayoutChange: Sendable, Equatable {
+    /// The height in points before the change.
+    public var oldHeight: CGFloat
+
+    /// The height in points after the change, which ``MarkdownDocument/height`` returns.
+    public var newHeight: CGFloat
+}

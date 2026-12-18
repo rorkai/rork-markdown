@@ -1,0 +1,62 @@
+import Foundation
+@_spi(TextEngine) import RorkMarkdown
+import SwiftUI
+import Testing
+
+@MainActor
+private func makeDocument(text: String) -> MarkdownDocument {
+    MarkdownDocument(
+        theme: MarkdownTheme(environment: EnvironmentValues()),
+        width: LayoutSample.width,
+        text: text
+    )
+}
+
+@MainActor
+@Test("A document reports each change of its height with the height before it")
+func documentReportsHeightChanges() async {
+    let document = makeDocument(text: "# Plan\n\nFirst step")
+    await document.reply.layout.laidOut()
+    let start = document.height
+    var changes: [MarkdownLayoutChange] = []
+    document.layoutChangeHandler = { changes.append($0) }
+
+    document.append("\n\nSecond step, which is long enough to wrap onto a second line of text")
+    document.finish()
+    await document.reply.layout.laidOut()
+    document.width = LayoutSample.width / 2
+    await document.reply.layout.laidOut()
+
+    #expect(changes.count >= 2)
+    #expect(changes.first?.oldHeight == start)
+    #expect(changes.last?.newHeight == document.height)
+    #expect(changes.allSatisfy { $0.oldHeight != $0.newHeight })
+    #expect(zip(changes, changes.dropFirst()).allSatisfy { $0.newHeight == $1.oldHeight })
+}
+
+@MainActor
+@Test("A Markdown view of a document is as tall as the document whatever the environment's font")
+func markdownViewTakesDocumentHeight() async {
+    let document = makeDocument(text: "# Plan\n\nFirst step")
+    await document.reply.layout.laidOut()
+    let host = UIHostingController(rootView: Markdown(document).font(.largeTitle))
+    let proposal = CGSize(width: LayoutSample.width, height: 10_000)
+    let first = host.sizeThatFits(in: proposal).height
+    #expect(first >= document.height && first < document.height + 1)
+
+    document.append("\n\nSecond step")
+    document.finish()
+    await document.reply.layout.laidOut()
+    let grown = host.sizeThatFits(in: proposal).height
+    #expect(grown > first)
+    #expect(grown >= document.height && grown < document.height + 1)
+}
+
+@MainActor
+@Test("A document's height is an estimate until its layout finishes")
+func documentHeightIsEstimatedUntilLaidOut() async {
+    let document = makeDocument(text: "# Plan\n\nFirst step\n\n- One\n- Two")
+    #expect(document.isHeightEstimated)
+    await document.reply.layout.laidOut()
+    #expect(!document.isHeightEstimated)
+}

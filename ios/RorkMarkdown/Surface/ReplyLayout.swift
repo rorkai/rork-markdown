@@ -156,6 +156,25 @@ package final class ReplyLayout {
     /// and clearing it then would stop the visible cell from updating.
     package var onChange: ((_ anchorShift: CGFloat) -> Void)?
 
+    /// Called after a change of ``height``, with the height before it.
+    ///
+    /// The call comes in the run-loop turn that commits the change, after ``onChange``, so a host
+    /// that resizes its row here never shows the row at a height other than the reply's.
+    package var onHeightChange: ((_ oldHeight: CGFloat) -> Void)?
+
+    /// The height that ``onHeightChange`` last reported.
+    private var reportedHeight: CGFloat = 0
+
+    /// Whether ``height`` can still change without a new change to the reply.
+    ///
+    /// The height holds estimates while the text waits for a parse off the main actor and while a
+    /// block has units that are not laid out. Queued layout work and views that a renderer still
+    /// builds for code blocks can change it as well.
+    package var isHeightEstimated: Bool {
+        awaitedText != nil || isLayingOut || !pending.isEmpty || runningCustomBuilds > 0
+            || firstScreenGeneration != nil || entries.contains { $0.estimate > 0 }
+    }
+
     /// The highlighter that colors code blocks, or `nil` to show code in the code style's color.
     ///
     /// The reply calls the highlighter off the main actor each time a line of a code block ends,
@@ -854,6 +873,7 @@ package final class ReplyLayout {
             restack(from: 0)
         }
         invalidateLayout()
+        reportHeightChange()
     }
 
     /// Returns the reply's height at a width that a view's parent proposes.
@@ -2472,6 +2492,17 @@ package final class ReplyLayout {
         }
         anchor += shift
         onChange?(shift)
+        reportHeightChange()
+    }
+
+    /// Calls ``onHeightChange`` if ``height`` differs from the height it last reported.
+    private func reportHeightChange() {
+        guard height != reportedHeight else {
+            return
+        }
+        let oldHeight = reportedHeight
+        reportedHeight = height
+        onHeightChange?(oldHeight)
     }
 }
 
@@ -2708,6 +2739,7 @@ extension ReplyLayout {
         let code = MarkdownCode(text: text, language: custom.language)
         entries[index].custom?.content = .closed(custom.renderer.makeView(code: code))
         onChange?(0)
+        reportHeightChange()
     }
 
     /// Marks the lines of a streaming block from one of them as changed and builds them again.
@@ -2847,6 +2879,7 @@ extension ReplyLayout {
             report(anchorLocation)
         } else {
             onChange?(0)
+            reportHeightChange()
         }
     }
 }

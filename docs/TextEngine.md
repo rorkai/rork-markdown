@@ -518,9 +518,45 @@ Layout runs off the main thread. `layout(for:)` lays out the paragraphs in the v
 
 A result commits on the main actor, and `layoutChangeHandler` reports it in the same run-loop turn as the commit, before the next frame can draw the new lines. A host that applies the new height inside the callback therefore never shows a document at a height other than its content's. `unchangedHeight` is the height of the top part whose lines did not move, so a host can keep the reader's place inside a document many screens tall. `editedRange` and `changeInLength` describe the change to the rendered text the way `NSTextStorage` does, in UTF-16 code units. `editedRange` is the range of the new text, so the text it replaced was `NSRange(location: editedRange.location, length: editedRange.length - changeInLength)` of the old text. Replacing {1, 3} with one character reports an `editedRange` of {1, 1} and a `changeInLength` of `-2`, so the replaced range was {1, 3} (macOS 27.0.1, 2026-12-15). A host moves a position in the old text against that replaced range. A position before it, or at its start, stays where it is. A position after it, or at its end, moves by `changeInLength`. A position inside it moves into `editedRange` at the same distance from the start, no further than its end. When the replaced range is empty, as for an insertion, its start and end are one offset, and the position's affinity decides. An upstream position stays before the inserted text, and a downstream one moves after it. After that, every position that falls inside a cluster of the new text moves back to the cluster's start, insertions included, and every position inside a formula moves back to the formula's start, apart from the end of a selection that is not empty, which moves on to the formula's end. Appending U+1F1F5 to U+1F1EF reports an `editedRange` of {2, 2} and a `changeInLength` of 2, and the two characters become one flag from 0 to 4 (macOS 27.0.1, 2026-12-16). An upstream position at 2 stays at 2, which is inside the flag, so it moves back to 0. A result computed for an older input never commits over a newer one.
 
+The part of this type that sizes rows exists now as SPI. `@_spi(TextEngine) import RorkMarkdown` gives `MarkdownDocument` with its initializer, `text`, `theme`, `width`, `isFinished`, `append(_:)`, `finish()`, `layoutIfNeeded(for:)`, `height`, `isHeightEstimated` and `layoutChangeHandler`. It also gives `MarkdownTheme` with `init(environment:)`, and `Markdown(_:)`, which shows a document. Until the geometry arrives, `MarkdownLayoutChange` holds only `oldHeight` and `newHeight`. `layout(for:)`, `attachments` and `discardContentIfPossible()` arrive with the renderer. The type lives in `ios/RorkMarkdown/Embedding/MarkdownDocument.swift`, and the geometry queries below extend it there.
+
 `discardContentIfPossible()` drops the display lists of a document far from the visible area and keeps its height, so the host's positions stay stable, as `NSDiscardableContent` drops content that it can build again. The host calls `layout(for:)` before the document scrolls back, as a collection view prefetches its cells. A frame that reaches the document before that job finishes calls `layoutIfNeeded(for:)`.
 
 `attachments` gives the frame of each code card, each view in which a formula scrolls and each of the app's own views, in the document's coordinates, so the host can place them. The library makes the view for a code card, which takes the card's sideways scroll and holds its controls, while the surface's layer draws the card, as [Code blocks](#code-blocks) describes. An attachment also reports the card's sideways offset, which the geometry queries apply to the card's text.
+
+### Sizing rows
+
+A host sizes each row from its document's `height`, so no cell measures itself while it enters. A collection view of cells that size themselves ran 7 to 14 self-sizing passes in a frame where a cell entered, and those passes held up to 9.4 ms of the frame, as [Strips](#strips) describes.
+
+In UIKit, keep one document for each message in the data that outlives the cells. Create it with the row's width and a theme that `MarkdownTheme(environment:)` builds from an `EnvironmentValues()` with the trait collection's Dynamic Type size and Bold Text setting. A `UICollectionViewFlowLayout` asks its delegate for each row's size, so return the document's height there, rounded up to whole pixels as the surface rounds its own height. Each cell places its view by frame with an autoresizing mask, so Auto Layout adds no pass.
+
+```swift
+func collectionView(
+    _ collectionView: UICollectionView,
+    layout collectionViewLayout: UICollectionViewLayout,
+    sizeForItemAt indexPath: IndexPath
+) -> CGSize {
+    let scale = collectionView.traitCollection.displayScale
+    let height = documents[indexPath.item].height
+    return CGSize(width: rowWidth, height: (height * scale).rounded(.up) / scale)
+}
+```
+
+Set each document's `layoutChangeHandler` to invalidate the row sizes. The handler runs on the main actor in the run-loop turn that changes the height, and UIKit lays out the collection view in the same UI update that draws the new text, so the row never shows a height other than its text's. A height change smaller than a pixel needs no invalidation.
+
+```swift
+document.layoutChangeHandler = { [weak collectionView] _ in
+    let context = UICollectionViewFlowLayoutInvalidationContext()
+    context.invalidateFlowLayoutDelegateMetrics = true
+    collectionView?.collectionViewLayout.invalidateLayout(with: context)
+}
+```
+
+While `isHeightEstimated` is true, the height can still change without a change of the text, the theme or the width. Every such change reaches the handler too, so a host needs no other check. To give a row text and an exact height in its first frame, call `layoutIfNeeded(for:)` with the part of the document that the row shows before it appears, for example in `collectionView(_:prefetchItemsAt:)`. When the traits change, set each document's `theme` to the theme of the new traits, and when the rows change width, set `width`. Both report the new heights through the handler.
+
+In SwiftUI, keep the documents in the model, not in the rows, and show each one with `Markdown(_:)`. Build the theme with `MarkdownTheme(environment:)` from `@Environment(\.self)`, read below the modifiers that style the rows, and set it on the documents when it changes. A lazy stack or a `List` takes the row's height from the view, which reports the document's height and follows its changes. A row that scrolls back in then has its height at once and lays nothing out again.
+
+The benchmark sizes its rows this way. Its counts of rows shown at a height other than their text's are in [Testing.md](Testing.md#benchmarks), and its runs on the phone are in [TextEngineMeasurements.md](TextEngineMeasurements.md#presentations-on-the-phone).
 
 ### Drawing
 
