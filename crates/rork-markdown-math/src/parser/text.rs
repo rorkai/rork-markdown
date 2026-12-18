@@ -103,10 +103,8 @@ impl Parser<'_> {
         while self.peek().is_some_and(|next| next.is_ascii_alphabetic()) {
             self.bump();
         }
-        let name = self
-            .source
-            .get(start + 1..self.position)
-            .unwrap_or_default();
+        let end = self.position;
+        let name = self.source.get(start + 1..end).unwrap_or_default();
         while matches!(self.peek(), Some(' ' | '\t' | '\n' | '\r')) {
             self.bump();
         }
@@ -157,7 +155,7 @@ impl Parser<'_> {
             "copyright" => "©",
             "pounds" => "£",
             _ => {
-                text.runs.push(TextRun::Undefined(start..self.position));
+                text.runs.push(TextRun::Undefined(start..end));
                 return;
             }
         };

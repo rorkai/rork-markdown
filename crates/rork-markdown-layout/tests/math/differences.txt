@@ -1122,3 +1122,35 @@ $\begin{cases} \begin{matrix} a \\[0.5em] b \end{matrix} & x \end{cases}$	x of g
 $\begin{cases} \begin{matrix} a \\[0.5em] b \end{matrix} & x \end{cases}$	x of glyph 3	+0.0025	italic correction
 $\begin{cases} \begin{matrix} a \\[0.5em] b \end{matrix} & x \end{cases}$	top of glyph 0	+0.2400	delimiter size
 $\begin{cases} \begin{matrix} a \\[0.5em] b \end{matrix} & x \end{cases}$	bottom of glyph 0	-0.2400	delimiter size
+$x \text{ if } y$	width	+0.0700	italic correction, no-break space
+$x \text{ if } y$	x of glyph 1	+0.0100	italic correction
+$x \text{ if } y$	x of glyph 3	+0.0450	no-break space
+$$f(x) = 0 \text{ when } x < 0$$	width	+0.0399	italic correction
+$$f(x) = 0 \text{ when } x < 0$$	x of glyph 1	+0.0200	italic correction
+$$f(x) = 0 \text{ when } x < 0$$	x of glyph 3	+0.0100	italic correction
+$$f(x) = 0 \text{ when } x < 0$$	x of glyph 11	+0.0100	italic correction
+$x^{\text{max}}$	width	+0.0100	italic correction
+$x^{\text{max}}$	x of glyph 1	+0.0100	italic correction
+$x^{y^{\text{max}}}$	width	+0.1715	italic correction, script alternates, text size
+$x^{y^{\text{max}}}$	x of glyph 1	+0.0100	italic correction
+$x^{y^{\text{max}}}$	x of glyph 2	+0.0763	italic correction, script alternates
+$x^{y^{\text{max}}}$	size of glyph 2	+0.0477	text size
+$x^{y^{\text{max}}}$	x of glyph 3	+0.0407	text size
+$x^{y^{\text{max}}}$	size of glyph 3	+0.0477	text size
+$x^{y^{\text{max}}}$	x of glyph 4	+0.0231	text size
+$x^{y^{\text{max}}}$	size of glyph 4	+0.0477	text size
+$x^{y^{\text{max}}}$	top of glyph 1	-0.0259	script alternates
+$x^{y^{\text{max}}}$	top of glyph 2	+0.0622	text size
+$x^{y^{\text{max}}}$	bottom of glyph 2	+0.0858	text size
+$\text{area $= \pi r^2$ here}$	width	+0.0203	script alternates
+$\text{area $= \pi r^2$ here}$	x of glyph 8	+0.0203	script alternates
+$\text{area $= \pi r^2$ here}$	top of glyph 7	-0.0189	script alternates
+$x^{y^{\mathrm{max}}}$	width	+0.4075	italic correction, script alternates
+$x^{y^{\mathrm{max}}}$	x of glyph 1	+0.0100	italic correction
+$x^{y^{\mathrm{max}}}$	x of glyph 2	+0.0763	italic correction, script alternates
+$x^{y^{\mathrm{max}}}$	x of glyph 3	+0.1232	script alternates
+$x^{y^{\mathrm{max}}}$	x of glyph 4	+0.0863	script alternates
+$x^{y^{\mathrm{max}}}$	top of glyph 1	-0.0259	script alternates
+$x^{y^{\mathrm{max}}}$	top of glyph 2	-0.0424	script alternates
+$x^{y^{\mathrm{max}}}$	top of glyph 3	-0.0424	script alternates
+$x^{y^{\mathrm{max}}}$	top of glyph 4	-0.0407	script alternates

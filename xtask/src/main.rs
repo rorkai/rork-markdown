@@ -61,9 +61,9 @@ Commands:
                             or --case to choose the cases, and --output with a directory for the
                             failing case.
   fuzz-math                 Read seeded random TeX with the math crate, lay it out with the math
-                            font that --font names, and check that neither panics, that the
-                            crate's limits hold and that each layout is finite. It takes the
-                            options of fuzz apart from --spec.
+                            font that --font names and the text fonts, and check that neither
+                            panics, that the crate's limits hold and that each layout is finite.
+                            It takes the options of fuzz apart from --spec.
   tables <categories> <case-folding> <entities> <grapheme-breaks>
                             Write the core's character tables from DerivedGeneralCategory.txt,
                             CaseFolding.txt and GraphemeBreakProperty.txt of the Unicode
@@ -81,15 +81,15 @@ Commands:
                             math-tables does after it downloads the pinned data.
   math-references <formulas> <browser> [browser arguments...]
                             Render the formulas of a list as the math crate's MathML in a
-                            browser with the math font that --font names, and write where the
-                            browser draws each glyph to the file that --output names, as make
-                            math-references does. The browser starts with the page's URL after
-                            its arguments.
+                            browser with the math font that --font names and the text fonts,
+                            and write where the browser draws each glyph to the file that
+                            --output names, as make math-references does. The browser starts
+                            with the page's URL after its arguments.
   math-svg <formulas> <references>
                             Draw the math module's layout of the formulas of a list with the
-                            math font that --font names, over where the reference file of make
-                            math-references places each glyph, as an SVG image in the file that
-                            --output names.
+                            math font that --font names and the text fonts, over where the
+                            reference file of make math-references places each glyph, as an SVG
+                            image in the file that --output names.
   notices <notice>          Write the notice file to the file that --output names, keeping the
                             part of <notice> that is written by hand and adding the license
                             files of every crate that the C library compiles in, as make
@@ -97,7 +97,12 @@ Commands:
 
 Options:
   --root <directory>        Read file contents from this directory instead of the working
-                            tree. The pre-commit hook passes a snapshot of the index.";
+                            tree. The pre-commit hook passes a snapshot of the index.
+  --text-font <font>, --bold-text-font <font>, --italic-text-font <font>,
+  --bold-italic-text-font <font>
+                            Set the text of formulas in these OpenType files, at nine tenths of
+                            the formula's size, for fuzz-math, math-references and math-svg.
+                            Text in a style that no option names takes the math font.";
 
 struct Arguments {
     command: String,
@@ -124,6 +129,10 @@ impl Arguments {
                     | "--spec"
                     | "--output"
                     | "--font"
+                    | "--text-font"
+                    | "--bold-text-font"
+                    | "--italic-text-font"
+                    | "--bold-italic-text-font"
             ) {
                 options.insert(argument, arguments.next()?);
             } else {

@@ -515,7 +515,7 @@ impl Typesetter {
 
     /// Lays out a paragraph with the fonts of `fallback`, and empties `line_groups` after an
     /// error.
-    fn lay_out_runs(
+    pub(crate) fn lay_out_runs(
         &mut self,
         text: &str,
         runs: &[StyleRun],
@@ -531,6 +531,37 @@ impl Typesetter {
             line_groups.clear();
         }
         laid_out
+    }
+
+    /// Gives each grapheme cluster of `text` that two of `runs` share the font and style of its
+    /// first character, by moving each run's end to the end of its last cluster, and drops the
+    /// runs left empty.
+    ///
+    /// `runs` cover `text` in order without gaps.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::TextTooLong`] when `text` is 4 GiB or longer.
+    pub(crate) fn align_runs_to_clusters(
+        &mut self,
+        text: &str,
+        runs: &mut Vec<StyleRun>,
+    ) -> Result<(), Error> {
+        let length = u32::try_from(text.len()).map_err(|_| Error::TextTooLong)?;
+        self.analyzer
+            .analyze(text, None, &mut self.analysis)
+            .map_err(|_| Error::TextTooLong)?;
+        let mut start = 0;
+        runs.retain_mut(|run| {
+            let mut end = run.range.end.max(start);
+            while end < length && !self.analysis.is_grapheme_boundary(end) {
+                end += 1;
+            }
+            run.range = start..end;
+            start = end;
+            !run.range.is_empty()
+        });
+        Ok(())
     }
 
     /// Lays out a paragraph whose style runs are `given`, after writing to `runs` the runs with

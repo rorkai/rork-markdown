@@ -8,6 +8,7 @@ mod frames;
 mod limits;
 mod radicals;
 mod stretch;
+mod text;
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -22,8 +23,9 @@ use rork_markdown_math::{
 
 use self::stretch::Fit;
 use super::boxes::{MathBox, PlacedGlyph};
-use super::{Error, FormulaLayout, MathFont, MathGlyph, MathSize, narrow};
-use crate::display_list::WritingDirection;
+use super::{Error, FormulaLayout, GlyphFont, MathFont, MathGlyph, MathSize, TextFonts, narrow};
+use crate::display_list::{LineGroupContents, WritingDirection};
+use crate::fallback::Fallback;
 use crate::shape::{
     self, FeatureSetting, FontInstance, FontMatrix, SegmentProperties, ShapedGlyph,
 };
@@ -46,11 +48,14 @@ const MAX_ITEMS: usize = 65_536;
 /// script.
 const MATH_SCRIPT: [u8; 4] = *b"Zmth";
 
-/// Typesets a formula at `point_size`, the size of display and text style.
-pub(super) fn typeset(
-    font: &MathFont,
-    formula: &Formula,
+/// Typesets a formula at `point_size`, the size of display and text style, with the text fonts
+/// that `text` names among those of `fallback`.
+pub(super) fn typeset<'a>(
+    font: &'a MathFont,
+    formula: &'a Formula,
     point_size: f64,
+    fallback: Fallback<'a>,
+    text: TextFonts,
 ) -> Result<FormulaLayout, Error> {
     if formula.tag().is_some() {
         return Err(Error::Unsupported(0..formula.source().len()));
@@ -69,6 +74,10 @@ pub(super) fn typeset(
         shaped: Vec::new(),
         texts: HashMap::new(),
         items_left: MAX_ITEMS,
+        fallback,
+        text_fonts: text,
+        paragraphs: crate::typesetter::Typesetter::new(),
+        line_groups: Vec::new(),
     };
     let formula_box = typesetter.items(&formula.list().items, style)?;
     if formula_box.glyphs.len() + formula_box.rules.len() > MAX_ITEMS {
@@ -91,7 +100,7 @@ pub(super) fn typeset(
             layout
                 .glyphs
                 .iter()
-                .flat_map(|glyph| [glyph.x, glyph.y, glyph.advance]),
+                .flat_map(|glyph| [glyph.point_size, glyph.x, glyph.y, glyph.advance]),
         )
         .chain(
             layout
@@ -162,6 +171,15 @@ struct Typesetter<'a> {
     /// How many more boxes, glyphs and rules the formula may produce before its layout passes
     /// [`MAX_ITEMS`].
     items_left: usize,
+    /// The provider whose fonts set the formula's text, with the paragraph's language.
+    fallback: Fallback<'a>,
+    /// The indices of the text fonts among the provider's fonts.
+    text_fonts: TextFonts,
+    /// The typesetter that lays out each stretch of text as a paragraph, which keeps its buffers
+    /// from one stretch to the next.
+    paragraphs: crate::typesetter::Typesetter,
+    /// The display list of the last stretch of text.
+    line_groups: Vec<LineGroupContents>,
 }
 
 /// An OpenType feature that shapes a character of an accent, besides the `ssty` alternate of its
@@ -554,7 +572,7 @@ impl Typesetter<'_> {
             Nucleus::BigDelimiter(big) => self.big_delimiter(*big, range, style),
             Nucleus::Boxed(list) => self.boxed(list),
             Nucleus::Alignment(alignment) => self.alignment(alignment, range, style),
-            Nucleus::Text(_) => Err(Error::Unsupported(range.clone())),
+            Nucleus::Text(text) => self.text_atom(text, range, style),
         }
     }
 
@@ -638,7 +656,8 @@ impl Typesetter<'_> {
             glyphs: vec![PlacedGlyph {
                 glyph: MathGlyph {
                     id,
-                    size,
+                    font: GlyphFont::Math,
+                    point_size: narrow(self.points(size)),
                     x: 0.0,
                     y: 0.0,
                     advance: 0.0,
@@ -790,6 +809,7 @@ impl Typesetter<'_> {
     ) -> Result<MathBox, Error> {
         let count = self.shaped_text(text, size, feature)?.glyphs.len();
         self.produce(count)?;
+        let point_size = narrow(self.points(size));
         let shaped = self.shaped_text(text, size, feature)?;
         let mut run = MathBox {
             width: shaped.width,
@@ -832,7 +852,8 @@ impl Typesetter<'_> {
                 run.glyphs.push(PlacedGlyph {
                     glyph: MathGlyph {
                         id: glyph.id,
-                        size,
+                        font: GlyphFont::Math,
+                        point_size,
                         x: 0.0,
                         y: 0.0,
                         advance: glyph.advance,

@@ -1,6 +1,8 @@
 //! Compares the math module's layout of the formulas in `tests/math/formulas.txt` with where
-//! WebKit draws the math crate's MathML of them in the same font, which `tests/math/webkit.txt`
-//! records and `make math-references` measures.
+//! WebKit draws the math crate's MathML of them in the same fonts, which `tests/math/webkit.txt`
+//! records and `make math-references` measures. The formulas take STIX Two Math, and their text
+//! takes STIX Two Text at nine tenths of the formulas' size, scaled down in scripts as the math
+//! font is.
 //!
 //! The comparison covers these measurements.
 //!
@@ -37,12 +39,34 @@ use read_fonts::model;
 use read_fonts::tables::math::StretchAxis;
 use read_fonts::types::GlyphId;
 use read_fonts::{FontRef, TableProvider as _};
+use rork_markdown_layout::fallback::{FallbackCache, FallbackProvider};
 use rork_markdown_layout::font::{Font, TableData};
-use rork_markdown_layout::math::{Error, FormulaLayout, MathFont, MathGlyph, MathRule, MathSize};
+use rork_markdown_layout::math::{
+    Error, FormulaLayout, GlyphFont, MathFont, MathGlyph, MathRule, TextFonts,
+};
+use rork_markdown_layout::shape::FontInstance;
 use rork_markdown_math::{Formula, Mode};
 
 /// The point size of the layouts, whose em is 1,000 points.
 const POINT_SIZE: f32 = 1000.0;
+
+/// The point size of the text around the formulas as a share of theirs, as the x-heights of the
+/// system font of iOS, 0.526 em, and of STIX Two Math, 0.473 em, make it.
+const TEXT_SCALE: f32 = 0.9;
+
+/// The faces of STIX Two Text that set the formulas' text, in the order of [`TEXT_FONTS`].
+const TEXT_FACES: [&str; 4] = ["Regular", "Bold", "Italic", "BoldItalic"];
+
+/// The faces of STIX Two Text that set each style of text, which leaves sans serif and monospace
+/// text in the regular face.
+const TEXT_FONTS: TextFonts = TextFonts {
+    regular: 0,
+    bold: 1,
+    italic: 2,
+    bold_italic: 3,
+    sans_serif: 0,
+    monospace: 0,
+};
 
 /// The length in ems of a dash of a dashed rule, arydshln's `\dashlinedash` of 4 points.
 const DASH: f64 = 0.4;
@@ -161,6 +185,13 @@ enum Reason {
     /// TeX takes a negative length after `\\` off the space below its row, and CSS padding cannot
     /// be negative, so the MathML takes off no more than the padding under the row.
     NegativePadding,
+    /// The math crate's MathML writes a space at either end of a text as U+00A0, because CSS
+    /// drops a space there, and STIX Two Text kerns `f` before a space and not before U+00A0.
+    NoBreakSpace,
+    /// WebKit sets the text of an `mtext` in scriptscript style at 0.71 of its size in script
+    /// style, where the math font's script sizes and Chromium give 55/70 of it, and raises it
+    /// higher over its nucleus than an `mi` of the same letters (2026-12-18).
+    TextSize,
 }
 
 impl Reason {
@@ -196,6 +227,8 @@ impl Reason {
             "rule corners" => Self::RuleCorners,
             "line skip" => Self::LineSkip,
             "negative padding" => Self::NegativePadding,
+            "no-break space" => Self::NoBreakSpace,
+            "text size" => Self::TextSize,
             _ => return Err(format!("{name:?} names no reason")),
         })
     }
@@ -249,10 +282,11 @@ impl Engine {
             }
             Self::Gecko => Some(glyphs.iter().fold(ink, |(top, bottom), glyph| {
                 let y = f64::from(glyph.y) / f64::from(POINT_SIZE);
-                let size = scale(fonts, glyph.size);
+                let size = scale(glyph);
+                let face = fonts.face(glyph);
                 (
-                    top.min(y - fonts.ascent * size),
-                    bottom.max(y + fonts.descent * size),
+                    top.min(y - face.ascent * size),
+                    bottom.max(y + face.descent * size),
                 )
             })),
             Self::Chromium => None,
@@ -269,15 +303,12 @@ struct Known {
     reasons: Vec<Reason>,
 }
 
-/// The math font in two readings, the module's and one that gives each glyph's ink.
+/// The math font and the text fonts, each in two readings, the module's and one that gives each
+/// glyph's ink.
 struct Fonts {
     math: MathFont,
-    model: model::Font,
-    units_per_em: f64,
-    /// The ascent of the font's horizontal header, in ems.
-    ascent: f64,
-    /// The descent of the font's horizontal header as a positive length, in ems.
-    descent: f64,
+    math_face: Face,
+    text: Vec<Face>,
     /// The glyphs of the radical sign, its vertical variants and the parts of its glyph
     /// assembly.
     radical_signs: HashSet<u16>,
@@ -285,6 +316,38 @@ struct Fonts {
     vertical_parts: HashSet<u16>,
     /// The parts of every horizontal glyph assembly.
     horizontal_parts: HashSet<u16>,
+}
+
+/// A font as read-fonts reads it, for the ink of its glyphs and its metrics.
+struct Face {
+    font: Font,
+    model: model::Font,
+    units_per_em: f64,
+    /// The ascent of the font's horizontal header, in ems.
+    ascent: f64,
+    /// The descent of the font's horizontal header as a positive length, in ems.
+    descent: f64,
+}
+
+impl Fonts {
+    /// Returns the face of the font that draws `glyph`.
+    fn face(&self, glyph: &MathGlyph) -> &Face {
+        match glyph.font {
+            GlyphFont::Math => &self.math_face,
+            GlyphFont::Text(index) => self.text.get(usize::from(index)).unwrap_or(&self.math_face),
+        }
+    }
+
+    /// Lays out `formula` at `point_size`, with its text in STIX Two Text at [`TEXT_SCALE`] of that
+    /// size.
+    fn lay_out(&self, formula: &Formula, point_size: f32) -> Result<FormulaLayout, Error> {
+        let text: Vec<FontInstance> = self
+            .text
+            .iter()
+            .map(|face| FontInstance::with_point_size(face.font.clone(), point_size * TEXT_SCALE))
+            .collect();
+        self.math.lay_out(formula, point_size, &text, TEXT_FONTS)
+    }
 }
 
 /// A glyph that an engine draws, with the x of its origin and its font size, both in ems.
@@ -325,15 +388,17 @@ fn read(name: &str) -> Result<String, String> {
     fs::read_to_string(path).map_err(|error| format!("{name}: {error}"))
 }
 
-/// Returns the path of STIX Two Math, which `make math-font` downloads.
-fn font_path() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../.build/math/stixfonts-v2.13b171/STIXTwoMath-Regular.otf")
+/// Returns the path of a face of STIX Two, such as `Math-Regular`, which `make math-font`
+/// downloads.
+fn font_path(face: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "../../.build/math/stixfonts-v2.13b171/STIXTwo{face}.otf"
+    ))
 }
 
-/// Reads the file of STIX Two Math.
-fn font_file() -> Result<Vec<u8>, String> {
-    let path = font_path();
+/// Reads the file of a face of STIX Two, such as `Math-Regular`.
+fn font_file(face: &str) -> Result<Vec<u8>, String> {
+    let path = font_path(face);
     fs::read(&path).map_err(|error| {
         format!(
             "{} cannot be read, so run make math-font to download it: {error}",
@@ -357,9 +422,9 @@ fn tables(font: &FontRef<'_>) -> HashMap<[u8; 4], TableData> {
         .collect()
 }
 
-/// Reads STIX Two Math.
-fn fonts() -> Result<Fonts, String> {
-    let bytes = font_file()?;
+/// Reads a face of STIX Two, such as `Math-Regular`.
+fn face(name: &str) -> Result<Face, String> {
+    let bytes = font_file(name)?;
     let font = FontRef::new(&bytes).map_err(|error| error.to_string())?;
     let tables = tables(&font);
     let units_per_em = f64::from(
@@ -370,17 +435,31 @@ fn fonts() -> Result<Fonts, String> {
     let header = font.hhea().map_err(|error| error.to_string())?;
     let ascent = f64::from(header.ascender().to_i16()) / units_per_em;
     let descent = -f64::from(header.descender().to_i16()) / units_per_em;
-    let radical_signs = radical_signs(&font)?;
-    let vertical_parts = parts(&font, StretchAxis::Vertical)?;
-    let horizontal_parts = parts(&font, StretchAxis::Horizontal)?;
-    let font = Font::from_tables(move |tag| tables.get(&tag).cloned())
-        .map_err(|error| error.to_string())?;
-    Ok(Fonts {
-        math: MathFont::try_from(font).map_err(|error| error.to_string())?,
-        model: model::Font::new(bytes, 0).ok_or("STIX Two Math cannot be read")?,
+    Ok(Face {
+        font: Font::from_tables(move |tag| tables.get(&tag).cloned())
+            .map_err(|error| error.to_string())?,
+        model: model::Font::new(bytes, 0).ok_or(format!("STIX Two {name} cannot be read"))?,
         units_per_em,
         ascent,
         descent,
+    })
+}
+
+/// Reads STIX Two Math and the faces of STIX Two Text.
+fn fonts() -> Result<Fonts, String> {
+    let bytes = font_file("Math-Regular")?;
+    let font = FontRef::new(&bytes).map_err(|error| error.to_string())?;
+    let radical_signs = radical_signs(&font)?;
+    let vertical_parts = parts(&font, StretchAxis::Vertical)?;
+    let horizontal_parts = parts(&font, StretchAxis::Horizontal)?;
+    let math_face = face("Math-Regular")?;
+    Ok(Fonts {
+        math: MathFont::try_from(math_face.font.clone()).map_err(|error| error.to_string())?,
+        math_face,
+        text: TEXT_FACES
+            .iter()
+            .map(|name| face(&format!("Text-{name}")))
+            .collect::<Result<_, _>>()?,
         radical_signs,
         vertical_parts,
         horizontal_parts,
@@ -457,7 +536,11 @@ fn characters<'g>(fonts: &Fonts, glyphs: &'g [MathGlyph]) -> Vec<&'g [MathGlyph]
             let lined = fonts.horizontal_parts.contains(&glyph.id)
                 && fonts.horizontal_parts.contains(&previous.id)
                 && glyph.y.to_bits() == previous.y.to_bits();
-            glyph.source == previous.source && glyph.size == previous.size && (stacked || lined)
+            glyph.font == GlyphFont::Math
+                && previous.font == GlyphFont::Math
+                && glyph.source == previous.source
+                && glyph.point_size.to_bits() == previous.point_size.to_bits()
+                && (stacked || lined)
         });
         if !joins {
             characters.push(&glyphs[start..index]);
@@ -575,9 +658,9 @@ fn known_differences() -> Result<Vec<Known>, String> {
         .collect()
 }
 
-/// Returns the font size of glyphs of `size` in ems.
-fn scale(fonts: &Fonts, size: MathSize) -> f64 {
-    f64::from(fonts.math.point_size(POINT_SIZE, size)) / f64::from(POINT_SIZE)
+/// Returns the font size of `glyph` in ems.
+fn scale(glyph: &MathGlyph) -> f64 {
+    f64::from(glyph.point_size) / f64::from(POINT_SIZE)
 }
 
 /// Returns the ink of glyphs as its top and bottom in ems, and again with the glyphs' baseline
@@ -590,10 +673,11 @@ fn ink(fonts: &Fonts, glyphs: &[MathGlyph]) -> [(f64, f64); 2] {
     for glyph in glyphs {
         let y = f64::from(glyph.y) / em;
         with_baseline = (with_baseline.0.min(y), with_baseline.1.max(y));
-        let Some(extents) = fonts.model.glyph_metrics().extents(GlyphId::from(glyph.id)) else {
+        let face = fonts.face(glyph);
+        let Some(extents) = face.model.glyph_metrics().extents(GlyphId::from(glyph.id)) else {
             continue;
         };
-        let factor = scale(fonts, glyph.size) / fonts.units_per_em;
+        let factor = scale(glyph) / face.units_per_em;
         let top = y - f64::from(extents.y_bearing) * factor;
         let bottom = y + f64::from(extents.height - extents.y_bearing) * factor;
         ink = (ink.0.min(top), ink.1.max(bottom));
@@ -672,7 +756,7 @@ fn differences(
     let glyphs: Vec<MathGlyph> = layout
         .glyphs
         .iter()
-        .filter(|glyph| !fonts.radical_signs.contains(&glyph.id))
+        .filter(|glyph| glyph.font != GlyphFont::Math || !fonts.radical_signs.contains(&glyph.id))
         .cloned()
         .collect();
     let characters = characters(fonts, &glyphs);
@@ -715,11 +799,7 @@ fn differences(
             x - previous.0,
             theirs.x - previous.1,
         );
-        compare(
-            format!("size of glyph {index}"),
-            scale(fonts, glyph.size),
-            theirs.size,
-        );
+        compare(format!("size of glyph {index}"), scale(glyph), theirs.size);
         previous = (x, theirs.x);
     }
     for (index, (ours, theirs)) in rules.into_iter().zip(&reference.rules).enumerate() {
@@ -817,7 +897,6 @@ fn formulas_match_webkit_apart_from_known_differences() -> Result<(), String> {
         let (mode, tex) = split(line)?;
         let formula = Formula::parse(tex, mode).map_err(|error| error.to_string())?;
         let layout = fonts
-            .math
             .lay_out(&formula, POINT_SIZE)
             .map_err(|error| format!("{line}: {error}"))?;
         let mut measured = Vec::new();
@@ -897,7 +976,7 @@ fn sbix(glyph: u16, glyph_count: u16, png: &[u8]) -> Vec<u8> {
 
 #[test]
 fn a_glyph_whose_image_core_text_cannot_draw_takes_the_ink_of_its_outline() -> Result<(), String> {
-    let bytes = font_file()?;
+    let bytes = font_file("Math-Regular")?;
     let font = FontRef::new(&bytes).map_err(|error| error.to_string())?;
     let glyph_count = font.maxp().map_err(|error| error.to_string())?.num_glyphs();
     let formula =
@@ -907,7 +986,7 @@ fn a_glyph_whose_image_core_text_cannot_draw_takes_the_ink_of_its_outline() -> R
             .map_err(|error| error.to_string())?;
         MathFont::try_from(font)
             .map_err(|error| error.to_string())?
-            .lay_out(&formula, 10.0)
+            .lay_out(&formula, 10.0, &[], TextFonts::default())
             .map_err(|error| error.to_string())
     };
     let outline = lay_out(tables(&font))?;
@@ -939,7 +1018,7 @@ fn every_prefix_of_the_math_corpus_lays_out_or_is_unsupported() -> Result<(), St
             let Ok(formula) = Formula::parse_open(prefix, mode) else {
                 continue;
             };
-            match fonts.math.lay_out(&formula, 16.0) {
+            match fonts.lay_out(&formula, 16.0) {
                 Ok(layout) => {
                     let finite = [layout.width, layout.height, layout.depth]
                         .into_iter()
@@ -970,7 +1049,6 @@ fn glyphs_do_not_depend_on_the_point_size() -> Result<(), String> {
     let fonts = fonts()?;
     let ids = |formula: &Formula, size: f32| {
         fonts
-            .math
             .lay_out(formula, size)
             .map(|layout| {
                 layout
@@ -1012,7 +1090,6 @@ fn rules_that_a_negative_space_empties_draw_nothing() -> Result<(), String> {
     ] {
         let formula = Formula::parse(tex, Mode::Inline).map_err(|error| error.to_string())?;
         let layout = fonts
-            .math
             .lay_out(&formula, 16.0)
             .map_err(|error| error.to_string())?;
         if let Some(rule) = layout.rules.first() {
@@ -1035,7 +1112,6 @@ fn dashed_rules_start_and_end_with_half_a_dash() -> Result<(), String> {
         let tex = format!(r"\begin{{array}}{{c}} \hdashline \mkern{space} \end{{array}}");
         let formula = Formula::parse(&tex, Mode::Inline).map_err(|error| error.to_string())?;
         let layout = fonts
-            .math
             .lay_out(&formula, POINT_SIZE)
             .map_err(|error| error.to_string())?;
         let found: Vec<(f64, f64)> = layout
@@ -1056,7 +1132,6 @@ fn dashed_rules_start_and_end_with_half_a_dash() -> Result<(), String> {
     let tex = r"\begin{array}{c:c} a & b \end{array}";
     let formula = Formula::parse(tex, Mode::Inline).map_err(|error| error.to_string())?;
     let layout = fonts
-        .math
         .lay_out(&formula, POINT_SIZE)
         .map_err(|error| error.to_string())?;
     let found: Vec<(f64, f64)> = layout
@@ -1094,7 +1169,6 @@ fn dashes_do_not_depend_on_the_point_size() -> Result<(), String> {
         let formula = Formula::parse(tex, Mode::Inline).map_err(|error| error.to_string())?;
         for size in (8_u8..=32).map(f32::from) {
             let layout = fonts
-                .math
                 .lay_out(&formula, size)
                 .map_err(|error| error.to_string())?;
             if layout.rules.len() != dashes {
@@ -1114,7 +1188,6 @@ fn the_dashes_of_a_long_rule_stay_apart() -> Result<(), String> {
     let tex = r"\begin{array}{c} \hdashline \kern11003in \end{array}";
     let formula = Formula::parse(tex, Mode::Inline).map_err(|error| error.to_string())?;
     let layout = fonts
-        .math
         .lay_out(&formula, 16.0)
         .map_err(|error| error.to_string())?;
     for pair in layout.rules.windows(2) {
@@ -1132,7 +1205,7 @@ fn hidden_dashes_count_against_the_bound() -> Result<(), String> {
     let fonts = fonts()?;
     let tex = r"\phantom{\begin{array}{c} \hdashline \kern12000in \end{array}}";
     let formula = Formula::parse(tex, Mode::Inline).map_err(|error| error.to_string())?;
-    match fonts.math.lay_out(&formula, 16.0) {
+    match fonts.lay_out(&formula, 16.0) {
         Err(Error::TooLarge) => Ok(()),
         other => Err(format!("{tex} gives {other:?}")),
     }
@@ -1143,7 +1216,7 @@ fn hidden_delimiters_count_against_the_bound() -> Result<(), String> {
     let fonts = fonts()?;
     let tex = r"\phantom{\overrightarrow{\kern6014.4in}\left(\right)}";
     let formula = Formula::parse(tex, Mode::Inline).map_err(|error| error.to_string())?;
-    match fonts.math.lay_out(&formula, 16.0) {
+    match fonts.lay_out(&formula, 16.0) {
         Err(Error::TooLarge) => Ok(()),
         other => Err(format!("{tex} gives {other:?}")),
     }
@@ -1154,7 +1227,7 @@ fn empty_groups_count_against_the_bound() -> Result<(), String> {
     let fonts = fonts()?;
     let tex = format!(r"\overrightarrow{{\kern5800in}}{}", "{}".repeat(4000));
     let formula = Formula::parse(&tex, Mode::Inline).map_err(|error| error.to_string())?;
-    match fonts.math.lay_out(&formula, 16.0) {
+    match fonts.lay_out(&formula, 16.0) {
         Err(Error::TooLarge) => Ok(()),
         other => Err(format!(
             "4,000 empty groups after a long arrow give {other:?}"
@@ -1171,7 +1244,7 @@ fn empty_cells_count_against_the_bound() -> Result<(), String> {
         r"&&&&&\\".repeat(1023)
     );
     let formula = Formula::parse(&tex, Mode::Display).map_err(|error| error.to_string())?;
-    match fonts.math.lay_out(&formula, 16.0) {
+    match fonts.lay_out(&formula, 16.0) {
         Err(Error::TooLarge) => Ok(()),
         other => Err(format!(
             "1,023 rows of six empty cells after 64 rules give {other:?}"
@@ -1188,7 +1261,6 @@ fn vertical_boxes_are_never_narrower_than_nothing() -> Result<(), String> {
     ] {
         let formula = Formula::parse(tex, Mode::Inline).map_err(|error| error.to_string())?;
         let layout = fonts
-            .math
             .lay_out(&formula, 16.0)
             .map_err(|error| format!("{tex} gives {error}"))?;
         if layout.width < 0.0 || layout.rules.len() != rules {
@@ -1196,4 +1268,103 @@ fn vertical_boxes_are_never_narrower_than_nothing() -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// A provider whose fallback font for every cluster is the second of its fonts.
+struct SecondFont(Vec<FontInstance>);
+
+impl FallbackProvider for SecondFont {
+    fn fonts(&self) -> &[FontInstance] {
+        &self.0
+    }
+
+    fn fallback_font(&mut self, _: u16, _: Option<&str>, _: &str) -> Option<u16> {
+        Some(1)
+    }
+
+    fn cascade_font(&mut self, _: u16, _: Option<&str>, _: usize) -> Option<u16> {
+        None
+    }
+}
+
+#[test]
+fn a_mark_that_starts_bold_text_takes_the_font_of_its_letter() -> Result<(), String> {
+    let fonts = fonts()?;
+    let formula = Formula::parse("\\text{e\\textbf{\u{301}x}}", Mode::Inline)
+        .map_err(|error| error.to_string())?;
+    let layout = fonts
+        .lay_out(&formula, POINT_SIZE)
+        .map_err(|error| error.to_string())?;
+    let text: Vec<GlyphFont> = layout.glyphs.iter().map(|glyph| glyph.font).collect();
+    let regular = GlyphFont::Text(TEXT_FONTS.regular);
+    let bold = GlyphFont::Text(TEXT_FONTS.bold);
+    if text.split_last().is_some_and(|(last, accented)| {
+        *last == bold && !accented.is_empty() && accented.iter().all(|font| *font == regular)
+    }) {
+        Ok(())
+    } else {
+        Err(format!("the text takes {text:?}"))
+    }
+}
+
+#[test]
+fn right_to_left_text_keeps_its_glyphs_in_the_order_of_its_styles() -> Result<(), String> {
+    let fonts = fonts()?;
+    let formula =
+        Formula::parse("\\text{א\\textbf{ב}}", Mode::Inline).map_err(|error| error.to_string())?;
+    let layout = fonts
+        .lay_out(&formula, POINT_SIZE)
+        .map_err(|error| error.to_string())?;
+    let text: Vec<GlyphFont> = layout.glyphs.iter().map(|glyph| glyph.font).collect();
+    let styles = [
+        GlyphFont::Text(TEXT_FONTS.regular),
+        GlyphFont::Text(TEXT_FONTS.bold),
+    ];
+    let bold_is_left = layout
+        .glyphs
+        .first()
+        .zip(layout.glyphs.last())
+        .is_some_and(|(regular, bold)| bold.x < regular.x);
+    if text == styles && bold_is_left {
+        Ok(())
+    } else {
+        Err(format!(
+            "the text takes {text:?}, bold on the left: {bold_is_left}"
+        ))
+    }
+}
+
+#[test]
+fn text_in_a_script_falls_back_at_the_script_size() -> Result<(), String> {
+    let fonts = fonts()?;
+    let regular = fonts.text.first().ok_or("STIX Two Text is missing")?;
+    let mut provider = SecondFont(vec![
+        FontInstance::with_point_size(regular.font.clone(), 9.0),
+        FontInstance::with_point_size(fonts.math_face.font.clone(), 9.0),
+    ]);
+    let formula = Formula::parse("x^{\\text{a\u{1D400}}}", Mode::Inline)
+        .map_err(|error| error.to_string())?;
+    let layout = fonts
+        .math
+        .lay_out_with_fallback(
+            &formula,
+            10.0,
+            &mut provider,
+            &FallbackCache::new(),
+            TextFonts::default(),
+            None,
+        )
+        .map_err(|error| error.to_string())?;
+    let text: Vec<(GlyphFont, f32)> = layout
+        .glyphs
+        .iter()
+        .skip(1)
+        .map(|glyph| (glyph.font, glyph.point_size))
+        .collect();
+    let size = 9.0 * 0.7;
+    if text == [(GlyphFont::Text(0), size), (GlyphFont::Text(1), size)] {
+        Ok(())
+    } else {
+        Err(format!("the text of the superscript takes {text:?}"))
+    }
 }

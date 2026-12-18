@@ -4,12 +4,12 @@
 //! [`MathFont`] reads a math font's OpenType `MATH` table once when it converts from a
 //! [`Font`], and [`MathFont::lay_out`] typesets one [`Formula`] at a point size into a
 //! [`FormulaLayout`]. The table supplies the font parameters that TeX reads from its math fonts,
-//! the italic corrections and the larger variants of operators. Each glyph sits at one of three
-//! sizes, which [`MathSize`] names, so a renderer draws it with the math font's instance at that
-//! size, whose point size [`MathFont::point_size`] gives. The script sizes come from the table's
-//! `ScriptPercentScaleDown` and `ScriptScriptPercentScaleDown` and stop at the scriptscript size,
-//! as TeX's do. Script style shapes with the first alternates of the font's `ssty` feature and
-//! scriptscript style with the second, as `XeTeX` with unicode-math does.
+//! the italic corrections and the larger variants of operators. Each glyph names its font and its
+//! point size, so a renderer draws it with that font's instance at that size. A glyph of the math
+//! font sits at the size of text, script or scriptscript style. The script sizes come from the
+//! table's `ScriptPercentScaleDown` and `ScriptScriptPercentScaleDown` and stop at the
+//! scriptscript size, as TeX's do. Script style shapes with the first alternates of the font's
+//! `ssty` feature and scriptscript style with the second, as `XeTeX` with unicode-math does.
 //!
 //! The space between two atoms is TeX's table in chapter 18 of The `TeXbook`, which
 //! [`Class::spacing`](rork_markdown_math::Class::spacing) gives, at the size of the second atom. A
@@ -88,12 +88,25 @@
 //! has that cell. `\boxed` sets its subformula in display style inside a frame of `\fboxrule`
 //! at `\fboxsep` from it, as amsmath's `\fbox` draws it.
 //!
+//! The text of `\text` and its relatives takes the fonts of the paragraph around the formula,
+//! which [`TextFonts`] names, so it reads like the words around it. Each stretch of the text
+//! between the formulas inside it lays out as a paragraph of its own on one line, as the
+//! [`Typesetter`](crate::typesetter::Typesetter) lays out text, so it shapes and falls back as
+//! that text does and takes its direction from its first strong character. A grapheme cluster
+//! that two styles share, such as a mark at the start of `\textbf`, takes the font of its first
+//! character. The text sits at the paragraph's point size, scaled down in a script as the math
+//! font is, as TeX sets `\text`. Its box is as tall and as deep as its ink, as TeX's `\hbox` of
+//! the text is, and its spaces take their advance and no glyph. A formula inside the text, between
+//! dollar signs, sets in text style, or in the style of the text when that is smaller, as
+//! amsmath's `\text` starts a formula of its own at the size of its text.
+//!
 //! [`MathFont::lay_out`] returns [`Error::Unsupported`] for a formula that holds something that
 //! the module does not typeset yet.
 //!
 //! - An extensible arrow whose labels are wider than its glyph when the font cannot grow the
 //!   glyph, as STIX Two Math cannot grow the equals sign of `\xlongequal{n}`
-//! - Text and tags
+//! - Tags
+//! - Text that holds a character that ends a line, such as U+2028
 //! - A character that the math font lacks, which needs fallback to other fonts
 
 mod boxes;
@@ -105,14 +118,16 @@ use std::ops::Range;
 
 use rork_markdown_math::Formula;
 
+use crate::fallback::{Fallback, FallbackCache, FallbackProvider, FixedFonts};
 use crate::font::Font;
-use crate::shape;
+use crate::shape::{self, FontInstance};
+use crate::typesetter;
 
 pub use parameters::MathFont;
 
-/// The size of a math glyph, which names the instance of the math font that draws it.
+/// The size of a glyph of the math font, which follows the style.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum MathSize {
+enum MathSize {
     /// The size of display and text style, which is the point size that
     /// [`MathFont::lay_out`] takes.
     #[default]
@@ -149,10 +164,12 @@ pub struct FormulaLayout {
 /// A glyph of a typeset formula.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MathGlyph {
-    /// The glyph id in the math font.
+    /// The glyph id in its font.
     pub id: u16,
-    /// The size of the instance of the math font that draws the glyph.
-    pub size: MathSize,
+    /// The font that draws the glyph.
+    pub font: GlyphFont,
+    /// The size in points of the font's instance that draws the glyph.
+    pub point_size: f32,
     /// The x of the glyph's origin from the left edge of the formula's box.
     pub x: f32,
     /// The y of the glyph's origin below the formula's baseline, which is negative above it.
@@ -164,6 +181,41 @@ pub struct MathGlyph {
     pub error: bool,
     /// The range of the formula's source, in bytes, of the item that the glyph shows.
     pub source: Range<usize>,
+}
+
+/// The font that draws a [`MathGlyph`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum GlyphFont {
+    /// The math font.
+    #[default]
+    Math,
+    /// The font instance at this index of the fonts that set the formula's text, which
+    /// [`MathFont::lay_out`] takes or the provider of [`MathFont::lay_out_with_fallback`] holds.
+    /// The glyph's point size is smaller than the instance's in a script.
+    Text(u16),
+}
+
+/// The fonts of the paragraph around a formula that set the formula's text, by their indices
+/// among the font instances that [`MathFont::lay_out`] takes or the provider of
+/// [`MathFont::lay_out_with_fallback`] holds.
+///
+/// Each instance is at the paragraph's point size and has the paragraph's shaping features. The
+/// text of a script shapes with a copy of the instance at the smaller size, which keeps the
+/// instance's point on the variation axes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct TextFonts {
+    /// The font of upright text, which `\text`, `\textrm` and `\mbox` take.
+    pub regular: u16,
+    /// The font of `\textbf`.
+    pub bold: u16,
+    /// The font of `\textit` and `\emph`.
+    pub italic: u16,
+    /// The font of `\textbf` inside `\textit`, and of `\textit` inside `\textbf`.
+    pub bold_italic: u16,
+    /// The font of `\textsf`.
+    pub sans_serif: u16,
+    /// The font of `\texttt`.
+    pub monospace: u16,
 }
 
 /// A rule of a typeset formula, such as a fraction bar, the bar of a radical or a side of a frame,
@@ -202,6 +254,10 @@ pub enum Error {
     /// and those that the typesetter tries and drops, such as an accent's mark that the font
     /// cannot grow.
     TooLarge,
+    /// The text fonts could not lay out the formula's text, as
+    /// [`Typesetter::lay_out`](crate::typesetter::Typesetter::lay_out) describes, such as when
+    /// [`TextFonts`] names a font that is missing.
+    Text(typesetter::Error),
 }
 
 impl fmt::Display for Error {
@@ -217,6 +273,12 @@ impl fmt::Display for Error {
             Self::Shaping(error) => write!(formatter, "the math font cannot shape text: {error}"),
             Self::TooLarge => formatter
                 .write_str("typesetting would produce more than 65,536 boxes, glyphs and rules"),
+            Self::Text(error) => {
+                write!(
+                    formatter,
+                    "the text fonts cannot lay out the formula's text: {error}"
+                )
+            }
         }
     }
 }
@@ -225,6 +287,7 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Shaping(error) => Some(error),
+            Self::Text(error) => Some(error),
             _ => None,
         }
     }
@@ -254,32 +317,76 @@ impl TryFrom<Font> for MathFont {
 }
 
 impl MathFont {
-    /// Returns the point size of the instance of the math font that draws glyphs of `size`, for
-    /// formulas that [`MathFont::lay_out`] typesets at `point_size`.
-    #[must_use]
-    pub fn point_size(&self, point_size: f32, size: MathSize) -> f32 {
-        narrow(self.scale_down(size) * f64::from(point_size))
-    }
-
     /// Typesets `formula` with its text style at `point_size`, which is the size of display and
-    /// text style.
+    /// text style, and sets its text with the fonts among `fonts` that `text` names.
     ///
     /// A display formula starts in display style and an inline one in text style. An empty
-    /// formula gives an empty box.
+    /// formula gives an empty box. Each character of the formula's text keeps the font that
+    /// `text` gives its style, as [`Typesetter::lay_out`](crate::typesetter::Typesetter::lay_out)
+    /// keeps the font of a style run.
     ///
     /// # Errors
     ///
     /// Returns [`Error::InvalidPointSize`] when `point_size` is negative or not finite, or a
     /// length of the layout overflows `f32`,
     /// [`Error::Unsupported`] when the formula holds an item that this module does not typeset
-    /// yet, [`Error::Shaping`] when the math font cannot shape one of its characters, and
+    /// yet, [`Error::Shaping`] when the math font cannot shape one of its characters,
     /// [`Error::TooLarge`] when typesetting would produce more than 65,536 boxes, glyphs and
-    /// rules.
-    pub fn lay_out(&self, formula: &Formula, point_size: f32) -> Result<FormulaLayout, Error> {
+    /// rules, and [`Error::Text`] when the text fonts cannot lay out the formula's text.
+    pub fn lay_out(
+        &self,
+        formula: &Formula,
+        point_size: f32,
+        fonts: &[FontInstance],
+        text: TextFonts,
+    ) -> Result<FormulaLayout, Error> {
+        let mut fonts = FixedFonts(fonts);
+        let fallback = Fallback {
+            provider: &mut fonts,
+            cache: None,
+            language: None,
+        };
+        self.lay_out_text(formula, point_size, fallback, text)
+    }
+
+    /// Typesets `formula` as [`Self::lay_out`] does, but gives each grapheme cluster of its text
+    /// that the font of its style cannot show a font that `provider` picks, as
+    /// [`Typesetter::lay_out_with_fallback`](crate::typesetter::Typesetter::lay_out_with_fallback)
+    /// does for a paragraph with `cache`. `language` is the paragraph's language as a BCP 47 tag,
+    /// such as `"ja"`, or `None` when it is not known, which fallback gives to `provider`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::lay_out`], for the fonts that the clusters of the text took.
+    pub fn lay_out_with_fallback(
+        &self,
+        formula: &Formula,
+        point_size: f32,
+        provider: &mut dyn FallbackProvider,
+        cache: &FallbackCache,
+        text: TextFonts,
+        language: Option<&str>,
+    ) -> Result<FormulaLayout, Error> {
+        let fallback = Fallback {
+            provider,
+            cache: Some(cache),
+            language,
+        };
+        self.lay_out_text(formula, point_size, fallback, text)
+    }
+
+    /// Typesets `formula` with the fonts of `fallback`, which set its text.
+    fn lay_out_text<'a>(
+        &'a self,
+        formula: &'a Formula,
+        point_size: f32,
+        fallback: Fallback<'a>,
+        text: TextFonts,
+    ) -> Result<FormulaLayout, Error> {
         if !point_size.is_finite() || point_size < 0.0 {
             return Err(Error::InvalidPointSize);
         }
-        typeset::typeset(self, formula, f64::from(point_size))
+        typeset::typeset(self, formula, f64::from(point_size), fallback, text)
     }
 }
 
