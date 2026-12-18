@@ -368,7 +368,9 @@ impl std::error::Error for Error {}
 /// U+200D, which Core Text leaves in place. When shaping decomposes the mark, as it does U+0340
 /// before another mark, the cluster moves until the decomposed glyph's ink starts at the pen, and
 /// the advance grows by the ink of the glyph that the font maps the mark to, which Core Text draws.
-/// A mark whose ink starts at or right of its origin does not move.
+/// Core Text draws the decomposition instead when the mark is nonspacing and that glyph has an
+/// advance, as Kailasa's glyph for U+0F75 has, and the advance then grows by the ink of the first
+/// glyph of the decomposition. A mark whose ink starts at or right of its origin does not move.
 ///
 /// In a range of Thai, Lao, Khmer or one of the nine Indic scripts from Devanagari to Malayalam,
 /// no mark moves whatever its own script, as in Core Text. That holds only in a font without a
@@ -1141,8 +1143,7 @@ fn is_visible(font: &Font, character: char) -> bool {
 /// ink of the glyph that the font maps the mark to would reach left of the cluster's start without
 /// the offset that shaping gave the mark's glyph. In a left-to-right range, `direction`, of a
 /// script that [`right_to_left_script`] accepts, `script`, the glyphs first go back in the text's
-/// order, as [`put_in_text_order`] describes, and nothing moves when they cannot. `reversed` says
-/// that shaping reversed them.
+/// order, as [`put_in_text_order`] describes. `reversed` says that shaping reversed them.
 ///
 /// The glyphs move by the reach of the glyph that shaping drew, less the advances of the glyphs
 /// before it and less its offset, such as from attaching it to another mark. The cluster's last
@@ -1244,8 +1245,8 @@ fn place_leading_mark(
         return;
     }
     let text_order = direction == WritingDirection::LeftToRight && right_to_left_script(script);
-    if text_order && !put_in_text_order(cluster, &nominal, reversed) {
-        return;
+    if text_order {
+        put_in_text_order(cluster, &nominal, reversed);
     }
     let reversed = reversed && !text_order;
     let found = if reversed {
@@ -1344,39 +1345,47 @@ fn draws_decomposition(font: &Font, mark: char, decomposed: &[u16]) -> bool {
 }
 
 /// Puts the glyphs of `cluster` in the text's order, in which Core Text draws a cluster of a
-/// right-to-left script in a left-to-right line, and returns whether it could. Shaping sorts the
-/// marks by combining class, and it reverses the glyphs when `reversed` says so, so reversing them
-/// again would keep that sorting. Instead, the glyphs that [`nominal_glyphs`] gives the characters
-/// of the cluster's text, `nominal`, go in the order of those characters, and the copies of a glyph
-/// keep the order of shaping. In Arial Unicode MS at 17 points, Core Text draws U+05B0 after U+0300
-/// at 6.26 points, where it draws the moved grave accent, and U+06ED after U+06DB past the advance
-/// of U+06DB, at 6.34 points. The glyphs stay as they are when one of them belongs to no character,
-/// as when the font's substitutions joined two marks. U+064B and U+0651 after U+06DB become one
-/// glyph in Arial Unicode MS, which Core Text draws at 6.34 points, where shaping puts it (macOS
-/// 27.0.1, 2026-12-18).
-fn put_in_text_order(cluster: &mut [ShapedGlyph], nominal: &[Vec<u16>], reversed: bool) -> bool {
-    let mut copies: HashMap<u16, VecDeque<usize>> = HashMap::new();
+/// right-to-left script in a left-to-right line. Shaping sorts the marks by combining class, and it
+/// reverses the glyphs when `reversed` says so, so reversing them again would keep that sorting.
+/// Instead, the glyphs that [`nominal_glyphs`] gives the characters of the cluster's text,
+/// `nominal`, go in the order of those characters, and the copies of a glyph keep the order of
+/// shaping. In Arial Unicode MS at 17 points, Core Text draws U+05B0 after U+0300 at 6.26 points,
+/// where it draws the moved grave accent, and U+06ED after U+06DB past the advance of U+06DB, at
+/// 6.34 points.
+///
+/// The glyphs that belong to no character go after the others in the order of shaping, such as
+/// the glyph that shaping draws for U+200D or one that the font's substitutions made of two marks.
+/// Arial draws U+06E3 and U+200D before the digit 1 at 3.2 points, where the mark moves to, and
+/// Arial Unicode MS joins U+064B and U+0651 after U+06DB into one glyph, which Core Text draws at
+/// 6.34 points, after U+06DB (macOS 27.0.1, 2026-12-18).
+fn put_in_text_order(cluster: &mut [ShapedGlyph], nominal: &[Vec<u16>], reversed: bool) {
     let mut positions: Vec<usize> = (0..cluster.len()).collect();
     if reversed {
         positions.reverse();
     }
-    for position in positions {
+    let mut copies: HashMap<u16, VecDeque<usize>> = HashMap::new();
+    for &position in &positions {
         copies
             .entry(cluster[position].id)
             .or_default()
             .push_back(position);
     }
-    let ordered: Vec<ShapedGlyph> = nominal
+    let mut order: Vec<usize> = nominal
         .iter()
         .flatten()
         .filter_map(|id| copies.get_mut(id)?.pop_front())
+        .collect();
+    let taken: HashSet<usize> = order.iter().copied().collect();
+    order.extend(
+        positions
+            .into_iter()
+            .filter(|position| !taken.contains(position)),
+    );
+    let ordered: Vec<ShapedGlyph> = order
+        .into_iter()
         .map(|position| cluster[position])
         .collect();
-    let complete = ordered.len() == cluster.len();
-    if complete {
-        cluster.copy_from_slice(&ordered);
-    }
-    complete
+    cluster.copy_from_slice(&ordered);
 }
 
 /// Returns whether the advance of each glyph of `cluster` counts toward the reach of the mark whose

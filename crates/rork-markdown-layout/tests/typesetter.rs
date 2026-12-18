@@ -1956,6 +1956,13 @@ fn a_leading_cluster_of_a_right_to_left_script_keeps_the_text_order_in_a_left_to
         placements("\u{6DB}\u{64B}\u{651}a", &joined)?,
         [(8.0, vec![(1, 0.0), (4, 3.0), (5, 3.0)])]
     );
+    let hidden = [TestFont::new(&[("\u{6E3}", 0), (" ", 250), ("1", 500)])
+        .outline(1, (-400, -100), (-100, 700))
+        .instance()?];
+    assert_eq!(
+        placements("\u{6E3}\u{200D}1", &hidden)?,
+        [(9.0, vec![(1, 4.0), (2, 4.0), (3, 4.0)])]
+    );
     Ok(())
 }
 
