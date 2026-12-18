@@ -383,7 +383,9 @@ pub struct ParagraphStyle<'a> {
     /// The tab stops. A tab moves to the first of them in this order that lies past the text
     /// before it by at least a thousandth of a point, and by at least the rounding of its glyph
     /// advances that `default_tab_interval` describes, as in TextKit 2, which does not sort them.
-    /// A line places at most 256 tabs and breaks before the next, which TextKit 2 does not do.
+    /// When `default_tab_interval` is more than 0, the last of them only has to lie past the text
+    /// by more than that rounding. A line places at most 256 tabs and breaks before the next,
+    /// which TextKit 2 does not do.
     pub tab_stops: &'a [TabStop],
     /// The distance in points between the tab stops that follow the last of `tab_stops`, which
     /// align as [`TabAlignment::Natural`] does, or 0 for no more stops. When it is more than 0, a
