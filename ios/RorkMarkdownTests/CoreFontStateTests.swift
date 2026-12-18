@@ -423,7 +423,7 @@ private func coreGlyphs(
             CoreFontState.StyleRun(range: 0..<text.utf8.count, fontInstance: instance, textStyle: 0)
         ],
         style: CoreFontState.ParagraphStyle(width: .infinity)
-    )
+    ).lineGroups
     return lineGroups.flatMap { group in
         group.lines.flatMap { line in
             line.runIndices.flatMap { runIndex in
@@ -555,7 +555,7 @@ func lineBoxRoundsCoreTextMetrics(name: String, size: CGFloat, d: CGFloat) throw
             CoreFontState.StyleRun(range: 0..<text.utf8.count, fontInstance: instance, textStyle: 0)
         ],
         style: CoreFontState.ParagraphStyle(width: .infinity)
-    )
+    ).lineGroups
     let line = try #require(lineGroups.first?.lines.first)
     let ascent = CTFontGetAscent(font).rounded()
     let height = ascent + CTFontGetDescent(font).rounded() + max(CTFontGetLeading(font), 0)
@@ -783,7 +783,7 @@ func fallbackPicksTheFontsOfTextKit(sample: FallbackSample) throws {
         for: text,
         runs: runs,
         style: CoreFontState.ParagraphStyle(width: .infinity)
-    )
+    ).lineGroups
     var core: [CGGlyph] = []
     for group in lineGroups {
         for line in group.lines {

@@ -352,6 +352,14 @@ pub struct LineGroupContents {
     pub strokes: Vec<Stroke>,
     /// The formula pieces of every line, line after line.
     pub formula_pieces: Vec<FormulaPiece>,
+    /// The pen position of each glyph, in the order of `glyphs`, or nothing when every glyph sits
+    /// at its pen position.
+    ///
+    /// A pen position is the x from the run's left edge where the glyph would sit if its offset
+    /// did not move it. The geometry queries read them to find where a grapheme cluster starts,
+    /// because an offset can move a glyph away from its cluster, as it moves a mark onto the
+    /// letter before it. The bytes leave them out, so a line group read from bytes has none.
+    pub pen_positions: Vec<f32>,
 }
 
 impl LineGroupContents {
