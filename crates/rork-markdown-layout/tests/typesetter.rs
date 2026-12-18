@@ -748,6 +748,9 @@ fn a_first_line_ends_one_break_earlier_when_the_rest_is_a_single_short_word()
     assert_eq!(ranges("aa b c", within, 22.0)?, [(0, 3), (3, 3)]);
     let beyond = TestFont::new(&[("a ", 500), ("b", 100), ("c", 1_700)]);
     assert_eq!(ranges("aa b c", beyond, 22.0)?, [(0, 5), (5, 1)]);
+    let on_the_bound = TestFont::new(&[("ab ", 500)]);
+    let text = "aaaaaaaa bbbb bbbbbbbbbb";
+    assert_eq!(ranges(text, on_the_bound, 66.0)?, [(0, 14), (14, 10)]);
     let hyphen = TestFont::new(&[("abcdef \u{2010}", 500)]);
     assert_eq!(ranges("ab cd\u{AD}ef", hyphen, 30.0)?, [(0, 6), (6, 2)]);
     let kana = TestFont::new(&[("これはペン", 1_000)]);

@@ -1127,8 +1127,10 @@ impl Typesetter {
     /// so ends at the opportunity before that one. The word moves only when two bounds on widths
     /// hold. The line up to that opportunity is at least three fifths as wide as the text from that
     /// opportunity to the next break where a line must end. The rest is no wider than the line up
-    /// to that opportunity, or wider by at most 24/25 of the square of the width that moves to the
-    /// next line, divided by the width of both lines together.
+    /// to that opportunity, or wider by less than 24/25 of the square of the width that moves to
+    /// the next line, divided by the width of both lines together. Where the rest was wider by
+    /// exactly that much, as Courier's equal advances allow, TextKit 2 kept the word on macOS
+    /// 27.0.1 (2026-12-18).
     ///
     /// That second bound is a fit to measurements in Lucida Grande on macOS 27.0.1, taken on
     /// 2026-12-17 with the moved text up to half as wide as the line it left. It never moved a
@@ -1175,7 +1177,8 @@ impl Typesetter {
             return Ok(chosen);
         };
         let moved = last - rest;
-        if 3.0 * last > 5.0 * first || 25.0 * (rest - first) * (first + last) > 24.0 * moved * moved
+        if 3.0 * last > 5.0 * first
+            || 25.0 * (rest - first) * (first + last) >= 24.0 * moved * moved
         {
             return Ok(chosen);
         }
