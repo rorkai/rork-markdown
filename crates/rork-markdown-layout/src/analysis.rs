@@ -392,7 +392,7 @@ impl Analyzer {
         let mut mandatory_at = None;
         let mut after_hangul_cluster = false;
         let mut after_complex_context = false;
-        let mut after_tab = false;
+        let mut after_tab = AfterTab::Other;
         let mut characters = paragraph.char_indices().peekable();
         let mut cluster_start = 0;
         let mut tab_cluster = None;
@@ -407,13 +407,13 @@ impl Analyzer {
             let class = line_breaks.get(character);
             let complex_context = class == LineBreak::ComplexContext;
             let resolved = resolved_class(character, class);
-            let with_tab = after_tab && resolved == LineBreak::CombiningMark;
-            let joins_tab = with_tab || after_tab && resolved == LineBreak::ZWJ;
+            let with_tab = after_tab != AfterTab::Other && resolved == LineBreak::CombiningMark;
+            let joins_tab = with_tab || after_tab != AfterTab::Other && resolved == LineBreak::ZWJ;
             if start > 0 {
                 let kept_together =
                     after_hangul_cluster && hangul || after_complex_context && complex_context;
                 let wraps = grapheme_start
-                    && (after_tab && breaks_after_tab(character, resolved)
+                    && (after_tab == AfterTab::Tab && breaks_after_tab(character, resolved)
                         || !(kept_together || with_tab)
                             && info.is_some_and(|info| info.is_soft_wrap_opportunity()));
                 let mandatory = mandatory_at == Some(offset);
@@ -422,7 +422,7 @@ impl Analyzer {
                 analysis.break_opportunities.extend(opportunity);
             }
             after_complex_context = complex_context;
-            after_tab = character == '\t' || with_tab;
+            after_tab = after_tab.then(character, resolved);
             let next = characters.peek().map(|&(_, next)| next);
             if ends_line(character, next) {
                 mandatory_at = Some(end);
@@ -653,6 +653,32 @@ fn resolved_class(character: char, class: LineBreak) -> LineBreak {
         LineBreak::CombiningMark
     } else {
         class
+    }
+}
+
+/// What comes right before a character since the last tab, for the breaks after a tab that
+/// [`breaks_after_tab`] allows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AfterTab {
+    /// No tab, or a character after the last tab that UAX #14 does not keep with it.
+    Other,
+    /// A tab, or a mark that UAX #14 keeps with the tab before it.
+    Tab,
+    /// U+200D after a tab, after which no line breaks, as after any U+200D. A mark after it still
+    /// stays with the tab.
+    Joiner,
+}
+
+impl AfterTab {
+    /// Returns what comes right before the character after `character`, whose class is
+    /// `resolved`, when this comes right before `character`.
+    fn then(self, character: char, resolved: LineBreak) -> Self {
+        match (self, resolved) {
+            _ if character == '\t' => Self::Tab,
+            (Self::Tab | Self::Joiner, LineBreak::CombiningMark) => Self::Tab,
+            (Self::Tab | Self::Joiner, LineBreak::ZWJ) => Self::Joiner,
+            _ => Self::Other,
+        }
     }
 }
 

@@ -1994,6 +1994,14 @@ fn a_line_breaks_before_a_tab_only_when_its_stop_does_not_fit_and_after_it_as_ua
         let groups = laid_out(text, &one_run(text), &fonts, &width(8.0))?;
         assert_eq!(line_ranges(&groups), [(0, 1), (1, 3), (4, 1)]);
     }
+    let fonts = [TestFont::new(&[("\u{5D0}b", 600), ("\u{301}", 0)]).instance()?];
+    for (text, ranges) in [
+        ("\u{5D0}\u{5D0}\u{5D0}\t\u{200D}\u{301}bbb", [(0, 6), (6, 3)]),
+        ("\u{5D0}\u{5D0}\u{5D0}\t\u{200D}bbb", [(0, 6), (6, 2)]),
+    ] {
+        let groups = laid_out(text, &one_run(text), &fonts, &width(29.0))?;
+        assert_eq!(line_ranges(&groups), ranges);
+    }
     let fonts = [TestFont::new(&[("ab \u{2010}\u{30FC}", 600)]).instance()?];
     let ranges = |text: &str| {
         laid_out(text, &one_run(text), &fonts, &self::width(30.0))
