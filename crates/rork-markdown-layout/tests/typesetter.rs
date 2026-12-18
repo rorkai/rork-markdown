@@ -1786,6 +1786,25 @@ fn a_leading_mark_widens_its_line_by_its_own_overhang_wherever_shaping_puts_it()
 }
 
 #[test]
+fn a_decomposed_mark_keeps_the_advances_of_its_parts_when_its_own_glyph_has_an_advance()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[
+        ("\u{F75}", 300),
+        ("\u{F71}", 300),
+        ("\u{F74}", 300),
+        ("\u{F87}", 0),
+        ("\u{F40}", 500),
+    ])
+    .table(*b"morx", empty_morx())
+    .instance()?];
+    assert_eq!(
+        placements("\u{F75}\u{F87}\u{F40}", &fonts)?,
+        [(11.0, vec![(2, 0.0), (3, 3.0), (4, 6.0), (5, 6.0)])]
+    );
+    Ok(())
+}
+
+#[test]
 fn a_mark_after_a_spacing_mark_keeps_its_advance_when_a_leading_mark_moves()
 -> Result<(), Box<dyn std::error::Error>> {
     let digits = [TestFont::new(&[
@@ -1885,7 +1904,17 @@ fn a_leading_cluster_of_a_right_to_left_script_keeps_the_text_order_in_a_left_to
     ];
     assert_eq!(
         placements("\u{300}\u{5B0}a", &sorted)?,
-        [(9.0, vec![(2, 4.0), (1, 4.0), (3, 4.0)])]
+        [(9.0, vec![(1, 4.0), (2, 4.0), (3, 4.0)])]
+    );
+    let spacing = [
+        TestFont::new(&[("\u{6DB}", 300), ("\u{6ED}", 0), ("a", 500)])
+            .table(*b"GDEF", base_glyph(3))
+            .table(*b"GPOS", kerning(3, 3, -100))
+            .instance()?,
+    ];
+    assert_eq!(
+        placements("\u{6DB}\u{6ED}a", &spacing)?,
+        [(8.0, vec![(1, 0.0), (2, 3.0), (3, 3.0)])]
     );
     Ok(())
 }

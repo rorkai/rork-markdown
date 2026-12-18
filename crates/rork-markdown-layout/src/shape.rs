@@ -292,14 +292,14 @@ impl std::error::Error for Error {}
 /// U+0F7F, U+20DD and `a` make a line 41.21 points wide in Arial Unicode MS. A mark whose glyph the
 /// font's `GDEF` table classes as a base keeps its advance too, so U+0332 and U+0300 before `a`
 /// make a line 32.2 points wide in Courier New Bold Italic. A nonspacing mark that shaping
-/// decomposes, as it decomposes U+0340 before another mark, takes no advance of its own, because
-/// Core Text draws the font's own glyph for it with none.
+/// decomposes, as it decomposes U+0340 before another mark, takes no advance of its own when the
+/// font's own glyph for it has none, because Core Text draws that glyph instead.
 ///
 /// In a left-to-right line, Core Text draws the cluster's glyphs in the text's order. HarfRust
 /// reverses them in a range of a right-to-left script, unless the range holds a digit and no
-/// letter, so the layout puts them back in the text's order before it moves the mark. U+0300,
-/// U+06DB and U+0300 thus make a line 12.6 points wide in Arial Unicode MS whether or not a digit
-/// follows them (macOS 27.0.1, 2026-12-18).
+/// letter, after it sorts the marks by combining class, so the layout puts them back in the text's
+/// order before it moves the mark. U+0300, U+06DB and U+0300 thus make a line 12.6 points wide in
+/// Arial Unicode MS whether or not a digit follows them (macOS 27.0.1, 2026-12-18).
 ///
 /// The layout does not follow Core Text in Kailasa, which gives U+0F90 after U+0F7C no advance
 /// where shaping gives it 8.62 points, so that line before U+0F40 is 17.6 points wide in TextKit 2
@@ -1145,14 +1145,11 @@ fn is_visible(font: &Font, character: char) -> bool {
 /// [`nominal_glyphs`] gives each later character that [`is_stacked`] accepts and [`drawn_as_base`]
 /// rejects, up to the first later spacing mark, and the spacing mark's own glyphs after its first,
 /// because Core Text draws the mark with one glyph where shaping decomposes it. Their advances go
-/// to the cluster's last glyph, so the glyphs after them keep their place. Where the glyphs went
-/// back in the text's order, sorting by combining class can leave such a glyph before the mark's
-/// glyph, and it stacks there too. Core Text draws U+05B0 after U+0300 where it draws the moved
-/// grave accent in Arial Unicode MS (macOS 27.0.1, 2026-12-18). The copies of a glyph in the
-/// cluster go to the characters in logical order, so a glyph that stacks for one character and not
-/// for a later one stacks only once. That order is the reverse of the cluster's when `reversed`
-/// still holds, which happens only in a right-to-left range that shaping ran from right to left,
-/// and the cluster's own otherwise.
+/// to the cluster's last glyph, so the glyphs after them keep their place. The copies of a glyph
+/// in the cluster go to the characters in logical order, so a glyph that stacks for one character
+/// and not for a later one stacks only once. That order is the reverse of the cluster's when
+/// `reversed` still holds, which happens only in a right-to-left range that shaping ran from right
+/// to left, and the cluster's own otherwise.
 ///
 /// Core Text keeps the advance of a spacing mark and of every mark after it. In Arial Unicode MS
 /// at 17 points, U+0300, U+0F7F, U+20DD and `a` make a line 41.21 points wide. With U+0483 in
@@ -1174,12 +1171,14 @@ fn is_visible(font: &Font, character: char) -> bool {
 /// marks in another order than the text's, so the glyph of the mark is looked for in the cluster,
 /// and the first one in logical order counts. Shaping can also decompose the mark, so the glyph
 /// looked for is the first that [`nominal_glyphs`] gives it. Core Text draws the glyph that the
-/// font maps the mark to instead, so the reach follows that glyph's ink. Core Text gives that glyph
-/// no advance when the mark is nonspacing, so the glyphs of a nonspacing mark that shaping
-/// decomposed take none either, and they do not count as stacked. In Georgia at 17 points, U+0340,
-/// U+0301 and `a` make a line 23.66 points wide, though the grave accent that shaping draws for
-/// U+0340 has an advance of 8.5 points, and U+0344, U+0300 and `a` make one 24.69 points wide
-/// (macOS 27.0.1, 2026-12-18).
+/// font maps the mark to instead, so the reach follows that glyph's ink. When that glyph has no
+/// advance and the mark is nonspacing, the glyphs that shaping decomposed the mark into take none
+/// either, and they do not count as stacked. In Georgia at 17 points, U+0340, U+0301 and `a` make
+/// a line 23.66 points wide, though the grave accent that shaping draws for U+0340 has an advance
+/// of 8.5 points, and U+0344, U+0300 and `a` make one 24.69 points wide. Kailasa gives its glyph
+/// for U+0F75 an advance, and Core Text keeps the advances of the glyphs of U+0F71 and U+0F74 that
+/// it draws for it, so U+0F75, U+0F87 and U+0F40 make a line 27.42 points wide (macOS 27.0.1,
+/// 2026-12-18).
 ///
 /// Nothing moves when the cluster holds a different number of such glyphs than [`nominal_glyphs`]
 /// gives the mark and the characters after it, as when the font's substitutions replaced the mark
@@ -1187,9 +1186,9 @@ fn is_visible(font: &Font, character: char) -> bool {
 /// holds a dotted circle that the script's rules or the font's substitutions added as a base for
 /// the mark, the font's missing glyph, or visible text, as when shaping a run of right-to-left
 /// script in the other direction put the mark after the next character and merged their clusters.
-/// The glyphs then also keep the order that shaping gave them. Noto Sans NKo replaces U+07EB with
-/// a dotted circle and the mark, and Core Text draws them where shaping does (macOS 27.0.1,
-/// 2026-12-18).
+/// The glyphs then also keep the order that shaping gave them. The Noto Sans font for the N'Ko
+/// script replaces U+07EB with a dotted circle and the mark, and Core Text draws them where shaping
+/// does (macOS 27.0.1, 2026-12-18).
 ///
 /// Core Text also leaves the cluster in place when the font's own reordering drew a later
 /// character before the mark, so nothing moves then either. After U+200D, Gujarati MT draws U+0ABF
@@ -1236,11 +1235,12 @@ fn place_leading_mark(
     if cluster.iter().filter(|glyph| glyph.id == id).count() != mapped {
         return;
     }
-    let reordered = reversed && direction == WritingDirection::LeftToRight;
-    if reordered {
-        cluster.reverse();
-    }
-    let reversed = reversed && !reordered;
+    let reversed = if reversed && direction == WritingDirection::LeftToRight {
+        put_in_text_order(cluster, &nominal);
+        false
+    } else {
+        reversed
+    };
     let found = if reversed {
         cluster.iter().rposition(|glyph| glyph.id == id)
     } else {
@@ -1265,9 +1265,7 @@ fn place_leading_mark(
             return;
         }
     }
-    if ink != id
-        && CodePointMapData::<GeneralCategory>::new().get(mark) == GeneralCategory::NonspacingMark
-    {
+    if ink != id && drawn_without_advance(&instance.font, mark, ink) {
         for &own in &nominal[hidden] {
             let position = if reversed {
                 cluster.iter().rposition(|glyph| glyph.id == own)
@@ -1291,8 +1289,8 @@ fn place_leading_mark(
             index,
             reversed,
         );
-        for (position, (glyph, &stacks)) in cluster.iter_mut().zip(&stacked).enumerate() {
-            if stacks && (position > index || (position < index && reordered)) {
+        for (glyph, &stacks) in cluster.iter_mut().zip(&stacked).skip(index + 1) {
+            if stacks {
                 after += glyph.x_advance;
                 glyph.x_advance = 0.0;
             }
@@ -1307,6 +1305,40 @@ fn place_leading_mark(
     }
     if let (Some(measured), Some(last)) = (measured, cluster.last_mut()) {
         last.x_advance += (measured - pen).max(after);
+    }
+}
+
+/// Returns whether Core Text draws `mark` with `glyph`, the glyph that the font maps it to, and no
+/// advance where shaping decomposes the mark, as [`place_leading_mark`] describes. It does so for a
+/// nonspacing mark whose glyph has no advance of its own.
+fn drawn_without_advance(font: &Font, mark: char, glyph: u16) -> bool {
+    CodePointMapData::<GeneralCategory>::new().get(mark) == GeneralCategory::NonspacingMark
+        && font.model().glyph_metrics().h_advance(GlyphId::from(glyph)) <= 0.0
+}
+
+/// Puts the glyphs of `cluster`, which shaping gave in the reverse of the text's order, in the
+/// text's order, in which Core Text draws them in a left-to-right line. Shaping sorts the marks by
+/// combining class before it reverses them, so reversing the glyphs again would keep that sorting.
+/// Instead, the glyphs that [`nominal_glyphs`] gives the characters of the cluster's text,
+/// `nominal`, go in the order of those characters, and the copies of a glyph keep their order. In
+/// Arial Unicode MS at 17 points, Core Text draws U+05B0 after U+0300 at 6.26 points, where it
+/// draws the moved grave accent, and U+06ED after U+06DB past the advance of U+06DB, at 6.34
+/// points (macOS 27.0.1, 2026-12-18). When a glyph belongs to no character, as when the font's
+/// substitutions replaced it, the glyphs are only reversed.
+fn put_in_text_order(cluster: &mut [ShapedGlyph], nominal: &[Vec<u16>]) {
+    cluster.reverse();
+    let mut copies: HashMap<u16, VecDeque<usize>> = HashMap::new();
+    for (position, glyph) in cluster.iter().enumerate() {
+        copies.entry(glyph.id).or_default().push_back(position);
+    }
+    let ordered: Vec<ShapedGlyph> = nominal
+        .iter()
+        .flatten()
+        .filter_map(|id| copies.get_mut(id)?.pop_front())
+        .map(|position| cluster[position])
+        .collect();
+    if ordered.len() == cluster.len() {
+        cluster.copy_from_slice(&ordered);
     }
 }
 
