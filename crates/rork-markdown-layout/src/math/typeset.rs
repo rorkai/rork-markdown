@@ -911,6 +911,7 @@ impl Typesetter<'_> {
             font_run_start: 0,
             style_run_start: 0,
             font_run_follows_mark: false,
+            text_starts_line: true,
         };
         self.shaped.clear();
         shape::shape(

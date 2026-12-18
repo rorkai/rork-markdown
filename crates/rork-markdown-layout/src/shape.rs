@@ -172,8 +172,15 @@ pub struct SegmentProperties<'a> {
     /// run, which is what [`TextBeforeFontRun::ends_with_mark`] returns for that text. It holds
     /// when the text ends with a mark and at most 255 characters that shaping hides, as Core Text
     /// then keeps the mark in place, and when it ends with more than 255 such characters, after
-    /// which no mark starts a line.
+    /// which no mark starts a line. A font run that starts the text has no text before it, so
+    /// [`text_starts_line`](Self::text_starts_line) decides for it instead.
     pub font_run_follows_mark: bool,
+    /// Whether the start of the text starts a line, as the start of a paragraph does. A mark that
+    /// opens a font run at the start of the text moves as one at the start of a line only when
+    /// this holds. A caller that shapes part of a line on its own, such as the hyphen at a line's
+    /// end, passes `false`, and such a mark then stays where the font puts it. A character inside
+    /// the text that ends a line, such as a line feed, starts a line after it either way.
+    pub text_starts_line: bool,
 }
 
 /// A glyph that shaping placed.
@@ -282,7 +289,9 @@ impl std::error::Error for Error {}
 /// and nothing else, come between it and either a character that ends a line, such as a line feed
 /// or U+2028, or the start of its font run, which `properties` gives. The start of the font run
 /// counts only when `properties` says that the text before the run does not end with a mark, as
-/// [`TextBeforeFontRun`] works out, because Core Text keeps a mark in place after another mark. A
+/// [`TextBeforeFontRun`] works out, because Core Text keeps a mark in place after another mark.
+/// For a font run that starts `text`, it counts only when `properties` says that the text starts
+/// a line, so text shaped on its own, which starts no line, keeps such a mark in place. A
 /// mark stays in place, too, when its style run, which `properties` also gives, starts at or after
 /// that point and opens with the mark or with a hidden nonspacing mark other than a variation
 /// selector, such as U+034F. The exception is a style run that starts `text` or follows a line
@@ -427,6 +436,7 @@ impl std::error::Error for Error {}
 ///     font_run_start: 0,
 ///     style_run_start: 0,
 ///     font_run_follows_mark: false,
+///     text_starts_line: true,
 /// };
 /// let mut glyphs = Vec::new();
 /// shape(&instance, "an apple", 3..8, &properties, &mut glyphs)?;
@@ -957,7 +967,8 @@ fn mark_inner_line_starts(
 /// `properties` says, that ends a line, or else the font run's start. Only characters that are
 /// [`hidden_before_mark`] in `font` may come between that point and `base`, at most
 /// [`HIDDEN_REACH`] together with the `hidden` ones after `base`, or else this returns `None`.
-/// The font run's start counts only when the text before it does not end with a mark's glyph.
+/// The font run's start counts only when the text before it does not end with a mark's glyph,
+/// or, for a font run that starts `text`, when `properties` says that the text starts a line.
 fn line_start(
     font: &Font,
     text: &str,
@@ -979,7 +990,12 @@ fn line_start(
         }
         after = Some(character);
     }
-    (!properties.font_run_follows_mark).then_some(font_run_start)
+    let counts = if font_run_start == 0 {
+        properties.text_starts_line
+    } else {
+        !properties.font_run_follows_mark
+    };
+    counts.then_some(font_run_start)
 }
 
 /// How the text before a font run ends, which decides
