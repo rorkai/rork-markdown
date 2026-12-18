@@ -104,7 +104,8 @@ impl FontInstance {
     }
 
     /// Returns the tracking in font units that each advance of an instance that enlarges small
-    /// emoji grows by, and 0 for any other instance.
+    /// emoji grows by, and 0 for any other instance. It is 0 too for a font with a `STAT` table,
+    /// whose `trak` table HarfRust 0.16.2 applies at the point size itself.
     ///
     /// The tracking comes from the horizontal data of the font's `trak` table, from the track
     /// whose value is 0, or the track nearest to 0 when the table has none, as Apple Color Emoji
@@ -113,10 +114,11 @@ impl FontInstance {
     /// which the advances of Apple Color Emoji at 55, 66.5 and 78.5 points tell.
     #[must_use]
     pub(crate) fn emoji_tracking(&self) -> i32 {
-        if !self.enlarges_small_emoji {
+        let tables = self.font.model().tables();
+        if !self.enlarges_small_emoji || tables.stat().is_ok() {
             return 0;
         }
-        let Ok(trak) = self.font.model().tables().trak() else {
+        let Ok(trak) = tables.trak() else {
             return 0;
         };
         let Some(Ok(data)) = trak.horiz() else {
@@ -710,8 +712,7 @@ pub(crate) fn shape_line(
         properties,
         script,
     };
-    let tracked_size = (!instance.enlarges_small_emoji).then_some(instance.point_size);
-    let shaped = shape_buffer(&font, &input, tracked_size, &features)?;
+    let shaped = shape_buffer(&font, &input, instance.point_size, &features)?;
     let unpositioned = if matrix.c == 0.0 {
         None
     } else {
@@ -724,7 +725,7 @@ pub(crate) fn shape_line(
         .with_font_funcs(Some(&character_map))
         .with_scale(i32::from(units_per_em) * SUBUNITS);
         features.push(Feature::new(Tag::new(b"kern"), 0, ..));
-        Some(shape_buffer(&font, &input, tracked_size, &features)?).filter(|unpositioned| {
+        Some(shape_buffer(&font, &input, instance.point_size, &features)?).filter(|unpositioned| {
             unpositioned.glyph_infos().len() == shaped.glyph_infos().len()
                 && unpositioned
                     .glyph_infos()
@@ -779,7 +780,7 @@ struct Input<'a> {
 }
 
 /// Shapes `input` with `font` at `point_size` points and with `features`, and returns the buffer
-/// that holds the glyphs. Without a point size, shaping applies no `trak` table.
+/// that holds the glyphs.
 ///
 /// # Errors
 ///
@@ -788,7 +789,7 @@ struct Input<'a> {
 fn shape_buffer(
     font: &ShaperFont<'_, '_>,
     input: &Input<'_>,
-    point_size: Option<f32>,
+    point_size: f32,
     features: &[Feature],
 ) -> Result<Buffer, Error> {
     let Input {
@@ -817,7 +818,7 @@ fn shape_buffer(
     );
     buffer.set_flags(BufferFlags::PRODUCE_UNSAFE_TO_CONCAT);
     let options = ShapeOptions::new()
-        .point_size(point_size)
+        .point_size(Some(point_size))
         .features(features);
     harfrust::shape(font, &mut buffer, options).map_err(|_| Error::Shaping)?;
     if !buffer.allocation_successful() {
@@ -870,7 +871,10 @@ impl Placement {
     /// back over the glyph before it in its cluster starts at that glyph's origin instead, and the
     /// glyph before it gives up the advance that the offset took back. Core Text places the two
     /// people of `"\u{1FAF1}\u{1F3FB}\u{200D}\u{1FAF2}\u{1F3FE}"` so, and the pair then advances
-    /// and takes the tracking once (macOS 27.0.1, 2026-12-18).
+    /// and takes the tracking once (macOS 27.0.1, 2026-12-18). In a right-to-left run, whose
+    /// glyphs come in visual order, HarfRust 0.16.2 offsets the first of the two forward over the
+    /// second instead, so that glyph starts at its own origin and gives up the advance that its
+    /// offset adds.
     ///
     /// # Errors
     ///
@@ -888,17 +892,16 @@ impl Placement {
         let positions = shaped.glyph_positions();
         let plain_positions = unpositioned.map_or(positions, Buffer::glyph_positions);
         let overlay = |index: usize| {
+            let position = positions.get(index)?;
+            let neighbor = match position.x_offset.signum() {
+                -1 => index.checked_sub(1)?,
+                1 => index + 1,
+                _ => return None,
+            };
             let overlaid = self.whole_points.is_some()
-                && index > 0
-                && infos
-                    .get(index)
-                    .zip(positions.get(index))
-                    .is_some_and(|(info, position)| {
-                        info.cluster == infos[index - 1].cluster
-                            && position.x_advance != 0
-                            && position.x_offset < 0
-                    });
-            overlaid.then(|| positions[index].x_offset)
+                && position.x_advance != 0
+                && infos.get(neighbor)?.cluster == infos[index].cluster;
+            overlaid.then_some(position.x_offset)
         };
         let start = glyphs.len();
         for (index, ((info, position), plain)) in
@@ -911,7 +914,9 @@ impl Placement {
                     advance.saturating_add(self.tracking)
                 }
             };
-            let given_up = overlay(index + 1).unwrap_or(0);
+            let back = overlay(index + 1).filter(|&offset| offset < 0);
+            let forward = overlay(index).filter(|&offset| offset > 0);
+            let given_up = back.unwrap_or(0).saturating_sub(forward.unwrap_or(0));
             let (advance, plain_advance) = (
                 tracked(position.x_advance.saturating_add(given_up)),
                 tracked(plain.x_advance.saturating_add(given_up)),
