@@ -11,6 +11,12 @@ use crate::list::{
     MathList, Nucleus, Row, Rule, Style, Tag,
 };
 
+/// LaTeX's own `\arraystretch`, a factor of 1 in units of 1/65,536.
+pub(super) const ARRAY_STRETCH: i32 = 65_536;
+
+/// The `\arraystretch` that amsmath's `cases` sets, 1.2 in units of 1/65,536 as TeX reads it.
+const CASES_ARRAY_STRETCH: i32 = 78_643;
+
 /// What an environment builds.
 struct Environment {
     kind: AlignmentKind,
@@ -101,8 +107,15 @@ impl Parser<'_> {
             return;
         }
         let outer = std::mem::replace(&mut self.environment, name);
+        let array_stretch = if environment.kind == AlignmentKind::Cases {
+            CASES_ARRAY_STRETCH
+        } else {
+            self.array_stretch
+        };
+        let outer_stretch = std::mem::replace(&mut self.array_stretch, array_stretch);
         let mut rows = self.rows(environment.kind, font);
         self.environment = outer;
+        self.array_stretch = outer_stretch;
         self.leave();
         let kind = match environment.kind {
             AlignmentKind::Equation if !is_one_line(&rows) => AlignmentKind::Gathered,
@@ -116,6 +129,7 @@ impl Parser<'_> {
             rules_after_columns,
             rows,
             rules_after_rows,
+            array_stretch,
         };
         let nucleus = Nucleus::Alignment(Box::new(alignment));
         let range = range.start..self.position;
@@ -341,6 +355,7 @@ pub(super) fn gathered_lines(
         rules_after_columns: Vec::new(),
         rows,
         rules_after_rows: Vec::new(),
+        array_stretch: parser.array_stretch,
     };
     let mut items = Vec::new();
     push_atom(

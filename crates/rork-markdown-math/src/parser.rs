@@ -47,6 +47,7 @@ pub(crate) fn parse(source: &str, mode: Mode, open: bool) -> Result<Parsed, Limi
         top_equation: None,
         context: Context::Top,
         environment: "",
+        array_stretch: alignment::ARRAY_STRETCH,
         error: None,
     };
     let list = parser.top_level();
@@ -218,6 +219,8 @@ struct Parser<'a> {
     context: Context,
     /// The name of the innermost environment being read, which only its own `\end` closes.
     environment: &'a str,
+    /// The `\arraystretch` in effect, in units of 1/65,536.
+    array_stretch: i32,
     /// The limit that the formula went past, after which the parser reads no more.
     error: Option<LimitError>,
 }

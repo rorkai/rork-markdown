@@ -1000,7 +1000,7 @@ impl Writer<'_> {
             self.push("\">");
             if column == 0
                 && let Some(strut) = strut(
-                    alignment.kind,
+                    alignment,
                     index > 0 && row.rules_before.is_empty(),
                     deepens.then_some(space),
                 )
@@ -1251,21 +1251,35 @@ fn rule(rules: &[Rule]) -> Option<&'static str> {
     }
 }
 
-/// Returns the strut at the start of a row of an alignment, which is as tall and as deep as
-/// LaTeX's strut of a 12 point `\baselineskip` times the `\arraystretch` of the alignment, and
-/// `deeper` deeper than that, as LaTeX's `array` makes a row whose `\\` has a positive length.
+/// Returns the strut at the start of a row of `alignment`, which is as tall and as deep as LaTeX's
+/// strut of a 12 point `\baselineskip`, and `deeper` deeper than that, as LaTeX's `array` makes a
+/// row whose `\\` has a positive length. The `\arraystretch` of the alignment scales the strut of
+/// an `array` and of the environments that amsmath builds on one.
 ///
 /// amsmath sets the rows of `smallmatrix` without a strut, 6 points from baseline to baseline
 /// unless they come closer than 1.5 points. Each row right below another row has a strut of 4.5
 /// points above its baseline instead, so that with the row gap it keeps rows without descenders
 /// 6 points apart and taller rows 1.5 points apart. A row below a horizontal rule needs none,
 /// because TeX puts no glue next to a rule.
-fn strut(kind: AlignmentKind, below_row: bool, deeper: Option<Dimension>) -> Option<String> {
-    let mut strut = match kind {
+fn strut(alignment: &Alignment, below_row: bool, deeper: Option<Dimension>) -> Option<String> {
+    let stretched = |stretch: f64| {
+        format!(
+            "<mspace height=\"{}\" depth=\"{}\"",
+            css_length(0.84 * stretch, "em"),
+            css_length(0.36 * stretch, "em")
+        )
+    };
+    let mut strut = match alignment.kind {
         AlignmentKind::SmallMatrix if !below_row => return None,
         AlignmentKind::SmallMatrix => "<mspace height=\"0.45em\"".to_owned(),
-        AlignmentKind::Cases => "<mspace height=\"1.008em\" depth=\"0.432em\"".to_owned(),
-        _ => "<mspace height=\"0.84em\" depth=\"0.36em\"".to_owned(),
+        AlignmentKind::Matrix | AlignmentKind::Array | AlignmentKind::Cases => {
+            stretched(f64::from(alignment.array_stretch) / 65_536.0)
+        }
+        AlignmentKind::MathtoolsCases
+        | AlignmentKind::Aligned
+        | AlignmentKind::AlignedAt
+        | AlignmentKind::Gathered
+        | AlignmentKind::Equation => stretched(1.0),
     };
     if let Some(deeper) = deeper {
         let _ = write!(strut, " style=\"padding-bottom:{}\"", length(deeper));
@@ -1414,6 +1428,11 @@ fn length(dimension: Dimension) -> String {
         Unit::Dd => (value * DIDOT, "pt"),
         Unit::Cc => (value * 12.0 * DIDOT, "pt"),
     };
+    css_length(value, unit)
+}
+
+/// Returns `value` in `unit` as a CSS length, rounded to four decimal places.
+fn css_length(value: f64, unit: &str) -> String {
     let rounded = (value * 10_000.0).round() / 10_000.0;
     if rounded == 0.0 {
         "0".to_owned()

@@ -256,3 +256,6 @@ $\begin{pmatrix} a & b \\ \hline c & d \end{pmatrix}$
 $\begin{matrix} \hline a \\ b \\ \hline \end{matrix}$
 $\begin{bmatrix} \hdashline x & y \\ \hline\hline z & w \\ \hdashline \end{bmatrix}$
 $x^{\begin{matrix} \hline a \end{matrix}}$
+$\begin{cases} \begin{pmatrix} a \\ b \end{pmatrix} & x \\ y & z \end{cases}$
+$\begin{cases} \begin{array}{|c|} a \\ \hline b \end{array} & x \end{cases}$
+$\begin{cases} \begin{matrix} a \\[0.5em] b \end{matrix} & x \end{cases}$

@@ -1085,3 +1085,40 @@ $x^{\begin{matrix} \hline a \end{matrix}}$	width	+0.0100	italic correction
 $x^{\begin{matrix} \hline a \end{matrix}}$	x of glyph 1	+0.0100	italic correction
 $x^{\begin{matrix} \hline a \end{matrix}}$	left of rule 0	+0.0100	italic correction
 $x^{\begin{matrix} \hline a \end{matrix}}$	right of rule 0	+0.0100	italic correction
+$\begin{cases} \begin{pmatrix} a \\ b \end{pmatrix} & x \\ y & z \end{cases}$	width	-0.2180	delimiter size, italic correction
+$\begin{cases} \begin{pmatrix} a \\ b \end{pmatrix} & x \\ y & z \end{cases}$	x of glyph 2	-0.0450	delimiter size
+$\begin{cases} \begin{pmatrix} a \\ b \end{pmatrix} & x \\ y & z \end{cases}$	x of glyph 3	-0.0025	italic correction
+$\begin{cases} \begin{pmatrix} a \\ b \end{pmatrix} & x \\ y & z \end{cases}$	x of glyph 4	+0.0025	italic correction
+$\begin{cases} \begin{pmatrix} a \\ b \end{pmatrix} & x \\ y & z \end{cases}$	x of glyph 5	-0.1830	delimiter size
+$\begin{cases} \begin{pmatrix} a \\ b \end{pmatrix} & x \\ y & z \end{cases}$	x of glyph 6	+0.2280	delimiter size
+$\begin{cases} \begin{pmatrix} a \\ b \end{pmatrix} & x \\ y & z \end{cases}$	x of glyph 7	-0.2280	delimiter size
+$\begin{cases} \begin{pmatrix} a \\ b \end{pmatrix} & x \\ y & z \end{cases}$	top of glyph 0	+0.3238	delimiter size
+$\begin{cases} \begin{pmatrix} a \\ b \end{pmatrix} & x \\ y & z \end{cases}$	bottom of glyph 0	-0.3238	delimiter size
+$\begin{cases} \begin{pmatrix} a \\ b \end{pmatrix} & x \\ y & z \end{cases}$	top of glyph 1	+0.2380	delimiter size
+$\begin{cases} \begin{pmatrix} a \\ b \end{pmatrix} & x \\ y & z \end{cases}$	bottom of glyph 1	-0.2380	delimiter size
+$\begin{cases} \begin{pmatrix} a \\ b \end{pmatrix} & x \\ y & z \end{cases}$	top of glyph 4	+0.2380	delimiter size
+$\begin{cases} \begin{pmatrix} a \\ b \end{pmatrix} & x \\ y & z \end{cases}$	bottom of glyph 4	-0.2380	delimiter size
+$\begin{cases} \begin{pmatrix} a \\ b \end{pmatrix} & x \\ y & z \end{cases}$	y of glyph 6	-0.1100	delimiter size
+$\begin{cases} \begin{pmatrix} a \\ b \end{pmatrix} & x \\ y & z \end{cases}$	y of glyph 7	-0.1100	delimiter size
+$\begin{cases} \begin{array}{|c|} a \\ \hline b \end{array} & x \end{cases}$	width	-0.0115	delimiter size, italic correction
+$\begin{cases} \begin{array}{|c|} a \\ \hline b \end{array} & x \end{cases}$	x of glyph 1	-0.0218	delimiter size
+$\begin{cases} \begin{array}{|c|} a \\ \hline b \end{array} & x \end{cases}$	x of glyph 2	-0.0025	italic correction
+$\begin{cases} \begin{array}{|c|} a \\ \hline b \end{array} & x \end{cases}$	x of glyph 3	+0.0028	italic correction
+$\begin{cases} \begin{array}{|c|} a \\ \hline b \end{array} & x \end{cases}$	left of rule 0	-0.0220	delimiter size
+$\begin{cases} \begin{array}{|c|} a \\ \hline b \end{array} & x \end{cases}$	right of rule 0	-0.0218	delimiter size
+$\begin{cases} \begin{array}{|c|} a \\ \hline b \end{array} & x \end{cases}$	left of rule 1	-0.0218	delimiter size
+$\begin{cases} \begin{array}{|c|} a \\ \hline b \end{array} & x \end{cases}$	right of rule 1	-0.0215	delimiter size
+$\begin{cases} \begin{array}{|c|} a \\ \hline b \end{array} & x \end{cases}$	left of rule 2	-0.0020	delimiter size, rule corners
+$\begin{cases} \begin{array}{|c|} a \\ \hline b \end{array} & x \end{cases}$	right of rule 2	-0.0415	delimiter size, rule corners
+$\begin{cases} \begin{array}{|c|} a \\ \hline b \end{array} & x \end{cases}$	left of rule 3	-0.0220	delimiter size
+$\begin{cases} \begin{array}{|c|} a \\ \hline b \end{array} & x \end{cases}$	right of rule 3	-0.0218	delimiter size
+$\begin{cases} \begin{array}{|c|} a \\ \hline b \end{array} & x \end{cases}$	left of rule 4	-0.0218	delimiter size
+$\begin{cases} \begin{array}{|c|} a \\ \hline b \end{array} & x \end{cases}$	right of rule 4	-0.0215	delimiter size
+$\begin{cases} \begin{array}{|c|} a \\ \hline b \end{array} & x \end{cases}$	top of glyph 0	+0.1180	delimiter size
+$\begin{cases} \begin{array}{|c|} a \\ \hline b \end{array} & x \end{cases}$	bottom of glyph 0	-0.1180	delimiter size
+$\begin{cases} \begin{matrix} a \\[0.5em] b \end{matrix} & x \end{cases}$	width	-0.0330	delimiter size, italic correction
+$\begin{cases} \begin{matrix} a \\[0.5em] b \end{matrix} & x \end{cases}$	x of glyph 1	-0.0430	delimiter size
+$\begin{cases} \begin{matrix} a \\[0.5em] b \end{matrix} & x \end{cases}$	x of glyph 2	-0.0025	italic correction
+$\begin{cases} \begin{matrix} a \\[0.5em] b \end{matrix} & x \end{cases}$	x of glyph 3	+0.0025	italic correction
+$\begin{cases} \begin{matrix} a \\[0.5em] b \end{matrix} & x \end{cases}$	top of glyph 0	+0.2400	delimiter size
+$\begin{cases} \begin{matrix} a \\[0.5em] b \end{matrix} & x \end{cases}$	bottom of glyph 0	-0.2400	delimiter size
