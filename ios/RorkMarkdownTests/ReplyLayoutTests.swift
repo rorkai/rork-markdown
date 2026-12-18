@@ -1,6 +1,7 @@
 import CoreGraphics
 import RorkMarkdown
 import Testing
+import UIKit
 
 private let mixedDocument = TestDocument([
     .heading(1, [.text("Release notes")]),
@@ -225,9 +226,6 @@ func growthAboveAnchorMovesIt() async throws {
     #expect(shifts.reduce(0, +) == moved.top - anchored.top)
 }
 
-/// An object that stands for a view that shows a reply.
-private final class ShowingView {}
-
 @MainActor
 @Test("A view gets no anchor shift after the view that set the anchor stops showing the reply")
 func anchorOfARemovedViewMovesNoOtherView() async throws {
@@ -236,8 +234,8 @@ func anchorOfARemovedViewMovesNoOtherView() async throws {
     let anchored = try #require(
         reply.allUnits().first { $0.layout.text.hasSuffix("Item number 20") }
     )
-    let staying = ShowingView()
-    let leaving = ShowingView()
+    let staying = UIView()
+    let leaving = UIView()
     var stayingShifts: [CGFloat] = []
     var shifts: [CGFloat] = []
     reply.addChangeObserver(staying) { stayingShifts.append($0) }
@@ -264,10 +262,13 @@ func twoViewsOfALongListKeepTheItemsOneShows() async throws {
     let jobs = HeldJobs()
     let reply = unlaidOut(document, jobs: jobs)
     reply.synchronousBudget = .zero
-    let top = ShowingView()
-    let deep = ShowingView()
-    var heights: [CGFloat] = []
-    reply.addChangeObserver(top) { _ in heights.append(reply.height) }
+    let window = try makeWindow()
+    let top = UIView()
+    let deep = UIView()
+    window.addSubview(top)
+    window.addSubview(deep)
+    var changes = 0
+    reply.addChangeObserver(top) { _ in changes += 1 }
     reply.addChangeObserver(deep) { _ in }
     let topArea: Range<CGFloat> = 0..<300
     let deepArea: Range<CGFloat> = 6_000..<6_300
@@ -279,13 +280,36 @@ func twoViewsOfALongListKeepTheItemsOneShows() async throws {
     }
 
     #expect(!reply.needsLayout(in: topArea))
-    #expect(heights.count == 1)
+    #expect(changes == 1)
     jobs.isHolding = false
     jobs.startNext()
     await reply.laidOut()
     #expect(!reply.needsLayout(in: deepArea))
     let whole = await laidOutAtOnce(document)
     #expect(lines(of: reply) == lines(of: whole))
+}
+
+@MainActor
+@Test("A view outside a window leaves the items of a long list to the view that shows it")
+func viewOutsideAWindowLeavesTheItemsToTheShownView() async throws {
+    let document = TestDocument([
+        .list(TestList(items: (1...400).map { (nil, [.paragraph([.text("Item number \($0)")])]) }))
+    ])
+    let jobs = HeldJobs()
+    let reply = unlaidOut(document, jobs: jobs)
+    reply.synchronousBudget = .zero
+    let window = try makeWindow()
+    let shown = UIView()
+    let measuring = UIView()
+    window.addSubview(shown)
+    reply.addChangeObserver(shown) { _ in }
+    reply.addChangeObserver(measuring) { _ in }
+    let deepArea: Range<CGFloat> = 6_000..<6_300
+
+    reply.ensureLayout(in: 0..<300)
+    reply.ensureLayout(in: deepArea)
+
+    #expect(!reply.needsLayout(in: deepArea))
 }
 
 @MainActor

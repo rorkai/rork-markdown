@@ -189,7 +189,7 @@ package final class ReplyLayout {
     ///   - handler: Called with the distance in points that the content at the anchor moved
     ///     down.
     package func addChangeObserver(
-        _ owner: AnyObject,
+        _ owner: UIView,
         handler: @escaping (_ anchorShift: CGFloat) -> Void
     ) {
         changeObservers[ObjectIdentifier(owner)] = ChangeObserver(owner: owner, handler: handler)
@@ -198,16 +198,18 @@ package final class ReplyLayout {
     /// Removes the handler that a view added with ``addChangeObserver(_:handler:)``.
     ///
     /// - Parameter owner: The view that stops showing the reply.
-    package func removeChangeObserver(_ owner: AnyObject) {
+    package func removeChangeObserver(_ owner: UIView) {
         changeObservers[ObjectIdentifier(owner)] = nil
         if anchorOwner === owner {
             anchorOwner = nil
         }
     }
 
-    /// Whether more than one view that still exists shows the reply.
+    /// Whether more than one view in a window shows the reply.
+    ///
+    /// A view outside a window draws nothing, such as a view that SwiftUI only measures.
     private var showsInSeveralViews: Bool {
-        changeObservers.values.lazy.filter { $0.owner != nil }.prefix(2).count > 1
+        changeObservers.values.lazy.filter { $0.owner?.window != nil }.prefix(2).count > 1
     }
 
     /// Calls ``onChange`` and the handler of every view that shows the reply.
@@ -1963,8 +1965,8 @@ package final class ReplyLayout {
     /// estimate, so a block that the visible area meets deep inside does not lay out everything
     /// above on the main actor. The next job lays out the whole block.
     ///
-    /// If several views show the reply, a block keeps the units of its current revision, because
-    /// another view can show them. The visible area then keeps its estimated height until the job
+    /// If several views in a window show the reply, a block keeps the units of its current
+    /// revision, because another view can show them. The visible area then keeps its estimated height until the job
     /// lays out the whole block.
     ///
     /// - Returns: Whether the block got new units.
@@ -2971,7 +2973,7 @@ extension ReplyLayout {
 /// A handler that a view added to follow the changes of a reply.
 private struct ChangeObserver {
     /// The view that shows the reply.
-    weak var owner: AnyObject?
+    weak var owner: UIView?
 
     /// Called with the distance in points that the content at the reply's anchor moved down.
     let handler: (_ anchorShift: CGFloat) -> Void
