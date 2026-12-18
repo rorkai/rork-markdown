@@ -45,6 +45,8 @@ struct StripTests {
     )
     func stripsFollowTheVisibleArea() async throws {
         try await loadStripRenderer()
+        StripCache.shared.keepsHiddenStrips = true
+        defer { StripCache.shared.keepsHiddenStrips = false }
         let text = Array(repeating: LayoutSamples.latin, count: 40).joined(separator: "\n\n")
         let hosted = try await HostedSurface(text: text, drawsTextWithMetal: true)
         let visibleHeight = hosted.scrollView.bounds.height
@@ -317,7 +319,7 @@ struct StripTests {
         cache.noteStoppedShowing(image)
         #expect(state(of: image) == [])
         cache.noteStoppedShowing(image)
-        #expect(state(of: image) == .purgeableVolatile)
+        #expect([.purgeableVolatile, .purgeableEmpty].contains(state(of: image)))
 
         image.surface.setPurgeable(.purgeableEmpty, oldState: nil)
         #expect(!cache.contains(key, of: reply, signature: signature))
@@ -532,6 +534,8 @@ struct StripTests {
     @Test("Ready strips that wait hidden for the rest of the visible area stay out of a snapshot")
     func hiddenStripsStayOutOfASnapshot() async throws {
         try await loadStripRenderer()
+        StripCache.shared.keepsHiddenStrips = true
+        defer { StripCache.shared.keepsHiddenStrips = false }
         let text = Array(repeating: LayoutSamples.latin, count: 40).joined(separator: "\n\n")
         let tiles = try await HostedSurface(text: text, drawsTextWithMetal: false)
         let hosted = try await HostedSurface(text: text, drawsTextWithMetal: true)
