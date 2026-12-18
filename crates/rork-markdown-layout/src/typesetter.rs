@@ -1827,8 +1827,9 @@ impl Typesetter {
     }
 
     /// Decides whether a fit check measures the mark that starts the line from `start` where the
-    /// line draws it. It returns `start` when it does, and `None` when the whole text's glyphs
-    /// measure the line instead.
+    /// line draws it. It returns `start` when it does. `None` leaves the mark where the glyphs
+    /// that measure the line place it, whether those are the whole text's glyphs or glyphs shaped
+    /// again at an unsafe break.
     ///
     /// The check moves the mark when the line starts inside a grapheme cluster with a mark that
     /// [`shape::leading_mark`] finds there in the font of the item at `start`. The line must also
