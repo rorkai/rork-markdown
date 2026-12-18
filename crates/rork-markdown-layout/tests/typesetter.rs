@@ -2551,7 +2551,7 @@ fn text_that_ends_with_a_line_end_ends_with_an_empty_line() -> Result<(), Box<dy
     assert_eq!(boxes("ab\n", 1)?, [(0.0, 20.0, 15.0), (20.0, 20.0, 35.0)]);
     assert_eq!(
         boxes("a\n\n", 1)?,
-        [(0.0, 10.0, 8.0), (10.0, 20.0, 25.0), (30.0, 20.0, 45.0)]
+        [(0.0, 10.0, 8.0), (10.0, 20.0, 25.0), (24.0, 14.0, 35.0)]
     );
     let fonts = [latin_and_hebrew()?];
     let empty_line = |text: &str, style: &ParagraphStyle| {
@@ -2583,6 +2583,85 @@ fn text_that_ends_with_a_line_end_ends_with_an_empty_line() -> Result<(), Box<dy
     assert_eq!(ranges("a\u{2028}\u{2028}")?, [(0, 2), (2, 1), (3, 0)]);
     assert_eq!(ranges("a\u{2028}b")?, [(0, 2), (2, 1)]);
     assert_eq!(laid_out("", &[], &fonts, &width(30.0))?, []);
+    Ok(())
+}
+
+#[test]
+fn the_empty_line_after_an_empty_last_paragraph_has_the_height_and_place_textkit_gives_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let style = ParagraphStyle {
+        line_spacing: 4.0,
+        minimum_line_height: 30.0,
+        ..width(30.0)
+    };
+    let last_two = |text: &str,
+                    style: &ParagraphStyle|
+     -> Result<(f32, LineBox), Box<dyn std::error::Error>> {
+        let lines = styled_line_boxes(text, &one_run(text), style)?;
+        match lines.as_slice() {
+            [.., before, last] => Ok((before.0, *last)),
+            _ => Err(format!("{text:?} has fewer than two lines").into()),
+        }
+    };
+    for text in [
+        "\n",
+        "\r",
+        "\u{C}",
+        "\u{85}",
+        "\u{2028}",
+        "\u{2029}",
+        "a\n\n",
+        "a\r\r",
+        "a\n\r",
+        "a\u{2029}\u{2028}",
+    ] {
+        let (before, last) = last_two(text, &style)?;
+        assert_eq!(last, (before + 14.0, 14.0, before + 25.0), "{text:?}");
+    }
+    assert_eq!(
+        styled_line_boxes("a\n\n\nb", &one_run("a\n\n\nb"), &style)?,
+        [
+            (0.0, 30.0, 28.0),
+            (30.0, 34.0, 58.0),
+            (64.0, 34.0, 92.0),
+            (102.0, 30.0, 130.0)
+        ]
+    );
+    for text in ["\r\n", "a\u{2028}\n", "a\u{C}\u{C}", "a\u{85}\u{2029}"] {
+        let (before, last) = last_two(text, &style)?;
+        assert_eq!(last, (before + 34.0, 30.0, before + 62.0), "{text:?}");
+    }
+    let inked = TestFont::new(&[("a", 500), ("b", 500)])
+        .ink(1, -780, 500)
+        .ink(2, 0, 1600)
+        .instance()?;
+    let spaced = ParagraphStyle {
+        line_spacing: 0.4,
+        ..width(30.0)
+    };
+    assert_eq!(
+        line_boxes_with(inked, "a\n\nb", &one_run("a\n\nb"), &spaced)?,
+        [(0.0, 10.0, 8.0), (10.0, 10.4, 18.0), (20.8, 13.0, 31.8)]
+    );
+    let fonts = [latin_and_hebrew()?];
+    let right_to_left = ParagraphStyle {
+        direction: Some(WritingDirection::RightToLeft),
+        ..width(30.0)
+    };
+    for (text, left) in [
+        ("\n", 0.0),
+        ("a\n\n", 0.0),
+        ("\u{5D0}\u{2029}\n", 0.0),
+        ("a\n", 30.0),
+    ] {
+        let groups = laid_out(text, &one_run(text), &fonts, &right_to_left)?;
+        let last = groups.iter().flat_map(|group| &group.lines).last();
+        assert_eq!(
+            last.map(|line| (line.left, line.right, line.direction)),
+            Some((left, left, WritingDirection::RightToLeft)),
+            "{text:?}"
+        );
+    }
     Ok(())
 }
 
@@ -3462,6 +3541,19 @@ fn a_line_grows_so_that_its_ink_stays_below_the_ink_of_the_lines_before_it()
         lines,
         [(0.0, 10.0, 8.0, 3.0, 17.0), (10.0, 25.0, 33.0, 17.0, 33.0)]
     );
+    let fonts = [TestFont::new(&[("a", 500), ("b", 500)])
+        .line(800, -200, 20)
+        .ink(1, -200, 800)
+        .ink(2, -220, 1400)
+        .instance()?];
+    let text = "a\nb\nb\nb";
+    let groups = laid_out(text, &one_run(text), &fonts, &ParagraphStyle::default())?;
+    let baselines: Vec<_> = groups
+        .iter()
+        .flat_map(|group| &group.lines)
+        .map(|line| line.baseline)
+        .collect();
+    assert_eq!(baselines, [8.0, 24.2, 40.4, 56.600_002]);
     Ok(())
 }
 
