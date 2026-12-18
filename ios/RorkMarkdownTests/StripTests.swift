@@ -72,14 +72,34 @@ func stripsFollowTheVisibleArea() async throws {
             >= 900 + visibleHeight + StripCache.lead(atVelocity: 12_000) - stripHeight
     )
 
-    let rendered = StripCache.shared.statistics.stripsRendered
     hosted.surface.removeFromSuperview()
     #expect(hosted.surface.stripFrames.isEmpty)
     hosted.scrollView.addSubview(hosted.surface)
     hosted.surface.layoutIfNeeded()
-    await StripCache.shared.rendersFinished()
     #expect(!hosted.surface.stripFrames.isEmpty)
-    #expect(StripCache.shared.statistics.stripsRendered == rendered)
+    #expect(hosted.tileCount == 0)
+}
+
+@MainActor
+@Test(
+    "A surface keeps its tiles until the strips of its visible area are ready, then replaces them in one pass"
+)
+func surfaceKeepsTilesUntilItsStripsAreReady() async throws {
+    try await loadStripRenderer()
+    let text = Array(repeating: LayoutSamples.latin, count: 8).joined(separator: "\n\n")
+    let tiles = try await HostedSurface(text: text, drawsTextWithMetal: false)
+    let hosted = try await HostedSurface(
+        text: text,
+        drawsTextWithMetal: true,
+        waitsForStrips: false
+    )
+    #expect(hosted.surface.stripFrames.isEmpty)
+    #expect(hosted.tileCount == tiles.tileCount)
+    #expect(hosted.renderedPixels() == tiles.renderedPixels())
+    await StripCache.shared.rendersFinished()
+    hosted.surface.layoutIfNeeded()
+    #expect(!hosted.surface.stripFrames.isEmpty)
+    #expect(hosted.tileCount == 0)
 }
 
 @MainActor
@@ -193,8 +213,8 @@ func stripAskedForWhileDrawingHandsOverTheNewestUnits() async throws {
             signature: signature,
             content: { emptyStrip(width: 100, height: signature.height, scale: 2) },
             owner: ObjectIdentifier(document)
-        ) { image in
-            heights.append(image.frame.height)
+        ) { image, _ in
+            heights.append(image?.frame.height ?? 0)
         }
     }
     await cache.rendersFinished()
@@ -310,7 +330,7 @@ func waitedForStripDrawsFirst() async throws {
     let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
     let reply = document.layout
     let signature = StripSignature(units: [StripUnit(serial: 1, top: 0)], height: 128)
-    func request(_ index: Int, completion: ((StripImage) -> Void)? = nil) {
+    func request(_ index: Int, completion: ((StripImage?, StripSignature) -> Void)? = nil) {
         cache.request(
             StripKey(
                 reply: ObjectIdentifier(reply),
@@ -332,7 +352,7 @@ func waitedForStripDrawsFirst() async throws {
         request(index)
     }
     var renderedWhenShown: Int?
-    request(6) { _ in
+    request(6) { _, _ in
         renderedWhenShown = cache.statistics.stripsRendered
     }
     await cache.rendersFinished()
@@ -436,6 +456,7 @@ func replacedReplyShowsNoOldStrips() async throws {
     hosted.document.update(text: "Another reply\n\nWith a second paragraph", isComplete: true)
     hosted.surface.layoutIfNeeded()
     #expect(hosted.surface.stripFrames.isEmpty)
+    #expect(hosted.tileCount > 0)
     await StripCache.shared.rendersFinished()
     hosted.surface.layoutIfNeeded()
     #expect(!hosted.surface.stripFrames.isEmpty)
@@ -453,8 +474,8 @@ private func emptyStrip(width: CGFloat, height: CGFloat, scale: CGFloat) -> Stri
     )
 }
 
-/// A surface in a scroll view as tall as a window, with all of its text laid out and its strips
-/// drawn, so that no layout job or strip changes the surface while a test runs.
+/// A surface in a scroll view as tall as a window, with all of its text laid out, so that no
+/// layout job changes the surface while a test runs.
 @MainActor
 private struct HostedSurface {
     let window: UIWindow
@@ -462,7 +483,15 @@ private struct HostedSurface {
     let document: ReplyDocument
     let surface: MarkdownSurfaceView
 
-    init(text: String, drawsTextWithMetal: Bool) async throws {
+    /// Shows a reply in a surface.
+    ///
+    /// - Parameters:
+    ///   - text: The reply's Markdown.
+    ///   - drawsTextWithMetal: The surface's ``MarkdownSurfaceView/drawsTextWithMetal``.
+    ///   - waitsForStrips: Whether the surface draws its strips and shows them before the
+    ///     initializer returns. Otherwise the strips are still drawing when it returns.
+    /// - Throws: The error from `makeWindow()` if UIKit does not create a window.
+    init(text: String, drawsTextWithMetal: Bool, waitsForStrips: Bool = true) async throws {
         window = try makeWindow()
         scrollView = UIScrollView(frame: window.bounds)
         window.addSubview(scrollView)
@@ -478,7 +507,11 @@ private struct HostedSurface {
         surface.frame.size.height = document.layout.height
         scrollView.contentSize = surface.frame.size
         surface.layoutIfNeeded()
-        await StripCache.shared.rendersFinished()
+        if waitsForStrips {
+            await StripCache.shared.rendersFinished()
+            surface.layoutIfNeeded()
+            await StripCache.shared.rendersFinished()
+        }
         CATransaction.flush()
     }
 

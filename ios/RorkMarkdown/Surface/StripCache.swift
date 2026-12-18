@@ -131,11 +131,19 @@ package final class StripCache {
         /// them so.
         package var visibleStripMisses = 0
 
+        /// Visible strips that were not ready while their view drew tiles in their place, counted
+        /// again in each layout pass that found them so.
+        package var visibleStripWaits = 0
+
         /// The most bytes of strips that the cache held at once.
         package var largestBytes = 0
 
         /// The budget in bytes when the cache held the most.
         package var budget = 0
+
+        /// The value of `CACurrentMediaTime()` in the layout pass in which a view first showed
+        /// strips in place of its tiles, or `nil` before any view did.
+        package var firstStripsTime: CFTimeInterval?
     }
 
     /// The cache of the process.
@@ -173,7 +181,8 @@ package final class StripCache {
         var image: (StripImage, StripSignature)?
         var rendering: StripSignature?
         var queued: (StripSignature, StripContent)?
-        var waiters: [ObjectIdentifier: (StripImage) -> Void] = [:]
+        var failed: StripSignature?
+        var waiters: [ObjectIdentifier: (StripImage?, StripSignature) -> Void] = [:]
         var lastUse: UInt64 = 0
 
         init(reply: ReplyLayout, latest: StripSignature) {
@@ -233,7 +242,9 @@ package final class StripCache {
     /// Calls a closure once the strip renderer is ready, and starts creating it if nothing has.
     ///
     /// If the renderer is ready, the closure runs before this method returns. If the device has
-    /// no Metal or the shaders do not compile, the closure never runs.
+    /// no Metal or the shaders do not compile, the closure never runs. The cache starts to follow
+    /// memory warnings and moves to the background when it starts creating the renderer, so it
+    /// already holds its strips if the app leaves the foreground while the renderer loads.
     ///
     /// - Parameter body: The closure to call on the main actor.
     package func loadRenderer(then body: @escaping @MainActor () -> Void) {
@@ -249,6 +260,7 @@ package final class StripCache {
             return
         }
         isLoading = true
+        observeLowMemoryAndBackground()
         Task {
             let isReady = await StripRenderer.load()
             isLoading = false
@@ -259,7 +271,6 @@ package final class StripCache {
             guard isReady else {
                 return
             }
-            observeLowMemoryAndBackground()
             for call in calls {
                 call()
             }
@@ -344,7 +355,31 @@ package final class StripCache {
         return true
     }
 
+    /// Returns whether the render actor failed twice to draw a strip for a signature.
+    ///
+    /// The cache does not draw that signature of the strip again until the system warns that
+    /// memory is low or the app moves to the background. Show the strip's units another way.
+    ///
+    /// - Parameters:
+    ///   - key: The strip.
+    ///   - reply: The reply that `key` names.
+    ///   - signature: What the strip has to draw.
+    /// - Returns: Whether the last attempt to draw `signature` failed.
+    package func hasFailed(
+        _ key: StripKey,
+        of reply: ReplyLayout,
+        signature: StripSignature
+    ) -> Bool {
+        guard let entry = entries[key], entry.reply === reply else {
+            return false
+        }
+        return entry.failed == signature
+    }
+
     /// Asks the render actor for a strip unless the cache has it or draws it already.
+    ///
+    /// If the render actor fails twice to draw the strip, the cache calls the completion with
+    /// `nil`, and ``hasFailed(_:of:signature:)`` returns true for the signature from then on.
     ///
     /// - Parameters:
     ///   - key: The strip.
@@ -353,16 +388,20 @@ package final class StripCache {
     ///   - content: Builds the strip's content. It runs only if the strip has to draw.
     ///   - owner: Who waits for the strip. A later request from the same owner replaces its
     ///     earlier completion.
-    ///   - completion: Runs on the main actor once a strip that draws the latest signature that
-    ///     anyone asked for is ready.
+    ///   - completion: Runs on the main actor with the strip and the signature that it draws once
+    ///     a strip that draws the latest signature that anyone asked for is ready. If someone
+    ///     asked for another signature after this request, the signature differs from
+    ///     `signature`.
+    /// - Returns: Whether the request started a render or changed what a pending render draws.
+    @discardableResult
     package func request(
         _ key: StripKey,
         of reply: ReplyLayout,
         signature: StripSignature,
         content: () -> StripContent,
         owner: ObjectIdentifier? = nil,
-        completion: ((StripImage) -> Void)? = nil
-    ) {
+        completion: ((StripImage?, StripSignature) -> Void)? = nil
+    ) -> Bool {
         let entry: Entry
         if let existing = entries[key], existing.reply === reply {
             entry = existing
@@ -371,6 +410,10 @@ package final class StripCache {
             entry = Entry(reply: reply, latest: signature)
             entries[key] = entry
         }
+        guard entry.failed != signature else {
+            return false
+        }
+        entry.failed = nil
         entry.latest = signature
         if let owner, let completion {
             entry.waiters[owner] = completion
@@ -378,12 +421,12 @@ package final class StripCache {
         if entry.image?.1 == signature, let (image, _) = takeImage(of: entry) {
             uses += 1
             entry.lastUse = uses
-            callWaiters(of: entry, with: image)
-            releaseIfHidden(image)
-            return
+            callWaiters(of: entry, with: image, signature: signature)
+            makePurgeable(image)
+            return false
         }
         if entry.rendering == signature || entry.queued?.0 == signature {
-            return
+            return false
         }
         if entry.rendering != nil {
             if let index = pendingRenders.firstIndex(where: { $0.entry === entry }) {
@@ -393,9 +436,10 @@ package final class StripCache {
             } else {
                 entry.queued = (signature, content())
             }
-            return
+            return true
         }
         render(content(), signature: signature, for: key, in: entry)
+        return true
     }
 
     /// Counts a layer that starts showing a strip.
@@ -440,8 +484,12 @@ package final class StripCache {
         return (image, signature)
     }
 
-    /// Makes the surface of a strip that no layer shows purgeable.
-    private func releaseIfHidden(_ image: StripImage) {
+    /// Makes a strip's surface purgeable unless a layer shows it.
+    ///
+    /// Call it for a strip from ``image(for:of:signature:)`` that no layer goes on to show.
+    ///
+    /// - Parameter image: A strip that the cache handed out.
+    package func makePurgeable(_ image: StripImage) {
         if showCounts[image.serial] == nil {
             image.surface.setPurgeable(.purgeableVolatile, oldState: nil)
         }
@@ -463,6 +511,20 @@ package final class StripCache {
     /// Counts a visible strip that has nothing to show in a layout pass.
     package func noteVisibleMiss() {
         statistics.visibleStripMisses += 1
+    }
+
+    /// Counts a visible strip that is not ready in a layout pass in which its view draws tiles in
+    /// its place.
+    package func noteVisibleWait() {
+        statistics.visibleStripWaits += 1
+    }
+
+    /// Records the time of the first layout pass in which a view shows strips in place of its
+    /// tiles.
+    package func noteStripsReplacedTiles() {
+        if statistics.firstStripsTime == nil {
+            statistics.firstStripsTime = CACurrentMediaTime()
+        }
     }
 
     private func render(
@@ -499,8 +561,8 @@ package final class StripCache {
     /// Stores a finished strip and hands it to the views that wait for it.
     ///
     /// A strip that fails for the first time draws once more, so a strip that fails while the
-    /// app moves to the background draws again when it returns. A strip that fails twice drops
-    /// its waiters.
+    /// app moves to the background draws again when it returns. A strip that fails twice is
+    /// marked as failed, and its waiters get `nil`.
     private func finish(_ finished: PendingRender, image: StripImage?) {
         let key = finished.key
         let entry = finished.entry
@@ -522,7 +584,8 @@ package final class StripCache {
                 pendingRenders.append(retry)
                 return
             }
-            entry.waiters = [:]
+            entry.failed = signature
+            callWaiters(of: entry, with: nil, signature: signature)
         }
         if let image {
             statistics.stripsRendered += 1
@@ -534,9 +597,9 @@ package final class StripCache {
                 entry.lastUse = uses
             }
             if signature == entry.latest {
-                callWaiters(of: entry, with: image)
+                callWaiters(of: entry, with: image, signature: signature)
             }
-            releaseIfHidden(image)
+            makePurgeable(image)
         }
         if let (queuedSignature, queuedContent) = entry.queued {
             entry.queued = nil
@@ -551,11 +614,11 @@ package final class StripCache {
         evict()
     }
 
-    private func callWaiters(of entry: Entry, with image: StripImage) {
+    private func callWaiters(of entry: Entry, with image: StripImage?, signature: StripSignature) {
         let waiters = entry.waiters
         entry.waiters = [:]
         for waiter in waiters.values {
-            waiter(image)
+            waiter(image, signature)
         }
     }
 
@@ -605,35 +668,38 @@ package final class StripCache {
     /// The observers deliver their notifications on the main operation queue, so the callbacks
     /// run on the main actor.
     private func observeLowMemoryAndBackground() {
+        guard applicationObservers.isEmpty else {
+            return
+        }
         let center = NotificationCenter.default
         applicationObservers = [
             center.addObserver(
                 forName: UIApplication.didReceiveMemoryWarningNotification,
                 object: nil,
                 queue: .main
-            ) { _ in
+            ) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    StripCache.shared.dropUnusedStrips()
+                    self?.dropUnusedStrips()
                 }
             },
             center.addObserver(
                 forName: UIApplication.didEnterBackgroundNotification,
                 object: nil,
                 queue: .main
-            ) { _ in
+            ) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    StripCache.shared.isSuspended = true
-                    StripCache.shared.dropUnusedStrips()
+                    self?.isSuspended = true
+                    self?.dropUnusedStrips()
                 }
             },
             center.addObserver(
                 forName: UIApplication.willEnterForegroundNotification,
                 object: nil,
                 queue: .main
-            ) { _ in
+            ) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    StripCache.shared.isSuspended = false
-                    StripCache.shared.startPendingRenders()
+                    self?.isSuspended = false
+                    self?.startPendingRenders()
                 }
             },
         ]

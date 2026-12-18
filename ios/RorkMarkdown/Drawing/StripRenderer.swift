@@ -180,8 +180,8 @@ package final class StripRenderer {
     ///
     /// - Parameter content: What the strip draws.
     /// - Returns: The strip, or `nil` if the content's scale is not one that the glyph renderer
-    ///   draws, the strip has no pixels, or Metal could not create its texture, encode the strip or
-    ///   finish it.
+    ///   draws, the strip has no pixels, or Metal could not create its texture, encode all that it
+    ///   draws or finish it.
     package func render(_ content: StripContent) async -> StripImage? {
         let scale = content.scale
         let ink = glyphRenderer.horizontalInkExtent(
@@ -200,7 +200,7 @@ package final class StripRenderer {
             return nil
         }
         guard
-            let serial = encode(
+            let (serial, isEncoded) = encode(
                 content,
                 shiftedBy: left,
                 into: texture,
@@ -215,7 +215,7 @@ package final class StripRenderer {
             }
             commandBuffer.commit()
         }
-        guard isCompleted else {
+        guard isEncoded, isCompleted else {
             return nil
         }
         return StripImage(
@@ -268,12 +268,17 @@ package final class StripRenderer {
         return (surface, texture, bytesPerRow * height)
     }
 
+    /// Encodes a strip's render pass, and returns the strip's serial and whether the glyph
+    /// renderer encoded all that the strip draws, or `nil` if Metal could not create the encoder.
+    ///
+    /// Once the encoder exists, commit the command buffer even if the glyph renderer failed, so
+    /// that the atlas pages that the frame holds become free again.
     private func encode(
         _ content: StripContent,
         shiftedBy dx: CGFloat,
         into texture: any MTLTexture,
         commandBuffer: any MTLCommandBuffer
-    ) -> UInt64? {
+    ) -> (serial: UInt64, isEncoded: Bool)? {
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = texture
         pass.colorAttachments[0].loadAction = .clear
@@ -293,8 +298,9 @@ package final class StripRenderer {
             return rectangle
         }
         turn += 1
+        var isEncoded = false
         content.traits.performAsCurrent {
-            glyphRenderer.render(
+            isEncoded = glyphRenderer.render(
                 runs,
                 rectangles: rectangles,
                 viewportSize: CGSize(
@@ -308,6 +314,6 @@ package final class StripRenderer {
             )
         }
         encoder.endEncoding()
-        return turn
+        return (turn, isEncoded)
     }
 }

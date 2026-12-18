@@ -281,6 +281,10 @@ package final class GlyphRenderer {
     ///     same number as one rendered frame when it ages its pages.
     ///   - renderCommandEncoder: The encoder of a render pass whose attachments have the
     ///     renderer's pixel formats and sample count.
+    /// - Returns: Whether the renderer encoded everything that it had to draw. It returns false
+    ///   if ``draws(atScale:)`` returns false for `scale` or if Metal could not create a vertex
+    ///   buffer, and then encodes nothing.
+    @discardableResult
     package func render(
         _ runs: [GlyphRun],
         rectangles: [TextRectangle] = [],
@@ -289,9 +293,9 @@ package final class GlyphRenderer {
         commandBuffer: any MTLCommandBuffer,
         turn: UInt64,
         renderCommandEncoder: any MTLRenderCommandEncoder
-    ) {
+    ) -> Bool {
         guard Self.draws(atScale: scale), let pixelsPerPoint = UInt8(exactly: scale) else {
-            return
+            return false
         }
         recycleVertexBuffers()
         let frame = atlas.beginFrame(commandBuffer: commandBuffer, turn: turn)
@@ -305,10 +309,10 @@ package final class GlyphRenderer {
         guard count > 0 else {
             vertexBufferLength = 0
             freeVertexBuffer = nil
-            return
+            return true
         }
         guard let buffer = vertexBuffer(holding: count) else {
-            return
+            return false
         }
         frameCount += 1
         let serial = frameCount
@@ -379,6 +383,7 @@ package final class GlyphRenderer {
             )
             offset += length
         }
+        return true
     }
 
     /// Returns the horizontal extent in points of the pixels that drawing runs and rectangles

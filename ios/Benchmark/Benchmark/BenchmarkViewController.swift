@@ -634,11 +634,23 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         /// The first screen shows in that second.
         var visibleMissesInWarmUp: Int
 
+        /// The visible strips that were not ready while their surface drew tiles in their place,
+        /// counted again in each layout pass that found them so.
+        var visibleWaits: Int
+
+        /// The visible strips that were not ready in the first second while their surface drew
+        /// tiles in their place, counted again in each layout pass that found them so.
+        var visibleWaitsInWarmUp: Int
+
         /// The most bytes that the cache held at once since the app started.
         var largestBytes: Int
 
         /// The bytes that the cache keeps at most.
         var budget: Int
+
+        /// The time from the start of the process to the layout pass in which a surface first
+        /// showed strips in place of its tiles, or `nil` if no surface has.
+        var secondsToFirstStrips: Double?
 
         /// Takes the counts of the warm-up from `start` to `warmUpEnd`, and the other counts from
         /// `warmUpEnd` on.
@@ -648,8 +660,26 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             prepared = now.stripsPrepared - warmUpEnd.stripsPrepared
             visibleMisses = now.visibleStripMisses - warmUpEnd.visibleStripMisses
             visibleMissesInWarmUp = warmUpEnd.visibleStripMisses - start.visibleStripMisses
+            visibleWaits = now.visibleStripWaits - warmUpEnd.visibleStripWaits
+            visibleWaitsInWarmUp = warmUpEnd.visibleStripWaits - start.visibleStripWaits
             largestBytes = now.largestBytes
             budget = now.budget
+            secondsToFirstStrips = now.firstStripsTime.flatMap(Self.secondsSinceProcessStart)
+        }
+
+        /// Returns the time from the start of the process to a value of `CACurrentMediaTime()`,
+        /// or `nil` if `sysctl` does not return the start.
+        private static func secondsSinceProcessStart(at time: CFTimeInterval) -> Double? {
+            var process = kinfo_proc()
+            var size = MemoryLayout<kinfo_proc>.size
+            var name: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+            guard sysctl(&name, u_int(name.count), &process, &size, nil, 0) == 0 else {
+                return nil
+            }
+            let start = process.kp_proc.p_un.__p_starttime
+            let startSeconds = Double(start.tv_sec) + Double(start.tv_usec) / 1_000_000
+            let wallTime = Date().timeIntervalSince1970 - (CACurrentMediaTime() - time)
+            return wallTime - startSeconds
         }
     }
 
