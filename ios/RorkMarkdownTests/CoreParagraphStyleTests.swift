@@ -17,9 +17,12 @@ struct ParagraphStyleSample: CustomTestStringConvertible, Sendable {
     var tabStops: [CGFloat]?
     var defaultTabInterval: CGFloat = 0
 
-    /// The PostScript name of the font that both engines lay the sample out in at 17 points, or
-    /// nil for the system font.
+    /// The PostScript name of the font that both engines lay the sample out in, or nil for the
+    /// system font.
     var fontName: String?
+
+    /// The size in points of the font that both engines lay the sample out in.
+    var pointSize: CGFloat = 17
 
     var testDescription: String { name }
 
@@ -27,9 +30,9 @@ struct ParagraphStyleSample: CustomTestStringConvertible, Sendable {
     /// font.
     var font: UIFont? {
         guard let fontName else {
-            return .systemFont(ofSize: 17)
+            return .systemFont(ofSize: pointSize)
         }
-        return UIFont(name: fontName, size: 17)
+        return UIFont(name: fontName, size: pointSize)
     }
 
     static let all: [ParagraphStyleSample] = [
@@ -294,6 +297,45 @@ struct ParagraphStyleSample: CustomTestStringConvertible, Sendable {
             headIndent: 12,
             tabStops: [40, 68],
             fontName: "HelveticaNeue"
+        ),
+        ParagraphStyleSample(
+            name: "a tab after text that ends less than a thousandth of a point before a stop",
+            text: "sweet\ta",
+            width: 60,
+            tabStops: [45, 75],
+            fontName: "HelveticaNeue"
+        ),
+        ParagraphStyleSample(
+            name: "text that ends less than a thousandth of a point before a stop after a tab",
+            text: "\thrw\ta",
+            width: 73,
+            fontName: "HelveticaNeue"
+        ),
+        ParagraphStyleSample(
+            name: "a tab after text that ends on a stop of the interval within rounding",
+            text: "accost\tx",
+            width: 72,
+            tabStops: [],
+            defaultTabInterval: 18,
+            fontName: "HelveticaNeue",
+            pointSize: 18
+        ),
+        ParagraphStyleSample(
+            name: "the same after an earlier tab that takes a stop of the interval",
+            text: "a\tbear\tx",
+            width: 62,
+            tabStops: [],
+            defaultTabInterval: 20,
+            fontName: "HelveticaNeue",
+            pointSize: 10
+        ),
+        ParagraphStyleSample(
+            name: "right-to-left text after a tab that exactly fills the room before a left stop",
+            text: "after\tdate",
+            width: 70,
+            direction: .rightToLeft,
+            fontName: "HelveticaNeue",
+            pointSize: 14
         ),
     ]
 

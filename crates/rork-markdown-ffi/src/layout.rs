@@ -434,9 +434,10 @@ pub struct RmdParagraphStyle {
     pub tail_indent: f32,
     /// The tab stops. A tab moves to the first of them in this order that lies past the text before
     /// it by at least a thousandth of a point, as in TextKit 2, which does not sort them. When
-    /// `default_tab_interval` is more than 0, the last of them only has to lie past the text. A host
-    /// that wants TextKit's default stops sets 12 stops that align left every 28 points from 28 to
-    /// 336. A line places at most 256 tabs and breaks before the next, which TextKit 2 does not do.
+    /// `default_tab_interval` is more than 0, the last of them only has to lie past the text by
+    /// more than `FLT_EPSILON` points. A host that wants TextKit's default stops sets 12 stops that
+    /// align left every 28 points from 28 to 336. A line places at most 256 tabs and breaks before
+    /// the next, which TextKit 2 does not do.
     pub tab_stops: *const RmdTabStop,
     /// The number of `tab_stops`.
     pub tab_stop_count: usize,
@@ -445,7 +446,7 @@ pub struct RmdParagraphStyle {
     /// before a tab past the last stop. A tab that starts a line with no stop past it stays on
     /// that line instead and advances by 0, where TextKit 2 lays out none of the text from it on.
     /// When it is more than 0, a tab takes these stops, and the last of `tab_stops` too, when they
-    /// lie past the text before it by any distance.
+    /// lie past the text before it by more than `FLT_EPSILON` points, as in TextKit 2.
     pub default_tab_interval: f32,
     /// The least height of a line box, in points. The empty line after a last paragraph that
     /// holds nothing but a line end of one Unicode scalar, which a carriage return and line feed

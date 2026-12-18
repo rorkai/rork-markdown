@@ -2986,20 +2986,23 @@ fn the_rest_of_a_paragraph_fits_on_one_line_with_its_tab_stops_measured_from_the
     Ok(())
 }
 
-/// Returns a font whose advances are those of Helvetica Neue at 17 points, where each is a whole
-/// number of thousandths of a point that `f32` cannot hold.
-fn thousandths() -> Result<FontInstance, font::Error> {
+/// Returns a font with the advances of Helvetica Neue at `point_size` points, which are whole
+/// numbers of thousandths of a point that `f32` cannot hold.
+fn thousandths(point_size: f32) -> Result<FontInstance, font::Error> {
     Ok(FontInstance {
-        point_size: 17.0,
+        point_size,
         ..TestFont::new(&[
-            ("a", 537),
-            ("n", 556),
+            ("ace", 537),
+            ("bd", 593),
+            ("f", 296),
+            ("hn", 556),
             ("il", 222),
             ("go", 574),
-            ("t", 315),
-            ("h", 556),
             ("r", 333),
+            ("sy", 500),
+            ("t", 315),
             ("w", 758),
+            ("x", 518),
         ])
         .instance()?
     })
@@ -3008,7 +3011,7 @@ fn thousandths() -> Result<FontInstance, font::Error> {
 #[test]
 fn tabs_and_fit_checks_measure_text_by_advances_that_are_not_rounded_to_f32()
 -> Result<(), Box<dyn std::error::Error>> {
-    let fonts = [thousandths()?];
+    let fonts = [thousandths(17.0)?];
     let ranges = |text: &str, style: &ParagraphStyle| {
         laid_out(text, &one_run(text), &fonts, style).map(|groups| line_ranges(&groups))
     };
@@ -3031,7 +3034,7 @@ fn tabs_and_fit_checks_measure_text_by_advances_that_are_not_rounded_to_f32()
 #[test]
 fn a_line_that_fits_draws_its_tabs_at_the_stops_that_its_fit_check_found()
 -> Result<(), Box<dyn std::error::Error>> {
-    let fonts = [thousandths()?];
+    let fonts = [thousandths(17.0)?];
     let text = "a\thrw\ta";
     let stops = natural_stops(&[28.0, 56.0, 84.0]);
     let style = ParagraphStyle {
@@ -3046,7 +3049,7 @@ fn a_line_that_fits_draws_its_tabs_at_the_stops_that_its_fit_check_found()
 #[test]
 fn a_tab_stop_is_compared_with_the_pen_after_the_start_of_the_line_is_taken_from_it()
 -> Result<(), Box<dyn std::error::Error>> {
-    let fonts = [thousandths()?];
+    let fonts = [thousandths(17.0)?];
     let text = "hrw\ta";
     let stops = natural_stops(&[40.0, 68.0]);
     let style = ParagraphStyle {
@@ -3061,7 +3064,7 @@ fn a_tab_stop_is_compared_with_the_pen_after_the_start_of_the_line_is_taken_from
 }
 
 #[test]
-fn a_tab_takes_an_interval_stop_or_fills_a_left_stop_short_of_it_by_any_distance()
+fn a_tab_takes_an_interval_stop_or_fills_a_left_stop_just_past_the_text_before_it()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [FontInstance {
         point_size: 16.078_43,
@@ -3098,6 +3101,52 @@ fn a_tab_takes_an_interval_stop_or_fills_a_left_stop_short_of_it_by_any_distance
     };
     let groups = laid_out(text, &one_run(text), &fonts, &close)?;
     assert_eq!(line_ranges(&groups), [(0, 8)]);
+    Ok(())
+}
+
+#[test]
+fn a_stop_less_than_a_thousandth_of_a_point_past_the_pen_takes_no_tab()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [thousandths(17.0)?];
+    let ranges = |text: &str, style: &ParagraphStyle| {
+        laid_out(text, &one_run(text), &fonts, style).map(|groups| line_ranges(&groups))
+    };
+    let stops = natural_stops(&[45.0, 75.0]);
+    let style = ParagraphStyle {
+        tab_stops: &stops,
+        ..width(60.0)
+    };
+    assert_eq!(ranges("sweet\ta", &style)?, [(0, 5), (5, 2)]);
+    assert_eq!(ranges("\thrw\ta", &width(73.0))?, [(0, 4), (4, 2)]);
+    Ok(())
+}
+
+#[test]
+fn an_interval_stop_that_the_text_reaches_within_rounding_takes_no_tab()
+-> Result<(), Box<dyn std::error::Error>> {
+    let ranges = |text: &str, point_size: f32, interval: f32, width: f32| {
+        let fonts = [thousandths(point_size)?];
+        let style = ParagraphStyle {
+            tab_stops: &[],
+            default_tab_interval: interval,
+            ..self::width(width)
+        };
+        laid_out(text, &one_run(text), &fonts, &style)
+            .map(|groups| line_ranges(&groups))
+            .map_err(Box::<dyn std::error::Error>::from)
+    };
+    assert_eq!(ranges("accost\tx", 18.0, 18.0, 72.0)?, [(0, 6), (6, 2)]);
+    assert_eq!(ranges("a\tbear\tx", 10.0, 20.0, 62.0)?, [(0, 6), (6, 2)]);
+    Ok(())
+}
+
+#[test]
+fn a_right_to_left_tab_fills_a_left_stop_only_when_the_text_after_it_ends_short_of_the_stop()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [thousandths(14.0)?];
+    let text = "after\tdate";
+    let groups = laid_out(text, &one_run(text), &fonts, &right_to_left(70.0))?;
+    assert_eq!(line_ranges(&groups), [(0, 5), (5, 5)]);
     Ok(())
 }
 

@@ -382,13 +382,14 @@ pub struct ParagraphStyle<'a> {
     pub tail_indent: f32,
     /// The tab stops. A tab moves to the first of them in this order that lies past the text
     /// before it by at least a thousandth of a point, as in TextKit 2, which does not sort them.
-    /// When `default_tab_interval` is more than 0, the last of them only has to lie past the text.
-    /// A line places at most 256 tabs and breaks before the next, which TextKit 2 does not do.
+    /// When `default_tab_interval` is more than 0, the last of them only has to lie past the text
+    /// by more than `f32::EPSILON` points. A line places at most 256 tabs and breaks before the
+    /// next, which TextKit 2 does not do.
     pub tab_stops: &'a [TabStop],
     /// The distance in points between the tab stops that follow the last of `tab_stops`, which
     /// align as [`TabAlignment::Natural`] does, or 0 for no more stops. When it is more than 0, a
     /// tab takes these stops, and the last of `tab_stops` too, when they lie past the text before
-    /// it by any distance.
+    /// it by more than `f32::EPSILON` points, as in TextKit 2.
     pub default_tab_interval: f32,
     /// The least height of a line box without the space below its largest descent, in points.
     /// The empty line after a last paragraph that holds nothing but a line end of one character
@@ -4051,15 +4052,20 @@ const MAX_LINE_TABS: usize = 256;
 /// points but not one of 30.0038.
 const FIT_TOLERANCE: f64 = 0.001;
 
-/// How far in points a pen has to fall short of a tab stop for a tab to move it there, as in
-/// TextKit 2, where `AN` in Trebuchet MS ends 1/1024 point before the first stop at 22.8 points and
-/// the tab after it moves on to the second stop, while a pen 0.001 point short moves to the first,
-/// as observed on macOS 27.0.1 (2026-12-17). The stops that a default tab interval adds, and the
-/// last of the style's stops that they count from, take any pen short of them instead. TextKit 2
-/// moves a tab to such a stop a hundred-thousandth of a point past the pen, and it moves the tab
-/// after `bear` in Helvetica Neue at 10 points, which ends exactly at 20 points, on to the stop at
-/// 40, as observed on macOS 27.0.1 (2026-12-18).
+/// How far in points one of the style's tab stops has to lie past a pen for a tab to move the pen
+/// there, as in TextKit 2, where `AN` in Trebuchet MS ends 1/1024 point before the first stop at
+/// 22.8 points and the tab after it moves on to the second stop, while a stop 0.001 point past the
+/// pen takes the tab, as observed on macOS 27.0.1 (2026-12-17). The gap is compared on its own,
+/// because adding the tolerance to the pen can round the sum onto the stop.
 const TAB_TOLERANCE: f64 = 0.001;
+
+/// How far in points a stop that the default tab interval adds, or the last of the style's stops
+/// that they count from, has to lie past a pen for a tab to move the pen there. TextKit 2 skips
+/// such a stop 1.18e-7 point past the pen and takes one 1.2e-7 point past it, whether the pen is
+/// at 21, 40 or 4,000 points, as observed on macOS 27.0.1 (2026-12-18), which matches the machine
+/// epsilon of `f32`. So the tab after `bear` in Helvetica Neue at 10 points, which ends exactly at
+/// 20 points, moves on to the stop at 40.
+const INTERVAL_TOLERANCE: f64 = f32::EPSILON as f64;
 
 /// The most UTF-16 code units that the text after a line can hold for TextKit 2's push-out to
 /// move a word down to it, counting the whitespace and punctuation after its word but not the
@@ -4171,17 +4177,15 @@ struct LineTabs<'a> {
 
 impl LineTabs<'_> {
     /// Returns the first tab stop in the style's order that lies at least [`TAB_TOLERANCE`] past
-    /// `pen`, or else the first stop of the interval that lies past it, as its distance from the
-    /// start of the line in the paragraph's direction and its alignment, or `None` when none lies
-    /// past it. The last of the style's stops counts among
-    /// the stops of the interval, so a pen less than [`TAB_TOLERANCE`] short of that stop moves
-    /// to it. Each stop is compared after the start of the line is taken from it, as in TextKit 2,
-    /// so that adding the start does not round away the gap to the pen.
+    /// `pen`, or else the first stop of the interval that lies more than [`INTERVAL_TOLERANCE`]
+    /// past it, as its distance from the start of the line in the paragraph's direction and its
+    /// alignment, or `None` when none lies past it. The last of the style's stops counts among
+    /// the stops of the interval. Each stop is compared after the start of the line is taken
+    /// from it, as in TextKit 2, so that adding the start does not round away the gap to the pen.
     fn next(self, pen: f64) -> Option<(f64, TabAlignment)> {
-        let reach = pen + TAB_TOLERANCE;
         let found = self
             .maxima
-            .partition_point(|&largest| f64::from(largest) - self.origin < reach);
+            .partition_point(|&largest| f64::from(largest) - self.origin - pen < TAB_TOLERANCE);
         if let Some(stop) = self.stops.get(found) {
             return Some((f64::from(stop.location) - self.origin, stop.alignment));
         }
@@ -4193,7 +4197,14 @@ impl LineTabs<'_> {
             .last()
             .map_or(0.0, |stop| f64::from(stop.location))
             - self.origin;
-        let steps = (((pen - last) / self.interval).floor() + 1.0).max(0.0);
+        let gap = |steps: f64| last + steps * self.interval - pen;
+        let mut steps =
+            (((pen - last + INTERVAL_TOLERANCE) / self.interval).floor() + 1.0).max(0.0);
+        if gap(steps) <= INTERVAL_TOLERANCE {
+            steps += 1.0;
+        } else if steps > 0.0 && gap(steps - 1.0) > INTERVAL_TOLERANCE {
+            steps -= 1.0;
+        }
         Some((last + steps * self.interval, TabAlignment::Natural))
     }
 }
@@ -5114,17 +5125,20 @@ fn joined_tab(text: &str, range: Range<u32>, glyphs: &[ShapedGlyph]) -> Option<u
 ///
 /// The tab moves the pen to the next tab stop, as [`LineTabs::next`] finds it. When that stop
 /// aligns left in a right-to-left paragraph, TextKit 2 instead ends the text after the tab at the
-/// stop when it fits between `pen` and the stop with room to spare, and starts it at the stop when
-/// it fills that space exactly. In Helvetica Neue at 10 points, TextKit 2 starts 33 copies of
-/// `bear`, which advance by exactly 660 points, at a left-aligned stop at 660 points after a tab
-/// at the start of the line, as observed on macOS 27.0.1 (2026-12-18).
+/// stop when that text, starting at `pen`, would end short of the stop by any distance, and
+/// otherwise starts it at the stop. So the comparison is between where the text ends and the
+/// stop, not between the text and the room before the stop, whose subtraction can round. In
+/// Helvetica Neue at 10 points, TextKit 2 starts 33 copies of `bear`, which advance by exactly
+/// 660 points, at a left-aligned stop at 660 points after a tab at the start of the line, and it
+/// ends one `bear` at a stop 1e-14 point past 20 points, as observed on macOS 27.0.1
+/// (2026-12-18).
 fn tab_advance(tabs: LineTabs<'_>, pen: f64, following: f64, right_to_left: bool) -> Option<f64> {
     let (stop, alignment) = tabs.next(pen)?;
-    let advance = stop - pen;
-    if right_to_left && alignment == TabAlignment::Left && following < advance {
-        Some(advance - following)
+    let end = pen + following;
+    if right_to_left && alignment == TabAlignment::Left && end < stop {
+        Some(stop - end)
     } else {
-        Some(advance)
+        Some(stop - pen)
     }
 }
 

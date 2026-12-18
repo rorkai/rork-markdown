@@ -111,15 +111,16 @@ package final class CoreFontState: Sendable {
         ///
         /// A tab moves to the first of them in this order that lies past the text before it by at
         /// least a thousandth of a point, as in TextKit 2, which does not sort them. When
-        /// ``defaultTabInterval`` is more than 0, the last of them only has to lie past the text.
-        /// A line places at most 256 tabs and breaks before the next, which TextKit 2 does not do.
+        /// ``defaultTabInterval`` is more than 0, the last of them only has to lie past the text by
+        /// more than `Float.ulpOfOne` points. A line places at most 256 tabs and breaks before the
+        /// next, which TextKit 2 does not do.
         package var tabStops: [TabStop]
 
         /// The distance in points between the tab stops that follow the last of ``tabStops``,
         /// which align as `.natural` does, or 0 for no more stops.
         ///
         /// When it is more than 0, a tab takes these stops, and the last of ``tabStops`` too, when
-        /// they lie past the text before it by any distance.
+        /// they lie past the text before it by more than `Float.ulpOfOne` points, as in TextKit 2.
         package var defaultTabInterval: Float
 
         /// The least height of a line box, in points.
