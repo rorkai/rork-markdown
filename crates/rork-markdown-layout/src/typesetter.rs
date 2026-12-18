@@ -189,21 +189,22 @@
 //!
 //! A tab moves the pen to a tab stop of the paragraph style, measured from the start of the line in
 //! the paragraph's direction. As in TextKit 2, it takes the first stop in the style's order that
-//! lies past the pen, so a stop after one that lies further on is never taken. Nor does it take a
-//! stop at or before that of an earlier tab on the line, when negative advances move the pen back
-//! before that stop. A stop lies at its location less the distance from the left edge of the width
-//! to the left edge of the line's box, measured from the start of the line. In a left-to-right
-//! paragraph, each stop so lies at its location from the left edge of the width. In a right-to-left
-//! paragraph whose box starts 20 points from the left edge, a stop at 30 lies 10 points from the
-//! start of the line, which is its right edge. Past the style's stops, more stops follow every
-//! default tab interval, counted from the last stop in the style's order or from 0 without one, and
-//! they align as natural alignment does. As in TextKit 2, a line breaks before a tab whose stop
-//! lies past the width of its box, so without an interval a tab past the last stop starts the next
-//! line even at an infinite width. A tab that starts a line without a stop past it stays on that
-//! line and moves the pen by nothing, where TextKit 2 lays out none of the text from that tab on. A
-//! line places at most 256 tabs, and it breaks before the next one in the same way, which TextKit 2
-//! does not do. Before any other tab, a line breaks only where UAX #14 lets it, and after a tab it
-//! breaks as the text analysis describes.
+//! lies past the pen, so a stop after one that lies further on is never taken. When negative
+//! advances move the pen back before a stop that an earlier tab took, a later tab takes that stop
+//! again, as TextKit 2 does with a font whose kerning gives text a negative advance, observed on
+//! macOS 27.0.1 (2026-12-18). A stop lies at its location less the distance from the left edge of
+//! the width to the left edge of the line's box, measured from the start of the line. In a
+//! left-to-right paragraph, each stop so lies at its location from the left edge of the width. In a
+//! right-to-left paragraph whose box starts 20 points from the left edge, a stop at 30 lies 10
+//! points from the start of the line, which is its right edge. Past the style's stops, more stops
+//! follow every default tab interval, counted from the last stop in the style's order or from 0
+//! without one, and they align as natural alignment does. As in TextKit 2, a line breaks before a
+//! tab whose stop lies past the width of its box, so without an interval a tab past the last stop
+//! starts the next line even at an infinite width. A tab that starts a line without a stop past it
+//! stays on that line and moves the pen by nothing, where TextKit 2 lays out none of the text from
+//! that tab on. A line places at most 256 tabs, and it breaks before the next one in the same way,
+//! which TextKit 2 does not do. Before any other tab, a line breaks only where UAX #14 lets it, and
+//! after a tab it breaks as the text analysis describes.
 //!
 //! The tabs at the end of a line can hang past the width, together with the whitespace around them,
 //! the figure space and the narrow no-break space included. They hang only in TextKit 2's check of
@@ -377,8 +378,7 @@ pub struct ParagraphStyle<'a> {
     /// The tab stops. A tab moves to the first of them in this order that lies past the text
     /// before it by at least a thousandth of a point, and by at least the rounding of its glyph
     /// advances that `default_tab_interval` describes, as in TextKit 2, which does not sort them.
-    /// It never takes a stop at or before that of an earlier tab on its line. A line places at
-    /// most 256 tabs and breaks before the next, which TextKit 2 does not do.
+    /// A line places at most 256 tabs and breaks before the next, which TextKit 2 does not do.
     pub tab_stops: &'a [TabStop],
     /// The distance in points between the tab stops that follow the last of `tab_stops`, which
     /// align as [`TabAlignment::Natural`] does, or 0 for no more stops. When it is more than 0, a
@@ -1360,7 +1360,7 @@ impl Typesetter {
     /// it start in [`Self::next_hanging`], so that the lines before it do not search for them
     /// again. At a finite width, when the line fits up to that opportunity with those tabs and
     /// whitespace hanging, as [`Self::hanging_skip`] tells, and the line holds no more tabs up to
-    /// that opportunity than [`Self::most_placed_tabs`], the search skips the opportunities among
+    /// that opportunity than [`MAX_LINE_TABS`], the search skips the opportunities among
     /// them, which could only use up the opportunities that the search looks at before it gets
     /// there.
     ///
@@ -1421,7 +1421,7 @@ impl Typesetter {
         {
             return Ok((mandatory_end.end, false));
         }
-        let hanging = if tabs <= self.most_placed_tabs() {
+        let hanging = if tabs <= MAX_LINE_TABS {
             self.hanging_skip(text, fonts, start, mandatory_end, width)?
         } else {
             None
@@ -1501,7 +1501,7 @@ impl Typesetter {
     /// stops at 18 and 52, where the bounds move both. The widths are those of
     /// [`Self::own_line_advance`]. Nothing checks that the new next line fits, so it can break
     /// again. Measuring the rest reads at most [`PUSH_OUT_UNITS`] UTF-16 code units and
-    /// [`Self::most_placed_tabs`] placed tabs, and the fit check measures the shortened line once
+    /// [`MAX_LINE_TABS`] placed tabs, and the fit check measures the shortened line once
     /// more with its own glyphs, so push-out adds work in proportion to the line and the layout
     /// stays linear in the text.
     fn push_out(
@@ -1615,7 +1615,7 @@ impl Typesetter {
     fn own_line_advance(&self, start: u32, end: u32) -> Option<f64> {
         let first = self.tabs.partition_point(|&tab| tab < start);
         let count = self.tabs[first..].partition_point(|&tab| tab < end);
-        if count > self.most_placed_tabs() {
+        if count > MAX_LINE_TABS {
             return None;
         }
         let mut fields = Vec::with_capacity(count + 1);
@@ -2367,7 +2367,7 @@ impl Typesetter {
         if total == 0 {
             return Ok(TabPen::Placed(plain));
         }
-        let most = self.most_placed_tabs();
+        let most = MAX_LINE_TABS;
         let count = total.min(most);
         let past_stops = (total > most).then(|| self.tabs[first + most]);
         let hanging = (origin == TabOrigin::Width && past_stops.is_none())
@@ -3301,7 +3301,7 @@ impl Typesetter {
 
     /// Gives each tab of the line in `range`, whose content ends at `content_end`, the advance
     /// that [`tab_advances`] gives it from the line's own glyphs, keeping it in
-    /// [`Self::tab_advances`]. A tab past the last tab stop or past [`Self::most_placed_tabs`],
+    /// [`Self::tab_advances`]. A tab past the last tab stop or past [`MAX_LINE_TABS`],
     /// which only a line that cannot end before it holds, advances by nothing.
     ///
     /// The tabs and whitespace at the end of the line's content, when they hold a tab, move the pen
@@ -3359,7 +3359,7 @@ impl Typesetter {
         let mut widths = mem::take(&mut self.tab_widths);
         widths.clear();
         widths.resize(tabs.len(), 0.0);
-        let placed = tabs.len().min(self.most_placed_tabs());
+        let placed = tabs.len().min(MAX_LINE_TABS);
         let _ = tab_advances(
             self.line_tabs(text, range.start),
             &self.tab_fields[..=placed],
@@ -3607,18 +3607,6 @@ impl Typesetter {
             interval: self.tab_interval,
             origin: self.frame(text, start).left,
             opens_line: text.as_bytes().get(index(start)) == Some(&b'\t'),
-        }
-    }
-
-    /// Returns the most tabs that a line places, which is [`MAX_LINE_TABS`] or, without a default
-    /// tab interval, the number of tab stops when that is less, because each tab takes a stop that
-    /// lies past that of the tab before it. It is at least 1, for a tab that starts a line without
-    /// a stop past it.
-    fn most_placed_tabs(&self) -> usize {
-        if self.tab_interval > 0.0 {
-            MAX_LINE_TABS
-        } else {
-            self.tab_stops.len().clamp(1, MAX_LINE_TABS)
         }
     }
 
@@ -5084,32 +5072,27 @@ fn joined_tab(text: &str, range: Range<u32>, glyphs: &[ShapedGlyph]) -> Option<u
 }
 
 /// Returns the advance of a tab at `pen`, measured from the start of its line in the
-/// paragraph's direction, and the stop it moves to, when the text before it since the previous tab
-/// or the start of the line advances by `field` and the text after it, up to the next tab or the
-/// end of the line, advances by `following`. Returns `None` when no tab stop lies past both `pen`
-/// and `reached`, the stop of the previous tab on the line.
+/// paragraph's direction, when the text before it since the previous tab or the start of the line
+/// advances by `field` and the text after it, up to the next tab or the end of the line, advances
+/// by `following`, or `None` when no tab stop lies past `pen`.
 ///
-/// The tab moves the pen to the next tab stop, as [`LineTabs::next`] finds it. Like TextKit 2, it
-/// looks for that stop past `reached` too, so that a tab never takes a stop at or before that of an
-/// earlier tab when negative advances move the pen back, as observed on macOS 27.0.1
-/// (2026-12-18). When that stop
+/// The tab moves the pen to the next tab stop, as [`LineTabs::next`] finds it. When that stop
 /// aligns left in a right-to-left paragraph, TextKit 2 instead ends the text after the tab at the
 /// stop when it fits between `pen` and the stop with room to spare, and starts it at the stop when
 /// it fills that space exactly.
 fn tab_advance(
     tabs: LineTabs<'_>,
     pen: f64,
-    reached: f64,
     field: f64,
     following: f64,
     right_to_left: bool,
-) -> Option<(f64, f64)> {
-    let (stop, alignment) = tabs.next(pen.max(reached), field)?;
+) -> Option<f64> {
+    let (stop, alignment) = tabs.next(pen, field)?;
     let advance = stop - pen;
     if right_to_left && alignment == TabAlignment::Left && following + FILL_TOLERANCE < advance {
-        Some((advance - following, stop))
+        Some(advance - following)
     } else {
-        Some((advance, stop))
+        Some(advance)
     }
 }
 
@@ -5131,18 +5114,14 @@ fn tab_advances(
 ) -> Result<f64, usize> {
     let count = fields.len().saturating_sub(1);
     let mut pen = fields.first().copied().unwrap_or_default();
-    let mut reached = f64::NEG_INFINITY;
     for (index, (&following, advance)) in fields[1..].iter().zip(advances).enumerate() {
         let after = if index + 1 == count {
             following + trailing
         } else {
             following
         };
-        *advance = match tab_advance(tabs, pen, reached, fields[index], after, right_to_left) {
-            Some((advance, stop)) => {
-                reached = stop;
-                advance
-            }
+        *advance = match tab_advance(tabs, pen, fields[index], after, right_to_left) {
+            Some(advance) => advance,
             None if index == 0 && tabs.opens_line => 0.0,
             None => return Err(index),
         };

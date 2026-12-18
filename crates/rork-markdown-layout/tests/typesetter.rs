@@ -2732,27 +2732,30 @@ fn a_tab_moves_to_the_first_stop_in_the_style_past_the_pen_less_the_left_edge_of
 }
 
 #[test]
-fn a_tab_takes_no_stop_at_or_before_that_of_an_earlier_tab_when_the_pen_moves_back()
+fn a_tab_takes_a_stop_again_when_negative_advances_move_the_pen_back_before_it()
 -> Result<(), Box<dyn std::error::Error>> {
     let text = "\tab\tc";
     let fonts = [TestFont::new(&[("a", 500), ("b", 500), ("c", 500)])
         .table(*b"GPOS", kerning(1, 2, -1300))
         .instance()?];
-    let lines = |locations: &[f32]| {
+    let last = |style: &ParagraphStyle| {
+        placements_in(text, &one_run(text), &fonts, style).map(|lines| {
+            lines
+                .iter()
+                .map(|line| line.1.last().map(|&(_, x)| x))
+                .collect::<Vec<_>>()
+        })
+    };
+    for locations in [&[20.0][..], &[0.0, 20.0], &[20.0, 20.0], &[20.0, 40.0]] {
         let stops = natural_stops(locations);
         let style = ParagraphStyle {
             tab_stops: &stops,
             default_tab_interval: 0.0,
-            ..width(1000.0)
+            ..width(100.0)
         };
-        placements_in(text, &one_run(text), &fonts, &style)
-    };
-    for locations in [&[20.0][..], &[0.0, 20.0], &[20.0, 20.0]] {
-        assert_eq!(lines(locations)?.len(), 2, "{locations:?}");
+        assert_eq!(last(&style)?, [Some(20.0)], "{locations:?}");
     }
-    let further = lines(&[20.0, 40.0])?;
-    assert_eq!(further.len(), 1);
-    assert_eq!(further[0].1.last().map(|&(_, x)| x), Some(40.0));
+    assert_eq!(last(&width(40.0))?, [Some(28.0)]);
     Ok(())
 }
 
