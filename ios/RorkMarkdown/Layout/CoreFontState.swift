@@ -393,32 +393,30 @@ package final class CoreFontState: Sendable {
         return index
     }
 
-    /// Returns whether Core Text enlarges the font's small emoji, which it does for the installed
+    /// Returns whether Core Text enlarges the font's small emoji, as it does for the installed
     /// Apple Color Emoji faces.
     ///
-    /// Those faces live in the file of the font that Core Text picks for emoji. A copy of the same
-    /// font loaded from another file draws its emoji at the point size, so the file tells rather
-    /// than the font's name or tables. At 17 points the thumbs-up with a medium skin tone advances
-    /// 23 points in the face that Core Text picks after the system font and 17 points in a copy of
-    /// that face (macOS 27.0.1, 2026-12-18).
+    /// At 12 points Core Text draws such a face's emoji at 15 points, so a 12-point copy advances
+    /// 😀 at least 1.25 times as far as its `hmtx` table says. The test asks Core Text, because
+    /// neither the font's tables nor its file tell. On the iOS 27.2 simulator a face that Core Text
+    /// creates from the data of the installed file is enlarged too, while on macOS 27.0.1 one that
+    /// it creates from that file's descriptors is not (2026-12-18).
     private static func enlargesSmallEmoji(_ font: CTFont) -> Bool {
-        guard let installed = emojiFontURL,
-            let url = CTFontCopyAttribute(font, kCTFontURLAttribute) as? URL
+        var identity = CGAffineTransform.identity
+        let copy = CTFontCreateCopyWithAttributes(font, 12, &identity, nil)
+        let graphics = CTFontCopyGraphicsFont(copy, nil)
+        var characters = Array("\u{1F600}".utf16)
+        var glyphs = [CGGlyph](repeating: 0, count: characters.count)
+        var units: Int32 = 0
+        guard CTFontGetGlyphsForCharacters(copy, &characters, &glyphs, characters.count),
+            graphics.getGlyphAdvances(glyphs: &glyphs, count: 1, advances: &units),
+            units > 0
         else {
             return false
         }
-        return url == installed
+        let plain = Double(units) * 12 / Double(graphics.unitsPerEm)
+        return CTFontGetAdvancesForGlyphs(copy, .horizontal, &glyphs, nil, 1) >= 1.25 * plain
     }
-
-    /// The file of the font that Core Text picks for emoji after the system font.
-    private static let emojiFontURL: URL? = {
-        let emoji = CTFontCreateForString(
-            UIFont.systemFont(ofSize: 17),
-            "\u{1F600}" as CFString,
-            CFRange(location: 0, length: 2)
-        )
-        return CTFontCopyAttribute(emoji, kCTFontURLAttribute) as? URL
-    }()
 
     /// Returns the ranges of the code points that Core Text limits a font to, or no ranges when
     /// the font's descriptor holds no character set and the font's character map alone decides.

@@ -653,12 +653,7 @@ const PNG_EM: &[u8] = b"\x89PNG\r\n\x1a\n\
 /// Returns an `sbix` table with one strike that holds `png` as the PNG image of `glyph`, in a font
 /// with `glyph_count` glyphs.
 fn sbix(glyph: u16, glyph_count: u16, png: &[u8]) -> Vec<u8> {
-    placed_sbix(glyph, glyph_count, 0, png)
-}
-
-/// Returns an `sbix` table like [`sbix`] whose image starts `lowest` pixels above the baseline.
-fn placed_sbix(glyph: u16, glyph_count: u16, lowest: i16, png: &[u8]) -> Vec<u8> {
-    let image = bytes(&[&0_i16.to_be_bytes(), &lowest.to_be_bytes(), b"png ", png]);
+    let image = bytes(&[&0_i16.to_be_bytes(), &0_i16.to_be_bytes(), b"png ", png]);
     let data_start = 4 + 4 * (u32::from(glyph_count) + 1);
     let image_length = u32::try_from(image.len()).unwrap_or(0);
     let offsets: Vec<u8> = (0..=glyph_count)
@@ -4159,22 +4154,23 @@ fn a_glyph_drawn_from_a_bitmap_covers_the_ascent_and_descent_of_its_font()
 }
 
 #[test]
-fn an_instance_that_enlarges_small_emoji_draws_their_ink_larger_about_its_middle()
+fn an_instance_that_enlarges_small_emoji_draws_images_larger_and_every_glyph_lower()
 -> Result<(), Box<dyn std::error::Error>> {
-    let emoji = TestFont::new(&[("a", 960)])
-        .line(800, -250, 0)
-        .table(*b"sbix", placed_sbix(1, 2, -32, PNG_EM))
+    let emoji = TestFont::new(&[("a", 960), ("b", 960)])
+        .line(800, -100, 0)
+        .ink(2, 0, 800)
+        .table(*b"sbix", sbix(1, 3, PNG_EM))
         .instance()?;
     let fonts = [FontInstance {
         enlarges_small_emoji: true,
         ..emoji
     }];
-    let groups = laid_out("a", &one_run("a"), &fonts, &ParagraphStyle::default())?;
-    let line = groups[0].lines[0];
-    assert_eq!(
-        (line.baseline, line.ink_top, line.ink_bottom, line.right),
-        (8.0, -1.25, 11.25, 12.0)
-    );
+    let line = |text: &str| -> Result<_, Box<dyn std::error::Error>> {
+        let line = laid_out(text, &one_run(text), &fonts, &ParagraphStyle::default())?[0].lines[0];
+        Ok((line.baseline, line.ink_top, line.ink_bottom, line.right))
+    };
+    assert_eq!(line("a")?, (8.0, -2.0, 10.5, 12.0));
+    assert_eq!(line("b")?, (8.0, 2.5, 10.5, 12.0));
     Ok(())
 }
 

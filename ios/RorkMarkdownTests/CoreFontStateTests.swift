@@ -502,6 +502,30 @@ func providerShapesLikeCoreText(sample: ShapingSample) throws {
     try expectCoreShapesLikeCoreText(sample.font(), sample.text)
 }
 
+@Test("A face created from the data of the emoji font's file shapes like Core Text")
+func emojiFaceFromItsDataShapesLikeCoreText() throws {
+    let installed = CTFontCreateForString(
+        UIFont.systemFont(ofSize: 17),
+        "\u{1F600}" as CFString,
+        CFRange(location: 0, length: 2)
+    )
+    let name = CTFontCopyPostScriptName(installed) as String
+    let url = try #require(CTFontCopyAttribute(installed, kCTFontURLAttribute) as? URL)
+    let descriptors = try #require(
+        CTFontManagerCreateFontDescriptorsFromData(try Data(contentsOf: url) as CFData)
+            as? [CTFontDescriptor]
+    )
+    let descriptor = try #require(
+        descriptors.first {
+            CTFontDescriptorCopyAttribute($0, kCTFontNameAttribute) as? String == name
+        }
+    )
+    try expectCoreShapesLikeCoreText(
+        CTFontCreateWithFontDescriptor(descriptor, 17, nil),
+        "\u{1F44D}\u{1F3FD}\u{1F600}\u{2764}\u{FE0F}"
+    )
+}
+
 @Test(
     "A feature setting of a font shapes to the glyphs and positions that Core Text gives",
     arguments: FeatureSample.all
