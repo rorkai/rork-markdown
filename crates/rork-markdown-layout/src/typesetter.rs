@@ -716,7 +716,7 @@ impl Typesetter {
         let mut start = 0;
         let mut last_line = (0, false);
         while start < length {
-            let (end, hyphenated) = self.line_end(text, fonts, style, start, length)?;
+            let (end, hyphenated) = self.line_end(text, fonts, style.width, start, length)?;
             let metrics = metrics_range(text, start..end);
             let (line_top, height) = if start > 0 && holds_empty_paragraph(text, start..end) {
                 (bottom, LineHeight::EmptyParagraph(metrics))
@@ -1227,7 +1227,7 @@ impl Typesetter {
         &mut self,
         text: &str,
         fonts: &[FontInstance],
-        style: &ParagraphStyle,
+        width: f32,
         start: u32,
         length: u32,
     ) -> Result<(u32, bool), Error> {
@@ -1249,7 +1249,7 @@ impl Typesetter {
         let (mandatory_end, _) = self.candidate(last, start, length);
         let tabs = self.tabs[self.tabs.partition_point(|&tab| tab < start)..]
             .partition_point(|&tab| tab < mandatory_end.content_end);
-        if style.width == f32::INFINITY {
+        if width == f32::INFINITY {
             if tabs == 0 {
                 return Ok((mandatory_end.end, false));
             }
@@ -1261,7 +1261,7 @@ impl Typesetter {
                 start,
                 mandatory_end,
                 plain,
-                style.width,
+                width,
                 Glyphs::Measured,
             )?;
             return Ok(match pen {
@@ -1270,7 +1270,7 @@ impl Typesetter {
             });
         }
         let hanging = if tabs <= usize::from(TAB_STOPS) {
-            self.hanging_skip(text, fonts, start, mandatory_end, style.width)?
+            self.hanging_skip(text, fonts, start, mandatory_end, width)?
         } else {
             None
         };
@@ -1289,13 +1289,13 @@ impl Typesetter {
                 index = self.endable[index];
                 continue;
             }
-            if self.ends_before_fitting_tab(text, fonts, start, (index, length), style.width)? {
+            if self.ends_before_fitting_tab(text, fonts, start, (index, length), width)? {
                 index += 1;
                 continue;
             }
-            let fit = self.check(text, fonts, start, candidate, style.width, &mut scan)?;
+            let fit = self.check(text, fonts, start, candidate, width, &mut scan)?;
             if word.is_none()
-                && self.hyphen_alone(text, fonts, start, (candidate, fit), style.width)?
+                && self.hyphen_alone(text, fonts, start, candidate, width, (fit, &mut scan))?
             {
                 hyphen_break.get_or_insert(candidate.end);
             } else {
@@ -1306,26 +1306,26 @@ impl Typesetter {
             }
             index += 1;
         }
-        if let Some(end) = self.last_fitting(text, fonts, start, style.width)? {
+        if let Some(end) = self.last_fitting(text, fonts, start, width)? {
             let hyphenated = self.hyphenates(text, start, end)
                 && !self.ends_before_unplaced_tab(text, fonts, start, end, Glyphs::Own)?;
-            return self.push_out(text, fonts, (start, length), (end, hyphenated), style.width);
+            return self.push_out(text, fonts, (start, length), (end, hyphenated), width);
         }
         let word_index = word.unwrap_or(index);
         let (word, _) = self.candidate(word_index, start, length);
         let after_space =
-            self.after_no_break_space(text, fonts, start, (word, hyphen_break), style.width)?;
+            self.after_no_break_space(text, fonts, start, (word, hyphen_break), width)?;
         let mut end = if let Some(end) = after_space {
             end
         } else {
             let spaces_hang = hyphen_break.is_none();
-            self.cluster_break(text, fonts, start, length, word, style.width, spaces_hang)?
+            self.cluster_break(text, fonts, start, length, word, width, spaces_hang)?
         };
         if end == word.end {
             end = self.hanging_end(text, word_index, start, length);
         }
-        let hyphenated = self.hyphen_fits(text, fonts, start, end, style.width)?;
-        self.push_out(text, fonts, (start, length), (end, hyphenated), style.width)
+        let hyphenated = self.hyphen_fits(text, fonts, start, end, width)?;
+        self.push_out(text, fonts, (start, length), (end, hyphenated), width)
     }
 
     /// Returns where the line from `start` ends once TextKit 2's push-out has moved a word to
@@ -1739,26 +1739,39 @@ impl Typesetter {
 
     /// Returns whether only the hyphen that the line from `start` to `candidate.end` draws at a
     /// soft hyphen keeps it from fitting `width`, given the `fit` that [`Self::check`] returned for
-    /// it. When the whole text's glyphs measured the line, its own glyphs tell whether it fits
-    /// with the hyphen, as [`Self::fits_by_own_glyphs`] checks it, and without, as
-    /// [`Self::fits_without_hyphen`] checks it.
+    /// it and counted in `scan`.
+    ///
+    /// When the whole text's glyphs measured the line as fitting without the hyphen, its own
+    /// glyphs first tell whether it fits with the hyphen, as [`Self::fits_by_own_glyphs`] checks
+    /// it, and a line that does is recorded as fitting exactly, so that [`Self::last_fitting`]
+    /// keeps it without checking it again. A line that those glyphs measured too wide even without
+    /// the hyphen, such as one that ends a long word, skips that check, so that its checks leave
+    /// enough for the lines after it. Any other line that the whole text's glyphs measured is
+    /// checked without the hyphen, as [`Self::fits_without_hyphen`] checks it.
     fn hyphen_alone(
         &mut self,
         text: &str,
         fonts: &[FontInstance],
         start: u32,
-        (candidate, fit): (LineEnd, Fit),
+        candidate: LineEnd,
         width: f32,
+        (fit, scan): (Fit, &mut Scan),
     ) -> Result<bool, Error> {
-        let measured = self.recorded(candidate);
-        if !matches!(measured, Some(Measured::Fits | Measured::TooWide))
-            || !self.hyphenates(text, start, candidate.end)
+        let measured = match self.recorded(candidate) {
+            Some(measured @ (Measured::Fits | Measured::TooWide))
+                if self.hyphenates(text, start, candidate.end) =>
+            {
+                measured
+            }
+            _ => return Ok(fit == Fit::TooWide { hyphen_only: true }),
+        };
+        if fit != (Fit::TooWide { hyphen_only: false })
+            && self.fits_by_own_glyphs(text, fonts, start, (candidate, measured), width)?
         {
-            return Ok(fit == Fit::TooWide { hyphen_only: true });
-        }
-        if fit == Fit::Fits
-            && self.fits_by_own_glyphs(text, fonts, start, (candidate, Measured::Fits), width)?
-        {
+            if let Some((_, recorded)) = self.candidates.last_mut() {
+                *recorded = Measured::Exact;
+            }
+            *scan = Scan::default();
             return Ok(false);
         }
         self.fits_without_hyphen(text, fonts, start, candidate, width)

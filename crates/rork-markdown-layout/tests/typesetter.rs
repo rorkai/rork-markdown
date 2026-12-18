@@ -1489,6 +1489,37 @@ fn a_soft_hyphen_keeps_its_break_when_its_own_glyphs_fit_without_the_hyphen()
 }
 
 #[test]
+fn a_soft_hyphen_whose_line_fits_by_its_own_glyphs_ends_it_once_checks_run_short()
+-> Result<(), Box<dyn std::error::Error>> {
+    let a = |count| "a".repeat(count);
+    for (text, line_width, lengths) in [
+        (
+            format!("a{}{}\u{AD}{}", "\u{A0}".repeat(1008), a(40), a(19)),
+            212.0,
+            vec![1009, 41, 19],
+        ),
+        (
+            format!("{}\u{A0}{}\u{AD}{}", a(307), a(30), a(12)),
+            171.0,
+            vec![34, 34, 34, 34, 34, 34, 34, 34, 34, 33, 12],
+        ),
+    ] {
+        let fonts = [
+            TestFont::new(&[("a\u{A0}", 600), ("", 500), ("\u{2010}", 1000)])
+                .table(*b"GSUB", backtracking(1, 1, 2))
+                .instance()?,
+        ];
+        let groups = laid_out(&text, &one_run(&text), &fonts, &width(line_width))?;
+        let line_lengths: Vec<u32> = line_ranges(&groups)
+            .iter()
+            .map(|&(_, length)| length)
+            .collect();
+        assert_eq!(line_lengths, lengths);
+    }
+    Ok(())
+}
+
+#[test]
 fn a_soft_hyphen_after_the_word_that_breaks_leaves_its_spaces_hanging()
 -> Result<(), Box<dyn std::error::Error>> {
     let text = "a b\u{AD}bbb";
