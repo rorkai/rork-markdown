@@ -732,7 +732,9 @@ impl Placement {
 /// such an offset on a glyph that starts a cluster comes from kerning. The first glyph of the pair
 /// is the glyph of the last cluster before that has one glyph with an advance, as long as every
 /// cluster between them is one that kerning passes over. Kerning passes over a cluster whose
-/// glyphs have no advance and whose characters all [`passes_kerning`]. Any other cluster leaves
+/// glyphs shaping hid and whose characters all [`passes_kerning`]. HarfRust hides a character by
+/// drawing it as the font's glyph for a space with no advance, and it hides none that a
+/// substitution has replaced (harfrust 0.16.2, read 2026-12-18). Any other cluster leaves
 /// the adjustment split, as a cluster where a mark follows the glyph does, because Core Text does
 /// not kern across a mark.
 fn give_kerning_to_first_glyph(font: &Font, text: &str, glyphs: &mut [ShapedGlyph]) -> bool {
@@ -742,6 +744,7 @@ fn give_kerning_to_first_glyph(font: &Font, text: &str, glyphs: &mut [ShapedGlyp
     if !glyphs.windows(2).any(starts_kerned) || !font.offsets_only_from_kern_table() {
         return true;
     }
+    let hidden = font.glyph(' ');
     let mut before: Option<usize> = None;
     let mut start = 0;
     while start < glyphs.len() {
@@ -759,18 +762,17 @@ fn give_kerning_to_first_glyph(font: &Font, text: &str, glyphs: &mut [ShapedGlyp
             glyphs[start].x_advance -= shift;
             glyphs[start].x_offset = 0.0;
         }
+        let Some(next) = glyphs.get(end) else {
+            break;
+        };
         let characters = usize::try_from(glyphs[start].cluster)
             .ok()
-            .and_then(|cluster| {
-                let next = glyphs.get(end).map_or(Some(text.len()), |glyph| {
-                    usize::try_from(glyph.cluster).ok()
-                })?;
-                text.get(cluster..next)
-            })
+            .zip(usize::try_from(next.cluster).ok())
+            .and_then(|(cluster, next)| text.get(cluster..next))
             .unwrap_or_default();
         let passed_over = glyphs[start..end]
             .iter()
-            .all(|glyph| glyph.x_advance == 0.0)
+            .all(|glyph| Some(glyph.id) == hidden && glyph.x_advance == 0.0)
             && characters.chars().all(passes_kerning);
         if !passed_over {
             before = (end == start + 1 && glyphs[start].x_advance != 0.0).then_some(start);
