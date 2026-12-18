@@ -53,6 +53,27 @@ func markdownViewTakesDocumentHeight() async {
 }
 
 @MainActor
+@Test(
+    "A Markdown view measured at another width leaves its document's width and height as they are"
+)
+func markdownViewMeasuresWithoutResizingTheDocument() async {
+    let document = makeDocument(text: "# Plan\n\nA first step that wraps when the view is narrow")
+    await document.reply.layout.laidOut()
+    let width = document.width
+    let height = document.height
+    var changes = 0
+    document.layoutChangeHandler = { _ in changes += 1 }
+    let host = UIHostingController(rootView: Markdown(document))
+
+    let narrow = host.sizeThatFits(in: CGSize(width: 80, height: 10_000)).height
+
+    #expect(document.width == width)
+    #expect(document.height == height)
+    #expect(changes == 0)
+    #expect(narrow >= height && narrow < height + 1)
+}
+
+@MainActor
 @Test("A document's height is an estimate until its layout finishes")
 func documentHeightIsEstimatedUntilLaidOut() async {
     let document = makeDocument(text: "# Plan\n\nFirst step\n\n- One\n- Two")

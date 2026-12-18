@@ -152,11 +152,10 @@ private struct MarkdownSurface: UIViewRepresentable {
         context: Context
     ) -> CGSize? {
         guard let width = proposal.width, width.isFinite, width > 0,
-            let layout = context.coordinator.document?.layout
+            let height = context.coordinator.height(forProposedWidth: width)
         else {
             return nil
         }
-        let height = layout.height(forProposedWidth: width)
         let scale = max(1, context.environment.displayScale)
         return CGSize(width: width, height: (height * scale).rounded(.up) / scale)
     }
@@ -172,6 +171,21 @@ private final class MarkdownSurfaceCoordinator {
 
     /// The document that a host keeps and the view shows, or `nil` when the view owns its reply.
     private var hostDocument: MarkdownDocument?
+
+    /// Returns the height of the reply at a width that SwiftUI proposes, or `nil` before the view
+    /// shows content.
+    ///
+    /// A host's document keeps the width that the host gave it, so the view reports the
+    /// document's height for every proposal and never lays the document out at another width.
+    ///
+    /// - Parameter width: The proposed width in points.
+    /// - Returns: The height in points.
+    func height(forProposedWidth width: CGFloat) -> CGFloat? {
+        if let hostDocument {
+            return hostDocument.height
+        }
+        return document?.layout.height(forProposedWidth: width)
+    }
 
     /// Shows new content and returns the reply that holds it.
     func update(_ content: MarkdownContent, environment: EnvironmentValues) -> ReplyDocument {
