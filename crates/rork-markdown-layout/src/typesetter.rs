@@ -2694,10 +2694,11 @@ impl Typesetter {
     /// the figure space and the word joiner, give no such end.
     ///
     /// The search checks the ends that [`Self::no_break_space_ends`] holds, in order, and stops as
-    /// [`Scan`] tells, or at the first end past `hyphen_break` that measures as fitting, which
-    /// settles the result. It takes where the content ends before each end from those
-    /// records, and reads the grapheme cluster that the line starts inside, if any, once, so that
-    /// a line does not read its text again.
+    /// [`Scan`] tells, or at the first end past `hyphen_break` that measures as fitting. That end
+    /// settles the result when its width is exact or [`Self::fits_by_own_glyphs`] confirms it, and
+    /// otherwise neither it nor any later end counts. The search takes where the content ends
+    /// before each end from those records, and reads the grapheme cluster that the line starts
+    /// inside, if any, once, so that a line does not read its text again.
     fn after_no_break_space(
         &mut self,
         text: &str,
@@ -2737,7 +2738,25 @@ impl Typesetter {
             let candidate = LineEnd { end, content_end };
             let fit = self.check(text, fonts, start, candidate, width, &mut scan)?;
             if fit == Fit::Fits && past_hyphen(end) {
-                return Ok(None);
+                let measured = self
+                    .candidates
+                    .last()
+                    .filter(|(last, _)| last.end == end)
+                    .map(|&(_, measured)| measured);
+                let fits = match measured {
+                    Some(Measured::Exact) => true,
+                    Some(measured) => {
+                        self.fits_by_own_glyphs(text, fonts, start, (candidate, measured), width)?
+                    }
+                    None => false,
+                };
+                if fits {
+                    return Ok(None);
+                }
+                if measured.is_some() {
+                    self.candidates.pop();
+                }
+                break;
             }
             next += 1;
         }
@@ -3737,9 +3756,8 @@ const MAX_RUN_UNITS: u32 = 65_535;
 /// the end of a line that breaks there.
 const SOFT_HYPHEN: char = '\u{AD}';
 
-/// The no-break space U+00A0. When no break opportunity fits a line, the line ends right after the
-/// last one that fits, and breaks between grapheme clusters only when none does, as
-/// [`Typesetter::after_no_break_space`] describes.
+/// The no-break space U+00A0. When no break opportunity fits a line, the line can end right after
+/// one instead of between grapheme clusters, as [`Typesetter::after_no_break_space`] describes.
 const NO_BREAK_SPACE: char = '\u{A0}';
 
 /// The most shaped clusters at each end of a line that a fit check shapes again on their own,

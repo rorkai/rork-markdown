@@ -1428,6 +1428,20 @@ fn a_line_that_no_break_opportunity_fits_ends_after_a_no_break_space()
 }
 
 #[test]
+fn a_no_break_space_after_a_soft_hyphen_counts_only_when_its_own_glyphs_fit()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = format!("a\u{A0}{}\u{AD}a\u{A0}a", "a".repeat(18));
+    let fonts = [
+        TestFont::new(&[("a\u{A0}", 500), ("", 600), ("\u{2010}", 1000)])
+            .table(*b"GSUB", backtracking(1, 1, 2))
+            .instance()?,
+    ];
+    let groups = laid_out(&text, &one_run(&text), &fonts, &width(124.0))?;
+    assert_eq!(line_ranges(&groups)[0], (0, 2));
+    Ok(())
+}
+
+#[test]
 fn characters_that_end_a_line_have_no_glyphs() -> Result<(), Box<dyn std::error::Error>> {
     let text = "a\u{B}b\u{C}c\u{85}d\r\ne";
     let groups = laid_out(
