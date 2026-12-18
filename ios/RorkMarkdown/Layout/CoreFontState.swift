@@ -400,8 +400,12 @@ package final class CoreFontState: Sendable {
     /// 😀 at least 1.25 times as far as its `hmtx` table says. The test asks Core Text, because
     /// neither the font's tables nor its file tell. On the iOS 27.2 simulator a face that Core Text
     /// creates from the data of the installed file is enlarged too, while on macOS 27.0.1 one that
-    /// it creates from that file's descriptors is not (2026-12-18).
+    /// it creates from that file's descriptors is not (2026-12-18). Only a font with color glyphs
+    /// counts, because the tracking of a `trak` table can widen an outline 😀 that far too.
     private static func enlargesSmallEmoji(_ font: CTFont) -> Bool {
+        guard CTFontGetSymbolicTraits(font).contains(.traitColorGlyphs) else {
+            return false
+        }
         var identity = CGAffineTransform.identity
         let copy = CTFontCreateCopyWithAttributes(font, 12, &identity, nil)
         let graphics = CTFontCopyGraphicsFont(copy, nil)
