@@ -2777,6 +2777,20 @@ fn right_to_left_text_that_fills_its_room_up_to_rounding_starts_at_a_left_aligne
         line_ranges(&laid_out(&text, &one_run(&text), &fonts, &style)?),
         [(0, 1), (1, 132)]
     );
+    let after = format!("{}\tbear", "bear".repeat(33));
+    let stop = [TabStop {
+        location: 680.0,
+        alignment: TabAlignment::Left,
+    }];
+    let style = ParagraphStyle {
+        tab_stops: &stop,
+        default_tab_interval: 0.0,
+        ..right_to_left(690.0)
+    };
+    assert_eq!(
+        line_ranges(&laid_out(&after, &one_run(&after), &fonts, &style)?),
+        [(0, 132), (132, 5)]
+    );
     Ok(())
 }
 

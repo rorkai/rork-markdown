@@ -4049,10 +4049,12 @@ const INTERVAL_TOLERANCE: f64 = 1.0 / 65_536.0;
 /// and still fill that room exactly, which covers the rounding of its glyph advances. TextKit 2
 /// ends that text at the stop when 1/1024 point is left over, but not when the rounding of the
 /// advances leaves a millionth of a point. As with [`INTERVAL_TOLERANCE`], the tolerance grows to
-/// `f32::EPSILON` times the text's advance when that is more. In Helvetica Neue at 10 points, 33
-/// copies of `bear` fill 660 points exactly in TextKit 2, which starts them at a left-aligned stop
-/// at 660 and breaks the line after the tab at a width of 760, as observed on macOS 27.0.1
-/// (2026-12-18).
+/// `f32::EPSILON` times the advance of the text after the tab and of the text before it since the
+/// previous tab, whose rounding moves the room, when that is more. In Helvetica Neue at 10 points,
+/// 33 copies of `bear` fill 660 points exactly in TextKit 2, which starts them at a left-aligned
+/// stop at 660 and breaks the line after the tab at a width of 760. After 33 copies of `bear` and a
+/// tab, one more `bear` fills the room up to a stop at 680 exactly, so TextKit 2 breaks before
+/// that tab at a width of 690. Both were observed on macOS 27.0.1 (2026-12-18).
 const FILL_TOLERANCE: f64 = 1.0 / 65_536.0;
 
 /// The most UTF-16 code units that the text after a line can hold for TextKit 2's push-out to
@@ -5098,7 +5100,7 @@ fn tab_advance(
 ) -> Option<f64> {
     let (stop, alignment) = tabs.next(pen, field)?;
     let advance = stop - pen;
-    let rounding = FILL_TOLERANCE.max(following.abs() * f64::from(f32::EPSILON));
+    let rounding = FILL_TOLERANCE.max((field.abs() + following.abs()) * f64::from(f32::EPSILON));
     if right_to_left && alignment == TabAlignment::Left && following + rounding < advance {
         Some(advance - following)
     } else {
