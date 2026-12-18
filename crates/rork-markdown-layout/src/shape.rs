@@ -295,11 +295,11 @@ impl std::error::Error for Error {}
 /// decomposes, as it decomposes U+0340 before another mark, takes no advance of its own when the
 /// font's own glyph for it has none, because Core Text draws that glyph instead.
 ///
-/// In a left-to-right line, Core Text draws the cluster's glyphs in the text's order. HarfRust
-/// reverses them in a range of a right-to-left script, unless the range holds a digit and no
-/// letter, after it sorts the marks by combining class, so the layout puts them back in the text's
-/// order before it moves the mark. U+0300, U+06DB and U+0300 thus make a line 12.6 points wide in
-/// Arial Unicode MS whether or not a digit follows them (macOS 27.0.1, 2026-12-18).
+/// In a left-to-right line, Core Text draws the glyphs of a cluster of a right-to-left script in
+/// the text's order. HarfRust sorts the marks by combining class and reverses the glyphs, unless
+/// the range holds a digit and no letter, so the layout puts them back in the text's order before
+/// it moves the mark. U+0300, U+06DB and U+0300 thus make a line 12.6 points wide in Arial Unicode
+/// MS whether or not a digit follows them (macOS 27.0.1, 2026-12-18).
 ///
 /// The layout does not follow Core Text in Kailasa, which gives U+0F90 after U+0F7C no advance
 /// where shaping gives it 8.62 points, so that line before U+0F40 is 17.6 points wide in TextKit 2
@@ -784,10 +784,9 @@ fn keeps_leading_marks(font: &Font, script: Script, direction: WritingDirection)
 /// that [`shaping_hides`], or up to the first other character when the range starts with a mark
 /// that shaping hides, and moves the cluster of the mark that [`leading_mark`] finds as
 /// [`place_leading_mark`] describes when that mark starts a line and [`keeps_leading_marks`] does
-/// not hold for the instance's font, `script` and the range's direction. In a left-to-right range,
-/// it first puts the glyphs of a cluster that [`shapes_right_to_left`] accepts back in the text's
-/// order. In a right-to-left range, it moves only when [`visible_text_follows`] the mark, and the
-/// glyphs up to the character that decides it are unsafe to concatenate too.
+/// not hold for the instance's font, `script` and the range's direction. In a right-to-left range,
+/// it moves only when [`visible_text_follows`] the mark, and the glyphs up to the character that
+/// decides it are unsafe to concatenate too.
 fn mark_leading_cluster(
     instance: &FontInstance,
     text: &str,
@@ -879,7 +878,15 @@ fn mark_leading_cluster(
         let before_mark = text[cluster_offset..mark_offset].chars().count();
         let source = &text[cluster_offset..end];
         let reversed = shapes_right_to_left(script, direction, shaped);
-        place_leading_mark(instance, cluster, source, before_mark, direction, reversed);
+        place_leading_mark(
+            instance,
+            cluster,
+            source,
+            before_mark,
+            direction,
+            script,
+            reversed,
+        );
     }
     if cluster
         .iter()
@@ -1132,9 +1139,10 @@ fn is_visible(font: &Font, character: char) -> bool {
 /// mark's glyph starts at the pen, and widens the cluster by the part of the mark's reach that the
 /// cluster does not already cover, as Core Text and TextKit 2 measure it. The reach is how far the
 /// ink of the glyph that the font maps the mark to would reach left of the cluster's start without
-/// the offset that shaping gave the mark's glyph. In a left-to-right range, `direction`, the
-/// glyphs first go back in the text's order when shaping reversed them, `reversed`, because Core
-/// Text draws them in that order there.
+/// the offset that shaping gave the mark's glyph. In a left-to-right range, `direction`, of a
+/// script that [`right_to_left_script`] accepts, `script`, the glyphs first go back in the text's
+/// order, as [`put_in_text_order`] describes, and nothing moves when they cannot. `reversed` says
+/// that shaping reversed them.
 ///
 /// The glyphs move by the reach of the glyph that shaping drew, less the advances of the glyphs
 /// before it and less its offset, such as from attaching it to another mark. The cluster's last
@@ -1144,12 +1152,12 @@ fn is_visible(font: &Font, character: char) -> bool {
 /// Core Text draws some later marks on the moved mark. Their glyphs are those that
 /// [`nominal_glyphs`] gives each later character that [`is_stacked`] accepts and [`drawn_as_base`]
 /// rejects, up to the first later spacing mark, and the spacing mark's own glyphs after its first,
-/// because Core Text draws the mark with one glyph where shaping decomposes it. Their advances go
-/// to the cluster's last glyph, so the glyphs after them keep their place. The copies of a glyph
-/// in the cluster go to the characters in logical order, so a glyph that stacks for one character
-/// and not for a later one stacks only once. That order is the reverse of the cluster's when
-/// `reversed` still holds, which happens only in a right-to-left range that shaping ran from right
-/// to left, and the cluster's own otherwise.
+/// because Core Text draws the mark with one glyph where shaping decomposes it, unless
+/// [`draws_decomposition`] holds. Their advances go to the cluster's last glyph, so the glyphs
+/// after them keep their place. The copies of a glyph in the cluster go to the characters in
+/// logical order, so a glyph that stacks for one character and not for a later one stacks only
+/// once. That order is the reverse of the cluster's when `reversed` still holds, which happens only
+/// in a right-to-left range that shaping ran from right to left, and the cluster's own otherwise.
 ///
 /// Core Text keeps the advance of a spacing mark and of every mark after it. In Arial Unicode MS
 /// at 17 points, U+0300, U+0F7F, U+20DD and `a` make a line 41.21 points wide. With U+0483 in
@@ -1171,14 +1179,12 @@ fn is_visible(font: &Font, character: char) -> bool {
 /// marks in another order than the text's, so the glyph of the mark is looked for in the cluster,
 /// and the first one in logical order counts. Shaping can also decompose the mark, so the glyph
 /// looked for is the first that [`nominal_glyphs`] gives it. Core Text draws the glyph that the
-/// font maps the mark to instead, so the reach follows that glyph's ink. When that glyph has no
-/// advance and the mark is nonspacing, the glyphs that shaping decomposed the mark into take none
-/// either, and they do not count as stacked. In Georgia at 17 points, U+0340, U+0301 and `a` make
-/// a line 23.66 points wide, though the grave accent that shaping draws for U+0340 has an advance
-/// of 8.5 points, and U+0344, U+0300 and `a` make one 24.69 points wide. Kailasa gives its glyph
-/// for U+0F75 an advance, and Core Text keeps the advances of the glyphs of U+0F71 and U+0F74 that
-/// it draws for it, so U+0F75, U+0F87 and U+0F40 make a line 27.42 points wide (macOS 27.0.1,
-/// 2026-12-18).
+/// font maps the mark to instead, so the reach follows that glyph's ink, unless
+/// [`draws_decomposition`] holds. When Core Text draws that glyph for a nonspacing mark, which has
+/// no advance then, the glyphs that shaping decomposed the mark into take none either, and they do
+/// not count as stacked. In Georgia at 17 points, U+0340, U+0301 and `a` make a line 23.66 points
+/// wide, though the grave accent that shaping draws for U+0340 has an advance of 8.5 points, and
+/// U+0344, U+0300 and `a` make one 24.69 points wide (macOS 27.0.1, 2026-12-18).
 ///
 /// Nothing moves when the cluster holds a different number of such glyphs than [`nominal_glyphs`]
 /// gives the mark and the characters after it, as when the font's substitutions replaced the mark
@@ -1195,17 +1201,15 @@ fn is_visible(font: &Font, character: char) -> bool {
 /// before U+0AC5 and its ink, so U+200D, U+0AC5, U+0ABF and U+0A95 make a line 11.66 points wide
 /// at 17 points (macOS 27.0.1, 2026-12-17).
 ///
-/// The layout finds such a reordering in the glyph order. There the first glyph that
-/// [`nominal_glyphs`] gives a later character comes before the mark's glyph, and the character's
-/// [`leading_class`] is 0. Sorting by combining class never moves such a character, so only the
-/// font can have put it there. The layout looks for this only in a left-to-right range,
-/// `direction`, where the cluster's glyphs follow the text's order.
+/// The layout looks for such a reordering only in a left-to-right range, `direction`, where the
+/// cluster's glyphs follow the text's order, as [`reordered_by_font`] describes.
 fn place_leading_mark(
     instance: &FontInstance,
     cluster: &mut [ShapedGlyph],
     source: &str,
     hidden: usize,
     direction: WritingDirection,
+    script: Script,
     reversed: bool,
 ) {
     let nominal = nominal_glyphs(&instance.font, source);
@@ -1216,7 +1220,11 @@ fn place_leading_mark(
     ) else {
         return;
     };
-    let ink = instance.font.glyph(mark).unwrap_or(id);
+    let ink = instance
+        .font
+        .glyph(mark)
+        .filter(|_| !draws_decomposition(&instance.font, mark, &glyphs[0]))
+        .unwrap_or(id);
     let dotted_circle = instance.font.glyph('\u{25CC}');
     if cluster
         .iter()
@@ -1235,12 +1243,11 @@ fn place_leading_mark(
     if cluster.iter().filter(|glyph| glyph.id == id).count() != mapped {
         return;
     }
-    let reversed = if reversed && direction == WritingDirection::LeftToRight {
-        put_in_text_order(cluster, &nominal);
-        false
-    } else {
-        reversed
-    };
+    let text_order = direction == WritingDirection::LeftToRight && right_to_left_script(script);
+    if text_order && !put_in_text_order(cluster, &nominal, reversed) {
+        return;
+    }
+    let reversed = reversed && !text_order;
     let found = if reversed {
         cluster.iter().rposition(|glyph| glyph.id == id)
     } else {
@@ -1249,23 +1256,14 @@ fn place_leading_mark(
     let Some(index) = found else {
         return;
     };
-    if direction == WritingDirection::LeftToRight {
-        let earlier: HashSet<u16> = cluster[..index].iter().map(|glyph| glyph.id).collect();
-        let own: HashSet<u16> = nominal[..=hidden].iter().flatten().copied().collect();
-        if source
-            .chars()
-            .zip(&nominal)
-            .skip(hidden + 1)
-            .filter(|&(character, _)| {
-                leading_class(character) == CanonicalCombiningClass::NotReordered
-            })
-            .filter_map(|(_, glyphs)| glyphs.first())
-            .any(|glyph| earlier.contains(glyph) && !own.contains(glyph))
-        {
-            return;
-        }
+    if direction == WritingDirection::LeftToRight
+        && reordered_by_font(&cluster[..index], source, &nominal, hidden)
+    {
+        return;
     }
-    if ink != id && drawn_without_advance(&instance.font, mark, ink) {
+    if ink != id
+        && CodePointMapData::<GeneralCategory>::new().get(mark) == GeneralCategory::NonspacingMark
+    {
         for &own in &nominal[hidden] {
             let position = if reversed {
                 cluster.iter().rposition(|glyph| glyph.id == own)
@@ -1308,28 +1306,65 @@ fn place_leading_mark(
     }
 }
 
-/// Returns whether Core Text draws `mark` with `glyph`, the glyph that the font maps it to, and no
-/// advance where shaping decomposes the mark, as [`place_leading_mark`] describes. It does so for a
-/// nonspacing mark whose glyph has no advance of its own.
-fn drawn_without_advance(font: &Font, mark: char, glyph: u16) -> bool {
-    CodePointMapData::<GeneralCategory>::new().get(mark) == GeneralCategory::NonspacingMark
-        && font.model().glyph_metrics().h_advance(GlyphId::from(glyph)) <= 0.0
+/// Returns whether the font's own reordering drew a character of `source`, a cluster's text, that
+/// comes after its mark before the mark's glyph. `earlier` holds the glyphs before the mark's glyph
+/// in the text's order, and the mark follows the first `hidden` characters. The first glyph that
+/// [`nominal_glyphs`] gives such a character, in `nominal`, is among them, and the character's
+/// [`leading_class`] is 0. Sorting by combining class never moves such a character, so only the
+/// font can have put it there.
+fn reordered_by_font(
+    earlier: &[ShapedGlyph],
+    source: &str,
+    nominal: &[Vec<u16>],
+    hidden: usize,
+) -> bool {
+    let earlier: HashSet<u16> = earlier.iter().map(|glyph| glyph.id).collect();
+    let own: HashSet<u16> = nominal[..=hidden].iter().flatten().copied().collect();
+    source
+        .chars()
+        .zip(nominal)
+        .skip(hidden + 1)
+        .filter(|&(character, _)| leading_class(character) == CanonicalCombiningClass::NotReordered)
+        .filter_map(|(_, glyphs)| glyphs.first())
+        .any(|glyph| earlier.contains(glyph) && !own.contains(glyph))
 }
 
-/// Puts the glyphs of `cluster`, which shaping gave in the reverse of the text's order, in the
-/// text's order, in which Core Text draws them in a left-to-right line. Shaping sorts the marks by
-/// combining class before it reverses them, so reversing the glyphs again would keep that sorting.
-/// Instead, the glyphs that [`nominal_glyphs`] gives the characters of the cluster's text,
-/// `nominal`, go in the order of those characters, and the copies of a glyph keep their order. In
-/// Arial Unicode MS at 17 points, Core Text draws U+05B0 after U+0300 at 6.26 points, where it
-/// draws the moved grave accent, and U+06ED after U+06DB past the advance of U+06DB, at 6.34
-/// points (macOS 27.0.1, 2026-12-18). When a glyph belongs to no character, as when the font's
-/// substitutions replaced it, the glyphs are only reversed.
-fn put_in_text_order(cluster: &mut [ShapedGlyph], nominal: &[Vec<u16>]) {
-    cluster.reverse();
+/// Returns whether Core Text draws `decomposed`, the glyphs that shaping gives `mark` after it
+/// decomposes the mark, with their advances, rather than the glyph that the font maps the mark to.
+/// It does so for a nonspacing mark whose own glyph has an advance. Kailasa gives its glyph for
+/// U+0F75 one, and Core Text draws the glyphs of U+0F71 and U+0F74 instead, so U+0F75, U+0F87 and
+/// U+0F40 make a line 27.42 points wide at 17 points (macOS 27.0.1, 2026-12-18).
+fn draws_decomposition(font: &Font, mark: char, decomposed: &[u16]) -> bool {
+    font.glyph(mark).is_some_and(|glyph| {
+        decomposed.first() != Some(&glyph)
+            && CodePointMapData::<GeneralCategory>::new().get(mark)
+                == GeneralCategory::NonspacingMark
+            && font.model().glyph_metrics().h_advance(GlyphId::from(glyph)) > 0.0
+    })
+}
+
+/// Puts the glyphs of `cluster` in the text's order, in which Core Text draws a cluster of a
+/// right-to-left script in a left-to-right line, and returns whether it could. Shaping sorts the
+/// marks by combining class, and it reverses the glyphs when `reversed` says so, so reversing them
+/// again would keep that sorting. Instead, the glyphs that [`nominal_glyphs`] gives the characters
+/// of the cluster's text, `nominal`, go in the order of those characters, and the copies of a glyph
+/// keep the order of shaping. In Arial Unicode MS at 17 points, Core Text draws U+05B0 after U+0300
+/// at 6.26 points, where it draws the moved grave accent, and U+06ED after U+06DB past the advance
+/// of U+06DB, at 6.34 points. The glyphs stay as they are when one of them belongs to no character,
+/// as when the font's substitutions joined two marks. U+064B and U+0651 after U+06DB become one
+/// glyph in Arial Unicode MS, which Core Text draws at 6.34 points, where shaping puts it (macOS
+/// 27.0.1, 2026-12-18).
+fn put_in_text_order(cluster: &mut [ShapedGlyph], nominal: &[Vec<u16>], reversed: bool) -> bool {
     let mut copies: HashMap<u16, VecDeque<usize>> = HashMap::new();
-    for (position, glyph) in cluster.iter().enumerate() {
-        copies.entry(glyph.id).or_default().push_back(position);
+    let mut positions: Vec<usize> = (0..cluster.len()).collect();
+    if reversed {
+        positions.reverse();
+    }
+    for position in positions {
+        copies
+            .entry(cluster[position].id)
+            .or_default()
+            .push_back(position);
     }
     let ordered: Vec<ShapedGlyph> = nominal
         .iter()
@@ -1337,9 +1372,11 @@ fn put_in_text_order(cluster: &mut [ShapedGlyph], nominal: &[Vec<u16>]) {
         .filter_map(|id| copies.get_mut(id)?.pop_front())
         .map(|position| cluster[position])
         .collect();
-    if ordered.len() == cluster.len() {
+    let complete = ordered.len() == cluster.len();
+    if complete {
         cluster.copy_from_slice(&ordered);
     }
+    complete
 }
 
 /// Returns whether the advance of each glyph of `cluster` counts toward the reach of the mark whose
@@ -1356,8 +1393,12 @@ fn stacked_glyphs(
     reversed: bool,
 ) -> Vec<bool> {
     let mut later: HashMap<u16, VecDeque<bool>> = HashMap::new();
+    let one_glyph = source
+        .chars()
+        .nth(hidden)
+        .is_none_or(|mark| !draws_decomposition(font, mark, &nominal[hidden]));
     for &glyph in nominal[hidden].iter().skip(1) {
-        later.entry(glyph).or_default().push_back(true);
+        later.entry(glyph).or_default().push_back(one_glyph);
     }
     let mut after_spacing = false;
     for (character, glyphs) in source.chars().zip(nominal).skip(hidden + 1) {
@@ -1397,7 +1438,7 @@ fn stacked_glyphs(
 
 /// Returns whether HarfRust shapes `text`, a range of `script` in `direction`, from right to left,
 /// which puts the glyphs of each cluster in the reverse of the text's order. It does so for a
-/// script whose own direction is right to left, unless the range runs left to right and holds a
+/// script that [`right_to_left_script`] accepts, unless the range runs left to right and holds a
 /// decimal digit or a regional indicator but no letter. HarfRust gives Old Hungarian, Old Italic,
 /// Runic and Tifinagh no direction of their own and shapes them in `direction`.
 fn shapes_right_to_left(script: Script, direction: WritingDirection, text: &str) -> bool {
@@ -1407,11 +1448,8 @@ fn shapes_right_to_left(script: Script, direction: WritingDirection, text: &str)
     ) {
         return direction == WritingDirection::RightToLeft;
     }
-    let mut buffer = Buffer::new();
-    buffer.set_script(Some(script));
-    buffer.guess_segment_properties();
     let categories = CodePointMapData::<GeneralCategory>::new();
-    buffer.direction() == Direction::RightToLeft
+    right_to_left_script(script)
         && (direction == WritingDirection::RightToLeft
             || text
                 .chars()
@@ -1420,6 +1458,14 @@ fn shapes_right_to_left(script: Script, direction: WritingDirection, text: &str)
                 categories.get(character) == GeneralCategory::DecimalNumber
                     || ('\u{1F1E6}'..='\u{1F1FF}').contains(&character)
             }))
+}
+
+/// Returns whether HarfRust gives `script` a direction of its own that runs right to left.
+fn right_to_left_script(script: Script) -> bool {
+    let mut buffer = Buffer::new();
+    buffer.set_script(Some(script));
+    buffer.guess_segment_properties();
+    buffer.direction() == Direction::RightToLeft
 }
 
 /// Returns the combining class that shaping sorts the first glyph of `character` by, which is the

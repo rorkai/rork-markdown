@@ -1801,6 +1801,21 @@ fn a_decomposed_mark_keeps_the_advances_of_its_parts_when_its_own_glyph_has_an_a
         placements("\u{F75}\u{F87}\u{F40}", &fonts)?,
         [(11.0, vec![(2, 0.0), (3, 3.0), (4, 6.0), (5, 6.0)])]
     );
+    let reaching = [TestFont::new(&[
+        ("\u{F75}", 300),
+        ("\u{F71}", 300),
+        ("\u{F74}", 300),
+        ("\u{F87}", 0),
+        ("\u{F40}", 500),
+    ])
+    .outline(1, (-400, -100), (-100, 700))
+    .outline(2, (-100, 200), (-100, 700))
+    .table(*b"morx", empty_morx())
+    .instance()?];
+    assert_eq!(
+        placements("\u{F75}\u{F87}\u{F40}", &reaching)?,
+        [(12.0, vec![(2, 1.0), (3, 4.0), (4, 7.0), (5, 7.0)])]
+    );
     Ok(())
 }
 
@@ -1842,7 +1857,7 @@ fn a_mark_after_a_spacing_mark_keeps_its_advance_when_a_leading_mark_moves()
         placements("\u{300}\u{5B0}\u{20DD}\u{F7F}\u{20DD}1", &digits)?,
         [(
             13.0,
-            vec![(5, 4.0), (1, 4.0), (3, 4.0), (2, 4.0), (3, 7.0), (4, 8.0)]
+            vec![(1, 4.0), (5, 4.0), (3, 4.0), (2, 4.0), (3, 7.0), (4, 8.0)]
         )]
     );
     assert_eq!(
@@ -1915,6 +1930,31 @@ fn a_leading_cluster_of_a_right_to_left_script_keeps_the_text_order_in_a_left_to
     assert_eq!(
         placements("\u{6DB}\u{6ED}a", &spacing)?,
         [(8.0, vec![(1, 0.0), (2, 3.0), (3, 3.0)])]
+    );
+    let numeric = [
+        TestFont::new(&[("\u{6DB}", 300), ("\u{6ED}", 0), ("1", 500)])
+            .table(*b"GDEF", base_glyph(3))
+            .table(*b"GPOS", kerning(3, 3, -100))
+            .instance()?,
+    ];
+    assert_eq!(
+        placements("\u{6DB}\u{6ED}1", &numeric)?,
+        [(8.0, vec![(1, 0.0), (2, 3.0), (3, 3.0)])]
+    );
+    let joined = [TestFont::new(&[
+        ("\u{6DB}", 300),
+        ("\u{64B}", 0),
+        ("\u{651}", 0),
+        ("x", 0),
+        ("a", 500),
+    ])
+    .table(*b"GSUB", ligature(3, 2, 4))
+    .table(*b"GDEF", base_glyph(5))
+    .table(*b"GPOS", kerning(5, 5, -100))
+    .instance()?];
+    assert_eq!(
+        placements("\u{6DB}\u{64B}\u{651}a", &joined)?,
+        [(8.0, vec![(1, 0.0), (4, 3.0), (5, 3.0)])]
     );
     Ok(())
 }
