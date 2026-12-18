@@ -36,6 +36,9 @@ package struct StripKey: Hashable, Sendable {
     /// The vertical size class that resolves dynamic colors.
     package var verticalSizeClass: UIUserInterfaceSizeClass
 
+    /// The interface idiom that resolves dynamic colors.
+    package var idiom: UIUserInterfaceIdiom
+
     /// The strip's index from the top of the reply.
     package var index: Int
 
@@ -52,6 +55,7 @@ package struct StripKey: Hashable, Sendable {
     ///   - gamut: The display gamut that resolves dynamic colors.
     ///   - horizontalSizeClass: The horizontal size class that resolves dynamic colors.
     ///   - verticalSizeClass: The vertical size class that resolves dynamic colors.
+    ///   - idiom: The interface idiom that resolves dynamic colors.
     ///   - index: The strip's index from the top of the reply.
     package init(
         reply: ObjectIdentifier,
@@ -64,6 +68,7 @@ package struct StripKey: Hashable, Sendable {
         gamut: UIDisplayGamut = .unspecified,
         horizontalSizeClass: UIUserInterfaceSizeClass = .unspecified,
         verticalSizeClass: UIUserInterfaceSizeClass = .unspecified,
+        idiom: UIUserInterfaceIdiom = .unspecified,
         index: Int
     ) {
         self.reply = reply
@@ -76,6 +81,7 @@ package struct StripKey: Hashable, Sendable {
         self.gamut = gamut
         self.horizontalSizeClass = horizontalSizeClass
         self.verticalSizeClass = verticalSizeClass
+        self.idiom = idiom
         self.index = index
     }
 }
@@ -584,11 +590,8 @@ package final class StripCache {
         {
             let index = pendingRenders.firstIndex { !$0.entry.waiters.isEmpty } ?? 0
             let next = pendingRenders.remove(at: index)
-            guard let reply = next.entry.reply, reply.resets == next.key.resets else {
-                next.entry.rendering = nil
-                if entries[next.key] === next.entry {
-                    dropEntry(for: next.key)
-                }
+            guard isCurrent(next) else {
+                dropStalePendingRenders(next)
                 continue
             }
             rendersInFlight += 1
@@ -597,6 +600,37 @@ package final class StripCache {
                 finish(next, image: image)
             }
         }
+    }
+
+    /// Returns whether a pending strip's reply still exists and has not reset since the request.
+    private func isCurrent(_ pending: PendingRender) -> Bool {
+        guard let reply = pending.entry.reply else {
+            return false
+        }
+        return reply.resets == pending.key.resets
+    }
+
+    /// Drops a pending strip that is not current, with every other pending strip that is not, in
+    /// one pass over the queue.
+    ///
+    /// - Parameter removed: A strip that is no longer in the queue and not current.
+    private func dropStalePendingRenders(_ removed: PendingRender) {
+        var stale = [removed]
+        pendingRenders.removeAll { pending in
+            guard !isCurrent(pending) else {
+                return false
+            }
+            stale.append(pending)
+            return true
+        }
+        for pending in stale {
+            pending.entry.rendering = nil
+            if entries[pending.key] === pending.entry {
+                entries[pending.key] = nil
+                bytes -= pending.entry.image?.0.bytes ?? 0
+            }
+        }
+        resumeIdleWaiters()
     }
 
     /// Stores a finished strip and hands it to the views that wait for it.

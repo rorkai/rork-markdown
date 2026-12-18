@@ -366,6 +366,7 @@ package final class MarkdownSurfaceView: UIView {
                 UITraitUserInterfaceLevel.self,
                 UITraitHorizontalSizeClass.self,
                 UITraitVerticalSizeClass.self,
+                UITraitUserInterfaceIdiom.self,
             ]
         ) { (view: Self, _: UITraitCollection) in
             view.redrawTiles()
@@ -760,7 +761,9 @@ package final class MarkdownSurfaceView: UIView {
                 ),
                 !plan.units.isEmpty
             else {
-                wantedStripSignatures[index] = nil
+                if wantedStripSignatures.removeValue(forKey: index) != nil {
+                    stopWaiting(forStripAt: index)
+                }
                 stripLayers.removeValue(forKey: index)?.remove()
                 continue
             }
@@ -792,7 +795,7 @@ package final class MarkdownSurfaceView: UIView {
                 continue
             }
             if let image = StripCache.shared.image(for: key, of: reply, signature: plan.signature) {
-                showStrip(image, signature: plan.signature, at: index)
+                showStrip(image, signature: plan.signature, unitIDs: plan.unitIDs, at: index)
                 continue
             }
             if isVisible {
@@ -805,6 +808,8 @@ package final class MarkdownSurfaceView: UIView {
             }
             let width = bounds.width
             let traits = traitCollection
+            let requested = plan.signature
+            let unitIDs = plan.unitIDs
             StripCache.shared.request(
                 key,
                 of: reply,
@@ -819,11 +824,11 @@ package final class MarkdownSurfaceView: UIView {
                 else {
                     return
                 }
-                guard let image, wanted == signature else {
+                guard let image, wanted == signature, requested == signature else {
                     self.setNeedsLayout()
                     return
                 }
-                self.showStrip(image, signature: signature, at: index)
+                self.showStrip(image, signature: signature, unitIDs: unitIDs, at: index)
                 if !self.drawsWithStrips {
                     self.setNeedsLayout()
                 }
@@ -856,29 +861,40 @@ package final class MarkdownSurfaceView: UIView {
         return true
     }
 
-    /// Returns whether a strip layer shows earlier pixels with text where tiles now draw.
+    /// Returns whether a strip layer shows earlier pixels of a unit that tiles now draw, or text
+    /// where tiles now draw.
     ///
     /// - Parameters:
     ///   - plans: What each strip in range draws as of the reply's current layout, by index.
     ///   - area: The part of the view in which tiles draw.
     ///   - reply: The reply that the view shows.
     ///   - scale: The number of pixels in a point.
-    /// - Returns: Whether a unit that tiles draw in `area` covers heights that a unit of a
-    ///   layer's earlier pixels covers.
+    /// - Returns: Whether a unit that tiles draw in `area` has the ID of a unit in a layer's
+    ///   earlier pixels, or covers heights that such a unit covers.
     private func stripsShowEarlierText(
         of plans: [(index: Int, plan: StripPlan)],
         underTilesIn area: CGRect,
         of reply: ReplyLayout,
         scale: CGFloat
     ) -> Bool {
+        var tileUnitIDs: Set<ReplyUnitID>?
         for (index, plan) in plans {
-            guard let shown = stripLayers[index]?.signature, shown != plan.signature else {
+            guard let layer = stripLayers[index], let shown = layer.signature,
+                shown != plan.signature
+            else {
                 continue
             }
             let strip = CGRect(x: 0, y: plan.top, width: bounds.width, height: shown.height)
                 .intersection(area)
             guard !strip.isNull, !strip.isEmpty else {
                 continue
+            }
+            let tileIDs =
+                tileUnitIDs
+                ?? Set(reply.units(in: area).filter { !isDrawnByStrips($0) }.map(\.id))
+            tileUnitIDs = tileIDs
+            if !layer.unitIDs.isDisjoint(with: tileIDs) {
+                return true
             }
             for unit in reply.units(in: strip) where !isDrawnByStrips(unit) {
                 let lines = unit.layout.lines.indices
@@ -937,14 +953,24 @@ package final class MarkdownSurfaceView: UIView {
     }
 
     /// Shows a strip at an index, in a hidden layer until the view draws with strips.
-    private func showStrip(_ image: StripImage, signature: StripSignature, at index: Int) {
+    private func showStrip(
+        _ image: StripImage,
+        signature: StripSignature,
+        unitIDs: Set<ReplyUnitID>,
+        at index: Int
+    ) {
         let strip = stripLayers[index] ?? StripLayer()
         strip.isHidden = !drawsWithStrips
         strip.clipHeights = stripClipHeights
         if strip.superlayer !== layer {
             layer.insertSublayer(strip, above: backgroundContainer)
         }
-        strip.show(image, signature: signature, top: CGFloat(index) * StripCache.stripHeight)
+        strip.show(
+            image,
+            signature: signature,
+            unitIDs: unitIDs,
+            top: CGFloat(index) * StripCache.stripHeight
+        )
         stripLayers[index] = strip
     }
 
@@ -1025,6 +1051,7 @@ package final class MarkdownSurfaceView: UIView {
             gamut: traits.displayGamut,
             horizontalSizeClass: traits.horizontalSizeClass,
             verticalSizeClass: traits.verticalSizeClass,
+            idiom: traits.userInterfaceIdiom,
             index: 0
         )
     }
@@ -1049,6 +1076,11 @@ package final class MarkdownSurfaceView: UIView {
         var top: CGFloat
         var signature: StripSignature
         var units: [(unit: PlacedUnit, lines: Range<Int>, top: CGFloat)]
+
+        /// The IDs of the units that the strip draws.
+        var unitIDs: Set<ReplyUnitID> {
+            Set(units.map(\.unit.id))
+        }
     }
 
     /// Returns the lines that a strip of a reply draws, or `nil` past the reply's end.

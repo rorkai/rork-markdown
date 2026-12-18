@@ -592,6 +592,55 @@ func earlierStripTextGivesWayToTiles() async throws {
 }
 
 @MainActor
+@Test("A strip whose earlier pixels hold a unit that moved to tiles elsewhere gives way to tiles")
+func earlierStripTextOfAMovedUnitGivesWayToTiles() async throws {
+    try await loadStripRenderer()
+    var style = TextSize.standard.style
+    style.link.isUnderlined = false
+    let hosted = try await HostedSurface(
+        text: "A first paragraph.\n\nA [link](https://example.com) in a second one.",
+        drawsTextWithMetal: true,
+        style: style
+    )
+    try #require(!hosted.surface.stripFrames.isEmpty)
+    try #require(hosted.tileCount == 0)
+    style.link.isUnderlined = true
+    style.blockSpacing += 3 * StripCache.stripHeight
+    hosted.document.layout.setStyle(style)
+    await hosted.document.layout.laidOut()
+    hosted.surface.frame.size.height = hosted.document.layout.height
+    hosted.surface.layoutIfNeeded()
+    #expect(hosted.surface.stripFrames.isEmpty)
+    #expect(hosted.tileCount >= 2)
+}
+
+@MainActor
+@Test("A strip with a glyph too large for the atlas fails instead of leaving the glyph out")
+func stripWithAGlyphTooLargeForTheAtlasFails() async throws {
+    try await loadStripRenderer()
+    let font = UIFont.systemFont(ofSize: 480)
+    var character: UniChar = 87
+    var glyph: CGGlyph = 0
+    #expect(CTFontGetGlyphsForCharacters(font as CTFont, &character, &glyph, 1))
+    let run = GlyphRun(
+        font: font,
+        glyphs: [glyph],
+        positions: [CGPoint(x: 0, y: 100)],
+        color: .black
+    )
+    let content = StripContent(
+        runs: [run],
+        rectangles: [],
+        width: 600,
+        height: 128,
+        scale: 3,
+        traits: UITraitCollection(userInterfaceStyle: .light)
+    )
+    let image = await StripRenderer.shared?.render(content)
+    #expect(image == nil)
+}
+
+@MainActor
 @Test("A change of size class draws the strips again in the colors that it resolves")
 func sizeClassChangeDrawsStripsAgain() async throws {
     try await loadStripRenderer()
