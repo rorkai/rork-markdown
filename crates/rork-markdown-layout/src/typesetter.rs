@@ -18,12 +18,13 @@
 //! when all of its characters do. A line that breaks right after a soft hyphen draws it as the
 //! hyphen U+2010, or as a hyphen-minus when the font lacks that, and counts it toward the width,
 //! as TextKit 2 does. Anywhere else a soft hyphen stays invisible. When no opportunity fits, the
-//! line ends right after the last no-break space that fits, as in TextKit 2. Otherwise it breaks
-//! between grapheme clusters, and it always holds at least one cluster. That break can pass a soft
-//! hyphen whose hyphen alone keeps the line from fitting, and the soft hyphen then stays invisible,
-//! as in TextKit 2. When the line fits up to such a soft hyphen in the word that it breaks, it ends
-//! right after the last no-break space that fits only when that space comes before the soft
-//! hyphen. Otherwise it breaks between grapheme clusters, and no space hangs at its end.
+//! line ends right after the last no-break space that fits, as in TextKit 2. When no such space
+//! fits either, it breaks between grapheme clusters, and it always holds at least one cluster.
+//! That break can pass a soft hyphen whose hyphen alone keeps the line from fitting, and the soft
+//! hyphen then stays invisible, as in TextKit 2. When the line fits up to such a soft hyphen in the
+//! word that it breaks, it ends right after the last no-break space that fits only when that space
+//! comes before the soft hyphen. Otherwise it breaks between grapheme clusters, and no space hangs
+//! at its end.
 //!
 //! The layout also does what TextKit 2's push-out does under the standard line break strategy,
 //! which the renderer sets. A line that starts the text or follows a character that ends a line
