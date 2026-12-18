@@ -116,10 +116,9 @@
 //! - Text that holds a character that ends a line, such as U+2028
 //! - A delimiter, a radical sign or an accent that the math font lacks, because its place in the
 //!   formula comes from the `MATH` table's entries for its glyph
-//! - A character that the math font lacks and that shares a grapheme cluster with a character
-//!   beside it in the source, such as a Devanagari consonant and its vowel sign, because each
-//!   character of a formula sets apart from the others and the text font would show the cluster
-//!   in pieces
+//! - A character that the math font lacks whose grapheme cluster goes on into a symbol beside it,
+//!   such as a Devanagari consonant and the vowel sign after it, because each symbol sets apart
+//!   from the others and the text font would show the cluster in pieces
 
 mod boxes;
 mod parameters;
