@@ -210,13 +210,13 @@ struct StripTests {
         )
         var heights: [CGFloat] = []
         for signature in [first, second] {
-            cache.request(
+            requestShownStrip(
                 key,
                 of: reply,
                 signature: signature,
-                content: { emptyStrip(width: 100, height: signature.height, scale: 2) },
-                owner: ObjectIdentifier(document)
-            ) { image, _ in
+                in: cache,
+                content: { emptyStrip(width: 100, height: signature.height, scale: 2) }
+            ) { image in
                 heights.append(image?.frame.height ?? 0)
             }
         }
@@ -258,10 +258,11 @@ struct StripTests {
             if count > 0 {
                 #expect(isCached(0))
             }
-            cache.request(
+            requestShownStrip(
                 key(count),
                 of: reply,
                 signature: signature,
+                in: cache,
                 content: { emptyStrip(width: 100, height: 128, scale: 1) }
             )
             await cache.rendersFinished()
@@ -294,10 +295,11 @@ struct StripTests {
             height: 128
         )
         func request() {
-            cache.request(
+            requestShownStrip(
                 key,
                 of: reply,
                 signature: signature,
+                in: cache,
                 content: { emptyStrip(width: 100, height: 128, scale: 2) }
             )
         }
@@ -311,7 +313,6 @@ struct StripTests {
         #expect(cache.contains(key, of: reply, signature: signature))
         let image = try #require(cache.image(for: key, of: reply, signature: signature))
         #expect(state(of: image) == [])
-        cache.noteShowing(image)
         cache.noteShowing(image)
         cache.noteStoppedShowing(image)
         #expect(state(of: image) == [])
@@ -402,10 +403,11 @@ struct StripTests {
             level: .base,
             index: 0
         )
-        cache.request(
+        requestShownStrip(
             key,
             of: reply,
             signature: signature,
+            in: cache,
             content: {
                 StripContent(
                     runs: [run],
@@ -443,10 +445,11 @@ struct StripTests {
             )
         }
         for key in keys {
-            cache.request(
+            requestShownStrip(
                 key,
                 of: reply,
                 signature: signature,
+                in: cache,
                 content: { emptyStrip(width: 100, height: 128, scale: 2) }
             )
         }
@@ -721,6 +724,42 @@ struct StripTests {
         #expect(!hosted.surface.stripFrames.isEmpty)
         #expect(ink().red == 0)
         #expect(ink().blue > 100)
+    }
+}
+
+/// Asks a cache for a strip and shows the strip once it draws, as a strip layer does.
+///
+/// The cache makes a strip that no layer shows purgeable, and the system can discard its pixels
+/// at any moment when memory is short. A test that reads the cache after the strip draws holds it
+/// this way, so a busy machine cannot empty the cache under the test.
+///
+/// - Parameters:
+///   - key: The strip.
+///   - reply: The reply that `key` names.
+///   - signature: What the strip has to draw.
+///   - cache: The cache to ask.
+///   - content: Builds the strip's content.
+///   - completion: Called with the strip once it draws, or with `nil` if it fails.
+@MainActor
+private func requestShownStrip(
+    _ key: StripKey,
+    of reply: ReplyLayout,
+    signature: StripSignature,
+    in cache: StripCache,
+    content: () -> StripContent,
+    completion: @escaping (StripImage?) -> Void = { _ in }
+) {
+    cache.request(
+        key,
+        of: reply,
+        signature: signature,
+        content: content,
+        owner: ObjectIdentifier(cache)
+    ) { image, _ in
+        if let image {
+            cache.noteShowing(image)
+        }
+        completion(image)
     }
 }
 
