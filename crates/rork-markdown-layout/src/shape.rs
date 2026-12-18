@@ -49,6 +49,20 @@ pub struct FontInstance {
     pub features: Vec<FeatureSetting>,
     /// The matrix that transforms the font's glyphs, as `CTFontGetMatrix` gives it.
     pub matrix: FontMatrix,
+    /// Whether the platform enlarges the font's small emoji, as Core Text enlarges those of the
+    /// installed Apple Color Emoji faces.
+    ///
+    /// Such an instance draws its glyphs at the size that [`Self::drawn_size`] gives, larger than
+    /// the point size below 24 points. Each advance with a width then grows by the tracking of
+    /// the font's `trak` table at the point size, which shaping applies to no other font without
+    /// a `STAT` table, and both scale with the drawn size before the advance rounds to a whole
+    /// point. Core Text does this only for the installed faces, while a copy of the same font
+    /// loaded from a file advances by its `hmtx` table alone, so the platform tells it rather than
+    /// the font's tables. The thumbs-up with a medium skin tone at 17 points takes glyph 1139 of
+    /// the system's emoji face, which Core Text draws 20.5 points wide. Its 800 units and 112
+    /// units of tracking at 800 units to the em at that size advance 23 points, as on macOS
+    /// 27.0.1 and the iOS 26.5 and 27.2 simulators (2026-12-18).
+    pub enlarges_small_emoji: bool,
 }
 
 impl FontInstance {
@@ -60,8 +74,104 @@ impl FontInstance {
             point_size,
             features: Vec::new(),
             matrix: FontMatrix::IDENTITY,
+            enlarges_small_emoji: false,
         }
     }
+
+    /// Returns the size in points at which the instance draws its glyphs.
+    ///
+    /// That is the point size, unless [`Self::enlarges_small_emoji`] is set. Then it is 1.25 times
+    /// the point size up to 16 points, 20 points plus half of what the point size adds past 16 up
+    /// to 24 points, and the point size from there on. These sizes give the advances of Apple
+    /// Color Emoji in Core Text at every half point from 6 to 80 points.
+    #[must_use]
+    pub(crate) fn drawn_size(&self) -> f32 {
+        let size = self.point_size;
+        if !self.enlarges_small_emoji || size >= 24.0 {
+            size
+        } else if size <= 16.0 {
+            size * 1.25
+        } else {
+            (size - 16.0).mul_add(0.5, 20.0)
+        }
+    }
+
+    /// Returns the tracking in font units that each advance of an instance that enlarges small
+    /// emoji grows by, and 0 for any other instance.
+    ///
+    /// The tracking comes from the horizontal data of the font's `trak` table, from the track
+    /// whose value is 0, or the track nearest to 0 when the table has none, as Apple Color Emoji
+    /// has only a track of -1. Its values are interpolated between the two sizes of the table
+    /// around the point size, hold beyond the first and the last size, and lose their fraction,
+    /// which the advances of Apple Color Emoji at 55, 66.5 and 78.5 points tell.
+    #[must_use]
+    pub(crate) fn emoji_tracking(&self) -> i32 {
+        if !self.enlarges_small_emoji {
+            return 0;
+        }
+        let Ok(trak) = self.font.model().tables().trak() else {
+            return 0;
+        };
+        let Some(Ok(data)) = trak.horiz() else {
+            return 0;
+        };
+        let offsets = trak.offset_data();
+        let values = data
+            .track_table()
+            .iter()
+            .min_by_key(|track| track.track().to_bits().unsigned_abs())
+            .and_then(|track| track.per_size_values(offsets, data.n_sizes()));
+        let (Some(sizes), Some(values)) = (data.size_table(offsets), values) else {
+            return 0;
+        };
+        let size = f64::from(self.point_size);
+        let at = |index: usize| (sizes[index].get().to_f64(), f64::from(values[index].get()));
+        let tracking = match sizes.iter().position(|edge| edge.get().to_f64() >= size) {
+            None if sizes.is_empty() => 0.0,
+            None => at(sizes.len() - 1).1,
+            Some(0) => at(0).1,
+            Some(index) => {
+                let ((below, from), (above, to)) = (at(index - 1), at(index));
+                if above > below {
+                    (to - from).mul_add((size - below) / (above - below), from)
+                } else {
+                    to
+                }
+            }
+        };
+        whole_units(tracking)
+    }
+
+    /// Returns where the instance draws the image of a glyph whose box reaches from `bottom` to
+    /// `top` in font units, in font units at the point size.
+    ///
+    /// An instance that enlarges small emoji draws the image larger about the middle of the box.
+    /// Core Text draws Apple Color Emoji's glyph 1139 at 17 points from 3.88 points below the
+    /// baseline to 16.63 points above it, where its box of 800 units at the point size reaches
+    /// from 2.13 points below to 14.88 points above, as on macOS 27.0.1 (2026-12-18).
+    #[must_use]
+    pub(crate) fn drawn_heights(&self, [bottom, top]: [f32; 2]) -> [f32; 2] {
+        if !self.enlarges_small_emoji || self.point_size <= 0.0 {
+            return [bottom, top];
+        }
+        let scale = self.drawn_size() / self.point_size;
+        let middle = f32::midpoint(bottom, top);
+        [
+            (bottom - middle).mul_add(scale, middle),
+            (top - middle).mul_add(scale, middle),
+        ]
+    }
+}
+
+/// Returns `value` without its fraction, held to the range of an `i16`.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the value lies between two values of a font's `trak` table, which are 16-bit"
+)]
+fn whole_units(value: f64) -> i32 {
+    value
+        .trunc()
+        .clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i32
 }
 
 /// The setting of one OpenType feature, such as `tnum` at 1 for tabular digits.
@@ -565,7 +675,8 @@ pub(crate) fn shape_line(
         properties,
         script,
     };
-    let shaped = shape_buffer(&font, &input, instance.point_size, &features)?;
+    let tracked_size = (!instance.enlarges_small_emoji).then_some(instance.point_size);
+    let shaped = shape_buffer(&font, &input, tracked_size, &features)?;
     let unpositioned = if matrix.c == 0.0 {
         None
     } else {
@@ -578,7 +689,7 @@ pub(crate) fn shape_line(
         .with_font_funcs(Some(&character_map))
         .with_scale(i32::from(units_per_em) * SUBUNITS);
         features.push(Feature::new(Tag::new(b"kern"), 0, ..));
-        Some(shape_buffer(&font, &input, instance.point_size, &features)?).filter(|unpositioned| {
+        Some(shape_buffer(&font, &input, tracked_size, &features)?).filter(|unpositioned| {
             unpositioned.glyph_infos().len() == shaped.glyph_infos().len()
                 && unpositioned
                     .glyph_infos()
@@ -588,11 +699,7 @@ pub(crate) fn shape_line(
         })
     };
     let start = glyphs.len();
-    let placement = Placement {
-        matrix,
-        scale: instance.point_size / f32::from(units_per_em),
-        direction: properties.direction,
-    };
+    let placement = Placement::of(instance, properties.direction);
     let appended = placement.place(&shaped, unpositioned.as_ref(), glyphs);
     if appended.is_err() {
         glyphs.truncate(start);
@@ -637,7 +744,7 @@ struct Input<'a> {
 }
 
 /// Shapes `input` with `font` at `point_size` points and with `features`, and returns the buffer
-/// that holds the glyphs.
+/// that holds the glyphs. Without a point size, shaping applies no `trak` table.
 ///
 /// # Errors
 ///
@@ -646,7 +753,7 @@ struct Input<'a> {
 fn shape_buffer(
     font: &ShaperFont<'_, '_>,
     input: &Input<'_>,
-    point_size: f32,
+    point_size: Option<f32>,
     features: &[Feature],
 ) -> Result<Buffer, Error> {
     let Input {
@@ -675,7 +782,7 @@ fn shape_buffer(
     );
     buffer.set_flags(BufferFlags::PRODUCE_UNSAFE_TO_CONCAT);
     let options = ShapeOptions::new()
-        .point_size(Some(point_size))
+        .point_size(point_size)
         .features(features);
     harfrust::shape(font, &mut buffer, options).map_err(|_| Error::Shaping)?;
     if !buffer.allocation_successful() {
@@ -689,10 +796,26 @@ struct Placement {
     matrix: FontMatrix,
     /// Points to a font unit.
     scale: f32,
+    /// The subunits that each advance with a width grows by.
+    tracking: i32,
+    /// Whether each advance rounds to a whole point.
+    whole_points: bool,
     direction: WritingDirection,
 }
 
 impl Placement {
+    /// Returns how the glyphs that `instance` shapes in `direction` take their places.
+    fn of(instance: &FontInstance, direction: WritingDirection) -> Self {
+        let units_per_em = instance.font.model().units_per_em().max(1);
+        Self {
+            matrix: instance.matrix,
+            scale: instance.drawn_size() / f32::from(units_per_em),
+            tracking: instance.emoji_tracking() * SUBUNITS,
+            whole_points: instance.enlarges_small_emoji,
+            direction,
+        }
+    }
+
     /// Appends the glyphs of `shaped` to `glyphs`, from their positions with every feature and,
     /// in `unpositioned`, without what the font's `GPOS` and `kerx` tables add and with kerning
     /// off.
@@ -721,14 +844,26 @@ impl Placement {
         let plain = unpositioned.map_or(positions, Buffer::glyph_positions);
         let start = glyphs.len();
         for ((info, position), plain) in infos.iter().zip(positions).zip(plain) {
-            let advance = self.points(position.x_advance);
-            let plain_advance = self.points(plain.x_advance);
+            let tracked = |advance: i32| {
+                self.points(if advance == 0 {
+                    0
+                } else {
+                    advance.saturating_add(self.tracking)
+                })
+            };
+            let advance = tracked(position.x_advance);
+            let plain_advance = tracked(plain.x_advance);
             let x = self.points(position.x_offset);
             let plain_x = self.points(plain.x_offset);
+            let x_advance = a.mul_add(plain_advance, (a + c) * (advance - plain_advance));
             glyphs.push(ShapedGlyph {
                 id: u16::try_from(info.glyph_id).map_err(|_| Error::Shaping)?,
                 cluster: info.cluster,
-                x_advance: a.mul_add(plain_advance, (a + c) * (advance - plain_advance)),
+                x_advance: if self.whole_points {
+                    x_advance.round()
+                } else {
+                    x_advance
+                },
                 x_offset: a.mul_add(plain_x, (a + c) * (x - plain_x)),
                 y_offset: d * self.points(position.y_offset),
                 unsafe_to_break: info.unsafe_to_break(),
@@ -1435,7 +1570,7 @@ fn overhang(instance: &FontInstance, glyph: u16) -> Option<f32> {
         extents.x_bearing + moved,
         (c * bottom).min(c * extents.y_bearing),
     );
-    let scale = instance.point_size / f32::from(model.units_per_em().max(1));
+    let scale = instance.drawn_size() / f32::from(model.units_per_em().max(1));
     Some(-left * scale).filter(|&overhang| overhang > 0.0)
 }
 

@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 4u
+#define RMD_ABI_VERSION 5u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -838,6 +838,12 @@ RmdStatus rmd_font_state_create(RmdFontState **out_state);
  * reads the map. The ranges can come in any order and overlap. A count of 0 leaves the character
  * map alone to decide, so an empty set is one range that holds no code point.
  *
+ * `enlarges_small_emoji` tells that the platform enlarges the font's small emoji, as Core Text
+ * enlarges those of the installed Apple Color Emoji faces but not those of a copy of the same
+ * font loaded from a file. The core then lays out the font's glyphs at the size that Core Text
+ * draws them at, adds the tracking of the font's `trak` table to each advance and rounds the
+ * advance to a whole point, as the layout crate's `FontInstance` describes.
+ *
  * Shaping applies the features after its own defaults. As Core Text does in horizontal text, it
  * ignores `falt` and most features for vertical text only, such as `vert`. As Core Text does,
  * the matrix scales advances and offsets along the baseline by a, and what positioning features
@@ -883,6 +889,7 @@ RmdStatus rmd_font_state_add_font(const RmdFontState *state,
                                   RmdFontMatrix matrix,
                                   const RmdCodePointRange *character_set,
                                   size_t character_set_count,
+                                  bool enlarges_small_emoji,
                                   uint16_t *out_index);
 
 /**

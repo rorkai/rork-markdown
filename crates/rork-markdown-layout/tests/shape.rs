@@ -501,6 +501,35 @@ fn the_point_size_picks_the_tracking() {
 }
 
 #[test]
+fn an_instance_that_enlarges_small_emoji_tracks_and_rounds_its_advances() {
+    let emoji = font(
+        character_map(&[(
+            (3, 10),
+            format_12(&[(u32::from('a'), 10), (u32::from('b'), 1)]),
+        )]),
+        vec![(*b"trak", trak())],
+    )
+    .expect("the font has a character map");
+    let advances = |point_size: f32, enlarges_small_emoji: bool| {
+        let instance = FontInstance {
+            enlarges_small_emoji,
+            ..FontInstance::with_point_size(emoji.clone(), point_size)
+        };
+        shaped(&instance, "ab", 0..2).map(|glyphs| {
+            glyphs
+                .iter()
+                .map(|glyph| glyph.x_advance)
+                .collect::<Vec<f32>>()
+        })
+    };
+    assert_eq!(advances(20.0, false), Ok(vec![20.0, 2.0]));
+    assert_eq!(advances(17.0, true), Ok(vec![22.0, 3.0]));
+    assert_eq!(advances(12.0, true), Ok(vec![15.0, 2.0]));
+    assert_eq!(advances(32.0, true), Ok(vec![35.0, 6.0]));
+    assert_eq!(advances(10.98, true), Ok(vec![14.0, 1.0]));
+}
+
+#[test]
 fn lookups_past_harfrust_limits_fail_to_shape() {
     let looping = font(
         character_map(&[((3, 10), format_12(&[(u32::from('a'), 1)]))]),

@@ -4576,7 +4576,8 @@ fn glyph_info(
                     Some(transformed_height(
                         matrix,
                         [extents.x_bearing, extents.x_bearing + extents.width],
-                        [extents.y_bearing - extents.height, extents.y_bearing],
+                        instance
+                            .drawn_heights([extents.y_bearing - extents.height, extents.y_bearing]),
                         scale,
                     ))
                 }
