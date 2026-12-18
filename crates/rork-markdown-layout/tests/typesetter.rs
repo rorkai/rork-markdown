@@ -1609,6 +1609,9 @@ fn a_mark_that_starts_a_line_after_a_space_counts_where_the_line_holds_a_tab_or_
     assert_eq!(line_ranges(&groups), [(0, 6), (6, 7), (13, 2)]);
     let groups = laid_out(text, &one_run(text), &fonts, &width(28.5))?;
     assert_eq!(line_ranges(&groups)[1], (6, 6));
+    let text = "aaaaa \u{301}bbbbbb\u{200E}\tb";
+    let groups = laid_out(text, &one_run(text), &fonts, &width(28.5))?;
+    assert_eq!(line_ranges(&groups)[1], (6, 6));
     let text = format!("{} \u{200C}ab\t{}a", "W".repeat(47), "a ".repeat(83));
     let groups = laid_out(&text, &one_run(&text), &fonts, &width(760.0))?;
     assert_eq!(line_ranges(&groups), [(0, 48), (48, 171)]);

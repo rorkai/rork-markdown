@@ -1836,9 +1836,10 @@ impl Typesetter {
     ///
     /// The check moves the mark when the line starts inside a grapheme cluster with a mark that
     /// [`shape::leading_mark`] finds there in the font of the item at `start`. The line must also
-    /// hold a tab before `content_end`, end right before a tab at `content_end`, or draw a hyphen
-    /// at a soft hyphen, as `hyphenated` tells. TextKit 2 measures such a line with the mark where
-    /// it draws it, as [`Self::build_portions`] describes.
+    /// draw a hyphen at a soft hyphen, as `hyphenated` tells, or hold a tab before `content_end`,
+    /// or end its content right before a tab, with at most invisible characters that hang, such as
+    /// U+200E, in between. TextKit 2 measures such a line with the mark where it draws it, as
+    /// [`Self::build_portions`] describes.
     fn checked_line_start(
         &self,
         text: &str,
@@ -1850,7 +1851,13 @@ impl Typesetter {
             return None;
         }
         let tab = self.tabs[self.tabs.partition_point(|&tab| tab < start)..].first();
-        if !hyphenated && tab.is_none_or(|&tab| tab > content_end) {
+        let tabbed = tab.is_some_and(|&tab| {
+            tab < content_end
+                || text[index(content_end)..index(tab)]
+                    .chars()
+                    .all(|character| hangs(character) && !character.is_whitespace())
+        });
+        if !hyphenated && !tabbed {
             return None;
         }
         let item = self
