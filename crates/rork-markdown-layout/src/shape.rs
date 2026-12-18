@@ -887,7 +887,7 @@ impl Placement {
         let infos = shaped.glyph_infos();
         let positions = shaped.glyph_positions();
         let plain_positions = unpositioned.map_or(positions, Buffer::glyph_positions);
-        let overlay = |positions: &[GlyphPosition], index: usize| {
+        let overlay = |index: usize| {
             let overlaid = self.whole_points.is_some()
                 && index > 0
                 && infos
@@ -898,11 +898,7 @@ impl Placement {
                             && position.x_advance != 0
                             && position.x_offset < 0
                     });
-            if overlaid {
-                positions[index].x_offset
-            } else {
-                0
-            }
+            overlaid.then(|| positions[index].x_offset)
         };
         let start = glyphs.len();
         for (index, ((info, position), plain)) in
@@ -915,20 +911,16 @@ impl Placement {
                     advance.saturating_add(self.tracking)
                 }
             };
+            let given_up = overlay(index + 1).unwrap_or(0);
             let (advance, plain_advance) = (
-                tracked(
-                    position
-                        .x_advance
-                        .saturating_add(overlay(positions, index + 1)),
-                ),
-                tracked(
-                    plain
-                        .x_advance
-                        .saturating_add(overlay(plain_positions, index + 1)),
-                ),
+                tracked(position.x_advance.saturating_add(given_up)),
+                tracked(plain.x_advance.saturating_add(given_up)),
             );
-            let x = self.points(position.x_offset - overlay(positions, index));
-            let plain_x = self.points(plain.x_offset - overlay(plain_positions, index));
+            let (x, plain_x) = if overlay(index).is_some() {
+                (0.0, 0.0)
+            } else {
+                (self.points(position.x_offset), self.points(plain.x_offset))
+            };
             let x_advance = if let Some((drawn_size, subunits_per_em)) = self.whole_points {
                 let subunits = f64::from(a).mul_add(
                     f64::from(plain_advance),

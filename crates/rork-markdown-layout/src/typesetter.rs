@@ -81,9 +81,10 @@
 //! keeps the rest of its space below the baseline. In STIX Two Text at 20 points, with 15 points
 //! above the baseline, a descent of 5 and a line gap of 5, a line is 30 points high under a minimum
 //! of 25. TextKit 2 stacks lines this way for most fonts, but it gives some fonts more height, such
-//! as Helvetica and Times. Core Text also scales the metrics and advances of Apple Color Emoji
-//! below 28 points, and from 28 points it sizes that font 0.0001 point larger, so an ascent of 28.5
-//! points rounds up. The layout does none of this.
+//! as Helvetica and Times. Core Text also enlarges the ascent and descent of the `AppleColorEmoji`
+//! face below 24 points, and from 28 points it sizes that font 0.0001 point larger, so an ascent of
+//! 28.5 points rounds up. The layout does neither. It does draw and advance the emoji of an
+//! instance whose `enlarges_small_emoji` is set as Core Text does, as `docs/TextEngine.md` says.
 //!
 //! A line that holds more than the characters that end it takes no metrics from their fonts, as
 //! in TextKit 2. Text that ends with a line end ends with an empty line. A line feed, a carriage

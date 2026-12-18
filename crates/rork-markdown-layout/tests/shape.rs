@@ -575,21 +575,32 @@ fn an_instance_that_enlarges_small_emoji_draws_a_glyph_offset_back_over_its_clus
         ],
     )
     .expect("the font has a character map");
-    let instance = FontInstance {
-        enlarges_small_emoji: true,
-        ..FontInstance::with_point_size(pair, 17.0)
-    };
-    let glyphs = shaped(&instance, "ab", 0..2).expect("the text shapes");
-    let mut pen = 0.0;
-    let placed: Vec<(u16, f32, f32)> = glyphs
-        .iter()
-        .map(|glyph| {
-            let origin = pen + glyph.x_offset;
-            pen += glyph.x_advance;
-            (glyph.id, origin, glyph.x_advance)
+    let placed = |c: f32| {
+        let instance = FontInstance {
+            enlarges_small_emoji: true,
+            matrix: FontMatrix {
+                a: 1.0,
+                b: 0.0,
+                c,
+                d: 1.0,
+            },
+            ..FontInstance::with_point_size(pair.clone(), 17.0)
+        };
+        let mut pen = 0.0;
+        shaped(&instance, "ab", 0..2).map(|glyphs| {
+            glyphs
+                .iter()
+                .map(|glyph| {
+                    let origin = pen + glyph.x_offset;
+                    pen += glyph.x_advance;
+                    (glyph.id, origin, glyph.x_advance)
+                })
+                .collect::<Vec<(u16, f32, f32)>>()
         })
-        .collect();
-    assert_eq!(placed, [(1, 0.0, 0.0), (2, 0.0, 4.0), (3, 4.0, 6.0)]);
+    };
+    let together = vec![(1, 0.0, 0.0), (2, 0.0, 4.0), (3, 4.0, 6.0)];
+    assert_eq!(placed(0.0), Ok(together.clone()));
+    assert_eq!(placed(0.25), Ok(together));
 }
 
 #[test]
