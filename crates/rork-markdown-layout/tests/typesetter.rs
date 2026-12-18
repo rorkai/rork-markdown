@@ -2670,6 +2670,30 @@ fn the_glyphs_after_a_decomposed_mark_that_do_not_stack_start_where_the_glyph_of
 }
 
 #[test]
+fn the_glyph_of_a_hidden_character_after_a_decomposed_mark_does_not_take_its_reach()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[
+        ("\u{340}", 0),
+        ("\u{300}", 200),
+        ("a", 500),
+        ("\u{301}", 200),
+        (" ", 250),
+    ])
+    .outline(1, (-300, -100), (500, 700))
+    .table(*b"GDEF", base_glyph(3))
+    .instance()?];
+    assert_eq!(
+        placements("\u{340}\u{301}a", &fonts)?,
+        [(8.0, vec![(2, 0.0), (4, 0.0), (3, 3.0)])]
+    );
+    assert_eq!(
+        placements("\u{340}\u{34F}\u{301}a", &fonts)?,
+        [(8.0, vec![(2, 0.0), (5, 0.0), (4, 0.0), (3, 3.0)])]
+    );
+    Ok(())
+}
+
+#[test]
 fn a_decomposed_mark_keeps_the_advances_of_its_parts_when_its_own_glyph_has_an_advance()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [TestFont::new(&[
@@ -2963,6 +2987,7 @@ fn a_leading_cluster_whose_later_marks_stack_with_advances_keeps_the_order_of_sh
     assert_eq!(order("\u{323}\u{327}a", &morx)?, [vec![2, 1, 6]]);
     assert_eq!(order("\u{323}\u{327}\u{34F}a", &morx)?, [vec![2, 1, 6]]);
     assert_eq!(order("\u{323}\u{31B}a", &morx)?, [vec![1, 3, 6]]);
+    assert_eq!(order("\u{31B}\u{327}\u{31B}a", &morx)?, [vec![2, 3, 3, 6]]);
     assert_eq!(order("\u{F18}\u{F71}a", &morx)?, [vec![4, 5, 6]]);
     Ok(())
 }

@@ -489,9 +489,9 @@ impl std::error::Error for Error {}
 /// glyph of U+0326 an advance (macOS 27.0.1, 2026-12-18).
 ///
 /// The marks keep the order of shaping, though, in a font with a `morx` table when every later mark
-/// in the cluster is one that Core Text stacks and the font gives its glyph an advance. Core Text
-/// then draws each such mark where that order puts it, so U+0323, U+0327 and `g` draw the cedilla
-/// at 0.48 points in Cochin, and the layout at 0.56 (macOS 27.0.1, 2026-12-18).
+/// in the cluster is one that Core Text stacks and the font gives the glyph of one of them an
+/// advance. Core Text then draws such a mark where that order puts it, so U+0323, U+0327 and `g`
+/// draw the cedilla at 0.48 points in Cochin, and the layout at 0.56 (macOS 27.0.1, 2026-12-18).
 ///
 /// The layout does not follow Core Text in Kailasa, which gives U+0F90 after U+0F7C no advance
 /// where shaping gives it 8.62 points, so that line before U+0F40 is 17.6 points wide in TextKit 2
@@ -1685,14 +1685,15 @@ fn is_visible(font: &Font, character: char) -> bool {
 ///
 /// When shaping gave such a decomposition an advance and did not reverse the cluster, the first
 /// glyph after it that does not stack, as [`stacked_glyphs`] tells, starts at the reach, where Core
-/// Text's glyph for the mark sits, and so do the glyphs after that one. The glyph before it takes
-/// the reach, and the cluster's last glyph only the part of the advances of the stacked glyphs
-/// beyond it. Georgia classes its grave accent as a base, and U+0340, U+0300 and `a` draw the grave
-/// accent of U+0300 at 6.59 points, as Core Text does, and not on the grave accent that shaping
-/// draws for U+0340. In Helvetica Neue Medium the acute accent stacks, and U+0340, U+0301 and `a`
-/// draw it at 0.5 points, near the 1.0 of Core Text. Times New Roman gives the decomposition no
-/// advance, and the acute accent of U+0340, U+0301 and `a` keeps its offset to 3.5 points, near the
-/// 3.3 of Core Text.
+/// Text's glyph for the mark sits, and so do the glyphs after that one. The glyph that shaping
+/// draws for a character that [`shaping_hides`] is never that first glyph. The glyph before it
+/// takes the reach, and the cluster's last glyph only the part of the advances of the stacked
+/// glyphs beyond it. Georgia classes its grave accent as a base, and U+0340, U+0300 and `a` draw
+/// the grave accent of U+0300 at 6.59 points, as Core Text does, and not on the grave accent that
+/// shaping draws for U+0340. In Helvetica Neue Medium the acute accent stacks, and U+0340, U+0301
+/// and `a` draw it at 0.5 points, near the 1.0 of Core Text, as do U+0340, U+034F, U+0301 and `a`.
+/// Times New Roman gives the decomposition no advance, and the acute accent of U+0340, U+0301 and
+/// `a` keeps its offset to 3.5 points, near the 3.3 of Core Text.
 ///
 /// Nothing moves when the cluster holds a different number of such glyphs than [`nominal_glyphs`]
 /// gives the mark and the characters after it, as when the font's substitutions replaced the mark
@@ -1804,7 +1805,8 @@ fn place_leading_mark(
             index,
             reversed,
         );
-        stack_later_glyphs(cluster, &stacked, index, decomposed_end)
+        let placeholder = instance.font.glyph(' ');
+        stack_later_glyphs(cluster, &stacked, index, (decomposed_end, placeholder))
     } else {
         (0.0, None)
     };
@@ -1823,12 +1825,13 @@ fn place_leading_mark(
 /// Takes the advances off the glyphs of `cluster` after the moved mark's glyph at `index` that
 /// stack on it, as `stacked` tells, and returns how much they gave up. Also returns the place of
 /// the glyph that takes the mark's reach, the one before the first glyph after `decomposed_end`
-/// that does not stack, as [`place_leading_mark`] describes.
+/// that does not stack, as [`place_leading_mark`] describes. That glyph is not `placeholder`, the
+/// glyph that shaping draws for a character that [`shaping_hides`].
 fn stack_later_glyphs(
     cluster: &mut [ShapedGlyph],
     stacked: &[bool],
     index: usize,
-    decomposed_end: Option<usize>,
+    (decomposed_end, placeholder): (Option<usize>, Option<u16>),
 ) -> (f32, Option<usize>) {
     let mut after = 0.0;
     for (glyph, &stacks) in cluster.iter_mut().zip(stacked).skip(index + 1) {
@@ -1839,7 +1842,7 @@ fn stack_later_glyphs(
     }
     let held = decomposed_end.and_then(|end| {
         (end + 1..cluster.len())
-            .find(|&position| !stacked[position])
+            .find(|&position| !stacked[position] && Some(cluster[position].id) != placeholder)
             .map(|position| position - 1)
     });
     (after, held)
@@ -1911,12 +1914,13 @@ fn composes(source: &str, hidden: usize) -> bool {
 /// U+0F73 with the U+0F7E after it, and Core Text keeps both orders at 17 points.
 ///
 /// Sorted glyphs also keep the order of shaping in a font with a `morx` table when each mark after
-/// the moved one is one that Core Text stacks and that the font draws with an advance, as
+/// the moved one is one that Core Text stacks and the font draws one of them with an advance, as
 /// [`stacks_spacing_marks`] tells. Core Text draws such a glyph so that it ends where the mark
 /// before it sits, as the order of shaping puts it, and not on that mark. In Cochin, U+0323, U+0327
 /// and `g` draw the cedilla at 0.48 points in Core Text, at 0.56 in the order of shaping and at
-/// 4.96 in the text's order. Cochin's horn has no advance, and U+0301, U+031B and `a` draw it at
-/// 4.74 points in Core Text and at 4.4 in the text's order (macOS 27.0.1, 2026-12-18).
+/// 4.96 in the text's order, and U+031B, U+0327, U+031B and `a` draw it at 0.2, 0 and 4.4. Cochin's
+/// horn has no advance, and U+0301, U+031B and `a` draw it at 4.74 points in Core Text and at 4.4
+/// in the text's order (macOS 27.0.1, 2026-12-18).
 fn follow_text_order(
     cluster: &mut [ShapedGlyph],
     source: &str,
@@ -1951,21 +1955,22 @@ fn follow_text_order(
 
 /// Returns whether every character of `source`, a cluster's text, after the mark that follows its
 /// first `hidden` characters is a mark that Core Text stacks, as [`is_stacked`] tells of each part
-/// of its canonical decomposition, and whether `font` gives each glyph of it that
-/// [`nominal_glyphs`] gives in `nominal` an advance. The characters that [`shaping_hides`] do not
-/// count, and it does not hold when no other character follows.
+/// of its canonical decomposition, and whether `font` gives an advance to each glyph that
+/// [`nominal_glyphs`] gives one of them in `nominal`. The characters that [`shaping_hides`] do not
+/// count.
 fn stacks_spacing_marks(font: &Font, source: &str, nominal: &[Vec<u16>], hidden: usize) -> bool {
     let metrics = font.model().glyph_metrics();
-    let mut later = source
+    let later: Vec<(char, &Vec<u16>)> = source
         .chars()
         .zip(nominal)
         .skip(hidden + 1)
         .filter(|&(character, _)| !shaping_hides(character))
-        .peekable();
-    later.peek().is_some()
-        && later.all(|(character, glyphs)| {
-            canonical_parts(character).into_iter().all(is_stacked)
-                && !glyphs.is_empty()
+        .collect();
+    later
+        .iter()
+        .all(|&(character, _)| canonical_parts(character).into_iter().all(is_stacked))
+        && later.iter().any(|&(_, glyphs)| {
+            !glyphs.is_empty()
                 && glyphs
                     .iter()
                     .all(|&glyph| metrics.h_advance(GlyphId::from(glyph)) > 0.0)
