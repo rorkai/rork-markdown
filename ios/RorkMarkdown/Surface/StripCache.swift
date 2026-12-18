@@ -187,6 +187,15 @@ package final class StripCache {
     /// Whether the strip renderer is ready to draw.
     package private(set) var isRendererReady = false
 
+    /// Whether the cache keeps a strip that no layer shows until the budget evicts it.
+    ///
+    /// While it is `false`, the surface of a hidden strip is purgeable, so the system can discard
+    /// its pixels when memory runs low, and a memory warning drops every strip that is not
+    /// drawing. A view that asks for such a strip again gets it drawn again. A test that hides
+    /// strips and expects the cache to hand the same strips back sets it to `true`, so that
+    /// neither can happen in the meantime.
+    package var keepsHiddenStrips = false
+
     /// The height of a strip in points.
     package nonisolated static let stripHeight: CGFloat = 128
 
@@ -514,7 +523,9 @@ package final class StripCache {
             return
         }
         showCounts[image.serial] = nil
-        image.surface.setPurgeable(.purgeableVolatile, oldState: nil)
+        if !keepsHiddenStrips {
+            image.surface.setPurgeable(.purgeableVolatile, oldState: nil)
+        }
     }
 
     /// Returns the strip of an entry with a surface that is not purgeable, or `nil` if the entry
@@ -542,7 +553,7 @@ package final class StripCache {
     ///
     /// - Parameter image: A strip that the cache handed out.
     package func makePurgeable(_ image: StripImage) {
-        if showCounts[image.serial] == nil {
+        if showCounts[image.serial] == nil, !keepsHiddenStrips {
             image.surface.setPurgeable(.purgeableVolatile, oldState: nil)
         }
     }
@@ -805,7 +816,7 @@ package final class StripCache {
     }
 
     private func dropUnusedStrips() {
-        for (key, entry) in entries where entry.rendering == nil {
+        for (key, entry) in entries where entry.rendering == nil && !keepsHiddenStrips {
             dropEntry(for: key)
         }
         Task { @TextRenderActor in
