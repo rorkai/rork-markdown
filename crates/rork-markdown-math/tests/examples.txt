@@ -107,7 +107,7 @@ ord radical 9..23
     ord x 21..22
 ````````````````````````````````
 
-`\dots` takes the dots that amsmath's `\dots` picks from the token after it. Before a binary operator, a relation, `\not` or a command that amsmath marks for it, such as `\sum` and `\iff`, it is `\dotsb`, centered on the math axis. Before an integral it is `\dotsi`, before a comma `\dotsc`, and before anything else `\dotso`, on the baseline. At the end of an open formula nothing follows yet, so the dots sit on the baseline until the next token arrives.
+`\dots` takes the dots that amsmath's `\dots` picks from the token after it. Before a binary operator, a relation, `\not` or a command that amsmath marks for it, such as `\sum` and `\iff`, it is `\dotsb`, centered on the math axis. Before an integral it is `\dotsi`, before a comma `\dotsc`, and before anything else `\dotso`, on the baseline. At the end of an open formula nothing follows yet, so the dots sit on the baseline until the next token arrives. A `\dots` that is a whole argument by itself, as in `\frac1\dots`, has nothing after it in its list either.
 
 ```````````````````````````````` example
 a + \dots + z
@@ -143,6 +143,18 @@ inner ⋯ 32..37
 rel ≠ 38..43
 inner … 44..49
 ord x 50..51
+````````````````````````````````
+
+```````````````````````````````` example
+\frac1\dots + x
+.
+ord fraction 0..11
+  numerator
+    ord 1 5..6
+  denominator
+    inner … 6..11
+bin + 12..13
+ord x 14..15
 ````````````````````````````````
 
 ## Bin atoms that become ord

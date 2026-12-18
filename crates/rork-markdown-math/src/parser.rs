@@ -435,7 +435,7 @@ impl<'a> Parser<'a> {
                 Token::Word(name @ ("rm" | "bf" | "it" | "sf" | "tt" | "cal" | "mit")) => {
                     font.variant = switch_variant(name);
                 }
-                token => self.item(&mut items, token, range, font),
+                token => self.item(&mut items, token, range, font, false),
             }
         };
         self.context = outer;
@@ -451,8 +451,16 @@ impl<'a> Parser<'a> {
         (list, end)
     }
 
-    /// Reads one item that `token` starts and appends what it makes to `items`.
-    fn item(&mut self, items: &mut Vec<Item>, token: Token<'a>, range: Range<usize>, font: Font) {
+    /// Reads one item that `token` starts and appends what it makes to `items`. `alone` is set
+    /// when the token is a whole argument, so the tokens after it lie outside the item's list.
+    fn item(
+        &mut self,
+        items: &mut Vec<Item>,
+        token: Token<'a>,
+        range: Range<usize>,
+        font: Font,
+        alone: bool,
+    ) {
         match token {
             Token::Character(character) => {
                 push_character(items, character, range, font);
@@ -471,7 +479,7 @@ impl<'a> Parser<'a> {
             Token::Word(name) => {
                 if !self.command(items, name, range.clone(), font) {
                     let name = if name == "dots" {
-                        dots(self.peek_token())
+                        dots(if alone { None } else { self.peek_token() })
                     } else {
                         name
                     };
@@ -588,7 +596,7 @@ impl<'a> Parser<'a> {
                 let mut items = Vec::new();
                 match token {
                     Token::Prime => self.primes(&mut items, range, font),
-                    token => self.item(&mut items, token, range, font),
+                    token => self.item(&mut items, token, range, font, true),
                 }
                 self.leave();
                 let mut list = MathList { items };
