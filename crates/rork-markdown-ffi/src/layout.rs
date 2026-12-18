@@ -313,7 +313,7 @@ pub const RMD_WRITING_DIRECTION_NATURAL: RmdWritingDirection = 2_u32;
 #[repr(C)]
 pub struct RmdParagraphStyle {
     /// The width in points that lines break to fit, or infinity for lines that end only where a
-    /// line must end, such as after a line feed.
+    /// line must end, such as after a line feed, or before a tab past the last tab stop.
     pub width: f32,
     /// The direction of every paragraph of the text.
     pub direction: RmdWritingDirection,
