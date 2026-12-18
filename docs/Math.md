@@ -548,6 +548,8 @@ If VoiceOver gives no structure to a custom element, the label alone carries the
 
 On Android, TalkBack reads a content description that the platform assembles from the math crate's spoken form. The crate emits it as tokens, such as the start of a fraction, "over" and a superscript, and the Android library turns them into words from its string resources, so another language needs no change to the core. English comes first.
 
+The tokens follow MathSpeak as [Speech Rule Engine](https://github.com/Speech-Rule-Engine/speech-rule-engine) 4.1.6 speaks it (run 2026-12-18). A matrix, an array and cases read cell by cell, so the value and the condition of a case stay apart, unless every row of the cases holds one cell. Speech Rule Engine reads the cells of `aligned` too, but the spoken form reads each of its lines whole, because its `&` only lines up the relations.
+
 On the web, screen readers read the MathML. VoiceOver with Safari reads it, NVDA has built in MathCAT since 2026.1, and JAWS reads it through MathCAT in English and Spanish (2026-12-15).
 
 Formulas scale with their text at every Dynamic Type size. Their colors are color roles, so dark mode and Increase Contrast apply. Nothing in a formula animates, and Smart Invert treats it as text.

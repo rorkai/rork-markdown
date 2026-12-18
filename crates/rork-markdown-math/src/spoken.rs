@@ -76,7 +76,7 @@ pub enum Spoken {
     /// The start of a row of a matrix or a line of a layout, counted from 1, MathSpeak's
     /// `1st Row`.
     Row(usize),
-    /// The start of a cell of a matrix, counted from 1, MathSpeak's `1st Column`.
+    /// The start of a cell of a matrix or of cases, counted from 1, MathSpeak's `1st Column`.
     Column(usize),
 }
 
@@ -293,7 +293,8 @@ impl Reader<'_> {
     }
 
     /// Appends the tokens of an alignment. A matrix or an array reads row by row and cell by
-    /// cell, and the lines of any other alignment read one after another.
+    /// cell, and so do cases once a row holds a value and its condition. The lines of any other
+    /// alignment read one after another.
     fn alignment(&mut self, alignment: &Alignment) {
         let matrix = matches!(
             alignment.kind,
@@ -305,6 +306,12 @@ impl Reader<'_> {
             .map(|row| row.cells.len())
             .max()
             .unwrap_or(0);
+        let cells = matrix
+            || columns > 1
+                && matches!(
+                    alignment.kind,
+                    AlignmentKind::Cases | AlignmentKind::MathtoolsCases
+                );
         self.tokens.push(if matrix {
             Spoken::StartMatrix {
                 rows: alignment.rows.len(),
@@ -316,7 +323,7 @@ impl Reader<'_> {
         for (row_index, row) in alignment.rows.iter().enumerate() {
             self.tokens.push(Spoken::Row(row_index + 1));
             for (column_index, cell) in row.cells.iter().enumerate() {
-                if matrix {
+                if cells {
                     self.tokens.push(Spoken::Column(column_index + 1));
                 }
                 self.list(cell);
