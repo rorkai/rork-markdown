@@ -492,8 +492,8 @@ pub fn shape(
 
 /// Shapes `range` of `text` as [`shape`] does, on the line that `line` describes.
 ///
-/// A mark also starts a line when nothing but characters that shaping hides come between
-/// `line.line_start` and the mark, as after a break between a space and the mark.
+/// A mark also starts a line when [`leading_mark`] finds it in the text from `line.line_start`,
+/// as after a break between a space and the mark.
 ///
 /// In a right-to-left range of a right-to-left paragraph, a mark that starts a line moves only
 /// when visible text follows it on that line, which ends at `line.line_end`, or else at the next
