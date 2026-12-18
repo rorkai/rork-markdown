@@ -741,11 +741,11 @@ impl Font {
     ///   fail here, such as a PNG image with an `fdAT` chunk of an animation before its `IHDR`
     ///   chunk.
     ///
-    ///   A font reads at most four times as many bytes of its `sbix` table as the table holds,
-    ///   counting the whole data of each entry it reads even where the header ends sooner, which
-    ///   only entries that overlap entries at other offsets reach. An image whose read would take
-    ///   the bytes read past that counts when it starts with its format's signature, so in such a
-    ///   table the answer for a glyph can depend on the glyphs that were asked about before it.
+    ///   The header checks of a font share a budget of four times the length of its `sbix` table,
+    ///   and each check charges the whole data of the entry it reads even where the header ends
+    ///   sooner. Only entries that overlap entries at other offsets can use it up, but once they
+    ///   have, any later image counts when it starts with its format's signature. In such a table
+    ///   the answer for a glyph can so depend on the glyphs that were asked about before it.
     /// - A `COLR` gradient counts only when the header of its color line can be read. A color line
     ///   without stops still counts, and Core Text draws nothing for it.
     /// - A `COLR` transform counts only when its whole matrix can be read.
@@ -837,10 +837,11 @@ impl Font {
     /// [`Self::has_bitmap`] counts it, because Core Text draws the outline of a glyph whose image
     /// it cannot create.
     ///
-    /// An image in any `sbix` strike counts the glyph, but read-fonts measures the image of the
-    /// largest strike at every size, while Core Text draws the strike that suits the size. A glyph
-    /// whose strikes do not all hold an image that counts can so measure an image that Core Text
-    /// does not draw at that size, or the other way around.
+    /// An image in any `sbix` strike counts the glyph, but read-fonts measures only a PNG image,
+    /// also one a `dupe` entry names, and only in the largest strike, at every size, while Core
+    /// Text draws the strike that suits the size. A glyph whose strikes do not all hold a PNG
+    /// image that counts can so measure an image that Core Text does not draw at that size, or
+    /// fall back to its outline where Core Text draws an image.
     pub(crate) fn extents_sources(&self, glyph: u16) -> GlyphSourceOrder {
         if self.has_bitmap(glyph) {
             GlyphSourceOrder::DEFAULT
