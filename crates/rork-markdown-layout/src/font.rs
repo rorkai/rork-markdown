@@ -741,11 +741,14 @@ impl Font {
     ///   fail here, such as a PNG image with an `fdAT` chunk of an animation before its `IHDR`
     ///   chunk.
     ///
-    ///   The header checks of a font share a budget of four times the length of its `sbix` table,
-    ///   and each check charges the whole data of the entry it reads even where the header ends
-    ///   sooner. Only entries that overlap entries at other offsets can use it up, but once they
-    ///   have, any later image counts when it starts with its format's signature. In such a table
-    ///   the answer for a glyph can so depend on the glyphs that were asked about before it.
+    ///   The header checks of a font share a budget of four times the length of its `sbix` table.
+    ///   Each check charges what it reads even where the header ends sooner, which is the whole
+    ///   data of the entry or, when more, twice an earlier read at the same offset that fell short
+    ///   of it, up to the end of the table. Only entries that overlap entries at other offsets can
+    ///   use up the budget. An image whose read would go past it counts when it starts with its
+    ///   format's signature, a later image whose read still fits is checked in full, and an answer
+    ///   once found stays. In such a table the answer for a glyph can so depend on the glyphs that
+    ///   were asked about before it.
     /// - A `COLR` gradient counts only when the header of its color line can be read. A color line
     ///   without stops still counts, and Core Text draws nothing for it.
     /// - A `COLR` transform counts only when its whole matrix can be read.
