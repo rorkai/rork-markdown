@@ -117,7 +117,7 @@ public import CoreGraphics
     /// Round it up to whole pixels of the display before you give it to a row, as a ``Markdown``
     /// view rounds its own height.
     public var height: CGFloat {
-        reply.layout.height
+        reply.layout.shownHeight
     }
 
     /// Whether ``height`` can still change without a change to the text, the theme or the width.

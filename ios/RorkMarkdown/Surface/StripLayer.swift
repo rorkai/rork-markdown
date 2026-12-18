@@ -8,8 +8,14 @@ import UIKit
 /// beside it and nothing draws while it moves. It keeps the strip's runs only for
 /// ``render(in:)``.
 package final class StripLayer: CALayer {
+    /// The strip that the layer shows, or `nil` before it shows one.
+    private(set) var key: StripKey?
+
     /// The units and height of the strip that the layer shows, or `nil` before it shows one.
     private(set) var signature: StripSignature?
+
+    /// The distance from the view's top to the strip's top, in points.
+    private(set) var top: CGFloat = 0
 
     /// The IDs of the units that the shown strip draws, which name them across their layouts.
     private(set) var unitIDs: Set<ReplyUnitID> = []
@@ -72,12 +78,14 @@ package final class StripLayer: CALayer {
     ///
     /// - Parameters:
     ///   - image: The strip.
+    ///   - key: The strip's name in the cache.
     ///   - signature: The units and height that `image` draws.
     ///   - unitIDs: The IDs of the units that `image` draws.
     ///   - top: The distance from the view's top to the strip's top, in points.
     @MainActor
     func show(
         _ image: StripImage,
+        key: StripKey,
         signature: StripSignature,
         unitIDs: Set<ReplyUnitID>,
         top: CGFloat
@@ -92,10 +100,23 @@ package final class StripLayer: CALayer {
         contents = image.surface
         contentsScale = image.content.scale
         stripFrame = image.frame.offsetBy(dx: 0, dy: top)
+        self.top = top
         updateFrame()
+        self.key = key
         self.signature = signature
         self.unitIDs = unitIDs
         drawing.withLock { $0.content = image.content }
+    }
+
+    /// Moves the strip to another distance from the view's top, in points, without drawing it
+    /// again.
+    func move(toTop top: CGFloat) {
+        guard top != self.top else {
+            return
+        }
+        stripFrame.origin.y += top - self.top
+        self.top = top
+        updateFrame()
     }
 
     /// Sets the frame, the part of the strip that the layer shows, and the content's origin from
@@ -131,6 +152,7 @@ package final class StripLayer: CALayer {
         }
         image = nil
         drawing.withLock { $0.content = nil }
+        key = nil
         signature = nil
         unitIDs = []
         contents = nil

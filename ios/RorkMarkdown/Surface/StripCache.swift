@@ -12,11 +12,6 @@ package struct StripKey: Hashable, Sendable {
     /// those drawn before it.
     package var resets: UInt64
 
-    /// The reply's ``ReplyLayout/styleChanges`` when the view drew it.
-    ///
-    /// A new style lays out every unit again, so its strips never match those drawn before it.
-    package var styleChanges: UInt64
-
     /// The view's width in points.
     package var width: CGFloat
 
@@ -52,7 +47,6 @@ package struct StripKey: Hashable, Sendable {
     /// - Parameters:
     ///   - reply: The reply's identity.
     ///   - resets: The reply's ``ReplyLayout/resets`` when the view drew it.
-    ///   - styleChanges: The reply's ``ReplyLayout/styleChanges`` when the view drew it.
     ///   - width: The view's width in points.
     ///   - scale: The number of pixels in a point.
     ///   - style: The user interface style that resolves dynamic colors.
@@ -66,7 +60,6 @@ package struct StripKey: Hashable, Sendable {
     package init(
         reply: ObjectIdentifier,
         resets: UInt64 = 0,
-        styleChanges: UInt64 = 0,
         width: CGFloat,
         scale: CGFloat,
         style: UIUserInterfaceStyle,
@@ -80,7 +73,6 @@ package struct StripKey: Hashable, Sendable {
     ) {
         self.reply = reply
         self.resets = resets
-        self.styleChanges = styleChanges
         self.width = width
         self.scale = scale
         self.style = style
@@ -159,13 +151,26 @@ package final class StripCache {
         /// The strips that a host asked for before a view showed them.
         package var stripsPrepared = 0
 
-        /// Visible strips that had nothing to show, counted again in each layout pass that found
-        /// them so.
-        package var visibleStripMisses = 0
-
         /// Visible strips that were not ready while their view drew tiles in their place, counted
         /// again in each layout pass that found them so.
         package var visibleStripWaits = 0
+
+        /// How long each wait of a view for the strips of a new layout lasted, in milliseconds, in
+        /// the order that the waits ended.
+        ///
+        /// While a view waits, it shows the layout before the change, so the text that the change
+        /// adds shows that much later.
+        package var stripWaitMilliseconds: [Double] = []
+
+        /// The waits for strips that ended at ``MarkdownSurfaceView/stripWaitLimit``.
+        package var stripWaitsEndedByLimit = 0
+
+        /// The waits for strips that ended because a scroll showed more than the view had drawn.
+        package var stripWaitsEndedByScroll = 0
+
+        /// The layout passes in which a view that drew with strips found a visible strip not
+        /// ready, so that tiles drew the text in place of its strips.
+        package var tileFallbacks = 0
 
         /// The most bytes of strips that the cache held at once.
         package var largestBytes = 0
@@ -593,9 +598,26 @@ package final class StripCache {
         statistics.stripsPrepared += 1
     }
 
-    /// Counts a visible strip that has nothing to show in a layout pass.
-    package func noteVisibleMiss() {
-        statistics.visibleStripMisses += 1
+    /// Records a wait of a view for the strips of a new layout.
+    ///
+    /// - Parameters:
+    ///   - seconds: How long the wait lasted.
+    ///   - endedByLimit: Whether the wait ended at ``MarkdownSurfaceView/stripWaitLimit``.
+    ///   - endedByScroll: Whether the wait ended because a scroll showed more than the view drew.
+    package func noteStripWait(seconds: CFTimeInterval, endedByLimit: Bool, endedByScroll: Bool) {
+        statistics.stripWaitMilliseconds.append(seconds * 1_000)
+        if endedByLimit {
+            statistics.stripWaitsEndedByLimit += 1
+        }
+        if endedByScroll {
+            statistics.stripWaitsEndedByScroll += 1
+        }
+    }
+
+    /// Counts a layout pass in which tiles drew the text of a view in place of a visible strip
+    /// that was not ready.
+    package func noteTileFallback() {
+        statistics.tileFallbacks += 1
     }
 
     /// Counts a visible strip that is not ready in a layout pass in which its view draws tiles in
