@@ -297,11 +297,12 @@ impl std::error::Error for Error {}
 /// decomposes, as it decomposes U+0340 before another mark, takes no advance of its own, because
 /// Core Text draws the font's own glyph for it instead, unless the font's `GDEF` table classes that
 /// glyph as a base, or the font has a `morx` table and gives that glyph an advance, where Core Text
-/// draws the decomposition with its advances. A later mark that shaping decomposes counts as its
-/// parts, which keep their advances or count toward the reach as any later mark does. Core Text
-/// draws the font's own glyph for such a mark too, so U+0300, U+0340 and `a` make a line 25.57
-/// points wide in Georgia, which classes the glyph of U+0300 as a base, where Core Text makes it
-/// 17.07 points wide (macOS 27.0.1, 2026-12-18).
+/// draws the decomposition with its advances. A later mark that shaping decomposes stacks as one
+/// mark or keeps the advances of all its parts, as its own combining class and the class of its
+/// own glyph decide, or of its first part's glyph when the font does not map it. Core Text draws
+/// its own glyph instead of the parts, as it draws U+0340 after U+0300 in Georgia, where the grave
+/// accent does not move, so U+0300, U+0340 and `a` make a line 17.07 points wide in Core Text and
+/// 25.57 in the layout (macOS 27.0.1, 2026-12-18).
 ///
 /// In a left-to-right line, Core Text draws the glyphs of a cluster in the text's order, apart from
 /// an order that the font chose for a left-to-right script. HarfRust sorts the marks by combining
