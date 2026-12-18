@@ -1297,9 +1297,8 @@ impl Typesetter {
         }
         let word_index = word.unwrap_or(index);
         let (word, _) = self.candidate(word_index, start, length);
-        let after_space = self
-            .after_no_break_space(text, fonts, start, word, style.width)?
-            .filter(|&end| hyphen_break.is_none_or(|hyphen_break: u32| end < hyphen_break));
+        let after_space =
+            self.after_no_break_space(text, fonts, start, (word, hyphen_break), style.width)?;
         let mut end = if let Some(end) = after_space {
             end
         } else {
@@ -2682,6 +2681,9 @@ impl Typesetter {
 
     /// Returns the last end right after a no-break space inside the word whose content ends at
     /// `word.content_end` where the line that starts at `start` fits, or `None` when none fits.
+    /// It also returns `None` when such an end fits past `hyphen_break`, the first break
+    /// opportunity that only its hyphen keeps from fitting, because the line then breaks between
+    /// grapheme clusters, as [`Self::cluster_break`] describes.
     ///
     /// When no break opportunity fits a line, TextKit 2 ends it right after the last no-break space
     /// that fits before it ends it between grapheme clusters, and the spaces before that end hang
@@ -2691,17 +2693,19 @@ impl Typesetter {
     /// the figure space and the word joiner, give no such end.
     ///
     /// The search checks the ends that [`Self::no_break_space_ends`] holds, in order, and stops as
-    /// [`Scan`] tells. It takes where the content ends before each end from those records, and
-    /// reads the grapheme cluster that the line starts inside, if any, once, so that a line does
-    /// not read its text again.
+    /// [`Scan`] tells, or at the first end past `hyphen_break` that measures as fitting, which
+    /// settles the result. It takes where the content ends before each end from those
+    /// records, and reads the grapheme cluster that the line starts inside, if any, once, so that
+    /// a line does not read its text again.
     fn after_no_break_space(
         &mut self,
         text: &str,
         fonts: &[FontInstance],
         start: u32,
-        word: LineEnd,
+        (word, hyphen_break): (LineEnd, Option<u32>),
         width: f32,
     ) -> Result<Option<u32>, Error> {
+        let past_hyphen = |end: u32| hyphen_break.is_some_and(|hyphen_break| end > hyphen_break);
         self.candidates.clear();
         let mut scan = Scan::default();
         let first = self
@@ -2730,10 +2734,15 @@ impl Typesetter {
                 from_start(content_end, 0).min(from_start(spaces_start, 1))
             };
             let candidate = LineEnd { end, content_end };
-            self.check(text, fonts, start, candidate, width, &mut scan)?;
+            let fit = self.check(text, fonts, start, candidate, width, &mut scan)?;
+            if fit == Fit::Fits && past_hyphen(end) {
+                return Ok(None);
+            }
             next += 1;
         }
-        self.last_fitting(text, fonts, start, width)
+        Ok(self
+            .last_fitting(text, fonts, start, width)?
+            .filter(|&end| !past_hyphen(end)))
     }
 
     /// Returns, for a line that starts inside a grapheme cluster at `start`, where that cluster
@@ -3727,8 +3736,9 @@ const MAX_RUN_UNITS: u32 = 65_535;
 /// the end of a line that breaks there.
 const SOFT_HYPHEN: char = '\u{AD}';
 
-/// The no-break space U+00A0, after which a line that no break opportunity fits ends before it
-/// ends between grapheme clusters, as [`Typesetter::after_no_break_space`] describes.
+/// The no-break space U+00A0. When no break opportunity fits a line, the line ends right after the
+/// last one that fits, and breaks between grapheme clusters only when none does, as
+/// [`Typesetter::after_no_break_space`] describes.
 const NO_BREAK_SPACE: char = '\u{A0}';
 
 /// The most shaped clusters at each end of a line that a fit check shapes again on their own,
