@@ -785,12 +785,13 @@ fn give_kerning_to_first_glyph(font: &Font, text: &str, glyphs: &mut [ShapedGlyp
 }
 
 /// Returns whether Core Text kerns the glyphs on either side of `character` as a pair, which it
-/// does for a character that shaping hides, apart from U+200C, U+200D and U+034F. Times New Roman
-/// showed this on macOS 27.0.1 (2026-12-18) between L and a space for U+00AD, U+200B, U+2060,
-/// U+2061 and U+FEFF, which it kerned across, and for U+200C, U+200D, U+034F and U+0301, which it
-/// did not.
+/// does for a character that shaping hides, apart from U+200C, U+200D, U+034F and U+FE0F. Times New
+/// Roman showed this on macOS 27.0.1 (2026-12-18) between L and a space for U+00AD, U+200B, U+2060,
+/// U+2061 and U+FEFF, which it kerned across, and for U+200C, U+200D, U+034F, U+FE0F and U+0301,
+/// which it did not.
 fn passes_kerning(character: char) -> bool {
-    shaping_hides(character) && !matches!(character, '\u{200C}' | '\u{200D}' | '\u{034F}')
+    shaping_hides(character)
+        && !matches!(character, '\u{200C}' | '\u{200D}' | '\u{034F}' | '\u{FE0F}')
 }
 
 /// Whether Core Text keeps a mark that starts a line in place when the mark is shaped with text
