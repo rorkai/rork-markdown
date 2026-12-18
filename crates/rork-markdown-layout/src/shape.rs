@@ -301,9 +301,11 @@ impl std::error::Error for Error {}
 /// In a left-to-right line, Core Text draws the glyphs of a cluster in the text's order, apart from
 /// an order that the font chose for a left-to-right script. HarfRust sorts the marks by combining
 /// class, and it reverses the glyphs of a right-to-left script unless the range holds a digit and
-/// no letter, so the layout puts them back in the text's order before it moves the mark. U+0300, U+06DB and U+0300 thus make a line 12.6 points wide in Arial Unicode
-/// MS whether or not a digit follows them, and U+0340, U+0326 and `a` make one 23.66 points wide in
-/// Georgia, which gives the glyph of U+0326 an advance (macOS 27.0.1, 2026-12-18).
+/// no letter, so the layout puts them back in the text's order before it moves the mark. U+0300,
+/// U+06DB and U+0300 thus make a cluster 12.6 points wide in Arial Unicode MS whether or not a
+/// digit follows them, so they make a line 12.6 points wide alone and one 22.06 points wide before
+/// the digit 1. U+0340, U+0326 and `a` make a line 23.66 points wide in Georgia, which gives the
+/// glyph of U+0326 an advance (macOS 27.0.1, 2026-12-18).
 ///
 /// The layout does not follow Core Text in Kailasa, which gives U+0F90 after U+0F7C no advance
 /// where shaping gives it 8.62 points, so that line before U+0F40 is 17.6 points wide in TextKit 2
@@ -1157,24 +1159,27 @@ fn is_visible(font: &Font, character: char) -> bool {
 ///
 /// Core Text draws some later marks on the moved mark. Their glyphs are those that
 /// [`nominal_glyphs`] gives each later character that [`is_stacked`] accepts and [`drawn_as_base`]
-/// rejects, up to the first later spacing mark or other mark that does not stack, and the moved
-/// mark's own glyphs after its first, because Core Text draws that mark with one glyph where
-/// shaping decomposes it, unless [`draws_decomposition`] holds. Their advances go to the cluster's
-/// last glyph, so the glyphs after them keep their place. The copies of a glyph in the cluster go
-/// to the characters in logical order, so a glyph that stacks for one character and not for a later
-/// one stacks only once. That order is the reverse of the cluster's when `reversed` still holds,
-/// which happens only in a right-to-left range that shaping ran from right to left, and the
-/// cluster's own otherwise.
+/// rejects, up to the first later spacing mark, and the moved mark's own glyphs after its first,
+/// because Core Text draws that mark with one glyph where shaping decomposes it, unless
+/// [`draws_decomposition`] holds. Their advances go to the cluster's last glyph, so the glyphs
+/// after them keep their place. The copies of a glyph in the cluster go to the characters in
+/// logical order, so a glyph that stacks for one character and not for a later one stacks only
+/// once. That order is the reverse of the cluster's when `reversed` still holds, which happens only
+/// in a right-to-left range that shaping ran from right to left, and the cluster's own otherwise.
 ///
-/// Core Text keeps the advance of a spacing mark or other mark that does not stack and of every
-/// mark after it. In Arial Unicode MS at 17 points, U+0300, U+0F7F, U+20DD and `a` make a line
-/// 41.21 points wide. With U+0483 in place of U+20DD, the line is 31.59 points wide. With U+0483
-/// before U+0F7F instead, it is 25.92 points wide, as U+0483 then stacks. Core Text also keeps the
-/// advance of a mark that [`drawn_as_base`] accepts. In Georgia, whose `GDEF` table classes the
-/// glyph of U+0300 as a base, U+0323, U+0300, U+0300 and `a` make a line 31.05 points wide, with
-/// the two grave accents 8.5 points apart (macOS 27.0.1, 2026-12-17). U+0651 before U+0483 keeps
-/// the advance of U+0483 in Arial Unicode MS, so U+0300, U+0651, U+0483, U+0F7F and `a` make a line
-/// 31.59 points wide again, and without U+0F7F one 21.39 points wide (macOS 27.0.1, 2026-12-18).
+/// Core Text keeps the advance of a spacing mark and of every mark after it. In Arial Unicode MS
+/// at 17 points, U+0300, U+0F7F, U+20DD and `a` make a line 41.21 points wide. With U+0483 in
+/// place of U+20DD, the line is 31.59 points wide. With U+0483 before U+0F7F instead, it is 25.92
+/// points wide, as U+0483 then stacks. Core Text also keeps the advance of a mark that
+/// [`drawn_as_base`] accepts. In Georgia, whose `GDEF` table classes the glyph of U+0300 as a
+/// base, U+0323, U+0300, U+0300 and `a` make a line 31.05 points wide, with the two grave accents
+/// 8.5 points apart (macOS 27.0.1, 2026-12-17).
+///
+/// Other marks before a stacked mark do not end the stack, though Core Text decides some of them by
+/// rules that the layout does not follow. In Arial Unicode MS, a Hebrew point after U+0300 and
+/// U+0651 stacks, so U+0300, U+0651, U+05BD and `a` make a line 15.71 points wide, but U+0483 there
+/// keeps its advance, so U+0300, U+0651, U+0483 and `a` make one 21.39 points wide, where the
+/// layout makes it 15.71 (macOS 27.0.1, 2026-12-18).
 ///
 /// The font's substitutions can replace one of those glyphs. When the cluster holds fewer copies
 /// of one than the characters need, every glyph after the mark that no character accounts for
@@ -1343,10 +1348,10 @@ fn composes(source: &str, hidden: usize) -> bool {
 /// only when shaping did not reverse the glyphs.
 ///
 /// The glyphs go back in the text's order, as [`put_in_text_order`] describes, when `script` runs
-/// right to left or when [`sorted_by_class`] says that sorting alone moved them. Otherwise they keep
-/// the order of shaping, which the font chose. Myanmar MN draws U+103A before U+1037, and Kokonor
-/// joins U+0F72 of the first of two U+0F73 with the U+0F7E after it, and Core Text keeps both
-/// orders at 17 points (macOS 27.0.1, 2026-12-18).
+/// right to left or when [`sorted_by_class`] says that sorting alone moved them. Otherwise they
+/// keep the order of shaping, which the font chose. Myanmar MN draws U+103A before U+1037, and
+/// Kokonor joins U+0F72 of the first of two U+0F73 with the U+0F7E after it, and Core Text keeps
+/// both orders at 17 points (macOS 27.0.1, 2026-12-18).
 fn follow_text_order(
     cluster: &mut [ShapedGlyph],
     source: &str,
@@ -1657,18 +1662,21 @@ fn stacked_glyphs(
     for &glyph in nominal[hidden].iter().skip(1) {
         later.entry(glyph).or_default().push_back(one_glyph);
     }
-    let mut stacking = true;
+    let mut after_spacing = false;
     for (character, glyphs) in source.chars().zip(nominal).skip(hidden + 1) {
         if shaping_hides(character) {
             continue;
         }
-        stacking &= is_stacked(character)
-            && CodePointMapData::<GeneralCategory>::new().get(character)
-                != GeneralCategory::SpacingMark;
-        let counts = stacking && !drawn_as_base(font, character, glyphs);
+        let spacing = CodePointMapData::<GeneralCategory>::new().get(character)
+            == GeneralCategory::SpacingMark;
+        let counts = !after_spacing
+            && !spacing
+            && is_stacked(character)
+            && !drawn_as_base(font, character, glyphs);
         for &glyph in glyphs {
             later.entry(glyph).or_default().push_back(counts);
         }
+        after_spacing |= spacing;
     }
     let mut positions: Vec<usize> = (0..cluster.len())
         .filter(|&position| position != index)

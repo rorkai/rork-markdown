@@ -1834,7 +1834,7 @@ fn a_decomposed_mark_keeps_the_advances_of_its_parts_when_its_own_glyph_has_an_a
 }
 
 #[test]
-fn a_mark_after_a_mark_that_does_not_stack_keeps_its_advance_when_a_leading_mark_moves()
+fn a_mark_after_a_spacing_mark_keeps_its_advance_when_a_leading_mark_moves()
 -> Result<(), Box<dyn std::error::Error>> {
     let digits = [TestFont::new(&[
         ("\u{300}", 0),
@@ -1881,18 +1881,15 @@ fn a_mark_after_a_mark_that_does_not_stack_keeps_its_advance_when_a_leading_mark
             vec![(4, 0.0), (1, 9.0), (3, 9.0), (2, 9.0), (3, 12.0)]
         )]
     );
-    let unstacked = [TestFont::new(&[
-        ("\u{300}", 0),
-        ("\u{651}", 100),
-        ("\u{20DD}", 100),
-        ("a", 500),
-    ])
-    .outline(1, (-400, -100), (500, 700))
-    .table(*b"morx", empty_morx())
-    .instance()?];
+    let pointed = [
+        TestFont::new(&[("\u{300}", 0), ("\u{651}", 0), ("\u{5BD}", 100), ("a", 500)])
+            .outline(1, (-400, -100), (500, 700))
+            .table(*b"morx", empty_morx())
+            .instance()?,
+    ];
     assert_eq!(
-        placements("\u{300}\u{651}\u{20DD}a", &unstacked)?,
-        [(11.0, vec![(1, 4.0), (2, 4.0), (3, 5.0), (4, 6.0)])]
+        placements("\u{300}\u{651}\u{5BD}a", &pointed)?,
+        [(9.0, vec![(1, 4.0), (2, 4.0), (3, 4.0), (4, 4.0)])]
     );
     Ok(())
 }
