@@ -25,6 +25,8 @@
 //! line. The line keeps its end when it ends at a soft hyphen drawn as a hyphen, or when the
 //! widths of the two lines it would leave are too far apart. A line that follows another line
 //! never moves a word, so the last line of a paragraph of three lines can still hold one word.
+//! The opportunity that push-out ends a line at can lie before a tab that ends the line, even
+//! when the tab's stop fits.
 //!
 //! The text is shaped once as a whole, leaving out each character that ends a line, such as a line
 //! feed or a form feed, which has no glyph, as it has no width in TextKit. A line can end where
@@ -1061,7 +1063,8 @@ impl Typesetter {
     /// it looked at. A soft hyphen whose hyphen alone keeps the content from fitting does not end
     /// that word, as in TextKit 2. A line that breaks inside the word right after a soft hyphen
     /// draws it as a hyphen when the hyphen fits, and a line that holds all of the word also
-    /// holds the text that hangs after it.
+    /// holds the text that hangs after it. Last, [`Self::push_out`] can end the line one
+    /// opportunity earlier, as TextKit 2's push-out does.
     ///
     /// At an infinite width, the line ends at the next break opportunity where a line must end,
     /// or before the first tab on the way that no tab stop lies past. That opportunity stays in
