@@ -495,6 +495,31 @@ fn legacy_kerning(first: u16, second: u16, adjustment: i16) -> Vec<u8> {
     ])
 }
 
+/// Returns a `kern` table with the pair of [`legacy_kerning`] and a second subtable in format 1,
+/// whose state machine changes nothing.
+fn legacy_kerning_with_state_machine(first: u16, second: u16, adjustment: i16) -> Vec<u8> {
+    let mut table = legacy_kerning(first, second, adjustment);
+    table[2..4].copy_from_slice(&2_u16.to_be_bytes());
+    table.extend(bytes(&[
+        &0_u16.to_be_bytes(),
+        &36_u16.to_be_bytes(),
+        &0x0101_u16.to_be_bytes(),
+        &4_u16.to_be_bytes(),
+        &10_u16.to_be_bytes(),
+        &16_u16.to_be_bytes(),
+        &24_u16.to_be_bytes(),
+        &28_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &[1, 0],
+        &[0; 8],
+        &16_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+    ]));
+    table
+}
+
 /// Returns a `STAT` table with no axes, which HarfRust needs before it applies a `trak` table.
 fn stat() -> Vec<u8> {
     bytes(&[
@@ -2338,7 +2363,40 @@ fn a_kern_table_gives_its_whole_kerning_to_the_first_glyph_of_a_pair()
     let last = vec![(1, 0.0)];
     assert_eq!(
         placed("aV\u{301} a")?,
-        [(5.0, vec![(1, 0.0)]), (6.0, second), (5.0, last)]
+        [(5.0, vec![(1, 0.0)]), (6.0, second), (5.0, last.clone())]
+    );
+    let second = vec![(2, 0.0), (3, 6.0), (3, 5.0)];
+    assert_eq!(
+        placed("aV\u{200C} a")?,
+        [(5.0, last.clone()), (6.0, second), (5.0, last.clone())]
+    );
+    let second = vec![(2, 0.0), (3, 6.0), (4, 6.0), (3, 5.0)];
+    assert_eq!(
+        placed("aV\u{200B}\u{301} a")?,
+        [(5.0, last.clone()), (6.0, second), (5.0, last.clone())]
+    );
+    let fonts = [
+        TestFont::new(&[("a", 500), ("V", 700), (" ", 250), ("\u{2DE}", 500)])
+            .table(*b"kern", legacy_kerning(2, 3, -200))
+            .table(*b"GDEF", mark_glyph(4))
+            .instance()?,
+    ];
+    let placed = |text: &str| placements_in(text, &one_run(text), &fonts, &width(10.5));
+    let contextual = [TestFont::new(&[("a", 500), ("V", 700), (" ", 250)])
+        .table(*b"kern", legacy_kerning_with_state_machine(2, 3, -200))
+        .instance()?];
+    assert_eq!(
+        placements_in("aV a", &one_run("aV a"), &contextual, &width(10.5))?,
+        [
+            (5.0, last.clone()),
+            (6.0, vec![(2, 0.0), (3, 5.0)]),
+            (5.0, last.clone())
+        ]
+    );
+    let second = vec![(2, 0.0), (4, 1.0), (3, 5.0)];
+    assert_eq!(
+        placed("aV\u{2DE} a")?,
+        [(5.0, last.clone()), (6.0, second), (5.0, last)]
     );
     let fonts = [
         TestFont::new(&[("a", 500), ("i", 100), (" ", 250), ("b", 500)])

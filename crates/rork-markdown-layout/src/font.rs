@@ -24,6 +24,8 @@ use read_fonts::tables::cmap::{
 use read_fonts::tables::colr::{Colr, Paint};
 use read_fonts::tables::gpos::Gpos;
 use read_fonts::tables::head::Flags;
+use read_fonts::tables::kern::{self, Kern};
+use read_fonts::tables::kerx::{self, Kerx};
 use read_fonts::tables::name::MacRomanMapping;
 use read_fonts::tables::sbix::{Sbix, Strike};
 use read_fonts::types::{GlyphId, Offset32, Tag};
@@ -656,15 +658,37 @@ impl Font {
     /// font comes from kerning in its `kern` or `kerx` table, so that the offset can move onto the
     /// glyph before.
     ///
-    /// That holds when the font has such a table and either no `GPOS` table or one with no
-    /// features but those that attach marks, which are `mark`, `mkmk`, `abvm` and `blwm`. A
-    /// feature such as `halt` or `dist` can move any glyph, and HarfRust kerns with the `kern` or
-    /// `kerx` table only when the `GPOS` table has no `kern` feature (harfrust 0.16.2, read
-    /// 2026-12-18).
+    /// That holds when the font has such a table, neither table has a subtable in format 1, and
+    /// the font has either no `GPOS` table or one with no features but those that attach marks,
+    /// which are `mark`, `mkmk`, `abvm` and `blwm`. A format 1 subtable runs a state machine that
+    /// can move a glyph for the glyphs after it rather than the one before it. A feature such as
+    /// `halt` or `dist` can move any glyph, and HarfRust kerns with the `kern` or `kerx` table only
+    /// when the `GPOS` table has no `kern` feature (harfrust 0.16.2, read 2026-12-18).
     pub(crate) fn offsets_only_from_kern_table(&self) -> bool {
         *self.kern_table_offsets.get_or_init(|| {
-            let has = |tag: &[u8; 4]| self.tables.get(*tag).is_some();
-            if !has(b"kerx") && !has(b"kern") {
+            let kern = self.tables.get(*b"kern");
+            let extended = self.tables.get(*b"kerx");
+            if kern.is_none() && extended.is_none() {
+                return false;
+            }
+            let pairs_only = kern.is_none_or(|data| {
+                Kern::read(FontData::new(data.as_ref())).is_ok_and(|table| {
+                    table.subtables().all(|subtable| {
+                        subtable
+                            .and_then(|subtable| subtable.kind())
+                            .is_ok_and(|kind| !matches!(kind, kern::SubtableKind::Format1(_)))
+                    })
+                })
+            }) && extended.is_none_or(|data| {
+                Kerx::read(FontData::new(data.as_ref())).is_ok_and(|table| {
+                    table.subtables().iter().all(|subtable| {
+                        subtable
+                            .and_then(|subtable| subtable.kind())
+                            .is_ok_and(|kind| !matches!(kind, kerx::SubtableKind::Format1(_)))
+                    })
+                })
+            });
+            if !pairs_only {
                 return false;
             }
             let Some(gpos) = self.tables.get(*b"GPOS") else {

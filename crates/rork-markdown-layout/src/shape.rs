@@ -730,11 +730,11 @@ impl Placement {
 ///
 /// The move happens only in a font where [`Font::offsets_only_from_kern_table`] holds, so that
 /// such an offset on a glyph that starts a cluster comes from kerning. The first glyph of the pair
-/// is the one that starts the last cluster before that shaping does not hide, because HarfRust
-/// and Core Text both kern across a zero width space. When a mark follows that glyph in its
-/// cluster, the adjustment stays split, because Core Text does not kern across the mark. Times New
-/// Roman showed both on macOS 27.0.1 (2026-12-18), with U+200B and with U+0301 between V and a
-/// space.
+/// is the glyph of the last cluster before that has one glyph with an advance, as long as every
+/// cluster between them is one that kerning passes over. Kerning passes over a cluster whose
+/// glyphs have no advance and whose characters all [`passes_kerning`]. Any other cluster leaves
+/// the adjustment split, as a cluster where a mark follows the glyph does, because Core Text does
+/// not kern across a mark.
 fn give_kerning_to_first_glyph(font: &Font, text: &str, glyphs: &mut [ShapedGlyph]) -> bool {
     let kerned = |glyph: &ShapedGlyph| glyph.x_advance != 0.0 && glyph.x_offset != 0.0;
     let starts_kerned =
@@ -742,38 +742,53 @@ fn give_kerning_to_first_glyph(font: &Font, text: &str, glyphs: &mut [ShapedGlyp
     if !glyphs.windows(2).any(starts_kerned) || !font.offsets_only_from_kern_table() {
         return true;
     }
-    let hidden = |glyph: &ShapedGlyph| {
-        usize::try_from(glyph.cluster)
-            .ok()
-            .and_then(|cluster| text.get(cluster..))
-            .and_then(|rest| rest.chars().next())
-            .is_some_and(shaping_hides)
-    };
-    let mut before: Option<Range<usize>> = None;
+    let mut before: Option<usize> = None;
     let mut start = 0;
     while start < glyphs.len() {
         let end = (start + 1..glyphs.len())
             .find(|&end| glyphs[end].cluster != glyphs[start].cluster)
             .unwrap_or(glyphs.len());
-        if let Some(first) = before.clone().filter(|before| before.len() == 1)
+        if let Some(first) = before
             && kerned(&glyphs[start])
         {
             let shift = glyphs[start].x_offset;
-            glyphs[first.start].x_advance += shift;
-            for glyph in &mut glyphs[first.end..start] {
+            glyphs[first].x_advance += shift;
+            for glyph in &mut glyphs[first + 1..start] {
                 glyph.x_offset -= shift;
             }
             glyphs[start].x_advance -= shift;
             glyphs[start].x_offset = 0.0;
         }
-        if !hidden(&glyphs[start]) {
-            before = Some(start..end);
+        let characters = usize::try_from(glyphs[start].cluster)
+            .ok()
+            .and_then(|cluster| {
+                let next = glyphs.get(end).map_or(Some(text.len()), |glyph| {
+                    usize::try_from(glyph.cluster).ok()
+                })?;
+                text.get(cluster..next)
+            })
+            .unwrap_or_default();
+        let passed_over = glyphs[start..end]
+            .iter()
+            .all(|glyph| glyph.x_advance == 0.0)
+            && characters.chars().all(passes_kerning);
+        if !passed_over {
+            before = (end == start + 1 && glyphs[start].x_advance != 0.0).then_some(start);
         }
         start = end;
     }
     glyphs
         .iter()
         .all(|glyph| glyph.x_advance.is_finite() && glyph.x_offset.is_finite())
+}
+
+/// Returns whether Core Text kerns the glyphs on either side of `character` as a pair, which it
+/// does for a character that shaping hides, apart from U+200C, U+200D and U+034F. Times New Roman
+/// showed this on macOS 27.0.1 (2026-12-18) between L and a space for U+00AD, U+200B, U+2060,
+/// U+2061 and U+FEFF, which it kerned across, and for U+200C, U+200D, U+034F and U+0301, which it
+/// did not.
+fn passes_kerning(character: char) -> bool {
+    shaping_hides(character) && !matches!(character, '\u{200C}' | '\u{200D}' | '\u{034F}')
 }
 
 /// Whether Core Text keeps a mark that starts a line in place when the mark is shaped with text
