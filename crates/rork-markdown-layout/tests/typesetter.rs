@@ -2622,8 +2622,8 @@ fn the_empty_line_after_an_empty_last_paragraph_has_the_height_and_place_textkit
         styled_line_boxes("a\n\n\nb", &one_run("a\n\n\nb"), &style)?,
         [
             (0.0, 30.0, 28.0),
-            (30.0, 30.0, 58.0),
-            (64.0, 30.0, 92.0),
+            (30.0, 34.0, 58.0),
+            (64.0, 34.0, 92.0),
             (102.0, 30.0, 130.0)
         ]
     );

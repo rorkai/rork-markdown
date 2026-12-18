@@ -118,9 +118,9 @@
 //!   of `a`.
 //! - The text is underlined or struck through, which a text style does not tell the layout.
 //!
-//! A paragraph that holds nothing but a line end of one character takes the line spacing before its
-//! line below that line instead, so the line starts that much higher and the lines after it stay
-//! where they would be. When the last paragraph is such a paragraph, the empty line takes no
+//! The line of a paragraph that holds nothing but a line end of one character starts right at the
+//! bottom of the line before it and holds the line spacing at its own bottom instead, so the lines
+//! after it stay where they would be. A carriage return and line feed pair is two characters. When the last paragraph is such a paragraph, the empty line takes no
 //! metrics from a font and ignores the paragraph style. It is 14 points high with its baseline 11
 //! points below its top, starts 14 points below the top of the line before it, which it can
 //! overlap, and starts at the left edge in either direction. TextKit 2 does both on macOS 27.0.1
@@ -242,8 +242,13 @@ pub struct ParagraphStyle<'a> {
     /// direction of its first strong character.
     pub direction: Option<WritingDirection>,
     /// The least height of a line box without the space below its largest descent, in points.
+    /// The empty line after a last paragraph that holds nothing but a line end of one character
+    /// ignores it, as the module docs describe.
     pub minimum_line_height: f32,
-    /// The space in points between the bottom of one line box and the top of the next.
+    /// The space in points between the bottom of one line box and the top of the next. The line
+    /// box of a paragraph that holds nothing but a line end of one character holds the space
+    /// before it at its bottom instead, and the empty line after such a last paragraph ignores
+    /// it, as the module docs describe.
     pub line_spacing: f32,
     /// The paragraph's language as a BCP 47 tag, such as `"en"` or `"zh-Hans"`, or `None` when it
     /// is not known. Fallback gives it to the [`FallbackProvider`], and shaping does not use it.
@@ -394,10 +399,12 @@ impl Typesetter {
     /// Empty text has no lines. When the last character of `text` ends a line, such as a line
     /// feed, an empty line follows it, as in TextKit 2. U+000B ends a line inside the text, but a
     /// final U+000B adds no empty line, because TextKit 2 ends no line at U+000B. The line of a
-    /// paragraph that holds nothing but its line end moves the line spacing before it below it,
-    /// and when the last paragraph is one, the empty line starts 14 points below the top of the
-    /// line before it, as the module docs describe. That empty line can overlap the line before
-    /// it, but no line ever starts above the one before it.
+    /// paragraph that holds nothing but a line end of one character holds the line spacing
+    /// before it at its bottom instead. When the last paragraph is such a paragraph, the empty
+    /// line after it is 14 points high and starts 14 points below the top of the line before it,
+    /// whatever the minimum line height and line spacing, as the module docs describe. That
+    /// empty line can overlap the line before it, but no line ever starts above the one before
+    /// it.
     ///
     /// Each line group holds at most 32 lines and 4,096 glyphs, and a line with more glyphs
     /// continues into the next line groups. The text ranges of its entries together cover the
@@ -619,24 +626,19 @@ impl Typesetter {
         let mut last_line = (0, false);
         while start < length {
             let (end, hyphenated) = self.line_end(text, fonts, style, start, length)?;
-            let empty_paragraph = start > 0 && holds_empty_paragraph(text, start..end);
-            let line_top = if empty_paragraph {
-                (top - spacing).max(bottom)
+            let metrics = metrics_range(text, start..end);
+            let (line_top, height) = if start > 0 && holds_empty_paragraph(text, start..end) {
+                (bottom, LineHeight::EmptyParagraph(metrics))
             } else {
-                top
+                (top, LineHeight::Fonts(metrics))
             };
-            let height = LineHeight::Fonts(metrics_range(text, start..end));
             let line = (start..end, hyphenated, height);
             let (line_bottom, width) =
                 self.write_line(text, runs, fonts, style, line, line_top, writer)?;
             last_line = (start, fits_width(width, style.width));
             last_top = line_top;
             bottom = line_bottom;
-            top = if empty_paragraph {
-                line_bottom + spacing + spacing
-            } else {
-                line_bottom + spacing
-            };
+            top = line_bottom + spacing;
             start = end;
         }
         if text.chars().next_back().is_some_and(adds_empty_line) {
@@ -3132,6 +3134,9 @@ const EMPTY_PARAGRAPH_BASELINE: f32 = 11.0;
 enum LineHeight {
     /// The fonts of the text in the range and the paragraph's minimum line height.
     Fonts(Range<u32>),
+    /// The same, with the paragraph's line spacing added at the bottom, because the line holds a
+    /// paragraph that is nothing but a line end of one character.
+    EmptyParagraph(Range<u32>),
     /// Neither, because the line is the empty line after a last paragraph that holds nothing but
     /// a line end of one character, which TextKit 2 stacks and sizes by
     /// [`EMPTY_PARAGRAPH_LINE_HEIGHT`] and starts at the left edge in either direction.
@@ -3148,11 +3153,15 @@ impl LineHeight {
         style: &ParagraphStyle,
         top: f64,
     ) -> (f32, f64) {
+        let spacing = match self {
+            Self::EmptyParagraph(_) => style.line_spacing,
+            Self::Fonts(_) | Self::AfterEmptyParagraph => 0.0,
+        };
         match self {
-            Self::Fonts(metrics) => {
+            Self::Fonts(metrics) | Self::EmptyParagraph(metrics) => {
                 let (ascent, descent, below) = line_metrics(runs, fonts, metrics);
                 let height = (ascent + descent).max(style.minimum_line_height) + (below - descent);
-                (height, top + f64::from(height - below))
+                (height + spacing, top + f64::from(height - below))
             }
             Self::AfterEmptyParagraph => (
                 EMPTY_PARAGRAPH_LINE_HEIGHT,
