@@ -1834,7 +1834,7 @@ fn a_decomposed_mark_keeps_the_advances_of_its_parts_when_its_own_glyph_has_an_a
 }
 
 #[test]
-fn a_mark_after_a_spacing_mark_keeps_its_advance_when_a_leading_mark_moves()
+fn a_mark_after_a_mark_that_does_not_stack_keeps_its_advance_when_a_leading_mark_moves()
 -> Result<(), Box<dyn std::error::Error>> {
     let digits = [TestFont::new(&[
         ("\u{300}", 0),
@@ -1880,6 +1880,43 @@ fn a_mark_after_a_spacing_mark_keeps_its_advance_when_a_leading_mark_moves()
             13.0,
             vec![(4, 0.0), (1, 9.0), (3, 9.0), (2, 9.0), (3, 12.0)]
         )]
+    );
+    let unstacked = [TestFont::new(&[
+        ("\u{300}", 0),
+        ("\u{651}", 100),
+        ("\u{20DD}", 100),
+        ("a", 500),
+    ])
+    .outline(1, (-400, -100), (500, 700))
+    .table(*b"morx", empty_morx())
+    .instance()?];
+    assert_eq!(
+        placements("\u{300}\u{651}\u{20DD}a", &unstacked)?,
+        [(11.0, vec![(1, 4.0), (2, 4.0), (3, 5.0), (4, 6.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_leading_mark_stays_in_place_when_characters_of_its_cluster_compose()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[
+        ("\u{9C0}", 300),
+        ("\u{9C7}", 200),
+        ("\u{9BE}", 300),
+        ("\u{9CB}", 500),
+        ("\u{995}", 500),
+    ])
+    .outline(1, (-400, -100), (500, 700))
+    .table(*b"morx", empty_morx())
+    .instance()?];
+    assert_eq!(
+        placements("\u{9C0}\u{9CB}\u{995}", &fonts)?,
+        [(17.0, vec![(1, 4.0), (4, 7.0), (5, 12.0)])]
+    );
+    assert_eq!(
+        placements("\u{9C0}\u{9C7}\u{9BE}\u{995}", &fonts)?,
+        [(13.0, vec![(1, 0.0), (4, 3.0), (5, 8.0)])]
     );
     Ok(())
 }
@@ -2043,6 +2080,29 @@ fn a_glyph_that_belongs_to_no_character_takes_the_place_that_its_characters_left
         placements(
             "\u{6DB}\u{64B}\u{651}\u{34F}\u{6DB}\u{64B}\u{651}a",
             &anchored
+        )?,
+        [(
+            11.0,
+            vec![(1, 0.0), (4, 3.0), (5, 3.0), (1, 3.0), (4, 6.0), (6, 6.0)]
+        )]
+    );
+    let joined = [TestFont::new(&[
+        ("\u{6DB}", 300),
+        ("\u{64B}", 0),
+        ("\u{651}", 0),
+        ("x", 0),
+        (" ", 250),
+        ("a", 500),
+        ("\u{200D}", 0),
+    ])
+    .table(*b"GSUB", ligature(3, 2, 4))
+    .table(*b"GDEF", base_glyph(6))
+    .table(*b"GPOS", kerning(6, 6, -100))
+    .instance()?];
+    assert_eq!(
+        placements(
+            "\u{6DB}\u{64B}\u{651}\u{200D}\u{6DB}\u{64B}\u{651}a",
+            &joined
         )?,
         [(
             11.0,
