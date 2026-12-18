@@ -1,4 +1,5 @@
 package import QuartzCore
+import Synchronization
 import UIKit
 
 /// A layer that shows one strip of text that ``StripRenderer`` drew.
@@ -13,11 +14,11 @@ package final class StripLayer: CALayer {
     /// The IDs of the units that the shown strip draws, which name them across their layouts.
     private(set) var unitIDs: Set<ReplyUnitID> = []
 
-    private var content: StripContent?
-
-    /// The point of the strip's content at the layer's top-left corner, from the view's left edge
-    /// and the strip's top.
-    private var contentOrigin: CGPoint = .zero
+    /// What ``render(in:)`` draws.
+    ///
+    /// The lock lets ``render(in:)`` read it on the thread that renders the layer tree while the
+    /// main actor shows another strip.
+    private let drawing: Mutex<Drawing>
 
     /// The strip's frame in the view, which is the layer's frame unless ``clipHeights`` cuts it.
     private var stripFrame: CGRect = .zero
@@ -40,6 +41,7 @@ package final class StripLayer: CALayer {
     private var image: StripImage?
 
     package override init() {
+        drawing = Mutex(Drawing())
         super.init()
         actions = [
             "bounds": NSNull(), "position": NSNull(), "contents": NSNull(),
@@ -49,12 +51,10 @@ package final class StripLayer: CALayer {
     }
 
     package override init(layer: Any) {
+        let source = layer as? StripLayer
+        drawing = Mutex(source?.drawing.withLock { $0 } ?? Drawing())
         super.init(layer: layer)
-        if let layer = layer as? StripLayer {
-            signature = layer.signature
-            content = layer.content
-            contentOrigin = layer.contentOrigin
-        }
+        signature = source?.signature
     }
 
     package required init?(coder: NSCoder) {
@@ -97,7 +97,7 @@ package final class StripLayer: CALayer {
         updateFrame()
         self.signature = signature
         self.unitIDs = unitIDs
-        content = image.content
+        drawing.withLock { $0.content = image.content }
     }
 
     /// Sets the frame, the part of the strip that the layer shows, and the content's origin from
@@ -111,7 +111,8 @@ package final class StripLayer: CALayer {
         }
         frame = shown
         let offset = shown.minY - stripFrame.minY
-        contentOrigin = CGPoint(x: stripFrame.minX, y: offset)
+        let origin = CGPoint(x: stripFrame.minX, y: offset)
+        drawing.withLock { $0.contentOrigin = origin }
         guard stripFrame.height > 0 else {
             contentsRect = CGRect(x: 0, y: 0, width: 1, height: 1)
             return
@@ -131,7 +132,7 @@ package final class StripLayer: CALayer {
             StripCache.shared.noteStoppedShowing(image)
         }
         image = nil
-        content = nil
+        drawing.withLock { $0.content = nil }
         signature = nil
         unitIDs = []
         contents = nil
@@ -145,15 +146,29 @@ package final class StripLayer: CALayer {
     /// Graphics instead of copied from the strip's surface. A hidden layer draws nothing, as on
     /// screen.
     package override func render(in ctx: CGContext) {
-        guard !isHidden, let content else {
+        let current = drawing.withLock { $0 }
+        guard !isHidden, let content = current.content else {
             return
         }
         ctx.saveGState()
         defer { ctx.restoreGState() }
         ctx.clip(to: bounds)
-        ctx.translateBy(x: bounds.minX - contentOrigin.x, y: bounds.minY - contentOrigin.y)
+        ctx.translateBy(
+            x: bounds.minX - current.contentOrigin.x,
+            y: bounds.minY - current.contentOrigin.y
+        )
         content.traits.performAsCurrent {
             GlyphRenderer.draw(content.runs, rectangles: content.rectangles, in: ctx)
         }
+    }
+
+    /// The strip content that the layer draws in ``render(in:)``.
+    private struct Drawing: Sendable {
+        /// The strip's runs and rectangles, or `nil` while the layer shows no strip.
+        var content: StripContent?
+
+        /// The point of the strip's content at the layer's top-left corner, from the view's left
+        /// edge and the strip's top.
+        var contentOrigin: CGPoint = .zero
     }
 }
