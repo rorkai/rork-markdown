@@ -461,8 +461,8 @@ impl fmt::Display for Error {
                  missing font"
             }
             Self::InvalidStyle => {
-                "a width, indent, tab stop, tab interval, line height or spacing in the style is \
-                 out of range"
+                "the width is negative or not a number, an indent or tab stop is not finite, or \
+                 the tab interval, a line height or the spacing is negative or not finite"
             }
             Self::InvalidPointSize => {
                 "a point size is negative or not finite, or a position in the layout is not finite"
@@ -593,12 +593,11 @@ impl Typesetter {
     ///
     /// Returns [`Error::TextTooLong`] when `text` is 4 GiB or longer, [`Error::InvalidRuns`] when
     /// `runs` leave a gap, split a grapheme cluster or name a missing font, and
-    /// [`Error::InvalidStyle`] when `style` holds a width, indent, tab stop, interval, height or
-    /// spacing that cannot be laid out. Returns [`Error::InvalidPointSize`] when a point size is
-    /// negative or not finite, or a position or an advance in the layout is not finite,
-    /// [`Error::InvalidMatrix`] when shaping does not support a font's matrix, and
-    /// [`Error::Shaping`] when a font instance cannot shape the text, as [`shape::shape`]
-    /// describes. `line_groups` is empty after an error.
+    /// [`Error::InvalidStyle`] when a value in `style` cannot be laid out. Returns
+    /// [`Error::InvalidPointSize`] when a point size is negative or not finite, or a position or an
+    /// advance in the layout is not finite, [`Error::InvalidMatrix`] when shaping does not support
+    /// a font's matrix, and [`Error::Shaping`] when a font instance cannot shape the text, as
+    /// [`shape::shape`] describes. `line_groups` is empty after an error.
     pub fn lay_out(
         &mut self,
         text: &str,
