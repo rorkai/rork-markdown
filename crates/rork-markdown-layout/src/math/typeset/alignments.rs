@@ -7,7 +7,7 @@
 use std::ops::Range;
 
 use read_fonts::tables::math::MathConstant;
-use rork_markdown_math::{Alignment, AlignmentKind, ColumnAlignment, Style};
+use rork_markdown_math::{Alignment, AlignmentKind, ColumnAlignment, Rule, Style};
 
 use super::{MathStyle, Typesetter};
 use crate::math::boxes::MathBox;
@@ -21,6 +21,17 @@ const RULE_THICKNESS: f64 = 0.04;
 
 /// LaTeX's `\doublerulesep`, the distance from one rule to the next of a pair, 2 points.
 const DOUBLE_RULE_SPACE: f64 = 0.2;
+
+/// arydshln's `\dashlinedash`, the length of each dash of a dashed rule, 4 points.
+const DASH: f64 = 0.4;
+
+/// arydshln's `\dashlinegap`, the space between two dashes of a dashed rule, 4 points.
+const DASH_GAP: f64 = 0.4;
+
+/// How far in ems the room of a dashed rule may fall short of another whole dash and still hold
+/// it. The math list rounds each length to a scaled point of its unit, so a rule that its source
+/// makes an exact number of dashes long can come out a few scaled points short.
+const DASH_ROUNDING: f64 = 1.0 / 1024.0;
 
 /// The height and depth of the strut in each row of an `array`, of amsmath's alignments of lines
 /// and of mathtools' cases, 0.7 and 0.3 of a 12 point `\baselineskip`.
@@ -98,8 +109,11 @@ impl Typesetter<'_> {
     /// widest cell. The alignment is never narrower than nothing, because `\vcenter` packs it as a
     /// vertical box, and its height and depth are those of the stacked rows, so a cell that a
     /// negative length after `\\` moves past an edge reaches out of the box, as in TeX. The rules
-    /// come before the cells, row by row, each row's horizontal rules before its vertical ones.
-    /// `smallmatrix` has a thin space of `style` on each side, as amsmath's `\,` puts it there.
+    /// come before the cells, row by row, each row's horizontal rules before its vertical ones,
+    /// and a dashed rule comes as its dashes in order. Each rule counts once against the formula's
+    /// bound before the rows stack, and the further dashes of a dashed rule count once its length
+    /// is known. `smallmatrix` has a thin space of `style` on each side, as amsmath's `\,` puts it
+    /// there.
     ///
     /// # Errors
     ///
@@ -139,9 +153,9 @@ impl Typesetter<'_> {
         let horizontal: usize = alignment
             .rows
             .iter()
-            .map(|row| row.rules_before)
-            .sum::<usize>()
-            .saturating_add(alignment.rules_after_rows);
+            .map(|row| row.rules_before.len())
+            .fold(0, usize::saturating_add)
+            .saturating_add(alignment.rules_after_rows.len());
         let vertical = rows
             .iter()
             .map(|cells| columns.rules_of(cells.len()).len())
@@ -159,8 +173,28 @@ impl Typesetter<'_> {
         let stack = Stack::of(alignment, &rows, &lengths, &columns, em);
         let top = stack.height / 2.0 + self.length(MathConstant::AxisHeight, style);
         let mut table = MathBox::kern(columns.width.max(0.0));
-        for [left, rule_top, rule_width, rule_height] in stack.rules {
-            table.add_rule(left, rule_top - top, rule_width, rule_height);
+        for line in &stack.rules {
+            let [left, line_top, width, height] = line.bounds;
+            let line_top = line_top - top;
+            if line.rule == Rule::Solid || width <= 0.0 || height <= 0.0 {
+                table.add_rule(left, line_top, width, height);
+                continue;
+            }
+            let (start, length) = if line.vertical {
+                (line_top, height)
+            } else {
+                (left, width)
+            };
+            let pieces = dashes(start, length, em, self.items_left.saturating_add(1))
+                .ok_or(Error::TooLarge)?;
+            self.produce(pieces.len().saturating_sub(1))?;
+            for (piece_start, piece_length) in pieces {
+                if line.vertical {
+                    table.add_rule(left, piece_start, width, piece_length);
+                } else {
+                    table.add_rule(piece_start, line_top, piece_length, height);
+                }
+            }
         }
         for (cells, baseline) in rows.into_iter().zip(stack.baselines) {
             for (column, cell) in cells.into_iter().enumerate() {
@@ -193,6 +227,8 @@ struct Columns {
     lefts: Vec<f64>,
     /// The vertical rules, from left to right.
     rules: Vec<VerticalRule>,
+    /// The left and right ends of a horizontal rule.
+    across: (f64, f64),
     /// The width of the alignment.
     width: f64,
 }
@@ -204,6 +240,8 @@ struct VerticalRule {
     /// The column whose template LaTeX's preamble puts the rule in, which is the first column for
     /// a rule before it and the column before the rule otherwise.
     column: usize,
+    /// Whether the rule is solid or dashed.
+    rule: Rule,
 }
 
 impl Columns {
@@ -211,7 +249,10 @@ impl Columns {
     ///
     /// The columns sit as far apart as the environment's preamble puts them. A vertical rule sits
     /// on the middle of the space between two columns and takes no width, and a second rule sits
-    /// `\doublerulesep` past the first.
+    /// `\doublerulesep` past the first. A horizontal rule spans the alignment, and in a matrix
+    /// other than `smallmatrix` it also spans the `\arraycolsep` at each outer edge. amsmath builds
+    /// those matrices as an `array`, whose rule spans that space, and takes the space back outside
+    /// the `array` with `\hskip -\arraycolsep`, so the rule reaches past the matrix's box.
     fn of(alignment: &Alignment, rows: &[Vec<MathBox>], em: f64) -> Self {
         let mut widths: Vec<f64> = Vec::new();
         for cells in rows {
@@ -231,7 +272,7 @@ impl Columns {
             let first = alignment
                 .columns
                 .first()
-                .map_or(0, |column| column.rules_before);
+                .map_or(&[][..], |column| &column.rules_before);
             x = vertical_rules(&mut rules, x, first, 0, em);
         }
         for (column, width) in widths.iter().enumerate() {
@@ -242,10 +283,16 @@ impl Columns {
                 x = vertical_rules(&mut rules, x, alignment.rules_after(column), column, em);
             }
         }
+        let outer = if alignment.kind == AlignmentKind::Matrix {
+            COLUMN_SPACE * em
+        } else {
+            0.0
+        };
         Self {
             widths,
             lefts,
             rules,
+            across: (-outer, x + outer),
             width: x,
         }
     }
@@ -261,8 +308,8 @@ impl Columns {
 struct Stack {
     /// The baseline of each row.
     baselines: Vec<f64>,
-    /// The left, top, width and height of each rule, in the order that the box holds them.
-    rules: Vec<[f64; 4]>,
+    /// The rules, in the order that the box holds them.
+    rules: Vec<Line>,
     /// The height and depth of the alignment together.
     height: f64,
 }
@@ -278,9 +325,12 @@ impl Stack {
     /// as amsmath's `\\` always puts it. TeX adds that space apart from the glue between the rows,
     /// which it works out from the rows alone, as if the length were not there.
     ///
-    /// A horizontal rule from `\hline` takes its thickness of room between two rows and spans the
-    /// alignment. TeX puts no glue between rows next to a rule, but the space from the length
-    /// after the `\\` before it still comes first. Each row's vertical rules span the row.
+    /// A horizontal rule from `\hline` or `\hdashline` takes its thickness of room between two rows
+    /// and spans as far as [`Columns::of`] says. TeX puts no glue between rows next to a rule, but
+    /// the space from the length after the `\\` before it still comes first. Each row's vertical
+    /// rules span the row, so a dashed one starts and ends with half a dash, which joins the half
+    /// of the next row into a whole dash where the rows touch. arydshln dashes such a rule down all
+    /// the rows at once instead, so its dashes fall elsewhere along the rule.
     fn of(
         alignment: &Alignment,
         rows: &[Vec<MathBox>],
@@ -296,8 +346,8 @@ impl Stack {
         let mut y = 0.0;
         let mut previous_depth = None;
         for ((row, cells), &space) in alignment.rows.iter().zip(rows).zip(lengths) {
-            y = horizontal_rules(&mut rules, y, row.rules_before, columns.width, em);
-            if row.rules_before > 0 {
+            y = horizontal_rules(&mut rules, y, &row.rules_before, columns.across, em);
+            if !row.rules_before.is_empty() {
                 previous_depth = None;
             }
             let height = cells
@@ -320,17 +370,22 @@ impl Stack {
             if let Some(previous) = previous_depth {
                 y += spacing.glue(previous, height);
             }
-            rules.extend(
-                columns
-                    .rules_of(cells.len())
-                    .iter()
-                    .map(|rule| [rule.center - thickness / 2.0, y, thickness, height + depth]),
-            );
+            rules.extend(columns.rules_of(cells.len()).iter().map(|rule| Line {
+                bounds: [rule.center - thickness / 2.0, y, thickness, height + depth],
+                vertical: true,
+                rule: rule.rule,
+            }));
             baselines.push(y + height);
             y += height + depth + glue_below;
             previous_depth = Some(depth);
         }
-        let height = horizontal_rules(&mut rules, y, alignment.rules_after_rows, columns.width, em);
+        let height = horizontal_rules(
+            &mut rules,
+            y,
+            &alignment.rules_after_rows,
+            columns.across,
+            em,
+        );
         Self {
             baselines,
             rules,
@@ -339,39 +394,133 @@ impl Stack {
     }
 }
 
-/// Adds `count` vertical rules in the template of `column` from `x` on and returns the x after
-/// them, as LaTeX's `|` lets each rule take no width and puts `\doublerulesep` between two rules.
+/// A rule of an alignment, whole even when it is dashed.
+struct Line {
+    /// The left, top, width and height of the rule.
+    bounds: [f64; 4],
+    /// Whether the rule runs down the alignment rather than across it.
+    vertical: bool,
+    /// Whether the rule is solid or dashed.
+    rule: Rule,
+}
+
+/// Adds the vertical rules of `kinds` in the template of `column` from `x` on and returns the x
+/// after them, as LaTeX's `|` lets each rule take no width and puts `\doublerulesep` between two
+/// rules. arydshln's `:` does the same for a dashed rule.
 fn vertical_rules(
     rules: &mut Vec<VerticalRule>,
     x: f64,
-    count: usize,
+    kinds: &[Rule],
     column: usize,
     em: f64,
 ) -> f64 {
     let mut x = x;
-    for index in 0..count {
+    for (index, &rule) in kinds.iter().enumerate() {
         if index > 0 {
             x += DOUBLE_RULE_SPACE * em;
         }
-        rules.push(VerticalRule { center: x, column });
+        rules.push(VerticalRule {
+            center: x,
+            column,
+            rule,
+        });
     }
     x
 }
 
-/// Adds `count` horizontal rules of `width` from `y` down, as the left, top, width and height of
-/// each, and returns the y below them. LaTeX's `\hline` takes the rule's thickness of room, and a
-/// second one starts `\doublerulesep` below the first.
-fn horizontal_rules(rules: &mut Vec<[f64; 4]>, y: f64, count: usize, width: f64, em: f64) -> f64 {
+/// Adds the horizontal rules of `kinds` from `y` down, each from the left to the right end of
+/// `across`, and returns the y below them. LaTeX's `\hline` takes the rule's thickness of room, as
+/// arydshln's `\hdashline` does, and a second rule starts `\doublerulesep` below the first.
+fn horizontal_rules(
+    rules: &mut Vec<Line>,
+    y: f64,
+    kinds: &[Rule],
+    across: (f64, f64),
+    em: f64,
+) -> f64 {
+    let (left, right) = across;
     let thickness = RULE_THICKNESS * em;
     let mut y = y;
-    for index in 0..count {
+    for (index, &rule) in kinds.iter().enumerate() {
         if index > 0 {
             y += DOUBLE_RULE_SPACE * em - thickness;
         }
-        rules.push([0.0, y, width, thickness]);
+        rules.push(Line {
+            bounds: [left, y, right - left, thickness],
+            vertical: false,
+            rule,
+        });
         y += thickness;
     }
     y
+}
+
+/// Returns the start and length of each dash of a dashed rule that starts at `start` and runs
+/// `length`, in points of `em`, or `None` when the dashes would be more than `most`.
+///
+/// arydshln draws half a dash at each end and as many whole dashes between them as fit with a gap
+/// on each side, and it spreads the room left over evenly before, between and after the whole
+/// dashes, as TeX's `\xleaders` does. A rule too short for both halves and a gap draws the halves
+/// alone, and one no longer than a dash draws as one piece. The lengths that decide how many pieces
+/// there are round to whole scaled points of the em first, as TeX keeps every length in scaled
+/// points, so a rule whose length is a sum of lengths in ems has as many dashes at every size,
+/// unless a script's scale puts it on half a scaled point, where rounding can go either way. The
+/// advances of glyphs round differently at each size, so a rule as long as some glyphs can gain or
+/// lose a dash at the edge. A whole dash that misses its room by no more than [`DASH_ROUNDING`]
+/// still fits.
+fn dashes(start: f64, length: f64, em: f64, most: usize) -> Option<Vec<(f64, f64)>> {
+    let scaled = |ems: f64| (ems * 65_536.0).round();
+    let span = scaled(length / em);
+    if span <= scaled(DASH) {
+        return (most > 0).then(|| vec![(start, length)]);
+    }
+    let most = most.checked_sub(2)?;
+    let room = span - scaled(DASH + DASH_GAP) + scaled(DASH_ROUNDING);
+    let whole = if room < 0.0 {
+        0
+    } else {
+        most_that_fit(most, |steps| {
+            scaled(count(steps) * (DASH + DASH_GAP)) <= room
+        })?
+    };
+    let dash = DASH * em;
+    let gap = DASH_GAP * em;
+    let half = dash / 2.0;
+    let end = start + length;
+    let left = length - dash - gap - count(whole) * (dash + gap);
+    let share = left.max(0.0) / (count(whole) + 1.0);
+    let mut pieces = Vec::with_capacity(whole + 2);
+    pieces.push((start, half));
+    let mut x = start + half + gap + share;
+    for _ in 0..whole {
+        pieces.push((x, dash));
+        x += dash + gap + share;
+    }
+    pieces.push((end - half, half));
+    Some(pieces)
+}
+
+/// Returns the largest count up to `most` that `fits`, or `None` when a larger one fits too. A count
+/// fits only when every smaller one does.
+fn most_that_fit(most: usize, fits: impl Fn(usize) -> bool) -> Option<usize> {
+    if fits(most.saturating_add(1)) {
+        return None;
+    }
+    let (mut low, mut high) = (0, most);
+    while low < high {
+        let middle = low + (high - low).div_ceil(2);
+        if fits(middle) {
+            low = middle;
+        } else {
+            high = middle - 1;
+        }
+    }
+    Some(low)
+}
+
+/// Returns `steps` as a float, which is exact for any count that the formula's bound allows.
+fn count(steps: usize) -> f64 {
+    f64::from(u32::try_from(steps).unwrap_or(u32::MAX))
 }
 
 /// Returns the height and depth in ems of the strut in each row of an alignment of `kind`,

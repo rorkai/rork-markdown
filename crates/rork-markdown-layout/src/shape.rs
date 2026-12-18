@@ -16,8 +16,8 @@ use std::ops::Range;
 use std::str::FromStr;
 
 use harfrust::{
-    Buffer, BufferFlags, Direction, Feature, FontFuncs, GlyphId, GlyphInfo, GlyphPosition,
-    Language, Script, ShapeOptions, ShaperFont, Tag,
+    Buffer, BufferFlags, Direction, Feature, FontFuncs, GlyphExtents, GlyphId, GlyphInfo,
+    GlyphPosition, Language, Script, ShapeOptions, ShaperFont, Tag,
 };
 use icu_normalizer::properties::{CanonicalDecompositionBorrowed, Decomposed};
 use icu_properties::props::{
@@ -525,6 +525,12 @@ pub fn shape(
         glyphs.truncate(start);
         return appended;
     }
+    if properties.direction == WritingDirection::LeftToRight
+        && !give_kerning_to_first_glyph(&instance.font, text, &mut glyphs[start..])
+    {
+        glyphs.truncate(start);
+        return Err(Error::InvalidPointSize);
+    }
     mark_inner_line_starts(
         &instance.font,
         text,
@@ -714,6 +720,78 @@ impl Placement {
     fn points(&self, subunits: i32) -> f32 {
         points(subunits, self.scale)
     }
+}
+
+/// Moves the part of each kerning adjustment that HarfRust gives the second glyph of a pair in
+/// left-to-right `text`, as an offset and the same change to its advance, onto the first glyph's
+/// advance, where Core Text puts the whole adjustment. Every glyph still draws where it did, so
+/// only a line that ends between the two glyphs measures differently, as in Core Text. Returns
+/// false when an advance or an offset stops being finite.
+///
+/// The move happens only in a font where [`Font::offsets_only_from_kern_table`] holds, so that
+/// such an offset on a glyph that starts a cluster comes from kerning. The first glyph of the pair
+/// is the glyph of the last cluster before that has one glyph with an advance, as long as every
+/// cluster between them is one that kerning passes over. Kerning passes over a cluster whose
+/// glyphs shaping hid and whose characters all [`passes_kerning`]. HarfRust hides a character by
+/// drawing it as the font's glyph for a space with no advance, and it hides none that a
+/// substitution has replaced (harfrust 0.16.2, read 2026-12-18). Any other cluster leaves
+/// the adjustment split, as a cluster where a mark follows the glyph does, because Core Text does
+/// not kern across a mark.
+fn give_kerning_to_first_glyph(font: &Font, text: &str, glyphs: &mut [ShapedGlyph]) -> bool {
+    let kerned = |glyph: &ShapedGlyph| glyph.x_advance != 0.0 && glyph.x_offset != 0.0;
+    let starts_kerned =
+        |pair: &[ShapedGlyph]| pair[0].cluster != pair[1].cluster && kerned(&pair[1]);
+    if !glyphs.windows(2).any(starts_kerned) || !font.offsets_only_from_kern_table() {
+        return true;
+    }
+    let hidden = font.glyph(' ');
+    let mut before: Option<usize> = None;
+    let mut start = 0;
+    while start < glyphs.len() {
+        let end = (start + 1..glyphs.len())
+            .find(|&end| glyphs[end].cluster != glyphs[start].cluster)
+            .unwrap_or(glyphs.len());
+        if let Some(first) = before
+            && kerned(&glyphs[start])
+        {
+            let shift = glyphs[start].x_offset;
+            glyphs[first].x_advance += shift;
+            for glyph in &mut glyphs[first + 1..start] {
+                glyph.x_offset -= shift;
+            }
+            glyphs[start].x_advance -= shift;
+            glyphs[start].x_offset = 0.0;
+        }
+        let Some(next) = glyphs.get(end) else {
+            break;
+        };
+        let characters = usize::try_from(glyphs[start].cluster)
+            .ok()
+            .zip(usize::try_from(next.cluster).ok())
+            .and_then(|(cluster, next)| text.get(cluster..next))
+            .unwrap_or_default();
+        let passed_over = glyphs[start..end]
+            .iter()
+            .all(|glyph| Some(glyph.id) == hidden && glyph.x_advance == 0.0)
+            && characters.chars().all(passes_kerning);
+        if !passed_over {
+            before = (end == start + 1 && glyphs[start].x_advance != 0.0).then_some(start);
+        }
+        start = end;
+    }
+    glyphs
+        .iter()
+        .all(|glyph| glyph.x_advance.is_finite() && glyph.x_offset.is_finite())
+}
+
+/// Returns whether Core Text kerns the glyphs on either side of `character` as a pair, which it
+/// does for a character that shaping hides, apart from U+200C, U+200D, U+034F and U+FE0F. Times New
+/// Roman showed this on macOS 27.0.1 (2026-12-18) between L and a space for U+00AD, U+200B, U+2060,
+/// U+2061 and U+FEFF, which it kerned across, and for U+200C, U+200D, U+034F, U+FE0F and U+0301,
+/// which it did not.
+fn passes_kerning(character: char) -> bool {
+    shaping_hides(character)
+        && !matches!(character, '\u{200C}' | '\u{200D}' | '\u{034F}' | '\u{FE0F}')
 }
 
 /// Whether Core Text keeps a mark that starts a line in place when the mark is shaped with text
@@ -1200,9 +1278,9 @@ fn place_leading_mark(
 fn overhang(instance: &FontInstance, glyph: u16) -> Option<f32> {
     let model = instance.font.model();
     let id = GlyphId::from(glyph);
-    let extents = model
-        .glyph_metrics()
-        .extents(id)
+    let extents = instance
+        .font
+        .extents(glyph)
         .filter(|extents| extents.width > 0.0)?;
     let tables = model.tables();
     let moved = tables
@@ -1320,5 +1398,22 @@ impl FontFuncs for CharacterMap<'_> {
             .0
             .variation_glyph(char::from_u32(character)?, char::from_u32(selector)?)?;
         Some(GlyphId::from(glyph))
+    }
+
+    fn glyph_extents(&self, font: &ShaperFont<'_, '_>, glyph: GlyphId) -> Option<GlyphExtents> {
+        let sources = self.0.extents_sources(u16::try_from(glyph.to_u32()).ok()?);
+        let extents = self
+            .0
+            .model()
+            .glyph_metrics()
+            .scaled(font.scale())
+            .with_extents_source_order(sources)
+            .extents(glyph)?;
+        Some(GlyphExtents {
+            x_bearing: extents.x_bearing,
+            y_bearing: extents.y_bearing,
+            width: extents.width,
+            height: extents.height.saturating_neg(),
+        })
     }
 }

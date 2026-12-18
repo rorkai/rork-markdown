@@ -54,9 +54,17 @@ package final class CoreFontState: Sendable {
         package var baseWritingDirection: NSWritingDirection
 
         /// The least height of a line box, in points.
+        ///
+        /// The empty line after a last paragraph that holds nothing but a line end of one Unicode
+        /// scalar, which a carriage return and line feed pair is not, ignores it, as in TextKit 2.
         package var minimumLineHeight: Float
 
         /// The space in points between the bottom of one line box and the top of the next.
+        ///
+        /// The line box of a paragraph that holds nothing but a line end of one Unicode scalar,
+        /// which a carriage return and line feed pair is not, holds the space before it at its
+        /// bottom instead, and the empty line after such a last paragraph ignores it and can
+        /// overlap the line before it, as in TextKit 2.
         package var lineSpacing: Float
 
         /// The paragraph's language as a BCP 47 tag, such as `ja`, which fallback picks fonts
@@ -110,6 +118,22 @@ package final class CoreFontState: Sendable {
         }
     }
 
+    /// The cascade list of one font for one language, and the index of each font of the list that
+    /// the state has given the core.
+    ///
+    /// It is `@unchecked Sendable` because a `CTFontDescriptor` never changes once it is created,
+    /// and Core Text lets several threads use one descriptor at once.
+    private struct Cascade: @unchecked Sendable {
+        let descriptors: [CTFontDescriptor]
+        var indices: [Int: UInt16] = [:]
+    }
+
+    /// A font and a language that a cascade list belongs to.
+    private struct CascadeKey: Hashable {
+        let base: UInt16
+        let language: String?
+    }
+
     private nonisolated(unsafe) let state: OpaquePointer
 
     /// The fonts that the core holds.
@@ -117,6 +141,13 @@ package final class CoreFontState: Sendable {
     /// Its lock is held across each call that adds a font to the core, so a font's index in the
     /// array is the index that the core gave it.
     private let fonts = Mutex(Fonts())
+
+    /// The cascade list of each font and language that fallback asked about, kept for as long as
+    /// the state lives.
+    ///
+    /// Building a list and creating a font for a position takes far longer than the lookup, and
+    /// the core walks the list from its start for each grapheme cluster that it looks up.
+    private let cascades = Mutex([CascadeKey: Cascade]())
 
     /// Creates a state without fonts.
     ///
@@ -254,23 +285,53 @@ package final class CoreFontState: Sendable {
     /// the default list would give Hiragino Sans. The fonts of the list have no matrix of their
     /// own, and `CTFontCreateForStringWithLanguage` gives its font the matrix of the font it starts
     /// from (iOS 27.2 simulator, 2026-12-17).
+    ///
+    /// The state keeps one list for each font and language, and the index of each font it gives,
+    /// so a list that the system changes while the state lives stays as it was. Layouts that look
+    /// up a list for the first time at about the same time can each build it, and the state keeps
+    /// the one that it stores first.
     private func cascadeFont(at position: Int, base: UInt16, language: String?) -> UInt16? {
+        let key = CascadeKey(base: base, language: language)
+        let kept = cascades.withLock { $0[key] }
+        if let index = kept?.indices[position] {
+            return index
+        }
         guard let font = font(at: base) else {
             return nil
         }
-        let languages = language.map { [$0] as CFArray }
-        let descriptor = CTFontCopyFontDescriptor(font)
-        let own = CTFontDescriptorCopyAttribute(descriptor, kCTFontCascadeListAttribute)
-        let defaults = CTFontCopyDefaultCascadeListForLanguages(font, languages)
-        let list =
-            (own as? [CTFontDescriptor] ?? []) + (defaults as? [CTFontDescriptor] ?? [])
-        guard list.indices.contains(position) else {
+        let cascade = kept ?? cascadeList(of: font, key: key)
+        guard cascade.descriptors.indices.contains(position) else {
             return nil
         }
         var matrix = CTFontGetMatrix(font)
-        return index(
-            of: CTFontCreateWithFontDescriptor(list[position], CTFontGetSize(font), &matrix)
+        let listed = CTFontCreateWithFontDescriptor(
+            cascade.descriptors[position],
+            CTFontGetSize(font),
+            &matrix
         )
+        guard let index = index(of: listed) else {
+            return nil
+        }
+        cascades.withLock { $0[key]?.indices[position] = index }
+        return index
+    }
+
+    /// Returns the cascade list of `font` for the language of `key`, which the state keeps under
+    /// `key` unless another thread kept one first.
+    private func cascadeList(of font: CTFont, key: CascadeKey) -> Cascade {
+        let languages = key.language.map { [$0] as CFArray }
+        let descriptor = CTFontCopyFontDescriptor(font)
+        let own = CTFontDescriptorCopyAttribute(descriptor, kCTFontCascadeListAttribute)
+        let defaults = CTFontCopyDefaultCascadeListForLanguages(font, languages)
+        let listed = (own as? [CTFontDescriptor] ?? []) + (defaults as? [CTFontDescriptor] ?? [])
+        let built = Cascade(descriptors: listed)
+        return cascades.withLock { cascades in
+            if let kept = cascades[key] {
+                return kept
+            }
+            cascades[key] = built
+            return built
+        }
     }
 
     /// Adds a font to the core and returns the index that the core gave it.

@@ -462,6 +462,20 @@ fn kerning_on_second(first: u16, second: u16, adjustment: i16) -> Vec<u8> {
     lookups(*b"kern", 2, &subtable)
 }
 
+/// Returns a `GPOS` table whose `dist` feature moves `glyph` by `adjustment` and adds as much to
+/// its advance wherever it stands, as `halt` does to an opening bracket.
+fn moving(glyph: u16, adjustment: i16) -> Vec<u8> {
+    let subtable = bytes(&[
+        &1_u16.to_be_bytes(),
+        &10_u16.to_be_bytes(),
+        &5_u16.to_be_bytes(),
+        &adjustment.to_be_bytes(),
+        &adjustment.to_be_bytes(),
+        &coverage(glyph),
+    ]);
+    lookups(*b"dist", 1, &subtable)
+}
+
 /// Returns a `kern` table of format 0 that adds `adjustment` between `first` and `second`, which
 /// shaping splits between the advance of `first` and the advance and offset of `second`.
 fn legacy_kerning(first: u16, second: u16, adjustment: i16) -> Vec<u8> {
@@ -479,6 +493,31 @@ fn legacy_kerning(first: u16, second: u16, adjustment: i16) -> Vec<u8> {
         &second.to_be_bytes(),
         &adjustment.to_be_bytes(),
     ])
+}
+
+/// Returns a `kern` table with the pair of [`legacy_kerning`] and a second subtable in format 1,
+/// whose state machine changes nothing.
+fn legacy_kerning_with_state_machine(first: u16, second: u16, adjustment: i16) -> Vec<u8> {
+    let mut table = legacy_kerning(first, second, adjustment);
+    table[2..4].copy_from_slice(&2_u16.to_be_bytes());
+    table.extend(bytes(&[
+        &0_u16.to_be_bytes(),
+        &36_u16.to_be_bytes(),
+        &0x0101_u16.to_be_bytes(),
+        &4_u16.to_be_bytes(),
+        &10_u16.to_be_bytes(),
+        &16_u16.to_be_bytes(),
+        &24_u16.to_be_bytes(),
+        &28_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &[1, 0],
+        &[0; 8],
+        &16_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+    ]));
+    table
 }
 
 /// Returns a `STAT` table with no axes, which HarfRust needs before it applies a `trak` table.
@@ -598,15 +637,16 @@ fn svg(glyph: u16, document: &[u8]) -> Vec<u8> {
     ])
 }
 
-/// Returns an `sbix` table with one strike that holds a PNG image for `glyph`, in a font with
-/// `glyph_count` glyphs.
-fn sbix(glyph: u16, glyph_count: u16) -> Vec<u8> {
-    let image = bytes(&[
-        &0_i16.to_be_bytes(),
-        &0_i16.to_be_bytes(),
-        b"png ",
-        b"\x89PNG\r\n\x1a\n",
-    ]);
+/// A PNG image of one green pixel.
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\
+    \0\0\0\x0dIHDR\0\0\0\x01\0\0\0\x01\x08\x02\0\0\0\x90\x77\x53\xde\
+    \0\0\0\x0cIDAT\x78\xda\x63\x60\x38\xc1\0\0\x01\x94\0\xc9\x7f\xe5\x4e\x47\
+    \0\0\0\0IEND\xae\x42\x60\x82";
+
+/// Returns an `sbix` table with one strike that holds `png` as the PNG image of `glyph`, in a font
+/// with `glyph_count` glyphs.
+fn sbix(glyph: u16, glyph_count: u16, png: &[u8]) -> Vec<u8> {
+    let image = bytes(&[&0_i16.to_be_bytes(), &0_i16.to_be_bytes(), b"png ", png]);
     let data_start = 4 + 4 * (u32::from(glyph_count) + 1);
     let image_length = u32::try_from(image.len()).unwrap_or(0);
     let offsets: Vec<u8> = (0..=glyph_count)
@@ -2376,6 +2416,84 @@ fn a_tab_keeps_the_kerning_before_it_but_never_joins_the_glyphs_before_it()
 }
 
 #[test]
+fn a_kern_table_gives_its_whole_kerning_to_the_first_glyph_of_a_pair()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [
+        TestFont::new(&[("a", 500), ("V", 700), (" ", 250), ("\u{301}", 0)])
+            .table(*b"kern", legacy_kerning(2, 3, -200))
+            .instance()?,
+    ];
+    let placed = |text: &str| placements_in(text, &one_run(text), &fonts, &width(10.5));
+    let first = vec![(1, 0.0), (2, 5.0), (3, 10.0)];
+    assert_eq!(placed("aV a")?, [(10.0, first), (5.0, vec![(1, 0.0)])]);
+    let first = vec![(1, 0.0), (2, 5.0), (3, 11.0), (3, 10.0)];
+    assert_eq!(
+        placed("aV\u{200B} a")?,
+        [(10.0, first), (5.0, vec![(1, 0.0)])]
+    );
+    let second = vec![(2, 0.0), (4, 6.0), (3, 5.0)];
+    let last = vec![(1, 0.0)];
+    assert_eq!(
+        placed("aV\u{301} a")?,
+        [(5.0, vec![(1, 0.0)]), (6.0, second), (5.0, last.clone())]
+    );
+    let second = vec![(2, 0.0), (3, 6.0), (3, 5.0)];
+    assert_eq!(
+        placed("aV\u{200C} a")?,
+        [(5.0, last.clone()), (6.0, second), (5.0, last.clone())]
+    );
+    let second = vec![(2, 0.0), (3, 6.0), (3, 6.0), (3, 5.0)];
+    assert_eq!(
+        placed("aV\u{200B}\u{FE0F} a")?,
+        [(5.0, last.clone()), (6.0, second), (5.0, last.clone())]
+    );
+    let second = vec![(2, 0.0), (3, 6.0), (4, 6.0), (3, 5.0)];
+    assert_eq!(
+        placed("aV\u{200B}\u{301} a")?,
+        [(5.0, last.clone()), (6.0, second), (5.0, last.clone())]
+    );
+    let fonts = [
+        TestFont::new(&[("a", 500), ("V", 700), (" ", 250), ("\u{2DE}", 500)])
+            .table(*b"kern", legacy_kerning(2, 3, -200))
+            .table(*b"GDEF", mark_glyph(4))
+            .instance()?,
+    ];
+    let placed = |text: &str| placements_in(text, &one_run(text), &fonts, &width(10.5));
+    let contextual = [TestFont::new(&[("a", 500), ("V", 700), (" ", 250)])
+        .table(*b"kern", legacy_kerning_with_state_machine(2, 3, -200))
+        .instance()?];
+    assert_eq!(
+        placements_in("aV a", &one_run("aV a"), &contextual, &width(10.5))?,
+        [
+            (5.0, last.clone()),
+            (6.0, vec![(2, 0.0), (3, 5.0)]),
+            (5.0, last.clone())
+        ]
+    );
+    let second = vec![(2, 0.0), (4, 1.0), (3, 5.0)];
+    assert_eq!(
+        placed("aV\u{2DE} a")?,
+        [(5.0, last.clone()), (6.0, second), (5.0, last)]
+    );
+    let fonts = [
+        TestFont::new(&[("a", 500), ("i", 100), (" ", 250), ("b", 500)])
+            .table(*b"kern", legacy_kerning(2, 4, -200))
+            .instance()?,
+    ];
+    let placed = placements_in("a ib", &one_run("a ib"), &fonts, &width(5.5))?;
+    let second = vec![(2, 0.0), (4, -1.0)];
+    assert_eq!(placed, [(5.0, vec![(1, 0.0), (3, 5.0)]), (4.0, second)]);
+    let fonts = [TestFont::new(&[("a", 500), ("-", 500), ("b", 500)])
+        .table(*b"kern", legacy_kerning(1, 1, -10))
+        .table(*b"GPOS", moving(3, -100))
+        .instance()?];
+    let placed = placements_in("a-b", &one_run("a-b"), &fonts, &width(9.5))?;
+    let second = vec![(2, 0.0), (3, 4.0)];
+    assert_eq!(placed, [(5.0, vec![(1, 0.0)]), (9.0, second)]);
+    Ok(())
+}
+
+#[test]
 fn a_line_that_fits_by_its_own_glyphs_measures_its_tabs_with_them()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [
@@ -2622,7 +2740,7 @@ fn text_that_ends_with_a_line_end_ends_with_an_empty_line() -> Result<(), Box<dy
     assert_eq!(boxes("ab\n", 1)?, [(0.0, 20.0, 15.0), (20.0, 20.0, 35.0)]);
     assert_eq!(
         boxes("a\n\n", 1)?,
-        [(0.0, 10.0, 8.0), (10.0, 20.0, 25.0), (30.0, 20.0, 45.0)]
+        [(0.0, 10.0, 8.0), (10.0, 20.0, 25.0), (24.0, 14.0, 35.0)]
     );
     let fonts = [latin_and_hebrew()?];
     let empty_line = |text: &str, style: &ParagraphStyle| {
@@ -2654,6 +2772,85 @@ fn text_that_ends_with_a_line_end_ends_with_an_empty_line() -> Result<(), Box<dy
     assert_eq!(ranges("a\u{2028}\u{2028}")?, [(0, 2), (2, 1), (3, 0)]);
     assert_eq!(ranges("a\u{2028}b")?, [(0, 2), (2, 1)]);
     assert_eq!(laid_out("", &[], &fonts, &width(30.0))?, []);
+    Ok(())
+}
+
+#[test]
+fn the_empty_line_after_an_empty_last_paragraph_has_the_height_and_place_textkit_gives_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let style = ParagraphStyle {
+        line_spacing: 4.0,
+        minimum_line_height: 30.0,
+        ..width(30.0)
+    };
+    let last_two = |text: &str,
+                    style: &ParagraphStyle|
+     -> Result<(f32, LineBox), Box<dyn std::error::Error>> {
+        let lines = styled_line_boxes(text, &one_run(text), style)?;
+        match lines.as_slice() {
+            [.., before, last] => Ok((before.0, *last)),
+            _ => Err(format!("{text:?} has fewer than two lines").into()),
+        }
+    };
+    for text in [
+        "\n",
+        "\r",
+        "\u{C}",
+        "\u{85}",
+        "\u{2028}",
+        "\u{2029}",
+        "a\n\n",
+        "a\r\r",
+        "a\n\r",
+        "a\u{2029}\u{2028}",
+    ] {
+        let (before, last) = last_two(text, &style)?;
+        assert_eq!(last, (before + 14.0, 14.0, before + 25.0), "{text:?}");
+    }
+    assert_eq!(
+        styled_line_boxes("a\n\n\nb", &one_run("a\n\n\nb"), &style)?,
+        [
+            (0.0, 30.0, 28.0),
+            (30.0, 34.0, 58.0),
+            (64.0, 34.0, 92.0),
+            (102.0, 30.0, 130.0)
+        ]
+    );
+    for text in ["\r\n", "a\u{2028}\n", "a\u{C}\u{C}", "a\u{85}\u{2029}"] {
+        let (before, last) = last_two(text, &style)?;
+        assert_eq!(last, (before + 34.0, 30.0, before + 62.0), "{text:?}");
+    }
+    let inked = TestFont::new(&[("a", 500), ("b", 500)])
+        .ink(1, -780, 500)
+        .ink(2, 0, 1600)
+        .instance()?;
+    let spaced = ParagraphStyle {
+        line_spacing: 0.4,
+        ..width(30.0)
+    };
+    assert_eq!(
+        line_boxes_with(inked, "a\n\nb", &one_run("a\n\nb"), &spaced)?,
+        [(0.0, 10.0, 8.0), (10.0, 10.4, 18.0), (20.8, 13.0, 31.8)]
+    );
+    let fonts = [latin_and_hebrew()?];
+    let right_to_left = ParagraphStyle {
+        direction: Some(WritingDirection::RightToLeft),
+        ..width(30.0)
+    };
+    for (text, left) in [
+        ("\n", 0.0),
+        ("a\n\n", 0.0),
+        ("\u{5D0}\u{2029}\n", 0.0),
+        ("a\n", 30.0),
+    ] {
+        let groups = laid_out(text, &one_run(text), &fonts, &right_to_left)?;
+        let last = groups.iter().flat_map(|group| &group.lines).last();
+        assert_eq!(
+            last.map(|line| (line.left, line.right, line.direction)),
+            Some((left, left, WritingDirection::RightToLeft)),
+            "{text:?}"
+        );
+    }
     Ok(())
 }
 
@@ -3533,6 +3730,19 @@ fn a_line_grows_so_that_its_ink_stays_below_the_ink_of_the_lines_before_it()
         lines,
         [(0.0, 10.0, 8.0, 3.0, 17.0), (10.0, 25.0, 33.0, 17.0, 33.0)]
     );
+    let fonts = [TestFont::new(&[("a", 500), ("b", 500)])
+        .line(800, -200, 20)
+        .ink(1, -200, 800)
+        .ink(2, -220, 1400)
+        .instance()?];
+    let text = "a\nb\nb\nb";
+    let groups = laid_out(text, &one_run(text), &fonts, &ParagraphStyle::default())?;
+    let baselines: Vec<_> = groups
+        .iter()
+        .flat_map(|group| &group.lines)
+        .map(|line| line.baseline)
+        .collect();
+    assert_eq!(baselines, [8.0, 24.2, 40.4, 56.600_002]);
     Ok(())
 }
 
@@ -3562,7 +3772,7 @@ fn a_glyph_drawn_from_a_bitmap_covers_the_ascent_and_descent_of_its_font()
     let fonts = [TestFont::new(&[("a", 500)])
         .line(800, -250, 0)
         .ink(1, 0, 800)
-        .table(*b"sbix", sbix(1, 2))
+        .table(*b"sbix", sbix(1, 2, PNG))
         .instance()?];
     let groups = laid_out("a", &one_run("a"), &fonts, &ParagraphStyle::default())?;
     let line = groups[0].lines[0];
@@ -3585,7 +3795,7 @@ fn a_glyph_drawn_from_a_bitmap_keeps_its_ink_under_a_font_matrix()
             ..TestFont::new(&[("a", 500)])
                 .line(800, -250, 0)
                 .ink(1, 0, 800)
-                .table(*b"sbix", sbix(1, 2))
+                .table(*b"sbix", sbix(1, 2, PNG))
                 .instance()?
         }];
         let groups = laid_out("a", &one_run("a"), &fonts, &ParagraphStyle::default())?;
@@ -3596,6 +3806,77 @@ fn a_glyph_drawn_from_a_bitmap_keeps_its_ink_under_a_font_matrix()
             "{d}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn a_glyph_whose_image_core_text_cannot_draw_takes_the_ink_of_its_outline()
+-> Result<(), Box<dyn std::error::Error>> {
+    let font = || {
+        TestFont::new(&[("a", 500)])
+            .line(800, -250, 0)
+            .ink(1, -600, 1100)
+    };
+    let header_only = &PNG[..33];
+    let laid_out_in = |font: TestFont| -> Result<_, Box<dyn std::error::Error>> {
+        let groups = laid_out(
+            "a",
+            &one_run("a"),
+            &[font.instance()?],
+            &ParagraphStyle::default(),
+        )?;
+        let line = groups[0].lines[0];
+        Ok((line.baseline, line.ink_top, line.ink_bottom))
+    };
+    assert_eq!(
+        laid_out_in(font().table(*b"sbix", sbix(1, 2, header_only)))?,
+        laid_out_in(font())?
+    );
+    Ok(())
+}
+
+#[test]
+fn a_mark_whose_image_core_text_cannot_draw_sits_where_its_outline_puts_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let font = || {
+        TestFont::new(&[("a", 500), ("b", 500), ("\u{301}", 0)])
+            .ink(1, 0, 500)
+            .ink(3, 500, 1100)
+    };
+    let text = "b\na\u{301}";
+    let header_only = &PNG[..33];
+    let lines = |font: TestFont| -> Result<Vec<_>, Box<dyn std::error::Error>> {
+        let groups = laid_out(
+            text,
+            &one_run(text),
+            &[font.instance()?],
+            &ParagraphStyle::default(),
+        )?;
+        Ok(groups
+            .iter()
+            .flat_map(|group| group.lines.iter())
+            .map(|line| (line.baseline, line.ink_top, line.ink_bottom))
+            .collect())
+    };
+    assert_eq!(
+        lines(font().table(*b"sbix", sbix(3, 4, header_only)))?,
+        lines(font())?
+    );
+    Ok(())
+}
+
+#[test]
+fn a_leading_mark_whose_image_core_text_cannot_draw_moves_by_its_outline()
+-> Result<(), Box<dyn std::error::Error>> {
+    let font = || TestFont::new(&[("\u{301}", 0), ("a", 500)]).outline(1, (-300, -100), (500, 700));
+    let header_only = &PNG[..33];
+    assert_eq!(
+        placements(
+            "\u{301}a",
+            &[font().table(*b"sbix", sbix(1, 3, header_only)).instance()?]
+        )?,
+        placements("\u{301}a", &[font().instance()?])?
+    );
     Ok(())
 }
 
@@ -4585,7 +4866,7 @@ fn a_cluster_that_shapes_to_glyphs_of_the_wrong_presentation_takes_the_font_for_
     let fonts = vec![
         TestFont::new(&[("1", 500), ("\u{20E3}", 0)]).instance()?,
         TestFont::new(&[("1\u{20E3}", 1000), ("❤", 1000)])
-            .table(*b"sbix", sbix(1, 3))
+            .table(*b"sbix", sbix(1, 3, PNG))
             .table(*b"COLR", color_layers(2))
             .instance()?,
         TestFont::new(&[("❤", 800)]).instance()?,

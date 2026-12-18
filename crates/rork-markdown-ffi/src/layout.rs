@@ -317,9 +317,15 @@ pub struct RmdParagraphStyle {
     pub width: f32,
     /// The direction of every paragraph of the text.
     pub direction: RmdWritingDirection,
-    /// The least height of a line box, in points.
+    /// The least height of a line box, in points. The empty line after a last paragraph that
+    /// holds nothing but a line end of one Unicode scalar, which a carriage return and line feed
+    /// pair is not, ignores it, as in TextKit 2.
     pub minimum_line_height: f32,
-    /// The space in points between the bottom of one line box and the top of the next.
+    /// The space in points between the bottom of one line box and the top of the next. The line
+    /// box of a paragraph that holds nothing but a line end of one Unicode scalar, which a
+    /// carriage return and line feed pair is not, holds the space before it at its bottom
+    /// instead, and the empty line after such a last paragraph ignores it and can overlap the line
+    /// before it, as in TextKit 2.
     pub line_spacing: f32,
     /// The paragraph's language as a BCP 47 tag in UTF-8, such as `en` or `zh-Hans`, without a
     /// null byte at the end. It is null with a length of 0 when the language is not known.

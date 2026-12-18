@@ -1157,6 +1157,89 @@ fn a_point_size_without_finite_positions_is_rejected() {
 }
 
 #[test]
+fn kerning_that_moves_an_advance_past_finite_values_is_rejected() {
+    let kern = bytes(&[
+        &0_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &20_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &6_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &8_u16.to_be_bytes(),
+        &3_u16.to_be_bytes(),
+        &400_i16.to_be_bytes(),
+    ]);
+    let kerned = font(
+        character_map(&[(
+            (3, 10),
+            format_12(&[(u32::from('a'), 8), (u32::from('b'), 3)]),
+        )]),
+        vec![(*b"kern", kern)],
+    )
+    .expect("the font has a character map");
+    let latin = properties(WritingDirection::LeftToRight, *b"Latn");
+    let mut glyphs = vec![ShapedGlyph::default()];
+    let instance = FontInstance::with_point_size(kerned, 3.2e38);
+    let result = shape(&instance, "ab", 0..2, &latin, &mut glyphs);
+    assert_eq!(result, Err(Error::InvalidPointSize));
+    assert_eq!(glyphs, [ShapedGlyph::default()]);
+}
+
+#[test]
+fn kerning_after_a_hidden_character_that_the_font_draws_moves_onto_its_glyph() {
+    let shaped = |kerning: i16| {
+        let substitution = lookups(
+            *b"ccmp",
+            1,
+            &bytes(&[
+                &1_u16.to_be_bytes(),
+                &6_u16.to_be_bytes(),
+                &2_i16.to_be_bytes(),
+                &1_u16.to_be_bytes(),
+                &1_u16.to_be_bytes(),
+                &3_u16.to_be_bytes(),
+            ]),
+        );
+        let kern = bytes(&[
+            &0_u16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &0_u16.to_be_bytes(),
+            &20_u16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &6_u16.to_be_bytes(),
+            &0_u16.to_be_bytes(),
+            &0_u16.to_be_bytes(),
+            &5_u16.to_be_bytes(),
+            &5_u16.to_be_bytes(),
+            &kerning.to_be_bytes(),
+        ]);
+        let drawn = font(
+            character_map(&[((3, 10), format_12(&[(u32::from('b'), 2), (0x200B, 3)]))]),
+            vec![(*b"GSUB", substitution), (*b"kern", kern)],
+        )
+        .expect("the font has a character map");
+        let latin = properties(WritingDirection::LeftToRight, *b"Latn");
+        let mut glyphs = Vec::new();
+        let instance = FontInstance::with_point_size(drawn, 10.0);
+        let text = "b\u{200B}\u{200B}\u{200B}";
+        shape(&instance, text, 0..text.len(), &latin, &mut glyphs).expect("the text shapes");
+        glyphs
+            .iter()
+            .map(|glyph| (glyph.id, glyph.x_advance, glyph.x_offset))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        shaped(-100),
+        [(2, 2.0, 0.0), (5, 4.0, 0.0), (5, 4.0, 0.0), (5, 5.0, 0.0)]
+    );
+    assert_eq!(shaped(-1000)[0], (2, 2.0, 0.0));
+}
+
+#[test]
 fn a_range_off_character_boundaries_is_rejected() {
     let instance =
         FontInstance::with_point_size(latin_font().expect("the font has a character map"), 10.0);

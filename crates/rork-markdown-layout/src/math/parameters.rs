@@ -156,9 +156,7 @@ impl MathFont {
     /// Returns the ink of a glyph, or none for a glyph without outlines.
     pub(super) fn ink(&self, glyph: u16) -> Ink {
         self.font
-            .model()
-            .glyph_metrics()
-            .extents(GlyphId::from(glyph))
+            .extents(glyph)
             .map_or_else(Ink::default, |extents| Ink {
                 left: f64::from(extents.x_bearing),
                 right: f64::from(extents.x_bearing + extents.width),
