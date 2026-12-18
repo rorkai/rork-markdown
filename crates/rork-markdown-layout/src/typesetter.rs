@@ -1742,12 +1742,14 @@ impl Typesetter {
     /// it and counted in `scan`.
     ///
     /// When the whole text's glyphs measured the line as fitting without the hyphen, its own
-    /// glyphs first tell whether it fits with the hyphen, as [`Self::fits_by_own_glyphs`] checks
-    /// it, and a line that does is recorded as fitting exactly, so that [`Self::last_fitting`]
-    /// keeps it without checking it again. A line that those glyphs measured too wide even without
-    /// the hyphen, such as one that ends a long word, skips that check, so that its checks leave
-    /// enough for the lines after it. Any other line that the whole text's glyphs measured is
-    /// checked without the hyphen, as [`Self::fits_without_hyphen`] checks it.
+    /// glyphs first tell whether it fits with the hyphen, as [`Self::own_glyphs_fit`] checks it
+    /// once [`Self::spend`] allows it, and a line that does is recorded as fitting exactly. Any
+    /// other line that the whole text's glyphs measured is checked without the hyphen, as
+    /// [`Self::fits_without_hyphen`] checks it. A line that those glyphs measured too wide even
+    /// without the hyphen skips the check with it, which could only add the hyphen's width. A line
+    /// that its own glyphs measure too wide is recorded as [`Measured::Rejected`], so that
+    /// [`Self::last_fitting`] does not check it again, and the checks of lines that end a long
+    /// word leave enough for the lines after them.
     fn hyphen_alone(
         &mut self,
         text: &str,
@@ -1766,15 +1768,27 @@ impl Typesetter {
             _ => return Ok(fit == Fit::TooWide { hyphen_only: true }),
         };
         if fit != (Fit::TooWide { hyphen_only: false })
-            && self.fits_by_own_glyphs(text, fonts, start, (candidate, measured), width)?
+            && self.spend(start, candidate.end, measured)
         {
-            if let Some((_, recorded)) = self.candidates.last_mut() {
-                *recorded = Measured::Exact;
+            if self.own_glyphs_fit(text, fonts, start, candidate, width)? {
+                self.measured_last(Measured::Exact);
+                *scan = Scan::default();
+                return Ok(false);
             }
-            *scan = Scan::default();
-            return Ok(false);
+            self.measured_last(Measured::Rejected);
         }
-        self.fits_without_hyphen(text, fonts, start, candidate, width)
+        let fits = self.fits_without_hyphen(text, fonts, start, candidate, width)?;
+        if fits == Some(false) {
+            self.measured_last(Measured::Rejected);
+        }
+        Ok(fits == Some(true))
+    }
+
+    /// Records that the last candidate in [`Self::candidates`] measured as `measured`.
+    fn measured_last(&mut self, measured: Measured) {
+        if let Some((_, recorded)) = self.candidates.last_mut() {
+            *recorded = measured;
+        }
     }
 
     /// Returns how [`Self::check`] recorded `candidate` in [`Self::candidates`] when it was the
@@ -1787,8 +1801,10 @@ impl Typesetter {
     }
 
     /// Returns whether the line from `start` to `candidate.end`, which measured as `measured`,
-    /// fits `width` with the glyphs that it holds and the hyphen that it draws at a soft hyphen,
-    /// or `false` when the check would shape too much, as [`Self::spend`] counts it.
+    /// fits `width` with the glyphs that it holds and the hyphen that it draws at a soft hyphen.
+    /// It returns `false` without a check when those glyphs already measured the line too wide,
+    /// as [`Measured::Rejected`] records, or when the check would shape too much, as
+    /// [`Self::spend`] counts it.
     fn fits_by_own_glyphs(
         &mut self,
         text: &str,
@@ -1797,9 +1813,22 @@ impl Typesetter {
         (candidate, measured): (LineEnd, Measured),
         width: f32,
     ) -> Result<bool, Error> {
-        if !self.spend(start, candidate.end, measured) {
+        if measured == Measured::Rejected || !self.spend(start, candidate.end, measured) {
             return Ok(false);
         }
+        self.own_glyphs_fit(text, fonts, start, candidate, width)
+    }
+
+    /// Returns whether the line from `start` to `candidate.end` fits `width` with the glyphs that
+    /// it holds and the hyphen that it draws at a soft hyphen, whatever the checks have shaped.
+    fn own_glyphs_fit(
+        &mut self,
+        text: &str,
+        fonts: &[FontInstance],
+        start: u32,
+        candidate: LineEnd,
+        width: f32,
+    ) -> Result<bool, Error> {
         let hyphen = if self.hyphenates(text, start, candidate.end)
             && !self.ends_before_unplaced_tab(text, fonts, start, candidate.end, Glyphs::Own)?
         {
@@ -1841,8 +1870,9 @@ impl Typesetter {
     /// with [`Self::fits_by_own_glyphs`]. The candidates that measured as fitting are checked
     /// from the last, at most [`MAX_REACH`] of them, until one fits. Of the candidates after that
     /// one that measured too wide, the first is checked next, and only when it fits are the rest
-    /// checked from the last, until one fits or [`MAX_REACH`] of them have been checked. Every
-    /// other candidate counts as too wide.
+    /// checked from the last, until one fits or [`MAX_REACH`] of them have been checked. A
+    /// candidate recorded as [`Measured::Rejected`] counts among those that measured too wide and
+    /// as a check that found it too wide. Every other candidate counts as too wide.
     fn last_fitting(
         &mut self,
         text: &str,
@@ -1860,7 +1890,7 @@ impl Typesetter {
                     checks += 1;
                     self.fits_by_own_glyphs(text, fonts, start, (candidate, measured), width)?
                 }
-                Measured::Fits | Measured::TooWide => false,
+                Measured::Fits | Measured::TooWide | Measured::Rejected => false,
             };
             if fits {
                 fitting = Some(index);
@@ -1868,8 +1898,12 @@ impl Typesetter {
             }
         }
         let after = fitting.map_or(0, |index| index + 1);
-        let nearest = (after..self.candidates.len())
-            .find(|&index| self.candidates[index].1 == Measured::TooWide);
+        let nearest = (after..self.candidates.len()).find(|&index| {
+            matches!(
+                self.candidates[index].1,
+                Measured::TooWide | Measured::Rejected
+            )
+        });
         if let Some(nearest) = nearest
             && self.fits_by_own_glyphs(text, fonts, start, self.candidates[nearest], width)?
         {
@@ -1879,7 +1913,7 @@ impl Typesetter {
             while index > nearest + 1 && checks < MAX_REACH {
                 index -= 1;
                 let (candidate, measured) = self.candidates[index];
-                if measured == Measured::TooWide {
+                if matches!(measured, Measured::TooWide | Measured::Rejected) {
                     checks += 1;
                     if self.fits_by_own_glyphs(text, fonts, start, (candidate, measured), width)? {
                         fitting = Some(index);
@@ -2060,7 +2094,8 @@ impl Typesetter {
                         width,
                         glyphs,
                     )? || by_own
-                        && self.fits_without_hyphen(text, fonts, start, candidate, width)?),
+                        && self.fits_without_hyphen(text, fonts, start, candidate, width)?
+                            == Some(true)),
             }
         };
         Ok((fit, exact))
@@ -2106,7 +2141,7 @@ impl Typesetter {
     }
 
     /// Returns whether the line from `start` to `candidate.end`, which its own glyphs measure with
-    /// the hyphen that it draws, fits `width` when it does not draw that hyphen, or `false` when
+    /// the hyphen that it draws, fits `width` when it does not draw that hyphen, or `None` when
     /// the check would shape too much, as [`Self::spend`] counts it among the lines that measured
     /// too wide.
     fn fits_without_hyphen(
@@ -2116,11 +2151,12 @@ impl Typesetter {
         start: u32,
         candidate: LineEnd,
         width: f32,
-    ) -> Result<bool, Error> {
+    ) -> Result<Option<bool>, Error> {
         if !self.spend(start, candidate.end, Measured::TooWide) {
-            return Ok(false);
+            return Ok(None);
         }
         self.fits_own(text, fonts, start, candidate, None, width)
+            .map(Some)
     }
 
     /// Returns whether the content of the line from `start` to `candidate.end` fits `width` with
@@ -4092,6 +4128,9 @@ enum Measured {
     Fits,
     /// The content measured too wide with glyphs that might not join.
     TooWide,
+    /// The line's own glyphs measured the content too wide, with the hyphen that it draws at a
+    /// soft hyphen or even without it.
+    Rejected,
 }
 
 /// How the search for a line end counts the candidates it has checked since the last one that
