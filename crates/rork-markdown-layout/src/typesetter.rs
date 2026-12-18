@@ -381,17 +381,14 @@ pub struct ParagraphStyle<'a> {
     /// width, and a tab can move text past the edge too.
     pub tail_indent: f32,
     /// The tab stops. A tab moves to the first of them in this order that lies past the text
-    /// before it by at least a thousandth of a point, and by at least the rounding of its glyph
-    /// advances that `default_tab_interval` describes, as in TextKit 2, which does not sort them.
-    /// When `default_tab_interval` is more than 0, the last of them only has to lie past the text
-    /// by more than that rounding. A line places at most 256 tabs and breaks before the next,
-    /// which TextKit 2 does not do.
+    /// before it by at least a thousandth of a point, as in TextKit 2, which does not sort them.
+    /// When `default_tab_interval` is more than 0, the last of them only has to lie past the text.
+    /// A line places at most 256 tabs and breaks before the next, which TextKit 2 does not do.
     pub tab_stops: &'a [TabStop],
     /// The distance in points between the tab stops that follow the last of `tab_stops`, which
     /// align as [`TabAlignment::Natural`] does, or 0 for no more stops. When it is more than 0, a
     /// tab takes these stops, and the last of `tab_stops` too, when they lie past the text before
-    /// it by more than the rounding of its glyph advances, which is 1/65,536 of a point or one part
-    /// in 2²³ of the advance of the text since the previous tab when that is more.
+    /// it by any distance.
     pub default_tab_interval: f32,
     /// The least height of a line box without the space below its largest descent, in points.
     /// The empty line after a last paragraph that holds nothing but a line end of one character
@@ -4057,41 +4054,12 @@ const FIT_TOLERANCE: f64 = 0.001;
 /// How far in points a pen has to fall short of a tab stop for a tab to move it there, as in
 /// TextKit 2, where `AN` in Trebuchet MS ends 1/1024 point before the first stop at 22.8 points and
 /// the tab after it moves on to the second stop, while a pen 0.001 point short moves to the first,
-/// as observed on macOS 27.0.1 (2026-12-17). That also covers the rounding of the glyph advances
-/// that moved the pen while the text since the previous tab advances by less than about 8,000
-/// points. Past that, a stop has to lie past the pen by at least that rounding, which
-/// [`INTERVAL_TOLERANCE`] describes, as TextKit 2 moves the tab after 1,000 copies of `bear` in
-/// Helvetica Neue at 40 points past a stop at 80,000 points, which their rounding leaves more than
-/// a thousandth of a point past the pen. The stops that a default tab interval adds, and the last
-/// of the style's stops that they count from, take a pen that falls short of them by more than
-/// [`INTERVAL_TOLERANCE`] instead. Both were observed on macOS 27.0.1 (2026-12-18).
+/// as observed on macOS 27.0.1 (2026-12-17). The stops that a default tab interval adds, and the
+/// last of the style's stops that they count from, take any pen short of them instead. TextKit 2
+/// moves a tab to such a stop a hundred-thousandth of a point past the pen, and it moves the tab
+/// after `bear` in Helvetica Neue at 10 points, which ends exactly at 20 points, on to the stop at
+/// 40, as observed on macOS 27.0.1 (2026-12-18).
 const TAB_TOLERANCE: f64 = 0.001;
-
-/// How far in points a stop that a default tab interval adds has to lie past a pen for a tab to
-/// move there, which covers the rounding of the `f32` glyph advances that moved the pen. In
-/// Helvetica Neue at 10 points, TextKit 2 sums the advances of `bear` to exactly 20 points and
-/// moves the tab after it to the stop at 40, where their rounding leaves the stop at 20 less
-/// than a millionth of a point past the pen. It still takes a stop half a thousandth of a point
-/// past the pen. Each advance rounds by at most half of `f32::EPSILON` of itself, and a tab moves
-/// the pen to a stop exactly, so the tolerance grows to `f32::EPSILON` times the advance of the
-/// text since the previous tab or the start of the line when that is more. Their rounding leaves
-/// 33 copies of `bear` more than 1/65,536 of a point short of 660 points, where TextKit 2 moves
-/// the tab after them to 680. TextKit 2 does not round advances to `f32`, so it also takes a stop
-/// a hundred-thousandth of a point past the pen, which this tolerance passes over. All of these
-/// were observed on macOS 27.0.1 (2026-12-18).
-const INTERVAL_TOLERANCE: f64 = 1.0 / 65_536.0;
-
-/// How much less than the room up to a tab stop the text after a right-to-left tab can advance
-/// and still fill that room exactly, which covers the rounding of its glyph advances. TextKit 2
-/// ends that text at the stop when 1/1024 point is left over, but not when the rounding of the
-/// advances leaves a millionth of a point. As with [`INTERVAL_TOLERANCE`], the tolerance grows to
-/// `f32::EPSILON` times the advance of the text after the tab and of the text before it since the
-/// previous tab, whose rounding moves the room, when that is more. In Helvetica Neue at 10 points,
-/// 33 copies of `bear` fill 660 points exactly in TextKit 2, which starts them at a left-aligned
-/// stop at 660 and breaks the line after the tab at a width of 760. After 33 copies of `bear` and a
-/// tab, one more `bear` fills the room up to a stop at 680 exactly, so TextKit 2 breaks before
-/// that tab at a width of 690. Both were observed on macOS 27.0.1 (2026-12-18).
-const FILL_TOLERANCE: f64 = 1.0 / 65_536.0;
 
 /// The most UTF-16 code units that the text after a line can hold for TextKit 2's push-out to
 /// move a word down to it, counting the whitespace and punctuation after its word but not the
@@ -4203,20 +4171,17 @@ struct LineTabs<'a> {
 
 impl LineTabs<'_> {
     /// Returns the first tab stop in the style's order that lies at least [`TAB_TOLERANCE`] past
-    /// `pen`, and at least the rounding of `field` when that is more, or else the first stop of
-    /// the interval past it, as its distance from the start of the line in the paragraph's
-    /// direction and its alignment, or `None` when none lies past it. `field` is the advance of
-    /// the text since the previous tab or the start of the line, whose glyph advances alone have
-    /// rounded the pen, because each tab moves it to a stop exactly.
-    /// TextKit 2 gives the stops of the interval only the tolerance that covers the rounding of the
-    /// pen, as [`INTERVAL_TOLERANCE`] describes, and the last of the style's stops counts among
-    /// them, so a pen less than [`TAB_TOLERANCE`] short of that stop moves to it.
-    fn next(self, pen: f64, field: f64) -> Option<(f64, TabAlignment)> {
-        let rounding = INTERVAL_TOLERANCE.max(field.abs() * f64::from(f32::EPSILON));
-        let reach = pen + TAB_TOLERANCE.max(rounding) + self.origin;
+    /// `pen`, or else the first stop of the interval that lies past it, as its distance from the
+    /// start of the line in the paragraph's direction and its alignment, or `None` when none lies
+    /// past it. The last of the style's stops counts among
+    /// the stops of the interval, so a pen less than [`TAB_TOLERANCE`] short of that stop moves
+    /// to it. Each stop is compared after the start of the line is taken from it, as in TextKit 2,
+    /// so that adding the start does not round away the gap to the pen.
+    fn next(self, pen: f64) -> Option<(f64, TabAlignment)> {
+        let reach = pen + TAB_TOLERANCE;
         let found = self
             .maxima
-            .partition_point(|&largest| f64::from(largest) < reach);
+            .partition_point(|&largest| f64::from(largest) - self.origin < reach);
         if let Some(stop) = self.stops.get(found) {
             return Some((f64::from(stop.location) - self.origin, stop.alignment));
         }
@@ -4226,13 +4191,10 @@ impl LineTabs<'_> {
         let last = self
             .stops
             .last()
-            .map_or(0.0, |stop| f64::from(stop.location));
-        let reach = pen + self.origin + rounding;
-        let steps = (((reach - last) / self.interval).floor() + 1.0).max(0.0);
-        Some((
-            last + steps * self.interval - self.origin,
-            TabAlignment::Natural,
-        ))
+            .map_or(0.0, |stop| f64::from(stop.location))
+            - self.origin;
+        let steps = (((pen - last) / self.interval).floor() + 1.0).max(0.0);
+        Some((last + steps * self.interval, TabAlignment::Natural))
     }
 }
 
@@ -5147,25 +5109,19 @@ fn joined_tab(text: &str, range: Range<u32>, glyphs: &[ShapedGlyph]) -> Option<u
 }
 
 /// Returns the advance of a tab at `pen`, measured from the start of its line in the
-/// paragraph's direction, when the text before it since the previous tab or the start of the line
-/// advances by `field` and the text after it, up to the next tab or the end of the line, advances
-/// by `following`, or `None` when no tab stop lies past `pen`.
+/// paragraph's direction, when the text after it, up to the next tab or the end of the line,
+/// advances by `following`, or `None` when no tab stop lies past `pen`.
 ///
 /// The tab moves the pen to the next tab stop, as [`LineTabs::next`] finds it. When that stop
 /// aligns left in a right-to-left paragraph, TextKit 2 instead ends the text after the tab at the
 /// stop when it fits between `pen` and the stop with room to spare, and starts it at the stop when
-/// it fills that space exactly.
-fn tab_advance(
-    tabs: LineTabs<'_>,
-    pen: f64,
-    field: f64,
-    following: f64,
-    right_to_left: bool,
-) -> Option<f64> {
-    let (stop, alignment) = tabs.next(pen, field)?;
+/// it fills that space exactly. In Helvetica Neue at 10 points, TextKit 2 starts 33 copies of
+/// `bear`, which advance by exactly 660 points, at a left-aligned stop at 660 points after a tab
+/// at the start of the line, as observed on macOS 27.0.1 (2026-12-18).
+fn tab_advance(tabs: LineTabs<'_>, pen: f64, following: f64, right_to_left: bool) -> Option<f64> {
+    let (stop, alignment) = tabs.next(pen)?;
     let advance = stop - pen;
-    let rounding = FILL_TOLERANCE.max((field.abs() + following.abs()) * f64::from(f32::EPSILON));
-    if right_to_left && alignment == TabAlignment::Left && following + rounding < advance {
+    if right_to_left && alignment == TabAlignment::Left && following < advance {
         Some(advance - following)
     } else {
         Some(advance)
@@ -5196,7 +5152,7 @@ fn tab_advances(
         } else {
             following
         };
-        *advance = match tab_advance(tabs, pen, fields[index], after, right_to_left) {
+        *advance = match tab_advance(tabs, pen, after, right_to_left) {
             Some(advance) => advance,
             None if index == 0 && tabs.opens_line => 0.0,
             None => return Err(index),

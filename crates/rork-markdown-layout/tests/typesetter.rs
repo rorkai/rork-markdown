@@ -3044,6 +3044,64 @@ fn a_line_that_fits_draws_its_tabs_at_the_stops_that_its_fit_check_found()
 }
 
 #[test]
+fn a_tab_stop_is_compared_with_the_pen_after_the_start_of_the_line_is_taken_from_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [thousandths()?];
+    let text = "hrw\ta";
+    let stops = natural_stops(&[40.0, 68.0]);
+    let style = ParagraphStyle {
+        first_line_head_indent: 12.0,
+        head_indent: 12.0,
+        tab_stops: &stops,
+        ..width(57.0)
+    };
+    let groups = laid_out(text, &one_run(text), &fonts, &style)?;
+    assert_eq!(line_ranges(&groups), [(0, 3), (3, 2)]);
+    Ok(())
+}
+
+#[test]
+fn a_tab_takes_an_interval_stop_or_fills_a_left_stop_short_of_it_by_any_distance()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [FontInstance {
+        point_size: 16.078_43,
+        ..TestFont::new(&[("x", 600), ("y", 600)]).instance()?
+    }];
+    let xs = "x".repeat(34);
+    let left = [TabStop {
+        location: 328.0,
+        alignment: TabAlignment::Left,
+    }];
+    let text = format!("\t{xs}");
+    let right_to_left = ParagraphStyle {
+        tab_stops: &left,
+        default_tab_interval: 0.0,
+        ..self::right_to_left(370.0)
+    };
+    let groups = laid_out(&text, &one_run(&text), &fonts, &right_to_left)?;
+    assert_eq!(line_ranges(&groups), [(0, 35)]);
+    let text = format!("{xs}\ty");
+    let interval = ParagraphStyle {
+        tab_stops: &[],
+        default_tab_interval: 328.0,
+        ..width(1000.0)
+    };
+    let placed = placements_in(&text, &one_run(&text), &fonts, &interval)?;
+    assert_eq!(placed[0].1.last().map(|&(_, x)| x), Some(328.0));
+    let fonts = [latin_and_hebrew()?];
+    let text = "\t12345\t6";
+    let stop = natural_stops(&[300.0]);
+    let close = ParagraphStyle {
+        tab_stops: &stop,
+        default_tab_interval: 25.000_01,
+        ..width(332.0)
+    };
+    let groups = laid_out(text, &one_run(text), &fonts, &close)?;
+    assert_eq!(line_ranges(&groups), [(0, 8)]);
+    Ok(())
+}
+
+#[test]
 fn tabs_at_the_end_of_a_paragraph_hang_only_when_it_fits_with_stops_from_the_left_edge_of_the_width()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [latin_and_hebrew()?];

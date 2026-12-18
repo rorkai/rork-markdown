@@ -438,12 +438,10 @@ typedef struct {
   float tail_indent;
   /**
    * The tab stops. A tab moves to the first of them in this order that lies past the text before
-   * it by at least a thousandth of a point, and by at least the rounding of its glyph advances
-   * that `default_tab_interval` describes, as in TextKit 2, which does not sort them. When
-   * `default_tab_interval` is more than 0, the last of them only has to lie past the text by
-   * more than that rounding. A host that wants TextKit's default stops sets 12 stops that align
-   * left every 28 points from 28 to 336. A line places at most 256 tabs and breaks before the
-   * next, which TextKit 2 does not do.
+   * it by at least a thousandth of a point, as in TextKit 2, which does not sort them. When
+   * `default_tab_interval` is more than 0, the last of them only has to lie past the text. A host
+   * that wants TextKit's default stops sets 12 stops that align left every 28 points from 28 to
+   * 336. A line places at most 256 tabs and breaks before the next, which TextKit 2 does not do.
    */
   const RmdTabStop *tab_stops;
   /**
@@ -456,9 +454,7 @@ typedef struct {
    * before a tab past the last stop. A tab that starts a line with no stop past it stays on
    * that line instead and advances by 0, where TextKit 2 lays out none of the text from it on.
    * When it is more than 0, a tab takes these stops, and the last of `tab_stops` too, when they
-   * lie past the text before it by more than the rounding of its glyph advances, which is
-   * 1/65,536 of a point or one part in 2²³ of the advance of the text since the previous tab
-   * when that is more.
+   * lie past the text before it by any distance.
    */
   float default_tab_interval;
   /**

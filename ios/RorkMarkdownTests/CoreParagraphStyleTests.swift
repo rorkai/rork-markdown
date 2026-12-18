@@ -286,6 +286,15 @@ struct ParagraphStyleSample: CustomTestStringConvertible, Sendable {
             tabStops: [28, 56, 84],
             fontName: "HelveticaNeue"
         ),
+        ParagraphStyleSample(
+            name: "the same text a thousandth of a point before a stop in an indented box",
+            text: "hrw\ta",
+            width: 57,
+            firstLineHeadIndent: 12,
+            headIndent: 12,
+            tabStops: [40, 68],
+            fontName: "HelveticaNeue"
+        ),
     ]
 
     /// The paragraph style that TextKit lays the sample out with, which breaks lines with the
