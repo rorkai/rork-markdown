@@ -1220,6 +1220,10 @@ fn layout_takes_time_linear_in_the_number_of_lines() -> Result<(), Box<dyn std::
     assert_linear(&kerned_across_hyphen, 50.0, 1_000, |count| {
         format!("{}T\u{AD}o", "x".repeat(count))
     })?;
+    let joined = [TestFont::new(&[("W", 1_600), ("a b", 500)]).instance()?];
+    assert_linear(&joined, 20.0, 1_000, |count| {
+        format!("W \u{200C}a{}\tb", "\u{200B}\u{200E}".repeat(count))
+    })?;
     Ok(())
 }
 

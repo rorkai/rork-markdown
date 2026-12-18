@@ -397,6 +397,7 @@ pub struct Typesetter {
     line_start: u32,
     glyph_info: HashMap<u32, GlyphInfo, BuildHasherDefault<GlyphKeyHasher>>,
     tabs: Vec<u32>,
+    hidden_before_tabs: Vec<u32>,
     tab_fields: Vec<f64>,
     tab_widths: Vec<f64>,
     tab_advances: Vec<(u32, f32)>,
@@ -618,8 +619,17 @@ impl Typesetter {
             return Err(Error::InvalidRuns);
         }
         self.tabs.clear();
-        self.tabs
-            .extend(text.match_indices('\t').map(|(index, _)| offset_of(index)));
+        self.hidden_before_tabs.clear();
+        for (tab, _) in text.match_indices('\t') {
+            let hidden = text[..tab]
+                .char_indices()
+                .rev()
+                .take_while(|&(_, character)| hangs(character) && !character.is_whitespace())
+                .last()
+                .map_or(tab, |(hidden, _)| hidden);
+            self.tabs.push(offset_of(tab));
+            self.hidden_before_tabs.push(offset_of(hidden));
+        }
         self.find_content_ends(text, length);
         self.glyph_info.clear();
         runs.clear();
@@ -1850,13 +1860,11 @@ impl Typesetter {
         if self.analysis.is_grapheme_boundary(start) {
             return None;
         }
-        let tab = self.tabs[self.tabs.partition_point(|&tab| tab < start)..].first();
-        let tabbed = tab.is_some_and(|&tab| {
-            tab < content_end
-                || text[index(content_end)..index(tab)]
-                    .chars()
-                    .all(|character| hangs(character) && !character.is_whitespace())
-        });
+        let next = self.tabs.partition_point(|&tab| tab < start);
+        let tabbed = self
+            .tabs
+            .get(next)
+            .is_some_and(|&tab| tab < content_end || self.hidden_before_tabs[next] <= content_end);
         if !hyphenated && !tabbed {
             return None;
         }
