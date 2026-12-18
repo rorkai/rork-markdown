@@ -48,7 +48,7 @@ pub use limits::{Limit, LimitError};
 pub use list::{
     Accent, Alignment, AlignmentKind, Atom, BigDelimiter, Column, ColumnAlignment, Delimited,
     Dimension, Fraction, Item, ItemKind, Limits, MathList, Nucleus, Phantom, PhantomDimensions,
-    Position, Radical, Row, Style, Symbol, Tag, Text, TextRun, Unit,
+    Position, Radical, Row, Rule, Style, Symbol, Tag, Text, TextRun, Unit,
 };
 pub use spoken::Spoken;
 pub use variant::Variant;

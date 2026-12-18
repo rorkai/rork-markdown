@@ -118,6 +118,7 @@ const TOKENS: &[&str] = &[
     "\\end{matrix}",
     "\\begin{pmatrix}",
     "\\begin{array}{c|l}",
+    "\\begin{array}{:c:l:}",
     "\\end{array}",
     "\\begin{aligned}",
     "\\end{aligned}",
@@ -172,6 +173,12 @@ const REPEATS: &[(&str, &str, &str, usize)] = &[
     ("\\begin{matrix}", "x\\\\", "\\end{matrix}", 1023),
     ("\\begin{matrix}", "x&", "\\end{matrix}", 255),
     ("\\begin{array}{c}", "\\hline x\\\\", "\\end{array}", 1023),
+    (
+        "\\begin{array}{:c:}\\hdashline ",
+        "x\\\\",
+        "\\end{array}",
+        1023,
+    ),
     ("", "\\alpha", "", 0),
     ("", "😀", "", 0),
 ];
