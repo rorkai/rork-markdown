@@ -183,6 +183,22 @@ pub struct SegmentProperties<'a> {
     pub text_starts_line: bool,
 }
 
+/// The line that holds the text that one call to [`shape_line`] shapes, which decides whether a
+/// right-to-left mark that starts the line moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct LineProperties {
+    /// The direction of the paragraph that holds the line, which is the line's base direction.
+    pub(crate) paragraph_direction: WritingDirection,
+    /// The byte offset in the text where the line ends, at or after the shaped range's end, or
+    /// `None` for text that is not broken into lines yet, which runs on to the next character that
+    /// ends a line.
+    pub(crate) line_end: Option<usize>,
+    /// Whether the line draws the soft hyphen right before `line_end` as a hyphen, which can move
+    /// a mark that starts the line. Shaping does not add the hyphen's glyphs, which the caller
+    /// draws after the line. Without a line end, this does not count.
+    pub(crate) hyphenated: bool,
+}
+
 /// A glyph that shaping placed.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ShapedGlyph {
@@ -346,19 +362,27 @@ impl std::error::Error for Error {}
 /// advance grows by the ink of the glyph that the font maps the mark to, which Core Text draws. A
 /// mark whose ink starts at or right of its origin does not move.
 ///
-/// In a range of Thai, Lao, Khmer or one of the nine Indic scripts from Devanagari to Malayalam,
-/// no mark moves whatever its own script, as in Core Text. In a right-to-left range, a mark moves
-/// only when visible text follows it within 255 characters and before the next character that
-/// ends a line, as TextKit 2 leaves a right-to-left line that holds only a mark zero points wide.
-/// That search skips whitespace, control characters, other marks and characters that shaping
-/// hides. It also skips a default-ignorable character that shaping draws when the font does not
-/// map it, such as U+1BCA0 in Arial, which TextKit 2 does not count either. It reads the font of
-/// `range` for that, even for a character after `range` in another font, which `shape` does not
-/// see. TextKit 2 also ends the search at a soft line break, so a mark whose line wraps before the
-/// text after it keeps its overhang in the layout only. A mark that the font's substitutions
-/// replace or that the script's rules give a dotted circle as a base does not move either, and
-/// neither does a mark whose cluster holds visible text or the font's missing glyph, which would
-/// move into the text after it.
+/// In a range of Thai, Lao, Khmer or one of the nine Indic scripts from Devanagari to Malayalam, no
+/// mark moves whatever its own script, as in Core Text. A mark that the font's substitutions
+/// replace or that the script's rules give a dotted circle as a base never moves, and neither does
+/// a mark whose cluster holds visible text or the font's missing glyph, which would move into the
+/// text after it.
+///
+/// In a right-to-left range, a mark moves only when visible text follows it within 255 characters
+/// and before the next character that ends a line, as TextKit 2 leaves a right-to-left line that
+/// holds only a mark zero points wide. TextKit 2 also ends the search where the mark's line ends,
+/// and it moves a right-to-left mark that starts a line of a left-to-right paragraph whatever
+/// follows it. The typesetter gives shaping the line's end and the paragraph's direction, which
+/// `shape` does not see.
+///
+/// The search skips whitespace, control characters, marks and characters that shaping hides. It
+/// does count a mark after whitespace as visible text, as TextKit 2 does, unless shaping hides the
+/// mark. In Arial at 17 points, U+0591, U+202F and U+05B0 are 4.97 points wide, because U+05B0
+/// moves U+0591. U+0591, U+202F and U+034F are 3.40 points wide, the width of U+202F alone,
+/// because shaping hides U+034F. The search also skips a default-ignorable character that shaping
+/// draws when the font does not map it, such as U+1BCA0 in Arial, which TextKit 2 does not count
+/// either. It reads the font of `range` for that, even for a character after `range` in another
+/// font, which `shape` does not see.
 ///
 /// Core Text decides some cases by the font of the text after the mark, which `shape` does not see.
 /// It moves a mark before Thai text in another font, which the layout keeps in place. After U+2028
@@ -368,10 +392,8 @@ impl std::error::Error for Error {}
 /// keeps those marks in place in Arial too when the font is created from the file's data rather
 /// than by name.
 ///
-/// For a right-to-left mark, Core Text also decides by the line's bidi levels and the paragraph's
-/// direction, which `shape` does not see either. A mark after U+202A U+200F stays in place before
-/// `a`, and a mark after U+200F moves in a left-to-right paragraph when nothing follows it, while
-/// the layout does the opposite in both cases.
+/// For a right-to-left mark, Core Text also decides by the line's bidi levels, which `shape` does
+/// not see either. A mark after U+202A U+200F stays in place before `a`, which the layout moves.
 ///
 /// Core Text keeps marks without a base in the order of the text, while shaping sorts them by
 /// combining class. Al Bayan thus forms no ligature of kasratan and shadda when sorting puts
@@ -386,14 +408,17 @@ impl std::error::Error for Error {}
 /// starts it, after any characters that shaping hides, are always [unsafe to
 /// concatenate](ShapedGlyph::unsafe_to_concat), because the text before the range decides where
 /// they go. When that mark starts a right-to-left line, so are the glyphs of `range` after it up to
-/// and including the character that decides whether it moves. When a nonspacing or enclosing mark
-/// follows a character inside `range` that ends a line, after at most 255 characters that shaping
-/// hides, the glyphs whose clusters start from that line's start up to and including the mark's
-/// cluster are also [unsafe to break](ShapedGlyph::unsafe_to_break), because shaping from that
-/// line's start would move the mark. After more hidden characters, the layout leaves the mark in
-/// place, which TextKit 2 still moves. When shaping folds the line's start into the cluster of the
-/// character that ends the line, breaking there splits that cluster, which needs shaping again
-/// anyway.
+/// and including the character that decides whether it moves. When it moves, those of them after
+/// its cluster are also [unsafe to break](ShapedGlyph::unsafe_to_break), because a line that ends
+/// before that character keeps the mark in place. When it stays in place, so are the glyphs right
+/// after a soft hyphen at or before that character, because a line that ends at the soft hyphen can
+/// draw a hyphen, which moves the mark. When a nonspacing or enclosing mark follows a character
+/// inside `range` that ends a line, after at most 255 characters that shaping hides, the glyphs
+/// whose clusters start from that line's start up to and including the mark's cluster are also
+/// [unsafe to break](ShapedGlyph::unsafe_to_break), because shaping from that line's start would
+/// move the mark. After more hidden characters, the layout leaves the mark in place, which
+/// TextKit 2 still moves. When shaping folds the line's start into the cluster of the character
+/// that ends the line, breaking there splits that cluster, which needs shaping again anyway.
 ///
 /// Apart from those rules, the glyphs of the characters that shaping hides at the start of `range`
 /// are unsafe to concatenate when the first of them is itself a mark, such as a variation selector
@@ -451,11 +476,59 @@ pub fn shape(
     properties: &SegmentProperties<'_>,
     glyphs: &mut Vec<ShapedGlyph>,
 ) -> Result<(), Error> {
+    let line = LineProperties {
+        paragraph_direction: properties.direction,
+        line_end: None,
+        hyphenated: false,
+    };
+    shape_line(instance, text, range, properties, &line, glyphs)
+}
+
+/// Shapes `range` of `text` as [`shape`] does, on the line that `line` describes.
+///
+/// In a right-to-left range of a right-to-left paragraph, a mark that starts a line moves only
+/// when visible text follows it on that line, which ends at `line.line_end`, or else at the next
+/// character that ends a line. So U+0591 before U+05D0 in Arial at 17 points moves on a line 11.14
+/// points wide, and stays in place on a line of its own, which a width of 10 points gives it. In a
+/// left-to-right paragraph, a right-to-left mark that starts a line moves whatever follows it, as
+/// in TextKit 2, so no glyph after it decides that.
+///
+/// A mark after whitespace counts as visible text even when it comes right after the line end, so
+/// U+0591, U+202F and U+200B on a line that ends before U+05B0 still take 4.97 points. A character
+/// that shaping hides between the line end and the mark keeps it from counting, as U+200D does. A
+/// soft hyphen right before the line end counts as visible text when the line draws it as a
+/// hyphen, though shaping leaves the hyphen's glyphs to the caller. So U+0591 and U+00AD before
+/// U+05D0 take 1.57 points on a line 10 points wide, which the hyphen widens to 7.23, and 0 on a
+/// line 7 points wide, where the hyphen does not fit.
+///
+/// TextKit 2 chooses where a line ends with the mark placed as the text after the line decides, and
+/// the layout does the same by shaping without a line end until it has chosen one, unless the line
+/// draws a hyphen at its end. When the character that decides it lies after `range`, no glyph of
+/// `range` can say that a line end changes it, so the layout shapes the part of a line from such a
+/// mark to the end of its range again with the line's end.
+///
+/// # Errors
+///
+/// Returns the errors of [`shape`], and [`Error::InvalidRange`] when the line end comes before the
+/// end of `range`, or lies past `text` or off a character boundary.
+pub(crate) fn shape_line(
+    instance: &FontInstance,
+    text: &str,
+    range: Range<usize>,
+    properties: &SegmentProperties<'_>,
+    line: &LineProperties,
+    glyphs: &mut Vec<ShapedGlyph>,
+) -> Result<(), Error> {
     let shaped = text.get(range.clone()).ok_or(Error::InvalidRange)?;
     for run_start in [properties.font_run_start, properties.style_run_start] {
         if run_start > range.start || !text.is_char_boundary(run_start) {
             return Err(Error::InvalidRange);
         }
+    }
+    if let Some(line_end) = line.line_end
+        && (line_end < range.end || !text.is_char_boundary(line_end))
+    {
+        return Err(Error::InvalidRange);
     }
     u32::try_from(text.len()).map_err(|_| Error::InvalidRange)?;
     if !instance.point_size.is_finite() || instance.point_size < 0.0 {
@@ -541,7 +614,7 @@ pub fn shape(
         instance,
         text,
         input.range,
-        properties,
+        (properties, line),
         keeps_leading_marks(script),
         glyphs,
         start,
@@ -821,13 +894,13 @@ fn keeps_leading_marks(script: Script) -> bool {
 /// that [`shaping_hides`], or up to the first other character when the range starts with a mark
 /// that shaping hides, and moves the cluster of the mark that [`leading_mark`] finds as
 /// [`place_leading_mark`] describes when that mark starts a line and `keeps` is not set. In a
-/// right-to-left range, it moves only when [`visible_text_follows`] the mark, and the glyphs up to
-/// the character that decides it are unsafe to concatenate too.
+/// right-to-left range of a right-to-left paragraph, it moves only when [`visible_text_follows`]
+/// the mark on its line, and [`mark_deciding_glyphs`] marks the glyphs that decide it.
 fn mark_leading_cluster(
     instance: &FontInstance,
     text: &str,
     range: Range<usize>,
-    properties: &SegmentProperties<'_>,
+    (properties, line): (&SegmentProperties<'_>, &LineProperties),
     keeps: bool,
     glyphs: &mut Vec<ShapedGlyph>,
     start: usize,
@@ -889,18 +962,18 @@ fn mark_leading_cluster(
     });
     let moves = starts_line
         && !keeps
-        && match direction {
-            WritingDirection::LeftToRight => true,
-            WritingDirection::RightToLeft => {
-                let (follows, decided_by) =
-                    visible_text_follows(font, text, mark_offset + mark.len_utf8());
-                let decided_by = u32::try_from(decided_by).unwrap_or(u32::MAX);
-                for glyph in leading.iter_mut() {
-                    if glyph.cluster <= decided_by {
-                        glyph.unsafe_to_concat = true;
-                    }
-                }
-                follows
+        && match (direction, line.paragraph_direction) {
+            (WritingDirection::LeftToRight, _) | (_, WritingDirection::LeftToRight) => true,
+            (WritingDirection::RightToLeft, WritingDirection::RightToLeft) => {
+                let decision = visible_text_follows(
+                    font,
+                    text,
+                    mark_offset + mark.len_utf8(),
+                    line.line_end,
+                    line.hyphenated,
+                );
+                mark_deciding_glyphs(leading, text, cluster_start, decision);
+                decision.0
             }
         };
     for glyph in leading.iter_mut() {
@@ -925,9 +998,39 @@ fn mark_leading_cluster(
     Ok(())
 }
 
+/// Marks the glyphs of `glyphs` whose clusters start at or before byte `decided_by` of `text`,
+/// which holds the character that decided whether a mark that starts a right-to-left line `moves`,
+/// as unsafe to concatenate. Of the glyphs after the mark's cluster, which starts at
+/// `cluster_start`, it marks each one before which a line end would change that decision as unsafe
+/// to break. When the mark moves, those are all of them up to `decided_by`. When it stays in place,
+/// those are the ones right after a soft hyphen at or before `decided_by`, because a line that ends
+/// at the soft hyphen can draw a hyphen, which moves the mark.
+fn mark_deciding_glyphs(
+    glyphs: &mut [ShapedGlyph],
+    text: &str,
+    cluster_start: u32,
+    (moves, decided_by): (bool, usize),
+) {
+    for glyph in glyphs {
+        let cluster = usize::try_from(glyph.cluster).unwrap_or(usize::MAX);
+        if cluster <= decided_by {
+            glyph.unsafe_to_concat = true;
+        }
+        let changes_decision = if moves {
+            cluster <= decided_by
+        } else {
+            cluster <= decided_by + SOFT_HYPHEN.len_utf8()
+                && text
+                    .get(..cluster)
+                    .is_some_and(|before| before.ends_with(SOFT_HYPHEN))
+        };
+        glyph.unsafe_to_break |= glyph.cluster > cluster_start && changes_decision;
+    }
+}
+
 /// How many characters after a mark that starts a right-to-left line [`visible_text_follows`]
 /// reads at most, so that shaping a range costs no more than its own length.
-const VISIBLE_TEXT_REACH: usize = 255;
+pub(crate) const VISIBLE_TEXT_REACH: usize = 255;
 
 /// How many characters that [`shaping_hides`] can come before a mark that starts a line. Shaping a
 /// range skips at most that many before it and reads one more to find where the line starts, so
@@ -966,7 +1069,7 @@ fn substitutes_glyphs(font: &Font) -> bool {
 /// characters that are [`hidden_before_mark`] in `font`, at most [`HIDDEN_REACH`] of them, with
 /// the mark and how many such characters come before it. A mark that [`shaping_hides`], such as a
 /// variation selector that the font maps, ends the search and is no such mark.
-fn leading_mark(font: &Font, text: &str) -> Option<(usize, char, usize)> {
+pub(crate) fn leading_mark(font: &Font, text: &str) -> Option<(usize, char, usize)> {
     let (hidden, (offset, character)) = text
         .char_indices()
         .take(HIDDEN_REACH + 1)
@@ -1137,25 +1240,58 @@ fn starts_paragraph(text: &str, offset: usize) -> bool {
     offset == 0 || text[..offset].ends_with(['\n', '\r', '\u{2029}'])
 }
 
+/// The soft hyphen, which a line that breaks right after it draws as a hyphen.
+const SOFT_HYPHEN: char = '\u{AD}';
+
+/// Returns the offset in `text` of the last character that can decide whether a right-to-left
+/// mark that ends at byte `mark_end` and starts a line of a right-to-left paragraph moves, which
+/// is where [`visible_text_follows`] stops without a line end. A line end at or before that
+/// character can change the decision, and so can a line end right after a soft hyphen at or
+/// before it when the line draws the hyphen. No other line end can.
+pub(crate) fn line_end_reach(font: &Font, text: &str, mark_end: usize) -> usize {
+    visible_text_follows(font, text, mark_end, None, false).1
+}
+
 /// Returns whether visible text starts at or after byte `offset` of `text`, within
-/// [`VISIBLE_TEXT_REACH`] characters and before a mandatory line break, with the offset of the last
-/// character read to decide it.
+/// [`VISIBLE_TEXT_REACH`] characters, before a mandatory line break and before `line_end` when
+/// there is one, with the offset of the last character read to decide it.
 ///
-/// Visible text is any character that [`is_visible`] accepts in `font`.
-fn visible_text_follows(font: &Font, text: &str, offset: usize) -> (bool, usize) {
+/// Visible text is any character that [`is_visible`] accepts in `font`, and a mark after
+/// whitespace that shaping does not hide, which TextKit 2 counts as visible even when it comes
+/// right after the line end. So is a soft hyphen right before `line_end` when the line is
+/// `hyphenated`, which draws it as a hyphen.
+fn visible_text_follows(
+    font: &Font,
+    text: &str,
+    offset: usize,
+    line_end: Option<usize>,
+    hyphenated: bool,
+) -> (bool, usize) {
+    let hyphen_end = line_end.filter(|_| hyphenated);
+    let line_end = line_end.unwrap_or(text.len());
     let mut last = offset;
+    let mut after_whitespace = false;
     let mut characters = text[offset..].char_indices().peekable();
     for _ in 0..VISIBLE_TEXT_REACH {
         let Some((index, character)) = characters.next() else {
             break;
         };
         last = offset + index;
-        if ends_line(character, characters.peek().map(|&(_, next)| next)) {
+        let mark = GeneralCategoryGroup::Mark
+            .contains(CodePointMapData::<GeneralCategory>::new().get(character))
+            && !shaping_hides(character);
+        if last >= line_end {
+            return (after_whitespace && mark, last);
+        }
+        let next = characters.peek().map(|&(_, next)| next);
+        if ends_line(character, next) {
             return (false, last);
         }
-        if is_visible(font, character) {
+        let hyphen = character == SOFT_HYPHEN && hyphen_end == Some(last + SOFT_HYPHEN.len_utf8());
+        if is_visible(font, character) || (after_whitespace && mark) || hyphen {
             return (true, last);
         }
+        after_whitespace |= CodePointSetData::new::<WhiteSpace>().contains(character);
     }
     (false, last)
 }
