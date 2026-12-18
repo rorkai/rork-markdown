@@ -181,21 +181,43 @@ fn scaled(layout: FormulaLayout, factor: f32) -> FormulaLayout {
 }
 
 /// Draws one row, and returns it with its height and width.
+///
+/// The row makes room for the box, for the ink of the module's glyphs and rules where it reaches
+/// past the box, and for the glyphs and rules that WebKit draws.
 fn row(
     font: &MathFontFile,
     line: &str,
     layout: &FormulaLayout,
     reference: Option<&Reference>,
-) -> Result<(String, f32, f64), String> {
-    let above = reference
-        .into_iter()
-        .flat_map(|reference| reference.inks.iter().map(|ink| -ink.0 * EM))
-        .fold(layout.height, f32::max);
-    let below = reference
-        .into_iter()
-        .flat_map(|reference| reference.inks.iter().map(|ink| ink.1 * EM))
-        .fold(layout.depth, f32::max);
-    let baseline = PADDING + above;
+) -> Result<(String, f64, f64), String> {
+    let mut above = f64::from(layout.height);
+    let mut below = f64::from(layout.depth);
+    for glyph in &layout.glyphs {
+        if let Some(extents) = font.model.glyph_metrics().extents(GlyphId::from(glyph.id)) {
+            let scale = glyph_scale(font, glyph);
+            above = above.max(f64::from(extents.y_bearing) * scale - f64::from(glyph.y));
+            below = below
+                .max(f64::from(glyph.y) + f64::from(extents.height - extents.y_bearing) * scale);
+        }
+    }
+    for rule in &layout.rules {
+        above = above.max(f64::from(-rule.y));
+        below = below.max(f64::from(rule.y + rule.height.max(0.0)));
+    }
+    for ink in reference.iter().flat_map(|reference| &reference.inks) {
+        above = above.max(f64::from(-ink.0 * EM));
+        below = below.max(f64::from(ink.1 * EM));
+    }
+    for (edges, rule) in reference
+        .iter()
+        .flat_map(|reference| reference.rules.iter().zip(&layout.rules))
+    {
+        above = above.max(f64::from(-edges[1].map_or(rule.y, |top| top * EM)));
+        below = below.max(f64::from(
+            edges[3].map_or(rule.y + rule.height, |bottom| bottom * EM),
+        ));
+    }
+    let baseline = f64::from(PADDING) + above;
     let mut row = String::new();
     let label = line
         .replace('&', "&amp;")
@@ -210,7 +232,7 @@ fn row(
         row,
             "<rect x=\"{LABEL_WIDTH}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"#eeeeee\"/>\
              <line x1=\"{LABEL_WIDTH}\" x2=\"{}\" y1=\"{baseline}\" y2=\"{baseline}\" stroke=\"#999999\" stroke-width=\"0.5\"/>",
-            baseline - layout.height,
+            baseline - f64::from(layout.height),
             layout.width.max(0.0),
             layout.height + layout.depth,
             LABEL_WIDTH + layout.width.max(0.0),
@@ -225,15 +247,13 @@ fn row(
         outline
             .draw(&DrawOptions::new(), DrawMemory::default(), &mut sink)
             .map_err(|error| format!("glyph {} cannot be drawn: {error}", glyph.id))?;
-        let scale =
-            f64::from(font.math.point_size(REFERENCE_SIZE, glyph.size) * EM / REFERENCE_SIZE)
-                / font.units_per_em;
+        let scale = glyph_scale(font, glyph);
         let color = if glyph.error { "#c00000" } else { "black" };
         write!(
         row,
                 "<path transform=\"translate({} {}) scale({scale} {})\" fill=\"{color}\" d=\"{sink}\"/>",
                 LABEL_WIDTH + glyph.x,
-                baseline + glyph.y,
+                baseline + f64::from(glyph.y),
                 -scale,
         )
         .map_err(|error| error.to_string())?;
@@ -248,7 +268,7 @@ fn row(
             row,
             "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"black\"/>",
             LABEL_WIDTH + rule.x,
-            baseline + rule.y,
+            baseline + f64::from(rule.y),
             rule.width.max(0.0),
             rule.height.max(0.0),
         )
@@ -257,7 +277,17 @@ fn row(
     if let Some(reference) = reference {
         width = width.max(draw_reference(&mut row, reference, layout, baseline)?);
     }
-    Ok((row, baseline + below + PADDING, width + f64::from(PADDING)))
+    Ok((
+        row,
+        baseline + below + f64::from(PADDING),
+        width + f64::from(PADDING),
+    ))
+}
+
+/// Returns how many pixels of the image one unit of the font takes at the size of `glyph`.
+fn glyph_scale(font: &MathFontFile, glyph: &MathGlyph) -> f64 {
+    f64::from(font.math.point_size(REFERENCE_SIZE, glyph.size) * EM / REFERENCE_SIZE)
+        / font.units_per_em
 }
 
 /// Draws where the reference places the rules and glyphs of a row in red, and returns the
@@ -266,7 +296,7 @@ fn draw_reference(
     row: &mut String,
     reference: &Reference,
     layout: &FormulaLayout,
-    baseline: f32,
+    baseline: f64,
 ) -> Result<f64, String> {
     let mut width = 0.0_f64;
     for (edges, rule) in reference.rules.iter().zip(&layout.rules) {
@@ -283,7 +313,7 @@ fn draw_reference(
             row,
             "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"none\" stroke=\"#ff0000\" stroke-width=\"0.75\"/>",
             LABEL_WIDTH + left,
-            baseline + top,
+            baseline + f64::from(top),
             (right - left).max(0.0),
             (bottom - top).max(0.0),
         )
@@ -296,7 +326,7 @@ fn draw_reference(
             row,
             "<rect x=\"{}\" y=\"{}\" width=\"1.5\" height=\"{}\" fill=\"#ff0000\" fill-opacity=\"0.6\"/>",
             x - 0.75,
-            baseline + ink.0 * EM,
+            baseline + f64::from(ink.0 * EM),
             (ink.1 - ink.0) * EM,
         )
         .map_err(|error| error.to_string())?;

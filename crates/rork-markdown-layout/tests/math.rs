@@ -148,6 +148,9 @@ enum Reason {
     /// rows of `smallmatrix` apart with a strut above each row, so a row sits farther below a row
     /// with a descender than TeX's 6 points.
     LineSkip,
+    /// TeX takes a negative length after `\\` off the space below its row, and CSS padding cannot
+    /// be negative, so the MathML takes off no more than the padding under the row.
+    NegativePadding,
 }
 
 impl Reason {
@@ -182,6 +185,7 @@ impl Reason {
             "double rule" => Self::DoubleRule,
             "rule corners" => Self::RuleCorners,
             "line skip" => Self::LineSkip,
+            "negative padding" => Self::NegativePadding,
             _ => return Err(format!("{name:?} names no reason")),
         })
     }
