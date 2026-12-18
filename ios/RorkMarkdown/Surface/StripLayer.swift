@@ -10,9 +10,6 @@ package final class StripLayer: CALayer {
     /// The units and height of the strip that the layer shows, or `nil` before it shows one.
     private(set) var signature: StripSignature?
 
-    /// The IDs of the units that the shown strip draws, which name them across their layouts.
-    private(set) var unitIDs: Set<ReplyUnitID> = []
-
     private var content: StripContent?
 
     /// The point of the strip's content at the layer's top-left corner, from the view's left edge
@@ -75,15 +72,9 @@ package final class StripLayer: CALayer {
     /// - Parameters:
     ///   - image: The strip.
     ///   - signature: The units and height that `image` draws.
-    ///   - unitIDs: The IDs of the units that `image` draws.
     ///   - top: The distance from the view's top to the strip's top, in points.
     @MainActor
-    func show(
-        _ image: StripImage,
-        signature: StripSignature,
-        unitIDs: Set<ReplyUnitID>,
-        top: CGFloat
-    ) {
+    func show(_ image: StripImage, signature: StripSignature, top: CGFloat) {
         if self.image?.serial != image.serial {
             StripCache.shared.noteShowing(image)
             if let shown = self.image {
@@ -96,7 +87,6 @@ package final class StripLayer: CALayer {
         stripFrame = image.frame.offsetBy(dx: 0, dy: top)
         updateFrame()
         self.signature = signature
-        self.unitIDs = unitIDs
         content = image.content
     }
 
@@ -133,7 +123,6 @@ package final class StripLayer: CALayer {
         image = nil
         content = nil
         signature = nil
-        unitIDs = []
         contents = nil
         removeFromSuperlayer()
     }

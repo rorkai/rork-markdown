@@ -12,19 +12,24 @@ package struct StripKey: Hashable, Sendable {
     /// those drawn before it.
     package var resets: UInt64
 
+    /// The reply's ``ReplyLayout/styleChanges`` when the view drew it.
+    ///
+    /// A new style lays out every unit again, so its strips never match those drawn before it.
+    package var styleChanges: UInt64
+
     /// The view's width in points.
     package var width: CGFloat
 
     /// The number of pixels in a point.
     package var scale: CGFloat
 
-    /// The appearance that resolves dynamic colors.
+    /// The user interface style that resolves dynamic colors.
     package var style: UIUserInterfaceStyle
 
     /// The contrast that resolves dynamic colors.
     package var contrast: UIAccessibilityContrast
 
-    /// The elevation that resolves dynamic colors.
+    /// The user interface level that resolves dynamic colors.
     package var level: UIUserInterfaceLevel
 
     /// The display gamut that resolves dynamic colors.
@@ -36,7 +41,7 @@ package struct StripKey: Hashable, Sendable {
     /// The vertical size class that resolves dynamic colors.
     package var verticalSizeClass: UIUserInterfaceSizeClass
 
-    /// The interface idiom that resolves dynamic colors.
+    /// The user interface idiom that resolves dynamic colors.
     package var idiom: UIUserInterfaceIdiom
 
     /// The strip's index from the top of the reply.
@@ -47,19 +52,21 @@ package struct StripKey: Hashable, Sendable {
     /// - Parameters:
     ///   - reply: The reply's identity.
     ///   - resets: The reply's ``ReplyLayout/resets`` when the view drew it.
+    ///   - styleChanges: The reply's ``ReplyLayout/styleChanges`` when the view drew it.
     ///   - width: The view's width in points.
     ///   - scale: The number of pixels in a point.
-    ///   - style: The appearance that resolves dynamic colors.
+    ///   - style: The user interface style that resolves dynamic colors.
     ///   - contrast: The contrast that resolves dynamic colors.
-    ///   - level: The elevation that resolves dynamic colors.
+    ///   - level: The user interface level that resolves dynamic colors.
     ///   - gamut: The display gamut that resolves dynamic colors.
     ///   - horizontalSizeClass: The horizontal size class that resolves dynamic colors.
     ///   - verticalSizeClass: The vertical size class that resolves dynamic colors.
-    ///   - idiom: The interface idiom that resolves dynamic colors.
+    ///   - idiom: The user interface idiom that resolves dynamic colors.
     ///   - index: The strip's index from the top of the reply.
     package init(
         reply: ObjectIdentifier,
         resets: UInt64 = 0,
+        styleChanges: UInt64 = 0,
         width: CGFloat,
         scale: CGFloat,
         style: UIUserInterfaceStyle,
@@ -73,6 +80,7 @@ package struct StripKey: Hashable, Sendable {
     ) {
         self.reply = reply
         self.resets = resets
+        self.styleChanges = styleChanges
         self.width = width
         self.scale = scale
         self.style = style
