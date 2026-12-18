@@ -1553,6 +1553,29 @@ fn a_mark_that_starts_a_line_moves_right_until_its_ink_starts_at_the_pen()
     Ok(())
 }
 
+/// TextKit 2 breaks `"ab ab \u{301}ab"` in the system font at 17 points and 42.5 points wide
+/// between the space and the mark, and the mark then starts the second line 0.71 points wide, as
+/// on the iOS 26.5 and 27.2 simulators (2026-12-18). It chooses where that line ends with the mark
+/// beside the space, so in Arial at 17 points and 24 points wide `"ab \u{323}ab"` keeps `b` on
+/// its second line, which the mark then widens to 25.41 points, as on macOS 27.0.1 (2026-12-18).
+#[test]
+fn a_mark_that_starts_a_line_after_a_space_moves_once_the_line_ends()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("\u{301}", 0), ("a", 500), (" ", 250)])
+        .outline(1, (-300, -100), (500, 700))
+        .instance()?];
+    let text = "a \u{301}aa";
+    let style = width(12.0);
+    let groups = laid_out(text, &one_run(text), &fonts, &style)?;
+    assert_eq!(line_ranges(&groups), [(0, 2), (2, 3)]);
+    let lines = placements_in(text, &one_run(text), &fonts, &style)?;
+    assert_eq!(
+        lines.last(),
+        Some(&(13.0, vec![(1, 3.0), (2, 3.0), (2, 8.0)]))
+    );
+    Ok(())
+}
+
 #[test]
 fn a_leading_mark_moves_by_where_its_outline_starts_not_by_its_side_bearing()
 -> Result<(), Box<dyn std::error::Error>> {

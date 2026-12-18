@@ -1089,7 +1089,7 @@ impl Typesetter {
                 &fonts[usize::from(item.font)],
                 text,
                 item.range.start..shaped_end,
-                (&item.properties(), &item.line(None, false)),
+                (&item.properties(), &item.line((None, None), false)),
                 &mut self.glyphs,
             )?;
             item.glyphs = start..self.glyphs.len();
@@ -1808,7 +1808,7 @@ impl Typesetter {
             text,
             fonts,
             start..end,
-            hyphenated.then_some(end),
+            (None, hyphenated.then_some(end)),
             hyphenated,
         )?;
         let mut width = 0.0;
@@ -2768,8 +2768,8 @@ impl Typesetter {
     }
 
     /// Collects the part of each item that the line in `range` holds, with its glyphs, and shapes
-    /// a part again with `line_end` as the end of its line, which draws the soft hyphen before that
-    /// end as a hyphen when it is `hyphenated`.
+    /// a part again with `line_start` and `line_end` as the start and the end of its line, which
+    /// draws the soft hyphen before that end as a hyphen when it is `hyphenated`.
     ///
     /// TextKit 2 places a mark that starts a line by the text after the line while it chooses
     /// where the line ends, and only the line that it draws stops at that end. In Arial at 17
@@ -2781,12 +2781,21 @@ impl Typesetter {
     /// is drawn. [`Self::write_line`] passes the end that the checks chose. With a line end, the
     /// part of an item up to the item's end is shaped again too when it holds the mark whose place
     /// the line's end decides, because no glyph of the item tells that.
+    ///
+    /// TextKit 2 also measures a mark that starts a line after a space where the paragraph's
+    /// shaping puts it, beside the space, and moves it only on the line that it draws. A mark after
+    /// U+200B, which starts a cluster of its own, stays in place on a line that starts at it. In
+    /// Arial at 17 points and 24 points wide, `"ab \u{323}ab"` breaks after the space, and the
+    /// second line keeps `b` though the mark moves it to 25.41 points. TextKit 2 does all of this
+    /// on macOS 27.0.1 (2026-12-18). So the checks pass no line start, and [`Self::write_line`]
+    /// passes the start of a line that starts inside a grapheme cluster, which the part of the
+    /// item there is shaped again from.
     fn build_portions(
         &mut self,
         text: &str,
         fonts: &[FontInstance],
         range: Range<u32>,
-        line_end: Option<u32>,
+        (line_start, line_end): (Option<u32>, Option<u32>),
         hyphenated: bool,
     ) -> Result<(), Error> {
         self.portions.clear();
@@ -2812,7 +2821,10 @@ impl Typesetter {
                     &fonts[usize::from(item.font)],
                     text,
                     start..line_break_start(text, &(start..end)),
-                    (&item.properties(), &item.line(line_end, hyphenated)),
+                    (
+                        &item.properties(),
+                        &item.line((line_start, line_end), hyphenated),
+                    ),
                     &mut self.reshaped,
                 )?;
                 first_glyph..self.reshaped.len()
@@ -2851,7 +2863,9 @@ impl Typesetter {
         top: f64,
         writer: &mut Writer<'_>,
     ) -> Result<(f64, f64), Error> {
-        self.build_portions(text, fonts, range.clone(), Some(range.end), hyphenated)?;
+        let start = (!self.analysis.is_grapheme_boundary(range.start)).then_some(range.start);
+        let ends = (start, Some(range.end));
+        self.build_portions(text, fonts, range.clone(), ends, hyphenated)?;
         let content_end = if hyphenated {
             self.add_hyphen(fonts, range.end)?;
             range.end
@@ -3816,11 +3830,16 @@ impl Item {
         }
     }
 
-    /// Returns the properties of the item's line, which ends at `line_end` and draws the soft
-    /// hyphen before that end as a hyphen when it is `hyphenated`.
-    fn line(&self, line_end: Option<u32>, hyphenated: bool) -> LineProperties {
+    /// Returns the properties of the item's line, which runs from `line_start` to `line_end` and
+    /// draws the soft hyphen before that end as a hyphen when it is `hyphenated`.
+    fn line(
+        &self,
+        (line_start, line_end): (Option<u32>, Option<u32>),
+        hyphenated: bool,
+    ) -> LineProperties {
         LineProperties {
             paragraph_direction: self.paragraph_direction,
+            line_start: line_start.map(index),
             line_end: line_end.map(index),
             hyphenated,
         }
@@ -4450,7 +4469,7 @@ fn shape_alone(
         range.start..line_break_start(text, &range),
         (
             &item.properties(),
-            &item.line(hyphenated.then_some(range.end), hyphenated),
+            &item.line((None, hyphenated.then_some(range.end)), hyphenated),
         ),
         glyphs,
     )

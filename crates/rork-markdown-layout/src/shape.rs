@@ -184,11 +184,15 @@ pub struct SegmentProperties<'a> {
 }
 
 /// The line that holds the text that one call to [`shape_line`] shapes, which decides whether a
-/// right-to-left mark that starts the line moves.
+/// mark that starts the line moves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct LineProperties {
     /// The direction of the paragraph that holds the line, which is the line's base direction.
     pub(crate) paragraph_direction: WritingDirection,
+    /// The byte offset in the text where the line starts, at or before the shaped range's start,
+    /// or `None` for text that is not broken into lines yet, whose lines start only after a
+    /// character that ends a line.
+    pub(crate) line_start: Option<usize>,
     /// The byte offset in the text where the line ends, at or after the shaped range's end, or
     /// `None` for text that is not broken into lines yet, which runs on to the next character that
     /// ends a line.
@@ -478,6 +482,7 @@ pub fn shape(
 ) -> Result<(), Error> {
     let line = LineProperties {
         paragraph_direction: properties.direction,
+        line_start: None,
         line_end: None,
         hyphenated: false,
     };
@@ -485,6 +490,9 @@ pub fn shape(
 }
 
 /// Shapes `range` of `text` as [`shape`] does, on the line that `line` describes.
+///
+/// A mark also starts a line when nothing but characters that shaping hides come between
+/// `line.line_start` and the mark, as after a break between a space and the mark.
 ///
 /// In a right-to-left range of a right-to-left paragraph, a mark that starts a line moves only
 /// when visible text follows it on that line, which ends at `line.line_end`, or else at the next
@@ -930,13 +938,14 @@ fn mark_leading_cluster(
     };
     let mark_offset = base + offset;
     let style_start = properties.style_run_start;
-    let starts_line = line_start(font, text, properties, base, hidden).is_some_and(|line_start| {
-        line_start > style_start
-            || starts_paragraph(text, style_start)
-            || !text[style_start..].chars().next().is_some_and(|first| {
-                is_mark(first) && !CodePointSetData::new::<VariationSelector>().contains(first)
-            })
-    });
+    let starts_line =
+        line_start(font, text, (properties, line), base, hidden).is_some_and(|line_start| {
+            line_start > style_start
+                || starts_paragraph(text, style_start)
+                || !text[style_start..].chars().next().is_some_and(|first| {
+                    is_mark(first) && !CodePointSetData::new::<VariationSelector>().contains(first)
+                })
+        });
     let mark_cluster = u32::try_from(mark_offset).map_err(|_| Error::InvalidRange)?;
     let leading = &mut glyphs[start..];
     let cluster_start = leading
@@ -1144,16 +1153,17 @@ fn mark_inner_line_starts(
 }
 
 /// Returns the byte offset in `text` where the line of a mark that follows byte `base` starts for
-/// [`shape`]. That is the end of the last character in the mark's font run, which starts where
-/// `properties` says, that ends a line, or else the font run's start. Only characters that are
-/// [`hidden_before_mark`] in `font` may come between that point and `base`, at most
-/// [`HIDDEN_REACH`] together with the `hidden` ones after `base`, or else this returns `None`.
-/// The font run's start counts only when the text before it does not end with a mark's glyph,
-/// or, for a font run that starts `text`, when `properties` says that the text starts a line.
+/// [`shape`]. That is the start of `line` or the end of the last character in the mark's font run,
+/// which starts where `properties` says, that ends a line, whichever comes later, or else the font
+/// run's start. Only characters that are [`hidden_before_mark`] in `font` may come between that
+/// point and `base`, at most [`HIDDEN_REACH`] together with the `hidden` ones after `base`, or
+/// else this returns `None`. The font run's start counts when the line starts there or the text
+/// before it does not end with a mark's glyph, or, for a font run that starts `text`, when
+/// `properties` says that the text starts a line.
 fn line_start(
     font: &Font,
     text: &str,
-    properties: &SegmentProperties<'_>,
+    (properties, line): (&SegmentProperties<'_>, &LineProperties),
     base: usize,
     hidden: usize,
 ) -> Option<usize> {
@@ -1161,9 +1171,12 @@ fn line_start(
     let mut after = None;
     let mut count = hidden;
     for (offset, character) in text[font_run_start..base].char_indices().rev() {
+        let end = font_run_start + offset + character.len_utf8();
+        if line.line_start == Some(end) {
+            return Some(end);
+        }
         if !hidden_before_mark(font, character) {
-            return ends_line(character, after)
-                .then_some(font_run_start + offset + character.len_utf8());
+            return ends_line(character, after).then_some(end);
         }
         count += 1;
         if count > HIDDEN_REACH {
@@ -1171,7 +1184,9 @@ fn line_start(
         }
         after = Some(character);
     }
-    let counts = if font_run_start == 0 {
+    let counts = if line.line_start == Some(font_run_start) {
+        true
+    } else if font_run_start == 0 {
         properties.text_starts_line
     } else {
         !properties.font_run_follows_mark
