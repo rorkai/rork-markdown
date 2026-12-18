@@ -2555,7 +2555,7 @@ fn a_leading_mark_widens_its_line_by_its_own_overhang_wherever_shaping_puts_it()
         .instance()?];
     assert_eq!(
         placements("\u{301}\u{31B}a", &after_a_spacing_mark)?,
-        [(8.0, vec![(1, 3.0), (3, 3.0), (2, 3.0)])]
+        [(8.0, vec![(3, 2.0), (1, 3.0), (2, 3.0)])]
     );
     assert_eq!(
         placements("\u{31B}\u{31B}a", &after_a_spacing_mark)?,
@@ -2613,7 +2613,54 @@ fn a_leading_mark_widens_its_line_by_its_own_overhang_wherever_shaping_puts_it()
     .instance()?];
     assert_eq!(
         placements("\u{344}\u{300}a", &decomposing)?,
-        [(10.0, vec![(2, 1.0), (3, 1.0), (4, 1.0), (5, 5.0)])]
+        [(10.0, vec![(2, 1.0), (3, 1.0), (4, 6.0), (5, 5.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_drawn_decomposition_reaches_as_far_under_a_slanted_font_matrix_as_upright()
+-> Result<(), Box<dyn std::error::Error>> {
+    let upright = TestFont::new(&[
+        ("\u{F75}", 300),
+        ("\u{F71}", 300),
+        ("\u{F74}", 300),
+        ("\u{F87}", 0),
+        ("\u{F40}", 500),
+    ])
+    .outline(1, (-400, -100), (-100, 700))
+    .outline(2, (-100, 200), (-100, 700))
+    .table(*b"morx", empty_morx())
+    .instance()?;
+    let slanted = [FontInstance {
+        matrix: FontMatrix {
+            c: 0.25,
+            ..FontMatrix::IDENTITY
+        },
+        ..upright
+    }];
+    assert_eq!(
+        placements("\u{F75}\u{F87}\u{F40}", &slanted)?,
+        [(12.0, vec![(2, 1.0), (3, 4.0), (4, 7.0), (5, 7.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn the_glyphs_after_a_decomposed_mark_start_where_the_glyph_of_the_mark_reaches()
+-> Result<(), Box<dyn std::error::Error>> {
+    let font = |advance| {
+        TestFont::new(&[("\u{340}", 0), ("\u{300}", advance), ("a", 500)])
+            .outline(1, (-300, -100), (500, 700))
+            .table(*b"GDEF", base_glyph(3))
+    };
+    assert_eq!(
+        placements("\u{340}\u{300}a", &[font(200).instance()?])?,
+        [(8.0, vec![(2, 0.0), (2, 3.0), (3, 3.0)])]
+    );
+    assert_eq!(
+        placements("\u{340}\u{300}a", &[font(0).instance()?])?,
+        [(8.0, vec![(2, 0.0), (2, 0.0), (3, 3.0)])]
     );
     Ok(())
 }
@@ -2878,12 +2925,40 @@ fn a_leading_cluster_of_a_left_to_right_script_goes_back_in_the_text_order()
     .instance()?];
     assert_eq!(
         placements("\u{340}\u{326}a", &latin)?,
-        [(10.0, vec![(2, 0.0), (3, 0.0), (4, 5.0)])]
+        [(10.0, vec![(2, 0.0), (3, 3.0), (4, 5.0)])]
     );
     assert_eq!(
         placements("\u{34F}\u{340}\u{326}a", &latin)?,
-        [(10.0, vec![(5, 0.0), (2, 0.0), (3, 0.0), (4, 5.0)])]
+        [(10.0, vec![(5, 0.0), (2, 0.0), (3, 3.0), (4, 5.0)])]
     );
+    Ok(())
+}
+
+#[test]
+fn a_leading_cluster_whose_later_marks_stack_with_advances_keeps_the_order_of_shaping_with_morx()
+-> Result<(), Box<dyn std::error::Error>> {
+    let font = || {
+        TestFont::new(&[
+            ("\u{323}", 0),
+            ("\u{327}", 300),
+            ("\u{31B}", 0),
+            ("\u{F18}", 0),
+            ("\u{F71}", 300),
+            ("a", 500),
+        ])
+        .outline(1, (-400, -300), (-100, -100))
+        .outline(4, (-400, -300), (-100, -100))
+    };
+    let opentype = [font().instance()?];
+    let morx = [font().table(*b"morx", empty_morx()).instance()?];
+    let order = |text: &str, fonts: &[FontInstance]| -> Result<_, Box<dyn std::error::Error>> {
+        let groups = laid_out(text, &one_run(text), fonts, &ParagraphStyle::default())?;
+        Ok(line_glyphs(&groups))
+    };
+    assert_eq!(order("\u{323}\u{327}a", &opentype)?, [vec![1, 2, 6]]);
+    assert_eq!(order("\u{323}\u{327}a", &morx)?, [vec![2, 1, 6]]);
+    assert_eq!(order("\u{323}\u{31B}a", &morx)?, [vec![1, 3, 6]]);
+    assert_eq!(order("\u{F18}\u{F71}a", &morx)?, [vec![4, 5, 6]]);
     Ok(())
 }
 

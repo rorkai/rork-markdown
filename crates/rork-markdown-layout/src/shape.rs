@@ -559,8 +559,10 @@ impl std::error::Error for Error {}
 /// the advance grows by the ink of the glyph that the font maps the mark to, which Core Text draws.
 /// Core Text draws the decomposition instead when the mark is nonspacing and that glyph has an
 /// advance in a font with a `morx` table, as Kailasa's glyph for U+0F75 has, and the advance then
-/// grows by the ink of the first glyph of the decomposition. A mark whose ink starts at or right of
-/// its origin does not move.
+/// grows by the ink of the first glyph of the decomposition. It measures that ink without the slant
+/// of the font's matrix, so U+0F75, U+0F87 and U+0F40 make a line 31.21 points wide in Kokonor
+/// slanted by a `c` of 0.25, as they do upright. A mark whose ink starts at or right of its origin
+/// does not move.
 ///
 /// In a range of Thai, Lao, Khmer or one of the nine Indic scripts from Devanagari to Malayalam,
 /// no mark moves whatever its own script, as in Core Text. That holds only in a font without a
@@ -1676,6 +1678,14 @@ fn is_visible(font: &Font, character: char) -> bool {
 /// Courier New Bold Italic classes its glyph for U+0340 as a base, so there U+0340, U+0301 and `a`
 /// make a line 30.61 points wide (macOS 27.0.1, 2026-12-18).
 ///
+/// The glyphs after such a decomposition then start at the reach, where Core Text's glyph for the
+/// mark sits, when shaping gave the decomposition an advance and did not reverse the cluster. The
+/// last glyph of the decomposition takes the reach, and the cluster's last glyph only the part of
+/// the advances of the stacked glyphs beyond it. In Georgia, U+0340, U+0300 and `a` draw the grave
+/// accent of U+0300 at 6.59 points, as Core Text does, and not on the grave accent that shaping
+/// draws for U+0340. Times New Roman gives the decomposition no advance, and the acute accent of
+/// U+0340, U+0301 and `a` keeps its offset to 3.5 points, near the 3.3 of Core Text.
+///
 /// Nothing moves when the cluster holds a different number of such glyphs than [`nominal_glyphs`]
 /// gives the mark and the characters after it, as when the font's substitutions replaced the mark
 /// and the first such glyph left comes from a later copy. Nothing moves either when the cluster
@@ -1716,11 +1726,17 @@ fn place_leading_mark(
     ) else {
         return;
     };
+    let decomposition = draws_decomposition(&instance.font, mark, &glyphs[0]);
     let ink = instance
         .font
         .glyph(mark)
-        .filter(|_| !draws_decomposition(&instance.font, mark, &glyphs[0]))
+        .filter(|_| !decomposition)
         .unwrap_or(id);
+    let slant = if decomposition {
+        0.0
+    } else {
+        instance.matrix.c
+    };
     let dotted_circle = instance.font.glyph('\u{25CC}');
     if cluster
         .iter()
@@ -1746,7 +1762,7 @@ fn place_leading_mark(
             source,
             &nominal,
             hidden,
-            instance.font.glyph(' '),
+            &instance.font,
             script,
             reversed,
         ) else {
@@ -1764,22 +1780,12 @@ fn place_leading_mark(
     let Some(index) = found else {
         return;
     };
-    if ink != id
+    let decomposed_end = (ink != id
         && CodePointMapData::<GeneralCategory>::new().get(mark) == GeneralCategory::NonspacingMark
-        && !drawn_as_base(&instance.font, mark, &nominal[hidden])
-    {
-        for &own in &nominal[hidden] {
-            let position = if reversed {
-                cluster.iter().rposition(|glyph| glyph.id == own)
-            } else {
-                cluster.iter().position(|glyph| glyph.id == own)
-            };
-            if let Some(position) = position {
-                cluster[position].x_advance = 0.0;
-            }
-        }
-    }
-    let measured = overhang(instance, ink);
+        && !drawn_as_base(&instance.font, mark, &nominal[hidden]))
+    .then(|| drop_decomposed_advances(cluster, &nominal[hidden], reversed))
+    .flatten();
+    let measured = overhang(instance, ink, slant);
     let mut after = 0.0;
     if measured.is_some() {
         let stacked = stacked_glyphs(
@@ -1799,15 +1805,57 @@ fn place_leading_mark(
         }
     }
     let pen: f32 = cluster[..index].iter().map(|glyph| glyph.x_advance).sum();
-    if let Some(drawn) = overhang(instance, id) {
+    if let Some(drawn) = overhang(instance, id, slant) {
         let shift = (drawn - pen - cluster[index].x_offset).max(0.0);
         for glyph in cluster.iter_mut() {
             glyph.x_offset += shift;
         }
     }
-    if let (Some(measured), Some(last)) = (measured, cluster.last_mut()) {
-        last.x_advance += (measured - pen).max(after);
+    if let Some(measured) = measured {
+        widen(cluster, (measured - pen, after), decomposed_end);
     }
+}
+
+/// Widens `cluster` by `reach`, how far the moved mark's ink reaches past the advances of the
+/// glyphs before it, or by `stacked`, the advances that the stacked glyphs gave up, when those are
+/// more. The glyph at `decomposed_end`, the last of the glyphs that shaping decomposed the mark
+/// into, takes the reach when glyphs follow it, so that they start there. The cluster's last glyph
+/// takes the rest.
+fn widen(cluster: &mut [ShapedGlyph], (reach, stacked): (f32, f32), decomposed_end: Option<usize>) {
+    let mut growth = reach.max(stacked);
+    if let Some(end) = decomposed_end.filter(|&end| end + 1 < cluster.len()) {
+        cluster[end].x_advance += reach.max(0.0);
+        growth -= reach.max(0.0);
+    }
+    if let Some(last) = cluster.last_mut() {
+        last.x_advance += growth;
+    }
+}
+
+/// Takes the advances off the glyphs of `cluster` that shaping decomposed a mark into, the first
+/// copy of each glyph of `decomposed` in the order of shaping, which is the reverse of the
+/// cluster's when `reversed` holds. Returns the place of the last of them, or `None` when there is
+/// none, when shaping gave none of them an advance, or when the cluster is reversed.
+fn drop_decomposed_advances(
+    cluster: &mut [ShapedGlyph],
+    decomposed: &[u16],
+    reversed: bool,
+) -> Option<usize> {
+    let mut end = None;
+    let mut advanced = false;
+    for &own in decomposed {
+        let position = if reversed {
+            cluster.iter().rposition(|glyph| glyph.id == own)
+        } else {
+            cluster.iter().position(|glyph| glyph.id == own)
+        };
+        if let Some(position) = position {
+            advanced |= cluster[position].x_advance != 0.0;
+            cluster[position].x_advance = 0.0;
+            end = end.max(Some(position));
+        }
+    }
+    end.filter(|_| advanced && !reversed)
 }
 
 /// Returns whether two characters next to each other in `source`, a cluster's text, compose
@@ -1828,17 +1876,25 @@ fn composes(source: &str, hidden: usize) -> bool {
 /// of `source`, the cluster's text. The layout looks for that only when shaping did not reverse the
 /// glyphs.
 ///
-/// The glyphs go back in the text's order, as [`put_in_text_order`] describes with `placeholder`,
-/// when `script` runs right to left or when [`sorted_by_class`] says that sorting alone moved them.
-/// Otherwise they keep the order of shaping, which the font chose. Myanmar MN draws U+103A before
-/// U+1037, and Kokonor joins U+0F72 of the first of two U+0F73 with the U+0F7E after it, and Core
-/// Text keeps both orders at 17 points (macOS 27.0.1, 2026-12-18).
+/// The glyphs go back in the text's order, as [`put_in_text_order`] describes with the glyph that
+/// `font` draws for a space as the placeholder, when `script` runs right to left, or when
+/// [`sorted_by_class`] says that sorting alone moved them. Otherwise they keep the order of
+/// shaping. Myanmar MN draws U+103A before U+1037, and Kokonor joins U+0F72 of the first of two
+/// U+0F73 with the U+0F7E after it, and Core Text keeps both orders at 17 points.
+///
+/// Sorted glyphs also keep the order of shaping in a font with a `morx` table when each mark after
+/// the moved one is one that Core Text stacks and that the font draws with an advance, as
+/// [`stacks_spacing_marks`] tells. Core Text draws such a glyph so that it ends where the mark
+/// before it sits, as the order of shaping puts it, and not on that mark. In Cochin, U+0323, U+0327
+/// and `g` draw the cedilla at 0.48 points in Core Text, at 0.56 in the order of shaping and at
+/// 4.96 in the text's order. Cochin's horn has no advance, and U+0301, U+031B and `a` draw it at
+/// 4.74 points in Core Text and at 4.4 in the text's order (macOS 27.0.1, 2026-12-18).
 fn follow_text_order(
     cluster: &mut [ShapedGlyph],
     source: &str,
     nominal: &[Vec<u16>],
     hidden: usize,
-    placeholder: Option<u16>,
+    font: &Font,
     script: Script,
     reversed: bool,
 ) -> Option<bool> {
@@ -1854,11 +1910,32 @@ fn follow_text_order(
         return None;
     }
     let ranks = text_ranks(cluster, nominal, reversed);
-    if right_to_left_script(script) || sorted_by_class(source, nominal, &ranks) {
-        put_in_text_order(cluster, source, nominal, &ranks, reversed, placeholder);
+    if right_to_left_script(script)
+        || sorted_by_class(source, nominal, &ranks)
+            && !(font.model().tables().morx().is_ok()
+                && stacks_spacing_marks(font, source, nominal, hidden))
+    {
+        put_in_text_order(cluster, source, nominal, &ranks, reversed, font.glyph(' '));
         return Some(false);
     }
     Some(reversed)
+}
+
+/// Returns whether every character of `source`, a cluster's text, after the mark that follows its
+/// first `hidden` characters is a mark that Core Text stacks, as [`is_stacked`] tells of each part
+/// of its canonical decomposition, and whether `font` gives each glyph of it that
+/// [`nominal_glyphs`] gives in `nominal` an advance. It does not hold when no character follows.
+fn stacks_spacing_marks(font: &Font, source: &str, nominal: &[Vec<u16>], hidden: usize) -> bool {
+    let metrics = font.model().glyph_metrics();
+    let mut later = source.chars().zip(nominal).skip(hidden + 1).peekable();
+    later.peek().is_some()
+        && later.all(|(character, glyphs)| {
+            canonical_parts(character).into_iter().all(is_stacked)
+                && !glyphs.is_empty()
+                && glyphs
+                    .iter()
+                    .all(|&glyph| metrics.h_advance(GlyphId::from(glyph)) > 0.0)
+        })
 }
 
 /// Returns whether sorting by combining class explains the order in which shaping put the glyphs of
@@ -2283,7 +2360,8 @@ fn is_stacked(character: char) -> bool {
 }
 
 /// Returns how far, in points, the ink of `glyph` reaches left of its origin where Core Text draws
-/// it, or `None` when it reaches no further left than the origin.
+/// it, or `None` when it reaches no further left than the origin. The glyph slants by `slant` in
+/// place of the `c` of the instance's matrix.
 ///
 /// Under the instance's matrix, the ink is the box around the four corners of the glyph's bounding
 /// box after the matrix, as `CTFontGetBoundingRectsForGlyphs` gives it, not the bounds of the
@@ -2293,7 +2371,7 @@ fn is_stacked(character: char) -> bool {
 /// HarfBuzz does, while Core Text draws the outline's points where they are. In Skia on macOS
 /// 27.0.1 (2026-12-17), the side bearing of the acute accent is 901 units left of its origin, and
 /// its outline starts 241 units right of it.
-fn overhang(instance: &FontInstance, glyph: u16) -> Option<f32> {
+fn overhang(instance: &FontInstance, glyph: u16, slant: f32) -> Option<f32> {
     let model = instance.font.model();
     let id = GlyphId::from(glyph);
     let extents = instance
@@ -2311,11 +2389,11 @@ fn overhang(instance: &FontInstance, glyph: u16) -> Option<f32> {
             Some(f32::from(outline.x_min()) - f32::from(hmtx.side_bearing(id)?))
         })
         .unwrap_or(0.0);
-    let FontMatrix { a, c, .. } = instance.matrix;
+    let a = instance.matrix.a;
     let bottom = extents.y_bearing - extents.height;
     let left = a.mul_add(
         extents.x_bearing + moved,
-        (c * bottom).min(c * extents.y_bearing),
+        (slant * bottom).min(slant * extents.y_bearing),
     );
     let scale = narrow(instance.drawn_size()) / f32::from(model.units_per_em().max(1));
     Some(-left * scale).filter(|&overhang| overhang > 0.0)
