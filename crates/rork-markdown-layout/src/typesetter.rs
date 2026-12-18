@@ -81,13 +81,17 @@
 //! the left edge otherwise, also when the text makes the paragraph right to left. When the box
 //! would hold no width, it ends at the opposite edge instead. When the head indent reaches that
 //! edge too, the box of a paragraph that the style makes right to left covers the width, and the
-//! box of any other paragraph starts at the right edge and is as wide as the width. The empty line
-//! after a last paragraph that holds nothing but a line end of one character lies at the left edge
-//! of the width whatever the indents and the direction. With an infinite width, a box ends at
-//! infinity unless a positive tail indent ends it. A paragraph that the style makes right to left
-//! then has no right edge to start from, and TextKit 2 puts its text at infinity. The layout starts
-//! its box at the left edge instead, or as far from it as a negative tail indent reaches, and makes
-//! it as wide as the box of a left-to-right paragraph.
+//! box of any other paragraph starts at the right edge and is as wide as the width. TextKit 2
+//! differs for a paragraph whose text makes it right to left when that paragraph has a single line
+//! that does not fill its box, which it moves further right. It ends a four-letter Hebrew word in
+//! the 17-point system font 263.23 points from the left edge of a width of 100 points with head
+//! indents of 120, on macOS 27.0.1 (2026-12-18), where the layout ends it at the right edge of the
+//! box. The empty line after a last paragraph that holds nothing but a line end of one character
+//! lies at the left edge of the width whatever the indents and the direction. With an infinite
+//! width, a box ends at infinity unless a positive tail indent ends it. A paragraph that the style
+//! makes right to left then has no right edge to start from, and TextKit 2 puts its text at
+//! infinity. The layout starts its box at the left edge instead, or as far from it as a negative
+//! tail indent reaches, and makes it as wide as the box of a left-to-right paragraph.
 //!
 //! A line box holds the largest ascent of the fonts of its text, rounded to a whole point, above
 //! the baseline. Below the baseline it holds the largest sum of a font's descent, rounded to a
