@@ -1373,6 +1373,12 @@ fn figure_and_narrow_no_break_spaces_hang_where_a_line_ends_at_a_break()
             [(0, 2), (2, 3), (5, 1)]
         );
         assert_eq!(ranges(&format!("ab{space}\u{2060}"))?, [(0, 4)]);
+        assert_eq!(ranges(&format!("c\nab{space}\u{2060}"))?, [(0, 2), (2, 4)]);
+        assert_eq!(
+            ranges(&format!("c ab{space}\u{2060}"))?,
+            [(0, 2), (2, 2), (4, 2)]
+        );
+        assert_eq!(ranges(&format!("c ab{space}"))?, [(0, 2), (2, 3)]);
     }
     Ok(())
 }
