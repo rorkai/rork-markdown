@@ -112,6 +112,21 @@ fn opportunities_and_level_runs_keep_grapheme_clusters_whole() {
             level: 2
         }]
     );
+    let joined =
+        analyzed("\u{202E}\u{200D}\u{9C1}\u{995}\u{202C}", None).expect("the text is short");
+    assert_eq!(
+        joined.level_runs(),
+        [
+            LevelRun {
+                range: 0..3,
+                level: 0
+            },
+            LevelRun {
+                range: 3..15,
+                level: 1
+            }
+        ]
+    );
 }
 
 #[test]

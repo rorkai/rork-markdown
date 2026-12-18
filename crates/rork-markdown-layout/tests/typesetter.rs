@@ -1837,6 +1837,29 @@ fn a_mark_after_a_spacing_mark_keeps_its_advance_when_a_leading_mark_moves()
 }
 
 #[test]
+fn a_leading_mark_is_the_first_copy_of_its_glyph_in_the_order_of_shaping()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[
+        ("\u{1D165}", 300),
+        ("\u{20DD}", 100),
+        ("a", 500),
+        ("\u{2D30}", 500),
+    ])
+    .outline(1, (-400, -100), (500, 700))
+    .table(*b"morx", empty_morx())
+    .instance()?];
+    assert_eq!(
+        placements("\u{202E}\u{1D165}\u{20DD}\u{1D165}a\u{202C}", &fonts)?,
+        [(9.0, vec![(3, 0.0), (1, 9.0), (2, 8.0), (1, 8.0)])]
+    );
+    assert_eq!(
+        placements("\u{202E}\u{1D165}\u{20DD}\u{1D165}\u{2D30}\u{202C}", &fonts)?,
+        [(12.0, vec![(4, 0.0), (1, 5.0), (2, 8.0), (1, 9.0)])]
+    );
+    Ok(())
+}
+
+#[test]
 fn a_mark_whose_glyph_is_a_base_keeps_its_advance_after_a_leading_mark()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [

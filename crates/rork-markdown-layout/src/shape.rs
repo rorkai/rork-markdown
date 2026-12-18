@@ -1211,9 +1211,10 @@ fn place_leading_mark(
     if cluster.iter().filter(|glyph| glyph.id == id).count() != mapped {
         return;
     }
-    let found = match direction {
-        WritingDirection::LeftToRight => cluster.iter().position(|glyph| glyph.id == id),
-        WritingDirection::RightToLeft => cluster.iter().rposition(|glyph| glyph.id == id),
+    let found = if reversed {
+        cluster.iter().rposition(|glyph| glyph.id == id)
+    } else {
+        cluster.iter().position(|glyph| glyph.id == id)
     };
     let Some(index) = found else {
         return;
@@ -1320,8 +1321,15 @@ fn stacked_glyphs(
 /// Returns whether HarfRust shapes `text`, a range of `script` in `direction`, from right to left,
 /// which puts the glyphs of each cluster in the reverse of the text's order. It does so for a
 /// script whose own direction is right to left, unless the range runs left to right and holds a
-/// decimal digit or a regional indicator but no letter.
+/// decimal digit or a regional indicator but no letter. HarfRust gives Old Hungarian, Old Italic,
+/// Runic and Tifinagh no direction of their own and shapes them in `direction`.
 fn shapes_right_to_left(script: Script, direction: WritingDirection, text: &str) -> bool {
+    if matches!(
+        script,
+        Script::OLD_HUNGARIAN | Script::OLD_ITALIC | Script::RUNIC | Script::TIFINAGH
+    ) {
+        return direction == WritingDirection::RightToLeft;
+    }
     let mut buffer = Buffer::new();
     buffer.set_script(Some(script));
     buffer.guess_segment_properties();
