@@ -2,7 +2,7 @@
 //! WebKit draws the math crate's MathML of them in the same fonts, which `tests/math/webkit.txt`
 //! records and `make math-references` measures. The formulas take STIX Two Math, and their text
 //! takes STIX Two Text at nine tenths of the formulas' size, scaled down in scripts as the math
-//! font is.
+//! font is. A character that neither has falls back to Noto Sans Armenian.
 //!
 //! The comparison covers these measurements.
 //!
@@ -54,8 +54,19 @@ const POINT_SIZE: f32 = 1000.0;
 /// system font of iOS, 0.526 em, and of STIX Two Math, 0.473 em, make it.
 const TEXT_SCALE: f32 = 0.9;
 
-/// The faces of STIX Two Text that set the formulas' text, in the order of [`TEXT_FONTS`].
-const TEXT_FACES: [&str; 4] = ["Regular", "Bold", "Italic", "BoldItalic"];
+/// The file of STIX Two Math in the directory where `make math-font` downloads the fonts.
+const MATH_FONT: &str = "stixfonts-v2.13b171/STIXTwoMath-Regular.otf";
+
+/// The files of the faces of STIX Two Text that set the formulas' text, in the order of
+/// [`TEXT_FONTS`], and then the file of the font that a cluster falls back to when they cannot
+/// show it.
+const TEXT_FILES: [&str; 5] = [
+    "stixfonts-v2.13b171/STIXTwoText-Regular.otf",
+    "stixfonts-v2.13b171/STIXTwoText-Bold.otf",
+    "stixfonts-v2.13b171/STIXTwoText-Italic.otf",
+    "stixfonts-v2.13b171/STIXTwoText-BoldItalic.otf",
+    "noto-1aaeb679c5818b9de345434746aee04a84dd056b/NotoSansArmenian-Regular.otf",
+];
 
 /// The faces of STIX Two Text that set each style of text, which leaves sans serif and monospace
 /// text in the regular face.
@@ -189,8 +200,7 @@ enum Reason {
     /// drops a space there, and STIX Two Text kerns `f` before a space and not before U+00A0.
     NoBreakSpace,
     /// WebKit sets the text of an `mtext` in scriptscript style at 0.71 of its size in script
-    /// style, where the math font's script sizes and Chromium give 55/70 of it, and raises it
-    /// higher over its nucleus than an `mi` of the same letters (2026-12-18).
+    /// style, where the math font's script sizes and Chromium give 55/70 of it (2026-12-18).
     TextSize,
 }
 
@@ -303,8 +313,8 @@ struct Known {
     reasons: Vec<Reason>,
 }
 
-/// The math font and the text fonts, each in two readings, the module's and one that gives each
-/// glyph's ink.
+/// The math font, the text fonts and the fallback font, each in two readings, the module's and
+/// one that gives each glyph's ink.
 struct Fonts {
     math: MathFont,
     math_face: Face,
@@ -339,14 +349,41 @@ impl Fonts {
     }
 
     /// Lays out `formula` at `point_size`, with its text in STIX Two Text at [`TEXT_SCALE`] of that
-    /// size.
+    /// size and the fallback font after it.
     fn lay_out(&self, formula: &Formula, point_size: f32) -> Result<FormulaLayout, Error> {
-        let text: Vec<FontInstance> = self
-            .text
-            .iter()
-            .map(|face| FontInstance::with_point_size(face.font.clone(), point_size * TEXT_SCALE))
-            .collect();
-        self.math.lay_out(formula, point_size, &text, TEXT_FONTS)
+        let mut provider = LastFont(
+            self.text
+                .iter()
+                .map(|face| {
+                    FontInstance::with_point_size(face.font.clone(), point_size * TEXT_SCALE)
+                })
+                .collect(),
+        );
+        self.math.lay_out_with_fallback(
+            formula,
+            point_size,
+            &mut provider,
+            &FallbackCache::new(),
+            TEXT_FONTS,
+            None,
+        )
+    }
+}
+
+/// A provider whose fallback font for every cluster is the last of its fonts.
+struct LastFont(Vec<FontInstance>);
+
+impl FallbackProvider for LastFont {
+    fn fonts(&self) -> &[FontInstance] {
+        &self.0
+    }
+
+    fn fallback_font(&mut self, _: u16, _: Option<&str>, _: &str) -> Option<u16> {
+        u16::try_from(self.0.len().checked_sub(1)?).ok()
+    }
+
+    fn cascade_font(&mut self, _: u16, _: Option<&str>, _: usize) -> Option<u16> {
+        None
     }
 }
 
@@ -388,17 +425,16 @@ fn read(name: &str) -> Result<String, String> {
     fs::read_to_string(path).map_err(|error| format!("{name}: {error}"))
 }
 
-/// Returns the path of a face of STIX Two, such as `Math-Regular`, which `make math-font`
-/// downloads.
-fn font_path(face: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
-        "../../.build/math/stixfonts-v2.13b171/STIXTwo{face}.otf"
-    ))
+/// Returns the path of a font file that `make math-font` downloads, such as [`MATH_FONT`].
+fn font_path(file: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.build/math")
+        .join(file)
 }
 
-/// Reads the file of a face of STIX Two, such as `Math-Regular`.
-fn font_file(face: &str) -> Result<Vec<u8>, String> {
-    let path = font_path(face);
+/// Reads a font file that `make math-font` downloads, such as [`MATH_FONT`].
+fn font_file(file: &str) -> Result<Vec<u8>, String> {
+    let path = font_path(file);
     fs::read(&path).map_err(|error| {
         format!(
             "{} cannot be read, so run make math-font to download it: {error}",
@@ -422,9 +458,9 @@ fn tables(font: &FontRef<'_>) -> HashMap<[u8; 4], TableData> {
         .collect()
 }
 
-/// Reads a face of STIX Two, such as `Math-Regular`.
-fn face(name: &str) -> Result<Face, String> {
-    let bytes = font_file(name)?;
+/// Reads a font file that `make math-font` downloads, such as [`MATH_FONT`].
+fn face(file: &str) -> Result<Face, String> {
+    let bytes = font_file(file)?;
     let font = FontRef::new(&bytes).map_err(|error| error.to_string())?;
     let tables = tables(&font);
     let units_per_em = f64::from(
@@ -438,27 +474,27 @@ fn face(name: &str) -> Result<Face, String> {
     Ok(Face {
         font: Font::from_tables(move |tag| tables.get(&tag).cloned())
             .map_err(|error| error.to_string())?,
-        model: model::Font::new(bytes, 0).ok_or(format!("STIX Two {name} cannot be read"))?,
+        model: model::Font::new(bytes, 0).ok_or(format!("{file} cannot be read"))?,
         units_per_em,
         ascent,
         descent,
     })
 }
 
-/// Reads STIX Two Math and the faces of STIX Two Text.
+/// Reads STIX Two Math, the faces of STIX Two Text and the fallback font.
 fn fonts() -> Result<Fonts, String> {
-    let bytes = font_file("Math-Regular")?;
+    let bytes = font_file(MATH_FONT)?;
     let font = FontRef::new(&bytes).map_err(|error| error.to_string())?;
     let radical_signs = radical_signs(&font)?;
     let vertical_parts = parts(&font, StretchAxis::Vertical)?;
     let horizontal_parts = parts(&font, StretchAxis::Horizontal)?;
-    let math_face = face("Math-Regular")?;
+    let math_face = face(MATH_FONT)?;
     Ok(Fonts {
         math: MathFont::try_from(math_face.font.clone()).map_err(|error| error.to_string())?,
         math_face,
-        text: TEXT_FACES
+        text: TEXT_FILES
             .iter()
-            .map(|name| face(&format!("Text-{name}")))
+            .map(|file| face(file))
             .collect::<Result<_, _>>()?,
         radical_signs,
         vertical_parts,
@@ -976,7 +1012,7 @@ fn sbix(glyph: u16, glyph_count: u16, png: &[u8]) -> Vec<u8> {
 
 #[test]
 fn a_glyph_whose_image_core_text_cannot_draw_takes_the_ink_of_its_outline() -> Result<(), String> {
-    let bytes = font_file("Math-Regular")?;
+    let bytes = font_file(MATH_FONT)?;
     let font = FontRef::new(&bytes).map_err(|error| error.to_string())?;
     let glyph_count = font.maxp().map_err(|error| error.to_string())?.num_glyphs();
     let formula =
@@ -1270,23 +1306,6 @@ fn vertical_boxes_are_never_narrower_than_nothing() -> Result<(), String> {
     Ok(())
 }
 
-/// A provider whose fallback font for every cluster is the second of its fonts.
-struct SecondFont(Vec<FontInstance>);
-
-impl FallbackProvider for SecondFont {
-    fn fonts(&self) -> &[FontInstance] {
-        &self.0
-    }
-
-    fn fallback_font(&mut self, _: u16, _: Option<&str>, _: &str) -> Option<u16> {
-        Some(1)
-    }
-
-    fn cascade_font(&mut self, _: u16, _: Option<&str>, _: usize) -> Option<u16> {
-        None
-    }
-}
-
 #[test]
 fn a_mark_that_starts_bold_text_takes_the_font_of_its_letter() -> Result<(), String> {
     let fonts = fonts()?;
@@ -1341,7 +1360,7 @@ fn right_to_left_text_keeps_its_glyphs_in_the_order_of_its_styles() -> Result<()
 fn text_in_a_script_falls_back_at_the_script_size() -> Result<(), String> {
     let fonts = fonts()?;
     let regular = fonts.text.first().ok_or("STIX Two Text is missing")?;
-    let mut provider = SecondFont(vec![
+    let mut provider = LastFont(vec![
         FontInstance::with_point_size(regular.font.clone(), 9.0),
         FontInstance::with_point_size(fonts.math_face.font.clone(), 9.0),
     ]);

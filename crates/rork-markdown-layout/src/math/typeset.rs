@@ -626,7 +626,7 @@ impl Typesetter<'_> {
         feature: Option<Feature>,
     ) -> Result<MathBox, Error> {
         let mut character = self.text(text, &[(0, source)], size, feature, false)?;
-        if let [placed] = character.glyphs.as_slice()
+        if let Some(placed) = character.math_glyph()
             && placed.x != 0.0
             && text.chars().next().is_some_and(is_combining_mark)
         {
@@ -795,11 +795,104 @@ impl Typesetter<'_> {
     /// item's range of the formula's source, in increasing order. Each glyph takes the ranges of
     /// every item that its cluster covers. The box's italic correction is that of its last glyph.
     ///
+    /// Each stretch of clusters that the math font has no glyph for sets in the text font instead,
+    /// as [`Self::fallback_text`] describes, and its glyphs take the ranges of every item that
+    /// the stretch covers. The math font shapes the text on either side of it on its own.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Text`] when the text fonts cannot lay out such a stretch, and
+    /// [`Error::Unsupported`] with the stretch's ranges when it holds a character that ends a
+    /// line.
+    fn text(
+        &mut self,
+        text: &str,
+        sources: &[(usize, Range<usize>)],
+        size: MathSize,
+        feature: Option<Feature>,
+        error: bool,
+    ) -> Result<MathBox, Error> {
+        let missing = self.missing_stretches(text, size, feature)?;
+        if missing.is_empty() {
+            return self.font_text(text, sources, size, feature, error);
+        }
+        let mut parts = Vec::with_capacity(2 * missing.len() + 1);
+        let mut start = 0;
+        for stretch in missing {
+            if start < stretch.start {
+                parts.push((start..stretch.start, false));
+            }
+            start = stretch.end;
+            parts.push((stretch, true));
+        }
+        if start < text.len() {
+            parts.push((start..text.len(), false));
+        }
+        let mut row = MathBox::default();
+        for (range, missing) in parts {
+            let part = text.get(range.clone()).unwrap_or_default();
+            let part_sources = stretch_sources(sources, &range);
+            let part = if missing {
+                let source = match part_sources.as_slice() {
+                    [(_, first), .., (_, last)] => first.start..last.end,
+                    [(_, only)] => only.clone(),
+                    [] => Range::default(),
+                };
+                self.fallback_text(part, &source, size, error)?
+            } else {
+                self.font_text(part, &part_sources, size, feature, error)?
+            };
+            row.italic_correction = part.italic_correction;
+            row.append(part);
+        }
+        Ok(row)
+    }
+
+    /// Returns the stretches of `text`, in increasing order, whose clusters the math font shapes
+    /// at `size` and with `feature` to the missing glyph, glyph 0, after charging the glyphs of
+    /// those clusters against the formula's bound, because the formula drops them.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::TooLarge`] when those glyphs pass the bound.
+    fn missing_stretches(
+        &mut self,
+        text: &str,
+        size: MathSize,
+        feature: Option<Feature>,
+    ) -> Result<Vec<Range<usize>>, Error> {
+        let glyphs = &self.shaped_text(text, size, feature)?.glyphs;
+        let mut stretches: Vec<Range<usize>> = Vec::new();
+        let mut dropped = 0;
+        let mut start = 0;
+        while let Some(first) = glyphs.get(start) {
+            let cluster = first.cluster;
+            let end = glyphs[start..]
+                .iter()
+                .position(|glyph| glyph.cluster != cluster)
+                .map_or(glyphs.len(), |offset| start + offset);
+            let cluster_end = glyphs.get(end).map_or(text.len(), |glyph| glyph.cluster);
+            if glyphs[start..end].iter().any(|glyph| glyph.id == 0) {
+                dropped += end - start;
+                match stretches.last_mut() {
+                    Some(last) if last.end == cluster => last.end = cluster_end,
+                    _ => stretches.push(cluster..cluster_end),
+                }
+            }
+            start = end;
+        }
+        self.produce(dropped)?;
+        Ok(stretches)
+    }
+
+    /// Shapes `text` with the math font as [`Self::text`] does, for text whose characters the
+    /// math font has glyphs for.
+    ///
     /// # Errors
     ///
     /// Returns [`Error::Unsupported`] with the item's range when the math font has no glyph for
-    /// one of the item's characters, because fallback to other fonts comes in a later step.
-    fn text(
+    /// one of the item's characters.
+    fn font_text(
         &mut self,
         text: &str,
         sources: &[(usize, Range<usize>)],
@@ -997,6 +1090,25 @@ impl Typesetter<'_> {
     fn mu(&self, mu: u8, style: MathStyle) -> f64 {
         f64::from(mu) * self.points(style.size()) / 18.0
     }
+}
+
+/// Returns the items of `sources`, as [`Typesetter::text`] takes them, whose characters overlap
+/// `stretch` of the text, with their offsets from the start of the stretch.
+fn stretch_sources(
+    sources: &[(usize, Range<usize>)],
+    stretch: &Range<usize>,
+) -> Vec<(usize, Range<usize>)> {
+    let ends = sources
+        .iter()
+        .skip(1)
+        .map(|(offset, _)| *offset)
+        .chain([usize::MAX]);
+    sources
+        .iter()
+        .zip(ends)
+        .filter(|((offset, _), end)| *offset < stretch.end && *end > stretch.start)
+        .map(|((offset, range), _)| (offset.saturating_sub(stretch.start), range.clone()))
+        .collect()
 }
 
 /// Returns the style of the scripts of an atom in `style`.

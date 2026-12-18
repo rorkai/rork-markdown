@@ -1,14 +1,16 @@
 //! Measures where a browser draws the glyphs of formulas that the math crate writes as MathML, as
 //! `make math-references` does.
 //!
-//! The run serves one page, the math font and the faces of the text font from a local HTTP
-//! server, starts the browser on the page and waits for the page to send back its measurements.
+//! The run serves one page, the math font, the faces of the text font and the fallback font from a
+//! local HTTP server, starts the browser on the page and waits for the page to send back its
+//! measurements.
 //! The page renders each formula with the math font at 1,000 points, so a layout unit of the
 //! browser is far below the precision that the file keeps. A display formula renders inline in
 //! display style, which leaves its baseline on the line of a marker that measures it. The text of
 //! each `mtext` outside an `merror` sits in a `span` in the text font at nine tenths of the size
 //! of the `mtext`, so it takes the size of the paragraph's text scaled down in a script as the
-//! math font is, as the math module sets it.
+//! math font is, as the math module sets it. A character that the math font lacks falls back to
+//! the text font and then to the fallback font, as the math module's fallback does.
 //!
 //! The file that the run writes starts with the browser's user agent. Each formula follows as its
 //! line of the formula list, then a `box` line with the width, height and depth of the `math`
@@ -52,7 +54,7 @@ use read_fonts::tables::math::MathConstant;
 use read_fonts::{FontRef, TableProvider as _};
 use rork_markdown_math::{Formula, Mode};
 
-use crate::math_font::{TEXT_FONT_OPTIONS, TEXT_SCALE};
+use crate::math_font::{FALLBACK_FONT_OPTION, TEXT_FONT_OPTIONS, TEXT_SCALE};
 
 /// How long the browser has to load the page and send its measurements.
 const TIMEOUT: Duration = Duration::from_secs(120);
@@ -270,7 +272,7 @@ for (const token of document.querySelectorAll(':not(merror) > mtext')) {
 }
 Promise.all(
   ['1em PinnedMath', '1em PinnedText', 'bold 1em PinnedText', 'italic 1em PinnedText',
-    'bold italic 1em PinnedText'].map((font) => document.fonts.load(font)),
+    'bold italic 1em PinnedText', '1em PinnedFallback'].map((font) => document.fonts.load(font)),
 )
   .then(() => document.fonts.ready)
   .then(measure)
@@ -289,6 +291,7 @@ pub fn run(options: &HashMap<String, String>, arguments: &[String]) -> Result<u8
     };
     let text_fonts = TEXT_FONT_OPTIONS
         .iter()
+        .chain([&FALLBACK_FONT_OPTION])
         .map(|option| {
             let path = options.get(*option).unwrap_or(font);
             fs::read(path).map_err(|error| format!("{path} cannot be read: {error}"))
@@ -341,9 +344,11 @@ fn page(formulas: &[(&str, Mode, &str)], constants: &str) -> Result<String, Stri
         "@font-face{font-family:PinnedText;font-weight:bold;src:url(/text-1.otf)}",
         "@font-face{font-family:PinnedText;font-style:italic;src:url(/text-2.otf)}",
         "@font-face{font-family:PinnedText;font-weight:bold;font-style:italic;src:url(/text-3.otf)}",
+        "@font-face{font-family:PinnedFallback;src:url(/text-4.otf)}",
         "body{margin:0;font:1000pt/1.5 PinnedMath}p{margin:0;white-space:nowrap}",
-        "math{font-family:PinnedMath}merror{border:none}.baseline{display:inline-block;width:0;height:0}",
-        ":not(merror)>mtext{font-family:PinnedText}",
+        "math{font-family:PinnedMath,PinnedText,PinnedFallback}merror{border:none}",
+        ".baseline{display:inline-block;width:0;height:0}",
+        ":not(merror)>mtext{font-family:PinnedText,PinnedFallback}",
     ));
     write!(
         page,
@@ -539,7 +544,8 @@ fn answer(
     Ok(result)
 }
 
-/// Returns the face of the text font that `path` asks for, such as `/text-1.otf` for the second.
+/// Returns the face of the text font that `path` asks for, such as `/text-1.otf` for the second,
+/// or the fallback font after the faces.
 fn text_face<'f>(path: &str, text_fonts: &'f [Vec<u8>]) -> Option<&'f [u8]> {
     let index: usize = path
         .strip_prefix("/text-")?

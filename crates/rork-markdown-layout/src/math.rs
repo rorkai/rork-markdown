@@ -100,6 +100,13 @@
 //! dollar signs, sets in text style, or in the style of the text when that is smaller, as
 //! amsmath's `\text` starts a formula of its own at the size of its text.
 //!
+//! A character that the math font lacks sets in the regular font that [`TextFonts`] names, and a
+//! cluster that this font cannot show either takes the font that fallback gives it, as a browser
+//! falls back from the math font for the characters of a token element. It sits at the math
+//! font's point size in its style, as such a token does, and the math font shapes the characters
+//! on either side of it apart from it. Its box is as tall and as deep as its ink, it has no italic
+//! correction, and an accent over it attaches at its middle.
+//!
 //! [`MathFont::lay_out`] returns [`Error::Unsupported`] for a formula that holds something that
 //! the module does not typeset yet.
 //!
@@ -107,7 +114,8 @@
 //!   glyph, as STIX Two Math cannot grow the equals sign of `\xlongequal{n}`
 //! - Tags
 //! - Text that holds a character that ends a line, such as U+2028
-//! - A character that the math font lacks, which needs fallback to other fonts
+//! - A delimiter, a radical sign or an accent that the math font lacks, because its place in the
+//!   formula comes from the `MATH` table's entries for its glyph
 
 mod boxes;
 mod parameters;
@@ -191,7 +199,8 @@ pub enum GlyphFont {
     Math,
     /// The font instance at this index of the fonts that set the formula's text, which
     /// [`MathFont::lay_out`] takes or the provider of [`MathFont::lay_out_with_fallback`] holds.
-    /// The glyph's point size is smaller than the instance's in a script.
+    /// The glyph's point size can differ from the instance's, because the text of a script is
+    /// smaller and a character that the math font lacks sets at the math font's size.
     Text(u16),
 }
 
@@ -254,9 +263,9 @@ pub enum Error {
     /// and those that the typesetter tries and drops, such as an accent's mark that the font
     /// cannot grow.
     TooLarge,
-    /// The text fonts could not lay out the formula's text, as
-    /// [`Typesetter::lay_out`](crate::typesetter::Typesetter::lay_out) describes, such as when
-    /// [`TextFonts`] names a font that is missing.
+    /// The text fonts could not lay out the formula's text or a character that the math font
+    /// lacks, as [`Typesetter::lay_out`](crate::typesetter::Typesetter::lay_out) describes, such
+    /// as when [`TextFonts`] names a font that is missing.
     Text(typesetter::Error),
 }
 
@@ -318,7 +327,8 @@ impl TryFrom<Font> for MathFont {
 
 impl MathFont {
     /// Typesets `formula` with its text style at `point_size`, which is the size of display and
-    /// text style, and sets its text with the fonts among `fonts` that `text` names.
+    /// text style, and sets its text and the characters that the math font lacks with the fonts
+    /// among `fonts` that `text` names.
     ///
     /// A display formula starts in display style and an inline one in text style. An empty
     /// formula gives an empty box. Each character of the formula's text keeps the font that
@@ -332,7 +342,8 @@ impl MathFont {
     /// [`Error::Unsupported`] when the formula holds an item that this module does not typeset
     /// yet, [`Error::Shaping`] when the math font cannot shape one of its characters,
     /// [`Error::TooLarge`] when typesetting would produce more than 65,536 boxes, glyphs and
-    /// rules, and [`Error::Text`] when the text fonts cannot lay out the formula's text.
+    /// rules, and [`Error::Text`] when the text fonts cannot lay out the formula's text or a
+    /// character that the math font lacks.
     pub fn lay_out(
         &self,
         formula: &Formula,
@@ -349,8 +360,9 @@ impl MathFont {
         self.lay_out_text(formula, point_size, fallback, text)
     }
 
-    /// Typesets `formula` as [`Self::lay_out`] does, but gives each grapheme cluster of its text
-    /// that the font of its style cannot show a font that `provider` picks, as
+    /// Typesets `formula` as [`Self::lay_out`] does, but gives each grapheme cluster of its text,
+    /// and of the characters that the math font lacks, that the text font cannot show a font
+    /// that `provider` picks, as
     /// [`Typesetter::lay_out_with_fallback`](crate::typesetter::Typesetter::lay_out_with_fallback)
     /// does for a paragraph with `cache`. `language` is the paragraph's language as a BCP 47 tag,
     /// such as `"ja"`, or `None` when it is not known, which fallback gives to `provider`.

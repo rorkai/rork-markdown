@@ -54,7 +54,7 @@ impl Typesetter<'_> {
         fit: Fit,
         style: MathStyle,
     ) -> Result<MathBox, Error> {
-        let [placed] = character.glyphs.as_slice() else {
+        let Some(placed) = character.math_glyph() else {
             return Ok(character);
         };
         let Some(construction) = self.font.construction(placed.glyph.id, axis) else {

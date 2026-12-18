@@ -270,3 +270,11 @@ $\text{Привет, мир}$
 $\text{a~b\quad c}$
 $\text{one \foo two}$
 $x^{y^{\mathrm{max}}}$
+$Ա + Բ = Գ$
+$x^{Ա} + y_{Բ}$
+$\frac{Ա}{Բ}$
+$\operatorname{sinԱ} x$
+$\hat{Ա}$
+$\sqrt{Ա}$
+$\text{Ա and x}$
+$\Ա + x$
