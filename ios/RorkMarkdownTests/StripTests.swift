@@ -630,11 +630,19 @@ struct StripTests {
         #expect(hosted.tileCount == 0)
     }
 
-    @Test("A strip at a scale that is not finite fails instead of trapping")
-    func stripAtAnInfiniteScaleFails() async throws {
+    @Test(
+        "A strip at a scale or size that no texture holds fails instead of trapping",
+        arguments: [
+            (100, 128, CGFloat.infinity),
+            (100, CGFloat.greatestFiniteMagnitude, 1),
+            (-CGFloat.infinity, 128, 3),
+        ] as [(CGFloat, CGFloat, CGFloat)]
+    )
+    func stripThatNoTextureHoldsFails(width: CGFloat, height: CGFloat, scale: CGFloat) async throws
+    {
         try await loadStripRenderer()
         let image = await StripRenderer.shared?.render(
-            emptyStrip(width: 100, height: 128, scale: .infinity)
+            emptyStrip(width: width, height: height, scale: scale)
         )
         #expect(image == nil)
     }

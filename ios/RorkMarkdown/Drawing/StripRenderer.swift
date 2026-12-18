@@ -101,8 +101,8 @@ package final class StripRenderer {
     /// How far a strip reaches past a side of the view when ink crosses that side, in points.
     package nonisolated static let horizontalMargin: CGFloat = 64
 
-    /// The widest texture in pixels that Metal creates on every device that the package
-    /// supports, which the simulator's limit sets.
+    /// The longest side in pixels of a texture that Metal creates on every device that the
+    /// package supports, which the simulator's limit sets.
     package nonisolated static let maximumPixelWidth: CGFloat = 8_192
 
     /// Returns whether strips can draw a view.
@@ -180,11 +180,11 @@ package final class StripRenderer {
     ///
     /// - Parameter content: What the strip draws.
     /// - Returns: The strip, or `nil` if the content's scale is not one that the glyph renderer
-    ///   draws, its width does not fit a texture, its height is not finite, the strip has no
-    ///   pixels, or Metal could not create its texture, encode all that it draws or finish it.
+    ///   draws, its size in pixels is not one that fits a texture, or Metal could not create its
+    ///   texture, encode all that it draws or finish it.
     package func render(_ content: StripContent) async -> StripImage? {
         let scale = content.scale
-        guard Self.draws(width: content.width, scale: scale), content.height.isFinite else {
+        guard GlyphRenderer.draws(atScale: scale) else {
             return nil
         }
         let ink = glyphRenderer.horizontalInkExtent(
@@ -194,10 +194,14 @@ package final class StripRenderer {
         )
         let left = (ink?.lowerBound ?? 0) < 0 ? Self.horizontalMargin : 0
         let right = (ink?.upperBound ?? 0) > content.width ? Self.horizontalMargin : 0
-        let pixelWidth = Int(((content.width + left + right) * scale).rounded(.up))
-        let pixelHeight = Int((content.height * scale).rounded(.up))
-        guard pixelWidth > 0, pixelHeight > 0,
-            let (surface, texture, bytes) = makeTarget(width: pixelWidth, height: pixelHeight),
+        let pixelWidth = ((content.width + left + right) * scale).rounded(.up)
+        let pixelHeight = (content.height * scale).rounded(.up)
+        guard pixelWidth > 0, pixelWidth <= Self.maximumPixelWidth, pixelHeight > 0,
+            pixelHeight <= Self.maximumPixelWidth,
+            let (surface, texture, bytes) = makeTarget(
+                width: Int(pixelWidth),
+                height: Int(pixelHeight)
+            ),
             let commandBuffer = commandQueue.makeCommandBuffer()
         else {
             return nil
@@ -226,8 +230,8 @@ package final class StripRenderer {
             frame: CGRect(
                 x: -left,
                 y: 0,
-                width: CGFloat(pixelWidth) / scale,
-                height: CGFloat(pixelHeight) / scale
+                width: pixelWidth / scale,
+                height: pixelHeight / scale
             ),
             bytes: bytes,
             serial: serial,
