@@ -1438,16 +1438,20 @@ fn a_line_that_no_break_opportunity_fits_ends_after_a_no_break_space()
 }
 
 #[test]
-fn a_no_break_space_after_a_soft_hyphen_counts_only_when_its_own_glyphs_fit()
+fn a_no_break_space_after_a_soft_hyphen_counts_when_its_own_glyphs_fit()
 -> Result<(), Box<dyn std::error::Error>> {
     let text = format!("a\u{A0}{}\u{AD}a\u{A0}a", "a".repeat(18));
-    let fonts = [
-        TestFont::new(&[("a\u{A0}", 500), ("", 600), ("\u{2010}", 1000)])
-            .table(*b"GSUB", backtracking(1, 1, 2))
-            .instance()?,
-    ];
-    let groups = laid_out(&text, &one_run(&text), &fonts, &width(124.0))?;
-    assert_eq!(line_ranges(&groups)[0], (0, 2));
+    for ((first, replacement), line_width, line) in
+        [((500, 600), 124.0, (0, 2)), ((600, 500), 106.0, (0, 21))]
+    {
+        let fonts = [
+            TestFont::new(&[("a\u{A0}", first), ("", replacement), ("\u{2010}", 1000)])
+                .table(*b"GSUB", backtracking(1, 1, 2))
+                .instance()?,
+        ];
+        let groups = laid_out(&text, &one_run(&text), &fonts, &width(line_width))?;
+        assert_eq!(line_ranges(&groups)[0], line);
+    }
     Ok(())
 }
 

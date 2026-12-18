@@ -2697,11 +2697,12 @@ impl Typesetter {
     /// The search first checks the ends past `hyphen_break` that [`Self::no_break_space_ends`]
     /// holds, in order, until [`Scan`] ends it or one measures as fitting. That end settles the
     /// result when its width is exact or [`Self::fits_by_own_glyphs`] confirms it, and otherwise
-    /// neither it nor any later end counts. Only then does it check the ends before
-    /// `hyphen_break`, so that a line that breaks between grapheme clusters does not check them
-    /// all. The search takes where the content ends before each end from those records, and reads
-    /// the grapheme cluster that the line starts inside, if any, once, so that a line does not
-    /// read its text again.
+    /// neither it nor any later end counts. When none measures as fitting, the ends that measured
+    /// too wide are checked as [`Self::last_fitting`] checks them. Only then does the search check
+    /// the ends before `hyphen_break`, so that a line that breaks between grapheme clusters does
+    /// not check them all. It takes where the content ends before each end from those records, and
+    /// reads the grapheme cluster that the line starts inside, if any, once, so that a line does
+    /// not read its text again.
     fn after_no_break_space(
         &mut self,
         text: &str,
@@ -2748,10 +2749,15 @@ impl Typesetter {
                     self.candidates.clear();
                     return Ok(None);
                 }
+                if measured.is_some() {
+                    self.candidates.pop();
+                }
                 break;
             }
         }
-        self.candidates.clear();
+        if self.last_fitting(text, fonts, start, width)?.is_some() {
+            return Ok(None);
+        }
         let mut scan = Scan::default();
         for index in first..hyphen {
             if scan.ended() {
