@@ -1718,7 +1718,7 @@ fn a_leading_mark_widens_its_line_by_its_own_overhang_wherever_shaping_puts_it()
     );
     let after_a_spacing_mark = [font()
         .outline(3, (-200, -100), (500, 700))
-        .table(*b"GDEF", base_glyph(3))
+        .table(*b"morx", empty_morx())
         .instance()?];
     assert_eq!(
         placements("\u{301}\u{31B}a", &after_a_spacing_mark)?,
@@ -1804,6 +1804,26 @@ fn a_mark_after_a_spacing_mark_keeps_its_advance_when_a_leading_mark_moves()
     assert_eq!(
         placements("\u{300}\u{F7F}\u{20DD}a", &fonts)?,
         [(13.0, vec![(1, 4.0), (2, 4.0), (3, 7.0), (4, 8.0)])]
+    );
+    assert_eq!(
+        placements("\u{300}\u{20DD}\u{F7F}\u{20DD}a", &fonts)?,
+        [(13.0, vec![(1, 4.0), (3, 4.0), (2, 4.0), (3, 7.0), (4, 8.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_mark_whose_glyph_is_a_base_keeps_its_advance_after_a_leading_mark()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [
+        TestFont::new(&[("\u{301}", 0), ("\u{300}", 200), ("a", 500)])
+            .outline(1, (-300, -100), (500, 700))
+            .table(*b"GDEF", base_glyph(2))
+            .instance()?,
+    ];
+    assert_eq!(
+        placements("\u{301}\u{300}\u{300}a", &fonts)?,
+        [(12.0, vec![(1, 3.0), (2, 3.0), (2, 5.0), (3, 7.0)])]
     );
     Ok(())
 }

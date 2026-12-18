@@ -15,7 +15,7 @@
 //! 27.0.1, observed from 2026-12-16 to 2026-12-17, apart from the placement under a font matrix,
 //! which [`FontMatrix`] dates.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::ops::Range;
 use std::str::FromStr;
@@ -282,13 +282,18 @@ impl std::error::Error for Error {}
 /// points, and the line is 12.61 points wide. The spacing mark U+1715 before U+1703 in Noto Sans
 /// Tagalog moves 5.44 points and keeps its advance of 3.33, so the line is 25.5 points wide. The
 /// cluster's glyphs after the mark keep their advances too, so U+0C00 and U+0C3E before U+0C15 in
-/// Telugu Sangam MN make a line 29.83 points wide. The exception is a later mark that Core Text
-/// stacks on the moved one, which has a combining class of 200 or more or of 1, encloses its base,
-/// or is a Hebrew point. The advance of that mark's glyph then counts toward the reach, so two
-/// horns before `a` in Lucida Grande make a line 12.05 points wide, and U+0338 and U+20D2 before
-/// `a` in Arial Unicode MS 20.98. TextKit 2 keeps that advance in Courier New Bold Italic,
-/// where U+0332 and U+0300 before `a` make a line 32.2 points wide, and the layout does not follow
-/// it there. Nor does it follow Core Text in Kailasa, which gives U+0F90 after U+0F7C no advance
+/// Telugu Sangam MN make a line 29.83 points wide.
+///
+/// The exception is a later mark that Core Text stacks on the moved one. Such a mark has a
+/// combining class of 200 or more or of 1, encloses its base, or is a Hebrew point. The advance of
+/// its glyph then counts toward the reach, so two horns before `a` in Lucida Grande make a line
+/// 12.05 points wide, and U+0338 and U+20D2 before `a` in Arial Unicode MS 20.98. Stacking ends at
+/// the first later spacing mark and at the first later mark whose glyph the font's `GDEF` table
+/// classes as a base, and from there on every mark keeps its advance. So U+0300, U+0F7F, U+20DD
+/// and `a` make a line 41.21 points wide in Arial Unicode MS, and U+0332 and U+0300 before `a` one
+/// 32.2 points wide in Courier New Bold Italic.
+///
+/// The layout does not follow Core Text in Kailasa, which gives U+0F90 after U+0F7C no advance
 /// where shaping gives it 8.62 points, so that line before U+0F40 is 17.6 points wide in TextKit 2
 /// and 26.22 in the layout. These widths are from macOS 27.0.1 (2026-12-17).
 ///
@@ -1118,21 +1123,25 @@ fn is_visible(font: &Font, character: char) -> bool {
 /// another mark, and the advances of the glyphs before it. The advance grows only by the part of
 /// that reach that the advances of some of the cluster's glyphs after the mark leave, as Core Text
 /// and TextKit 2 measure it. Those are the glyphs that [`nominal_glyphs`] gives each later
-/// character that [`is_stacked`] accepts, up to the first later spacing mark. The mark's own glyphs
-/// after its first count too, because Core Text draws the mark with one glyph where shaping
-/// decomposes it. Core Text draws the glyphs that count on the moved mark, so their advances go to
-/// the cluster's last glyph instead and the glyphs after them keep their place.
+/// character that [`is_stacked`] accepts, up to the first later character that [`keeps_advance`]
+/// accepts. The mark's own glyphs after its first count too, because Core Text draws the mark with
+/// one glyph where shaping decomposes it. Core Text draws the glyphs that count on the moved mark,
+/// so their advances go to the cluster's last glyph instead and the glyphs after them keep their
+/// place. The copies of a glyph in the cluster go to the characters in logical order, so a glyph
+/// that counts for one character and not for a later one counts only once.
 ///
-/// Core Text keeps the advance of a mark after such a spacing mark. In Arial Unicode MS at 17
-/// points, U+0300, U+0F7F, U+20DD and `a` make a line 41.21 points wide, and U+0300, U+0F7F,
-/// U+0483 and `a` one 31.59 points wide, while U+0300, U+0483, U+0F7F and `a` make one 25.92
-/// points wide (macOS 27.0.1, 2026-12-17).
+/// Core Text keeps the advance of a character that [`keeps_advance`] accepts and of every mark
+/// after it. In Arial Unicode MS at 17 points, U+0300, U+0F7F, U+20DD and `a` make a line 41.21
+/// points wide, and U+0300, U+0F7F, U+0483 and `a` one 31.59 points wide, while U+0300, U+0483,
+/// U+0F7F and `a` make one 25.92 points wide. In Georgia, whose `GDEF` table classes the glyph of
+/// U+0300 as a base, U+0323, U+0300, U+0300 and `a` make one 31.05 points wide, with the two grave
+/// accents 8.5 points apart (macOS 27.0.1, 2026-12-17).
 ///
-/// The font's substitutions can replace one of those glyphs. When the cluster lacks one, every
-/// glyph after the mark counts apart from those that [`nominal_glyphs`] gives the other later
-/// characters. That holds only while the cluster still holds each of their glyphs, because a
-/// replacement of one of them could not be told apart from the others. The characters that
-/// [`shaping_hides`] belong to neither group, because shaping does not keep their glyphs.
+/// The font's substitutions can replace one of those glyphs. When the cluster holds fewer copies
+/// of one than the characters need, every glyph after the mark that no character accounts for
+/// counts too. That holds only while the cluster holds every copy that the other later characters
+/// need, because a replacement of one of them could not be told apart from the others. The
+/// characters that [`shaping_hides`] need no glyphs, because shaping does not keep them.
 ///
 /// The mark is the character of `source`, the cluster's text, after the first `hidden` ones, which
 /// shaping hides and which are there because shaping folds them into the mark's cluster. Shaping
@@ -1225,27 +1234,39 @@ fn place_leading_mark(
         }
     }
     if let Some(measured) = overhang(instance, ink) {
-        let mut stacked: HashSet<u16> = nominal[hidden].iter().skip(1).copied().collect();
-        let mut kept = HashSet::new();
-        let mut after_spacing_mark = false;
+        let mut later: HashMap<u16, VecDeque<bool>> = HashMap::new();
+        for &glyph in nominal[hidden].iter().skip(1) {
+            later.entry(glyph).or_default().push_back(true);
+        }
+        let mut after_spacing = false;
         for (character, glyphs) in source.chars().zip(&nominal).skip(hidden + 1) {
             if shaping_hides(character) {
                 continue;
             }
-            if !after_spacing_mark && is_stacked(character) {
-                stacked.extend(glyphs.iter().copied());
-            } else {
-                kept.extend(glyphs.iter().copied());
+            let spacing = keeps_advance(&instance.font, character, glyphs);
+            let counts = !after_spacing && !spacing && is_stacked(character);
+            for &glyph in glyphs {
+                later.entry(glyph).or_default().push_back(counts);
             }
-            after_spacing_mark |= CodePointMapData::<GeneralCategory>::new().get(character)
-                == GeneralCategory::SpacingMark;
+            after_spacing |= spacing;
         }
-        let present: HashSet<u16> = cluster.iter().map(|glyph| glyph.id).collect();
-        let replaced = stacked.iter().any(|glyph| !present.contains(glyph))
-            && kept.iter().all(|glyph| present.contains(glyph));
+        let mut positions: Vec<usize> = (0..cluster.len())
+            .filter(|&position| position != index)
+            .collect();
+        if direction == WritingDirection::RightToLeft {
+            positions.reverse();
+        }
+        let mut counted = vec![None; cluster.len()];
+        for position in positions {
+            counted[position] = later
+                .get_mut(&cluster[position].id)
+                .and_then(VecDeque::pop_front);
+        }
+        let replaced = later.values().flatten().any(|&counts| counts)
+            && later.values().flatten().all(|&counts| counts);
         let mut after = 0.0;
-        for glyph in &mut cluster[index + 1..] {
-            if stacked.contains(&glyph.id) || (replaced && !kept.contains(&glyph.id)) {
+        for (glyph, counts) in cluster.iter_mut().zip(&counted).skip(index + 1) {
+            if counts.unwrap_or(replaced) {
                 after += glyph.x_advance;
                 glyph.x_advance = 0.0;
             }
@@ -1272,6 +1293,21 @@ fn leading_class(character: char) -> CanonicalCombiningClass {
         Decomposed::Expansion(first, _) | Decomposed::Singleton(first) => leading_class(first),
         Decomposed::Default => CodePointMapData::<CanonicalCombiningClass>::new().get(character),
     }
+}
+
+/// Returns whether Core Text keeps the advance of `character`, which [`nominal_glyphs`] maps to
+/// `glyphs`, after a mark that starts a line. That holds for a spacing mark and for a mark whose
+/// first glyph the `GDEF` table of `font` classes as a base glyph.
+fn keeps_advance(font: &Font, character: char, glyphs: &[u16]) -> bool {
+    CodePointMapData::<GeneralCategory>::new().get(character) == GeneralCategory::SpacingMark
+        || glyphs.first().is_some_and(|&glyph| {
+            font.model()
+                .tables()
+                .gdef()
+                .ok()
+                .and_then(|gdef| gdef.glyph_class_def()?.ok())
+                .is_some_and(|classes| classes.get(GlyphId::from(glyph)) == 1)
+        })
 }
 
 /// Returns whether Core Text stacks `character` on a mark before it in a cluster that starts a
