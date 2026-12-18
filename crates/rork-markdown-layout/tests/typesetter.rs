@@ -2326,10 +2326,20 @@ fn a_kern_table_gives_its_whole_kerning_to_the_first_glyph_of_a_pair()
             .table(*b"kern", legacy_kerning(2, 3, -200))
             .instance()?,
     ];
-    let text = "aV\u{301} a";
-    let placed = placements_in(text, &one_run(text), &fonts, &width(10.5))?;
-    let first = vec![(1, 0.0), (2, 5.0), (4, 11.0), (3, 10.0)];
-    assert_eq!(placed, [(10.0, first), (5.0, vec![(1, 0.0)])]);
+    let placed = |text: &str| placements_in(text, &one_run(text), &fonts, &width(10.5));
+    let first = vec![(1, 0.0), (2, 5.0), (3, 10.0)];
+    assert_eq!(placed("aV a")?, [(10.0, first), (5.0, vec![(1, 0.0)])]);
+    let first = vec![(1, 0.0), (2, 5.0), (3, 11.0), (3, 10.0)];
+    assert_eq!(
+        placed("aV\u{200B} a")?,
+        [(10.0, first), (5.0, vec![(1, 0.0)])]
+    );
+    let second = vec![(2, 0.0), (4, 6.0), (3, 5.0)];
+    let last = vec![(1, 0.0)];
+    assert_eq!(
+        placed("aV\u{301} a")?,
+        [(5.0, vec![(1, 0.0)]), (6.0, second), (5.0, last)]
+    );
     let fonts = [
         TestFont::new(&[("a", 500), ("i", 100), (" ", 250), ("b", 500)])
             .table(*b"kern", legacy_kerning(2, 4, -200))

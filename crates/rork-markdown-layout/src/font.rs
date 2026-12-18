@@ -652,29 +652,24 @@ impl Font {
             .as_ref()
     }
 
-    /// Whether HarfRust kerns this font in horizontal text with its `kern` or `kerx` table and
-    /// moves no glyph along the baseline otherwise, apart from marks, so that every glyph with an
-    /// advance that it moves so was moved by that kerning.
+    /// Whether every offset along the baseline that HarfRust gives a glyph with an advance in this
+    /// font comes from kerning in its `kern` or `kerx` table, so that the offset can move onto the
+    /// glyph before.
     ///
-    /// HarfRust kerns with such a table when the font's `GPOS` table has no `kern` feature. It also
-    /// uses a `kerx` table instead of `GPOS` when the font lacks a `GPOS` table or a `GSUB` table
-    /// that it applies, and it skips `GSUB` in a font with a `morx` or `mort` table (harfrust
-    /// 0.16.2, read 2026-12-18). A `GPOS` table that HarfRust applies may hold only the features
-    /// that attach marks, which are `mark`, `mkmk`, `abvm` and `blwm`, because a feature such as
-    /// `halt` or `dist` can move any glyph.
+    /// That holds when the font has such a table and either no `GPOS` table or one with no
+    /// features but those that attach marks, which are `mark`, `mkmk`, `abvm` and `blwm`. A
+    /// feature such as `halt` or `dist` can move any glyph, and HarfRust kerns with the `kern` or
+    /// `kerx` table only when the `GPOS` table has no `kern` feature (harfrust 0.16.2, read
+    /// 2026-12-18).
     pub(crate) fn offsets_only_from_kern_table(&self) -> bool {
         *self.kern_table_offsets.get_or_init(|| {
             let has = |tag: &[u8; 4]| self.tables.get(*tag).is_some();
-            let kerx = has(b"kerx");
-            if !kerx && !has(b"kern") {
+            if !has(b"kerx") && !has(b"kern") {
                 return false;
             }
             let Some(gpos) = self.tables.get(*b"GPOS") else {
                 return true;
             };
-            if kerx && (!has(b"GSUB") || has(b"morx") || has(b"mort")) {
-                return true;
-            }
             Gpos::read(FontData::new(gpos.as_ref()))
                 .and_then(|gpos| gpos.feature_list())
                 .is_ok_and(|list| {

@@ -12,7 +12,6 @@
 //! which [`FontMatrix`] dates.
 
 use std::fmt;
-use std::mem;
 use std::ops::Range;
 use std::str::FromStr;
 
@@ -527,7 +526,7 @@ pub fn shape(
         return appended;
     }
     if properties.direction == WritingDirection::LeftToRight
-        && !give_kerning_to_first_glyph(&instance.font, &mut glyphs[start..])
+        && !give_kerning_to_first_glyph(&instance.font, text, &mut glyphs[start..])
     {
         glyphs.truncate(start);
         return Err(Error::InvalidPointSize);
@@ -724,39 +723,53 @@ impl Placement {
 }
 
 /// Moves the part of each kerning adjustment that HarfRust gives the second glyph of a pair in
-/// left-to-right text, as an offset and the same change to its advance, onto the first glyph's
+/// left-to-right `text`, as an offset and the same change to its advance, onto the first glyph's
 /// advance, where Core Text puts the whole adjustment. Every glyph still draws where it did, so
 /// only a line that ends between the two glyphs measures differently, as in Core Text. Returns
 /// false when an advance or an offset stops being finite.
 ///
 /// The move happens only in a font where [`Font::offsets_only_from_kern_table`] holds, so that
-/// such an offset on a glyph with an advance comes from kerning. HarfRust skips marks when it
-/// kerns, and a mark shares the cluster of the glyph before it. The offset of a glyph that starts
-/// a cluster therefore moves onto the advance of the first glyph of the cluster before, and the
-/// glyphs after that one in its cluster keep their places.
-fn give_kerning_to_first_glyph(font: &Font, glyphs: &mut [ShapedGlyph]) -> bool {
-    let starts_kerned = |pair: &[ShapedGlyph]| {
-        pair[0].cluster != pair[1].cluster && pair[1].x_advance != 0.0 && pair[1].x_offset != 0.0
-    };
+/// such an offset on a glyph that starts a cluster comes from kerning. The first glyph of the pair
+/// is the one that starts the last cluster before that shaping does not hide, because HarfRust
+/// and Core Text both kern across a zero width space. When a mark follows that glyph in its
+/// cluster, the adjustment stays split, because Core Text does not kern across the mark. Times New
+/// Roman showed both on macOS 27.0.1 (2026-12-18), with U+200B and with U+0301 between V and a
+/// space.
+fn give_kerning_to_first_glyph(font: &Font, text: &str, glyphs: &mut [ShapedGlyph]) -> bool {
+    let kerned = |glyph: &ShapedGlyph| glyph.x_advance != 0.0 && glyph.x_offset != 0.0;
+    let starts_kerned =
+        |pair: &[ShapedGlyph]| pair[0].cluster != pair[1].cluster && kerned(&pair[1]);
     if !glyphs.windows(2).any(starts_kerned) || !font.offsets_only_from_kern_table() {
         return true;
     }
-    let mut cluster_start = 0;
-    for index in 1..glyphs.len() {
-        if glyphs[index].cluster == glyphs[index - 1].cluster {
-            continue;
+    let hidden = |glyph: &ShapedGlyph| {
+        usize::try_from(glyph.cluster)
+            .ok()
+            .and_then(|cluster| text.get(cluster..))
+            .and_then(|rest| rest.chars().next())
+            .is_some_and(shaping_hides)
+    };
+    let mut before: Option<Range<usize>> = None;
+    let mut start = 0;
+    while start < glyphs.len() {
+        let end = (start + 1..glyphs.len())
+            .find(|&end| glyphs[end].cluster != glyphs[start].cluster)
+            .unwrap_or(glyphs.len());
+        if let Some(first) = before.clone().filter(|before| before.len() == 1)
+            && kerned(&glyphs[start])
+        {
+            let shift = glyphs[start].x_offset;
+            glyphs[first.start].x_advance += shift;
+            for glyph in &mut glyphs[first.end..start] {
+                glyph.x_offset -= shift;
+            }
+            glyphs[start].x_advance -= shift;
+            glyphs[start].x_offset = 0.0;
         }
-        let first = mem::replace(&mut cluster_start, index);
-        if !starts_kerned(&glyphs[index - 1..=index]) {
-            continue;
+        if !hidden(&glyphs[start]) {
+            before = Some(start..end);
         }
-        let shift = glyphs[index].x_offset;
-        glyphs[first].x_advance += shift;
-        for glyph in &mut glyphs[first + 1..index] {
-            glyph.x_offset -= shift;
-        }
-        glyphs[index].x_advance -= shift;
-        glyphs[index].x_offset = 0.0;
+        start = end;
     }
     glyphs
         .iter()
