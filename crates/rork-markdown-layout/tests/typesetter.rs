@@ -1788,6 +1788,16 @@ fn a_leading_mark_widens_its_line_by_its_own_overhang_wherever_shaping_puts_it()
 #[test]
 fn a_mark_after_a_spacing_mark_keeps_its_advance_when_a_leading_mark_moves()
 -> Result<(), Box<dyn std::error::Error>> {
+    let digits = [TestFont::new(&[
+        ("\u{300}", 0),
+        ("\u{F7F}", 300),
+        ("\u{20DD}", 100),
+        ("1", 500),
+        ("\u{5B0}", 0),
+    ])
+    .outline(1, (-400, -100), (500, 700))
+    .table(*b"morx", empty_morx())
+    .instance()?];
     let fonts = [TestFont::new(&[
         ("\u{300}", 0),
         ("\u{F7F}", 300),
@@ -1808,6 +1818,13 @@ fn a_mark_after_a_spacing_mark_keeps_its_advance_when_a_leading_mark_moves()
     assert_eq!(
         placements("\u{300}\u{20DD}\u{F7F}\u{20DD}a", &fonts)?,
         [(13.0, vec![(1, 4.0), (3, 4.0), (2, 4.0), (3, 7.0), (4, 8.0)])]
+    );
+    assert_eq!(
+        placements("\u{300}\u{5B0}\u{20DD}\u{F7F}\u{20DD}1", &digits)?,
+        [(
+            13.0,
+            vec![(5, 4.0), (1, 4.0), (3, 4.0), (2, 4.0), (3, 7.0), (4, 8.0)]
+        )]
     );
     assert_eq!(
         placements("\u{202E}\u{300}\u{20DD}\u{F7F}\u{20DD}a\u{202C}", &fonts)?,
@@ -1844,6 +1861,10 @@ fn a_mark_whose_glyph_is_a_base_keeps_its_advance_after_a_leading_mark()
     assert_eq!(
         placements("\u{30F}\u{340}a", &decomposing)?,
         [(8.0, vec![(1, 3.0), (3, 3.0), (4, 3.0)])]
+    );
+    assert_eq!(
+        placements("\u{30F}\u{300}\u{340}a", &decomposing)?,
+        [(10.0, vec![(1, 3.0), (3, 3.0), (3, 5.0), (4, 5.0)])]
     );
     Ok(())
 }
