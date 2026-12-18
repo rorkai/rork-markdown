@@ -11,6 +11,12 @@
 //! UAX #14 has no opportunity, the analysis adds one that a line takes only when the tab's stop
 //! does not fit, as [`BreakOpportunity::before_tab`] tells.
 //!
+//! Every opportunity lies between grapheme clusters but one. A combining mark or a joiner right
+//! after a space shares the space's grapheme cluster, yet UAX #14 gives it the class of a letter
+//! and so lets a line break before it. TextKit 2 takes that opportunity and starts the next line
+//! with the mark on macOS 27.0.1 and on the iOS 26.5 and 27.2 simulators (2026-12-18), so the
+//! analysis keeps it.
+//!
 //! UAX #14 leaves the words of scripts such as Thai, Lao, Khmer and Myanmar to a dictionary, and
 //! gives their letters and marks the class SA. The analysis carries no dictionary, so two
 //! characters of the class SA have no opportunity between them, and such text breaks only where
@@ -402,6 +408,7 @@ impl Analyzer {
         let mut after_hangul_cluster = false;
         let mut after_complex_context = false;
         let mut after_tab = AfterTab::Other;
+        let mut after_space = false;
         let mut characters = paragraph.char_indices().peekable();
         let mut cluster_start = 0;
         let mut tab_cluster = None;
@@ -418,10 +425,12 @@ impl Analyzer {
             let resolved = resolved_class(character, class);
             let with_tab = after_tab != AfterTab::Other && resolved == LineBreak::CombiningMark;
             let joins_tab = with_tab || after_tab != AfterTab::Other && resolved == LineBreak::ZWJ;
+            let leaves_space =
+                after_space && matches!(resolved, LineBreak::CombiningMark | LineBreak::ZWJ);
             if start > 0 {
                 let kept_together =
                     after_hangul_cluster && hangul || after_complex_context && complex_context;
-                let wraps = grapheme_start
+                let wraps = (grapheme_start || leaves_space)
                     && (after_tab == AfterTab::Tab && breaks_after_tab(character, resolved)
                         || !(kept_together || with_tab)
                             && info.is_some_and(|info| info.is_soft_wrap_opportunity()));
@@ -432,6 +441,7 @@ impl Analyzer {
             }
             after_complex_context = complex_context;
             after_tab = after_tab.then(character, resolved);
+            after_space = character == ' ';
             let next = characters.peek().map(|&(_, next)| next);
             if ends_line(character, next) {
                 mandatory_at = Some(end);

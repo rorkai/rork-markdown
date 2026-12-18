@@ -787,6 +787,17 @@ fn a_word_wider_than_the_line_breaks_between_grapheme_clusters()
 }
 
 #[test]
+fn a_line_breaks_between_a_space_and_a_mark_after_it() -> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("ab ", 500), ("\u{301}\u{200D}", 0)]).instance()?];
+    let ranges = |text: &str| {
+        laid_out(text, &one_run(text), &fonts, &width(27.0)).map(|groups| line_ranges(&groups))
+    };
+    assert_eq!(ranges("ab ab \u{301}ab")?, [(0, 6), (6, 3)]);
+    assert_eq!(ranges("ab ab \u{200D}ab")?, [(0, 6), (6, 3)]);
+    Ok(())
+}
+
+#[test]
 fn the_spaces_after_a_word_broken_between_clusters_hang_on_its_last_line()
 -> Result<(), Box<dyn std::error::Error>> {
     let text = "ab cd";

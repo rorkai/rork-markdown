@@ -102,8 +102,14 @@ fn a_new_paragraph_replaces_the_previous_analysis() {
 }
 
 #[test]
-fn opportunities_and_level_runs_keep_grapheme_clusters_whole() {
-    assert_eq!(offsets("A \u{301}B"), Ok(vec![]));
+fn a_line_can_break_inside_a_grapheme_cluster_only_between_a_space_and_a_mark() {
+    assert_eq!(offsets("A \u{301}B"), Ok(vec![(2, false)]));
+    assert_eq!(offsets("A\u{301} B"), Ok(vec![(4, false)]));
+    assert_eq!(offsets("( \u{301}B"), Ok(vec![]));
+}
+
+#[test]
+fn level_runs_keep_grapheme_clusters_whole() {
     let number = analyzed("\u{600}1", None).expect("the text is short");
     assert_eq!(
         number.level_runs(),

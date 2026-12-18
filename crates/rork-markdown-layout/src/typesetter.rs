@@ -638,7 +638,10 @@ impl Typesetter {
         let mut soft_hyphen = false;
         for (index, character) in text.char_indices() {
             let offset = offset_of(index);
-            if self.analysis.is_grapheme_boundary(offset) {
+            let opportunity = opportunities
+                .get(self.content_ends.len())
+                .is_some_and(|opportunity| opportunity.offset == offset);
+            if opportunity || self.analysis.is_grapheme_boundary(offset) {
                 if !hanging {
                     content_end = offset;
                 }
