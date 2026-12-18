@@ -2613,7 +2613,7 @@ fn a_leading_mark_widens_its_line_by_its_own_overhang_wherever_shaping_puts_it()
     .instance()?];
     assert_eq!(
         placements("\u{344}\u{300}a", &decomposing)?,
-        [(10.0, vec![(2, 1.0), (3, 1.0), (4, 6.0), (5, 5.0)])]
+        [(10.0, vec![(2, 1.0), (3, 1.0), (4, 1.0), (5, 5.0)])]
     );
     Ok(())
 }
@@ -2647,19 +2647,23 @@ fn a_drawn_decomposition_reaches_as_far_under_a_slanted_font_matrix_as_upright()
 }
 
 #[test]
-fn the_glyphs_after_a_decomposed_mark_start_where_the_glyph_of_the_mark_reaches()
+fn the_glyphs_after_a_decomposed_mark_that_do_not_stack_start_where_the_glyph_of_the_mark_reaches()
 -> Result<(), Box<dyn std::error::Error>> {
-    let font = |advance| {
+    let font = |advance, base| {
         TestFont::new(&[("\u{340}", 0), ("\u{300}", advance), ("a", 500)])
             .outline(1, (-300, -100), (500, 700))
-            .table(*b"GDEF", base_glyph(3))
+            .table(*b"GDEF", base_glyph(base))
     };
     assert_eq!(
-        placements("\u{340}\u{300}a", &[font(200).instance()?])?,
-        [(8.0, vec![(2, 0.0), (2, 3.0), (3, 3.0)])]
+        placements("\u{340}\u{300}a", &[font(200, 2).instance()?])?,
+        [(10.0, vec![(2, 0.0), (2, 3.0), (3, 5.0)])]
     );
     assert_eq!(
-        placements("\u{340}\u{300}a", &[font(0).instance()?])?,
+        placements("\u{340}\u{300}a", &[font(200, 3).instance()?])?,
+        [(8.0, vec![(2, 0.0), (2, 0.0), (3, 3.0)])]
+    );
+    assert_eq!(
+        placements("\u{340}\u{300}a", &[font(0, 2).instance()?])?,
         [(8.0, vec![(2, 0.0), (2, 0.0), (3, 3.0)])]
     );
     Ok(())
@@ -2957,6 +2961,7 @@ fn a_leading_cluster_whose_later_marks_stack_with_advances_keeps_the_order_of_sh
     };
     assert_eq!(order("\u{323}\u{327}a", &opentype)?, [vec![1, 2, 6]]);
     assert_eq!(order("\u{323}\u{327}a", &morx)?, [vec![2, 1, 6]]);
+    assert_eq!(order("\u{323}\u{327}\u{34F}a", &morx)?, [vec![2, 1, 6]]);
     assert_eq!(order("\u{323}\u{31B}a", &morx)?, [vec![1, 3, 6]]);
     assert_eq!(order("\u{F18}\u{F71}a", &morx)?, [vec![4, 5, 6]]);
     Ok(())
@@ -3065,8 +3070,32 @@ fn a_glyph_that_substitutions_make_takes_no_place_of_a_hidden_character()
         placements("\u{6ED}\u{64B}\u{651}\u{6E7}\u{6DB}\u{200D}a", &modifiers)?,
         [(
             8.0,
-            vec![(8, 0.0), (9, 0.0), (4, 0.0), (1, 0.0), (5, 3.0), (6, 3.0)]
+            vec![(8, 0.0), (4, 0.0), (9, 0.0), (1, 0.0), (5, 3.0), (6, 3.0)]
         )]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_glyph_that_substitutions_make_goes_back_before_a_base_that_sorting_put_first()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[
+        ("\u{6DB}", 300),
+        ("\u{64B}", 0),
+        ("\u{651}", 0),
+        ("x", 0),
+        ("\u{300}", 0),
+        ("a", 500),
+        ("\u{6E3}", 0),
+    ])
+    .outline(5, (-300, -100), (500, 700))
+    .table(*b"GSUB", ligature(3, 2, 4))
+    .table(*b"GDEF", base_glyph(1))
+    .table(*b"GPOS", kerning(6, 6, -100))
+    .instance()?];
+    assert_eq!(
+        placements("\u{300}\u{64B}\u{651}\u{6DB}\u{6E3}a", &fonts)?,
+        [(11.0, vec![(5, 3.0), (4, 3.0), (1, 3.0), (7, 6.0), (6, 6.0)])]
     );
     Ok(())
 }
