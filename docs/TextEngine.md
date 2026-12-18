@@ -542,7 +542,7 @@ func collectionView(
 }
 ```
 
-Set each document's `layoutChangeHandler` to invalidate the row sizes. The handler runs on the main actor in the run-loop turn that changes the height, and UIKit lays out the collection view in the same UI update that draws the new text, so the row never shows a height other than its text's. A height change smaller than a pixel needs no invalidation.
+Set each document's `layoutChangeHandler` to invalidate the row sizes. The handler runs on the main actor in the run-loop turn that changes the height, and UIKit lays out the collection view in the same UI update that draws the new text, so the row never shows a height other than its text's. A change that leaves the height rounded up to whole pixels as it was needs no invalidation.
 
 ```swift
 document.layoutChangeHandler = { [weak collectionView] _ in

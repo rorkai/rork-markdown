@@ -24,9 +24,6 @@ public import CoreGraphics
     /// The theme and the layout style that the document lays out with.
     private var sharedStyle: SharedLayoutStyle
 
-    /// The text so far, including text that waits for a parse off the main thread.
-    private var currentText: String
-
     /// Whether ``finish()`` ended the text.
     public private(set) var isFinished = false
 
@@ -53,7 +50,6 @@ public import CoreGraphics
     public init(theme: MarkdownTheme, width: CGFloat, text: String = "") {
         sharedStyle = SharedLayoutStyle.of(theme)
         reply = ReplyDocument(width: width, style: sharedStyle.style)
-        currentText = text
         if !text.isEmpty {
             reply.update(text: text, isComplete: false)
         }
@@ -61,12 +57,12 @@ public import CoreGraphics
 
     /// The Markdown text so far.
     ///
-    /// Setting it starts a new text, which stays open until ``finish()``. If the new text starts
-    /// with the old one, the parser reads only what it adds.
+    /// Setting it starts a new text, which stays open until ``finish()``. If the old text was
+    /// still open and the new text starts with it, the parser reads only what it adds. After
+    /// ``finish()``, the parser reads the whole new text.
     public var text: String {
-        get { currentText }
+        get { reply.latestText }
         set {
-            currentText = newValue
             isFinished = false
             reply.update(text: newValue, isComplete: false)
         }
@@ -80,8 +76,7 @@ public import CoreGraphics
     /// - Parameter text: The text to add. Calling this after ``finish()`` is a programming error.
     public func append(_ text: String) {
         precondition(!isFinished, "MarkdownDocument takes no text after finish().")
-        currentText += text
-        reply.update(text: currentText, isComplete: false)
+        reply.append(text)
     }
 
     /// Ends the text, so the document shows what a parse of the whole text gives.
@@ -90,12 +85,13 @@ public import CoreGraphics
     /// the syntax means.
     public func finish() {
         isFinished = true
-        reply.update(text: currentText, isComplete: true)
+        reply.update(text: reply.latestText, isComplete: true)
     }
 
     /// The fonts, colors and spacing of the text.
     ///
-    /// A new theme lays the text out again only if a font or a metric changed.
+    /// Setting a theme equal to the current one does nothing. Any other theme lays the whole text
+    /// out again, a change of color included.
     public var theme: MarkdownTheme {
         get { sharedStyle.theme }
         set {
@@ -134,12 +130,13 @@ public import CoreGraphics
         reply.layout.isHeightEstimated
     }
 
-    /// Lays out on the main actor what a rectangle of the document still needs.
+    /// Lays out on the main actor the units in a rectangle of the document that still need it.
     ///
     /// Call it before a row first shows the document, with the part of the document that the row
     /// shows, so the row's first frame has text and its height is exact there. The rest of the
-    /// document lays out off the main thread. A first layout stops after a few milliseconds and
-    /// leaves the rest to that work, so one call cannot stall a frame.
+    /// document lays out off the main thread. The call lays out every unit in the rectangle, so
+    /// pass only the part that the row shows. While a long text parses off the main thread, the
+    /// call lays out nothing, and the row keeps the estimated height until the parse ends.
     ///
     /// - Parameter visibleRect: The rectangle in the document's coordinates that a row shows.
     public func layoutIfNeeded(for visibleRect: CGRect) {
@@ -173,4 +170,14 @@ public import CoreGraphics
 
     /// The height in points after the change, which ``MarkdownDocument/height`` returns.
     public var newHeight: CGFloat
+
+    /// Creates a change of a document's height, for example to test a change handler.
+    ///
+    /// - Parameters:
+    ///   - oldHeight: The height in points before the change.
+    ///   - newHeight: The height in points after the change.
+    public init(oldHeight: CGFloat, newHeight: CGFloat) {
+        self.oldHeight = oldHeight
+        self.newHeight = newHeight
+    }
 }
