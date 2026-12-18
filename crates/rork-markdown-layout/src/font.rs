@@ -134,8 +134,8 @@ pub struct Font {
     /// Whether the font has a table that [`Self::is_color_glyph`] reads, which its variations
     /// share.
     color_tables: Arc<OnceLock<bool>>,
-    /// Whether [`Self::kerns_with_kern_table`] holds, which its variations share.
-    kern_table_kerning: Arc<OnceLock<bool>>,
+    /// Whether [`Self::offsets_only_from_kern_table`] holds, which its variations share.
+    kern_table_offsets: Arc<OnceLock<bool>>,
     /// Whether the `head` table marks the font as a last-resort font.
     last_resort: bool,
 }
@@ -283,7 +283,7 @@ impl Font {
             ascii: 0,
             character_set: None,
             color_tables: Arc::default(),
-            kern_table_kerning: Arc::default(),
+            kern_table_offsets: Arc::default(),
             last_resort,
         };
         font.ascii = font.read_ascii();
@@ -595,7 +595,7 @@ impl Font {
             ascii: self.ascii,
             character_set: self.character_set.clone(),
             color_tables: Arc::clone(&self.color_tables),
-            kern_table_kerning: Arc::clone(&self.kern_table_kerning),
+            kern_table_offsets: Arc::clone(&self.kern_table_offsets),
             last_resort: self.last_resort,
         }
     }
@@ -652,14 +652,18 @@ impl Font {
             .as_ref()
     }
 
-    /// Whether HarfRust kerns this font in horizontal text with its `kern` or `kerx` table, as it
-    /// does when its `GPOS` table has no `kern` feature. It also uses a `kerx` table when the font
-    /// lacks a `GPOS` table or a `GSUB` table that it applies, and it skips `GSUB` in a font with a
-    /// `morx` or `mort` table (harfrust 0.16.2, read 2026-12-18). HarfRust puts part or all of
-    /// each such adjustment on the pair's second glyph, as an offset and the same change to its
-    /// advance.
-    pub(crate) fn kerns_with_kern_table(&self) -> bool {
-        *self.kern_table_kerning.get_or_init(|| {
+    /// Whether HarfRust kerns this font in horizontal text with its `kern` or `kerx` table and
+    /// moves no glyph along the baseline otherwise, apart from marks, so that every glyph with an
+    /// advance that it moves so was moved by that kerning.
+    ///
+    /// HarfRust kerns with such a table when the font's `GPOS` table has no `kern` feature. It also
+    /// uses a `kerx` table instead of `GPOS` when the font lacks a `GPOS` table or a `GSUB` table
+    /// that it applies, and it skips `GSUB` in a font with a `morx` or `mort` table (harfrust
+    /// 0.16.2, read 2026-12-18). A `GPOS` table that HarfRust applies may hold only the features
+    /// that attach marks, which are `mark`, `mkmk`, `abvm` and `blwm`, because a feature such as
+    /// `halt` or `dist` can move any glyph.
+    pub(crate) fn offsets_only_from_kern_table(&self) -> bool {
+        *self.kern_table_offsets.get_or_init(|| {
             let has = |tag: &[u8; 4]| self.tables.get(*tag).is_some();
             let kerx = has(b"kerx");
             if !kerx && !has(b"kern") {
@@ -674,10 +678,11 @@ impl Font {
             Gpos::read(FontData::new(gpos.as_ref()))
                 .and_then(|gpos| gpos.feature_list())
                 .is_ok_and(|list| {
-                    !list
-                        .feature_records()
-                        .iter()
-                        .any(|record| record.feature_tag() == Tag::new(b"kern"))
+                    list.feature_records().iter().all(|record| {
+                        [b"mark", b"mkmk", b"abvm", b"blwm"]
+                            .map(Tag::new)
+                            .contains(&record.feature_tag())
+                    })
                 })
         })
     }

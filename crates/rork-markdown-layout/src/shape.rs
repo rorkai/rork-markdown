@@ -12,6 +12,7 @@
 //! which [`FontMatrix`] dates.
 
 use std::fmt;
+use std::mem;
 use std::ops::Range;
 use std::str::FromStr;
 
@@ -525,8 +526,11 @@ pub fn shape(
         glyphs.truncate(start);
         return appended;
     }
-    if properties.direction == WritingDirection::LeftToRight {
-        give_kerning_to_first_glyph(&instance.font, &mut glyphs[start..]);
+    if properties.direction == WritingDirection::LeftToRight
+        && !give_kerning_to_first_glyph(&instance.font, &mut glyphs[start..])
+    {
+        glyphs.truncate(start);
+        return Err(Error::InvalidPointSize);
     }
     mark_inner_line_starts(
         &instance.font,
@@ -722,33 +726,41 @@ impl Placement {
 /// Moves the part of each kerning adjustment that HarfRust gives the second glyph of a pair in
 /// left-to-right text, as an offset and the same change to its advance, onto the first glyph's
 /// advance, where Core Text puts the whole adjustment. Every glyph still draws where it did, so
-/// only a line that ends between the two glyphs measures differently, as in Core Text.
+/// only a line that ends between the two glyphs measures differently, as in Core Text. Returns
+/// false when an advance or an offset stops being finite.
 ///
-/// HarfRust splits an adjustment so only when it kerns with a `kern` or `kerx` table, as
-/// [`Font::kerns_with_kern_table`] tells, and it skips marks, which have no advance. Any other
-/// glyph with an advance and an offset along the baseline in such a font got the offset from
-/// kerning.
-fn give_kerning_to_first_glyph(font: &Font, glyphs: &mut [ShapedGlyph]) {
-    let kerned = |glyph: &ShapedGlyph| glyph.x_advance != 0.0 && glyph.x_offset != 0.0;
-    if !glyphs.iter().skip(1).any(kerned) || !font.kerns_with_kern_table() {
-        return;
+/// The move happens only in a font where [`Font::offsets_only_from_kern_table`] holds, so that
+/// such an offset on a glyph with an advance comes from kerning. HarfRust skips marks when it
+/// kerns, and a mark shares the cluster of the glyph before it. The offset of a glyph that starts
+/// a cluster therefore moves onto the advance of the first glyph of the cluster before, and the
+/// glyphs after that one in its cluster keep their places.
+fn give_kerning_to_first_glyph(font: &Font, glyphs: &mut [ShapedGlyph]) -> bool {
+    let starts_kerned = |pair: &[ShapedGlyph]| {
+        pair[0].cluster != pair[1].cluster && pair[1].x_advance != 0.0 && pair[1].x_offset != 0.0
+    };
+    if !glyphs.windows(2).any(starts_kerned) || !font.offsets_only_from_kern_table() {
+        return true;
     }
-    let mut first: Option<usize> = None;
-    for index in 0..glyphs.len() {
-        if glyphs[index].x_advance == 0.0 {
+    let mut cluster_start = 0;
+    for index in 1..glyphs.len() {
+        if glyphs[index].cluster == glyphs[index - 1].cluster {
+            continue;
+        }
+        let first = mem::replace(&mut cluster_start, index);
+        if !starts_kerned(&glyphs[index - 1..=index]) {
             continue;
         }
         let shift = glyphs[index].x_offset;
-        if let Some(first) = first.filter(|_| shift != 0.0) {
-            glyphs[first].x_advance += shift;
-            for mark in &mut glyphs[first + 1..index] {
-                mark.x_offset -= shift;
-            }
-            glyphs[index].x_advance -= shift;
-            glyphs[index].x_offset = 0.0;
+        glyphs[first].x_advance += shift;
+        for glyph in &mut glyphs[first + 1..index] {
+            glyph.x_offset -= shift;
         }
-        first = Some(index);
+        glyphs[index].x_advance -= shift;
+        glyphs[index].x_offset = 0.0;
     }
+    glyphs
+        .iter()
+        .all(|glyph| glyph.x_advance.is_finite() && glyph.x_offset.is_finite())
 }
 
 /// Whether Core Text keeps a mark that starts a line in place when the mark is shaped with text

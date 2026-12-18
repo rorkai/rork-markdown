@@ -462,6 +462,20 @@ fn kerning_on_second(first: u16, second: u16, adjustment: i16) -> Vec<u8> {
     lookups(*b"kern", 2, &subtable)
 }
 
+/// Returns a `GPOS` table whose `dist` feature moves `glyph` by `adjustment` and adds as much to
+/// its advance wherever it stands, as `halt` does to an opening bracket.
+fn moving(glyph: u16, adjustment: i16) -> Vec<u8> {
+    let subtable = bytes(&[
+        &1_u16.to_be_bytes(),
+        &10_u16.to_be_bytes(),
+        &5_u16.to_be_bytes(),
+        &adjustment.to_be_bytes(),
+        &adjustment.to_be_bytes(),
+        &coverage(glyph),
+    ]);
+    lookups(*b"dist", 1, &subtable)
+}
+
 /// Returns a `kern` table of format 0 that adds `adjustment` between `first` and `second`, which
 /// shaping splits between the advance of `first` and the advance and offset of `second`.
 fn legacy_kerning(first: u16, second: u16, adjustment: i16) -> Vec<u8> {
@@ -2316,6 +2330,21 @@ fn a_kern_table_gives_its_whole_kerning_to_the_first_glyph_of_a_pair()
     let placed = placements_in(text, &one_run(text), &fonts, &width(10.5))?;
     let first = vec![(1, 0.0), (2, 5.0), (4, 11.0), (3, 10.0)];
     assert_eq!(placed, [(10.0, first), (5.0, vec![(1, 0.0)])]);
+    let fonts = [
+        TestFont::new(&[("a", 500), ("i", 100), (" ", 250), ("b", 500)])
+            .table(*b"kern", legacy_kerning(2, 4, -200))
+            .instance()?,
+    ];
+    let placed = placements_in("a ib", &one_run("a ib"), &fonts, &width(5.5))?;
+    let second = vec![(2, 0.0), (4, -1.0)];
+    assert_eq!(placed, [(5.0, vec![(1, 0.0), (3, 5.0)]), (4.0, second)]);
+    let fonts = [TestFont::new(&[("a", 500), ("-", 500), ("b", 500)])
+        .table(*b"kern", legacy_kerning(1, 1, -10))
+        .table(*b"GPOS", moving(3, -100))
+        .instance()?];
+    let placed = placements_in("a-b", &one_run("a-b"), &fonts, &width(9.5))?;
+    let second = vec![(2, 0.0), (3, 4.0)];
+    assert_eq!(placed, [(5.0, vec![(1, 0.0)]), (9.0, second)]);
     Ok(())
 }
 
