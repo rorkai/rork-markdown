@@ -536,6 +536,62 @@ fn an_instance_that_enlarges_small_emoji_tracks_and_rounds_its_advances() {
     assert_eq!(advances("d", 52.5, true), Ok(vec![32.0]));
 }
 
+/// Core Text draws the second person of `"\u{1FAF1}\u{1F3FB}\u{200D}\u{1FAF2}\u{1F3FE}"` at
+/// the first one's origin and gives the first no advance, where shaping offsets the second back
+/// over the first, as on macOS 27.0.1 (2026-12-18). Here `a` shapes into glyphs 1 and 2, and
+/// positioning draws glyph 2 back over glyph 1.
+#[test]
+fn an_instance_that_enlarges_small_emoji_draws_a_glyph_offset_back_over_its_cluster_at_its_origin()
+{
+    let multiple = bytes(&[
+        &1_u16.to_be_bytes(),
+        &14_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &8_u16.to_be_bytes(),
+        &2_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &2_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+    ]);
+    let back = bytes(&[
+        &1_u16.to_be_bytes(),
+        &8_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &(-100_i16).to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &2_u16.to_be_bytes(),
+    ]);
+    let pair = font(
+        character_map(&[(
+            (3, 10),
+            format_12(&[(u32::from('a'), 1), (u32::from('b'), 3)]),
+        )]),
+        vec![
+            (*b"GSUB", lookups(*b"ccmp", 2, &multiple)),
+            (*b"GPOS", lookups(*b"kern", 1, &back)),
+        ],
+    )
+    .expect("the font has a character map");
+    let instance = FontInstance {
+        enlarges_small_emoji: true,
+        ..FontInstance::with_point_size(pair, 17.0)
+    };
+    let glyphs = shaped(&instance, "ab", 0..2).expect("the text shapes");
+    let mut pen = 0.0;
+    let placed: Vec<(u16, f32, f32)> = glyphs
+        .iter()
+        .map(|glyph| {
+            let origin = pen + glyph.x_offset;
+            pen += glyph.x_advance;
+            (glyph.id, origin, glyph.x_advance)
+        })
+        .collect();
+    assert_eq!(placed, [(1, 0.0, 0.0), (2, 0.0, 4.0), (3, 4.0, 6.0)]);
+}
+
 #[test]
 fn lookups_past_harfrust_limits_fail_to_shape() {
     let looping = font(

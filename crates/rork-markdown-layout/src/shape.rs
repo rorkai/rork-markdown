@@ -866,6 +866,12 @@ impl Placement {
     /// across the baseline scales by d. `unpositioned` is `None` when the matrix does not slant,
     /// or when its glyphs differ, and then every position scales by a.
     ///
+    /// On a face whose emoji Core Text enlarges, a glyph with an advance that HarfRust offsets
+    /// back over the glyph before it in its cluster starts at that glyph's origin instead, and the
+    /// glyph before it gives up the advance that the offset took back. Core Text places the two
+    /// people of `"\u{1FAF1}\u{1F3FB}\u{200D}\u{1FAF2}\u{1F3FE}"` so, and the pair then advances
+    /// and takes the tracking once (macOS 27.0.1, 2026-12-18).
+    ///
     /// # Errors
     ///
     /// [`Error::Shaping`] when a glyph's id does not fit in 16 bits, and
@@ -880,9 +886,28 @@ impl Placement {
         let FontMatrix { a, c, d, .. } = self.matrix;
         let infos = shaped.glyph_infos();
         let positions = shaped.glyph_positions();
-        let plain = unpositioned.map_or(positions, Buffer::glyph_positions);
+        let plain_positions = unpositioned.map_or(positions, Buffer::glyph_positions);
+        let overlay = |positions: &[GlyphPosition], index: usize| {
+            let overlaid = self.whole_points.is_some()
+                && index > 0
+                && infos
+                    .get(index)
+                    .zip(positions.get(index))
+                    .is_some_and(|(info, position)| {
+                        info.cluster == infos[index - 1].cluster
+                            && position.x_advance != 0
+                            && position.x_offset < 0
+                    });
+            if overlaid {
+                positions[index].x_offset
+            } else {
+                0
+            }
+        };
         let start = glyphs.len();
-        for ((info, position), plain) in infos.iter().zip(positions).zip(plain) {
+        for (index, ((info, position), plain)) in
+            infos.iter().zip(positions).zip(plain_positions).enumerate()
+        {
             let tracked = |advance: i32| {
                 if advance == 0 {
                     0
@@ -890,9 +915,20 @@ impl Placement {
                     advance.saturating_add(self.tracking)
                 }
             };
-            let (advance, plain_advance) = (tracked(position.x_advance), tracked(plain.x_advance));
-            let x = self.points(position.x_offset);
-            let plain_x = self.points(plain.x_offset);
+            let (advance, plain_advance) = (
+                tracked(
+                    position
+                        .x_advance
+                        .saturating_add(overlay(positions, index + 1)),
+                ),
+                tracked(
+                    plain
+                        .x_advance
+                        .saturating_add(overlay(plain_positions, index + 1)),
+                ),
+            );
+            let x = self.points(position.x_offset - overlay(positions, index));
+            let plain_x = self.points(plain.x_offset - overlay(plain_positions, index));
             let x_advance = if let Some((drawn_size, subunits_per_em)) = self.whole_points {
                 let subunits = f64::from(a).mul_add(
                     f64::from(plain_advance),
@@ -915,7 +951,7 @@ impl Placement {
         }
         let placed = &mut glyphs[start..];
         if unpositioned.is_some() && self.direction == WritingDirection::LeftToRight {
-            self.attach_marks(infos, positions, plain, placed);
+            self.attach_marks(infos, positions, plain_positions, placed);
         }
         let finite = placed.iter().all(|glyph| {
             glyph.x_advance.is_finite() && glyph.x_offset.is_finite() && glyph.y_offset.is_finite()
