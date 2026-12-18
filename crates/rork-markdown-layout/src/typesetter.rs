@@ -396,6 +396,7 @@ pub struct Typesetter {
     line_start: u32,
     glyph_info: HashMap<u32, GlyphInfo, BuildHasherDefault<GlyphKeyHasher>>,
     tabs: Vec<u32>,
+    no_break_space_ends: Vec<u32>,
     tab_fields: Vec<f64>,
     tab_widths: Vec<f64>,
     tab_advances: Vec<(u32, f32)>,
@@ -619,6 +620,12 @@ impl Typesetter {
         self.tabs.clear();
         self.tabs
             .extend(text.match_indices('\t').map(|(index, _)| offset_of(index)));
+        self.no_break_space_ends.clear();
+        self.no_break_space_ends.extend(
+            text.match_indices(NO_BREAK_SPACE)
+                .map(|(index, space)| offset_of(index + space.len()))
+                .filter(|&end| self.analysis.is_grapheme_boundary(end)),
+        );
         self.find_content_ends(text, length);
         self.glyph_info.clear();
         runs.clear();
@@ -2563,6 +2570,9 @@ impl Typesetter {
         if word.content_end <= start {
             return Ok(self.allowed_end(word.end, length));
         }
+        if let Some(end) = self.after_no_break_space(text, fonts, start, word, width)? {
+            return Ok(end);
+        }
         let first = self.next_cluster_end(start, word.content_end);
         self.candidates.clear();
         let mut scan = Scan::default();
@@ -2620,6 +2630,87 @@ impl Typesetter {
             end = next;
         }
         Ok(end)
+    }
+
+    /// Returns the last end right after a no-break space before `word.content_end` where the line
+    /// that starts at `start` fits, or `None` when none fits.
+    ///
+    /// TextKit 2 ends such a line there before it ends it between grapheme clusters, and the
+    /// spaces before that end hang as at a break opportunity. In Arial at 17 points and 60 points
+    /// wide, `"aaaa\u{A0}bbbbbbbbbbbb"` ends its first line after the no-break space though a `b`
+    /// still fits, while U+2007, U+202F, U+2011 and U+2060 there give no such end, as on macOS
+    /// 27.0.1 (2026-12-18). The search checks only the ends at grapheme cluster boundaries that
+    /// [`Self::no_break_space_ends`] holds, in order, skips a shaped cluster that a line cannot
+    /// end inside as [`Self::cluster_break`] does, and stops as [`Scan`] tells. It finds where
+    /// the content ends before each end as [`Self::content_end`] does, reading each character
+    /// once, so that a long run of no-break spaces costs time linear in its length.
+    fn after_no_break_space(
+        &mut self,
+        text: &str,
+        fonts: &[FontInstance],
+        start: u32,
+        word: LineEnd,
+        width: f32,
+    ) -> Result<Option<u32>, Error> {
+        self.candidates.clear();
+        let mut scan = Scan::default();
+        let mut content_ends = [start; 2];
+        let mut read_to = start;
+        let mut next = self
+            .no_break_space_ends
+            .partition_point(|&end| end <= start);
+        while let Some(&end) = self.no_break_space_ends.get(next) {
+            if end > word.content_end || scan.ended() {
+                break;
+            }
+            if !self.can_end_at(end) {
+                let allowed = self.allowed_end(end, word.content_end);
+                if allowed <= end {
+                    break;
+                }
+                next = self
+                    .no_break_space_ends
+                    .partition_point(|&end| end < allowed);
+                continue;
+            }
+            self.extend_content_ends(text, read_to..end, &mut content_ends);
+            read_to = end;
+            let content_end = if self.must_break(text, end) && self.must_start_line(start) {
+                self.content_end(text, start, end)
+            } else {
+                content_ends[0].min(content_ends[1])
+            };
+            let candidate = LineEnd { end, content_end };
+            self.check(text, fonts, start, candidate, width, &mut scan)?;
+            next += 1;
+        }
+        self.last_fitting(text, fonts, start, width)
+    }
+
+    /// Moves `content_ends` past each grapheme cluster in `range` that holds a character that
+    /// does not hang, as [`hangs`] tells, for the first, and that does not hang as a space at a
+    /// break, as [`hangs_as_space`] tells, for the second. `range` starts at a grapheme cluster
+    /// boundary or at the start of a line and ends at a grapheme cluster boundary.
+    fn extend_content_ends(&self, text: &str, range: Range<u32>, content_ends: &mut [u32; 2]) {
+        let mut kept = [false; 2];
+        for (offset, character) in text[bytes(&range)].char_indices() {
+            let at = range.start + offset_of(offset);
+            if at > range.start && self.analysis.is_grapheme_boundary(at) {
+                for (content_end, kept) in content_ends.iter_mut().zip(&mut kept) {
+                    if *kept {
+                        *content_end = at;
+                    }
+                    *kept = false;
+                }
+            }
+            kept[0] |= !hangs(character);
+            kept[1] |= !hangs_as_space(character);
+        }
+        for (content_end, kept) in content_ends.iter_mut().zip(kept) {
+            if kept {
+                *content_end = range.end;
+            }
+        }
     }
 
     /// Returns whether a line can end at `offset`, which it can at a boundary of the whole text's
@@ -3475,15 +3566,16 @@ impl Typesetter {
 
     /// Returns where the content of the line from `start` to `end` ends, before the grapheme
     /// clusters at its end whose characters all hang, as [`hangs`] tells. A line that ends at a
-    /// break opportunity or at the end of the text also hangs the spaces at its end that
-    /// [`hangs_as_space`] tells, so a figure space hangs there when only such spaces follow it. A
-    /// line that starts and ends at a mandatory break hangs all the characters at its end that
-    /// [`can_hang`] tells instead.
+    /// break opportunity, right after a no-break space or at the end of the text also hangs the
+    /// spaces at its end that [`hangs_as_space`] tells, so a figure space hangs there when only
+    /// such spaces follow it. A line that starts and ends at a mandatory break hangs all the
+    /// characters at its end that [`can_hang`] tells instead.
     fn content_end(&self, text: &str, start: u32, end: u32) -> u32 {
         if self.must_break(text, end) && self.must_start_line(start) {
             return self.trim_end(text, start, end, can_hang);
         }
         let at_break = index(end) == text.len()
+            || text[..index(end)].ends_with(NO_BREAK_SPACE)
             || self
                 .analysis
                 .break_opportunities()
@@ -3566,6 +3658,10 @@ const MAX_RUN_UNITS: u32 = 65_535;
 /// The soft hyphen U+00AD, which marks where a word can break and is drawn as a hyphen only at
 /// the end of a line that breaks there.
 const SOFT_HYPHEN: char = '\u{AD}';
+
+/// The no-break space U+00A0, after which a line that no break opportunity fits ends before it
+/// ends between grapheme clusters, as [`Typesetter::after_no_break_space`] describes.
+const NO_BREAK_SPACE: char = '\u{A0}';
 
 /// The most shaped clusters at each end of a line that a fit check shapes again on their own,
 /// when the whole text's glyphs cannot be cut there. It also bounds how many candidate line ends

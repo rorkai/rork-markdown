@@ -1383,6 +1383,27 @@ fn figure_and_narrow_no_break_spaces_hang_where_a_line_ends_at_a_break()
     Ok(())
 }
 
+/// TextKit 2 ends a line that no break opportunity fits right after a no-break space before it
+/// ends it between grapheme clusters, and hangs the spaces before that end as at a break. In
+/// Arial at 17 points and 60 points wide, `"aaaa\u{A0}bbbbbbbbbbbb"` ends its first line after
+/// the no-break space though a `b` still fits, and `"aaaa\u{2007}\u{A0}bbbbbbbbbbbb"` hangs both
+/// spaces there, as on macOS 27.0.1 (2026-12-18).
+#[test]
+fn a_line_that_no_break_opportunity_fits_ends_after_a_no_break_space()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("ab", 500), ("\u{A0}\u{2007}", 250)]).instance()?];
+    let ranges = |text: &str, line_width: f32| {
+        laid_out(text, &one_run(text), &fonts, &width(line_width))
+            .map(|groups| line_ranges(&groups))
+    };
+    assert_eq!(ranges("aa\u{A0}bbbbbbbb", 30.0)?, [(0, 3), (3, 6), (9, 2)]);
+    assert_eq!(
+        ranges("aa\u{2007}\u{A0}bbbbb", 10.5)?,
+        [(0, 4), (4, 2), (6, 2), (8, 1)]
+    );
+    Ok(())
+}
+
 #[test]
 fn characters_that_end_a_line_have_no_glyphs() -> Result<(), Box<dyn std::error::Error>> {
     let text = "a\u{B}b\u{C}c\u{85}d\r\ne";
