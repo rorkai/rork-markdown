@@ -317,6 +317,28 @@ package struct LayoutStyle: Sendable {
     ///   - headingLevel: The level of a heading, or `nil` for another kind of block.
     /// - Returns: The heading's padding for its level, the padding of code blocks, or no padding.
     func padding(kind: RecordKind?, headingLevel: Int?) -> BlockPadding {
+        Self.padding(
+            kind: kind,
+            headingLevel: headingLevel,
+            headingPadding: headingPadding,
+            codeBlockPadding: codeBlockPadding
+        )
+    }
+
+    /// Returns the padding of a block of a kind from the paddings of a style.
+    ///
+    /// - Parameters:
+    ///   - kind: The kind of the block's root record.
+    ///   - headingLevel: The level of a heading, or `nil` for another kind of block.
+    ///   - headingPadding: The padding of each heading level, as ``headingPadding`` holds it.
+    ///   - codeBlockPadding: The padding of code blocks.
+    /// - Returns: The heading's padding for its level, the padding of code blocks, or no padding.
+    static func padding(
+        kind: RecordKind?,
+        headingLevel: Int?,
+        headingPadding: [BlockPadding],
+        codeBlockPadding: BlockPadding
+    ) -> BlockPadding {
         if let level = headingLevel, !headingPadding.isEmpty {
             return headingPadding[min(max(level, 1), headingPadding.count) - 1]
         }

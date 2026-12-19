@@ -582,13 +582,11 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                 restyles = step
                 restyle(.restyleLong, step: step)
             }
-            var offset =
-                collectionView.contentOffset.y + scrollDirection * Scenario.scrollSpeed * frame
-            if offset >= bottom || offset <= top {
-                scrollDirection = -scrollDirection
-                offset = min(max(top, offset), bottom)
-            }
-            collectionView.contentOffset.y = offset
+            let turn = time.truncatingRemainder(dividingBy: Scenario.markerScrollPeriod)
+            let direction: CGFloat =
+                turn < Scenario.markerScrollPeriod - Scenario.markerScrollUpTime ? 1 : -1
+            let offset = collectionView.contentOffset.y + direction * Scenario.scrollSpeed * frame
+            collectionView.contentOffset.y = min(max(top, offset), bottom)
         case .edit:
             let step = Int(time / Scenario.editInterval)
             if step > markerEdits {
@@ -653,7 +651,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         }
         switch phase {
         case .restyle, .edit:
-            scrollDirection = 1
+            break
         case .shrink:
             collectionView.contentOffset.y = bottom
         case .darkMode:
@@ -700,7 +698,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// longer or shorter.
     private func changes(of section: Int) -> PatchChanges {
         var changes = PatchChanges()
-        changes.changedBlocks[UInt64(4 + 4 * section)] = 0
+        changes.changedBlocks[UInt64(4 + BenchmarkDocuments.markerSectionBlocks * section)] = 0
         return changes
     }
 
@@ -710,7 +708,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             return
         }
         let sections = BenchmarkDocuments.markerSections
-        let ids = (0..<4).map { UInt64(4 + 4 * (sections - 1) + $0) }
+        let blocks = BenchmarkDocuments.markerSectionBlocks
+        let ids = (0..<blocks).map { UInt64(4 + blocks * (sections - 1) + $0) }
         var changes = PatchChanges()
         if isRemoved {
             changes.removedBlocks = Set(ids)

@@ -74,8 +74,9 @@ struct Scenario {
         /// each for a quarter of the run, and shows a square in the top right corner in the color
         /// of the phase, so that a screen recording can tell the phases apart.
         ///
-        /// The first phase scrolls down as `scroll-long` does and switches the text between two
-        /// sizes every ``Scenario/restyleInterval``. The second makes a paragraph on screen longer
+        /// The first phase scrolls at the speed of `scroll-long`, down and then up in each
+        /// ``Scenario/markerScrollPeriod``, and switches the text between two sizes every
+        /// ``Scenario/restyleInterval``. The second makes a paragraph on screen longer
         /// and shorter again every ``Scenario/editInterval``, at rest for half the phase and then
         /// while it scrolls down at ``Scenario/slowScrollSpeed``. The third shows the end of the
         /// reply and removes its last section and adds it again every ``Scenario/editInterval``.
@@ -182,6 +183,17 @@ struct Scenario {
     /// The speed in points per second at which `relayout-markers` scrolls while it changes a
     /// paragraph on screen.
     static let slowScrollSpeed: CGFloat = 300
+
+    /// The length of one turn of the text size phase of `relayout-markers`, which scrolls down
+    /// and then up.
+    static let markerScrollPeriod: TimeInterval = 3
+
+    /// The time at the end of each ``markerScrollPeriod`` that the text size phase of
+    /// `relayout-markers` scrolls up.
+    ///
+    /// With switches every ``restyleInterval``, about a third of them come while the reply
+    /// scrolls up.
+    static let markerScrollUpTime: TimeInterval = 1.25
 
     /// Reads the runs from launch arguments such as `-scenario stream-code -seconds 20`.
     ///
