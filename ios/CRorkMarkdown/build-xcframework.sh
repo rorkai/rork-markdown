@@ -17,7 +17,10 @@ exports="$build/exports.txt"
 grep -E '^[A-Za-z].*[ *]rmd_[a-z0-9_]+\(' "$header" | sed -E 's/^.*[ *](rmd_[a-z0-9_]+)\(.*$/_\1/' | sort -u > "$exports"
 count=$(wc -l < "$exports" | tr -d ' ')
 
-IPHONEOS_DEPLOYMENT_TARGET=$minimum cargo build --quiet --locked --release --package rork-markdown-ffi \
+separator=$(printf '\037')
+IPHONEOS_DEPLOYMENT_TARGET=$minimum \
+CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$root=.$separator--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo" \
+    cargo build --quiet --locked --release --package rork-markdown-ffi \
     $(for target in $targets; do echo "--target $target"; done) --target-dir "$build/target"
 
 for target in $targets; do
@@ -31,7 +34,7 @@ for target in $targets; do
     slice="$build/slices/$target"
     library="$slice/librork_markdown.a"
     mkdir -p "$slice"
-    xcrun ld -r -arch "$arch" -platform_version "$platform" "$minimum" "$(xcrun --sdk "$sdk" --show-sdk-version)" \
+    xcrun ld -r -S -arch "$arch" -platform_version "$platform" "$minimum" "$(xcrun --sdk "$sdk" --show-sdk-version)" \
         -exported_symbols_list "$exports" $(sed 's/^/-u /' "$exports") \
         "$build/target/$target/release/librork_markdown_ffi.a" -o "$slice/rork_markdown.o"
     "$objcopy" --wildcard --remove-section='__LLVM,*' "$slice/rork_markdown.o"
@@ -67,4 +70,8 @@ xcodebuild -create-xcframework \
     -library "$build/slices/catalyst/librork_markdown.a" -headers "$build/headers" \
     -output "$build/CRorkMarkdown.xcframework" > /dev/null
 cp LICENSE NOTICE "$build/CRorkMarkdown.xcframework/"
+if ! scripts/check-build-paths.sh "$build/CRorkMarkdown.xcframework"; then
+    rm -rf "$build/CRorkMarkdown.xcframework"
+    exit 1
+fi
 echo "Built $build/CRorkMarkdown.xcframework. Each of its libraries exports only the $count functions of the C API."
