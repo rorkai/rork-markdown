@@ -283,6 +283,9 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     }
 
     private func start(_ scenario: Scenario, with next: [Message]) {
+        if scenario.kind == .darkModeTranscript || scenario.kind == .relayoutMarkers {
+            overrideUserInterfaceStyle = .light
+        }
         stripsAtStart = StripCache.shared.statistics
         messages = next
         rowHeights = RowHeights()

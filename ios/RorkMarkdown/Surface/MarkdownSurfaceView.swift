@@ -167,8 +167,16 @@ package final class MarkdownSurfaceView: UIView {
     private var presentation: Presentation?
 
     /// When the view started to show an earlier layout while the strips of the reply's latest one
-    /// draw, or `nil` while the layers show the latest layout.
+    /// draw, or `nil` once the view has chosen to show the latest layout.
     private var stripWaitStart: CFTimeInterval?
+
+    /// Whether a wait for strips ended outside a layout pass and the next pass shows the reply's
+    /// latest layout.
+    ///
+    /// Until that pass, a change of the reply or of the colors starts no other wait. The height
+    /// and the scroll that the end of the wait reported then stay, and the reader sees the
+    /// earlier layout no longer than ``stripWaitLimit`` after the change that started the wait.
+    private var showsLatestLayoutInNextPass = false
 
     /// Ends a wait for strips at ``stripWaitLimit`` unless the strips end it first.
     private var stripWaitTimer: Timer?
@@ -220,6 +228,9 @@ package final class MarkdownSurfaceView: UIView {
 
     /// What a layer of a strip showed and where.
     private struct ShownStrip: Equatable {
+        /// The geometry and the colors that the strip drew with.
+        var key: StripKey?
+
         /// What the strip drew.
         var signature: StripSignature?
 
@@ -274,6 +285,12 @@ package final class MarkdownSurfaceView: UIView {
             }
         }
     }
+
+    /// Whether a gesture of the text interaction is in progress.
+    ///
+    /// The view then shows each new layout at once instead of waiting for its strips, so that
+    /// the gesture finds the text that the reader sees.
+    var isTrackingTextInteraction = false
 
     /// The texts of the units that hold the two ends of the selection, from the layout that the
     /// selection last matched.
@@ -526,6 +543,7 @@ package final class MarkdownSurfaceView: UIView {
         if stripWaitStart != nil {
             drawTilesComingOnScreen()
         } else {
+            showsLatestLayoutInNextPass = false
             reply?.releaseHeight(for: self)
             showLatestLayout()
             updateTiles()
@@ -724,7 +742,8 @@ package final class MarkdownSurfaceView: UIView {
         /// A scroll showed a part of the view that its layers did not draw.
         case scroll
 
-        /// The view left its window, or the reader scrolled a code block sideways.
+        /// The view left its window, or the reader copied, began to select text or scrolled a
+        /// code block sideways.
         case other
     }
 
@@ -741,6 +760,9 @@ package final class MarkdownSurfaceView: UIView {
             return
         }
         hasUndecidedChange = false
+        guard !showsLatestLayoutInNextPass else {
+            return
+        }
         let now = currentTime()
         if let end = reasonToShowLatestLayout() {
             endStripWait(end)
@@ -758,7 +780,8 @@ package final class MarkdownSurfaceView: UIView {
     /// The method asks the cache for the strips that are not ready.
     private func reasonToShowLatestLayout() -> StripWaitEnd? {
         guard let reply, let presentation, window != nil, drawsWithStrips,
-            !reply.waitsForFirstScreen, presentation.width == bounds.width,
+            !isTrackingTextInteraction, !reply.waitsForFirstScreen,
+            presentation.width == bounds.width,
             reply.width == bounds.width,
             presentation.scale == max(1, traitCollection.displayScale),
             presentation.revision != reply.revision
@@ -794,6 +817,29 @@ package final class MarkdownSurfaceView: UIView {
             }
             return customHosts[block.id]?.serial == block.serial
         }
+    }
+
+    /// Returns the part of an area around the visible area that holds no off-screen block
+    /// without a view or a placeholder.
+    ///
+    /// If a scroll shows such a block while the view waits for strips, the wait ends, so that
+    /// the next layout pass makes the block's placeholder or view as it does without a wait.
+    private func excludingBlocksWithoutViews(
+        from area: CGRect,
+        visible: CGRect,
+        of reply: ReplyLayout
+    ) -> CGRect {
+        var top = area.minY
+        var bottom = area.maxY
+        for block in reply.customBlocks(in: area)
+        where block.isShown && customHosts[block.id] == nil && placeholders[block.id] == nil {
+            if block.frame.maxY <= visible.minY {
+                top = max(top, block.frame.maxY)
+            } else if block.frame.minY >= visible.maxY {
+                bottom = min(bottom, block.frame.minY)
+            }
+        }
+        return CGRect(x: area.minX, y: top, width: area.width, height: max(0, bottom - top))
     }
 
     /// Returns whether the visible part of the view lies where its layers drew a layout.
@@ -965,6 +1011,7 @@ package final class MarkdownSurfaceView: UIView {
         guard !isUpdatingLayers else {
             return
         }
+        showsLatestLayoutInNextPass = true
         showLatestLayout()
         setNeedsLayout()
     }
@@ -982,6 +1029,7 @@ package final class MarkdownSurfaceView: UIView {
         anchorShiftDuringWait = 0
         hasChangeToShow = false
         hasUndecidedChange = false
+        showsLatestLayoutInNextPass = false
     }
 
     /// Resolves the colors of the code cards and of the views of renderers with the traits of
@@ -1040,9 +1088,10 @@ package final class MarkdownSurfaceView: UIView {
     /// view's colors, or no text where the layout has some.
     ///
     /// While the view waits for the strips of a new layout, the strips show the layout before
-    /// it. The method then counts each visible strip that differs from what the layout pass that
-    /// showed that layout left, and returns 1 if a scroll shows a part of the view that its layers
-    /// did not draw. A view that draws its text in tiles returns 0.
+    /// it. The method then counts each visible strip whose text, colors or frame differ from what
+    /// the layout pass that showed that layout left, and returns 1 if a scroll shows a part of
+    /// the view that its layers did not draw. Otherwise it also counts each visible strip past
+    /// the end of the reply. A view that draws its text in tiles returns 0.
     package func countStaleVisibleStrips() -> Int {
         guard let reply, window != nil, drawsWithStrips, let presentation else {
             return 0
@@ -1059,7 +1108,8 @@ package final class MarkdownSurfaceView: UIView {
                 guard let strip = stripLayers[index], !strip.isHidden else {
                     return true
                 }
-                return ShownStrip(signature: strip.signature, frame: strip.frame) != shown
+                return ShownStrip(key: strip.key, signature: strip.signature, frame: strip.frame)
+                    != shown
             }
             let added = stripLayers.count { index, strip in
                 !strip.isHidden && strip.frame.intersects(visible)
@@ -1073,8 +1123,11 @@ package final class MarkdownSurfaceView: UIView {
         let scale = max(1, traitCollection.displayScale)
         let geometry = Self.stripKey(of: reply, width: bounds.width, traits: traitCollection)
         let visible = visibleRect()
-        var count = 0
-        for index in Self.stripIndices(from: visible.minY, to: visible.maxY, of: reply) {
+        let indices = Self.stripIndices(from: visible.minY, to: visible.maxY, of: reply)
+        var count = stripLayers.count { index, strip in
+            !strip.isHidden && strip.frame.intersects(visible) && !indices.contains(index)
+        }
+        for index in indices {
             let strip = stripLayers[index].flatMap { $0.isHidden ? nil : $0 }
             guard
                 let plan = Self.stripPlan(
@@ -1320,11 +1373,16 @@ package final class MarkdownSurfaceView: UIView {
                     )
                 )
             }
+            drawn = excludingBlocksWithoutViews(from: drawn, visible: visible, of: reply)
         }
         var shownStrips: [Int: ShownStrip] = [:]
         if stripsDraw {
             for (index, strip) in stripLayers where !strip.isHidden {
-                shownStrips[index] = ShownStrip(signature: strip.signature, frame: strip.frame)
+                shownStrips[index] = ShownStrip(
+                    key: strip.key,
+                    signature: strip.signature,
+                    frame: strip.frame
+                )
             }
         }
         hasUndecidedChange = false
@@ -2500,8 +2558,8 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Stops waiting for strips and shows the reply's latest layout in a layout pass now.
     ///
-    /// A copy calls it first, so that the text it copies is the text on screen from this frame
-    /// on. Tiles draw the text whose strips are not ready.
+    /// A copy and a selection gesture call it first, so that the text they find is the text on
+    /// screen from this frame on. Tiles draw the text whose strips are not ready.
     func showLatestLayoutNow() {
         endStripWait(.other)
         layoutIfNeeded()
@@ -2584,6 +2642,7 @@ package final class MarkdownSurfaceView: UIView {
                 removeInteraction(textInteraction)
             }
             textInteraction = nil
+            isTrackingTextInteraction = false
             clearSelection()
             if isFirstResponder {
                 _ = resignFirstResponder()

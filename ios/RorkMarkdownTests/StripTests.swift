@@ -809,6 +809,46 @@ struct StripTests {
         #expect(hosted.tileCount == 0)
     }
 
+    @Test("A change after a wait for strips ended and before the next layout pass starts no wait")
+    func changeBeforeTheLayoutPassAfterAWaitStartsNoWait() async throws {
+        try await loadStripRenderer()
+        let hosted = try await HostedSurface(
+            text: "A first paragraph.\n\na",
+            drawsTextWithMetal: true,
+            isComplete: false
+        )
+        let layout = hosted.document.layout
+        var now: CFTimeInterval = 0
+        hosted.surface.currentTime = { now }
+        hosted.surface.stripWaitLimit = 1_000
+        let frames = hosted.surface.stripFrames
+        let height = layout.height
+        try #require(!frames.isEmpty)
+        hosted.document.update(
+            text: "A first paragraph.\n\nand a second one\n\nwith a third.",
+            isComplete: false
+        )
+        await layout.laidOut()
+        hosted.surface.layoutIfNeeded()
+        try #require(hosted.surface.stripFrames == frames)
+        try #require(layout.height > height)
+        try #require(layout.shownHeight == height)
+        now = 1_000
+        hosted.scrollView.contentOffset.y = 1
+        try #require(layout.shownHeight == layout.height)
+        hosted.surface.traitOverrides.userInterfaceStyle = .dark
+        hosted.surface.updateTraitsIfNeeded()
+        #expect(layout.shownHeight == layout.height)
+        #expect(hosted.surface.intrinsicContentSize.height >= layout.height)
+        hosted.surface.layoutIfNeeded()
+        #expect(hosted.surface.stripFrames != frames)
+        #expect(hosted.tileCount >= 1)
+        await StripCache.shared.rendersFinished()
+        hosted.surface.layoutIfNeeded()
+        #expect(!hosted.surface.stripFrames.isEmpty)
+        #expect(hosted.tileCount == 0)
+    }
+
     @Test("Strips below a change above the visible area move with their text without drawing again")
     func stripsBelowAChangeMoveWithTheirText() async throws {
         try await loadStripRenderer()

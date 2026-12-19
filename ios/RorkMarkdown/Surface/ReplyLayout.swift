@@ -1530,6 +1530,7 @@ package final class ReplyLayout {
     /// width still leaves the layout alone.
     private func forgetBlocks() {
         resets += 1
+        stripOrigin = 0
         let dropped = entries
         entries = []
         Self.release(consume dropped)

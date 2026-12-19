@@ -311,11 +311,23 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
         return super.canPerformAction(action, withSender: sender)
     }
 
-    /// Makes the view the first responder, so that the edit menu can copy the selection.
+    /// Shows the reply's latest layout and makes the view the first responder.
+    ///
+    /// If the view waits for strips, it shows the latest layout first, as ``showLatestLayoutNow()``
+    /// does, so that the gesture finds the text that the reader then sees. Until the gesture
+    /// ends, the view waits for the strips of no other layout. As the first responder, the view
+    /// lets the edit menu copy the selection.
     package func interactionWillBegin(_ interaction: UITextInteraction) {
+        isTrackingTextInteraction = true
+        showLatestLayoutNow()
         if !isFirstResponder {
             _ = becomeFirstResponder()
         }
+    }
+
+    /// Lets the view wait for the strips of a new layout again once the gesture ends.
+    package func interactionDidEnd(_ interaction: UITextInteraction) {
+        isTrackingTextInteraction = false
     }
 
     /// Ends the selection and tells UIKit.
