@@ -294,11 +294,7 @@ package final class StripRenderer {
         guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else {
             return nil
         }
-        let runs = content.runs.map { run in
-            var run = run
-            run.positions = run.positions.map { CGPoint(x: $0.x + dx, y: $0.y) }
-            return run
-        }
+        let runs = content.runs.map { $0.offsetBy(dx: dx, dy: 0) }
         let rectangles = content.rectangles.map { rectangle in
             var rectangle = rectangle
             rectangle.frame = rectangle.frame.offsetBy(dx: dx, dy: 0)

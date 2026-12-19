@@ -134,12 +134,7 @@ package final class BlockLayout {
     /// It is false for a block with a task box or with text that has a strikethrough or an
     /// underline, because the runs do not reproduce how TextKit draws those. It is false when
     /// TextKit ends a line with a glyph that the text does not hold, such as the hyphen at a
-    /// break after a soft hyphen. It is also false for a block with color glyphs such as emoji,
-    /// because TextKit draws their images resampled onto other pixels than an atlas bitmap
-    /// covers. In a paragraph with emoji, 37% of the ink differed (iOS 27.2 simulator,
-    /// 2026-12-16). Core Text can pick an emoji font that the text's attributes do not name, so
-    /// the emoji presentation selector U+FE0F or a character that defaults to emoji also makes it
-    /// false.
+    /// break after a soft hyphen.
     ///
     /// It is false for a block with a background, such as a code span's, and a default-ignorable
     /// character, such as a zero-width space or a right-to-left mark. TextKit counted the font of
@@ -695,6 +690,7 @@ package final class BlockLayout {
                 font: font,
                 glyphs: [],
                 positions: [],
+                lineOrigin: origin,
                 color: attributes[.foregroundColor] as? UIColor ?? .black
             )
             glyphRun.glyphs.reserveCapacity(count)
@@ -930,9 +926,8 @@ package final class BlockLayout {
         return (coreTextLine, origin)
     }
 
-    /// Returns whether the text has color glyphs, a strikethrough, an underline, a character
-    /// that can draw as emoji, a directional formatting character, or a background together with
-    /// a default-ignorable character.
+    /// Returns whether the text has a strikethrough, an underline, a directional formatting
+    /// character, or a background together with a default-ignorable character.
     private func hasTextThatRunsMiss() -> Bool {
         guard let string = contentStorage.attributedString else {
             return true
@@ -940,12 +935,9 @@ package final class BlockLayout {
         var hasDefaultIgnorableCharacter = false
         for scalar in string.string.unicodeScalars {
             switch scalar.value {
-            case 0xFE0F, 0x202A...0x202E, 0x2066...0x2069:
+            case 0x202A...0x202E, 0x2066...0x2069:
                 return true
             default:
-                if scalar.properties.isEmojiPresentation {
-                    return true
-                }
                 if scalar.properties.isDefaultIgnorableCodePoint {
                     hasDefaultIgnorableCharacter = true
                 }
@@ -956,16 +948,10 @@ package final class BlockLayout {
             attributes,
             _,
             stop in
-            let font = attributes[.font] as? UIFont
-            let hasColorGlyphs =
-                font.map { CTFontGetSymbolicTraits($0 as CTFont).contains(.traitColorGlyphs) }
-                ?? false
             let isStruck = (attributes[.strikethroughStyle] as? Int ?? 0) != 0
             let isUnderlined = (attributes[.underlineStyle] as? Int ?? 0) != 0
             let hasBackground = attributes[.backgroundColor] != nil
-            if hasColorGlyphs || isStruck || isUnderlined
-                || (hasBackground && hasDefaultIgnorableCharacter)
-            {
+            if isStruck || isUnderlined || (hasBackground && hasDefaultIgnorableCharacter) {
                 found = true
                 stop.pointee = true
             }

@@ -15,6 +15,12 @@ package struct GlyphKey: Hashable, Sendable {
     /// outline glyph. A color glyph always has position 0.
     package var subpixelPosition: UInt8
 
+    /// Where a color glyph's image lies within its pixel, which the origin of the glyph's line
+    /// decides, and zero for an outline glyph.
+    ///
+    /// ``GlyphRasterizer/imageSubpixelPosition(forLineAt:scale:)`` returns it.
+    package var imageSubpixelPosition: ImageSubpixelPosition
+
     /// The number of device pixels in a point.
     package var scale: UInt8
 
@@ -22,12 +28,46 @@ package struct GlyphKey: Hashable, Sendable {
     ///
     /// Leave `subpixelPosition` at 0 for a color glyph. For an outline glyph, pass the position
     /// that ``GlyphRasterizer/subpixelPosition(forOriginAt:numberOfPositions:)`` returns for the
-    /// glyph's origin.
-    package init(fontInstance: UInt32, glyph: CGGlyph, subpixelPosition: UInt8 = 0, scale: UInt8) {
+    /// glyph's origin. Leave `imageSubpixelPosition` at zero for an outline glyph.
+    package init(
+        fontInstance: UInt32,
+        glyph: CGGlyph,
+        subpixelPosition: UInt8 = 0,
+        imageSubpixelPosition: ImageSubpixelPosition = .zero,
+        scale: UInt8
+    ) {
         self.fontInstance = fontInstance
         self.glyph = glyph
         self.subpixelPosition = subpixelPosition
+        self.imageSubpixelPosition = imageSubpixelPosition
         self.scale = scale
+    }
+}
+
+/// How far a color glyph's image lies from the pixel grid, counted in halves of
+/// 1/``GlyphRasterizer/imageSubpixelSteps`` of a device pixel.
+///
+/// Core Graphics moves a color glyph's image to a whole number of pixels from the point that it
+/// draws from, so the image lies as far from the grid as that point does. TextKit draws each line
+/// from the line's origin on its baseline. Core Graphics resamples the image for that distance in
+/// steps of 1/256 of a pixel, and an image that lies exactly on a step can come out differently
+/// from one that lies between two steps (iOS 27.2 simulator, 2026-12-19). An even count therefore
+/// means a distance on a step, and an odd count stands for every distance between the steps on
+/// either side of it.
+package struct ImageSubpixelPosition: Hashable, Sendable {
+    /// How far right of the left edge of its pixel the line's origin lies.
+    package var x: UInt16
+
+    /// How far above the bottom edge of its pixel the line's origin lies.
+    package var y: UInt16
+
+    /// The position of an image that lies on the grid.
+    package static let zero = ImageSubpixelPosition(x: 0, y: 0)
+
+    /// Creates a position from its counts of half steps.
+    package init(x: UInt16, y: UInt16) {
+        self.x = x
+        self.y = y
     }
 }
 
@@ -64,12 +104,15 @@ package struct GlyphMetrics: Equatable, Sendable {
     ///
     /// Core Graphics moves an outline glyph's origin 0.001 device pixels right and up, then down
     /// to a whole pixel and left to one of a few subpixel positions. The bitmap already holds
-    /// the glyph at its subpixel position. A color glyph's image moves to the nearest pixel
-    /// instead (iOS 27.2 simulator, 2026-12-15). If the font's em square is more than 1,024
-    /// device pixels wide or tall, Core Graphics draws an outline at its exact origin. The
-    /// bitmap then lands within 0.501 device pixels of it in each direction, because this method
-    /// still moves the origin by 0.001. TextKit draws its text through Core Graphics,
-    /// so a bitmap copied to this pixel matches TextKit's drawing.
+    /// the glyph at its subpixel position. A color glyph's image moves to the nearest whole
+    /// number of pixels from the point that Core Graphics draws from, which for TextKit is the
+    /// origin of the glyph's line (iOS 27.2 simulator, 2026-12-19). The bitmap already holds the
+    /// image at the line origin's
+    /// ``GlyphRasterizer/imageSubpixelPosition(forLineAt:scale:)``. If the font's em square is
+    /// more than 1,024 device pixels wide or tall, Core Graphics draws an outline at its exact
+    /// origin. The bitmap then lands within 0.501 device pixels of it in each direction, because
+    /// this method still moves the origin by 0.001. TextKit draws its text through Core
+    /// Graphics, so a bitmap copied to this pixel matches TextKit's drawing.
     ///
     /// Two cases can still land a pixel away. Core Graphics' own rounding decides which pixel gets
     /// an image corner that lies exactly halfway between two pixels, and an outline glyph's origin
@@ -80,18 +123,27 @@ package struct GlyphMetrics: Equatable, Sendable {
     ///
     /// - Parameters:
     ///   - point: The glyph's origin in points, with y growing downward.
+    ///   - lineOrigin: The origin of the glyph's line on its baseline, in the same coordinates,
+    ///     which places a color glyph. A point on the pixel grid, such as the default, puts the
+    ///     image on whole pixels.
     ///   - scale: The number of device pixels in a point.
     /// - Returns: The pixel's column and its row counted from the top. The bitmap's top left
     ///   corner goes to `x + left` and `y - top`. It is `nil` if either coordinate is 2²⁴ device
     ///   pixels or more from zero, which no surface reaches.
-    package func originPixel(forGlyphAt point: CGPoint, scale: CGFloat) -> (x: Int, y: Int)? {
+    package func originPixel(
+        forGlyphAt point: CGPoint,
+        lineOrigin: CGPoint = .zero,
+        scale: CGFloat
+    ) -> (x: Int, y: Int)? {
         let x = point.x * scale
         let y = point.y * scale
         let column: CGFloat
         let row: CGFloat
         if isColor {
-            column = (x + imageOffsetX + 0.5).rounded(.down)
-            row = (y + imageOffsetY - 0.5).rounded(.up)
+            let lineX = lineOrigin.x * scale
+            let lineY = lineOrigin.y * scale
+            column = lineX.rounded(.down) + (x - lineX + imageOffsetX + 0.5).rounded(.down)
+            row = lineY.rounded(.up) + (y - lineY + imageOffsetY - 0.5).rounded(.up)
         } else {
             let tolerance = GlyphRasterizer.positionTolerance
             column = (x + tolerance).rounded(.down)
@@ -123,6 +175,10 @@ package struct GlyphBitmap: Sendable {
 package enum GlyphRasterizer {
     /// The largest width or height of a bitmap, in device pixels.
     package static let maximumSide = 1024
+
+    /// The number of steps in a device pixel that Core Graphics resamples a color glyph's image
+    /// for.
+    package static let imageSubpixelSteps = 256
 
     /// The largest width or height in device pixels of the temporary bitmap that an outline
     /// glyph is drawn into before its ink is cropped.
@@ -165,11 +221,11 @@ package enum GlyphRasterizer {
     /// |ad − bc| / hypot(b, d) for a matrix that is not singular. A font of at least 100/3 device
     /// pixels has one position, a font of at least 50/3 has two, and a smaller font has three.
     /// A font large enough that Core Graphics draws its outlines at their exact origin has no
-    /// positions, as ``bitmap(of:in:subpixelPosition:scale:)`` describes, and this returns 1.
-    /// This matched Core Graphics for the matrices the tests cover, which scale and shear (iOS
-    /// 27.2 simulator, 2026-12-15). Mac Catalyst uses another grid. There, Core Graphics drew the
-    /// 5-point system font at 2x with four positions, and bitmaps placed with this method were a
-    /// pixel off (macOS 27.0.1, 2026-12-15).
+    /// positions, as ``bitmap(of:in:subpixelPosition:imageSubpixelPosition:scale:)`` describes,
+    /// and this returns 1. This matched Core Graphics for the matrices the tests cover, which
+    /// scale and shear (iOS 27.2 simulator, 2026-12-15). Mac Catalyst uses another grid. There,
+    /// Core Graphics drew the 5-point system font at 2x with four positions, and bitmaps placed
+    /// with this method were a pixel off (macOS 27.0.1, 2026-12-15).
     ///
     /// - Parameters:
     ///   - font: The font that draws the glyphs.
@@ -205,6 +261,37 @@ package enum GlyphRasterizer {
         return UInt8(min(numberOfPositions - 1, part))
     }
 
+    /// Returns where the color glyphs of a line lie within their pixels, which the line's origin
+    /// decides.
+    ///
+    /// - Parameters:
+    ///   - origin: The origin of the line on its baseline, in points with y growing downward.
+    ///   - scale: The number of device pixels in a point.
+    /// - Returns: The position. It is zero if either coordinate is infinite or not a number.
+    package static func imageSubpixelPosition(
+        forLineAt origin: CGPoint,
+        scale: CGFloat
+    ) -> ImageSubpixelPosition {
+        let x = origin.x * scale
+        let y = origin.y * scale
+        guard x.isFinite, y.isFinite else {
+            return .zero
+        }
+        return ImageSubpixelPosition(
+            x: halfSteps(in: x - x.rounded(.down)),
+            y: halfSteps(in: y.rounded(.up) - y)
+        )
+    }
+
+    /// Returns the number of half steps in a fraction of a pixel, which is even for a fraction
+    /// that lies on a step.
+    private static func halfSteps(in fraction: CGFloat) -> UInt16 {
+        let steps = fraction * CGFloat(imageSubpixelSteps)
+        let step = steps.rounded(.down)
+        let count = 2 * Int(step) + (steps == step ? 0 : 1)
+        return UInt16(min(2 * imageSubpixelSteps - 1, count))
+    }
+
     /// Rasterizes a glyph with its origin at one of its subpixel positions.
     ///
     /// An outline glyph is drawn in the middle of its part of the pixel, with the default text
@@ -216,7 +303,8 @@ package enum GlyphRasterizer {
     /// lands within 0.501 device pixels of where Core Text draws it. A color glyph is drawn with
     /// its image's corner already on the nearest pixel, because Core Graphics can round a corner
     /// that lies exactly halfway between two pixels one way inside the bitmap and the other way in
-    /// place.
+    /// place. The bitmap's origin then moves by `imageSubpixelPosition`, so that Core Graphics
+    /// resamples the image as it does for a line at that position.
     ///
     /// The bitmap holds every pixel that Core Text paints for the glyph, with ``padding`` around
     /// them. To find those pixels, an outline glyph is drawn into the bounds that its font reports
@@ -249,6 +337,8 @@ package enum GlyphRasterizer {
     ///   - font: The font that draws the glyph.
     ///   - subpixelPosition: The index of the horizontal subpixel position. Get it from
     ///     ``subpixelPosition(forOriginAt:numberOfPositions:)``. A color glyph ignores it.
+    ///   - imageSubpixelPosition: Where a color glyph's image lies within its pixel. Get it from
+    ///     ``imageSubpixelPosition(forLineAt:scale:)``. An outline glyph ignores it.
     ///   - scale: The number of device pixels in a point.
     /// - Returns: The bitmap. It is empty for a glyph that paints no pixel. It is `nil` if the
     ///   cropped bitmap or a color glyph's image would not fit within ``maximumSide`` with its
@@ -258,6 +348,7 @@ package enum GlyphRasterizer {
         of glyph: CGGlyph,
         in font: CTFont,
         subpixelPosition: UInt8,
+        imageSubpixelPosition: ImageSubpixelPosition = .zero,
         scale: CGFloat
     ) -> GlyphBitmap? {
         var glyph = glyph
@@ -303,6 +394,7 @@ package enum GlyphRasterizer {
                 area: margins.area(around: bounds),
                 isColor: isColor,
                 subpixelPosition: subpixelPosition,
+                imageSubpixelPosition: imageSubpixelPosition,
                 scale: scale
             )
         else {
@@ -335,6 +427,7 @@ package enum GlyphRasterizer {
                     area: wider.area(around: bounds),
                     isColor: isColor,
                     subpixelPosition: subpixelPosition,
+                    imageSubpixelPosition: imageSubpixelPosition,
                     scale: scale
                 )
             else {
@@ -355,8 +448,9 @@ package enum GlyphRasterizer {
         return cropped(drawn.bitmap, to: ink)
     }
 
-    /// The most times ``bitmap(of:in:subpixelPosition:scale:)`` draws an outline glyph again with
-    /// a wider margin when its ink reaches the edge of the area it was drawn into.
+    /// The most times ``bitmap(of:in:subpixelPosition:imageSubpixelPosition:scale:)`` draws an
+    /// outline glyph again with a wider margin when its ink reaches the edge of the area it was
+    /// drawn into.
     private static let maximumRetries = 3
 
     /// How far in points the area that a glyph is drawn into reaches past each side of its bounds.
@@ -444,6 +538,7 @@ package enum GlyphRasterizer {
         area bounds: CGRect,
         isColor: Bool,
         subpixelPosition: UInt8,
+        imageSubpixelPosition: ImageSubpixelPosition,
         scale: CGFloat
     ) -> Drawing? {
         var glyph = glyph
@@ -462,12 +557,21 @@ package enum GlyphRasterizer {
             return nil
         }
         let count = numberOfSubpixelPositions(for: font, scale: scale)
-        let offset = isColor ? 0 : (CGFloat(subpixelPosition) + 0.5) / CGFloat(count)
-        let offsetY: CGFloat = !isColor && drawsAtExactOrigin(font, scale: scale) ? 0.5 : 0
+        let halfStep = CGFloat(2 * imageSubpixelSteps)
+        let offset =
+            isColor
+            ? CGFloat(imageSubpixelPosition.x) / halfStep
+            : (CGFloat(subpixelPosition) + 0.5) / CGFloat(count)
+        let offsetY: CGFloat =
+            if isColor {
+                CGFloat(imageSubpixelPosition.y) / halfStep
+            } else {
+                drawsAtExactOrigin(font, scale: scale) ? 0.5 : 0
+            }
         let imageOffsetX = isColor ? distanceToNearestPixel(deviceBounds.minX) : 0
         let imageOffsetY = isColor ? distanceToNearestPixel(deviceBounds.minY) : 0
-        let shiftX = isColor ? -imageOffsetX : offset
-        let shiftY = isColor ? -imageOffsetY : offsetY
+        let shiftX = offset - imageOffsetX
+        let shiftY = offsetY - imageOffsetY
         let left = Int((deviceBounds.minX + shiftX).rounded(.down)) - padding
         let right = Int((deviceBounds.maxX + shiftX).rounded(.up)) + padding
         let bottom = Int((deviceBounds.minY + shiftY).rounded(.down)) - padding

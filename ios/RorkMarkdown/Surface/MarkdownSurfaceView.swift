@@ -2016,9 +2016,8 @@ package final class MarkdownSurfaceView: UIView {
         var runs: [GlyphRun] = []
         var rectangles: [TextRectangle] = []
         for (unit, lines, offset) in plan.units {
-            for var run in unit.layout.glyphRuns(lines: lines) {
-                run.positions = run.positions.map { CGPoint(x: $0.x, y: $0.y + offset) }
-                runs.append(run)
+            for run in unit.layout.glyphRuns(lines: lines) {
+                runs.append(run.offsetBy(dx: 0, dy: offset))
             }
             for var rectangle in unit.layout.rectangles(lines: lines) {
                 rectangle.frame = rectangle.frame.offsetBy(dx: 0, dy: offset)

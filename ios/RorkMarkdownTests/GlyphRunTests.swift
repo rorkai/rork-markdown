@@ -30,11 +30,7 @@ func glyphRendererDrawsBlocksLikeTextKit() async throws {
             }
             let lines = 0..<layout.lines.count
             let margin = InkCanvas.margin
-            let runs = layout.glyphRuns(lines: lines).map { run in
-                var run = run
-                run.positions = run.positions.map { CGPoint(x: $0.x + margin, y: $0.y + margin) }
-                return run
-            }
+            let runs = layout.glyphRuns(lines: lines).map { $0.offsetBy(dx: margin, dy: margin) }
             let rectangles = layout.rectangles(lines: lines).map { rectangle in
                 TextRectangle(
                     kind: rectangle.kind,
@@ -112,10 +108,6 @@ func blocksThatRunsCannotDrawFallBack() throws {
             .paragraph([.text(String(repeating: "tim\u{1D41E}line", count: 6) + " ends.")])
         ])
     )
-    let emojiByJoinerControl = LayoutSample(
-        name: "warning sign with a variation selector before a non-joiner",
-        document: TestDocument([.paragraph([.text("Watch \u{26A0}\u{FE0F}\u{200C} out")])])
-    )
     let reorderedLink = LayoutSample(
         name: "link after digits and a right-to-left mark",
         document: TestDocument([
@@ -140,12 +132,12 @@ func blocksThatRunsCannotDrawFallBack() throws {
     )
     let samples =
         try LayoutSamples.all().filter {
-            ["task list", "inline styles", "emoji paragraph"].contains($0.name)
+            ["task list", "inline styles"].contains($0.name)
         } + [
-            softHyphens, longWord, supplementary, emojiByJoinerControl, isolateInQuote,
-            reorderedLink, markAfterCodeSpan, markAfterCodeSpanInQuote,
+            softHyphens, longWord, supplementary, isolateInQuote, reorderedLink,
+            markAfterCodeSpan, markAfterCodeSpanInQuote,
         ]
-    #expect(samples.count == 11)
+    #expect(samples.count == 9)
     for sample in samples {
         #expect(
             sample.layouts(style: style).allSatisfy { !$0.isDrawableFromRuns },
@@ -379,6 +371,10 @@ private let drawingSamples: [LayoutSample] = {
         LayoutSample(
             name: "trailing line separator",
             document: TestDocument([.paragraph([.text("A line that ends at a separator\u{2028}")])])
+        ),
+        LayoutSample(
+            name: "warning sign with a variation selector before a non-joiner",
+            document: TestDocument([.paragraph([.text("Watch \u{26A0}\u{FE0F}\u{200C} out")])])
         ),
     ]
 }()
