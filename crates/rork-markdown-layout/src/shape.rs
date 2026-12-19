@@ -557,27 +557,27 @@ impl std::error::Error for Error {}
 /// `GPOS` table, the mark keeps its advance after a zero-width space as it does without one, so
 /// U+031B and `a` make a line 12.05 points wide in Lucida Grande either way, as in Core Text (macOS
 /// 27.0.1, 2026-12-19). A mark that the font positions against that character stays where the font
-/// puts it. After a zero-width space in Georgia, shaping puts U+0323 at 12.92 points from the line's
-/// start, where Core Text puts it at 5.49, as it does without the space. A hidden character in the
-/// mark's cluster that the font's substitutions replace with a glyph of their own, which shaping
-/// draws, moves with the mark. The ink that counts is that of the first mark in the text, even when
-/// shaping puts another mark of the cluster first or attaches this mark to another, which moves the
-/// cluster but does not widen it. Nothing moves, though, when the font's own reordering draws a
-/// later character of combining class 0 first, as Gujarati MT draws U+0ABF before U+0AC5 after
-/// U+200D, or draws the mark before a character that shaping hides, as Devanagari MT draws U+093F
-/// before U+200C, which Core Text leaves in place. When shaping decomposes the mark, as it does
-/// U+0340 before another mark, the cluster moves until the decomposed glyph's ink starts at the
-/// pen, and the advance grows by the ink of the glyph that the font maps the mark to, which Core
-/// Text draws. Core Text draws the decomposition instead for some nonspacing marks, and the advance
-/// then grows by the ink of the first glyph of the decomposition. It does so when the font does not
-/// map the mark, and when the font maps it to a glyph other than the decomposition's first and
-/// either the mark is of the Tibetan script or that glyph has an advance in a font with a `morx`
-/// table, as Kailasa's glyph for U+0F75 has. For a mark of the Tibetan script, it
-/// measures that ink without the slant of the font's matrix, so U+0F75, U+0F87 and U+0F40 make a
-/// line 31.21 points wide in Kokonor slanted by a `c` of 0.25, as they do upright. The ink of any
-/// other mark slants, so U+034F, U+0340 and `a` make a line 16.26 points wide in Times slanted by a
-/// `c` of -0.25 and 13.37 upright (macOS 27.0.1, 2026-12-19). A mark whose ink starts at or right
-/// of its origin does not move.
+/// puts it. After a zero-width space in Georgia, shaping puts U+0323 at 12.92 points from the
+/// line's start, where Core Text puts it at 5.49, as it does without the space. A hidden character
+/// in the mark's cluster that the font's substitutions replace with a glyph of their own, which
+/// shaping draws, moves with the mark. The ink that counts is that of the first mark in the text,
+/// even when shaping puts another mark of the cluster first or attaches this mark to another, which
+/// moves the cluster but does not widen it. Nothing moves, though, when the font's own reordering
+/// draws a later character of combining class 0 first, as Gujarati MT draws U+0ABF before U+0AC5
+/// after U+200D, or draws the mark before a character that shaping hides, as Devanagari MT draws
+/// U+093F before U+200C, which Core Text leaves in place. When shaping decomposes the mark, as it
+/// does U+0340 before another mark, the cluster moves until the decomposed glyph's ink starts at
+/// the pen, and the advance grows by the ink of the glyph that the font maps the mark to, which
+/// Core Text draws. Core Text draws the decomposition instead for some nonspacing marks, and the
+/// advance then grows by the ink of the first glyph of the decomposition. It does so when the font
+/// does not map the mark, and when the font maps it to a glyph other than the decomposition's first
+/// and either the mark is of the Tibetan script or that glyph has an advance in a font with a
+/// `morx` table, as Kailasa's glyph for U+0F75 has. For a mark of the Tibetan script, it measures
+/// that ink without the slant of the font's matrix, so U+0F75, U+0F87 and U+0F40 make a line 31.21
+/// points wide in Kokonor slanted by a `c` of 0.25, as they do upright. The ink of any other mark
+/// slants, so U+034F, U+0340 and `a` make a line 16.26 points wide in Times slanted by a `c` of
+/// -0.25 and 13.37 upright (macOS 27.0.1, 2026-12-19). A mark whose ink starts at or right of its
+/// origin does not move.
 ///
 /// In a range of Thai, Lao, Khmer or one of the nine Indic scripts from Devanagari to Malayalam,
 /// no mark moves whatever its own script, as in Core Text. That holds only in a font without a
@@ -937,15 +937,15 @@ fn shape_buffer(
     Ok(buffer)
 }
 
-/// The scripts in which Core Text keeps the advance that the `hmtx` table gives a mark in a font
-/// that [`set_mark_advances`] covers, so that it gives the marks of their text that advance.
+/// The scripts in which Core Text keeps the `hmtx` advances of marks in the fonts that
+/// [`set_mark_advances`] covers.
 ///
-/// Core Text kept those advances in 844 cases of Devanagari, Gujarati, Gurmukhi, Lao, Sinhala,
-/// Tamil, Thai and Tibetan text in such system fonts, and the layout gives its width in 824. The
-/// other 20 are Tibetan in Kailasa, which has a `GPOS` table. It kept them in 12 cases of Miao text
-/// in Geneva as well. Keeping the advances gave Core Text's width in 76 of 216 cases of Mongolian
-/// text against 26 without them. Hebrew text matched Core Text in as many cases either way, so it
-/// is left out (macOS 27.0.1, 2026-12-19).
+/// Core Text kept those advances in 844 cases of text in the Brahmic scripts of this list in such
+/// system fonts, and the layout gives its width in 824. The other 20 are Tibetan in Kailasa, which
+/// has a `GPOS` table. It kept them in 12 cases of Miao text in Geneva as well. Keeping the
+/// advances gave Core Text's width in 76 of 216 cases of Mongolian text against 26 without them.
+/// Hebrew text matched Core Text in as many cases either way, so it is left out (macOS 27.0.1,
+/// 2026-12-19).
 const KEEPS_MARK_ADVANCES: [Script; 10] = [
     Script::DEVANAGARI,
     Script::GUJARATI,
@@ -979,8 +979,8 @@ enum MarkAdvance {
 /// keeps the advance that `shaper` gives it from the `hmtx` table in a script of
 /// [`KEEPS_MARK_ADVANCES`]. Elsewhere it has none, apart from a mark that starts a line, as
 /// [`mark_starts_line`] decides, in a font without a `GPOS` table, which keeps that advance
-/// wherever shaping moved it among the marks after it. A glyph that the font classes as a mark but that stands for
-/// no mark keeps its advance too. Apple Color Emoji classes the second hand of
+/// wherever shaping moved it among the marks after it. A glyph that the font classes as a mark but
+/// that stands for no mark keeps its advance too. Apple Color Emoji classes the second hand of
 /// `"\u{1FAF1}\u{1F3FB}\u{200D}\u{1FAF2}\u{1F3FE}"` as a mark, and Core Text draws it over the
 /// first with its advance (macOS 27.0.1, 2026-12-19).
 ///
@@ -1246,8 +1246,8 @@ struct ClusterSources {
 }
 
 impl ClusterSources {
-    /// Reads the cluster whose text `source` starts at byte `from` of the text, with `glyphs` in the
-    /// order of the text, as `font` draws it, and the character at byte `leading`.
+    /// Reads the cluster whose text `source` starts at byte `from` of the text, with `glyphs` in
+    /// the order of the text, as `font` draws it, and the character at byte `leading`.
     fn read(
         &mut self,
         font: &Font,
