@@ -539,9 +539,9 @@ pub struct Typesetter {
     indents: Indents,
     tab_cuts: Vec<u32>,
     tab_before: Vec<Advance>,
-    tab_pen_fields: Vec<f64>,
+    tab_pen_fields: Vec<Advance>,
     tab_pen_advances: Vec<f64>,
-    tab_fields: Vec<f64>,
+    tab_fields: Vec<Advance>,
     tab_widths: Vec<f64>,
     tab_advances: Vec<(u32, f64)>,
     next_mandatory: u32,
@@ -1631,13 +1631,13 @@ impl Typesetter {
         for &tab in &self.tabs[first..first + count] {
             fields.push(
                 self.content_advance(tab)
-                    .since(self.content_advance(field_start)),
+                    .minus(self.content_advance(field_start)),
             );
             field_start = tab;
         }
         fields.push(
             self.content_advance(end)
-                .since(self.content_advance(field_start)),
+                .minus(self.content_advance(field_start)),
         );
         let right_to_left = self.direction_at(start) == WritingDirection::RightToLeft;
         let mut advances = vec![0.0; count];
@@ -2393,17 +2393,17 @@ impl Typesetter {
         self.advances_before(text, fonts, start, &cuts, glyphs, &mut before)?;
         let mut fields = mem::take(&mut self.tab_pen_fields);
         fields.clear();
-        fields.push(before[0].total());
+        fields.push(before[0]);
         fields.extend(
             before[..count]
                 .windows(2)
-                .map(|pair| pair[1].since(pair[0])),
+                .map(|pair| pair[1].minus(pair[0])),
         );
-        let last = before[count].since(before[count - 1]);
+        let last = before[count].minus(before[count - 1]);
         fields.push(if past_stops.is_some() {
             last
         } else {
-            (plain - before[count].total()) + last
+            Advance::from(plain - before[count].total()).plus(last)
         });
         let right_to_left = self.direction_at(start) == WritingDirection::RightToLeft;
         let content_end = candidate.content_end;
@@ -3388,7 +3388,7 @@ impl Typesetter {
             }
         }
         self.tab_fields.clear();
-        self.tab_fields.extend(sums.iter().map(|sum| sum.total()));
+        self.tab_fields.extend_from_slice(&sums);
         self.tab_before = sums;
         let mut widths = mem::take(&mut self.tab_widths);
         widths.clear();
@@ -4431,14 +4431,25 @@ impl Boundary {
     }
 }
 
-/// The advance of the whole text's glyphs before a shaped cluster boundary, kept as the sum of
-/// two `f64` values, so that the advance from one boundary to a later one keeps the precision of
-/// the glyphs between them however wide the glyphs before them are.
+/// An advance in points kept as the sum of two `f64` values, such as that of the whole text's
+/// glyphs before a shaped cluster boundary or that of the text between two tabs. Sums and
+/// differences of these keep the precision of the glyphs they cover, so the advance from one
+/// boundary to a later one does not depend on how wide the glyphs before them are, and adding
+/// the text after a tab to the text before it rounds once.
 #[derive(Clone, Copy, Debug, Default)]
 struct Advance {
     high: f64,
     /// The rounding error of the sums that `high` holds.
     low: f64,
+}
+
+impl From<f64> for Advance {
+    fn from(advance: f64) -> Self {
+        Self {
+            high: advance,
+            low: 0.0,
+        }
+    }
 }
 
 impl Advance {
@@ -5130,24 +5141,32 @@ fn joined_tab(text: &str, range: Range<u32>, glyphs: &[ShapedGlyph]) -> Option<u
 
 /// Returns the advance of a tab at `pen`, measured from the start of its line in the
 /// paragraph's direction, when the text after it, up to the next tab or the end of the line,
-/// advances by `following`, or `None` when no tab stop lies past `pen`.
+/// advances by `following`, together with where that text starts. Returns `None` when no tab
+/// stop lies past `pen`.
 ///
-/// The tab moves the pen to the next tab stop, as [`LineTabs::next`] finds it. When that stop
-/// aligns left in a right-to-left paragraph, TextKit 2 instead ends the text after the tab at the
-/// stop when that text, starting at `pen`, would end short of the stop by any distance, and
-/// otherwise starts it at the stop. So the comparison is between where the text ends and the
-/// stop, not between the text and the room before the stop, whose subtraction can round. In
-/// Helvetica Neue at 10 points, TextKit 2 starts 33 copies of `bear`, which advance by exactly
-/// 660 points, at a left-aligned stop at 660 points after a tab at the start of the line, and it
-/// ends one `bear` at a stop 1e-14 point past 20 points, as observed on macOS 27.0.1
-/// (2026-12-18).
-fn tab_advance(tabs: LineTabs<'_>, pen: f64, following: f64, right_to_left: bool) -> Option<f64> {
-    let (stop, alignment) = tabs.next(pen)?;
-    let end = pen + following;
+/// The tab moves the pen to the next tab stop, as [`LineTabs::next`] finds it, and the text after
+/// it starts at that stop, not at the sum of `pen` and the advance, which can round. When that
+/// stop aligns left in a right-to-left paragraph, TextKit 2 instead ends the text after the tab
+/// at the stop when that text, starting at `pen`, would end short of the stop by any distance,
+/// and otherwise starts it at the stop. So the comparison is between where the text ends and the
+/// stop, with no rounding between `pen` and `following`, not between the text and the room
+/// before the stop. In Helvetica Neue at 10 points, TextKit 2 starts 33 copies of `bear`, which
+/// advance by exactly 660 points, at a left-aligned stop at 660 points after a tab at the start of
+/// the line, and it ends one `bear` at a stop 1e-14 point past 20 points, as observed on macOS
+/// 27.0.1 (2026-12-18).
+fn tab_advance(
+    tabs: LineTabs<'_>,
+    pen: Advance,
+    following: Advance,
+    right_to_left: bool,
+) -> Option<(f64, Advance)> {
+    let at = pen.total();
+    let (stop, alignment) = tabs.next(at)?;
+    let end = pen.plus(following).total();
     if right_to_left && alignment == TabAlignment::Left && end < stop {
-        Some(stop - end)
+        Some((stop - end, Advance::from(stop).minus(following)))
     } else {
-        Some(stop - pen)
+        Some((stop - at, Advance::from(stop)))
     }
 }
 
@@ -5162,7 +5181,7 @@ fn tab_advance(tabs: LineTabs<'_>, pen: f64, following: f64, right_to_left: bool
 /// in TextKit 2, such as the whitespace that hangs there.
 fn tab_advances(
     tabs: LineTabs<'_>,
-    fields: &[f64],
+    fields: &[Advance],
     trailing: f64,
     right_to_left: bool,
     advances: &mut [f64],
@@ -5171,18 +5190,19 @@ fn tab_advances(
     let mut pen = fields.first().copied().unwrap_or_default();
     for (index, (&following, advance)) in fields[1..].iter().zip(advances).enumerate() {
         let after = if index + 1 == count {
-            following + trailing
+            following.plus(Advance::from(trailing))
         } else {
             following
         };
-        *advance = match tab_advance(tabs, pen, after, right_to_left) {
-            Some(advance) => advance,
-            None if index == 0 && tabs.opens_line => 0.0,
+        let start;
+        (*advance, start) = match tab_advance(tabs, pen, after, right_to_left) {
+            Some(placed) => placed,
+            None if index == 0 && tabs.opens_line => (0.0, pen),
             None => return Err(index),
         };
-        pen += *advance + following;
+        pen = start.plus(following);
     }
-    Ok(pen)
+    Ok(pen.total())
 }
 
 /// Returns the advance of the glyphs in `glyphs` whose cluster starts before `content_end`.

@@ -2995,7 +2995,7 @@ fn thousandths(point_size: f32) -> Result<FontInstance, font::Error> {
             ("ace", 537),
             ("bd", 593),
             ("f", 296),
-            ("hn", 556),
+            ("hn12", 556),
             ("il", 222),
             ("go", 574),
             ("r", 333),
@@ -3147,6 +3147,19 @@ fn a_right_to_left_tab_fills_a_left_stop_only_when_the_text_after_it_ends_short_
     let text = "after\tdate";
     let groups = laid_out(text, &one_run(text), &fonts, &right_to_left(70.0))?;
     assert_eq!(line_ranges(&groups), [(0, 5), (5, 5)]);
+    let text = "dot\tx";
+    let groups = laid_out(text, &one_run(text), &fonts, &right_to_left(29.0))?;
+    assert_eq!(line_ranges(&groups), [(0, 3), (3, 2)]);
+    Ok(())
+}
+
+#[test]
+fn the_text_after_a_tab_starts_at_the_stop_whatever_the_text_before_the_tab()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [thousandths(17.0)?];
+    let text = "12\thrw\ta";
+    let groups = laid_out(text, &one_run(text), &fonts, &width(73.0))?;
+    assert_eq!(line_ranges(&groups), [(0, 6), (6, 2)]);
     Ok(())
 }
 

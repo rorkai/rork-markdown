@@ -338,6 +338,20 @@ struct ParagraphStyleSample: CustomTestStringConvertible, Sendable {
             pointSize: 14
         ),
         ParagraphStyleSample(
+            name: "right-to-left text after a tab that fills the room before a left stop in parts",
+            text: "dot\tx",
+            width: 29,
+            direction: .rightToLeft,
+            fontName: "HelveticaNeue",
+            pointSize: 14
+        ),
+        ParagraphStyleSample(
+            name: "text a thousandth of a point before a stop after a tab that follows other text",
+            text: "12\thrw\ta",
+            width: 73,
+            fontName: "HelveticaNeue"
+        ),
+        ParagraphStyleSample(
             name: "a paragraph that fits only with stops from the left edge of the width",
             text: "a\tbear",
             width: 66,
