@@ -666,10 +666,10 @@ Math arrives in six steps. Each is one or more pull requests, each can be verifi
 
 Step 4 waits for the VoiceOver check and the measurement of `100$` in [Open decisions](#open-decisions), and for fixes of two bars that the iPhone missed in [Budgets](#budgets).
 
-- A profile of inline formula layout explains its cost of about 1.3 µs per code unit, and a fix brings a formula of 152 code units within 150 µs at the median.
-- STIX Two Math is created and added to the font state off the main thread as soon as the first formula delimiter of a reply arrives, so the first formula does not wait the 3.7 ms of creating and sizing it.
+- A profile of inline formula layout explains its cost of about 1.3 µs per code unit, and a fix brings the benchmark's inline formulas of up to 152 code units within 150 µs at the median.
+- STIX Two Math is created and added to the font state off the main thread as soon as the first formula delimiter of a reply arrives, so the 3.7 ms of creating and sizing it pass while the rest of the formula arrives. A formula whose first append holds all of it still waits for the font. Adding the font and the first layout took 2.4 ms on their own, so the cold bar can still fail after this fix.
 
-No reader waits for that font today, because the library creates it only once Step 4 draws math, and the benchmark created it on the main thread. Under [Threading](TextEngine.md#threading), the thread that lays out the paragraph of a reply's first formula would create it. While a reply streams that is a layout job, and before a reply first appears it is the main thread for a paragraph that crosses the visible area.
+No reader waits for that font today, because the library creates it only once Step 4 draws math, and the benchmark created it on the main thread. If the platform created it lazily, the thread that lays out the paragraph of a reply's first formula would create it. Under [Threading](TextEngine.md#threading), that is a layout job while a reply streams. Before a reply first appears, it is the main thread for a paragraph of at most 2,048 UTF-16 code units that crosses the visible area, and a layout job for a longer one.
 
 ## Alternatives
 
