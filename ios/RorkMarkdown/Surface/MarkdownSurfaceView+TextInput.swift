@@ -285,7 +285,11 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
     }
 
     /// Copies the selected text to the general pasteboard.
+    ///
+    /// If the view waits for strips, it first shows the reply's latest layout, as
+    /// ``showLatestLayoutNow()`` does, so that it copies the text that the reader then sees.
     package override func copy(_ sender: Any?) {
+        showLatestLayoutNow()
         guard let reply, let selection else {
             return
         }
@@ -307,11 +311,23 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
         return super.canPerformAction(action, withSender: sender)
     }
 
-    /// Makes the view the first responder, so that the edit menu can copy the selection.
+    /// Shows the reply's latest layout and makes the view the first responder.
+    ///
+    /// If the view waits for strips, it shows the latest layout first, as ``showLatestLayoutNow()``
+    /// does, so that the gesture finds the text that the reader then sees. Until the gesture
+    /// ends, the view waits for the strips of no other layout. As the first responder, the view
+    /// lets the edit menu copy the selection.
     package func interactionWillBegin(_ interaction: UITextInteraction) {
+        isTrackingTextInteraction = true
+        showLatestLayoutNow()
         if !isFirstResponder {
             _ = becomeFirstResponder()
         }
+    }
+
+    /// Lets the view wait for the strips of a new layout again once the gesture ends.
+    package func interactionDidEnd(_ interaction: UITextInteraction) {
+        isTrackingTextInteraction = false
     }
 
     /// Ends the selection and tells UIKit.
@@ -325,10 +341,11 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
     }
 
     /// Ends the selection if the reply removed its text or changed the text before either of its
-    /// ends, and otherwise asks UIKit to place the selection where the reply's text now is.
+    /// ends, and otherwise keeps it on the same text of the reply's latest layout.
     ///
     /// If new text joined a selection's end to the character after it, such as a skin tone
-    /// after an emoji, the selection grows to cover the whole character.
+    /// after an emoji, the selection grows to cover the whole character. The view asks UIKit to
+    /// draw the selection again once it shows the latest layout.
     func selectionDidMove() {
         guard let selection else {
             return
@@ -346,7 +363,6 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
         } else {
             holdSelectedUnitTexts()
         }
-        updateSelectionDisplay()
     }
 
     /// Asks UIKit to draw the selection again, with the rectangles it gets next.

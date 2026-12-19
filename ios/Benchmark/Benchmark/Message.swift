@@ -4,7 +4,7 @@ import UIKit
 /// One message of the benchmark's conversation, finished or streaming.
 @MainActor
 final class Message {
-    private let document: TestDocument
+    private var document: TestDocument
     private var stream: StreamedDocument?
     private var source: [UInt16] = []
     private var markdownDocument: MarkdownDocument?
@@ -166,6 +166,22 @@ final class Message {
             source: source,
             plainTextFrom: nil,
             isComplete: isComplete
+        )
+    }
+
+    /// Shows another text in place of the finished text that the message shows.
+    ///
+    /// - Parameters:
+    ///   - document: The new text.
+    ///   - changes: The blocks of the new text that differ from the text that the message shows.
+    func replace(with document: TestDocument, changes: PatchChanges) {
+        self.document = document
+        markdownDocument?.reply.layout.apply(
+            changes,
+            blocks: document.blocks,
+            source: document.source,
+            plainTextFrom: nil,
+            isComplete: true
         )
     }
 
