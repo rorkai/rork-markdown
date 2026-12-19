@@ -601,6 +601,12 @@ enum PanicChecks {
         var style = RmdParagraphStyle(
             width: 200,
             direction: RMD_WRITING_DIRECTION_NATURAL,
+            first_line_head_indent: 0,
+            head_indent: 0,
+            tail_indent: 0,
+            tab_stops: nil,
+            tab_stop_count: 0,
+            default_tab_interval: 0,
             minimum_line_height: 0,
             line_spacing: 0,
             language: nil,

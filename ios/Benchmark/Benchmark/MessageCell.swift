@@ -1,21 +1,20 @@
 import RorkMarkdown
 import UIKit
 
-/// A collection view cell that shows one message, as tall as its text.
+/// A collection view cell that shows one message.
+///
+/// The collection view's layout gives the cell its size from the message's document, so the
+/// surface only fills the cell and the cell never measures itself.
 final class MessageCell: UICollectionViewCell {
     /// The surface that draws the message.
     let surface = MarkdownSurfaceView(frame: .zero)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        surface.translatesAutoresizingMaskIntoConstraints = false
+        surface.frame = contentView.bounds
+        surface.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        surface.setsReplyWidth = false
         contentView.addSubview(surface)
-        NSLayoutConstraint.activate([
-            surface.topAnchor.constraint(equalTo: contentView.topAnchor),
-            surface.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-            surface.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            surface.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-        ])
     }
 
     @available(*, unavailable)

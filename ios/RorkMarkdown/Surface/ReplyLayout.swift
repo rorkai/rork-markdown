@@ -151,10 +151,91 @@ package final class ReplyLayout {
     /// Called after the layout changes, with the distance in points that the content at
     /// ``anchor`` moved down.
     ///
-    /// The ``MarkdownSurfaceView`` that showed the reply last sets this, and no view clears it.
-    /// A collection view can reuse a cell after another cell has started to show the same reply,
-    /// and clearing it then would stop the visible cell from updating.
+    /// The reply calls it before the handlers that ``addChangeObserver(_:handler:)`` added.
     package var onChange: ((_ anchorShift: CGFloat) -> Void)?
+
+    /// The views that show the reply, by the identities of their owners, and the handlers they
+    /// added.
+    private var changeObservers: [ObjectIdentifier: ChangeObserver] = [:]
+
+    /// The owner of ``anchor``, which alone receives the distance that the content at the anchor
+    /// moved.
+    ///
+    /// The view that sets ``anchor`` from its visible area sets this too. It is `nil` before a
+    /// view sets the anchor and after that view stops showing the reply. Until another view sets
+    /// the anchor, every handler then receives zero.
+    package weak var anchorOwner: AnyObject?
+
+    /// Called after a change of ``height``, with the height before it.
+    ///
+    /// The call comes in the run-loop turn that commits the change, after ``onChange``, so a host
+    /// that resizes its row here never shows the row at a height other than the reply's.
+    package var onHeightChange: ((_ oldHeight: CGFloat) -> Void)?
+
+    /// The height that ``onHeightChange`` last reported.
+    private var reportedHeight: CGFloat = 0
+
+    /// Adds a handler that the reply calls after each change of its layout, until the owner
+    /// removes it or goes away.
+    ///
+    /// Each view that shows the reply adds one, so every view updates after a change even when
+    /// two views show the reply at once. The handler of ``anchorOwner`` receives the distance that
+    /// the content at ``anchor`` moved. The others receive zero, because the anchor follows
+    /// another view's visible area.
+    ///
+    /// - Parameters:
+    ///   - owner: The view that shows the reply. The reply keeps a weak reference to it, and a
+    ///     second call for the same owner replaces its handler.
+    ///   - handler: Called with the distance in points that the content at the anchor moved
+    ///     down.
+    package func addChangeObserver(
+        _ owner: UIView,
+        handler: @escaping (_ anchorShift: CGFloat) -> Void
+    ) {
+        changeObservers[ObjectIdentifier(owner)] = ChangeObserver(owner: owner, handler: handler)
+    }
+
+    /// Removes the handler that a view added with ``addChangeObserver(_:handler:)``.
+    ///
+    /// - Parameter owner: The view that stops showing the reply.
+    package func removeChangeObserver(_ owner: UIView) {
+        changeObservers[ObjectIdentifier(owner)] = nil
+        if anchorOwner === owner {
+            anchorOwner = nil
+        }
+    }
+
+    /// Whether more than one view in a window shows the reply.
+    ///
+    /// A view outside a window draws nothing, such as a view that SwiftUI only measures.
+    private var showsInSeveralViews: Bool {
+        changeObservers.values.lazy.filter { $0.owner?.window != nil }.prefix(2).count > 1
+    }
+
+    /// Calls ``onChange`` and the handler of every view that shows the reply.
+    private func notifyChange(_ anchorShift: CGFloat) {
+        onChange?(anchorShift)
+        for (id, observer) in changeObservers {
+            guard let owner = observer.owner else {
+                changeObservers[id] = nil
+                continue
+            }
+            observer.handler(anchorOwner === owner ? anchorShift : 0)
+        }
+    }
+
+    /// Whether ``height`` can still change without a new change to the reply.
+    ///
+    /// The height holds estimates while the text waits for a parse off the main actor and while a
+    /// block has units that are not laid out. Layout work that waits or runs, and views that a
+    /// renderer still builds for code blocks, can change it as well. So can a renderer's view
+    /// that has no measurement at the current width, or new lines that wait for the next frame to
+    /// reach it.
+    package var isHeightEstimated: Bool {
+        awaitedText != nil || isRunningJobWithWork || !pending.isEmpty || runningCustomBuilds > 0
+            || firstScreenGeneration != nil || !changedLiveBlocks.isEmpty
+            || entries.contains { $0.hasEstimatedHeight(atWidth: width) }
+    }
 
     /// The highlighter that colors code blocks, or `nil` to show code in the code style's color.
     ///
@@ -221,6 +302,11 @@ package final class ReplyLayout {
     private var plainTextEnd = 0
     private var pending: [Key: Int] = [:]
     private var isLayingOut = false
+
+    /// Whether a layout job runs off the main actor with blocks to lay out.
+    ///
+    /// A job that starts after the main actor laid out all of its blocks has nothing to change.
+    private var isRunningJobWithWork = false
     private var hasLaidOut = false
     private var hasLaidOutFirstScreen = false
 
@@ -404,6 +490,18 @@ package final class ReplyLayout {
                 return height
             }
             return (units.last.map { $0.offset + $0.layout.height } ?? 0) + estimate
+        }
+
+        /// Returns whether the block's height can change once a layout job or a measurement of a
+        /// renderer's view reaches it.
+        ///
+        /// A block with a renderer's view takes the view's height once the view is measured at
+        /// the width. Until then it shows an estimate or its laid-out units.
+        func hasEstimatedHeight(atWidth width: CGFloat) -> Bool {
+            if let custom, custom.hostedContent != nil {
+                return custom.heights[width] == nil
+            }
+            return estimate > 0
         }
 
         /// Returns the language of a code block and its lines from the one that holds a record to
@@ -854,6 +952,7 @@ package final class ReplyLayout {
             restack(from: 0)
         }
         invalidateLayout()
+        reportHeightChange()
     }
 
     /// Returns the reply's height at a width that a view's parent proposes.
@@ -1866,6 +1965,10 @@ package final class ReplyLayout {
     /// estimate, so a block that the visible area meets deep inside does not lay out everything
     /// above on the main actor. The next job lays out the whole block.
     ///
+    /// If several views in a window show the reply, a block keeps the units of its current
+    /// revision, because another view can show them. The visible area then keeps its estimated height until the job
+    /// lays out the whole block.
+    ///
     /// - Returns: Whether the block got new units.
     private func layoutVisibleUnits(at index: Int, in visible: Range<CGFloat>) -> Bool {
         guard !entries[index].isCustom,
@@ -1883,11 +1986,12 @@ package final class ReplyLayout {
         }
         let firstUnit = entries[index].firstUnitIndex
         let laidOutUnits = firstUnit..<(firstUnit + entries[index].units.count)
-        let extendsUnits =
-            entries[index].laidOutRevision == entries[index].revision
-            && laidOutUnits.contains(startUnit)
+        let hasCurrentUnits = entries[index].laidOutRevision == entries[index].revision
+        let extendsUnits = hasCurrentUnits && laidOutUnits.contains(startUnit)
         if extendsUnits {
             startUnit = laidOutUnits.upperBound
+        } else if hasCurrentUnits, showsInSeveralViews {
+            return false
         }
         guard startUnit < plan.count else {
             return false
@@ -2061,6 +2165,7 @@ package final class ReplyLayout {
             }
         }
         pending.removeAll()
+        isRunningJobWithWork = !work.isEmpty
         let generation = layoutGeneration
         let width = width
         let style = style
@@ -2078,6 +2183,7 @@ package final class ReplyLayout {
 
     private func finish(_ results: consuming [LaidOutBlock], generation: UInt64) {
         isLayingOut = false
+        isRunningJobWithWork = false
         install(consume results, generation: generation)
         startJob()
         resumeIdleWaiters()
@@ -2471,7 +2577,18 @@ package final class ReplyLayout {
             }
         }
         anchor += shift
-        onChange?(shift)
+        notifyChange(shift)
+        reportHeightChange()
+    }
+
+    /// Calls ``onHeightChange`` if ``height`` differs from the height it last reported.
+    private func reportHeightChange() {
+        guard height != reportedHeight else {
+            return
+        }
+        let oldHeight = reportedHeight
+        reportedHeight = height
+        onHeightChange?(oldHeight)
     }
 }
 
@@ -2707,7 +2824,8 @@ extension ReplyLayout {
         }
         let code = MarkdownCode(text: text, language: custom.language)
         entries[index].custom?.content = .closed(custom.renderer.makeView(code: code))
-        onChange?(0)
+        notifyChange(0)
+        reportHeightChange()
     }
 
     /// Marks the lines of a streaming block from one of them as changed and builds them again.
@@ -2846,9 +2964,19 @@ extension ReplyLayout {
             restack(from: firstResized)
             report(anchorLocation)
         } else {
-            onChange?(0)
+            notifyChange(0)
+            reportHeightChange()
         }
     }
+}
+
+/// A handler that a view added to follow the changes of a reply.
+private struct ChangeObserver {
+    /// The view that shows the reply.
+    weak var owner: UIView?
+
+    /// Called with the distance in points that the content at the reply's anchor moved down.
+    let handler: (_ anchorShift: CGFloat) -> Void
 }
 
 /// The counts of a text that estimate its height before its blocks are known.

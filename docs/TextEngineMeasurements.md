@@ -341,6 +341,19 @@ One run of each arm read the parts of the footprint one second into the scroll. 
 
 The heap holds 8.3 MB more. Layout prepares glyph runs only when strips draw, and the glyph bitmap cache keeps up to 4 MB, but this run does not split the 8.3 MB between them. The strips arm keeps one tile, for a code block, as the layer's runs did. Both arms still hold TextKit's layouts, which step 5 takes out of the strips arm.
 
+## Rows sized from documents
+
+From 419ade4 on, the benchmark keeps a `MarkdownDocument` for each message, sizes its rows from the documents and resizes a row in the document's change handler, as [Sizing rows](TextEngine.md#sizing-rows) describes. No cell sizes itself, and no patch fixes the heights. The runs below used 419ade4 on the iPhone 17 Pro with iOS 27.0.1, with the scenarios of the sections above (2026-12-18). Each cell gives two runs of 20 seconds in rotated order.
+
+| Run | Turns over 8.3 ms in scroll-transcript | In fling-transcript | In the reversal | Longest turn |
+| --- | --- | --- | --- | --- |
+| TextKit | 0, 1 | 0, 0 | 0, 0 | 8.5 ms |
+| Strips | 0, 0 | 0, 0 | 0, 0 | 7.5 ms |
+
+The documents of these runs were laid out before each run, so no height changed while they measured, and no frame showed a stale row. One run of each renderer streamed the 318 KB reply and one scrolled the conversation while it laid out. Their heights changed 220 and 201 times, and no frame showed a row at a height other than its document's. No row was stale or still estimated when a run ended. On an iPhone 16 Pro Max simulator with iOS 27.2, the cold scroll without the handler's invalidation counted 1,331 stale row frames and ended with 200 stale rows.
+
+No scroll, fling or reversal with strips showed a visible strip without pixels. The streamed reply counted 71 visible strips without pixels, each counted again in each layout pass that found it so. Streaming had that count before this change. On the simulator, the streamed reply counted 110 such strips in each of three runs at 38816e2 and 72 in each of three runs at 419ade4.
+
 ## Footprint on the phone
 
 Two runs of five alternating pairs scrolled the 318 KB reply for 15 seconds with tiles and with the Metal layer, on the iPhone 17 Pro with iOS 27.0.1 (2026-12-16). Each run read the footprint and the peak from the kernel's footprint ledger when the scroll ended. A megabyte in this section is 1,048,576 bytes. Every run held 120 frames a second without a hitch. The layer of `main` changed the size of its drawables once in four of its five runs, and the smaller layer never did. The first run is `main` at 2b84d66, whose layer covered 498 by 1,536 points. In the second, the layer covered 370 by 1,311 points. That build also kept the full height at the ends of a reply, where the layer now covers only the reply's part, as [Drawing on iOS](TextEngine.md#drawing-on-ios) describes. In two runs of the current layer on the phone, one started at 370 by 1,311 points, and the other started at 370 by 1,280 and changed its drawables once to 1,311 points as the scroll left the reply's top (2026-12-17). Each cell gives the median and, in parentheses, the range. The columns above the tiles compare the runs of each pair.

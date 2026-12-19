@@ -1069,9 +1069,9 @@ impl Typesetter<'_> {
                 cluster: usize::try_from(shaped.cluster).unwrap_or(usize::MAX),
                 x: pen + f64::from(shaped.x_offset),
                 y,
-                advance: shaped.x_advance,
+                advance: narrow(shaped.x_advance),
             });
-            pen += f64::from(shaped.x_advance);
+            pen += shaped.x_advance;
         }
         let advancing = self.shaped.iter().rfind(|shaped| shaped.x_advance != 0.0);
         let italic_correction = advancing.map_or(0.0, |shaped| {

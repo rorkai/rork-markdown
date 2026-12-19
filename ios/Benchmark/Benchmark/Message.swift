@@ -1,4 +1,4 @@
-import RorkMarkdown
+@_spi(TextEngine) import RorkMarkdown
 import UIKit
 
 /// One message of the benchmark's conversation, finished or streaming.
@@ -7,7 +7,7 @@ final class Message {
     private let document: TestDocument
     private var stream: StreamedDocument?
     private var source: [UInt16] = []
-    private var replyLayout: ReplyLayout?
+    private var markdownDocument: MarkdownDocument?
     private let highlighter: BenchmarkHighlighter?
 
     /// The renderers that draw the message's code blocks, which the message's layout takes when
@@ -105,18 +105,22 @@ final class Message {
         stream?.isComplete ?? true
     }
 
-    /// The message's layout, or `nil` until ``reply(width:style:)`` creates it.
-    var existingReply: ReplyLayout? {
-        replyLayout
+    /// The message's document, or `nil` until ``document(width:theme:)`` creates it.
+    var existingDocument: MarkdownDocument? {
+        markdownDocument
     }
 
-    /// Returns the message's layout at a width, creating it with the text shown so far.
-    func reply(width: CGFloat, style: LayoutStyle) -> ReplyLayout {
-        if let replyLayout {
-            replyLayout.setWidth(width)
-            return replyLayout
+    /// Returns the message's document at a width, creating it with the text shown so far.
+    ///
+    /// The document takes the message's parsed blocks straight into its layout, so the benchmark
+    /// measures layout and drawing without the parser.
+    func document(width: CGFloat, theme: MarkdownTheme) -> MarkdownDocument {
+        if let markdownDocument {
+            markdownDocument.width = width
+            return markdownDocument
         }
-        let reply = ReplyLayout(width: width, style: style)
+        let document = MarkdownDocument(theme: theme, width: width)
+        let reply = document.reply.layout
         reply.codeHighlighter = highlighter.map(CodeHighlighter.init)
         reply.codeBlockRenderers = renderers
         var changes = PatchChanges()
@@ -132,14 +136,14 @@ final class Message {
         } else {
             reply.apply(
                 changes,
-                blocks: document.blocks,
-                source: document.source,
+                blocks: self.document.blocks,
+                source: self.document.source,
                 plainTextFrom: nil,
                 isComplete: true
             )
         }
-        replyLayout = reply
-        return reply
+        markdownDocument = document
+        return document
     }
 
     /// Shows the next part of a streaming message.
@@ -156,7 +160,7 @@ final class Message {
             endedCodeLines += ended
             codeLineEnds.append((lines: endedCodeLines, time: ContinuousClock.now))
         }
-        replyLayout?.apply(
+        markdownDocument?.reply.layout.apply(
             changes,
             blocks: stream?.blocks ?? [],
             source: source,
@@ -167,6 +171,6 @@ final class Message {
 
     /// Waits until the message's layout and its highlighter calls have finished.
     func laidOut() async {
-        await replyLayout?.laidOut()
+        await markdownDocument?.reply.layout.laidOut()
     }
 }
