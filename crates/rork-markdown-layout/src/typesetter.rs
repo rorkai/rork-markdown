@@ -3940,14 +3940,16 @@ impl Typesetter {
     /// shaping puts it, beside the space, and moves it only on the line that it draws. A mark after
     /// U+200B, which starts a cluster of its own, stays in place on a line that starts at it. In
     /// Arial at 17 points and 24 points wide, `"ab \u{323}ab"` breaks after the space, and the
-    /// second line keeps `b` though the mark moves it to 25.41 points.
+    /// second line keeps `b` though the mark moves it to 25.41 points. Marks that the font
+    /// attaches to one another stay in place on that line, as [`shape::shape_line`] describes.
     ///
-    /// TextKit 2 measures the line with the mark moved when the line holds a tab, ends right
-    /// before one or draws a hyphen. At 25 points wide, `"ab \u{301}ab\u{AD}cd"` draws no hyphen
-    /// after `b`, because the hyphen would end at 27.72 points. At 42 points wide,
+    /// TextKit 2 measures the line with the mark where it draws it when the line holds a tab,
+    /// ends right before one or draws a hyphen. At 25 points wide, `"ab \u{301}ab\u{AD}cd"` draws
+    /// no hyphen after `b`, because the hyphen would end at 27.72 points. At 42 points wide,
     /// `"abcd \u{301}abc\tx"` breaks before the tab. At 28 points wide, `"W \u{301}aa i\t!"` moves
     /// `i` to the tab's line, because `i` would end at 30.56 points. TextKit 2 does all of this on
-    /// macOS 27.0.1 (2026-12-18).
+    /// macOS 27.0.1 (2026-12-18). Arial attaches U+0301 to U+0308, so `"abcd \u{308}\u{301}abc\tx"`
+    /// keeps the tab on its second line (macOS 27.0.1, 2026-12-19).
     ///
     /// So the checks pass the start of a line that starts inside a grapheme cluster only for such
     /// a line, as [`Self::checked_line_start`] tells, while [`Self::write_line`] passes it for

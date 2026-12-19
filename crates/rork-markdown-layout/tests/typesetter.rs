@@ -273,6 +273,26 @@ fn lookups(feature: [u8; 4], lookup_type: u16, subtable: &[u8]) -> Vec<u8> {
 /// Returns a `GSUB` or `GPOS` table whose `feature`, for every script, applies the first of
 /// `lookups`, each a lookup type with its only subtable, which can name the others.
 fn lookup_list(feature: [u8; 4], lookups: &[(u16, &[u8])]) -> Vec<u8> {
+    layout_table(&[(feature, 0)], lookups)
+}
+
+/// Returns a `GSUB` or `GPOS` table in which each of `features`, for every script, applies the
+/// lookup at the place in `lookups` that it gives, each a lookup type with its only subtable.
+fn layout_table(features: &[([u8; 4], u16)], lookups: &[(u16, &[u8])]) -> Vec<u8> {
+    let feature_count = u16::try_from(features.len()).unwrap_or(0);
+    let feature_indices: Vec<u8> = (0..feature_count).flat_map(u16::to_be_bytes).collect();
+    let feature_records: Vec<u8> = features
+        .iter()
+        .zip(0_u16..)
+        .flat_map(|(&(tag, _), index)| {
+            tag.into_iter()
+                .chain((2 + 6 * feature_count + 6 * index).to_be_bytes())
+        })
+        .collect();
+    let feature_tables: Vec<u8> = features
+        .iter()
+        .flat_map(|&(_, lookup)| [0, 1, lookup].into_iter().flat_map(u16::to_be_bytes))
+        .collect();
     let count = u16::try_from(lookups.len()).unwrap_or(0);
     let mut offset = 2 + 2 * count;
     let mut offsets = Vec::new();
@@ -292,8 +312,8 @@ fn lookup_list(feature: [u8; 4], lookups: &[(u16, &[u8])]) -> Vec<u8> {
     bytes(&[
         &0x0001_0000_u32.to_be_bytes(),
         &10_u16.to_be_bytes(),
-        &30_u16.to_be_bytes(),
-        &44_u16.to_be_bytes(),
+        &(28 + 2 * feature_count).to_be_bytes(),
+        &(30 + 14 * feature_count).to_be_bytes(),
         &1_u16.to_be_bytes(),
         b"DFLT",
         &8_u16.to_be_bytes(),
@@ -301,17 +321,38 @@ fn lookup_list(feature: [u8; 4], lookups: &[(u16, &[u8])]) -> Vec<u8> {
         &0_u16.to_be_bytes(),
         &0_u16.to_be_bytes(),
         &0xFFFF_u16.to_be_bytes(),
-        &1_u16.to_be_bytes(),
-        &0_u16.to_be_bytes(),
-        &1_u16.to_be_bytes(),
-        &feature,
-        &8_u16.to_be_bytes(),
-        &0_u16.to_be_bytes(),
-        &1_u16.to_be_bytes(),
-        &0_u16.to_be_bytes(),
+        &feature_count.to_be_bytes(),
+        &feature_indices,
+        &feature_count.to_be_bytes(),
+        &feature_records,
+        &feature_tables,
         &count.to_be_bytes(),
         &offsets,
         &tables,
+    ])
+}
+
+/// Returns a subtable of a `GPOS` lookup of type 4 or 6 that attaches `mark` to the glyph `base`
+/// before it, `rise` units above it.
+fn attachment(mark: u16, base: u16, rise: i16) -> Vec<u8> {
+    bytes(&[
+        &1_u16.to_be_bytes(),
+        &12_u16.to_be_bytes(),
+        &18_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &24_u16.to_be_bytes(),
+        &36_u16.to_be_bytes(),
+        &coverage(mark),
+        &coverage(base),
+        &[1_u16, 0, 6, 1, 0, 0]
+            .into_iter()
+            .flat_map(u16::to_be_bytes)
+            .collect::<Vec<_>>(),
+        &[1_u16, 4, 1, 0]
+            .into_iter()
+            .flat_map(u16::to_be_bytes)
+            .collect::<Vec<_>>(),
+        &rise.to_be_bytes(),
     ])
 }
 
@@ -2185,6 +2226,53 @@ fn a_mark_that_starts_a_line_after_a_space_counts_where_the_line_holds_a_tab_or_
     let text = format!("{} \u{200C}ab\t{}a", "W".repeat(47), "a ".repeat(83));
     let groups = laid_out(&text, &one_run(&text), &fonts, &width(760.0))?;
     assert_eq!(line_ranges(&groups), [(0, 48), (48, 171)]);
+    Ok(())
+}
+
+/// TextKit 2 keeps marks that start a line right after a space in place when the font attaches
+/// one of them to another, unless it attaches one to the space. In Arial at 17 points and 24
+/// points wide, `"ab \u{308}\u{301}ab"` puts the second line's `a` at 0, and at 42 points wide
+/// `"abcd \u{308}\u{301}abc\tx"` keeps the tab on the second line. Both marks move at the start
+/// of a paragraph, and after the space in STIX Two Text, which attaches marks to the space, as
+/// TextKit 2 does on macOS 27.0.1 (2026-12-19).
+#[test]
+fn marks_that_start_a_line_after_a_space_stay_in_place_when_the_font_attaches_one_to_another()
+-> Result<(), Box<dyn std::error::Error>> {
+    let font = || {
+        TestFont::new(&[
+            ("\u{300}", 0),
+            ("\u{301}", 0),
+            ("a", 500),
+            (" ", 250),
+            ("b", 450),
+        ])
+        .outline(1, (-300, -100), (500, 700))
+    };
+    let attached = [font()
+        .table(*b"GPOS", lookups(*b"mkmk", 6, &attachment(2, 1, 500)))
+        .instance()?];
+    let text = "a \u{300}\u{301}a";
+    let lines = placements_in(text, &one_run(text), &attached, &width(9.0))?;
+    assert_eq!(
+        lines.last(),
+        Some(&(5.0, vec![(1, 0.0), (2, 0.0), (3, 0.0)]))
+    );
+    assert_eq!(
+        placements("\u{300}\u{301}a", &attached)?,
+        [(8.0, vec![(1, 3.0), (2, 3.0), (3, 3.0)])]
+    );
+    let text = "aaaaa \u{300}\u{301}bbbbbb\tb";
+    let groups = laid_out(text, &one_run(text), &attached, &width(40.0))?;
+    assert_eq!(line_ranges(&groups), [(0, 6), (6, 10)]);
+    let gpos = layout_table(
+        &[(*b"mark", 0), (*b"mkmk", 1)],
+        &[(4, &attachment(1, 4, 700)), (6, &attachment(2, 1, 500))],
+    );
+    let on_space = [font().table(*b"GPOS", gpos).instance()?];
+    assert_eq!(
+        line_widths("a \u{300}\u{301}a", &on_space, &width(9.0))?,
+        [5.0, 8.0]
+    );
     Ok(())
 }
 
