@@ -191,9 +191,12 @@ struct StripTests {
     )
     func stripsDrawLikeTilesAtAMovedOrigin() async throws {
         try await loadStripRenderer()
+        let window = try makeWindow()
+        window.overrideUserInterfaceStyle = .light
+        let scale = window.traitCollection.displayScale
         var style = TextSize.standard.style
-        style.blockSpacing += 0.5
-        style.headingPadding[0].top += 0.5
+        style.blockSpacing += 1.5 / scale
+        style.headingPadding[0].top += 1.5 / scale
         let paragraphs: [TestBlock] = (2...12).map {
             .paragraph([.text("Paragraph \($0). " + LayoutSamples.latin)])
         }
@@ -204,8 +207,6 @@ struct StripTests {
         replacement.isFullReplacement = true
         reply.apply(replacement, blocks: short.blocks, source: short.source, plainTextFrom: nil)
         await reply.laidOut()
-        let window = try makeWindow()
-        window.overrideUserInterfaceStyle = .light
         let scrollView = UIScrollView(frame: window.bounds)
         window.addSubview(scrollView)
         window.isHidden = false
@@ -229,7 +230,7 @@ struct StripTests {
         surface.layoutIfNeeded()
         await StripCache.shared.rendersFinished()
         surface.layoutIfNeeded()
-        let scale = surface.traitCollection.displayScale
+        try #require(surface.traitCollection.displayScale == scale)
         let origin = reply.stripOrigin * scale
         try #require(abs(origin - origin.rounded()) >= 0.25, "\(origin)")
         try #require(!surface.stripFrames.isEmpty)

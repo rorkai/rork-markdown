@@ -472,11 +472,9 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             moveThroughMarkerPhases(link, elapsed: elapsed, seconds: scenario.seconds)
             return
         }
-        if scenario.kind == .restyleLong || scenario.kind == .darkModeTranscript,
-            elapsed <= scenario.seconds
-        {
+        if scenario.kind == .restyleLong || scenario.kind == .darkModeTranscript {
             let step = Int(elapsed / Scenario.restyleInterval)
-            if step > restyles {
+            if step > restyles, step <= Int(scenario.seconds / Scenario.restyleInterval) {
                 restyles = step
                 restyle(scenario.kind, step: step)
             }
@@ -607,14 +605,25 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         }
     }
 
+    /// The waits for strips since the run started.
+    private var stripWaitsSinceStart: Int {
+        StripCache.shared.statistics.stripWaitMilliseconds.count
+            - stripsAtStart.stripWaitMilliseconds.count
+    }
+
+    /// The layout passes since the run started that went back to tiles.
+    private var tileFallbacksSinceStart: Int {
+        StripCache.shared.statistics.tileFallbacks - stripsAtStart.tileFallbacks
+    }
+
     /// Prints the frames with stale strips so far, undoes the changes of the phase before, and
     /// moves to where the phase starts.
     private func begin(_ phase: MarkerPhase, top: CGFloat, bottom: CGFloat) {
         print(
             "MARKERS phase=\(phase) staleFrames=\(staleStrips.frames)"
                 + " staleFramesInWarmUp=\(staleStrips.framesInWarmUp)"
-                + " waits=\(StripCache.shared.statistics.stripWaitMilliseconds.count)"
-                + " tileFallbacks=\(StripCache.shared.statistics.tileFallbacks)"
+                + " waits=\(stripWaitsSinceStart)"
+                + " tileFallbacks=\(tileFallbacksSinceStart)"
         )
         markerPhase = phase
         phaseSquare.backgroundColor = phase.color
@@ -975,8 +984,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             print(
                 "MARKERS phase=end staleFrames=\(staleStrips.frames)"
                     + " staleFramesInWarmUp=\(staleStrips.framesInWarmUp)"
-                    + " waits=\(StripCache.shared.statistics.stripWaitMilliseconds.count)"
-                    + " tileFallbacks=\(StripCache.shared.statistics.tileFallbacks)"
+                    + " waits=\(stripWaitsSinceStart)"
+                    + " tileFallbacks=\(tileFallbacksSinceStart)"
             )
             markerPhase = nil
             phaseSquare.isHidden = true

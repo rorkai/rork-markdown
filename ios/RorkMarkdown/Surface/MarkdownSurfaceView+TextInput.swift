@@ -285,7 +285,11 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
     }
 
     /// Copies the selected text to the general pasteboard.
+    ///
+    /// If the view waits for strips, it first shows the reply's latest layout, as
+    /// ``showLatestLayoutNow()`` does, so that it copies the text that the reader then sees.
     package override func copy(_ sender: Any?) {
+        showLatestLayoutNow()
         guard let reply, let selection else {
             return
         }

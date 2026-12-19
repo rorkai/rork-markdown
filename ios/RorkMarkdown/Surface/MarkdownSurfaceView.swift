@@ -213,6 +213,18 @@ package final class MarkdownSurfaceView: UIView {
         ///
         /// A scroll that shows more than this part ends a wait for strips.
         var area: CGRect
+
+        /// The strips that the layers showed, by their indices, or none if tiles drew the text.
+        var strips: [Int: ShownStrip]
+    }
+
+    /// What a layer of a strip showed and where.
+    private struct ShownStrip: Equatable {
+        /// What the strip drew.
+        var signature: StripSignature?
+
+        /// The layer's frame in the view's coordinates.
+        var frame: CGRect
     }
 
     /// The heights of the view's bounds when no scroll view encloses it, or `nil` inside a scroll
@@ -516,7 +528,6 @@ package final class MarkdownSurfaceView: UIView {
         } else {
             reply?.releaseHeight(for: self)
             showLatestLayout()
-            showRendererEnvironment()
             updateTiles()
             showLatestLayout()
         }
@@ -545,7 +556,7 @@ package final class MarkdownSurfaceView: UIView {
             return
         case .by(let scroll, let distance):
             if let scrollView {
-                if scrollView.isTracking {
+                if scrollView.isTracking || scrollView.isDecelerating {
                     scroll.target = scrollView.contentOffset.y
                 }
                 scroll.target += distance
@@ -762,10 +773,27 @@ package final class MarkdownSurfaceView: UIView {
             return .scroll
         }
         let visible = latestVisibleRect(of: reply)
+        guard !showsLiveSwiftUIView(in: visible.union(visibleRect()), of: reply) else {
+            return .ready
+        }
         guard !reply.needsLayout(in: max(0, visible.minY)..<max(0, visible.maxY)) else {
             return nil
         }
         return requestLatestStrips() ? .ready : nil
+    }
+
+    /// Returns whether the view shows the SwiftUI view of a streaming block in an area, and the
+    /// block's code changed since the view measured it.
+    ///
+    /// Such a view shows the block's new lines in the frame in which the reply takes them, so
+    /// the view cannot keep an earlier layout around it.
+    private func showsLiveSwiftUIView(in area: CGRect, of reply: ReplyLayout) -> Bool {
+        reply.customBlocks(in: area).contains { block in
+            guard block.isLive, block.needsHeight, case .swiftUI = block.content else {
+                return false
+            }
+            return customHosts[block.id]?.serial == block.serial
+        }
     }
 
     /// Returns whether the visible part of the view lies where its layers drew a layout.
@@ -1012,14 +1040,32 @@ package final class MarkdownSurfaceView: UIView {
     /// view's colors, or no text where the layout has some.
     ///
     /// While the view waits for the strips of a new layout, the strips show the layout before
-    /// it, so the method returns 1 only if a scroll shows a part of the view that its layers did
-    /// not draw. A view that draws its text in tiles returns 0.
+    /// it. The method then counts each visible strip that differs from what the layout pass that
+    /// showed that layout left, and returns 1 if a scroll shows a part of the view that its layers
+    /// did not draw. A view that draws its text in tiles returns 0.
     package func countStaleVisibleStrips() -> Int {
         guard let reply, window != nil, drawsWithStrips, let presentation else {
             return 0
         }
         if stripWaitStart != nil {
-            return showsDrawnArea(of: presentation) ? 0 : 1
+            guard showsDrawnArea(of: presentation) else {
+                return 1
+            }
+            let visible = visibleRect()
+            let changed = presentation.strips.count { index, shown in
+                guard shown.frame.intersects(visible) else {
+                    return false
+                }
+                guard let strip = stripLayers[index], !strip.isHidden else {
+                    return true
+                }
+                return ShownStrip(signature: strip.signature, frame: strip.frame) != shown
+            }
+            let added = stripLayers.count { index, strip in
+                !strip.isHidden && strip.frame.intersects(visible)
+                    && presentation.strips[index] == nil
+            }
+            return changed + added
         }
         guard presentation.revision == reply.revision else {
             return 1
@@ -1150,9 +1196,12 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Shows the reply's latest layout near the visible area.
     ///
+    /// The pass first gives the views of renderers the environment that
+    /// ``setRendererEnvironment(_:)`` set last, so that it measures them in that environment.
     /// After a reset, the code cards drop their scroll offsets and check marks in this pass,
     /// when they start to show the new blocks. Their copy buttons copy again only from then on.
     private func updateTiles() {
+        showRendererEnvironment()
         if let reply, reply.resets != codeBlockResets {
             forgetCodeBlocks()
         }
@@ -1272,6 +1321,12 @@ package final class MarkdownSurfaceView: UIView {
                 )
             }
         }
+        var shownStrips: [Int: ShownStrip] = [:]
+        if stripsDraw {
+            for (index, strip) in stripLayers where !strip.isHidden {
+                shownStrips[index] = ShownStrip(signature: strip.signature, frame: strip.frame)
+            }
+        }
         hasUndecidedChange = false
         presentation = Presentation(
             revision: reply.revision,
@@ -1279,7 +1334,8 @@ package final class MarkdownSurfaceView: UIView {
             traits: traitCollection,
             width: bounds.width,
             scale: scale,
-            area: drawn
+            area: drawn,
+            strips: shownStrips
         )
     }
 
@@ -2416,11 +2472,14 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// An empty block leaves the pasteboard as it is. So does every block while the view still
     /// shows the code blocks from before the reply reset, because the id may then name another
-    /// block.
+    /// block. Otherwise the view first shows the reply's latest layout, as
+    /// ``showLatestLayoutNow()`` does, so that it copies the code that the reader then sees.
     func copyCode(of id: UInt64) {
-        guard let reply, reply.resets == codeBlockResets, let code = reply.code(ofBlock: id),
-            !code.isEmpty
-        else {
+        guard let reply, reply.resets == codeBlockResets else {
+            return
+        }
+        showLatestLayoutNow()
+        guard let code = reply.code(ofBlock: id), !code.isEmpty else {
             return
         }
         UIPasteboard.general.string = code
@@ -2437,6 +2496,15 @@ package final class MarkdownSurfaceView: UIView {
             self?.copyConfirmations[id] = nil
             self?.codeViews[id]?.showsCopied = false
         }
+    }
+
+    /// Stops waiting for strips and shows the reply's latest layout in a layout pass now.
+    ///
+    /// A copy calls it first, so that the text it copies is the text on screen from this frame
+    /// on. Tiles draw the text whose strips are not ready.
+    func showLatestLayoutNow() {
+        endStripWait(.other)
+        layoutIfNeeded()
     }
 
     /// Drops the scroll offsets and check marks of code blocks, so that a block that reuses an id
@@ -3035,11 +3103,12 @@ extension MarkdownSurfaceView: SpareTimeWork {
     /// last step gives the reply the height. A turn then pays for at most one of these costs of a
     /// new view, unless a layout pass in it also brings a view on screen up to date.
     ///
-    /// While the views wait for the environment that ``setRendererEnvironment(_:)`` set last,
-    /// the view takes no step, so that no view is measured in the environment it is about to
-    /// lose.
+    /// The view takes no step while it waits for strips, so that no view of the layout it shows
+    /// is replaced. It takes none while the views wait for the environment that
+    /// ``setRendererEnvironment(_:)`` set last either, so that no view is measured in the
+    /// environment it is about to lose.
     func doNextPiece() {
-        guard !hasEnvironmentToShow else {
+        guard stripWaitStart == nil, !hasEnvironmentToShow else {
             return
         }
         guard let reply, let (block, isOnScreen) = nearestWaitingBlock() else {
