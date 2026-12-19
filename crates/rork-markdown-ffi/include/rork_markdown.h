@@ -407,7 +407,8 @@ typedef struct {
    * The width in points that lines break to fit, or infinity for none. Lines then wrap only
    * where a positive tail indent ends their box, and otherwise end only where a line must end,
    * such as after a line feed, or before a tab that the line cannot place, such as one past the
-   * last tab stop.
+   * last tab stop. A width past `FLT_MAX`, such as `DBL_MAX`, lays out as infinity, because the
+   * display list cannot place a line that reaches it.
    */
   double width;
   /**

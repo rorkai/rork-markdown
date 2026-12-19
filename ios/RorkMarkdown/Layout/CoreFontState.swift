@@ -78,7 +78,9 @@ package final class CoreFontState: Sendable {
         ///
         /// Lines then wrap only where a positive tail indent ends their box, and otherwise end only
         /// where a line must end or before a tab that the line cannot place, such as one past the
-        /// last tab stop.
+        /// last tab stop. A width past `Float.greatestFiniteMagnitude`, such as
+        /// `CGFloat.greatestFiniteMagnitude`, lays out as infinity, because the display list
+        /// cannot place a line that reaches it.
         package var width: CGFloat
 
         /// The direction of the paragraph.

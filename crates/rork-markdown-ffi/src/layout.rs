@@ -412,7 +412,8 @@ pub struct RmdParagraphStyle {
     /// The width in points that lines break to fit, or infinity for none. Lines then wrap only
     /// where a positive tail indent ends their box, and otherwise end only where a line must end,
     /// such as after a line feed, or before a tab that the line cannot place, such as one past the
-    /// last tab stop.
+    /// last tab stop. A width past `FLT_MAX`, such as `DBL_MAX`, lays out as infinity, because the
+    /// display list cannot place a line that reaches it.
     pub width: f64,
     /// The direction of every paragraph of the text.
     pub direction: RmdWritingDirection,
@@ -1297,13 +1298,17 @@ fn visible_area(rect: RmdRect) -> Option<Rect> {
 }
 
 /// Converts the width of a paragraph style to the `f32` points that the queries of its display
-/// list measure in.
+/// list measure in, taking a width past `f32::MAX` as infinity, as the layout does.
 #[expect(
     clippy::cast_possible_truncation,
-    reason = "a width past f32's range becomes infinite, and no line of the layout ends near it"
+    reason = "a width that f32 holds only rounds, since a larger one becomes infinity first"
 )]
 fn narrow(width: f64) -> f32 {
-    width as f32
+    if width > f64::from(f32::MAX) {
+        f32::INFINITY
+    } else {
+        width as f32
+    }
 }
 
 /// Writes values into an export's output array until either runs out, and returns how many

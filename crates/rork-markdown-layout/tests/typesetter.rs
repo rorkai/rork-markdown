@@ -3580,6 +3580,18 @@ fn an_interval_that_f32_cannot_hold_takes_no_stop_that_the_text_reaches()
 }
 
 #[test]
+fn a_width_past_the_range_of_f32_lays_out_as_an_infinite_width()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [latin_and_hebrew()?];
+    let text = "\u{5D0}\u{5D1}";
+    assert_eq!(
+        laid_out(text, &one_run(text), &fonts, &width(f64::MAX))?,
+        laid_out(text, &one_run(text), &fonts, &width(f64::INFINITY))?
+    );
+    Ok(())
+}
+
+#[test]
 fn a_right_to_left_tab_fills_a_left_stop_only_when_the_text_after_it_ends_short_of_the_stop()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [thousandths(14.0)?];

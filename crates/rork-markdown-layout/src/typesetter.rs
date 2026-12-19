@@ -375,7 +375,8 @@ pub struct ParagraphStyle<'a> {
     /// The width in points that lines break to fit, or infinity for none. Lines then wrap only
     /// where a positive tail indent ends their box, and otherwise end only where a line must end,
     /// such as after a line feed, or before a tab that the line cannot place, such as one past the
-    /// last tab stop.
+    /// last tab stop. A width past `f32::MAX`, such as `f64::MAX`, lays out as infinity, because
+    /// the display list cannot place a line that reaches it.
     pub width: f64,
     /// The direction of every paragraph of the text, or `None` to give each paragraph the
     /// direction of its first strong character.
@@ -790,7 +791,11 @@ impl Typesetter {
         ));
         self.tab_interval = style.default_tab_interval;
         self.indents = Indents {
-            width: style.width,
+            width: if style.width > f64::from(f32::MAX) {
+                f64::INFINITY
+            } else {
+                style.width
+            },
             first_line_head: style.first_line_head_indent,
             head: style.head_indent,
             tail: style.tail_indent,
