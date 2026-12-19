@@ -1176,8 +1176,8 @@ RmdStatus rmd_font_state_free(RmdFontState **state);
  * as the rest of the paragraph does, so its TeX shows in the style of its runs. That holds for a
  * formula past a limit of `docs/Math.md`, one that holds something that the core does not
  * typeset yet, such as `\tag`, and one whose glyphs need a font at a point size that
- * `sized_font` does not give. A display formula that shows its TeX lays out without wrapping, as
- * a code block does, so its lines lay out at an infinite width without the style's tail indent.
+ * `sized_font` does not give. A display formula that shows its TeX lays out as a code block does,
+ * at an infinite width without the style's tail indent, and its display list has that width.
  *
  * On `RMD_OK`, `*out_display_list` holds a display list that the caller owns and frees with
  * `rmd_display_list_free`. The call borrows `state`, `text`, `runs`, `formulas` and `style` only

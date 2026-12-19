@@ -126,7 +126,7 @@ impl<'a> Formulas<'a> {
     /// in order without overlapping, each lies inside one of `runs` unless it is empty, and a
     /// display formula is the paragraph's only formula and spans all of its text.
     ///
-    /// It returns `None` for runs out of order, which the layout rejects too.
+    /// It checks only that each formula lies inside a run, and the layout checks the runs.
     pub(super) fn new(
         input: &RmdFormulas,
         list: &'a [RmdFormula],

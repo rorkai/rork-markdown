@@ -305,6 +305,14 @@ fn a_display_formula_with_a_tag_shows_its_source_until_tags_typeset() {
     };
     let source = host.lay_out_with_style(tagged, Some(&host.formulas(&list, true)), &narrow);
     assert_eq!(source, host.lay_out(tagged, None));
+    let negative = RmdParagraphStyle {
+        width: -1.0,
+        ..STYLE
+    };
+    assert_eq!(
+        host.lay_out_with_style(tagged, Some(&host.formulas(&list, true)), &negative),
+        Err(RMD_INVALID_ARGUMENT)
+    );
     let source = source.unwrap_or_default();
     assert_eq!(source[0].formula_pieces, []);
     let glyphs: u32 = source[0].runs.iter().map(|run| run.glyph_count).sum();

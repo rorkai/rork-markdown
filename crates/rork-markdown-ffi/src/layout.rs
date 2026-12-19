@@ -854,8 +854,8 @@ pub unsafe extern "C" fn rmd_font_state_free(state: Option<&mut *mut RmdFontStat
 /// as the rest of the paragraph does, so its TeX shows in the style of its runs. That holds for a
 /// formula past a limit of `docs/Math.md`, one that holds something that the core does not
 /// typeset yet, such as `\tag`, and one whose glyphs need a font at a point size that
-/// `sized_font` does not give. A display formula that shows its TeX lays out without wrapping, as
-/// a code block does, so its lines lay out at an infinite width without the style's tail indent.
+/// `sized_font` does not give. A display formula that shows its TeX lays out as a code block does,
+/// at an infinite width without the style's tail indent, and its display list has that width.
 ///
 /// On `RMD_OK`, `*out_display_list` holds a display list that the caller owns and frees with
 /// `rmd_display_list_free`. The call borrows `state`, `text`, `runs`, `formulas` and `style` only
@@ -1384,6 +1384,21 @@ fn narrow(width: f64) -> f32 {
     }
 }
 
+/// Returns `style` with an infinite width and no tail indent, so that its lines lay out without
+/// wrapping as a code block's do, or `style` itself when its width or tail indent is one that the
+/// layout rejects.
+fn unwrapped<'a>(style: &ParagraphStyle<'a>) -> ParagraphStyle<'a> {
+    if style.width >= 0.0 && style.tail_indent.is_finite() {
+        ParagraphStyle {
+            width: f64::INFINITY,
+            tail_indent: 0.0,
+            ..*style
+        }
+    } else {
+        *style
+    }
+}
+
 /// Writes values into an export's output array until either runs out, and returns how many
 /// values there were.
 fn write<T>(values: impl ExactSizeIterator<Item = T>, out: &mut [MaybeUninit<T>]) -> usize {
@@ -1428,6 +1443,18 @@ impl RmdFontState {
             Some(formulas) => self.typeset(text, formulas, &mut fonts, style.language)?,
             None => Vec::new(),
         };
+        let shows_display_source = formulas.is_some_and(|formulas| {
+            formulas
+                .list
+                .iter()
+                .zip(&typeset)
+                .any(|(formula, typeset)| formula.display && typeset.is_none())
+        });
+        let style = if shows_display_source {
+            unwrapped(style)
+        } else {
+            *style
+        };
         let mut typesetter = self
             .typesetters
             .lock()
@@ -1439,7 +1466,7 @@ impl RmdFontState {
             &mut typesetter,
             (text, runs),
             formulas.map(|formulas| (formulas, typeset.as_slice())),
-            style,
+            &style,
             &mut contents,
         );
         let math_items: usize = typeset
@@ -1881,14 +1908,9 @@ impl LayoutFonts<'_> {
     ) -> Result<(), typesetter::Error> {
         let fonts = self.refreshed();
         let mut inline = Vec::new();
-        let mut style = *style;
         if let Some((formulas, typeset)) = formulas {
             for (formula, typeset) in formulas.list.iter().zip(typeset) {
                 let Some(typeset) = typeset else {
-                    if formula.display {
-                        style.width = f64::INFINITY;
-                        style.tail_indent = 0.0;
-                    }
                     continue;
                 };
                 if formula.display {
@@ -1902,7 +1924,7 @@ impl LayoutFonts<'_> {
                         rule_color: formulas.rule_color,
                     };
                     return typesetter
-                        .lay_out_display(text, runs, &display, &fonts, &style, contents);
+                        .lay_out_display(text, runs, &display, &fonts, style, contents);
                 }
                 inline.push(InlineFormula {
                     range: formula.start..formula.end,
@@ -1917,11 +1939,11 @@ impl LayoutFonts<'_> {
             }
         }
         match self {
-            Self::Fixed { .. } => typesetter.lay_out(text, runs, &inline, &fonts, &style, contents),
+            Self::Fixed { .. } => typesetter.lay_out(text, runs, &inline, &fonts, style, contents),
             Self::Provider(provider) => {
                 let answers = &provider.provider.answers;
                 typesetter
-                    .lay_out_with_fallback(text, runs, &inline, provider, answers, &style, contents)
+                    .lay_out_with_fallback(text, runs, &inline, provider, answers, style, contents)
             }
         }
     }
