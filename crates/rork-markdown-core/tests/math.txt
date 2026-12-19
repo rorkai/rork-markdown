@@ -257,6 +257,27 @@ block 1
     text 4..7 "$x$"
 ````````````````````````````````
 
+```````````````````````````````` example
+[&#x600;](
+u)$x$
+.
+block 1
+  paragraph 0..16
+    link 0..13 destination="u" title=""
+      replaced 1..8 "؀"
+    text 13..16 "$x$"
+````````````````````````````````
+
+```````````````````````````````` example
+&#x600;[]()$x$
+.
+block 1
+  paragraph 0..14
+    replaced 0..7 "؀"
+    link 7..11 destination="" title=""
+    text 11..14 "$x$"
+````````````````````````````````
+
 ## Waiting
 
 ```````````````````````````````` example unfinished

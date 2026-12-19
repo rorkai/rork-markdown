@@ -73,7 +73,7 @@ impl Inlines {
             .next_back()
             .is_some_and(|before| before.is_ascii_alphanumeric() || before == '$')
             || model
-                .character_before(source, first, self.cursor)
+                .character_before(source, self.cursor)
                 .is_some_and(characters::is_prepend);
         if joined {
             return Outcome::Act(Act::Text(self.cursor + 1));

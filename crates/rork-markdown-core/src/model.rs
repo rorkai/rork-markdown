@@ -11,6 +11,10 @@ use crate::writer::RecordPosition;
 /// Replace reach every record.
 pub const DEPTH_LIMIT: usize = 63;
 
+/// The most records that [`Model::character_before`] reads back from the end of a block in search
+/// of a segment.
+const SEGMENT_SEARCH: usize = 64;
+
 /// The document that the parser shows, with what changed in it since the last write.
 ///
 /// The records of the last block that are still open form its right edge. A new record always
@@ -379,21 +383,24 @@ impl Model {
     }
 
     /// Returns the last character that the segments of the innermost open record show before the
-    /// byte `end` of the source, when the segment that shows it ends after the byte `from`.
+    /// byte `end` of the source.
     ///
-    /// A segment that starts at or after `end` is one that the inline scanner shows ahead of the
-    /// cursor while a construct waits, so it is skipped.
-    pub fn character_before(&self, source: &Source, from: usize, end: usize) -> Option<char> {
+    /// The records after the last segment are containers without content, such as empty links,
+    /// and segments that the inline scanner shows ahead of the cursor while a construct waits.
+    /// The search steps over at most [`SEGMENT_SEARCH`] records, so it costs the same however
+    /// many came before, and it gives `None` past them as it does without a segment.
+    pub fn character_before(&self, source: &Source, end: usize) -> Option<char> {
         let block = self.document.blocks.last()?;
         let parent = *self.path.last()?;
-        let (from_units, end_units) = (at(source, from), at(source, end));
-        let segment = block.records[parent + 1..].iter().rev().find(|record| {
-            record.start < end_units
-                && matches!(record.kind, RecordKind::Text | RecordKind::Replaced)
-        })?;
-        if segment.end <= from_units {
-            return None;
-        }
+        let end_units = at(source, end);
+        let segment = block.records[parent + 1..]
+            .iter()
+            .rev()
+            .take(SEGMENT_SEARCH)
+            .find(|record| {
+                record.start < end_units
+                    && matches!(record.kind, RecordKind::Text | RecordKind::Replaced)
+            })?;
         if segment.kind == RecordKind::Replaced {
             return self
                 .document
@@ -402,14 +409,8 @@ impl Model {
                 .chars()
                 .next_back();
         }
-        let text = source.text();
-        let (mut byte, mut units) = (end, end_units);
-        while units > segment.end && byte > from {
-            let character = text[..byte].chars().next_back()?;
-            byte -= character.len_utf8();
-            units -= count(character.len_utf16());
-        }
-        text[from..byte].chars().next_back()
+        let byte = source.byte_offset(usize::try_from(segment.end).ok()?);
+        source.text()[..byte].chars().next_back()
     }
 
     /// Moves the end of a segment in the last block, and the ends of the open records that hold
