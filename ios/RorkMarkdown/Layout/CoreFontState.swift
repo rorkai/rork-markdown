@@ -169,6 +169,134 @@ package final class CoreFontState: Sendable {
         }
     }
 
+    /// A formula of a paragraph, which the core reads from the paragraph's text and typesets.
+    package struct Formula: Equatable, Sendable {
+        /// The formula's range in the paragraph's UTF-8 text.
+        ///
+        /// An inline formula lies in the text as U+2066, its content and, once it closes,
+        /// U+2069, so its range starts at its U+2066 and ends after its U+2069, or at the end of
+        /// the text while it is open. A display formula's range is the whole text, which is its
+        /// content.
+        package var range: Range<Int>
+
+        /// The offset of the formula's opening delimiter in the reply's source, in UTF-16 code
+        /// units, which the display list's formula pieces keep.
+        package var identity: UInt32
+
+        /// Whether the formula's closing delimiter has arrived.
+        package var isClosed: Bool
+
+        /// Whether the formula is a display formula rather than an inline one.
+        package var isDisplay: Bool
+
+        /// Whether the formula lays out as its text without the core reading it.
+        ///
+        /// A host sets it for an open formula that ``CoreDisplayList/formulasShownAsSource()``
+        /// named earlier in its parser's generation, so the formula never turns from its source
+        /// into its box.
+        package var showsSource: Bool
+
+        /// Creates a formula.
+        package init(
+            range: Range<Int>,
+            identity: UInt32,
+            isClosed: Bool,
+            isDisplay: Bool,
+            showsSource: Bool = false
+        ) {
+            self.range = range
+            self.identity = identity
+            self.isClosed = isClosed
+            self.isDisplay = isDisplay
+            self.showsSource = showsSource
+        }
+    }
+
+    /// The fonts that set the text of a paragraph's formulas, such as that of `\text`, by the
+    /// indices that ``CoreFontState/add(_:)`` gave them.
+    ///
+    /// Each one is an instance at the paragraph's point size. A character that the math font
+    /// lacks sets in ``regular``.
+    package struct FormulaTextFonts: Equatable, Sendable {
+        /// The font of upright text, which `\text`, `\textrm` and `\mbox` take.
+        package var regular: UInt16
+
+        /// The font of `\textbf`.
+        package var bold: UInt16
+
+        /// The font of `\textit` and `\emph`.
+        package var italic: UInt16
+
+        /// The font of `\textbf` inside `\textit`, and of `\textit` inside `\textbf`.
+        package var boldItalic: UInt16
+
+        /// The font of `\textsf`.
+        package var sansSerif: UInt16
+
+        /// The font of `\texttt`.
+        package var monospace: UInt16
+
+        /// Creates the set of fonts.
+        package init(
+            regular: UInt16,
+            bold: UInt16,
+            italic: UInt16,
+            boldItalic: UInt16,
+            sansSerif: UInt16,
+            monospace: UInt16
+        ) {
+            self.regular = regular
+            self.bold = bold
+            self.italic = italic
+            self.boldItalic = boldItalic
+            self.sansSerif = sansSerif
+            self.monospace = monospace
+        }
+    }
+
+    /// The formulas of a paragraph and what they typeset with.
+    package struct Formulas: Equatable, Sendable {
+        /// The formulas, in the order of the text.
+        package var formulas: [Formula]
+
+        /// The index of the math font, a font with a `MATH` table, at the point size of display
+        /// and text style.
+        ///
+        /// The state gives the core the same font at the other sizes that a formula needs, such
+        /// as that of a script, as `CTFontCreateCopyWithAttributes` makes them.
+        package var mathFont: UInt16
+
+        /// The fonts that set the text of the formulas.
+        package var textFonts: FormulaTextFonts
+
+        /// The index of the `math` text style in the theme, which the formulas' glyphs take.
+        package var textStyle: UInt16
+
+        /// The index of the `mathError` text style, which the glyphs that show source that could
+        /// not be typeset take.
+        package var errorTextStyle: UInt16
+
+        /// The index of the color role of the formulas' rules in the theme.
+        package var ruleColorRole: UInt16
+
+        /// Creates the formulas of a paragraph.
+        package init(
+            formulas: [Formula],
+            mathFont: UInt16,
+            textFonts: FormulaTextFonts,
+            textStyle: UInt16,
+            errorTextStyle: UInt16,
+            ruleColorRole: UInt16
+        ) {
+            self.formulas = formulas
+            self.mathFont = mathFont
+            self.textFonts = textFonts
+            self.textStyle = textStyle
+            self.errorTextStyle = errorTextStyle
+            self.ruleColorRole = ruleColorRole
+        }
+    }
+
     /// The fonts that the core holds, in the order of their indices, and the index of each font
     /// that fallback can give again.
     private struct Fonts {
@@ -323,6 +451,16 @@ package final class CoreFontState: Sendable {
             fonts.fonts.indices.contains(Int(index)) ? fonts.fonts[Int(index)] : nil
         }
         return shared?.font
+    }
+
+    /// Returns the index of the font at `index` at another point size, after adding that size
+    /// when the state holds no equal font, or nil when the state holds no font at `index` or the
+    /// core cannot take the copy.
+    private func sizedFont(of index: UInt16, pointSize: CGFloat) -> UInt16? {
+        guard let font = font(at: index) else {
+            return nil
+        }
+        return self.index(of: CTFontCreateCopyWithAttributes(font, pointSize, nil, nil))
     }
 
     /// Returns the index of a font equal to `font`, after adding `font` when the state holds none,
@@ -563,15 +701,20 @@ package final class CoreFontState: Sendable {
     /// Lays out a paragraph and returns its display list.
     ///
     /// The runs cover the text in order without gaps, and each names a font that ``add(_:)``
-    /// added to this state. Empty text gives a display list without line groups.
+    /// added to this state. Empty text gives a display list without line groups. A paragraph with
+    /// formulas lays each one out as the pieces that the display list's formula pieces name, or
+    /// as its text when the core cannot typeset it, which
+    /// ``CoreDisplayList/formulasShownAsSource()`` then names.
     ///
-    /// - Throws: ``Failure/status(_:)`` if the core refuses the runs or the style, such as a tab
-    ///   stop that aligns other than left or natural, or if a font cannot shape the text.
-    ///   ``Failure/lineGroup(_:)`` if the core returns a line group that breaks the format.
+    /// - Throws: ``Failure/status(_:)`` if the core refuses the runs, the formulas or the style,
+    ///   such as a tab stop that aligns other than left or natural, or a math font without a
+    ///   `MATH` table, or if a font cannot shape the text. ``Failure/lineGroup(_:)`` if the core
+    ///   returns a line group that breaks the format.
     package func displayList(
         for text: String,
         runs: [StyleRun],
-        style: ParagraphStyle
+        style: ParagraphStyle,
+        formulas: Formulas? = nil
     ) throws(Failure) -> CoreDisplayList {
         let coreRuns = runs.map { run in
             RmdStyleRun(
@@ -584,36 +727,94 @@ package final class CoreFontState: Sendable {
         let tabStops = style.tabStops.map { stop in
             RmdTabStop(location: stop.location, alignment: Self.tabAlignment(stop.alignment))
         }
+        let coreFormulas = (formulas?.formulas ?? []).map { formula in
+            RmdFormula(
+                start: UInt32(clamping: formula.range.lowerBound),
+                end: UInt32(clamping: formula.range.upperBound),
+                identity: formula.identity,
+                closed: formula.isClosed,
+                display: formula.isDisplay,
+                shows_source: formula.showsSource
+            )
+        }
         var text = text
         var language = style.language ?? ""
         var displayList: OpaquePointer?
         let status = text.withUTF8 { bytes in
             language.withUTF8 { language in
                 tabStops.withUnsafeBufferPointer { tabStops in
-                    var coreStyle = RmdParagraphStyle(
-                        width: style.width,
-                        direction: Self.direction(style.baseWritingDirection),
-                        first_line_head_indent: style.firstLineHeadIndent,
-                        head_indent: style.headIndent,
-                        tail_indent: style.tailIndent,
-                        tab_stops: tabStops.baseAddress,
-                        tab_stop_count: tabStops.count,
-                        default_tab_interval: style.defaultTabInterval,
-                        minimum_line_height: style.minimumLineHeight,
-                        line_spacing: style.lineSpacing,
-                        language: language.isEmpty ? nil : language.baseAddress,
-                        language_len: language.count
-                    )
-                    return rmd_display_list_create(
-                        state,
-                        bytes.baseAddress,
-                        bytes.count,
-                        coreRuns,
-                        coreRuns.count,
-                        nil,
-                        &coreStyle,
-                        &displayList
-                    )
+                    coreFormulas.withUnsafeBufferPointer { coreFormulas in
+                        var coreStyle = RmdParagraphStyle(
+                            width: style.width,
+                            direction: Self.direction(style.baseWritingDirection),
+                            first_line_head_indent: style.firstLineHeadIndent,
+                            head_indent: style.headIndent,
+                            tail_indent: style.tailIndent,
+                            tab_stops: tabStops.baseAddress,
+                            tab_stop_count: tabStops.count,
+                            default_tab_interval: style.defaultTabInterval,
+                            minimum_line_height: style.minimumLineHeight,
+                            line_spacing: style.lineSpacing,
+                            language: language.isEmpty ? nil : language.baseAddress,
+                            language_len: language.count
+                        )
+                        guard let formulas else {
+                            return rmd_display_list_create(
+                                state,
+                                bytes.baseAddress,
+                                bytes.count,
+                                coreRuns,
+                                coreRuns.count,
+                                nil,
+                                &coreStyle,
+                                &displayList
+                            )
+                        }
+                        var paragraphFormulas = RmdFormulas(
+                            formulas: coreFormulas.baseAddress,
+                            formula_count: coreFormulas.count,
+                            math_font: formulas.mathFont,
+                            text_fonts: RmdTextFonts(
+                                regular: formulas.textFonts.regular,
+                                bold: formulas.textFonts.bold,
+                                italic: formulas.textFonts.italic,
+                                bold_italic: formulas.textFonts.boldItalic,
+                                sans_serif: formulas.textFonts.sansSerif,
+                                monospace: formulas.textFonts.monospace
+                            ),
+                            style: formulas.textStyle,
+                            error_style: formulas.errorTextStyle,
+                            rule_color: formulas.ruleColorRole,
+                            context: Unmanaged.passUnretained(self).toOpaque(),
+                            sized_font: { context, font, pointSize, out in
+                                guard let context, let out else {
+                                    return false
+                                }
+                                let state = Unmanaged<CoreFontState>.fromOpaque(context)
+                                    .takeUnretainedValue()
+                                guard
+                                    let index = state.sizedFont(
+                                        of: font,
+                                        pointSize: CGFloat(pointSize)
+                                    )
+                                else {
+                                    return false
+                                }
+                                out.pointee = index
+                                return true
+                            }
+                        )
+                        return rmd_display_list_create(
+                            state,
+                            bytes.baseAddress,
+                            bytes.count,
+                            coreRuns,
+                            coreRuns.count,
+                            &paragraphFormulas,
+                            &coreStyle,
+                            &displayList
+                        )
+                    }
                 }
             }
         }

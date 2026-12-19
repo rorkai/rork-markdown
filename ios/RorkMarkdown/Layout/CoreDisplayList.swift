@@ -236,6 +236,20 @@ package final class CoreDisplayList: Sendable {
         .map(CGRect.init)
     }
 
+    /// Returns the identities of the formulas that the display list lays out as their text, in
+    /// the order of the text.
+    ///
+    /// A formula shows its text when the core cannot typeset it or its
+    /// ``CoreFontState/Formula/showsSource`` is set. A host that finds an open formula here sets
+    /// `showsSource` on it in each later layout of its parser's generation.
+    ///
+    /// - Throws: ``CoreFontState/Failure/status(_:)`` if the core refuses the call.
+    package func formulasShownAsSource() throws(CoreFontState.Failure) -> [UInt32] {
+        try Self.fetch(empty: 0) { identities, capacity, count in
+            rmd_display_list_formulas_shown_as_source(displayList, identities, capacity, count)
+        }
+    }
+
     /// Returns the values that a call of the core writes to an array, calling it again with a
     /// larger array when the first one was too small.
     private static func fetch<Value>(

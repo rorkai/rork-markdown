@@ -560,21 +560,31 @@ Formulas scale with their text at every Dynamic Type size. Their colors are colo
 
 ## Budgets
 
-These budgets are set before anything is measured, as [TextEngineMeasurements.md](TextEngineMeasurements.md#budgets) sets the engine's. They apply on an iPhone 17 Pro in Release. The benchmark app measures each over the measured distributions above, after one warm-up pass unless a row says cold, and reports the median and the 99th percentile.
+These budgets were set before anything was measured, as [TextEngineMeasurements.md](TextEngineMeasurements.md#budgets) sets the engine's. They apply on an iPhone 17 Pro in Release. The benchmark app measures the rows that need no drawing, as [Testing.md](Testing.md#benchmarks) describes. The measured replies are not committed, so it times the formulas of the two committed corpora and formulas joined from them at the measured lengths, after one warm-up pass unless a row says cold, and reports the median and the 99th percentile. The last column gives the range over three launches of the app on an iPhone 17 Pro with iOS 27.0.1 (2026-12-19).
 
-| Budget | Bar |
-| --- | --- |
-| The core's appends with math on | Within the budgets of [Engineering.md](Engineering.md#performance) on `mixed`, `steps` and the `math` document in `fixtures/documents` |
-| Parsing and laying out one inline formula | At most 30 µs at the median and 150 µs at the 99th percentile |
-| Parsing and laying out one display formula | At most 150 µs at the median and 1 ms at the 99th percentile |
-| The first formula of a reply, cold, with its font instances created | At most 2 ms |
-| One append to an open formula of 8,192 code units | At most 4 ms |
-| All math work over one streamed reply of the `math` document | At most 5% more CPU time than the same reply with math off |
-| Layout and drawing of a paragraph with 50 inline formulas and of an alignment at the length limit | No main-thread stall longer than one frame at 120 Hz |
-| Scrolling the `math` document with a selection across formulas | No more hitch time, as [Testing.md](Testing.md#benchmarks) measures it, than the same document with math off on the same run |
-| Memory that math adds while the `math` document is on screen, the box cache included | At most 2 MB at its peak |
-| Binary size of the math crate and the layout module in a stripped arm64 app | At most 250 KB, a provisional bar until the linked code is measured |
-| Font bytes that an app carries | None on iOS, 838,652 on Android, and 551,908 on the web, downloaded only by a page with math and not by a browser that exposes a system copy |
+| Budget | Bar | iPhone 17 Pro |
+| --- | --- | --- |
+| The core's appends with math on | Within the budgets of [Engineering.md](Engineering.md#performance) on `mixed`, `steps` and the `math` document in `fixtures/documents` | Within them. The slowest document, `mixed`, took at most 1.3 µs at the median, 3.8 µs at the 99th percentile and 5.3 ms in one append. |
+| Parsing and laying out one inline formula | At most 30 µs at the median and 150 µs at the 99th percentile | 20 to 23 µs and 98 to 116 µs over 368 formulas. Formulas of 152 code units took 168 to 207 µs at the median, over the bar. |
+| Parsing and laying out one display formula | At most 150 µs at the median and 1 ms at the 99th percentile | 19 to 23 µs and 43 to 53 µs over 60 formulas. Formulas of 314 code units took 140 to 171 µs at the median, and formulas of 1,520 took 468 to 591 µs. |
+| The first formula of a reply, cold, with its font instances created | At most 2 ms | 6.1 ms in the first launch after installing the app, over the bar. 0.9 and 1.1 ms in the two launches after it. |
+| One append to an open formula of 8,192 code units | At most 4 ms | 2.7 to 2.9 ms at the median, of which the append takes under 1.2 µs. The slowest of 20 layouts took 4.1 to 4.7 ms, over the bar. |
+| All math work over one streamed reply of the `math` document | At most 5% more CPU time than the same reply with math off | Step 4 |
+| Layout and drawing of a paragraph with 50 inline formulas and of an alignment at the length limit | No main-thread stall longer than one frame at 120 Hz | Step 4 |
+| Scrolling the `math` document with a selection across formulas | No more hitch time, as [Testing.md](Testing.md#benchmarks) measures it, than the same document with math off on the same run | Step 4 |
+| Memory that math adds while the `math` document is on screen, the box cache included | At most 2 MB at its peak | Step 4 |
+| Binary size of the math crate and the layout module in a stripped arm64 app | At most 250 KB, a provisional bar until the linked code is measured | 203,413 bytes |
+| Font bytes that an app carries | None on iOS, 838,652 on Android, and 551,908 on the web, downloaded only by a page with math and not by a browser that exposes a system copy | None, because iOS ships the font |
+
+The iPhone missed three bars.
+
+The inline bar fails for long formulas. The corpora's inline formulas are 22 code units long at the median, longer than the measured replies' 10 and 12, and their 99th percentile stays within the bar. Twenty formulas of 152 code units, the 99th percentile of Gemini's inline formulas, each a list of corpus formulas joined by commas, took 168 to 207 µs at the median. From 22 to 152 code units the median grew by about 1.3 µs per code unit, which would put the bar near 120 code units. That is above the 99th percentile of Claude's inline formulas, 113 code units, and below Gemini's. Each time includes the 4 to 5 µs that a paragraph of one letter takes without a formula.
+
+The cold bar fails on the first formula after the app is installed. Of its 6.1 ms, Core Text took 3.7 ms to create STIX Two Math by name, adding the font to the core took 0.3 ms, and the first layout took 2.1 ms. In the next two launches the same steps took 0.6 to 0.7 ms, under 0.1 ms and 0.25 ms. Most of the first launch's time is work done once, most likely the first read of the font file and of the app's code from storage, which the later launches found in memory. This run cannot tell whether a reader's first formula after the phone restarts pays the same cost. A fresh font state in a process that had already created the font took 101 to 107 µs for its first formula. The measurement starts from a state that has laid out text in the system fonts, so it leaves out the work of the text itself.
+
+The open formula keeps the bar at the median but not on every append. Its 8,192 code units are rows of corpus formulas joined by `\\`, and each layout of it took 2.7 to 2.9 ms at the median. The slowest of 20 layouts took 4.1 to 4.7 ms, and the run does not show what that layout spent the extra time on.
+
+The binary size comes from the link map of the benchmark app's Release build for devices, as [Testing.md](Testing.md#binary-size) describes. The math crate, the layout's `math` module, the C ABI's formula code, code generated for their types, and the constants and unwind entries that only they use take 203,413 bytes.
 
 ## Tests
 
@@ -650,11 +660,11 @@ Math arrives in six steps. Each is one or more pull requests, each can be verifi
 1. Parser and patch format, after #82 merges. The core recognizes math as this design describes, with the delimiter set in Rust and the C ABI and as SPI in Swift, while the platform views keep math off.
 2. Math lists. The new crate turns TeX into math lists, MathML, the accessibility tree and the spoken form, within its limits.
 3. Layout. The layout crate typesets math lists, once the engine's layout step brings the font provider, the shaper, the display list and requests 1 to 6 and 9 to 11. Its last pull requests lay out display formulas, then bring formulas through the C ABI with the shared font state and the box cache, and then place the tag of a display formula. A `\tag` on a row of an alignment shows the formula as its source until [Open decisions](#open-decisions) settles it.
-4. iOS with Metal, together with the engine's interaction step, its step 5, because formulas need the selection, hit testing and accessibility that step brings. Formulas typeset, select, copy and read aloud in the Metal renderer, and math is on by default wherever that renderer draws. Before it turns on by default, the core's appends are measured on an iPhone against the parser budgets on the 326 KB `math` document, because `make benchmark-core` has measured them only on a Mac (2026-12-16). While the engine keeps the Metal renderer behind its runtime switch, the parser's options follow the renderer that draws, so math stays off under TextKit. The Swift options become public when the engine's step 6 makes Metal the only renderer.
+4. iOS with Metal, together with the engine's interaction step, its step 5, because formulas need the selection, hit testing and accessibility that step brings. Formulas typeset, select, copy and read aloud in the Metal renderer, and math is on by default wherever that renderer draws. The core's appends with math on kept the parser budgets on an iPhone 17 Pro, as [Budgets](#budgets) records. While the engine keeps the Metal renderer behind its runtime switch, the parser's options follow the renderer that draws, so math stays off under TextKit. The Swift options become public when the engine's step 6 makes Metal the only renderer.
 5. The web, once the web build exists.
 6. Android, once its renderer exists.
 
-Step 4 waits for the VoiceOver check and the measurement of `100$` in [Open decisions](#open-decisions), and for the measurement of the parser budgets on an iPhone.
+Step 4 waits for the VoiceOver check and the measurement of `100$` in [Open decisions](#open-decisions), and for a decision on the three bars that the iPhone missed in [Budgets](#budgets).
 
 ## Alternatives
 

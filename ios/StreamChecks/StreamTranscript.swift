@@ -21,7 +21,7 @@ enum StreamTranscript {
             host.transcript += "create failed\n"
             return host.transcript
         }
-        let pieces = appends(text)
+        let pieces = ReplyAppends.split(text)
         let middle = pieces.count / 2
         var dropped = false
         for (index, piece) in pieces.enumerated() {
@@ -70,24 +70,6 @@ enum StreamTranscript {
         }
         host.digest()
         return host.transcript
-    }
-
-    /// Splits a reply into appends of 24 to 42 bytes, the way the Rust benchmark crate does.
-    ///
-    /// An append that would end inside a UTF-8 sequence takes the rest of the sequence too.
-    static func appends(_ text: [UInt8]) -> [[UInt8]] {
-        var random = Random(seed: 0x2545_F491_4F6C_DD1D)
-        var appends: [[UInt8]] = []
-        var start = 0
-        while start < text.count {
-            var end = min(start + random.between(24, 42), text.count)
-            while end < text.count, text[end] & 0xC0 == 0x80 {
-                end += 1
-            }
-            appends.append(Array(text[start..<end]))
-            start = end
-        }
-        return appends
     }
 }
 
@@ -208,29 +190,5 @@ private final class Host {
             return "and rmd_parser_last_error failed"
         }
         return String(decoding: message, as: UTF8.self)
-    }
-}
-
-/// The xorshift generator of the Rust benchmark crate, so both programs split a reply the same
-/// way.
-private struct Random {
-    private var state: UInt64
-
-    init(seed: UInt64) {
-        state = seed | 1
-    }
-
-    mutating func next() -> UInt64 {
-        var value = state
-        value ^= value >> 12
-        value ^= value << 25
-        value ^= value >> 27
-        state = value
-        return value &* 0x2545_F491_4F6C_DD1D
-    }
-
-    /// Returns a number from `low` to `high`, both included.
-    mutating func between(_ low: Int, _ high: Int) -> Int {
-        low + Int(next() % UInt64(high - low + 1))
     }
 }
