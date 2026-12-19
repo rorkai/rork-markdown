@@ -516,7 +516,8 @@ pub enum Error {
     Shaping,
     /// The inline formulas are out of order or overlap, one does not start with U+2066 on a
     /// character boundary of the text or lies across two style runs, or one does not match its
-    /// layout, as a glyph without a font or a piece that starts outside the formula's text does.
+    /// layout, as a glyph without a font or a piece that starts outside the formula's text does,
+    /// or a layout holds a position, an advance or a size that is not finite.
     InvalidFormulas,
 }
 
@@ -5739,14 +5740,20 @@ impl Formulas {
             end = range.end;
             let source = &text[bytes(&range)];
             let closed = source.len() >= 2 * ISOLATE_LENGTH && source.ends_with(ISOLATE_END);
-            let rules_fit = formula.layout.rules.iter().all(|rule| {
+            let layout_fits = formula.layout.rules.iter().all(|rule| {
                 [rule.x, rule.y, rule.width, rule.height]
                     .iter()
                     .all(|value| value.is_finite())
                     && rule.width >= 0.0
                     && rule.height >= 0.0
+            }) && formula.layout.glyphs.iter().all(|glyph| {
+                [glyph.x, glyph.y, glyph.advance]
+                    .iter()
+                    .all(|value| value.is_finite())
             });
-            if (formula.closed && !closed) || (!formula.closed && range.end < length) || !rules_fit
+            if (formula.closed && !closed)
+                || (!formula.closed && range.end < length)
+                || !layout_fits
             {
                 return Err(Error::InvalidFormulas);
             }
