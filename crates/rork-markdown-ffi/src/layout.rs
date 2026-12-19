@@ -1189,7 +1189,11 @@ pub unsafe extern "C" fn rmd_display_list_caret_rect(
 /// runs on to the width that the paragraph was laid out at, or to the left edge on a right-to-left
 /// line, unless that width is infinite. It does so in the rectangle at the line's end, or in a
 /// rectangle of its own when text that it leaves out or text in the other direction lies at the
-/// line's end. An empty selection gives no rectangles.
+/// line's end. Unless that width is infinite, a selection that started on an earlier line also
+/// covers the line's indent, from the line's start back to the left edge, or on to that width on a
+/// right-to-left line. It does so in the rectangle at the line's start, or in a rectangle of its
+/// own when text that it leaves out, text in the other direction or text that a negative advance
+/// reverses lies at the line's start. An empty selection gives no rectangles.
 ///
 /// The call writes up to `capacity` rectangles to `out_rects` and sets `*out_count` to the number
 /// of rectangles that the selection has, which can exceed `capacity`. A caller whose array was
