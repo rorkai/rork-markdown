@@ -248,6 +248,14 @@ The core shapes a paragraph and breaks it on the shaped advances, and it never c
 
 Kerning sits on the advance of the first glyph of a pair, as Core Text puts it, so a line that ends between the two glyphs measures as Core Text measures it. HarfRust gives the second glyph half of the kerning from a font's `kern` or `kerx` table, as an offset and the same change to its advance. The HarfRust shaper moves that half onto the first glyph's advance, and every glyph draws where it did, as the [checks](TextEngineMeasurements.md#checks) record. It leaves the offsets alone in a font whose `GPOS` table can apply a feature other than the ones that attach marks, such as `halt`, because such a feature moves a glyph by an offset that is not kerning, and in a font whose `kern` or `kerx` table runs a state machine, which can move a glyph for the glyphs after it. It also leaves them when a mark, U+200C, U+200D, U+034F or U+FE0F lies between the two glyphs, because Core Text does not kern across them, while it does kern across a zero width space and the other characters that shaping hides.
 
+A nonspacing mark in a font with a `morx` or `mort` table and no `kerx` table takes the advance that Core Text gives it, which depends on its script (macOS 27.0.1, 2026-12-19). A glyph counts as such a mark when it stands for nonspacing marks of the text and, in a font with a `GDEF` table, that table classes it as a mark too.
+
+- In the scripts that `KEEPS_MARK_ADVANCES` lists, such as Devanagari, Thai and Tibetan, it keeps the advance of the `hmtx` table.
+- In Arabic text, it keeps the advance that HarfRust gives it. Core Text takes the advance of a mark after its base away there, as HarfRust does, and keeps what a state table of the font's `kern` table moves onto a mark.
+- In other text, it has no advance. The exception is a mark that starts a line, as `shape` decides for the marks that it moves, in a font without a `GPOS` table. That mark keeps its advance even where HarfRust sorts it after other marks by combining class.
+
+A glyph that the `GDEF` table classes as a mark but that stands for other characters, such as the second hand of an emoji handshake in Apple Color Emoji, keeps the advance of the `hmtx` table. Every other glyph keeps the advance that HarfRust gives it. HarfRust 0.16.2 takes mark advances away only in a build with link-time optimization and keeps them in other builds ([harfrust#736](https://github.com/harfbuzz/harfrust/issues/736), read 2026-12-19). The HarfRust shaper therefore sets them itself, and CI also runs the layout crate's tests with the release profile.
+
 Core Text reports no flag for an unsafe break, so the Core Text shaper marks every break unsafe. The breaker then shapes every line again as a `CTLine` of the paragraph's typesetter, checks its width and backs up if it overflows. The prototype measures what that costs before the shaper is chosen.
 
 ## Line breaking and bidi
