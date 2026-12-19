@@ -429,6 +429,64 @@ fn a_selection_that_goes_past_a_line_runs_to_the_width() {
 }
 
 #[test]
+fn a_selection_from_an_earlier_line_covers_the_indent_before_a_line() {
+    let text = utf16("ab cd ef");
+    let left_to_right = bytes(vec![contents(vec![
+        line(0..3, 0.0, vec![run(0..3, false, 0.0, 6.0)]),
+        line(3..6, 20.0, vec![run(3..6, false, 12.0, 6.0)]),
+        line(6..8, 40.0, vec![run(6..8, false, 12.0, 6.0)]),
+    ])]);
+    let groups = readers(&left_to_right);
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, 38.0);
+    let mut rects = Vec::new();
+    geometry.selection_rects(1..7, EVERYWHERE, &mut rects);
+    assert_eq!(
+        parts(&rects),
+        vec![
+            (6.0, 32.0, WritingDirection::LeftToRight, true, false),
+            (0.0, 38.0, WritingDirection::LeftToRight, false, false),
+            (0.0, 18.0, WritingDirection::LeftToRight, false, true),
+        ]
+    );
+    geometry.selection_rects(3..7, EVERYWHERE, &mut rects);
+    assert_eq!(
+        parts(&rects),
+        vec![
+            (12.0, 26.0, WritingDirection::LeftToRight, true, false),
+            (0.0, 18.0, WritingDirection::LeftToRight, false, true),
+        ]
+    );
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, f32::INFINITY);
+    geometry.selection_rects(1..7, EVERYWHERE, &mut rects);
+    assert_eq!(
+        parts(&rects),
+        vec![
+            (6.0, 12.0, WritingDirection::LeftToRight, true, false),
+            (12.0, 18.0, WritingDirection::LeftToRight, false, false),
+            (12.0, 6.0, WritingDirection::LeftToRight, false, true),
+        ]
+    );
+
+    let text = utf16("\u{5D0}\u{5D1} \u{5D2}\u{5D3} \u{5D4}\u{5D5}");
+    let right_to_left = bytes(vec![contents(vec![
+        right_to_left_entry(0..3, 0.0, 70.0),
+        right_to_left_entry(3..6, 20.0, 58.0),
+        right_to_left_entry(6..8, 40.0, 68.0),
+    ])]);
+    let groups = readers(&right_to_left);
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, 100.0);
+    geometry.selection_rects(1..7, EVERYWHERE, &mut rects);
+    assert_eq!(
+        parts(&rects),
+        vec![
+            (0.0, 90.0, WritingDirection::RightToLeft, true, false),
+            (0.0, 100.0, WritingDirection::RightToLeft, false, false),
+            (78.0, 22.0, WritingDirection::RightToLeft, false, true),
+        ]
+    );
+}
+
+#[test]
 fn a_selection_across_directions_has_a_rectangle_for_each() {
     let text = utf16("ab\u{5D0}\u{5D1}cd");
     let bytes = bytes(vec![contents(vec![line(
@@ -762,6 +820,34 @@ fn a_glyph_with_a_negative_advance_keeps_the_edges_it_has() {
     );
     let narrow = Geometry::from_display_list(groups.as_slice(), &text, 5.0);
     assert_eq!(caret_x(&narrow, upstream(2)), Some((6.0, 0.0)));
+}
+
+#[test]
+fn the_indent_before_text_that_a_negative_advance_reverses_takes_its_own_rectangle() {
+    let text = utf16("x\nabxx");
+    let reversed = TestRun {
+        text: 2..6,
+        right_to_left: false,
+        x: 12.0,
+        advance: 14.0,
+        glyphs: vec![(0, 0.0), (1, -4.0), (2, 2.0), (3, 8.0)],
+    };
+    let bytes = bytes(vec![contents(vec![
+        line(0..2, 0.0, vec![run(0..1, false, 0.0, 10.0)]),
+        line(2..6, 20.0, vec![reversed]),
+    ])]);
+    let groups = readers(&bytes);
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, 100.0);
+    let mut rects = Vec::new();
+    geometry.selection_rects(0..3, EVERYWHERE, &mut rects);
+    assert_eq!(
+        parts(&rects),
+        vec![
+            (0.0, 100.0, WritingDirection::LeftToRight, true, false),
+            (0.0, 8.0, WritingDirection::LeftToRight, false, false),
+            (8.0, 4.0, WritingDirection::LeftToRight, false, true),
+        ]
+    );
 }
 
 #[test]
