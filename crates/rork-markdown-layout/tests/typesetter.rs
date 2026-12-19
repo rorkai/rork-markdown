@@ -1699,6 +1699,46 @@ fn no_break_spaces_that_fit_by_estimate_leave_the_check_of_a_soft_hyphen()
 }
 
 #[test]
+fn a_soft_hyphen_line_that_only_its_own_glyphs_fit_leaves_the_checks_of_later_ends()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = format!("{}\u{AD}a\u{AD}a aaa", "a".repeat(16));
+    let fonts = [
+        TestFont::new(&[("a\u{A0} ", 600), ("", 500), ("\u{2010}", 1000)])
+            .table(*b"GSUB", backtracking(1, 1, 2))
+            .instance()?,
+    ];
+    let groups = laid_out(&text, &one_run(&text), &fonts, &width(91.0))?;
+    assert_eq!(line_ranges(&groups), [(0, 21), (21, 3)]);
+    Ok(())
+}
+
+#[test]
+fn a_no_break_space_end_is_checked_when_the_text_after_it_changes_its_shaping()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = "b\u{A0}a\u{A0} b";
+    let fonts = [TestFont::new(&[("ab", 500), ("\u{A0} ", 250), ("x", 900)])
+        .table(*b"GSUB", contextual(1, 2, 3))
+        .instance()?];
+    let groups = laid_out(text, &one_run(text), &fonts, &width(13.0))?;
+    assert_eq!(line_ranges(&groups), [(0, 4), (4, 2)]);
+    Ok(())
+}
+
+#[test]
+fn the_tab_after_a_no_break_space_that_ends_a_line_is_checked_once()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = format!("{}\u{AD}\u{A0}\t..{}", "a".repeat(2059), "a".repeat(100));
+    let fonts = [
+        TestFont::new(&[("a\u{A0}", 6), ("", 5), ("\u{2010}", 1000), (".", 500)])
+            .table(*b"GSUB", backtracking(1, 1, 2))
+            .instance()?,
+    ];
+    let groups = laid_out(&text, &one_run(&text), &fonts, &width(56.0))?;
+    assert_eq!(line_ranges(&groups)[1], (1119, 943));
+    Ok(())
+}
+
+#[test]
 fn a_line_ends_after_a_no_break_space_before_a_tab_that_fits()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [TestFont::new(&[("a", 500), ("i\u{A0}", 200), (".", 300)]).instance()?];
