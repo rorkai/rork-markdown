@@ -187,10 +187,11 @@ package final class GlyphBitmapCache: Sendable {
     /// again until ``noteEvicted(_:)`` names it once for each call that returned a bitmap.
     ///
     /// - Returns: The bitmap, or `nil` if the key's font is unknown or
-    ///   ``GlyphRasterizer/bitmap(of:in:subpixelPosition:scale:)`` returns `nil` for the glyph.
-    ///   That covers a bitmap that is too large and a graphics context that Core Graphics cannot
-    ///   create. After `nil`, the cache drops only the claim that this call made, so a later call
-    ///   tries again. A glyph that another atlas took stays out of prefetching.
+    ///   ``GlyphRasterizer/bitmap(of:in:subpixelPosition:imageSubpixelPosition:scale:)`` returns
+    ///   `nil` for the glyph. That covers a bitmap that is too large and a graphics context that
+    ///   Core Graphics cannot create. After `nil`, the cache drops only the claim that this call
+    ///   made, so a later call tries again. A glyph that another atlas took stays out of
+    ///   prefetching.
     package func take(_ key: GlyphKey) -> GlyphBitmap? {
         let prefetched = state.withLock { state -> GlyphBitmap? in
             state.atlasCounts[key, default: 0] += 1
@@ -231,6 +232,7 @@ package final class GlyphBitmapCache: Sendable {
             of: key.glyph,
             in: font as CTFont,
             subpixelPosition: key.subpixelPosition,
+            imageSubpixelPosition: key.imageSubpixelPosition,
             scale: CGFloat(key.scale)
         )
     }

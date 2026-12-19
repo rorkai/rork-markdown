@@ -45,7 +45,9 @@ func metalDrawsTheRasterizedPixels(scale: CGFloat) async throws {
 }
 
 @TextRenderActor
-@Test("Metal scales each glyph by its run's opacity and clamps wide colors to sRGB, within a level")
+@Test(
+    "Metal scales each outline glyph by its run's opacity, draws color glyphs opaque and clamps wide colors to sRGB, within a level"
+)
 func metalDrawsTranslucentGlyphs() async throws {
     let device = try #require(MTLCreateSystemDefaultDevice())
     let renderer = try await makeRenderer(on: device)
@@ -392,8 +394,9 @@ private struct RenderCanvas {
 
     /// Blends each glyph's bitmap over the pixels at its origin pixel, in the order of the runs.
     ///
-    /// Each bitmap blends as premultiplied color over the pixels, scaled by the run's opacity. An
-    /// outline glyph's coverage takes the run's color, with each component clamped to sRGB.
+    /// Each bitmap blends as premultiplied color over the pixels. An outline glyph's coverage
+    /// takes the run's color, with each component clamped to sRGB, and is scaled by the run's
+    /// opacity. A color glyph's bitmap blends as it is.
     func expectedPixels(of runs: [GlyphRun]) throws -> [UInt8] {
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
         for run in runs {
@@ -435,7 +438,7 @@ private struct RenderCanvas {
                         let source: [CGFloat]
                         if metrics.isColor {
                             let start = row * bitmap.bytesPerRow + column * 4
-                            source = bitmap.pixels[start..<start + 4].map { CGFloat($0) * opacity }
+                            source = bitmap.pixels[start..<start + 4].map { CGFloat($0) }
                         } else {
                             let coverage =
                                 CGFloat(bitmap.pixels[row * bitmap.bytesPerRow + column]) * opacity
