@@ -4,15 +4,19 @@
 //! The fonts have 1,000 units to the em and are laid out at 10 points, so 100 units are a point.
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rork_markdown_layout::display_list::{LineGroup, LineGroupContents, WritingDirection};
+use rork_markdown_layout::display_list::{
+    FormulaPiece, LineGroup, LineGroupContents, MAX_GLYPHS, WritingDirection,
+};
 use rork_markdown_layout::fallback::{FallbackCache, FallbackProvider};
 use rork_markdown_layout::font::{self, Font, TableData};
+use rork_markdown_layout::math::{self, FormulaLayout, MathGlyph, MathRule};
 use rork_markdown_layout::shape::{FontInstance, FontMatrix, SegmentProperties, shape};
 use rork_markdown_layout::typesetter::{
-    Error, ParagraphStyle, StyleRun, TabAlignment, TabStop, Typesetter,
+    Error, InlineFormula, ParagraphStyle, StyleRun, TabAlignment, TabStop, Typesetter,
 };
 use thread_time::thread_time;
 
@@ -795,7 +799,7 @@ fn laid_out(
     style: &ParagraphStyle,
 ) -> Result<Vec<LineGroupContents>, Error> {
     let mut groups = Vec::new();
-    Typesetter::new().lay_out(text, runs, fonts, style, &mut groups)?;
+    Typesetter::new().lay_out(text, runs, &[], fonts, style, &mut groups)?;
     for group in &groups {
         let read = group
             .to_bytes()
@@ -1220,7 +1224,7 @@ fn assert_linear(
         let runs = one_run(text);
         let mut groups = Vec::new();
         let start = thread_time();
-        typesetter.lay_out(text, &runs, fonts, &style, &mut groups)?;
+        typesetter.lay_out(text, &runs, &[], fonts, &style, &mut groups)?;
         Ok(thread_time().saturating_sub(start))
     };
     let (small_text, large_text) = (text(count), text(10 * count));
@@ -6368,6 +6372,7 @@ fn a_glyph_run_clips_a_long_cluster_once_however_often_its_colors_change()
         Typesetter::new().lay_out(
             &text,
             &runs,
+            &[],
             &fonts,
             &ParagraphStyle::default(),
             &mut groups,
@@ -6597,6 +6602,7 @@ fn a_glyph_too_far_from_the_start_of_its_run_for_a_finite_position_cannot_be_lai
     let laid_out = Typesetter::new().lay_out(
         text,
         &one_run(text),
+        &[],
         &fonts,
         &ParagraphStyle::default(),
         &mut groups,
@@ -6657,7 +6663,7 @@ fn a_glyph_too_far_from_the_line_origin_for_a_finite_position_cannot_be_laid_out
         ..width(3e38)
     };
     let mut groups = Vec::new();
-    let laid_out = Typesetter::new().lay_out("a", &one_run("a"), &fonts, &style, &mut groups);
+    let laid_out = Typesetter::new().lay_out("a", &one_run("a"), &[], &fonts, &style, &mut groups);
     assert_eq!(laid_out, Err(Error::InvalidPointSize));
     Ok(())
 }
@@ -7359,7 +7365,15 @@ impl Provider {
             })
             .collect();
         let mut groups = Vec::new();
-        Typesetter::new().lay_out_with_fallback(text, &runs, self, cache, style, &mut groups)?;
+        Typesetter::new().lay_out_with_fallback(
+            text,
+            &runs,
+            &[],
+            self,
+            cache,
+            style,
+            &mut groups,
+        )?;
         Ok(groups
             .iter()
             .flat_map(|group| &group.runs)
@@ -7447,6 +7461,7 @@ fn a_line_box_takes_the_metrics_of_the_fallback_fonts_on_its_line()
     Typesetter::new().lay_out_with_fallback(
         "ab\n漢",
         &runs,
+        &[],
         &mut provider,
         &FallbackCache::new(),
         &ParagraphStyle::default(),
@@ -7507,6 +7522,7 @@ fn a_cluster_that_no_font_can_show_keeps_the_missing_glyph_of_its_run_font()
     Typesetter::new().lay_out_with_fallback(
         "a字",
         &runs,
+        &[],
         &mut provider,
         &FallbackCache::new(),
         &ParagraphStyle::default(),
@@ -7757,6 +7773,7 @@ fn a_run_font_whose_point_size_cannot_be_laid_out_fails_the_layout_whatever_font
     let laid_out = Typesetter::new().lay_out_with_fallback(
         "漢",
         &runs,
+        &[],
         &mut provider,
         &FallbackCache::new(),
         &ParagraphStyle::default(),
@@ -8049,5 +8066,347 @@ fn a_cluster_that_shapes_to_glyphs_of_the_wrong_presentation_takes_the_font_for_
         provider.runs("❤\u{FE0F}❤\u{FE0E}", &[(12, 0)])?,
         [(1, 0, 2), (2, 2, 2)]
     );
+    Ok(())
+}
+
+/// Returns a formula of one piece that holds `count` glyphs 5 points apart and a rule under them.
+fn formula_of_glyphs(count: u16) -> FormulaLayout {
+    let width = f32::from(count) * 5.0;
+    FormulaLayout {
+        width,
+        height: 7.0,
+        depth: 2.0,
+        glyphs: (0..count)
+            .map(|index| MathGlyph {
+                id: 1,
+                point_size: 10.0,
+                x: f32::from(index) * 5.0,
+                advance: 5.0,
+                ..MathGlyph::default()
+            })
+            .collect(),
+        rules: vec![MathRule {
+            x: 0.0,
+            y: 1.0,
+            width,
+            height: 0.5,
+        }],
+        pieces: vec![math::FormulaPiece {
+            glyphs: 0..usize::from(count),
+            rules: 0..1,
+            right: width,
+            height: 7.0,
+            depth: 2.0,
+            ..math::FormulaPiece::default()
+        }],
+    }
+}
+
+fn inline_formula<'a>(
+    range: Range<u32>,
+    layout: &'a FormulaLayout,
+    fonts: &'a [u16],
+) -> InlineFormula<'a> {
+    InlineFormula {
+        range,
+        closed: true,
+        identity: 7,
+        layout,
+        glyph_fonts: fonts,
+        style: 1,
+        error_style: 2,
+        rule_color: 3,
+    }
+}
+
+#[test]
+fn a_formula_piece_longer_than_a_line_group_repeats_in_each_group()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500)]).instance()?];
+    let count = u16::try_from(MAX_GLYPHS + 10)?;
+    let layout = formula_of_glyphs(count);
+    let glyph_fonts = vec![0; layout.glyphs.len()];
+    let text = "a\u{2066}x\u{2069}";
+    let formulas = [inline_formula(1..8, &layout, &glyph_fonts)];
+    let mut groups = Vec::new();
+    Typesetter::new().lay_out(
+        text,
+        &one_run(text),
+        &formulas,
+        &fonts,
+        &ParagraphStyle::default(),
+        &mut groups,
+    )?;
+    let pieces: Vec<&FormulaPiece> = groups
+        .iter()
+        .flat_map(|group| &group.formula_pieces)
+        .collect();
+    let boxes: Vec<(u32, u32, u32, f32, f32, u32)> = pieces
+        .iter()
+        .map(|piece| {
+            let ranges = (piece.formula_id, piece.text_start, piece.text_length);
+            (
+                ranges.0,
+                ranges.1,
+                ranges.2,
+                piece.left,
+                piece.right,
+                piece.rectangle_count,
+            )
+        })
+        .collect();
+    let right = 5.0 + f32::from(count) * 5.0;
+    assert_eq!(boxes, [(7, 1, 3, 5.0, right, 1), (7, 1, 3, 5.0, right, 0)]);
+    let piece_glyphs: usize = groups
+        .iter()
+        .flat_map(|group| {
+            group.formula_pieces.iter().flat_map(|piece| {
+                let runs = piece.first_run as usize..(piece.first_run + piece.run_count) as usize;
+                group.runs[runs].iter().map(|run| run.glyph_count as usize)
+            })
+        })
+        .sum();
+    assert_eq!(piece_glyphs, usize::from(count));
+    for group in &groups {
+        LineGroup::new(&group.to_bytes()?)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn formulas_that_do_not_fit_the_text_or_their_layouts_are_rejected()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500)]).instance()?];
+    let layout = formula_of_glyphs(2);
+    let glyph_fonts = [0, 0];
+    let mut past_content = layout.clone();
+    past_content.pieces.push(math::FormulaPiece {
+        source_start: 1,
+        glyphs: 2..2,
+        rules: 1..1,
+        left: 10.0,
+        right: 10.0,
+        ..math::FormulaPiece::default()
+    });
+    let mut short = layout.clone();
+    short.pieces[0].rules = 0..0;
+    let mut stretched = layout.clone();
+    stretched.rules[0].height = -1.0;
+    let mut unmeasured = layout.clone();
+    unmeasured.glyphs[1].advance = f32::NAN;
+    let mut bottomless = layout.clone();
+    bottomless.depth = f32::INFINITY;
+    let text = "a\u{2066}x\u{2069}\u{2066}y\u{2069}";
+    let run = |range: Range<u32>| StyleRun {
+        range,
+        font: 0,
+        style: 0,
+    };
+    let runs = [run(0..1), run(1..11), run(11..15)];
+    let first = |layout, glyph_fonts| inline_formula(1..8, layout, glyph_fonts);
+    let cases = [
+        (vec![first(&layout, &glyph_fonts)], Ok(())),
+        (
+            vec![first(&layout, &glyph_fonts), first(&layout, &glyph_fonts)],
+            Err(Error::InvalidFormulas),
+        ),
+        (
+            vec![inline_formula(0..8, &layout, &glyph_fonts)],
+            Err(Error::InvalidFormulas),
+        ),
+        (
+            vec![inline_formula(8..15, &layout, &glyph_fonts)],
+            Err(Error::InvalidFormulas),
+        ),
+        (
+            vec![first(&layout, &glyph_fonts[..1])],
+            Err(Error::InvalidFormulas),
+        ),
+        (
+            vec![first(&past_content, &glyph_fonts)],
+            Err(Error::InvalidFormulas),
+        ),
+        (
+            vec![first(&stretched, &glyph_fonts)],
+            Err(Error::InvalidFormulas),
+        ),
+        (
+            vec![first(&unmeasured, &glyph_fonts)],
+            Err(Error::InvalidFormulas),
+        ),
+        (
+            vec![first(&bottomless, &glyph_fonts)],
+            Err(Error::InvalidFormulas),
+        ),
+        (
+            vec![first(&short, &glyph_fonts)],
+            Err(Error::InvalidFormulas),
+        ),
+        (
+            vec![inline_formula(1..5, &layout, &glyph_fonts)],
+            Err(Error::InvalidFormulas),
+        ),
+        (
+            vec![InlineFormula {
+                closed: false,
+                ..first(&layout, &glyph_fonts)
+            }],
+            Err(Error::InvalidFormulas),
+        ),
+    ];
+    for (formulas, expected) in cases {
+        let mut groups = Vec::new();
+        let laid_out = Typesetter::new().lay_out(
+            text,
+            &runs,
+            &formulas,
+            &fonts,
+            &ParagraphStyle::default(),
+            &mut groups,
+        );
+        assert_eq!(laid_out, expected);
+    }
+    Ok(())
+}
+
+/// Returns the layout of `x+y`, whose pieces `x+` and `y` are 10 and 5 points wide with 2 points
+/// between them.
+fn sum_of_two_pieces() -> FormulaLayout {
+    let glyph = |x: f32| MathGlyph {
+        id: 1,
+        point_size: 10.0,
+        x,
+        advance: 5.0,
+        ..MathGlyph::default()
+    };
+    let piece =
+        |source_start: usize, glyphs: Range<usize>, (left, right): (f32, f32)| math::FormulaPiece {
+            source_start,
+            glyphs,
+            left,
+            right,
+            height: 7.0,
+            depth: 2.0,
+            ..math::FormulaPiece::default()
+        };
+    FormulaLayout {
+        width: 17.0,
+        height: 7.0,
+        depth: 2.0,
+        glyphs: vec![glyph(0.0), glyph(5.0), glyph(12.0)],
+        rules: Vec::new(),
+        pieces: vec![piece(0, 0..2, (0.0, 10.0)), piece(2, 2..3, (12.0, 17.0))],
+    }
+}
+
+#[test]
+fn a_formula_inside_the_deepest_isolates_keeps_its_pieces_left_to_right()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("א", 500)]).instance()?];
+    let layout = sum_of_two_pieces();
+    let glyph_fonts = [0, 0, 0];
+    let text = format!("א{}\u{2066}x+y\u{2069}", "\u{2067}".repeat(62));
+    let start = u32::try_from(text.len() - 9)?;
+    let formulas = [inline_formula(start..start + 9, &layout, &glyph_fonts)];
+    for width in [f64::INFINITY, 10.0] {
+        let mut groups = Vec::new();
+        Typesetter::new().lay_out(
+            &text,
+            &one_run(&text),
+            &formulas,
+            &fonts,
+            &ParagraphStyle {
+                width,
+                ..ParagraphStyle::default()
+            },
+            &mut groups,
+        )?;
+        let pieces: Vec<&FormulaPiece> = groups
+            .iter()
+            .flat_map(|group| &group.formula_pieces)
+            .collect();
+        assert_eq!(pieces.len(), 2);
+        if width.is_infinite() {
+            assert!(pieces[0].right <= pieces[1].left);
+        }
+        for group in &groups {
+            LineGroup::new(&group.to_bytes()?)?;
+            for piece in &group.formula_pieces {
+                let runs = piece.first_run as usize..(piece.first_run + piece.run_count) as usize;
+                assert!(group.runs[runs].iter().all(|run| run.bidi_level == 126));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_line_can_end_between_a_han_character_and_a_formula() -> Result<(), Box<dyn std::error::Error>>
+{
+    let fonts = [TestFont::new(&[("计", 500), ("算", 500), (" ", 500)]).instance()?];
+    let layout = formula_of_glyphs(2);
+    let glyph_fonts = [0, 0];
+    let text = "计算\u{2066}x\u{2069} 计算 计算";
+    let formulas = [inline_formula(6..13, &layout, &glyph_fonts)];
+    let mut groups = Vec::new();
+    Typesetter::new().lay_out(
+        text,
+        &one_run(text),
+        &formulas,
+        &fonts,
+        &width(15.0),
+        &mut groups,
+    )?;
+    assert_eq!(line_ranges(&groups).first(), Some(&(0, 2)));
+    Ok(())
+}
+
+#[test]
+fn an_open_formula_ends_the_text_and_its_source_can_end_with_u2069()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500)]).instance()?];
+    let glyph_fonts = [0, 0];
+    let mut layout = formula_of_glyphs(2);
+    layout.pieces.push(math::FormulaPiece {
+        source_start: 1,
+        glyphs: 2..2,
+        rules: 1..1,
+        left: 10.0,
+        right: 10.0,
+        ..math::FormulaPiece::default()
+    });
+    let mut repeated = layout.clone();
+    repeated.pieces[1].glyphs = 0..2;
+    let mut overlapping = layout.clone();
+    overlapping.pieces[1].left = 9.0;
+    let mut at_content_start = layout.clone();
+    at_content_start.pieces[1].source_start = 0;
+    let text = "a\u{2066}x\u{2069}";
+    let open = |layout| InlineFormula {
+        closed: false,
+        ..inline_formula(1..8, layout, &glyph_fonts)
+    };
+    let cases = [
+        (open(&layout), Ok(())),
+        (open(&overlapping), Err(Error::InvalidFormulas)),
+        (open(&at_content_start), Err(Error::InvalidFormulas)),
+        (open(&repeated), Err(Error::InvalidFormulas)),
+        (
+            inline_formula(1..8, &layout, &glyph_fonts),
+            Err(Error::InvalidFormulas),
+        ),
+    ];
+    for (formula, expected) in cases {
+        let mut groups = Vec::new();
+        let laid_out = Typesetter::new().lay_out(
+            text,
+            &one_run(text),
+            &[formula],
+            &fonts,
+            &ParagraphStyle::default(),
+            &mut groups,
+        );
+        assert_eq!(laid_out, expected);
+    }
     Ok(())
 }

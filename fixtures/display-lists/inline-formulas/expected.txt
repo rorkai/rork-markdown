@@ -1,0 +1,36 @@
+> 1.bin
+group version=1.0 lines=1 runs=10 glyphs=16 offsets=3 rectangles=1 strokes=0 pieces=6 top=0 bottom=21
+line top=0 height=21 baseline=13 ink=0..21 edges=0..80 text=0..32 direction=ltr
+  run font=0 style=0 level=0 text=0..2 x=0 advance=10
+    glyph 0 cluster=0 x=0
+    glyph 0 cluster=1 x=5
+  run font=1 style=1 level=2 text=2..5 x=10 advance=12
+    glyph 30 cluster=0 x=0
+    glyph 21 cluster=0 x=7
+  run font=1 style=1 level=2 text=5..7 x=24 advance=5
+    glyph 31 cluster=0 x=0
+  run font=2 style=1 level=2 text=7..17 x=29 advance=3.5
+    glyph 25 cluster=0 x=0 y=-6
+    glyph 25 cluster=0 x=0 y=6
+  run font=0 style=0 level=0 text=17..22 x=32.5 advance=15
+    glyph 0 cluster=0 x=0
+    glyph 0 cluster=3 x=5
+    glyph 0 cluster=4 x=10
+  run font=1 style=1 level=2 text=22..27 x=47.5 advance=5
+    glyph 22 cluster=0 x=0
+  run font=2 style=1 level=2 text=22..27 x=52.5 advance=3.5
+    glyph 26 cluster=0 x=0 y=-3.5
+  run font=0 style=0 level=0 text=27..28 x=56 advance=5
+    glyph 0 cluster=0 x=0
+  run font=1 style=1 level=2 text=28..31 x=61 advance=12
+    glyph 30 cluster=0 x=0
+    glyph 21 cluster=0 x=7
+  run font=1 style=1 level=2 text=31..32 x=75 advance=5
+    glyph 31 cluster=0 x=0
+  piece formula=122 formula-text=2..7 text=2..5 edges=10..22 height=7 depth=2 runs=1..2 rectangles=0..0 strokes=0..0
+  piece formula=122 formula-text=2..7 text=5..7 edges=22..29 height=7 depth=2 runs=2..3 rectangles=0..0 strokes=0..0
+  piece formula=127 formula-text=7..17 text=7..17 edges=29..32.5 height=13 depth=8 runs=3..4 rectangles=0..1 strokes=0..0
+  piece formula=142 formula-text=22..27 text=22..27 edges=47.5..56 height=7 depth=2 runs=5..7 rectangles=1..1 strokes=0..0
+  piece formula=148 formula-text=28..32 text=28..31 edges=61..73 height=7 depth=2 runs=8..9 rectangles=1..1 strokes=0..0
+  piece formula=148 formula-text=28..32 text=31..32 edges=73..80 height=7 depth=2 runs=9..10 rectangles=1..1 strokes=0..0
+rectangle rule color=3 x=29 y=9.75 width=3.5 height=0.5
