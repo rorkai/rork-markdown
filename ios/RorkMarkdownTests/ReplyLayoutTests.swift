@@ -844,6 +844,57 @@ func codeCardThatANewStyleMovesUpKeepsTheTextInView() throws {
 }
 
 @MainActor
+@Test("A code card that a new style moves down lays out the text at the top of the visible area")
+func codeCardThatANewStyleMovesDownLaysOutTheTextInView() throws {
+    var taller = TextSize.standard.style
+    taller.codeBlockPadding.top += 40
+    taller.code.lineHeight = .exact(points: 48)
+    let document = TestDocument([
+        .code(info: "swift", lines: (0..<96).map { "let value\($0) = \($0)" })
+    ])
+    let reply = unlaidOut(document, jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: 0..<900)
+    let units = reply.allUnits()
+    try #require(units.count == 2)
+    let second = units[1]
+    reply.setStyle(taller)
+    reply.ensureLayout(in: (second.top + 30)..<(second.top + second.layout.height + 100))
+
+    #expect(
+        reply.allUnits().contains {
+            $0.layout.text == second.layout.text && $0.serial != second.serial
+        }
+    )
+}
+
+@MainActor
+@Test(
+    "A code card that a new style moves down lays out the visible unit after one too long to lay out"
+)
+func codeCardThatANewStyleMovesDownSkipsAUnitTooLongAboveTheVisibleArea() throws {
+    var padded = TextSize.standard.style
+    padded.codeBlockPadding.top += 46
+    let lines =
+        (0..<32).map { _ in String(repeating: "x", count: 70) }
+        + (0..<64).map { "let value\($0) = \($0)" }
+    let document = TestDocument([.code(info: "swift", lines: lines)])
+    let reply = unlaidOut(document, jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: 900..<901)
+    let second = try #require(reply.allUnits().first)
+    try #require(reply.allUnits().count == 1 && second.layout.text.hasPrefix("let value0"))
+    reply.setStyle(padded)
+    reply.ensureLayout(in: (second.top + 12)..<(second.top + second.layout.height + 100))
+
+    #expect(
+        reply.allUnits().contains {
+            $0.layout.text == second.layout.text && $0.serial != second.serial
+        }
+    )
+}
+
+@MainActor
 @Test("The first screen after a style change lays out the text that the new style puts in view")
 func firstScreenAfterAStyleChangeLaysOutTextInView() async throws {
     let style = TextSize.standard.style
