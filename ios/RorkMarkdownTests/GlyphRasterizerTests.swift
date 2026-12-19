@@ -259,6 +259,45 @@ func colorImagesRoundAwayFromTheLineOrigin(isFlipped: Bool) throws {
 }
 
 @Test(
+    "A color glyph's image that lies halfway between two pixels from a line's origin off the pixel grid moves away from that origin",
+    arguments: [false, true]
+)
+func colorImagesRoundFromALineOriginOffTheGrid(isFlipped: Bool) throws {
+    let scale = CGFloat(3)
+    let font = CTFontCreateWithName("AppleColorEmoji" as CFString, 30, nil)
+    let glyph = try #require(glyphs(of: "😀", in: font).first)
+    let lineOrigin = CGPoint(x: 5.4, y: 50)
+    let point = CGPoint(x: 27.4, y: 50)
+    try #require(point.x * scale - lineOrigin.x * scale < (point.x - lineOrigin.x) * scale)
+    let bitmap = try #require(
+        GlyphRasterizer.bitmap(
+            of: glyph,
+            in: font,
+            subpixelPosition: 0,
+            imageSubpixelPosition: GlyphRasterizer.imageSubpixelPosition(
+                forLineAt: lineOrigin,
+                scale: scale
+            ),
+            scale: scale
+        )
+    )
+    let origin = try #require(
+        bitmap.metrics.originPixel(forGlyphAt: point, lineOrigin: lineOrigin, scale: scale)
+    )
+    let canvas = Canvas(scale: scale, points: 120)
+    #expect(
+        canvas.copying(bitmap, to: origin)
+            == canvas.drawing(
+                glyph,
+                font: font,
+                at: point,
+                fromLineAt: lineOrigin,
+                isFlipped: isFlipped
+            )
+    )
+}
+
+@Test(
     "The bitmap of an outline in a color font covers all the ink that Core Text paints for it",
     arguments: [CGFloat(2), CGFloat(3)]
 )

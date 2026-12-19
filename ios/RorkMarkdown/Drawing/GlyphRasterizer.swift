@@ -139,10 +139,14 @@ package struct GlyphMetrics: Equatable, Sendable {
         let column: CGFloat
         let row: CGFloat
         if isColor {
-            let lineX = lineOrigin.x * scale
-            let lineY = lineOrigin.y * scale
-            column = lineX.rounded(.down) + (x - lineX + imageLeft).rounded() - imageLeft.rounded()
-            row = lineY.rounded(.up) + (y - lineY + imageBottom).rounded() - imageBottom.rounded()
+            let fromLineX = (point.x - lineOrigin.x) * scale
+            let fromLineY = (point.y - lineOrigin.y) * scale
+            column =
+                (lineOrigin.x * scale).rounded(.down) + (fromLineX + imageLeft).rounded()
+                - imageLeft.rounded()
+            row =
+                (lineOrigin.y * scale).rounded(.up) + (fromLineY + imageBottom).rounded()
+                - imageBottom.rounded()
         } else {
             let tolerance = GlyphRasterizer.positionTolerance
             column = (x + tolerance).rounded(.down)
