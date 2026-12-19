@@ -25,6 +25,10 @@
 //! word that it breaks, it ends right after the last no-break space that fits only when that space
 //! comes before the soft hyphen. Otherwise it breaks between grapheme clusters, and the spaces at
 //! its end count toward the width that it has to fit, though its content still ends before them.
+//! The line still ends right after that no-break space when the search checked more than 32
+//! possible line ends for each byte of the line that such a break gives. Only text whose content
+//! grows without growing wider gets there, as with glyphs of no advance or a large negative
+//! kerning, and the bound keeps the time of the layout linear in the length of the text.
 //!
 //! The layout also does what TextKit 2's push-out does under the standard line break strategy,
 //! which the renderer sets. A line that starts the text or follows a character that ends a line
@@ -547,6 +551,7 @@ pub struct Typesetter {
     glyph_info: HashMap<u32, GlyphInfo, BuildHasherDefault<GlyphKeyHasher>>,
     tabs: Vec<u32>,
     no_break_space_ends: Vec<(u32, [u32; 2])>,
+    same_content_ends: Vec<usize>,
     hidden_before_tabs: Vec<u32>,
     tab_stops: Vec<TabStop>,
     tab_stop_maxima: Vec<f32>,
@@ -867,7 +872,7 @@ impl Typesetter {
         let fonts = fallback.provider.fonts();
         let runs: &[StyleRun] = runs;
         self.advances_back = self.glyphs.iter().any(|glyph| glyph.x_advance < 0.0);
-        self.find_endable();
+        self.find_endable(text);
         self.end_widths.clear();
         self.next_mandatory = 0;
         self.following = None;
@@ -1376,7 +1381,16 @@ impl Typesetter {
     /// [`Self::can_end_at`] tells, and keeps only the ends after no-break spaces where a line can
     /// end. Of the ends after no-break spaces in a row, it keeps only the last, where TextKit 2
     /// ends a line that fits up to any of them, because the spaces before that end hang.
-    fn find_endable(&mut self) {
+    ///
+    /// It then records for each kept end the index after the last of the ends from it on that hold
+    /// the same content as it does on a line from the start of the text, which ends at the smaller
+    /// of their two offsets. The whole text's glyphs can be cut at each of these ends, as
+    /// [`Self::is_safe`] tells, and no line must end at any of them but the first, as
+    /// [`Self::must_break`] tells. On a line that starts later, they still hold the same content
+    /// unless the line starts inside a grapheme cluster, and their content never shrinks from one
+    /// end to the next, so [`Self::check_no_break_space_ends`] finds the last of them whose content
+    /// matches the first by halving the range instead of reading each end of a long row of spaces.
+    fn find_endable(&mut self, text: &str) {
         let mut endable = std::mem::take(&mut self.endable);
         let opportunities = self.analysis.break_opportunities();
         endable.clear();
@@ -1404,6 +1418,26 @@ impl Typesetter {
             }
         }
         ends.truncate(kept);
+        let mut same_content_ends = std::mem::take(&mut self.same_content_ends);
+        same_content_ends.clear();
+        same_content_ends.resize(ends.len(), ends.len());
+        for index in (0..ends.len()).rev() {
+            let (end, content_ends) = ends[index];
+            let joins = ends.get(index + 1).is_some_and(
+                |&(next, [next_content_end, next_spaces_start])| {
+                    next_content_end.min(next_spaces_start) == content_ends[0].min(content_ends[1])
+                        && self.is_safe(end)
+                        && self.is_safe(next)
+                        && !self.must_break(text, next)
+                },
+            );
+            same_content_ends[index] = if joins {
+                same_content_ends[index + 1]
+            } else {
+                index + 1
+            };
+        }
+        self.same_content_ends = same_content_ends;
         self.no_break_space_ends = ends;
     }
 
@@ -3399,19 +3433,27 @@ impl Typesetter {
             if space.content_end >= reach && self.is_safe(space.end) && self.is_safe(later) {
                 break;
             }
-            let ends = &ends[..ends.partition_point(before)];
-            spaces.next += ends
-                .iter()
-                .take_while(|&&entry| {
-                    entry.0 == space.end
-                        || self.is_safe(space.end)
-                            && self.is_safe(entry.0)
-                            && self
-                                .no_break_space_end(text, start, entry, spaces.partial)
-                                .content_end
-                                <= space.content_end
-                })
-                .count();
+            let limit = spaces.next + ends.partition_point(before);
+            let partial = spaces.partial;
+            let same = |&entry: &(u32, [u32; 2])| {
+                self.no_break_space_end(text, start, entry, partial)
+                    .content_end
+                    <= space.content_end
+            };
+            if self.is_safe(space.end) {
+                while self
+                    .no_break_space_ends
+                    .get(spaces.next..limit)
+                    .and_then(<[_]>::first)
+                    .is_some_and(|entry| self.is_safe(entry.0) && same(entry))
+                {
+                    let group_end = self.same_content_ends[spaces.next].min(limit);
+                    spaces.next +=
+                        self.no_break_space_ends[spaces.next..group_end].partition_point(same);
+                }
+            } else {
+                spaces.next += 1;
+            }
             let last = self.no_break_space_ends[spaces.next - 1];
             let space = self.no_break_space_end(text, start, last, spaces.partial);
             let checked = (EndKind::NoBreakSpace, &mut spaces.scan);

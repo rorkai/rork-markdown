@@ -1232,6 +1232,9 @@ fn layout_takes_time_linear_in_the_number_of_lines() -> Result<(), Box<dyn std::
     assert_linear(&spaced, 5.0, 1_000, |count| {
         format!("{}{}", "a".repeat(count), "\u{A0}\u{202F}".repeat(count))
     })?;
+    assert_linear(&spaced, 5.0, 1_000, |count| {
+        format!("{}{}b", "a".repeat(count), "\u{A0}\u{202F}".repeat(count))
+    })?;
     let canceled_groups =
         [
             TestFont::new(&[("a", 200), ("b", 200), ("\u{A0}", 5), ("\u{2010}x", 10_000)])
