@@ -73,6 +73,9 @@ package struct PlacedCodeBlock {
 
     /// The language that the block's info string names, or `nil` if it names none.
     package let language: String?
+
+    /// The style of the block's layout, which the card's header and colors take.
+    package let style: LayoutStyle
 }
 
 /// The layout of one reply, kept up to date as patches change its blocks.
@@ -112,28 +115,26 @@ package final class ReplyLayout {
     /// The width in points that the text wraps at.
     package private(set) var width: CGFloat
 
-    /// The fonts, colors and spacing of the blocks that the reply has laid out.
+    /// The fonts, colors and spacing that the reply lays out text in.
     ///
-    /// The places of the blocks, their backgrounds and their code cards take this style. After
-    /// ``setStyle(_:)``, it stays the earlier style while a block still has a layout in it, so
-    /// that a view shows the new places and cards with the new text.
+    /// After ``setStyle(_:)``, a block keeps the style of its layout until it is laid out again,
+    /// and its padding, background and code card keep that style too.
     package private(set) var style: LayoutStyle
 
-    /// The style that the last ``setStyle(_:)`` set, while a block still has a layout in
-    /// ``style``.
-    ///
-    /// Every new layout takes this style. Once no block has a layout in the earlier style, the
-    /// reply makes it ``style`` and sets this to `nil`.
-    private var nextStyle: LayoutStyle?
+    /// A reference to ``style`` that blocks keep while their layouts are in it.
+    private var styleReference: StyleReference
 
-    /// Counts the calls to ``setStyle(_:)``, so that a block can tell whether its layout has the
-    /// latest style.
-    private var styleRevision: UInt64 = 0
+    /// A style that several blocks can share without a copy each.
+    private final class StyleReference {
+        let style: LayoutStyle
 
-    /// The style that new layouts take.
-    private var styleOfNewLayouts: LayoutStyle {
-        nextStyle ?? style
+        init(_ style: LayoutStyle) {
+            self.style = style
+        }
     }
+
+    /// Whether the views of renderers wait for the layout job to show the latest ``style``.
+    private var customBlocksAwaitStyle = false
 
     /// The height in points of the whole reply, with estimated heights for blocks that are not
     /// laid out yet.
@@ -308,11 +309,10 @@ package final class ReplyLayout {
     /// The height holds estimates while the text waits for a parse off the main actor and while a
     /// block has units that are not laid out. Layout work that waits or runs, and views that a
     /// renderer still builds for code blocks, can change it as well. So can a renderer's view
-    /// that has no measurement at the current width, new lines that wait for the next frame to
-    /// reach it, or a style that the blocks do not have yet.
+    /// that has no measurement at the current width, or new lines that wait for the next frame to
+    /// reach it.
     package var isHeightEstimated: Bool {
-        awaitedText != nil || nextStyle != nil || isRunningJobWithWork || !pending.isEmpty
-            || runningCustomBuilds > 0
+        awaitedText != nil || isRunningJobWithWork || !pending.isEmpty || runningCustomBuilds > 0
             || firstScreenGeneration != nil || !changedLiveBlocks.isEmpty
             || entries.contains { $0.hasEstimatedHeight(atWidth: width) }
     }
@@ -484,8 +484,11 @@ package final class ReplyLayout {
         /// The revision whose layout the units show, or `nil` before the first layout.
         var laidOutRevision: UInt64?
 
-        /// The reply's count of ``ReplyLayout/setStyle(_:)`` calls when the units were laid out.
-        var unitsStyleRevision: UInt64 = 0
+        /// The style that ``units`` were laid out in.
+        var unitsStyle: StyleReference?
+
+        /// The style that the reply placed the renderer's view in when it last measured it.
+        var customStyle: StyleReference?
 
         /// The units of the block's latest revision.
         ///
@@ -773,6 +776,7 @@ package final class ReplyLayout {
     ) {
         self.width = width
         self.style = style
+        styleReference = StyleReference(style)
         self.schedule = schedule
         self.pause = pause
         self.nextFrame = nextFrame
@@ -933,7 +937,6 @@ package final class ReplyLayout {
     /// Returns the height of a text estimated the way the height of its blocks is estimated, as
     /// if each run of lines between blank lines were one block.
     private func estimateHeight(of counts: TextCounts) -> CGFloat {
-        let style = styleOfNewLayouts
         let font = style.body.font
         let charactersPerLine = max(1, width / (font.pointSize * 0.5))
         let lines = CGFloat(counts.lines) + CGFloat(counts.characters) / charactersPerLine
@@ -1068,26 +1071,46 @@ package final class ReplyLayout {
 
     /// Lays out the whole reply again with new fonts, colors or spacing.
     ///
-    /// The views that renderers of the app draw for code blocks need a new measurement, and the
-    /// lines of a streaming block take the new code style. ``style`` changes once no block has a
-    /// layout in the earlier style, at once if none has one.
+    /// Each block keeps its layout and the style of that layout until a layout job lays it out
+    /// again. The views that renderers of the app draw for code blocks keep their measurements
+    /// and spacing until the first layout job after this call ends. They then need a new
+    /// measurement, and the lines of a streaming block take the new code style.
     package func setStyle(_ style: LayoutStyle) {
-        styleRevision += 1
-        nextStyle = style
+        self.style = style
+        styleReference = StyleReference(style)
+        customBlocksAwaitStyle = entries.contains { $0.custom != nil }
+        invalidateLayout()
+        guard pending.isEmpty else {
+            return
+        }
         let anchorLocation = locateAnchor()
+        if showStyleInCustomBlocks() {
+            restack(from: 0)
+            report(anchorLocation)
+        }
+    }
+
+    /// Gives the views of renderers the latest ``style`` if they wait for it.
+    ///
+    /// The reply clears their measurements, places them with the style's spacing, and builds the
+    /// lines of streaming blocks again in its code style.
+    ///
+    /// - Returns: Whether a view took the style.
+    private func showStyleInCustomBlocks() -> Bool {
+        guard customBlocksAwaitStyle else {
+            return false
+        }
+        customBlocksAwaitStyle = false
         var hasCustomBlocks = false
         for index in entries.indices where entries[index].custom != nil {
             entries[index].custom?.heights = [:]
             entries[index].custom?.heightsAhead = [:]
+            entries[index].customStyle = styleReference
             forgetEmptyMeasurement(at: index)
             markLinesStale(at: index, from: 0)
             hasCustomBlocks = true
         }
-        if hasCustomBlocks || !hasLayoutInEarlierStyle {
-            restack(from: 0)
-            report(anchorLocation)
-        }
-        invalidateLayout()
+        return hasCustomBlocks
     }
 
     /// Finds the laid-out units that overlap an area of the reply.
@@ -1130,7 +1153,7 @@ package final class ReplyLayout {
                 break
             }
             if entry.height > 0, !entry.key.isPlainText, entry.plan.rootKind != .code,
-                let background = style.background(of: entry.plan)
+                let background = styleReference(of: entry).style.background(of: entry.plan)
             {
                 placed.append(
                     PlacedBackground(
@@ -1182,7 +1205,8 @@ package final class ReplyLayout {
                             height: padding.top + entry.height + padding.bottom
                         ),
                         contentWidth: max(width, entry.contentWidth),
-                        language: entry.plan.codeLanguage
+                        language: entry.plan.codeLanguage,
+                        style: styleReference(of: entry).style
                     )
                 )
             }
@@ -1746,7 +1770,6 @@ package final class ReplyLayout {
     }
 
     private func restack(from start: Int) {
-        let start = takeNextStyleIfLaidOut() ? 0 : start
         for index in start..<max(start, entries.count) {
             place(at: index)
         }
@@ -1762,7 +1785,7 @@ package final class ReplyLayout {
         var top = index > 0 ? bottom(of: index - 1) : 0
         if entries[index].height > 0 {
             if top > 0 {
-                top += style.blockSpacing
+                top += styleReference(of: entries[index]).style.blockSpacing
             }
             top += padding(of: entries[index]).top
         }
@@ -1772,7 +1795,22 @@ package final class ReplyLayout {
     /// Returns the padding around a block's text, which a block that a renderer's view shows
     /// does not have.
     private func padding(of entry: Entry) -> BlockPadding {
-        entry.isCustom ? .zero : style.padding(of: entry.plan)
+        entry.isCustom ? .zero : styleReference(of: entry).style.padding(of: entry.plan)
+    }
+
+    /// Returns the style of a block's layout, which its padding, background, code card and the
+    /// spacing above it take.
+    ///
+    /// A block that shows a renderer's view takes the style that the reply placed the view in.
+    /// A block without units takes the latest ``style``.
+    private func styleReference(of entry: Entry) -> StyleReference {
+        if entry.isCustom {
+            return entry.customStyle ?? styleReference
+        }
+        if !entry.units.isEmpty, let unitsStyle = entry.unitsStyle {
+            return unitsStyle
+        }
+        return styleReference
     }
 
     /// Returns the distance in points from the top of the reply to the end of a block's padding.
@@ -1881,7 +1919,7 @@ package final class ReplyLayout {
                 let result = Self.layout(
                     work(at: index, fromUnit: 0),
                     width: width,
-                    style: styleOfNewLayouts,
+                    style: style,
                     maximumUnitLength: Self.largestSynchronousUnit
                 ) { _ in clock.now < deadline }
                 guard result.isComplete else {
@@ -2022,7 +2060,7 @@ package final class ReplyLayout {
         let generation = layoutGeneration
         firstScreenGeneration = generation
         let width = width
-        let style = styleOfNewLayouts
+        let style = style
         schedule { [weak self] in
             Task {
                 let results = await BackgroundRelease.shared.pausing {
@@ -2113,7 +2151,7 @@ package final class ReplyLayout {
         let result = Self.layout(
             work(at: index, fromUnit: startUnit),
             width: width,
-            style: styleOfNewLayouts,
+            style: style,
             maximumUnitLength: Self.largestSynchronousUnit
         ) { top + $0 < visible.upperBound }
         guard !result.units.isEmpty else {
@@ -2151,7 +2189,7 @@ package final class ReplyLayout {
             entries[index].firstUnitIndex = result.firstUnit
         }
         entries[index].laidOutRevision = result.revision
-        entries[index].unitsStyleRevision = styleRevision
+        entries[index].unitsStyle = styleReference
         entries[index].isPartial = true
         entries[index].estimate = estimateHeight(of: plan, units: end..<plan.count)
         pending[key] = 0
@@ -2206,7 +2244,7 @@ package final class ReplyLayout {
         let result = Self.layout(
             work(at: index, fromUnit: 0),
             width: width,
-            style: styleOfNewLayouts,
+            style: style,
             maximumUnitLength: Self.largestSynchronousUnit,
             while: shouldContinue
         )
@@ -2222,7 +2260,6 @@ package final class ReplyLayout {
             return 0
         }
         let (characters, paragraphs) = plan.textCounts(ofUnits: units)
-        let style = styleOfNewLayouts
         if plan.rootKind == .code {
             let distance = BlockText.lineDistance(of: style.code)
             return (CGFloat(max(1, paragraphs)) * distance).rounded(.up)
@@ -2268,23 +2305,6 @@ package final class ReplyLayout {
         }
     }
 
-    /// Whether a block has units that were laid out before the last ``setStyle(_:)``.
-    private var hasLayoutInEarlierStyle: Bool {
-        entries.contains { !$0.units.isEmpty && $0.unitsStyleRevision != styleRevision }
-    }
-
-    /// Makes ``nextStyle`` the reply's ``style`` once no block has a layout in the earlier style.
-    ///
-    /// - Returns: Whether ``style`` changed.
-    private func takeNextStyleIfLaidOut() -> Bool {
-        guard let nextStyle, !hasLayoutInEarlierStyle else {
-            return false
-        }
-        style = nextStyle
-        self.nextStyle = nil
-        return true
-    }
-
     /// Takes the blocks that wait for layout and lays them out off the main actor.
     private func runJob() {
         let preparesGlyphRuns = MarkdownSurfaceView.drawsTextWithMetalByDefault
@@ -2299,7 +2319,7 @@ package final class ReplyLayout {
         isRunningJobWithWork = !work.isEmpty
         let generation = layoutGeneration
         let width = width
-        let style = styleOfNewLayouts
+        let style = style
         Task { [weak self] in
             let results = await BackgroundRelease.shared.pausing {
                 await Self.layout(work, width: width, style: style)
@@ -2337,6 +2357,9 @@ package final class ReplyLayout {
             }
             dropped += install(result, at: index)
             firstMoved = min(firstMoved, index)
+        }
+        if showStyleInCustomBlocks() {
+            firstMoved = 0
         }
         restack(from: firstMoved)
         report(anchorLocation)
@@ -2383,7 +2406,7 @@ package final class ReplyLayout {
         entries[index].measureContentWidth()
         entries[index].firstUnitIndex = 0
         entries[index].laidOutRevision = result.revision
-        entries[index].unitsStyleRevision = styleRevision
+        entries[index].unitsStyle = styleReference
         entries[index].isPartial = !result.isComplete
         if result.isComplete {
             entries[index].estimate = 0
@@ -2814,6 +2837,7 @@ extension ReplyLayout {
                 language: language,
                 content: .awaitingCode
             )
+            entries[index].customStyle = styleReference
             joinCode(at: index)
             return heightChanged
         case .streaming:
@@ -2825,6 +2849,7 @@ extension ReplyLayout {
                 language: language,
                 content: .streaming(code, renderer.makeView(code: code), .init())
             )
+            entries[index].customStyle = styleReference
             dropUnits(at: index)
             buildLines(at: index)
             return true
@@ -2836,6 +2861,7 @@ extension ReplyLayout {
                 language: language,
                 content: .uiKit
             )
+            entries[index].customStyle = styleReference
             dropUnits(at: index)
             return true
         }
@@ -2993,7 +3019,7 @@ extension ReplyLayout {
         let units = plan.units(from: firstUnit)
         let lineCount = plan.codeLineCounts.all
         let colors = entries[index].codeColors.lines
-        let style = CodeLineStyle(styleOfNewLayouts.code)
+        let style = CodeLineStyle(styleReference(of: entries[index]).style.code)
         let key = entries[index].key
         let version = entries[index].version
         let serial = custom.serial

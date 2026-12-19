@@ -691,6 +691,52 @@ func rendererViewMeasuresAtANewTextSize() async throws {
     #expect(resized.frame.height == 80)
 }
 
+@MainActor
+@Test("A renderer's view keeps its height while the text around it waits for a new text size")
+func rendererViewKeepsItsHeightUntilTheTextTakesANewSize() async throws {
+    let jobs = HeldJobs()
+    jobs.isHolding = false
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        schedule: jobs.schedule
+    )
+    let layout = document.layout
+    layout.codeBlockRenderers = [CodeBlockRenderer(TextSizeRenderer())]
+    document.update(text: "Before.\n\n```swift\nlet a = 1\n```\n\nAfter.", isComplete: true)
+    await layout.laidOut()
+    let window = try makeWindow()
+    window.isHidden = false
+    let surface = MarkdownSurfaceView(frame: window.bounds)
+    surface.spareTimeQueue = SpareTimeQueue(now: { 0 })
+    surface.setRendererEnvironment(EnvironmentValues())
+    surface.reply = layout
+    window.addSubview(surface)
+    surface.layoutIfNeeded()
+    surface.layoutIfNeeded()
+    let block = try #require(layout.customBlocks(in: wholeReply(of: document)).first)
+    try #require(block.isShown)
+    try #require(block.frame.height == 40)
+    let height = layout.height
+
+    var environment = EnvironmentValues()
+    environment.dynamicTypeSize = .accessibility3
+    jobs.isHolding = true
+    layout.setStyle(TextSize.largest.style)
+    surface.setRendererEnvironment(environment)
+    surface.layoutIfNeeded()
+
+    #expect(layout.customBlocks(in: wholeReply(of: document)).first?.frame.height == 40)
+    #expect(layout.height == height)
+
+    jobs.isHolding = false
+    jobs.startNext()
+    await layout.laidOut()
+    surface.layoutIfNeeded()
+
+    #expect(layout.customBlocks(in: wholeReply(of: document)).first?.frame.height == 80)
+}
+
 /// A time in seconds that a test sets.
 @MainActor
 private final class TestTime {

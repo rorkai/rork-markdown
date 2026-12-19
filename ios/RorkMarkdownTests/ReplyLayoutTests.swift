@@ -633,11 +633,11 @@ func codeCardKeepsEarlierStyleUntilTheTextChanges() async throws {
     let reply = unlaidOut(document, jobs: jobs)
     await reply.laidOut()
     let card = try #require(reply.codeBlocks(in: whole).first)
-    let header = reply.style.codeHeader
     jobs.isHolding = true
     reply.setStyle(TextSize.largest.style)
-    #expect(reply.codeBlocks(in: whole).first?.frame == card.frame)
-    #expect(reply.style.codeHeader == header)
+    let waiting = try #require(reply.codeBlocks(in: whole).first)
+    #expect(waiting.frame == card.frame)
+    #expect(waiting.style.codeHeader == card.style.codeHeader)
     jobs.isHolding = false
     jobs.startNext()
     await reply.laidOut()
@@ -645,8 +645,9 @@ func codeCardKeepsEarlierStyleUntilTheTextChanges() async throws {
     await larger.laidOut()
     let largerCard = try #require(larger.codeBlocks(in: whole).first)
     #expect(largerCard.frame != card.frame)
-    #expect(reply.codeBlocks(in: whole).first?.frame == largerCard.frame)
-    #expect(reply.style.codeHeader == larger.style.codeHeader)
+    let restyled = try #require(reply.codeBlocks(in: whole).first)
+    #expect(restyled.frame == largerCard.frame)
+    #expect(restyled.style.codeHeader == largerCard.style.codeHeader)
 }
 
 @MainActor
@@ -661,6 +662,28 @@ func styleBeforeFirstLayoutPlacesCodeCardsInIt() async throws {
     let largerCard = try #require(larger.codeBlocks(in: whole).first)
 
     #expect(reply.codeBlocks(in: whole).first?.frame == largerCard.frame)
+}
+
+@MainActor
+@Test("A block that a view lays out while a style change waits takes the padding of its layout")
+func blockLaidOutDuringAStyleChangeTakesItsPadding() async throws {
+    let whole = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 10_000)
+    let reply = unlaidOut(codeBetweenParagraphs, jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: 0..<1)
+    try #require(reply.allUnits().count == 1)
+    reply.setStyle(TextSize.largest.style)
+    reply.ensureLayout(in: 0..<2_000)
+    let larger = unlaidOut(codeBetweenParagraphs, style: TextSize.largest.style)
+    await larger.laidOut()
+    let code = try #require(reply.allUnits().first { $0.codeBlock != nil })
+    let largerCode = try #require(larger.allUnits().first { $0.codeBlock != nil })
+    let card = try #require(reply.codeBlocks(in: whole).first)
+    let largerCard = try #require(larger.codeBlocks(in: whole).first)
+
+    #expect(code.layout.height == largerCode.layout.height)
+    #expect(code.top - card.frame.minY == largerCode.top - largerCard.frame.minY)
+    #expect(card.frame.height == largerCard.frame.height)
 }
 
 @MainActor
