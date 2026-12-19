@@ -2175,12 +2175,12 @@ package final class ReplyLayout {
     /// The new units take the places that their units have now, so the visible text does not move.
     /// If the visible area starts in units that are laid out, the new units follow them.
     ///
-    /// If the visible area starts above the laid-out units and reaches them, and the anchor moves
-    /// with them, the new units go above them from the bottom up. They stop once they fill the
-    /// visible space above the laid-out units or reach a unit too long to lay out on the main
-    /// actor. The laid-out units then follow the new ones, so the text in view stays in place,
-    /// and the visible area moves with the anchor. If it then ends below the laid-out units, more
-    /// units follow them to its end.
+    /// If the visible area starts above the laid-out units and reaches them, and the view that
+    /// owns the anchor follows those units, the new units go above them from the bottom up. They
+    /// stop once they fill the visible space above the laid-out units or reach a unit too long to
+    /// lay out on the main actor. The laid-out units then follow the new ones, so the text in view
+    /// stays in place, and the visible area moves with the anchor. If it then ends below the
+    /// laid-out units, more units follow them to its end.
     ///
     /// Otherwise the new units replace the block's units, and the part of the block above them
     /// keeps its height as an estimate, so a block that the visible area meets deep inside does
@@ -2226,7 +2226,7 @@ package final class ReplyLayout {
         }
         let fillsAboveUnits =
             hasCurrentUnits && !laidOutUnits.isEmpty && startUnit < firstUnit
-            && blockTop + tops[firstUnit] < visible.upperBound
+            && blockTop + tops[firstUnit] < visible.upperBound && anchorOwner != nil
             && anchor?.followsUnits(of: key, version: entries[index].version) == true
         guard startUnit < plan.count else {
             return false
@@ -2256,7 +2256,7 @@ package final class ReplyLayout {
         }
         guard !result.units.isEmpty else {
             pending[key] = 0
-            return false
+            return fillsAboveUnits && layoutUnitsBelow(at: index, in: visible, anchor: anchor)
         }
         guard startUnit > 0 || entries[index].laidOutRevision != nil else {
             Self.release(install(consume result, at: index))
@@ -2306,11 +2306,23 @@ package final class ReplyLayout {
         if fillsAboveUnits {
             let shift = units[result.units.count].offset - tops[firstUnit]
             visible = (visible.lowerBound + shift)..<(visible.upperBound + shift)
-            let firstTop = min(blockTop + units[0].offset, visible.upperBound)
-            var below = max(visible.lowerBound, firstTop)..<visible.upperBound
-            _ = layoutVisibleUnits(at: index, in: &below, anchor: anchor)
+            _ = layoutUnitsBelow(at: index, in: visible, anchor: anchor)
         }
         return true
+    }
+
+    /// Lays out more units of a block after its laid-out units, to the end of the visible area.
+    ///
+    /// - Returns: Whether the block got new units.
+    private func layoutUnitsBelow(
+        at index: Int,
+        in visible: Range<CGFloat>,
+        anchor: AnchorLocation?
+    ) -> Bool {
+        let entry = entries[index]
+        let firstTop = min(entry.top + (entry.units.first?.offset ?? 0), visible.upperBound)
+        var below = max(visible.lowerBound, firstTop)..<visible.upperBound
+        return layoutVisibleUnits(at: index, in: &below, anchor: anchor)
     }
 
     /// Returns the distance in points from the top of a block to the top of each of its units,

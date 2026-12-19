@@ -807,8 +807,7 @@ func textInViewStaysWhenTheAreaMovesUpIntoATallUnit() throws {
     reply.ensureLayout(in: 272..<457)
     let shown = reply.allUnits().map(\.id.index)
     let first = try #require(reply.allUnits().first)
-    reply.anchor = first.top - 1
-    reply.ensureLayout(in: reply.anchor..<(reply.anchor + 185))
+    ensureLayoutAsAView(reply, in: (first.top - 1)..<(first.top + 184))
     let units = reply.allUnits()
 
     #expect(Set(shown).isSubset(of: Set(units.map(\.id.index))))
@@ -860,8 +859,7 @@ func textInViewStaysWhenAUnitAboveIsTooLong() throws {
     let shown = reply.allUnits().map(\.id.index)
     let first = try #require(reply.allUnits().first)
     try #require(first.id.index == 8)
-    reply.anchor = first.top - 130
-    reply.ensureLayout(in: reply.anchor..<(first.top + 55))
+    ensureLayoutAsAView(reply, in: (first.top - 130)..<(first.top + 55))
 
     #expect(Set(shown).isSubset(of: Set(reply.allUnits().map(\.id.index))))
 }
@@ -873,8 +871,7 @@ func visibleAreaThatGrowsAroundLaidOutUnitsIsLaidOut() throws {
     reply.synchronousBudget = .zero
     reply.ensureLayout(in: 272..<457)
     let first = try #require(reply.allUnits().first)
-    reply.anchor = first.top - 1
-    reply.ensureLayout(in: reply.anchor..<(reply.anchor + 350))
+    ensureLayoutAsAView(reply, in: (first.top - 1)..<(first.top + 349))
 
     #expect(reply.needsLayout(in: reply.anchor..<(reply.anchor + 350)) == false)
 }
@@ -886,12 +883,23 @@ func unitsAboveLaidOutUnitsStopAtTheVisibleSpace() throws {
     let reply = unlaidOut(document, width: 340, jobs: HeldJobs())
     reply.synchronousBudget = .zero
     reply.ensureLayout(in: 17..<817)
-    reply.anchor = 2
-    reply.ensureLayout(in: 2..<802)
+    ensureLayoutAsAView(reply, in: 2..<802)
     let first = try #require(reply.allUnits().first)
     let last = try #require(reply.allUnits().last)
 
     #expect(last.top + last.layout.height - first.top < 1_600)
+}
+
+/// Lays out a reply for a visible area as a view does, which sets the anchor to the top of the
+/// area and owns the anchor during the call.
+@MainActor
+private func ensureLayoutAsAView(_ reply: ReplyLayout, in visible: Range<CGFloat>) {
+    let view = UIView()
+    reply.anchor = visible.lowerBound
+    reply.anchorOwner = view
+    withExtendedLifetime(view) {
+        reply.ensureLayout(in: visible)
+    }
 }
 
 /// Returns a list of 120 short items in which item 7 has 20 lines.
