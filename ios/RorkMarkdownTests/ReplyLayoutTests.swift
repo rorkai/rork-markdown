@@ -890,6 +890,32 @@ func unitsAboveLaidOutUnitsStopAtTheVisibleSpace() throws {
     #expect(last.top + last.layout.height - first.top < 1_600)
 }
 
+@MainActor
+@Test("Text in view stays in place when the units above it end before the visible area does")
+func textInViewStaysWhenTheUnitsAboveEndFirst() async throws {
+    let opening: [TestInline] = (0..<20).flatMap { line -> [TestInline] in
+        line < 19 ? [.text("Line"), .lineBreak] : [.text("Line")]
+    }
+    let document = TestDocument([
+        .paragraph(opening),
+        .list(TestList(items: (0..<120).map { (nil, [.paragraph([.text("Item \($0)")])]) })),
+    ])
+    let jobs = HeldJobs()
+    let reply = unlaidOut(document, width: 340, jobs: jobs)
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: 700..<1300)
+    let item = try #require(reply.allUnits().first { $0.layout.text.hasSuffix("Item 20") })
+    ensureLayoutAsAView(reply, in: (item.top - 470)..<(item.top + 130))
+    let shown = try #require(reply.allUnits().first { $0.id == item.id })
+    let distance = shown.top - reply.anchor
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.laidOut()
+    let after = try #require(reply.allUnits().first { $0.id == item.id })
+
+    #expect(abs(after.top - reply.anchor - distance) < 0.5)
+}
+
 /// Lays out a reply for a visible area as a view does, which sets the anchor to the top of the
 /// area and owns the anchor during the call.
 @MainActor
