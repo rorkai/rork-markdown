@@ -795,6 +795,55 @@ func blockThatCannotBeLaidOutInANewStyleStaysInPlace() async throws {
 }
 
 @MainActor
+@Test("A heading too long to lay out within a frame stays where the reply reported it")
+func headingTooLongToLayOutStaysWhereTheReplyReportedIt() throws {
+    let whole = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 20_000)
+    var style = TextSize.standard.style
+    style.headingPadding = style.headingPadding.map { _ in BlockPadding(top: 100, bottom: 0) }
+    style.headingBackgrounds = style.headingPadding.map { _ in
+        BlockBackground(color: .systemRed, cornerRadius: 4)
+    }
+    let title = String(repeating: "A title that goes on. ", count: 110)
+    let paragraph = TestDocument([
+        .paragraph([.text("Opening paragraph.")]), .paragraph([.text(title)]),
+    ])
+    let heading = TestDocument([
+        .paragraph([.text("Opening paragraph.")]), .heading(1, [.text(title)]),
+    ])
+    let reply = unlaidOut(paragraph, style: style, jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: 0..<2_000)
+    try #require(reply.allUnits().count == 1)
+    var changes = PatchChanges()
+    changes.changedBlocks[2] = 0
+    reply.apply(changes, blocks: heading.blocks, source: heading.source, plainTextFrom: nil)
+    reply.ensureLayout(in: 0..<2_000)
+    let background = try #require(reply.backgrounds(in: whole).first)
+
+    #expect(background.frame.maxY <= reply.height + 0.5)
+}
+
+@MainActor
+@Test("A code card that a new style moves up keeps the laid-out text that the visible area shows")
+func codeCardThatANewStyleMovesUpKeepsTheTextInView() throws {
+    var padded = TextSize.standard.style
+    padded.codeBlockPadding.top += 100
+    let document = TestDocument([
+        .code(info: "swift", lines: (0..<96).map { "let value\($0) = \($0)" })
+    ])
+    let reply = unlaidOut(document, style: padded, jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: 0..<200)
+    let first = try #require(reply.allUnits().first)
+    try #require(reply.allUnits().count == 1)
+    let end = first.top + first.layout.height
+    reply.setStyle(TextSize.standard.style)
+    reply.ensureLayout(in: (end - 20)..<(end + 300))
+
+    #expect(reply.allUnits().first?.layout.text == first.layout.text)
+}
+
+@MainActor
 @Test("The first screen after a style change lays out the text that the new style puts in view")
 func firstScreenAfterAStyleChangeLaysOutTextInView() async throws {
     let style = TextSize.standard.style

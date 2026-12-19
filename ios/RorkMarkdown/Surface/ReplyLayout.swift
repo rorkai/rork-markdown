@@ -2138,7 +2138,9 @@ package final class ReplyLayout {
     /// the visible area starts to where it ends.
     ///
     /// The block first moves to the place that the latest style gives it, because its new units
-    /// take that style. If nothing gets laid out, it moves back to its earlier place.
+    /// take that style. If nothing gets laid out, it goes back to its earlier place. The visible
+    /// area shows the block at its earlier place until the host scrolls by the distance that the
+    /// text moved, so the new units cover the visible area at both places.
     /// Inside the block, the new units take the places that their estimated units have now. If
     /// the visible area starts in units that are laid out, the new units follow them. Otherwise
     /// they replace the block's units, and the part of the block above them keeps its height as an
@@ -2157,11 +2159,13 @@ package final class ReplyLayout {
             return false
         }
         var hasNewUnits = false
-        let earlierStyle = placedStyle(of: entries[index])
+        let earlierTop = entries[index].top
+        let earlierStyle = entries[index].placedStyle
         place(at: index, in: styleReference)
         defer {
             if !hasNewUnits {
-                place(at: index, in: earlierStyle)
+                entries[index].top = earlierTop
+                entries[index].placedStyle = earlierStyle
             }
         }
         let key = entries[index].key
@@ -2169,7 +2173,9 @@ package final class ReplyLayout {
         let blockTop = entries[index].top
         let tops = unitTops(of: entries[index])
         var startUnit = 0
-        while startUnit + 1 < plan.count, blockTop + tops[startUnit + 1] <= visible.lowerBound {
+        while startUnit + 1 < plan.count,
+            max(blockTop, earlierTop) + tops[startUnit + 1] <= visible.lowerBound
+        {
             startUnit += 1
         }
         let firstUnit = entries[index].firstUnitIndex
@@ -2185,7 +2191,7 @@ package final class ReplyLayout {
             return false
         }
         pending[key] = nil
-        let top = blockTop + tops[startUnit]
+        let top = min(blockTop, earlierTop) + tops[startUnit]
         let result = Self.layout(
             work(at: index, fromUnit: startUnit),
             width: width,
