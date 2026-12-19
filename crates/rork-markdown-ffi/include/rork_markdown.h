@@ -1181,11 +1181,11 @@ RmdStatus rmd_font_state_free(RmdFontState **state);
  * take the color role that `formulas` names. A formula that cannot be typeset lays out its text
  * as the rest of the paragraph does, so its TeX shows in the style of its runs. That holds for a
  * formula past a limit of `docs/Math.md`, one that holds something that the core does not
- * typeset yet, such as `\tag`, and one whose glyphs need a font at a point size that
- * `sized_font` does not give. A formula whose `shows_source` is set lays out as its text too,
- * without the core parsing it, looking up its box or typesetting it. A display formula that shows
- * its TeX lays out as a code block does, at an infinite width without the style's tail indent,
- * and its display list has that width.
+ * typeset yet, such as a `\tag` on a row of an alignment, and one whose glyphs need a font at a
+ * point size that `sized_font` does not give. A formula whose `shows_source` is set lays out as
+ * its text too, without the core parsing it, looking up its box or typesetting it. A display
+ * formula that shows its TeX lays out as a code block does, at an infinite width without the
+ * style's tail indent, and its display list has that width.
  * `rmd_display_list_formulas_shown_as_source` names the formulas that show their TeX.
  *
  * On `RMD_OK`, `*out_display_list` holds a display list that the caller owns and frees with
@@ -1313,7 +1313,10 @@ RmdStatus rmd_display_list_closest_position(const RmdDisplayList *display_list,
  * An offset inside a grapheme cluster or a formula means the start of the cluster or the formula,
  * and an offset past the end of the text means its end. The offset after a character that ends a
  * line, such as a line feed, has its caret only at the start of the next line, whatever its
- * affinity. A display list without lines gives a rectangle of zeros.
+ * affinity. Whitespace that hangs at the end of a left-to-right line has its carets no further
+ * right than the end of the line's box, where the tail indent puts it, or than the width when a
+ * head indent puts the box past it. That limit never moves a caret back past the right edge of the
+ * line's content or of a formula on it. A display list without lines gives a rectangle of zeros.
  *
  * The call returns `RMD_INVALID_ARGUMENT` when `display_list` or `out_rect` is null, and when
  * the position's affinity is not one of the `RMD_AFFINITY` values. It borrows `display_list`

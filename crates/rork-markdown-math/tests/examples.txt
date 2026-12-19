@@ -1141,7 +1141,7 @@ ord alignment Aligned display 0..52
       ord list 27..27
       rel = 27..28
       ord c 29..30
-    tag
+    tag 31..38
       characters "1" Normal
 ````````````````````````````````
 
@@ -1170,7 +1170,7 @@ ord m 4..5
 ord c 5..8
   superscript
     ord 2 7..8
-tag
+tag 9..16
   characters "3" Normal
 ````````````````````````````````
 
@@ -1197,7 +1197,7 @@ ord m 21..22
 ord c 22..25
   superscript
     ord 2 24..25
-tag
+tag 26..33
   characters "3" Normal
 ````````````````````````````````
 
@@ -1205,7 +1205,7 @@ tag
 \begin{equation} a \tag{1} \end{equation} \label{e}
 .
 ord a 17..18
-tag
+tag 19..26
   characters "1" Normal
 ````````````````````````````````
 
@@ -1237,7 +1237,7 @@ ord alignment Equation display 0..50
   row
     cell
       ord x Bold 25..26
-    tag
+    tag 27..34
       characters "1" Normal
 ````````````````````````````````
 
@@ -1259,9 +1259,9 @@ ord alignment Equation display 8..49
   row
     cell
       ord a 25..26
-    tag
+    tag 27..34
       characters "2" Normal
-tag
+tag 0..7
   characters "1" Normal
 ````````````````````````````````
 
@@ -1293,7 +1293,7 @@ ord m 4..5
 ord c 5..8
   superscript
     ord 2 7..8
-tag*
+tag* 9..18
   characters "3" Normal
 ````````````````````````````````
 
@@ -1329,7 +1329,7 @@ a \tag{1} \tag{2}
 .
 ord a 0..1
 misplaced "\\tag{2}" 10..17
-tag
+tag 2..9
   characters "1" Normal
 ````````````````````````````````
 

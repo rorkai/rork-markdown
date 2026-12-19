@@ -71,6 +71,10 @@ package struct LineGroup: Sendable {
         /// run's text style.
         package var hasColorGlyphs: Bool
 
+        /// Whether the run's text hangs past the end of its line, as the spaces at the end of a
+        /// line that wraps do, so that the line's content edges leave the run out.
+        package var hangs: Bool
+
         /// The run's text range, at least one code unit long.
         package var textRange: Range<Int>
 
@@ -425,6 +429,7 @@ package struct LineGroup: Sendable {
             bidiLevel: bytes[start + 4],
             hasVerticalOffsets: hasVerticalOffsets,
             hasColorGlyphs: flags & 2 != 0,
+            hangs: flags & 4 != 0,
             textRange: textStart..<(textStart + Int(uint16(at: start + 6))),
             x: float(at: start + 8),
             advance: float(at: start + 12),

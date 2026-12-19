@@ -69,6 +69,7 @@ fn run(font: u16, text: (u16, u16), x: f32, advance: f32, glyphs: (u32, u32)) ->
         bidi_level: 0,
         has_vertical_offsets: false,
         has_color_glyphs: false,
+        hangs: false,
         text_start: u32::from(text.0),
         text_length: text.1 - text.0,
         x,
@@ -583,6 +584,7 @@ fn relation() -> FormulaLayout {
             formula_piece(2, (2..4, 0..0), (14.0, 27.0), (7.0, 2.0)),
             formula_piece(4, (4..5, 0..0), (30.0, 35.0), (7.0, 2.0)),
         ],
+        tag: None,
     }
 }
 
@@ -602,6 +604,7 @@ fn sum() -> FormulaLayout {
             formula_piece(0, (0..2, 0..0), (0.0, 12.0), (7.0, 2.0)),
             formula_piece(2, (2..3, 0..0), (14.0, 19.0), (7.0, 2.0)),
         ],
+        tag: None,
     }
 }
 
@@ -614,6 +617,7 @@ fn letter(id: u16) -> FormulaLayout {
         glyphs: vec![symbol(id, 0.0, 0.0, false)],
         rules: Vec::new(),
         pieces: vec![formula_piece(0, (0..1, 0..0), (0.0, 5.0), (7.0, 2.0))],
+        tag: None,
     }
 }
 
@@ -718,6 +722,7 @@ fn inline_formulas() -> Outcome<Vec<LineGroupContents>> {
             height: 0.5,
         }],
         pieces: vec![formula_piece(0, (0..2, 0..1), (0.0, 3.5), (13.0, 8.0))],
+        tag: None,
     };
     let square = FormulaLayout {
         width: 8.5,
@@ -726,6 +731,7 @@ fn inline_formulas() -> Outcome<Vec<LineGroupContents>> {
         glyphs: vec![symbol(22, 0.0, 0.0, false), symbol(26, 5.0, -3.5, true)],
         rules: Vec::new(),
         pieces: vec![formula_piece(0, (0..2, 0..0), (0.0, 8.5), (7.0, 2.0))],
+        tag: None,
     };
     typeset(
         concat!(
@@ -780,6 +786,7 @@ fn formula_of_rules() -> Outcome<Vec<LineGroupContents>> {
             side(18.5, -13.0, 0.5, 16.0),
         ],
         pieces: vec![formula_piece(0, (0..0, 0..4), (0.0, 20.0), (13.0, 3.0))],
+        tag: None,
     };
     typeset(
         "a \u{2066}\\boxed{\\quad}\u{2069} b \u{2066}u+v\u{2069}",
@@ -801,6 +808,7 @@ fn scrolled_formula_piece() -> Outcome<Vec<LineGroupContents>> {
         glyphs,
         rules: Vec::new(),
         pieces: vec![formula_piece(0, (0..10, 0..0), (0.0, 50.0), (7.0, 2.0))],
+        tag: None,
     };
     typeset("a \u{2066}X\u{2069}, b", 30.0, &[wide])
 }
@@ -837,6 +845,7 @@ fn display_fraction(whole: bool) -> FormulaLayout {
             (0.0, width),
             (15.0, 10.0),
         )],
+        tag: None,
     }
 }
 
@@ -1129,6 +1138,9 @@ fn describe_run(transcript: &mut String, group: &LineGroup<'_>, run: &Run) {
     );
     if run.has_color_glyphs {
         transcript.push_str(" color");
+    }
+    if run.hangs {
+        transcript.push_str(" hangs");
     }
     transcript.push('\n');
     let mut offsets = group.vertical_offsets_of(run);

@@ -333,29 +333,36 @@ fn an_inline_formula_lays_out_as_pieces_and_asks_for_each_size_once() {
     miri,
     ignore = "reads STIX Two from the disk, which Miri's isolation forbids"
 )]
-fn a_display_formula_with_a_tag_shows_its_source_until_tags_typeset() {
+fn a_formula_tag_typesets_and_a_row_tag_shows_its_source() {
     let _exclusive = exclusive();
     let host = MathHost::new();
-    let untagged = "x=1";
-    let list = [display(untagged, 7)];
-    let typeset = host.lay_out(untagged, Some(&host.formulas(&list, true)));
+    let tagged = "x=1 \\tag{1}";
+    let list = [display(tagged, 7)];
+    let wide = RmdParagraphStyle {
+        width: 300.0,
+        ..STYLE
+    };
+    let typeset = host.lay_out_with_style(tagged, Some(&host.formulas(&list, true)), &wide);
     let typeset = typeset.unwrap_or_default();
-    assert_eq!(typeset[0].formula_pieces.len(), 1);
+    let [piece] = typeset[0].formula_pieces.as_slice() else {
+        panic!("{} pieces", typeset[0].formula_pieces.len());
+    };
+    assert_eq!(piece.right, 300.0);
     assert_eq!(
-        host.shown_as_source(untagged, &host.formulas(&list, true)),
+        host.shown_as_source(tagged, &host.formulas(&list, true)),
         []
     );
     assert!(typeset[0].runs.iter().all(|run| run.style == MATH_STYLE));
-    let tagged = "x=1 \\tag{1}";
-    let list = [display(tagged, 7)];
+    let row_tagged = "\\begin{gather} x=1 \\tag{1} \\end{gather}";
+    let list = [display(row_tagged, 7)];
     let narrow = RmdParagraphStyle {
         width: 20.0,
         ..STYLE
     };
-    let source = host.lay_out_with_style(tagged, Some(&host.formulas(&list, true)), &narrow);
-    assert_eq!(source, host.lay_out(tagged, None));
+    let source = host.lay_out_with_style(row_tagged, Some(&host.formulas(&list, true)), &narrow);
+    assert_eq!(source, host.lay_out(row_tagged, None));
     assert_eq!(
-        host.shown_as_source(tagged, &host.formulas(&list, true)),
+        host.shown_as_source(row_tagged, &host.formulas(&list, true)),
         [7]
     );
     let negative = RmdParagraphStyle {
@@ -363,13 +370,13 @@ fn a_display_formula_with_a_tag_shows_its_source_until_tags_typeset() {
         ..STYLE
     };
     assert_eq!(
-        host.lay_out_with_style(tagged, Some(&host.formulas(&list, true)), &negative),
+        host.lay_out_with_style(row_tagged, Some(&host.formulas(&list, true)), &negative),
         Err(RMD_INVALID_ARGUMENT)
     );
     let source = source.unwrap_or_default();
     assert_eq!(source[0].formula_pieces, []);
     let glyphs: u32 = source[0].runs.iter().map(|run| run.glyph_count).sum();
-    assert_eq!(glyphs, 11);
+    assert_eq!(glyphs, 39);
     assert!(source[0].runs.iter().all(|run| run.style == TEXT_STYLE));
 }
 

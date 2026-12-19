@@ -364,7 +364,7 @@ impl Dump<'_> {
 
     fn tag(&self, out: &mut String, tag: &Tag, depth: usize) {
         let name = if tag.parenthesized { "tag" } else { "tag*" };
-        line(out, depth, name, None);
+        line(out, depth, name, Some(&tag.range));
         self.text(out, &tag.text, depth + 1);
     }
 }

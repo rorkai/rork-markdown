@@ -510,7 +510,7 @@ impl Inlines {
     fn scan(&mut self, model: &mut Model, source: &Source, references: &mut References) {
         loop {
             let outcome = if matches!(self.pending, Pending::None) {
-                self.start(source, model.math)
+                self.start(source, model)
             } else {
                 let pending = std::mem::replace(&mut self.pending, Pending::None);
                 self.resume(source, references, pending, model.math)
@@ -534,7 +534,8 @@ impl Inlines {
     }
 
     /// Reads the byte at the cursor when no construct waits there.
-    fn start(&mut self, source: &Source, math: MathDelimiters) -> Outcome {
+    fn start(&mut self, source: &Source, model: &Model) -> Outcome {
+        let math = model.math;
         let bytes = source.text().as_bytes();
         let limit = self.limit();
         if self.cursor >= limit {
@@ -545,8 +546,8 @@ impl Inlines {
             };
         }
         match bytes[self.cursor] {
-            b'$' if math.contains(MathDelimiters::DOLLAR) => self.begin_formula(source),
-            b'\\' if math.contains(MathDelimiters::PARENTHESES) => self.begin_formula(source),
+            b'$' if math.contains(MathDelimiters::DOLLAR) => self.begin_dollar(source, model),
+            b'\\' if math.contains(MathDelimiters::PARENTHESES) => self.begin_parenthesis(source),
             b'\\' | b'!' | b'&' | b']' => {
                 self.pending = Pending::Again;
                 Outcome::Moved
@@ -716,7 +717,9 @@ impl Inlines {
             Pending::None => Outcome::Idle,
             Pending::Formula(formula) => self.formula(source, formula),
             Pending::Again => match bytes[self.cursor] {
-                b'\\' if math.contains(MathDelimiters::PARENTHESES) => self.begin_formula(source),
+                b'\\' if math.contains(MathDelimiters::PARENTHESES) => {
+                    self.begin_parenthesis(source)
+                }
                 b'\\' => self.backslash(bytes),
                 b'!' => self.bang(bytes),
                 b'&' => self.entity(source),
