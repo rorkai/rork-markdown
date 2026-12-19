@@ -494,8 +494,8 @@ impl std::error::Error for Error {}
 /// The marks of a script that runs left to right keep the order of shaping, though, when every
 /// later mark in the cluster up to the first spacing mark is one that Core Text stacks and the font
 /// gives the glyph of one of them an advance. Core Text then draws such a mark where that order
-/// puts it, so U+0323, U+0327 and `g` draw the cedilla at 0.48 points in Cochin, and the layout at
-/// 0.56 (macOS 27.0.1, 2026-12-18).
+/// puts it, so U+0361, U+302C and `a` draw U+302C at 0 points in Arial Unicode MS, in Core Text and
+/// in the layout (macOS 27.0.1, 2026-12-18).
 ///
 /// The layout does not follow Core Text in Kailasa, which gives U+0F90 after U+0F7C no advance
 /// where shaping gives it 8.62 points, so that line before U+0F40 is 17.6 points wide in TextKit 2
@@ -628,12 +628,9 @@ impl std::error::Error for Error {}
 ///
 /// Core Text keeps marks without a base in the order of the text, while shaping sorts them by
 /// combining class. Al Bayan thus forms no ligature of kasratan and shadda when sorting puts
-/// fathatan between them, and the kasratan moves where Core Text's ligature stays. Shaping also
-/// keeps an advance that Core Text drops for some marks, such as the cedilla in Cochin, so such a
-/// mark that starts a line takes its overhang on top of that advance, and such a mark after it in
-/// the cluster, such as U+0301 after U+0323, moves into the text after the cluster. Core Text also
-/// places each later mark of the cluster by rules of its own, centering U+0323 under U+0301 but
-/// putting U+0301 after U+0323, while the layout moves those marks with the first.
+/// fathatan between them, and the kasratan moves where Core Text's ligature stays. Core Text also
+/// places each later mark of the cluster by rules of its own, centering U+0323 under U+0301 in
+/// Cochin but putting U+0301 after U+0323, while the layout moves those marks with the first.
 ///
 /// The glyphs of `range` up to and including the cluster of a mark that starts it, after any
 /// characters that shaping hides, are always [unsafe to
@@ -801,6 +798,7 @@ pub(crate) fn shape_line(
     let input = Input {
         font: &instance.font,
         text,
+        starts_line: line_start(&instance.font, text, (properties, line), range.start, 0).is_some(),
         range,
         properties,
         script,
@@ -884,6 +882,8 @@ struct Input<'a> {
     properties: &'a SegmentProperties<'a>,
     script: Script,
     flags: BufferFlags,
+    /// Whether a mark that starts `range` starts a line or a font run, as [`line_start`] finds.
+    starts_line: bool,
 }
 
 /// Shapes `input` with `font` at `point_size` points and with `features`, gives the marks the
@@ -900,12 +900,12 @@ fn shape_buffer(
     features: &[Feature],
 ) -> Result<Buffer, Error> {
     let Input {
-        font: marks,
         text,
         range,
         properties,
         script,
         flags,
+        ..
     } = input;
     let base = u32::try_from(range.start).map_err(|_| Error::InvalidRange)?;
     let mut buffer = Buffer::new();
@@ -933,14 +933,13 @@ fn shape_buffer(
     if !buffer.allocation_successful() {
         return Err(Error::Shaping);
     }
-    let first = text[range.clone()].chars().next();
-    set_mark_advances(marks, font, (*script, first), &mut buffer);
+    set_mark_advances(input, font, &mut buffer);
     Ok(buffer)
 }
 
 /// The scripts in which Core Text keeps the advance that the `hmtx` table gives a mark of a font
-/// with a `morx` or `mort` table and no `kerx` table, so that [`set_mark_advances`] leaves the
-/// marks of their text alone.
+/// with a `morx` or `mort` table and no `kerx` table, so that [`set_mark_advances`] gives the marks
+/// of their text that advance.
 ///
 /// Core Text kept those advances in 844 cases of Devanagari, Gujarati, Gurmukhi, Lao, Sinhala,
 /// Tamil, Thai and Tibetan text in such system fonts, and the layout gives its width in 824. The
@@ -963,20 +962,27 @@ const KEEPS_MARK_ADVANCES: [Script; 11] = [
     Script::TIBETAN,
 ];
 
-/// Gives each glyph of `buffer` that [`Font::is_mark_glyph`] accepts the advance that Core Text
-/// gives it, when `font` has a `morx` or `mort` table and no `kerx` table and `script` is not one
-/// of [`KEEPS_MARK_ADVANCES`]. Such a mark has no advance, apart from the mark of `first`, the
-/// character that the shaped range starts with, in a font without a `GPOS` table. That mark keeps
-/// the advance that `shaper` gives it from the `hmtx` table, wherever shaping moved it among the
-/// marks after it.
+/// Gives each mark of `buffer`, as [`mark_glyphs`] finds them, the advance that Core Text gives it
+/// when the font of `input` has a `morx` or `mort` table and no `kerx` table. A mark keeps the
+/// advance that `shaper` gives it from the `hmtx` table in a script of [`KEEPS_MARK_ADVANCES`].
+/// Elsewhere it has none, apart from the mark of a character that starts a line or a font run in a
+/// font without a `GPOS` table, which keeps that advance wherever shaping moved it among the marks
+/// after it.
 ///
 /// HarfRust 0.16.2 takes these advances away only in a build with link-time optimization, where it
 /// picks its default shaper for such a font, and keeps them in other builds
-/// ([harfrust#736](https://github.com/harfbuzz/harfrust/issues/736), read 2026-12-19). Setting
-/// them here gives the same glyphs in every build. In 13,262 cases of text with marks in 199
-/// system fonts with a `morx` table, the layout gives Core Text's width in 11,427, against 9,976
-/// with HarfRust's advances in a release build and 9,984 in a debug build, and it gives it in every
-/// case where either of those did (macOS 27.0.1, 2026-12-19).
+/// ([harfrust#736](https://github.com/harfbuzz/harfrust/issues/736), read 2026-12-19). It also
+/// picks its default shaper for a script of [`KEEPS_MARK_ADVANCES`] when the font's `GSUB` table
+/// lacks that script. Setting the advances here gives the same glyphs in every build. In 13,262
+/// cases of text with marks in 199 system fonts with a `morx` table, the layout gives Core Text's
+/// width in 11,427, against 9,976 with HarfRust's advances in a release build and 9,984 in a debug
+/// build, and it gives it in every case where either of those did (macOS 27.0.1, 2026-12-19).
+///
+/// A state table in the font's `kern` table can move advance onto a mark, and Core Text keeps what
+/// it moves, so a mark of a script of [`KEEPS_MARK_ADVANCES`] keeps the advance that HarfRust gives
+/// it in such a font. Geeza Pro moves 1.92 points of the advance of U+0628 onto U+0670 at 17
+/// points, and Core Text and HarfRust both make the pair 10.87 points wide (macOS 27.0.1,
+/// 2026-12-19).
 ///
 /// HarfRust puts the marks that start a range in the order of their combining classes, while Core
 /// Text keeps the order of the text and the advance of the first. In Baskerville Bold Italic,
@@ -988,60 +994,207 @@ const KEEPS_MARK_ADVANCES: [Script; 11] = [
 /// positioning puts over the base, and in 1,986 of 1,993 cases of a mark alone before its base.
 /// Core Text centers a mark over its base in a font with a `GPOS` table and stacks the later marks
 /// that start a range over the first, which the layout does not do yet.
-fn set_mark_advances(
-    font: &Font,
-    shaper: &ShaperFont<'_, '_>,
-    (script, first): (Script, Option<char>),
-    buffer: &mut Buffer,
-) {
-    let tables = font.model().tables();
+fn set_mark_advances(input: &Input<'_>, shaper: &ShaperFont<'_, '_>, buffer: &mut Buffer) {
+    let tables = input.font.model().tables();
+    let keeps = KEEPS_MARK_ADVANCES.contains(&input.script);
+    let state_kerning = || {
+        tables.kern().is_ok_and(|kern| {
+            kern.subtables()
+                .filter_map(Result::ok)
+                .any(|subtable| subtable.is_state_machine())
+        })
+    };
     if !(tables.morx().is_ok() || tables.mort().is_ok())
         || tables.kerx().is_ok()
-        || KEEPS_MARK_ADVANCES.contains(&script)
+        || (keeps && state_kerning())
     {
         return;
     }
-    let length = buffer.len();
-    let right_to_left = buffer.direction() == Direction::RightToLeft;
-    let logical = (0..length).map(|step| {
-        if right_to_left {
-            length - 1 - step
-        } else {
-            step
-        }
-    });
-    let leading = first.and_then(|character| font.glyph(character));
-    let keeps_advance = if tables.gpos().is_ok() {
+    let sources = glyph_sources(input.font, input.text, input.range.end, buffer);
+    let marks = mark_glyphs(input.font, buffer, &sources);
+    let leading = if keeps || !input.starts_line || tables.gpos().is_ok() {
         None
     } else {
-        logical
-            .clone()
-            .take_while(|&index| mark_at(font, buffer, index).is_some())
-            .find(|&index| mark_at(font, buffer, index) == leading)
-            .or_else(|| logical.clone().next())
+        leading_mark_glyph(input, buffer, &sources, &marks)
     };
-    for index in 0..length {
-        let Some(id) = mark_at(font, buffer, index) else {
-            continue;
-        };
-        let advance = if Some(index) == keeps_advance {
-            shaper.glyph_h_advance(GlyphId::from(id))
-        } else {
-            0
-        };
-        if let Some(position) = buffer.glyph_positions_mut().get_mut(index) {
+    let advances: Vec<Option<i32>> = buffer
+        .glyph_infos()
+        .iter()
+        .zip(marks)
+        .enumerate()
+        .map(|(index, (info, mark))| {
+            mark.then(|| match u16::try_from(info.glyph_id) {
+                Ok(id) if keeps || Some(index) == leading => {
+                    shaper.glyph_h_advance(GlyphId::from(id))
+                }
+                _ => 0,
+            })
+        })
+        .collect();
+    for (position, advance) in buffer.glyph_positions_mut().iter_mut().zip(advances) {
+        if let Some(advance) = advance {
             position.x_advance = advance;
         }
     }
 }
 
-/// Returns the glyph at `index` of `buffer` when [`Font::is_mark_glyph`] accepts it.
-fn mark_at(font: &Font, buffer: &Buffer, index: usize) -> Option<u16> {
-    buffer
-        .glyph_infos()
-        .get(index)
-        .and_then(|info| u16::try_from(info.glyph_id).ok())
-        .filter(|&id| font.is_mark_glyph(id))
+/// Returns whether each glyph of `buffer` is a mark. The glyph classes of the `GDEF` table of
+/// `font` decide when the font has them, as they do in HarfRust (harfrust 0.16.2, read
+/// 2026-12-19). Otherwise a glyph is a mark when the characters that it stands for in `sources`
+/// are all nonspacing marks that are not default ignorable.
+fn mark_glyphs(font: &Font, buffer: &Buffer, sources: &[Vec<char>]) -> Vec<bool> {
+    if font.glyph_class(0).is_some() {
+        return buffer
+            .glyph_infos()
+            .iter()
+            .map(|info| {
+                u16::try_from(info.glyph_id).is_ok_and(|glyph| font.glyph_class(glyph) == Some(3))
+            })
+            .collect();
+    }
+    let categories = CodePointMapData::<GeneralCategory>::new();
+    let ignorable = CodePointSetData::new::<DefaultIgnorableCodePoint>();
+    sources
+        .iter()
+        .map(|source| {
+            !source.is_empty()
+                && source.iter().all(|&character| {
+                    categories.get(character) == GeneralCategory::NonspacingMark
+                        && !ignorable.contains(character)
+                })
+        })
+        .collect()
+}
+
+/// Returns the characters of `text` that each glyph of `buffer` stands for, as
+/// [`cluster_sources`] finds them in the text of its cluster, which ends at the next cluster or at
+/// `end`.
+fn glyph_sources(font: &Font, text: &str, end: usize, buffer: &Buffer) -> Vec<Vec<char>> {
+    let infos = buffer.glyph_infos();
+    let mut order: Vec<usize> = (0..infos.len()).collect();
+    order.sort_by_key(|&index| (infos[index].cluster, index));
+    let clusters: Vec<&[usize]> = order
+        .chunk_by(|&first, &second| infos[first].cluster == infos[second].cluster)
+        .collect();
+    let start = |glyphs: &&[usize]| {
+        glyphs
+            .first()
+            .and_then(|&index| usize::try_from(infos[index].cluster).ok())
+    };
+    let mut sources = vec![Vec::new(); infos.len()];
+    for (position, glyphs) in clusters.iter().enumerate() {
+        let Some(from) = start(glyphs) else {
+            continue;
+        };
+        let to = clusters.get(position + 1).and_then(start).unwrap_or(end);
+        let ids: Vec<u32> = glyphs.iter().map(|&index| infos[index].glyph_id).collect();
+        let found = cluster_sources(font, text.get(from..to).unwrap_or_default(), &ids);
+        for (&index, source) in glyphs.iter().zip(found) {
+            sources[index] = source;
+        }
+    }
+    sources
+}
+
+/// Returns the characters of `source`, the text of a cluster, that each of `glyphs` stands for.
+/// A glyph stands for the parts of the canonical decompositions of the characters that `font` maps
+/// to it, or else for the characters that it maps to it, and a character that it does not map
+/// counts for glyph 0. Any other glyph, such as one that normalization composed or a substitution
+/// put in place, stands for the parts that no other glyph stands for. Times makes one glyph of
+/// U+0308 and U+0301, the glyph of U+0344 (macOS 27.0.1, 2026-12-19).
+fn cluster_sources(font: &Font, source: &str, glyphs: &[u32]) -> Vec<Vec<char>> {
+    let nominal = |character: char| u32::from(font.glyph(character).unwrap_or(0));
+    let characters: Vec<(char, u32)> = source
+        .chars()
+        .map(|character| (character, nominal(character)))
+        .collect();
+    let mut parts: Vec<(usize, char, u32)> = Vec::new();
+    for (owner, &(character, _)) in characters.iter().enumerate() {
+        for part in canonical_decomposition(character) {
+            parts.push((owner, part, nominal(part)));
+        }
+    }
+    let mut taken = vec![false; parts.len()];
+    let found: Vec<Option<Vec<char>>> = glyphs
+        .iter()
+        .map(|&glyph| {
+            let by_part: Vec<char> = parts
+                .iter()
+                .zip(taken.iter_mut())
+                .filter(|((_, _, id), _)| *id == glyph)
+                .map(|((_, part, _), taken)| {
+                    *taken = true;
+                    *part
+                })
+                .collect();
+            if !by_part.is_empty() {
+                return Some(by_part);
+            }
+            let owners: Vec<usize> = (0..characters.len())
+                .filter(|&owner| characters[owner].1 == glyph)
+                .collect();
+            for ((owner, _, _), taken) in parts.iter().zip(taken.iter_mut()) {
+                *taken |= owners.contains(owner);
+            }
+            (!owners.is_empty()).then(|| owners.iter().map(|&owner| characters[owner].0).collect())
+        })
+        .collect();
+    let rest: Vec<char> = parts
+        .iter()
+        .zip(&taken)
+        .filter(|&(_, &taken)| !taken)
+        .map(|(&(_, part, _), _)| part)
+        .collect();
+    found
+        .into_iter()
+        .map(|source| source.unwrap_or_else(|| rest.clone()))
+        .collect()
+}
+
+/// Returns the characters of the full canonical decomposition of `character`.
+fn canonical_decomposition(character: char) -> Vec<char> {
+    match CanonicalDecompositionBorrowed::new().decompose(character) {
+        Decomposed::Default => vec![character],
+        Decomposed::Singleton(single) => canonical_decomposition(single),
+        Decomposed::Expansion(first, second) => {
+            let mut characters = canonical_decomposition(first);
+            characters.extend(canonical_decomposition(second));
+            characters
+        }
+    }
+}
+
+/// Returns the index in `buffer` of the glyph that stands for the first character of the range of
+/// `input` in `sources`, or for the first part of its canonical decomposition, when that character
+/// is a nonspacing mark and the glyph is among the `marks` that come first in the order of the
+/// text.
+fn leading_mark_glyph(
+    input: &Input<'_>,
+    buffer: &Buffer,
+    sources: &[Vec<char>],
+    marks: &[bool],
+) -> Option<usize> {
+    let first = input.text.get(input.range.clone())?.chars().next()?;
+    if CodePointMapData::<GeneralCategory>::new().get(first) != GeneralCategory::NonspacingMark {
+        return None;
+    }
+    let part = *canonical_decomposition(first).first()?;
+    let length = buffer.len();
+    let right_to_left = buffer.direction() == Direction::RightToLeft;
+    (0..length)
+        .map(|step| {
+            if right_to_left {
+                length - 1 - step
+            } else {
+                step
+            }
+        })
+        .take_while(|&index| marks.get(index) == Some(&true))
+        .find(|&index| {
+            sources
+                .get(index)
+                .is_some_and(|source| source.contains(&first) || source.contains(&part))
+        })
 }
 
 /// How [`shape`] turns HarfRust's positions into points after the font's matrix.
@@ -2194,14 +2347,13 @@ fn composes(source: &str, hidden: usize) -> bool {
 /// after the moved one up to the first spacing mark is one that Core Text stacks and the font draws
 /// one of them with an advance, as [`stacks_spacing_marks`] tells. Core Text draws such a glyph so
 /// that it ends where the mark before it sits, as the order of shaping puts it, and not on that
-/// mark. In Cochin, U+0323, U+0327 and `g` draw the cedilla at 0.48 points in Core Text, at 0.56 in
-/// the order of shaping and at 4.96 in the text's order, and U+031B, U+0327, U+031B and `a` draw it
-/// at 0.2, 0 and 4.4. Cochin's horn has no advance, and U+0301, U+031B and `a` draw it at 4.74
-/// points in Core Text and at 4.4 in the text's order. Arial Unicode MS has no `morx` table and
-/// gives U+302C an advance of 17 points, and U+0361, U+302C and `a` draw U+302C at 0 points in Core
-/// Text and in the order of shaping, where the text's order would stack it on the moved mark at 17
-/// points. Core Text draws it at 0 points with the spacing mark U+0F7F after it too (macOS 27.0.1,
-/// 2026-12-18).
+/// mark. Arial Unicode MS has no `morx` table and gives U+302C an advance of 17 points, and U+0361,
+/// U+302C and `a` draw U+302C at 0 points in Core Text and in the order of shaping, where the
+/// text's order would stack it on the moved mark at 17 points. Core Text draws it at 0 points with
+/// the spacing mark U+0F7F after it too (macOS 27.0.1, 2026-12-18). Cochin has a `morx` table, so
+/// its marks have no advance, as [`set_mark_advances`] gives them, and U+0323, U+0327 and `g` keep
+/// the text's order with the cedilla at 4.96 points, where Core Text draws it at 0.48 (macOS
+/// 27.0.1, 2026-12-19).
 fn follow_text_order(
     cluster: &mut [ShapedGlyph],
     source: &str,
