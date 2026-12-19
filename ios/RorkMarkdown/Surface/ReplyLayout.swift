@@ -660,18 +660,6 @@ package final class ReplyLayout {
         var offset: CGFloat = 0
     }
 
-    /// The kind of a block's root and the level of a heading, which a layout of the block holds
-    /// only while the block stays that kind.
-    private struct BlockKind: Equatable, Sendable {
-        let root: RecordKind?
-        let headingLevel: Int?
-
-        init(_ plan: LayoutUnits) {
-            root = plan.rootKind
-            headingLevel = plan.headingLevel
-        }
-    }
-
     private struct Work: Sendable {
         let key: Key
         let version: UInt64
@@ -679,7 +667,6 @@ package final class ReplyLayout {
         let previousRevision: UInt64?
         let unitCount: Int
         let firstUnit: Int
-        let kind: BlockKind
 
         /// The units of the block from ``firstUnit`` to the end.
         let units: [LayoutUnit]
@@ -721,7 +708,6 @@ package final class ReplyLayout {
         let previousRevision: UInt64?
         let unitCount: Int
         let firstUnit: Int
-        let kind: BlockKind
         let units: [(layout: BlockLayout, lineRuns: [Range<Int>])]
 
         var isComplete: Bool {
@@ -905,9 +891,7 @@ package final class ReplyLayout {
                 $0.index < blockCount && blocks[$0.index].id == entries[$0.index].key.id
             }) {
                 for (index, record) in changed where !inserted.contains(blocks[index].id) {
-                    if update(at: index, to: blocks[index], source: source, from: record) {
-                        firstMoved = min(firstMoved, index)
-                    }
+                    update(at: index, to: blocks[index], source: source, from: record)
                 }
             } else {
                 replaceBlocks(with: blocks, source: source)
@@ -1538,31 +1522,13 @@ package final class ReplyLayout {
         return blockCount - removed + inserted == blocks.count
     }
 
-    /// Takes a new revision of a block's records.
-    ///
-    /// If the revision makes the block another kind of block, the block lets go of its laid-out
-    /// units, because their padding, background and card belong to the earlier kind.
-    ///
-    /// - Returns: Whether the block needs a new place, because its height or its kind changed.
-    @discardableResult
-    private func update(
-        at index: Int,
-        to block: PatchBlock,
-        source: [UInt16],
-        from record: Int
-    ) -> Bool {
-        let height = entries[index].height
-        let kind = BlockKind(entries[index].plan)
+    private func update(at index: Int, to block: PatchBlock, source: [UInt16], from record: Int) {
         let highlighted = entries[index].highlightedCode(from: record)
         let unit = entries[index].plan.update(to: block, source: source, fromRecord: record)
         entries[index].revision += 1
         let key = entries[index].key
-        let isOtherKind = BlockKind(entries[index].plan) != kind
-        if isOtherKind, !entries[index].isCustom {
-            forgetUnits(at: index)
-        }
         if !entries[index].isCustom {
-            pending[key] = isOtherKind ? 0 : min(pending[key] ?? unit, unit)
+            pending[key] = min(pending[key] ?? unit, unit)
         }
         if entries[index].dropCodeColors(unlessMatching: highlighted) {
             colorsDidChange(at: index, fromLine: 0)
@@ -1570,7 +1536,6 @@ package final class ReplyLayout {
         if entries[index].custom != nil {
             customBlockDidChange(at: index, fromRecord: record)
         }
-        return isOtherKind || entries[index].height != height
     }
 
     private func replaceBlocks(
@@ -1593,13 +1558,8 @@ package final class ReplyLayout {
                         ? nil
                         : CodeExcerpt(of: entry.plan, lines: 0..<entry.plan.codeLineCounts.all)
                 }
-                let kind = BlockKind(entry.plan)
                 entry.plan = plan ?? LayoutUnits(of: block, source: source)
                 entry.revision += 1
-                if BlockKind(entry.plan) != kind, !entry.isCustom {
-                    let estimate = estimateHeight(of: entry.plan, units: 0..<entry.plan.count)
-                    Self.forgetUnits(of: &entry, estimate: estimate)
-                }
                 entry.dropCodeColors(unlessMatching: highlighted)
                 if entry.custom != nil, shownCode?.matches(entry.plan) != true {
                     changedLiveBlocks.remove(key)
@@ -2177,9 +2137,8 @@ package final class ReplyLayout {
     /// Lays out the units of a block that the visible area shows with estimated heights, from where
     /// the visible area starts to where it ends.
     ///
-    /// The block first moves to the place that the latest style and the kind of its latest
-    /// revision give it, because its new units take both. If nothing gets laid out, it moves back
-    /// to its earlier place.
+    /// The block first moves to the place that the latest style gives it, because its new units
+    /// take that style. If nothing gets laid out, it moves back to its earlier place.
     /// Inside the block, the new units take the places that their estimated units have now. If
     /// the visible area starts in units that are laid out, the new units follow them. Otherwise
     /// they replace the block's units, and the part of the block above them keeps its height as an
@@ -2369,7 +2328,6 @@ package final class ReplyLayout {
             previousRevision: entry.laidOutRevision,
             unitCount: entry.plan.count,
             firstUnit: first,
-            kind: BlockKind(entry.plan),
             units: entry.plan.units(from: first),
             codeColors: entry.codeColors,
             preparesGlyphRuns: preparesGlyphRuns && entry.codeBlock == nil
@@ -2446,14 +2404,13 @@ package final class ReplyLayout {
 
     /// Puts a block's new units in place after the units it keeps.
     ///
-    /// A result that the block already shows, or an older one, changes nothing. Neither does a
-    /// result of a kind of block that the block no longer is. If the units that the result
-    /// builds on are gone, the block lays out again whole.
+    /// A result that the block already shows, or an older one, changes nothing. If the units that
+    /// the result builds on are gone, the block lays out again whole.
     ///
     /// - Returns: The layouts that the block no longer shows, and the layouts of the result that
     ///   it does not show. The caller releases them with `release(_:)`.
     private func install(_ result: consuming LaidOutBlock, at index: Int) -> [BlockLayout] {
-        guard !entries[index].isCustom, result.kind == BlockKind(entries[index].plan) else {
+        guard !entries[index].isCustom else {
             return result.units.map(\.layout)
         }
         if let shown = entries[index].laidOutRevision,
@@ -2591,7 +2548,6 @@ package final class ReplyLayout {
             previousRevision: work.previousRevision,
             unitCount: work.unitCount,
             firstUnit: work.firstUnit,
-            kind: work.kind,
             units: units
         )
     }
@@ -2843,8 +2799,8 @@ extension ReplyLayout {
     ///   - ids: The ids of the blocks whose records changed.
     ///   - lastBlock: The key of the last block before the change, or `nil` if the reply had none.
     ///   - all: Whether every block can have closed or changed.
-    /// - Returns: The index of the first block that is a code block or lost its renderer's view,
-    ///   or the number of entries if there is none.
+    /// - Returns: The index of the first code block whose height can have changed, or the number
+    ///   of entries if none can.
     private func updateCustomBlocks(
         changed ids: some Collection<UInt64>,
         lastBlock: Key?,
@@ -2865,8 +2821,8 @@ extension ReplyLayout {
         }
         var first = entries.count
         for index in indexes {
-            let heightChanged = updateCustomBlock(at: index)
-            if heightChanged || entries[index].plan.rootKind == .code {
+            updateCustomBlock(at: index)
+            if entries[index].plan.rootKind == .code {
                 first = min(first, index)
             }
         }
@@ -2983,25 +2939,6 @@ extension ReplyLayout {
         entries[index].estimate = estimateHeight(of: plan, units: 0..<plan.count)
         invalidateLayout(at: index, fromUnit: 0)
         return true
-    }
-
-    /// Lets go of a block's laid-out units after a revision made it another kind of block, so that
-    /// it shows its estimated height until a view or the job lays it out again.
-    private func forgetUnits(at index: Int) {
-        let estimate = estimateHeight(of: entries[index].plan, units: 0..<entries[index].plan.count)
-        Self.forgetUnits(of: &entries[index], estimate: estimate)
-    }
-
-    private static func forgetUnits(of entry: inout Entry, estimate: CGFloat) {
-        let dropped = entry.units
-        entry.units = []
-        entry.unitsStyle = nil
-        Self.release(consume dropped)
-        entry.measureContentWidth()
-        entry.firstUnitIndex = 0
-        entry.laidOutRevision = nil
-        entry.isPartial = false
-        entry.estimate = estimate
     }
 
     /// Lets go of a block's laid-out units once a renderer's view shows the block in their place.
