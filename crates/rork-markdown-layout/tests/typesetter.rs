@@ -2091,6 +2091,64 @@ fn a_point_size_too_large_for_finite_ink_cannot_be_laid_out()
 }
 
 #[test]
+fn marks_that_the_font_does_not_attach_stack_on_their_base_by_their_combining_classes()
+-> Result<(), Box<dyn std::error::Error>> {
+    let font = |circumflex: u16| {
+        TestFont::new(&[
+            ("xo", 500),
+            ("HO", 600),
+            ("\u{301}", 0),
+            ("\u{323}", 0),
+            ("\u{302}", circumflex),
+        ])
+        .outline(1, (50, 450), (0, 500))
+        .outline(2, (50, 550), (0, 700))
+        .outline(3, (-300, -100), (500, 700))
+        .outline(4, (-300, -200), (-200, -100))
+        .outline(5, (-300, -100), (500, 700))
+    };
+    let stacked = |fonts: &[FontInstance], text: &str| {
+        laid_out(text, &one_run(text), fonts, &ParagraphStyle::default()).map(|groups| {
+            let line = groups[0].lines[0];
+            let glyphs: Vec<_> = groups[0].glyphs.iter().map(|glyph| glyph.x).collect();
+            (
+                line.right - line.left,
+                glyphs,
+                groups[0].vertical_offsets.clone(),
+            )
+        })
+    };
+    let without_mark_lookups = [
+        [font(0).instance()?],
+        [font(0).table(*b"GPOS", raising(2, 0)).instance()?],
+    ];
+    for fonts in without_mark_lookups {
+        assert_eq!(
+            stacked(&fonts, "x\u{301}\u{301}\u{323}")?,
+            (
+                5.0,
+                vec![0.0, 5.0, 4.5, 4.5],
+                vec![0.0, -0.125, -1.0, -3.875]
+            )
+        );
+    }
+    let classed_as_base = [font(0)
+        .table(*b"GPOS", raising(2, 0))
+        .table(*b"GDEF", base_glyph(5))
+        .instance()?];
+    assert_eq!(
+        stacked(&classed_as_base, "x\u{302}")?,
+        (5.0, vec![0.0, 5.0], vec![])
+    );
+    let spacing = [font(300).table(*b"GDEF", base_glyph(5)).instance()?];
+    assert_eq!(
+        stacked(&spacing, "x\u{302}")?,
+        (8.0, vec![0.0, 5.0], vec![])
+    );
+    Ok(())
+}
+
+#[test]
 fn a_mark_that_starts_a_line_moves_right_until_its_ink_starts_at_the_pen()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [TestFont::new(&[
@@ -2128,7 +2186,7 @@ fn a_mark_that_starts_a_line_moves_right_until_its_ink_starts_at_the_pen()
     assert_eq!(lines("\u{591}\u{5D0}")?, [(7.5, vec![(4, 0.0), (3, 7.5)])]);
     assert_eq!(
         lines("\u{301}\u{323}a")?,
-        [(8.0, vec![(1, 3.0), (6, 3.0), (2, 3.0)])]
+        [(8.0, vec![(1, 3.0), (6, 6.0), (2, 3.0)])]
     );
     let widths = |text: &str| {
         lines(text).map(|lines| lines.iter().map(|(width, _)| *width).collect::<Vec<_>>())
@@ -2156,7 +2214,7 @@ fn a_mark_that_starts_a_line_moves_right_until_its_ink_starts_at_the_pen()
     assert_eq!(widths("\u{200F}\u{301}\u{3164}")?, [8.0]);
     assert_eq!(
         lines("\u{340}\u{301}a")?,
-        [(8.0, vec![(15, 2.0), (1, 2.0), (2, 3.0)])]
+        [(8.0, vec![(15, 2.0), (1, 3.5), (2, 3.0)])]
     );
     assert_eq!(widths("a\t\u{301}a")?, [33.0]);
     assert_eq!(widths("\u{E34}\u{E01}")?, [5.0]);
@@ -3175,7 +3233,7 @@ fn a_leading_mark_widens_its_line_by_its_own_overhang_wherever_shaping_puts_it()
     );
     assert_eq!(
         placements("\u{31B}\u{31B}a", &after_a_spacing_mark)?,
-        [(8.0, vec![(3, 2.0), (3, 3.0), (2, 3.0)])]
+        [(8.0, vec![(3, 2.0), (3, 2.0), (2, 3.0)])]
     );
     for follower in ["\u{F7F}", "\u{F90}"] {
         let before_a_follower =
