@@ -2840,6 +2840,26 @@ fn a_decomposed_mark_keeps_the_advances_of_its_parts_when_its_own_glyph_has_an_a
 }
 
 #[test]
+fn a_tibetan_mark_that_the_font_does_not_map_keeps_the_advances_of_its_parts()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[
+        ("\u{F71}", 300),
+        ("\u{F74}", 300),
+        ("\u{F7F}", 300),
+        ("\u{F40}", 500),
+    ])
+    .outline(1, (-400, -100), (-100, 700))
+    .table(*b"GDEF", base_glyph(4))
+    .table(*b"GPOS", kerning(4, 4, -100))
+    .instance()?];
+    assert_eq!(
+        placements("\u{F75}\u{F7F}\u{F40}", &fonts)?,
+        [(18.0, vec![(1, 4.0), (2, 7.0), (3, 10.0), (4, 13.0)])]
+    );
+    Ok(())
+}
+
+#[test]
 fn a_mark_after_a_spacing_mark_keeps_its_advance_when_a_leading_mark_moves()
 -> Result<(), Box<dyn std::error::Error>> {
     let digits = [TestFont::new(&[
@@ -2926,6 +2946,35 @@ fn a_leading_spacing_mark_stays_in_place_when_characters_of_its_cluster_compose(
     assert_eq!(
         placements("\u{9C0}\u{9C7}\u{9BE}\u{995}", &fonts)?,
         [(13.0, vec![(1, 0.0), (4, 3.0), (5, 8.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_leading_mark_stays_in_place_when_shaping_decomposes_it_or_composes_it_into_a_spacing_mark()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[
+        ("\u{CC6}", 300),
+        ("\u{CD5}", 200),
+        ("\u{CBE}", 200),
+        ("\u{C95}", 500),
+    ])
+    .outline(1, (-300, -100), (300, 700))
+    .table(*b"morx", empty_morx())
+    .table(*b"GDEF", base_glyph(4))
+    .table(*b"GPOS", kerning(4, 4, -100))
+    .instance()?];
+    assert_eq!(
+        placements("\u{CC6}\u{C95}", &fonts)?,
+        [(11.0, vec![(1, 3.0), (4, 6.0)])]
+    );
+    assert_eq!(
+        placements("\u{CC6}\u{CD5}\u{C95}", &fonts)?,
+        [(10.0, vec![(1, 0.0), (2, 3.0), (4, 5.0)])]
+    );
+    assert_eq!(
+        placements("\u{CC7}\u{CBE}\u{C95}", &fonts)?,
+        [(12.0, vec![(1, 0.0), (2, 3.0), (3, 5.0), (4, 7.0)])]
     );
     Ok(())
 }
@@ -3143,6 +3192,24 @@ fn a_copy_of_a_glyph_that_the_font_attached_stays_after_the_glyph_it_follows()
         [(
             17.0,
             vec![(1, 0.0), (1, 5.0), (1, 6.0), (1, 11.0), (2, 12.0)]
+        )]
+    );
+    let spaced = [TestFont::new(&[("\u{301}", 300), ("a", 500), (" ", 250)])
+        .table(*b"GDEF", base_glyph(1))
+        .table(*b"GPOS", placing_second(1, 1, 200))
+        .instance()?];
+    assert_eq!(
+        placements("\u{301}\u{301}\u{301}\u{301}\u{34F}a", &spaced)?,
+        [(
+            17.0,
+            vec![
+                (1, 0.0),
+                (1, 5.0),
+                (1, 6.0),
+                (1, 11.0),
+                (3, 12.0),
+                (2, 12.0)
+            ]
         )]
     );
     Ok(())
@@ -3371,6 +3438,66 @@ fn a_leading_mark_stays_in_place_when_shaping_draws_a_later_vowel_sign_first()
     assert_eq!(
         placements("\u{AC5}\u{ABF}\u{A95}", &fonts)?,
         [(8.0, vec![(2, 0.0), (1, 3.0), (3, 3.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_leading_mark_stays_in_place_when_the_font_draws_it_before_a_joiner()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [
+        TestFont::new(&[("\u{200C}", 0), ("\u{301}", 300), ("a", 500), (" ", 250)])
+            .outline(2, (-400, -100), (500, 700))
+            .table(*b"morx", rearranging())
+            .table(*b"GDEF", base_glyph(3))
+            .table(*b"GPOS", kerning(3, 3, -100))
+            .instance()?,
+    ];
+    assert_eq!(
+        placements("\u{200C}\u{301}a", &fonts)?,
+        [(8.0, vec![(2, 0.0), (4, 3.0), (3, 3.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_line_that_ends_before_a_digit_places_its_leading_mark_as_shaping_it_alone_does()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [
+        TestFont::new(&[("\u{7A6}", 0), ("\u{7A7}", 300), ("1", 500)])
+            .outline(1, (-400, -100), (500, 700))
+            .table(*b"morx", rearranging())
+            .table(*b"GDEF", base_glyph(3))
+            .table(*b"GPOS", kerning(3, 3, -100))
+            .instance()?,
+    ];
+    let text = "\u{7A6}\u{7A7}1";
+    let lines = placements_in(text, &one_run(text), &fonts, &width(5.0))?;
+    assert_eq!(lines[..1], placements("\u{7A6}\u{7A7}", &fonts)?);
+    Ok(())
+}
+
+#[test]
+fn a_leading_mark_keeps_the_advances_after_it_when_the_font_replaced_one_of_two_copies()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[
+        ("\u{301}", 0),
+        ("\u{302}", 200),
+        ("\u{F7F}", 300),
+        ("x", 200),
+        ("a", 500),
+    ])
+    .outline(1, (-400, -100), (500, 700))
+    .table(*b"GSUB", backtracking(2, 1, 4))
+    .table(*b"GDEF", base_glyph(5))
+    .table(*b"GPOS", kerning(5, 5, -100))
+    .instance()?];
+    assert_eq!(
+        placements("\u{301}\u{302}\u{F7F}\u{302}a", &fonts)?,
+        [(
+            16.0,
+            vec![(1, 4.0), (4, 4.0), (3, 6.0), (2, 9.0), (5, 11.0)]
+        )]
     );
     Ok(())
 }
