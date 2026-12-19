@@ -15,7 +15,6 @@
 //! 27.0.1, observed from 2026-12-16 to 2026-12-19, apart from the placement under a font matrix,
 //! which [`FontMatrix`] dates.
 
-use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::ops::Range;
@@ -554,10 +553,11 @@ impl std::error::Error for Error {}
 /// U+200C and U+200D that the font maps when it has neither a `GSUB` nor a `morx` table, as in
 /// Bodoni 72, where U+200B still lets the mark move.
 ///
-/// Shaping still takes a hidden character as the mark's base, so a mark that keeps its advance
-/// without a base, such as U+031B in Lucida Grande, loses it after a zero-width space, where Core
-/// Text keeps it. A mark that the font positions against that character stays where the font puts
-/// it. After a zero-width space in Georgia, shaping puts U+0323 at 12.92 points from the line's
+/// Shaping still takes a hidden character as the mark's base. In a font with a `morx` table and no
+/// `GPOS` table, the mark keeps its advance after a zero-width space as it does without one, so
+/// U+031B and `a` make a line 12.05 points wide in Lucida Grande either way, as in Core Text (macOS
+/// 27.0.1, 2026-12-19). A mark that the font positions against that character stays where the font
+/// puts it. After a zero-width space in Georgia, shaping puts U+0323 at 12.92 points from the line's
 /// start, where Core Text puts it at 5.49, as it does without the space. A hidden character in the
 /// mark's cluster that the font's substitutions replace with a glyph of their own, which shaping
 /// draws, moves with the mark. The ink that counts is that of the first mark in the text, even when
@@ -799,9 +799,9 @@ pub(crate) fn shape_line(
     let input = Input {
         font: &instance.font,
         text,
-        starts_line: line_start(&instance.font, text, (properties, line), range.start, 0).is_some(),
         range,
         properties,
+        line,
         script,
         flags: buffer_flags(&instance.font),
     };
@@ -881,10 +881,9 @@ struct Input<'a> {
     text: &'a str,
     range: Range<usize>,
     properties: &'a SegmentProperties<'a>,
+    line: &'a LineProperties,
     script: Script,
     flags: BufferFlags,
-    /// Whether a mark that starts `range` starts a line or a font run, as [`line_start`] finds.
-    starts_line: bool,
 }
 
 /// Shapes `input` with `font` at `point_size` points and with `features`, gives the marks the
@@ -965,7 +964,8 @@ const KEEPS_MARK_ADVANCES: [Script; 10] = [
 enum MarkAdvance {
     /// A glyph that stands for nonspacing marks, which takes the advance of a mark.
     Mark,
-    /// The glyph of a mark that starts a line or a font run, which keeps its `hmtx` advance.
+    /// The glyph of a nonspacing mark that starts a line, as [`mark_starts_line`] decides, which
+    /// keeps its `hmtx` advance.
     Leading,
     /// A glyph that the font's `GDEF` table classes as a mark but that stands for other
     /// characters, which keeps its `hmtx` advance as Core Text keeps it.
@@ -977,9 +977,9 @@ enum MarkAdvance {
 /// Gives the glyphs of `buffer` the advances that Core Text gives marks when the font of `input`
 /// has a `morx` or `mort` table and no `kerx` table, as [`mark_advances`] tells them apart. A mark
 /// keeps the advance that `shaper` gives it from the `hmtx` table in a script of
-/// [`KEEPS_MARK_ADVANCES`]. Elsewhere it has none, apart from the mark of a character that starts a
-/// line or a font run in a font without a `GPOS` table, which keeps that advance wherever shaping
-/// moved it among the marks after it. A glyph that the font classes as a mark but that stands for
+/// [`KEEPS_MARK_ADVANCES`]. Elsewhere it has none, apart from a mark that starts a line, as
+/// [`mark_starts_line`] decides, in a font without a `GPOS` table, which keeps that advance
+/// wherever shaping moved it among the marks after it. A glyph that the font classes as a mark but that stands for
 /// no mark keeps its advance too. Apple Color Emoji classes the second hand of
 /// `"\u{1FAF1}\u{1F3FB}\u{200D}\u{1FAF2}\u{1F3FE}"` as a mark, and Core Text draws it over the
 /// first with its advance (macOS 27.0.1, 2026-12-19).
@@ -1019,7 +1019,16 @@ fn set_mark_advances(input: &Input<'_>, shaper: &ShaperFont<'_, '_>, buffer: &mu
         return;
     }
     let keeps = KEEPS_MARK_ADVANCES.contains(&input.script);
-    let leading = !keeps && input.starts_line && tables.gpos().is_err();
+    let leading = (!keeps && tables.gpos().is_err())
+        .then(|| {
+            nonspacing_mark_starting_line(
+                input.font,
+                input.text,
+                (input.properties, input.line),
+                &input.range,
+            )
+        })
+        .flatten();
     let Some(kinds) = mark_advances(input, buffer, leading) else {
         return;
     };
@@ -1047,10 +1056,13 @@ fn set_mark_advances(input: &Input<'_>, shaper: &ShaperFont<'_, '_>, buffer: &mu
 /// every advance that HarfRust gives. A glyph stands for characters of the range of `input` as
 /// [`glyph_sources`] finds them. The glyph classes of the `GDEF` table of the font decide which
 /// glyphs are marks when the font has them, as they do in HarfRust (harfrust 0.16.2, read
-/// 2026-12-19), and otherwise a glyph is one when it stands for nonspacing marks. With `leading`,
-/// the glyph that stands for the mark that [`leading_mark`] finds at the start of the range keeps
-/// its advance when that mark is a nonspacing one.
-fn mark_advances(input: &Input<'_>, buffer: &Buffer, leading: bool) -> Option<Vec<MarkAdvance>> {
+/// 2026-12-19), and otherwise a glyph is one when it stands for nonspacing marks. The glyph that
+/// stands for the mark at byte `leading` keeps its advance.
+fn mark_advances(
+    input: &Input<'_>,
+    buffer: &Buffer,
+    leading: Option<usize>,
+) -> Option<Vec<MarkAdvance>> {
     let source = input.text.get(input.range.clone())?;
     let glyph_classes = input.font.glyph_classes();
     let classed: Vec<bool> = buffer
@@ -1062,13 +1074,7 @@ fn mark_advances(input: &Input<'_>, buffer: &Buffer, leading: bool) -> Option<Ve
                 .is_some_and(|classes| classes.get(GlyphId::new(info.glyph_id)) == 3)
         })
         .collect();
-    let decompositions = CanonicalDecompositionBorrowed::new();
-    let has_marks = source.chars().any(|character| {
-        !character.is_ascii()
-            && (is_nonspacing_mark(character)
-                || decompositions.decompose(character) != Decomposed::Default)
-    });
-    if !has_marks {
+    if !source.chars().any(may_stand_for_mark) {
         return classed.contains(&true).then(|| {
             classed
                 .iter()
@@ -1082,12 +1088,7 @@ fn mark_advances(input: &Input<'_>, buffer: &Buffer, leading: bool) -> Option<Ve
                 .collect()
         });
     }
-    let start = leading
-        .then(|| leading_mark(input.font, source))
-        .flatten()
-        .filter(|&(_, character, _)| is_nonspacing_mark(character))
-        .map(|(offset, _, _)| input.range.start + offset);
-    let (marks, first) = glyph_sources(input.font, input.text, input.range.end, buffer, start);
+    let (marks, first) = glyph_sources(input.font, input.text, input.range.end, buffer, leading);
     Some(
         marks
             .iter()
@@ -1104,6 +1105,14 @@ fn mark_advances(input: &Input<'_>, buffer: &Buffer, leading: bool) -> Option<Ve
     )
 }
 
+/// Returns whether a glyph that stands for `character` may stand for a nonspacing mark, because
+/// `character` is one or its canonical decomposition holds more than itself.
+fn may_stand_for_mark(character: char) -> bool {
+    !character.is_ascii()
+        && (is_nonspacing_mark(character)
+            || CanonicalDecompositionBorrowed::new().decompose(character) != Decomposed::Default)
+}
+
 /// Returns whether `character` is a nonspacing mark that is not default ignorable.
 fn is_nonspacing_mark(character: char) -> bool {
     CodePointMapData::<GeneralCategory>::new().get(character) == GeneralCategory::NonspacingMark
@@ -1111,8 +1120,9 @@ fn is_nonspacing_mark(character: char) -> bool {
 }
 
 /// Returns whether each glyph of `buffer` stands for nonspacing marks of `text`, as
-/// [`nonspacing_marks`] tells them in the text of its cluster, which ends at the next cluster or
-/// at `end`, and the index of the glyph that stands for the character at byte `leading`.
+/// [`ClusterSources`] tells them in the text of its cluster, which ends at the next cluster or at
+/// `end`, and the index of the glyph that stands for the character at byte `leading`. The glyphs
+/// of a cluster whose text holds no character that [`may_stand_for_mark`] stand for none.
 fn glyph_sources(
     font: &Font,
     text: &str,
@@ -1136,160 +1146,292 @@ fn glyph_sources(
     };
     let mut marks = vec![false; infos.len()];
     let mut first = None;
+    let mut sources = ClusterSources::default();
     for (position, glyphs) in clusters.iter().enumerate() {
         let Some(from) = start(glyphs) else {
             continue;
         };
         let to = clusters.get(position + 1).and_then(start).unwrap_or(end);
-        let ids: Vec<u32> = glyphs.iter().map(|&index| infos[index].glyph_id).collect();
-        let cluster_leading = leading.filter(|offset| (from..to).contains(offset));
-        let (found, found_first) = nonspacing_marks(
-            font,
-            text.get(from..to).unwrap_or_default(),
-            from,
-            &ids,
-            cluster_leading,
-        );
-        for (&index, mark) in glyphs.iter().zip(found) {
-            marks[index] = mark;
+        let source = text.get(from..to).unwrap_or_default();
+        if !source.chars().any(may_stand_for_mark) {
+            continue;
         }
-        first = first.or_else(|| found_first.and_then(|slot| glyphs.get(slot).copied()));
+        let ids = glyphs.iter().map(|&index| infos[index].glyph_id);
+        sources.read(font, (source, from), ids, leading);
+        for (slot, &index) in glyphs.iter().enumerate() {
+            let (mark, leads) = sources.stands_for(slot);
+            marks[index] = mark;
+            if mark && leads && first.is_none() {
+                first = Some(index);
+            }
+        }
     }
     (marks, first)
 }
 
+/// What a glyph of a cluster stands for, as [`ClusterSources`] finds it.
+#[derive(Clone, Copy)]
+enum Source {
+    /// A part of a character's canonical decomposition, by its index among the parts.
+    Part(usize),
+    /// A whole character, by its index among the characters.
+    Character(usize),
+    /// The parts that no other glyph stands for.
+    Rest,
+}
+
+/// A character of a cluster's text.
+struct ClusterCharacter {
+    offset: usize,
+    character: char,
+    /// The glyph that the font maps the character to, or 0.
+    glyph: u32,
+    /// Whether a glyph stands for a part of the character's decomposition.
+    has_part_glyph: bool,
+    /// Whether a glyph stands for the whole character.
+    has_glyph: bool,
+}
+
 /// A part of the canonical decomposition of a character of a cluster's text.
 struct Part {
-    /// The index of the character in the cluster's text.
+    /// The index of the character among the characters.
     owner: usize,
     /// Whether the part comes first in the decomposition.
     first: bool,
     character: char,
     /// The glyph that the font maps the part to, or 0.
     glyph: u32,
+    /// Whether a glyph stands for the part.
+    has_glyph: bool,
 }
 
-/// Returns whether each of `glyphs`, in the order of the text, stands for nonspacing marks of
-/// `source`, the text of a cluster that starts at byte `from`, and which of them stands for the
-/// character at byte `leading`. Each glyph stands for a part of a canonical decomposition that
-/// `font` maps to it, or else for a character that it maps to it, the first glyph for the first
-/// such part or character and so on. A character that `font` does not map counts for glyph 0. Any
-/// other glyph, such as one that normalization composed or a substitution put in place, stands for
-/// the parts that no other glyph stands for. Times draws U+0308 and U+0301 as the glyph of U+0344
-/// (macOS 27.0.1, 2026-12-19).
-fn nonspacing_marks(
-    font: &Font,
-    source: &str,
-    from: usize,
-    glyphs: &[u32],
+/// Tells which glyphs of a cluster stand for which characters of its text. Each glyph stands for
+/// a part of a canonical decomposition that the font maps to it, or else for a character that it
+/// maps to it, the first glyph for the first such part or character and so on. A character that
+/// the font does not map counts for glyph 0. Any other glyph, such as one that normalization
+/// composed or a substitution put in place, stands for the parts that no other glyph stands for.
+/// Times draws U+0308 and U+0301 as the glyph of U+0344 (macOS 27.0.1, 2026-12-19). When the
+/// glyphs are the glyphs that the font maps the characters to, one for each in their order, each
+/// glyph stands for its character.
+///
+/// [`glyph_sources`] reads every cluster into one of these, which keeps its storage from one
+/// cluster to the next.
+#[derive(Default)]
+struct ClusterSources {
+    characters: Vec<ClusterCharacter>,
+    parts: Vec<Part>,
+    /// The cluster's glyphs in the order of the text.
+    glyphs: Vec<u32>,
+    /// What each glyph stands for.
+    sources: Vec<Source>,
+    /// The byte offset of the character that [`ClusterSources::stands_for`] asks about.
     leading: Option<usize>,
-) -> (Vec<bool>, Option<usize>) {
-    let nominal = |character: char| u32::from(font.glyph(character).unwrap_or(0));
-    let characters: Vec<(usize, char)> = source
-        .char_indices()
-        .map(|(offset, character)| (from + offset, character))
-        .collect();
-    let mut parts = Vec::new();
-    for (owner, &(_, character)) in characters.iter().enumerate() {
-        for (index, part) in canonical_decomposition(character).into_iter().enumerate() {
-            let glyph = nominal(part);
-            parts.push(Part {
-                owner,
-                first: index == 0,
-                character: part,
-                glyph,
-            });
-        }
-    }
-    let part_glyphs: Vec<u32> = parts.iter().map(|part| part.glyph).collect();
-    let by_part = pair_by_glyph(glyphs, &part_glyphs);
-    let mut used = vec![false; characters.len()];
-    for &part in by_part.iter().flatten() {
-        used[parts[part].owner] = true;
-    }
-    let free: Vec<usize> = (0..characters.len())
-        .filter(|&index| !used[index])
-        .collect();
-    let unpaired: Vec<usize> = (0..glyphs.len())
-        .filter(|&slot| by_part[slot].is_none())
-        .collect();
-    let by_character = pair_by_glyph(
-        &unpaired
-            .iter()
-            .map(|&slot| glyphs[slot])
-            .collect::<Vec<_>>(),
-        &free
-            .iter()
-            .map(|&index| nominal(characters[index].1))
-            .collect::<Vec<_>>(),
-    );
-    let mut whole = vec![None; glyphs.len()];
-    for (&slot, paired) in unpaired.iter().zip(by_character) {
-        whole[slot] = paired.map(|paired| free[paired]);
-    }
-    let mut taken = vec![false; parts.len()];
-    for &part in by_part.iter().flatten() {
-        taken[part] = true;
-    }
-    let mut whole_used = vec![false; characters.len()];
-    for &owner in whole.iter().flatten() {
-        whole_used[owner] = true;
-    }
-    let rest: Vec<&Part> = parts
-        .iter()
-        .zip(&taken)
-        .filter(|&(part, &taken)| !taken && !whole_used[part.owner])
-        .map(|(part, _)| part)
-        .collect();
-    let leads = |owner: usize| Some(characters[owner].0) == leading;
-    let rest_marks = !rest.is_empty() && rest.iter().all(|part| is_nonspacing_mark(part.character));
-    let rest_leads = rest.iter().any(|part| part.first && leads(part.owner));
-    let found: Vec<(bool, bool)> = (0..glyphs.len())
-        .map(|slot| match (by_part[slot], whole[slot]) {
-            (Some(part), _) => (
-                is_nonspacing_mark(parts[part].character),
-                parts[part].first && leads(parts[part].owner),
-            ),
-            (None, Some(owner)) => (is_nonspacing_mark(characters[owner].1), leads(owner)),
-            (None, None) => (rest_marks, rest_leads),
-        })
-        .collect();
-    let first = found.iter().position(|&(mark, leads)| mark && leads);
-    (found.into_iter().map(|(mark, _)| mark).collect(), first)
+    /// Whether the parts that no glyph stands for are all nonspacing marks, with at least one.
+    rest_marks: bool,
+    /// Whether the parts that no glyph stands for hold the first part of the character at
+    /// `leading`.
+    rest_leads: bool,
+    /// The canonical decomposition of one character.
+    decomposition: Vec<char>,
+    /// The glyphs that [`ClusterSources::pair_with_characters`] pairs, by their index.
+    slots: Vec<usize>,
+    /// The ids of the glyphs in `slots`.
+    keys: Vec<u32>,
+    /// The characters that those glyphs may stand for, by their index.
+    candidates: Vec<usize>,
+    /// The glyphs that the font maps the parts or the characters that [`pair_by_glyph`] pairs to.
+    candidate_keys: Vec<u32>,
+    /// What [`pair_by_glyph`] paired each glyph with.
+    paired: Vec<Option<usize>>,
 }
 
-/// Returns, for each of `glyphs`, the index of an entry of `candidates` with the same glyph, the
-/// first glyph with that id taking the first such entry and so on.
-fn pair_by_glyph(glyphs: &[u32], candidates: &[u32]) -> Vec<Option<usize>> {
-    let mut left: Vec<usize> = (0..glyphs.len()).collect();
-    left.sort_by_key(|&index| (glyphs[index], index));
-    let mut right: Vec<usize> = (0..candidates.len()).collect();
-    right.sort_by_key(|&index| (candidates[index], index));
-    let mut paired = vec![None; glyphs.len()];
-    let (mut next_left, mut next_right) = (0, 0);
-    while let (Some(&glyph), Some(&candidate)) = (left.get(next_left), right.get(next_right)) {
-        match glyphs[glyph].cmp(&candidates[candidate]) {
-            Ordering::Less => next_left += 1,
-            Ordering::Greater => next_right += 1,
-            Ordering::Equal => {
-                paired[glyph] = Some(candidate);
-                next_left += 1;
-                next_right += 1;
+impl ClusterSources {
+    /// Reads the cluster whose text `source` starts at byte `from` of the text, with `glyphs` in the
+    /// order of the text, as `font` draws it, and the character at byte `leading`.
+    fn read(
+        &mut self,
+        font: &Font,
+        (source, from): (&str, usize),
+        glyphs: impl Iterator<Item = u32>,
+        leading: Option<usize>,
+    ) {
+        let nominal = |character: char| u32::from(font.glyph(character).unwrap_or(0));
+        self.glyphs.clear();
+        self.glyphs.extend(glyphs);
+        self.characters.clear();
+        self.characters.extend(
+            source
+                .char_indices()
+                .map(|(offset, character)| ClusterCharacter {
+                    offset: from + offset,
+                    character,
+                    glyph: nominal(character),
+                    has_part_glyph: false,
+                    has_glyph: false,
+                }),
+        );
+        self.sources.clear();
+        self.parts.clear();
+        self.leading = leading;
+        self.rest_marks = false;
+        self.rest_leads = false;
+        if self.glyphs.len() == self.characters.len()
+            && self
+                .glyphs
+                .iter()
+                .zip(&self.characters)
+                .all(|(&glyph, character)| glyph != 0 && glyph == character.glyph)
+        {
+            self.sources
+                .extend((0..self.characters.len()).map(Source::Character));
+            return;
+        }
+        for (owner, character) in self.characters.iter().enumerate() {
+            self.decomposition.clear();
+            extend_canonical_decomposition(character.character, &mut self.decomposition);
+            self.parts.extend(
+                self.decomposition
+                    .iter()
+                    .enumerate()
+                    .map(|(index, &part)| Part {
+                        owner,
+                        first: index == 0,
+                        character: part,
+                        glyph: nominal(part),
+                        has_glyph: false,
+                    }),
+            );
+        }
+        self.pair_with_parts();
+        self.pair_with_characters();
+        let mut any = false;
+        let mut all_marks = true;
+        for part in &self.parts {
+            if part.has_glyph || self.characters[part.owner].has_glyph {
+                continue;
+            }
+            any = true;
+            all_marks &= is_nonspacing_mark(part.character);
+            self.rest_leads |= part.first && Some(self.characters[part.owner].offset) == leading;
+        }
+        self.rest_marks = any && all_marks;
+    }
+
+    /// Pairs the glyphs with the parts that the font maps to them.
+    fn pair_with_parts(&mut self) {
+        self.candidate_keys.clear();
+        self.candidate_keys
+            .extend(self.parts.iter().map(|part| part.glyph));
+        pair_by_glyph(&self.glyphs, &self.candidate_keys, &mut self.paired);
+        for &paired in &self.paired {
+            self.sources.push(paired.map_or(Source::Rest, Source::Part));
+            if let Some(part) = paired {
+                self.parts[part].has_glyph = true;
+                let owner = self.parts[part].owner;
+                self.characters[owner].has_part_glyph = true;
             }
         }
     }
-    paired
+
+    /// Pairs the glyphs that stand for no part with the characters that the font maps to them and
+    /// that no glyph stands for a part of.
+    fn pair_with_characters(&mut self) {
+        self.slots.clear();
+        self.slots.extend(
+            self.sources
+                .iter()
+                .enumerate()
+                .filter(|&(_, source)| matches!(source, Source::Rest))
+                .map(|(slot, _)| slot),
+        );
+        self.keys.clear();
+        self.keys
+            .extend(self.slots.iter().map(|&slot| self.glyphs[slot]));
+        self.candidates.clear();
+        self.candidates.extend(
+            self.characters
+                .iter()
+                .enumerate()
+                .filter(|(_, character)| !character.has_part_glyph)
+                .map(|(index, _)| index),
+        );
+        self.candidate_keys.clear();
+        self.candidate_keys.extend(
+            self.candidates
+                .iter()
+                .map(|&index| self.characters[index].glyph),
+        );
+        pair_by_glyph(&self.keys, &self.candidate_keys, &mut self.paired);
+        for (&slot, &paired) in self.slots.iter().zip(&self.paired) {
+            if let Some(paired) = paired {
+                let owner = self.candidates[paired];
+                self.sources[slot] = Source::Character(owner);
+                self.characters[owner].has_glyph = true;
+            }
+        }
+    }
+
+    /// Returns whether the glyph at `slot` of the cluster stands for nonspacing marks, and whether
+    /// it stands for the character at the byte `leading` that [`ClusterSources::read`] took or for
+    /// the first part of its decomposition.
+    fn stands_for(&self, slot: usize) -> (bool, bool) {
+        let leads = |owner: usize| Some(self.characters[owner].offset) == self.leading;
+        match self.sources.get(slot) {
+            Some(&Source::Part(part)) => {
+                let part = &self.parts[part];
+                (
+                    is_nonspacing_mark(part.character),
+                    part.first && leads(part.owner),
+                )
+            }
+            Some(&Source::Character(owner)) => (
+                is_nonspacing_mark(self.characters[owner].character),
+                leads(owner),
+            ),
+            Some(Source::Rest) => (self.rest_marks, self.rest_leads),
+            None => (false, false),
+        }
+    }
 }
 
-/// Returns the characters of the full canonical decomposition of `character`.
-fn canonical_decomposition(character: char) -> Vec<char> {
+/// Puts in `paired`, for each of `glyphs`, the index of an entry of `candidates` with the same
+/// glyph, the first glyph with that id taking the first such entry and so on, in time that grows
+/// linearly with the number of both.
+fn pair_by_glyph(glyphs: &[u32], candidates: &[u32], paired: &mut Vec<Option<usize>>) {
+    paired.clear();
+    if candidates.len() <= 64 {
+        let mut taken = 0_u64;
+        paired.extend(glyphs.iter().map(|&glyph| {
+            let candidate = (0..candidates.len())
+                .find(|&index| taken & (1 << index) == 0 && candidates[index] == glyph)?;
+            taken |= 1 << candidate;
+            Some(candidate)
+        }));
+        return;
+    }
+    let mut heads: HashMap<u32, usize> = HashMap::with_capacity(candidates.len());
+    let mut next = vec![usize::MAX; candidates.len()];
+    for (index, &glyph) in candidates.iter().enumerate().rev() {
+        if let Some(later) = heads.insert(glyph, index) {
+            next[index] = later;
+        }
+    }
+    paired.extend(glyphs.iter().map(|glyph| {
+        let head = heads.get_mut(glyph)?;
+        let candidate = *head;
+        *head = *next.get(candidate)?;
+        Some(candidate)
+    }));
+}
+
+/// Appends the characters of the full canonical decomposition of `character` to `characters`.
+fn extend_canonical_decomposition(character: char, characters: &mut Vec<char>) {
     match CanonicalDecompositionBorrowed::new().decompose(character) {
-        Decomposed::Default => vec![character],
-        Decomposed::Singleton(single) => canonical_decomposition(single),
+        Decomposed::Default => characters.push(character),
+        Decomposed::Singleton(single) => extend_canonical_decomposition(single, characters),
         Decomposed::Expansion(first, second) => {
-            let mut characters = canonical_decomposition(first);
-            characters.extend(canonical_decomposition(second));
-            characters
+            extend_canonical_decomposition(first, characters);
+            extend_canonical_decomposition(second, characters);
         }
     }
 }
@@ -1618,15 +1760,7 @@ fn mark_leading_cluster(
         return Ok(());
     };
     let mark_offset = base + offset;
-    let style_start = properties.style_run_start;
-    let starts_line =
-        line_start(font, text, (properties, line), base, hidden).is_some_and(|line_start| {
-            line_start > style_start
-                || starts_paragraph(text, style_start)
-                || !text[style_start..].chars().next().is_some_and(|first| {
-                    is_mark(first) && !CodePointSetData::new::<VariationSelector>().contains(first)
-                })
-        });
+    let starts_line = mark_starts_line(font, text, (properties, line), base, hidden);
     let mark_cluster = u32::try_from(mark_offset).map_err(|_| Error::InvalidRange)?;
     let leading = &mut glyphs[start..];
     let (cluster_start, end, cluster_glyphs) =
@@ -1897,6 +2031,45 @@ fn mark_inner_line_starts(
     } else {
         glyphs.iter_mut().rev().for_each(&mut mark);
     }
+}
+
+/// Returns the byte offset of a nonspacing mark that starts `range` of `text` and a line, as
+/// [`leading_mark`] finds it in `font` and [`mark_starts_line`] decides.
+fn nonspacing_mark_starting_line(
+    font: &Font,
+    text: &str,
+    (properties, line): (&SegmentProperties<'_>, &LineProperties),
+    range: &Range<usize>,
+) -> Option<usize> {
+    text.get(range.clone())
+        .and_then(|shaped| leading_mark(font, shaped))
+        .filter(|&(_, mark, hidden)| {
+            is_nonspacing_mark(mark)
+                && mark_starts_line(font, text, (properties, line), range.start, hidden)
+        })
+        .map(|(offset, _, _)| range.start + offset)
+}
+
+/// Returns whether a mark that follows byte `base` of `text`, after `hidden` characters that
+/// shaping hides, starts a line for Core Text, as [`shape`] describes. It does when [`line_start`]
+/// finds the start of its line and the mark's style run, which `properties` gives, does not open
+/// with it after that start. A style run that opens with a mark other than a variation selector
+/// keeps it in place unless the run starts `text` or a paragraph.
+fn mark_starts_line(
+    font: &Font,
+    text: &str,
+    (properties, line): (&SegmentProperties<'_>, &LineProperties),
+    base: usize,
+    hidden: usize,
+) -> bool {
+    let style_start = properties.style_run_start;
+    line_start(font, text, (properties, line), base, hidden).is_some_and(|line_start| {
+        line_start > style_start
+            || starts_paragraph(text, style_start)
+            || !text[style_start..].chars().next().is_some_and(|first| {
+                is_mark(first) && !CodePointSetData::new::<VariationSelector>().contains(first)
+            })
+    })
 }
 
 /// Returns the byte offset in `text` where the line of a mark that follows byte `base` starts for

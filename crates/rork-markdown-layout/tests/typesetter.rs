@@ -4174,14 +4174,17 @@ fn a_mark_has_no_advance_in_a_morx_font_with_positioning() -> Result<(), Box<dyn
 #[test]
 fn only_the_mark_of_the_first_character_of_a_morx_font_run_without_positioning_has_an_advance()
 -> Result<(), Box<dyn std::error::Error>> {
-    let fonts = [TestFont::new(&[
-        ("\u{300}", 200),
-        ("\u{301}", 300),
-        ("a", 500),
-        ("\u{31B}", 400),
-    ])
-    .table(*b"morx", empty_morx())
-    .instance()?];
+    let font = || {
+        TestFont::new(&[
+            ("\u{300}", 200),
+            ("\u{301}", 300),
+            ("a", 500),
+            ("\u{31B}", 400),
+        ])
+        .table(*b"morx", empty_morx())
+        .instance()
+    };
+    let fonts = [font()?];
     assert_eq!(
         placements("\u{301}a", &fonts)?,
         [(8.0, vec![(2, 0.0), (3, 3.0)])]
@@ -4209,6 +4212,16 @@ fn only_the_mark_of_the_first_character_of_a_morx_font_run_without_positioning_h
     assert_eq!(
         placements("\u{34F}\u{301}a", &fonts)?,
         placements("\u{301}a", &fonts)?
+    );
+    let text = "a\t\u{31B}a";
+    let runs = [(0..2, 0), (2..5, 1)].map(|(range, font)| StyleRun {
+        range,
+        font,
+        style: 0,
+    });
+    assert_eq!(
+        placements_in(text, &runs, &[font()?, font()?], &ParagraphStyle::default())?,
+        [(33.0, vec![(3, 0.0), (0, 5.0), (4, 28.0), (3, 28.0)])]
     );
     Ok(())
 }
