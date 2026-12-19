@@ -9,6 +9,7 @@ targets="aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios aarch64-apple-
 rust_symbol='^__ZN.*17h[0-9a-f]{16}E$|^__R[A-Z]|rust_|__rdl_|__rg_'
 
 cd "$root"
+objcopy="$(rustc --print sysroot)/lib/rustlib/$(rustc --print host-tuple)/bin/llvm-objcopy"
 rm -rf "$build/CRorkMarkdown.xcframework" "$build/headers" "$build/slices"
 mkdir -p "$build/headers/CRorkMarkdown" "$build/slices/simulator" "$build/slices/catalyst"
 cp "$header" ios/CRorkMarkdown/module.modulemap "$build/headers/CRorkMarkdown/"
@@ -33,7 +34,13 @@ for target in $targets; do
     xcrun ld -r -arch "$arch" -platform_version "$platform" "$minimum" "$(xcrun --sdk "$sdk" --show-sdk-version)" \
         -exported_symbols_list "$exports" $(sed 's/^/-u /' "$exports") \
         "$build/target/$target/release/librork_markdown_ffi.a" -o "$slice/rork_markdown.o"
+    "$objcopy" --wildcard --remove-section='__LLVM,*' "$slice/rork_markdown.o"
     libtool -static -o "$library" "$slice/rork_markdown.o"
+    otool -l "$library" > "$slice/load-commands.txt"
+    if grep -Eq '^ *segname __LLVM$' "$slice/load-commands.txt"; then
+        echo "The $target library still holds an __LLVM section, whose bitcode the nm of Xcode cannot read when a newer LLVM wrote it." >&2
+        exit 1
+    fi
 
     nm -gUj "$library" > "$slice/globals.txt"
     nm -guj "$library" > "$slice/undefined.txt"
