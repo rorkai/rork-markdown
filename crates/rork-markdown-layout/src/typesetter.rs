@@ -4139,6 +4139,10 @@ impl Typesetter {
 
     /// Returns the box of the line that starts at `start`, between the indents of the paragraph
     /// style, as the module docs describe.
+    ///
+    /// The box of a right-to-left paragraph lies between edges measured from the left edge of the
+    /// width, as in TextKit 2. It is as wide as its right edge less its left edge, and it has no
+    /// room when that leaves no width, which rounds differently from its end less its start.
     fn frame(&self, text: &str, start: u32) -> Frame {
         let Indents {
             width,
@@ -4165,21 +4169,31 @@ impl Typesetter {
             };
         }
         let end = if tail > 0.0 { tail } else { width + tail }.min(width);
+        if mirrored {
+            let (left, right) = (width - end, width - head);
+            return if right > left {
+                Frame {
+                    left,
+                    width: right - left,
+                }
+            } else if width > head {
+                Frame {
+                    left: 0.0,
+                    width: right,
+                }
+            } else {
+                Frame { left: 0.0, width }
+            };
+        }
         let (start_edge, end_edge) = if end > head {
             (head, end)
         } else if width > head {
             (head, width)
-        } else if mirrored {
-            (0.0, width)
         } else {
             (width, 2.0 * width)
         };
         Frame {
-            left: if mirrored && width > head {
-                width - end_edge
-            } else {
-                start_edge
-            },
+            left: start_edge,
             width: end_edge - start_edge,
         }
     }

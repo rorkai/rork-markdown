@@ -378,6 +378,17 @@ struct ParagraphStyleSample: CustomTestStringConvertible, Sendable {
             fontName: "HelveticaNeue",
             pointSize: 15
         ),
+        ParagraphStyleSample(
+            name: "right-to-left text as wide as its box between indents that Float cannot hold",
+            text: "xx",
+            width: 90,
+            direction: .rightToLeft,
+            firstLineHeadIndent: 2.1,
+            headIndent: 2.1,
+            tailIndent: -72.361,
+            fontName: "HelveticaNeue",
+            pointSize: 15
+        ),
     ]
 
     /// The paragraph style that TextKit lays the sample out with, which breaks lines with the

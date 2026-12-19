@@ -3580,6 +3580,32 @@ fn an_interval_that_f32_cannot_hold_takes_no_stop_that_the_text_reaches()
 }
 
 #[test]
+fn a_right_to_left_box_is_as_wide_as_its_right_edge_less_its_left_edge()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [thousandths(15.0)?];
+    let style = ParagraphStyle {
+        direction: Some(WritingDirection::RightToLeft),
+        first_line_head_indent: 2.1,
+        head_indent: 2.1,
+        tail_indent: -72.361,
+        ..width(90.0)
+    };
+    let text = "xx";
+    let groups = laid_out(text, &one_run(text), &fonts, &style)?;
+    assert_eq!(line_ranges(&groups), [(0, 2)]);
+    let no_room = ParagraphStyle {
+        first_line_head_indent: 10.2,
+        head_indent: 10.2,
+        tail_indent: -89.8,
+        width: 100.0,
+        ..style
+    };
+    let groups = laid_out(text, &one_run(text), &fonts, &no_room)?;
+    assert_eq!(line_ranges(&groups), [(0, 2)]);
+    Ok(())
+}
+
+#[test]
 fn a_width_past_the_range_of_f32_lays_out_as_an_infinite_width()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [latin_and_hebrew()?];
