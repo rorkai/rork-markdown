@@ -187,7 +187,7 @@ final class CustomBlockHost {
 
 /// The SwiftUI environment that a view showing a reply gives the views of renderers.
 ///
-/// A reply and a host tell by identity whether a view has this environment.
+/// A view that shows a reply tells by identity whether a host has this environment.
 final class RendererEnvironment {
     /// The values that the views read.
     let values: EnvironmentValues

@@ -752,11 +752,11 @@ private func shownTextSizeReply(
     return (document, window, surface)
 }
 
-/// The environment of the largest text size.
+/// The environment of the largest text size, which ``TextSize/largest`` lays text out at.
 @MainActor
 private var accessibilityEnvironment: EnvironmentValues {
     var environment = EnvironmentValues()
-    environment.dynamicTypeSize = .accessibility3
+    environment.dynamicTypeSize = .accessibility5
     return environment
 }
 
@@ -821,13 +821,13 @@ func replacingRendererReadsTheNewEnvironment() async throws {
     }
 
     #expect(!probe.sizes.isEmpty)
-    #expect(!probe.sizes.contains { !$0.isAccessibilitySize })
+    #expect(!probe.sizes.contains { $0 != .accessibility5 })
     withExtendedLifetime(window) {}
 }
 
 @MainActor
-@Test("A renderer's view made again while it waits for a new style reads its earlier environment")
-func rendererViewMadeAgainKeepsItsEnvironment() async throws {
+@Test("A renderer's view on a new surface during a style wait takes the new style at once")
+func rendererViewOnANewSurfaceTakesTheNewStyle() async throws {
     let jobs = HeldJobs()
     let probe = EnvironmentProbe()
     let (document, window, surface) = try await shownTextSizeReply(jobs: jobs, probe: probe)
@@ -837,11 +837,76 @@ func rendererViewMadeAgainKeepsItsEnvironment() async throws {
     surface.removeFromSuperview()
     probe.sizes.removeAll()
     let replacement = shownSurface(of: layout, in: window, environment: accessibilityEnvironment)
+    let queue = replacement.spareTimeQueue
+    for _ in 0..<20 where queue.hasWaitingWork {
+        queue.startTurn()
+        queue.doWaitingWork()
+        replacement.layoutIfNeeded()
+    }
 
-    #expect(replacement.superview === window)
     #expect(!probe.sizes.isEmpty)
-    #expect(!probe.sizes.contains { $0.isAccessibilitySize })
-    #expect(layout.customBlocks(in: wholeReply(of: document)).first?.frame.height == 40)
+    #expect(!probe.sizes.contains { $0 != .accessibility5 })
+    #expect(layout.customBlocks(in: wholeReply(of: document)).first?.frame.height == 80)
+    #expect(jobs.isHoldingAJob)
+}
+
+@MainActor
+@Test("A renderer's view without a measurement takes a new style at once")
+func unmeasuredRendererViewTakesANewStyleAtOnce() async throws {
+    let jobs = HeldJobs()
+    let (document, id) = try await replyWithRendererView(
+        style: TextSize.standard.style,
+        jobs: jobs
+    )
+    let layout = document.layout
+    jobs.isHolding = false
+    jobs.startNext()
+    await layout.laidOut()
+    layout.setStyle(TextSize.largest.style)
+    await layout.laidOut()
+    try #require(layout.customBlock(withID: id)?.needsHeight == true)
+    jobs.isHolding = true
+    var style = TextSize.largest.style
+    style.blockSpacing = 55
+    layout.setStyle(style)
+    let paragraph = try #require(layout.allUnits().first)
+    let block = try #require(layout.customBlock(withID: id))
+
+    #expect(block.frame.minY == paragraph.top + paragraph.layout.height + 55)
+}
+
+@MainActor
+@Test("A renderer's view made in the new style during a wait keeps its measurement when it ends")
+func rendererViewMadeInTheNewStyleKeepsItsMeasurement() async throws {
+    let jobs = HeldJobs()
+    let (document, _) = try await replyWithRendererView(
+        style: TextSize.standard.style,
+        jobs: jobs
+    )
+    let layout = document.layout
+    jobs.startNext()
+    await layout.laidOut()
+    layout.setStyle(TextSize.largest.style)
+    layout.codeBlockRenderers = [CodeBlockRenderer(CountingRenderer(probe: RendererProbe()))]
+    try #require(jobs.heldCount == 2)
+    jobs.start(at: 1)
+    while layout.customBlocks(in: wholeReply(of: document)).isEmpty {
+        await withCheckedContinuation { continuation in
+            layout.onChange = { _ in
+                layout.onChange = nil
+                continuation.resume()
+            }
+        }
+    }
+    let id = try #require(layout.customBlocks(in: wholeReply(of: document)).first?.id)
+    layout.setHeight(30, ofCustomBlock: id)
+    jobs.isHolding = false
+    jobs.startNext()
+    await layout.laidOut()
+    let block = try #require(layout.customBlock(withID: id))
+
+    #expect(!block.needsHeight)
+    #expect(block.frame.height == 30)
 }
 
 /// Returns a reply with a paragraph and a code block that a SwiftUI renderer draws 40 points

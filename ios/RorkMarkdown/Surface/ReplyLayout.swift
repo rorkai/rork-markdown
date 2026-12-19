@@ -128,10 +128,6 @@ package final class ReplyLayout {
     private final class StyleReference {
         let style: LayoutStyle
 
-        /// The environment that a view showing the reply in this style gave the SwiftUI views of
-        /// renderers last, or `nil` if no view did.
-        var rendererEnvironment: RendererEnvironment?
-
         init(_ style: LayoutStyle) {
             self.style = style
         }
@@ -139,7 +135,11 @@ package final class ReplyLayout {
 
     /// Whether SwiftUI views of renderers keep an earlier style until the text around them is laid
     /// out in the latest ``style``.
-    private var customBlocksAwaitStyle = false
+    ///
+    /// A view keeps an earlier style only while it holds a measurement in that style. While this
+    /// is `true`, a view that shows the reply gives such a view the SwiftUI environment that it
+    /// had before the new style.
+    package private(set) var customBlocksAwaitStyle = false
 
     /// The height in points of the whole reply, with estimated heights for blocks that are not
     /// laid out yet.
@@ -1081,32 +1081,33 @@ package final class ReplyLayout {
 
     /// Lays out the whole reply again with new fonts, colors or spacing.
     ///
-    /// Each block keeps its layout and the style of that layout until it is laid out again. The
-    /// SwiftUI views that renderers of the app draw for code blocks keep their measurements and
+    /// Each block keeps its layout and the style of that layout until it is laid out again. A
+    /// SwiftUI view that a renderer of the app draws for a code block keeps its measurement and
     /// spacing until the first layout job in the new style ends, or until no text waits for a
-    /// layout. A UIKit view reads its traits from the view hierarchy, so it takes the new style
-    /// at once. A view that takes the style needs a new measurement, and the lines of a streaming
-    /// block take the new code style.
+    /// layout, if it holds a measurement at the reply's width. A view without one takes the new
+    /// style at once, and so does a UIKit view, because UIKit passes new traits down the view
+    /// hierarchy at once. A view that takes the style needs a new measurement, and the lines of a
+    /// streaming block take the new code style.
     package func setStyle(_ style: LayoutStyle) {
         self.style = style
         styleReference = StyleReference(style)
         let anchorLocation = locateAnchor()
-        var hasUIKitViews = false
-        var hasSwiftUIViews = false
+        var showsStyleAtOnce = false
+        var hasViewsThatWait = false
         for index in entries.indices {
             guard let custom = entries[index].custom else {
                 continue
             }
-            if custom.showsUIKitView {
+            if custom.showsUIKitView || custom.heights[width] == nil {
                 showStyle(inCustomBlockAt: index)
-                hasUIKitViews = true
+                showsStyleAtOnce = true
             } else {
-                hasSwiftUIViews = true
+                hasViewsThatWait = true
             }
         }
-        customBlocksAwaitStyle = hasSwiftUIViews
+        customBlocksAwaitStyle = hasViewsThatWait
         invalidateLayout()
-        if endStyleWaitIfNoTextWaits() || hasUIKitViews {
+        if endStyleWaitIfNoTextWaits() || showsStyleAtOnce {
             restack(from: 0)
             report(anchorLocation)
             startJob()
@@ -1124,7 +1125,8 @@ package final class ReplyLayout {
         return endStyleWait()
     }
 
-    /// Gives the SwiftUI views of renderers the latest ``style`` if they wait for it.
+    /// Gives the SwiftUI views of renderers that keep an earlier style the latest ``style``, if
+    /// any views wait for it.
     ///
     /// - Returns: Whether the views waited.
     private func endStyleWait() -> Bool {
@@ -1132,8 +1134,7 @@ package final class ReplyLayout {
             return false
         }
         customBlocksAwaitStyle = false
-        for index in entries.indices
-        where entries[index].custom.map({ !$0.showsUIKitView }) ?? false {
+        for index in entries.indices where keepsEarlierStyle(at: index) {
             showStyle(inCustomBlockAt: index)
         }
         return true
@@ -1152,30 +1153,36 @@ package final class ReplyLayout {
         markLinesStale(at: index, from: 0)
     }
 
-    /// Records the environment that a view showing the reply in its latest ``style`` gives the
-    /// SwiftUI views of renderers.
-    ///
-    /// - Parameter environment: The environment that the view gives the views of renderers.
-    func recordRendererEnvironment(_ environment: RendererEnvironment) {
-        styleReference.rendererEnvironment = environment
-    }
-
-    /// Returns the environment that a SwiftUI view of a renderer keeps while it waits for the
-    /// latest ``style``.
-    ///
-    /// The view keeps the environment recorded for the style that the reply measured it in, so
-    /// that a view made again during the wait shows the size that the reply keeps.
+    /// Returns whether the SwiftUI view of a renderer keeps an earlier style than the latest
+    /// ``style``, together with its measurement in that style.
     ///
     /// - Parameter id: The id of the block.
-    /// - Returns: The environment, or `nil` if the view has the latest style, no view recorded an
-    ///   environment for its style, or the block has no view of a renderer.
-    func rendererEnvironment(ofCustomBlock id: UInt64) -> RendererEnvironment? {
-        guard let index = positions[Key(id: id)], let style = entries[index].customStyle,
-            style !== styleReference
-        else {
-            return nil
+    /// - Returns: `false` if the view has the latest style, or if the block has no SwiftUI view.
+    package func keepsEarlierStyle(customBlock id: UInt64) -> Bool {
+        positions[Key(id: id)].map(keepsEarlierStyle(at:)) ?? false
+    }
+
+    /// Gives every SwiftUI view of a renderer that keeps an earlier style the latest ``style`` at
+    /// once.
+    ///
+    /// A view that shows the reply calls this when it has no SwiftUI environment from before the
+    /// new style, as a new view does. The reply then measures the views again in the latest style
+    /// before the text around them takes it.
+    package func showLatestStyleInCustomBlocks() {
+        let anchorLocation = locateAnchor()
+        guard endStyleWait() else {
+            return
         }
-        return style.rendererEnvironment
+        restack(from: 0)
+        report(anchorLocation)
+        startJob()
+    }
+
+    private func keepsEarlierStyle(at index: Int) -> Bool {
+        guard let custom = entries[index].custom, !custom.showsUIKitView else {
+            return false
+        }
+        return entries[index].customStyle !== styleReference
     }
 
     /// Finds the laid-out units that overlap an area of the reply.
