@@ -15,6 +15,7 @@
 //! 27.0.1, observed from 2026-12-16 to 2026-12-19, apart from the placement under a font matrix,
 //! which [`FontMatrix`] dates.
 
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::ops::Range;
@@ -33,6 +34,9 @@ use icu_properties::props::{
 };
 use icu_properties::{CodePointMapData, CodePointSetData, props};
 use read_fonts::TableProvider;
+use read_fonts::model::metrics::GlyphExtents as OutlineExtents;
+use read_fonts::tables::gdef::ClassDef;
+use read_fonts::tables::glyf::Glyph;
 
 use crate::analysis::ends_line;
 use crate::display_list::WritingDirection;
@@ -243,15 +247,21 @@ pub struct FeatureSetting {
 /// until the box that the matrix makes of its bounding box starts at the pen, as Core Text
 /// measures it, so a slanted mark can move further than its outline needs.
 ///
-/// Shaping cannot see which glyphs the font's `GPOS` or `kerx` table attaches, so it takes a
-/// mark that one of them moves to be attached, and a mark attached exactly where it would sit
-/// unattached keeps its place scaled by a. It also measures each attached mark from its base,
-/// where Core Text measures a mark attached to an unattached mark from that mark. In two more
-/// cases Core Text places slanted glyphs where shaping does not, as the checks record. In a font
-/// with neither table, such as Bodoni 72 or Helvetica Neue, it keeps the center of each mark's
-/// ink where it is in upright text. In a font that joins letters through cursive attachment, such
-/// as Noto Nastaliq Urdu, it scales every distance within a joined word by a + c, where shaping
-/// scales only what `GPOS` changes.
+/// Shaping cannot see which glyphs the font's `GPOS` or `kerx` table attaches, so it takes a mark
+/// that one of them moves to be attached. A mark that one of them attaches exactly where it would
+/// sit unattached counts as unattached and moves as such a mark does, where Core Text keeps it in
+/// place. Of 166,495 attachments of a mark from U+0300 to U+036F to a Latin, Greek or Cyrillic
+/// letter or a digit in 180 system fonts with a `GPOS` table, 90 are such, all in STIX Two Text and
+/// STIX Two Text Italic (macOS 27.0.1, 2026-12-19). It also measures each attached mark from its
+/// base, where Core Text measures a mark attached to an unattached mark from that mark. Shaping
+/// centers the slanted ink of a mark that neither table attaches where its upright ink would
+/// center, as Core Text draws the marks of Bodoni 72 and Helvetica Neue, which have neither table.
+/// In 3,635 cases of `b` and a mark in 281 system fonts at 17 points, the layout puts every glyph
+/// where Core Text does, under the run's text matrix, in 3,603 with a c of 0.25 and in as many with
+/// a c of −0.25, against 767 without this centering (macOS 27.0.1, 2026-12-19). In one more case
+/// Core Text places slanted glyphs where shaping does not, as the checks record. In a font that
+/// joins letters through cursive attachment, such as Noto Nastaliq Urdu, it scales every distance
+/// within a joined word by a + c, where shaping scales only what `GPOS` changes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FontMatrix {
     /// The factor that x contributes to the new x.
@@ -629,9 +639,11 @@ impl std::error::Error for Error {}
 ///
 /// Core Text keeps marks without a base in the order of the text, while shaping sorts them by
 /// combining class. Al Bayan thus forms no ligature of kasratan and shadda when sorting puts
-/// fathatan between them, and the kasratan moves where Core Text's ligature stays. Core Text also
-/// places each later mark of the cluster by rules of its own, centering U+0323 under U+0301 in
-/// Cochin but putting U+0301 after U+0323, while the layout moves those marks with the first.
+/// fathatan between them, and the kasratan moves where Core Text's ligature stays. Core Text and
+/// the layout stack the later marks of a left-to-right cluster on the first in the order of the
+/// text, as on a base. Before `a` in Cochin at 17 points, U+0301 and U+0323 raise the dot 8.54
+/// points to hang under the accent, and U+0323 and U+0301 lower the accent by as much to sit over
+/// the dot (macOS 27.0.1, 2026-12-19).
 ///
 /// The glyphs of `range` up to and including the cluster of a mark that starts it, after any
 /// characters that shaping hides, are always [unsafe to
@@ -841,7 +853,8 @@ pub(crate) fn shape_line(
         return appended;
     }
     if properties.direction == WritingDirection::LeftToRight
-        && !give_kerning_to_first_glyph(&instance.font, text, &mut glyphs[start..])
+        && !(give_kerning_to_first_glyph(&instance.font, text, &mut glyphs[start..])
+            && place_unattached_marks(instance, &input, &mut glyphs[start..]))
     {
         glyphs.truncate(start);
         return Err(Error::InvalidPointSize);
@@ -1019,15 +1032,11 @@ enum MarkAdvance {
 /// whose U+031B has an advance of 65,368 units, U+0300, U+031B and `a` make a line 16.57 points
 /// wide in Core Text (macOS 27.0.1, 2026-12-19).
 ///
-/// Each mark keeps the offset that HarfRust gives it. A mark that `GPOS` attaches after a mark
-/// whose advance changes therefore moves with the pen in a build where HarfRust gave the earlier
-/// mark an advance. No system font with a `morx` table showed that, because 78,888 shapings of
-/// marks gave the same positions in a debug and a release build (macOS 27.0.1, 2026-12-19). In a
-/// font without a `GPOS` table, the offsets matched Core Text in 3,821 of 3,977 cases of a mark
-/// after its base, which HarfRust's fallback positioning puts over the base, and in 1,986 of 1,993
-/// cases of a mark alone before its base. Core Text centers a mark over its base in a font with a
-/// `GPOS` table and stacks the later marks that start a range over the first, which the layout does
-/// not do yet.
+/// Each mark keeps the offset that HarfRust gives it here, and [`place_unattached_marks`] later
+/// moves the marks that the font does not attach. A mark that `GPOS` attaches after a mark whose
+/// advance changes therefore moves with the pen in a build where HarfRust gave the earlier mark an
+/// advance. No system font with a `morx` table showed that, because 78,888 shapings of marks gave
+/// the same positions in a debug and a release build (macOS 27.0.1, 2026-12-19).
 fn set_mark_advances(input: &Input<'_>, shaper: &ShaperFont<'_, '_>, buffer: &mut Buffer) {
     let tables = input.font.model().tables();
     if !(tables.morx().is_ok() || tables.mort().is_ok())
@@ -1411,6 +1420,27 @@ impl ClusterSources {
             None => (false, false),
         }
     }
+
+    /// Returns the character or the part of a decomposition that the glyph at `slot` stands for,
+    /// after a key that sorts the glyphs of the cluster in the order of the text. Returns `None`
+    /// for a glyph that stands for the parts that no other glyph stands for.
+    fn character(&self, slot: usize) -> Option<((usize, usize), char)> {
+        match *self.sources.get(slot)? {
+            Source::Part(part) => {
+                let part_of = &self.parts[part];
+                Some(((part_of.owner, part), part_of.character))
+            }
+            Source::Character(owner) => Some(((owner, 0), self.characters[owner].character)),
+            Source::Rest => None,
+        }
+    }
+
+    /// Returns the character at `owner`, the first index of a key that
+    /// [`ClusterSources::character`] gives, with the glyph that the font maps it to, or 0.
+    fn owner(&self, owner: usize) -> Option<(char, u32)> {
+        let owner = self.characters.get(owner)?;
+        Some((owner.character, owner.glyph))
+    }
 }
 
 /// Puts in `paired`, for each of `glyphs`, the index of an entry of `candidates` with the same
@@ -1714,6 +1744,536 @@ fn passes_kerning(character: char) -> bool {
         && !matches!(character, '\u{200C}' | '\u{200D}' | '\u{034F}' | '\u{FE0F}')
 }
 
+/// The scripts in which the layout moves the marks that the font does not attach, as
+/// [`place_unattached_marks`] and [`stack_leading_marks`] describe.
+///
+/// A script is here when Core Text moved such marks in every font that the layout was compared
+/// with in text of that script. Devanagari is not, because Core Text left the marks where Arial
+/// Unicode MS put them and moved them in Devanagari MT. Thai is not for the same reason, with Arial
+/// Unicode MS against Thonburi. Tibetan is not, because Core Text left them in Kailasa and Kokonor
+/// and moved them in Arial Unicode MS. In Bengali text in Arial Unicode MS and in Tamil text in
+/// Arial Unicode MS and Tamil Sangam MN, Core Text left them where the font put them (macOS 27.0.1,
+/// 2026-12-19).
+const MOVES_UNATTACHED_MARKS: [Script; 13] = [
+    Script::ARMENIAN,
+    Script::CHEROKEE,
+    Script::COMMON,
+    Script::CYRILLIC,
+    Script::ETHIOPIC,
+    Script::GEORGIAN,
+    Script::GREEK,
+    Script::HAN,
+    Script::HANGUL,
+    Script::HIRAGANA,
+    Script::INHERITED,
+    Script::KATAKANA,
+    Script::LATIN,
+];
+
+/// Moves each nonspacing mark of `glyphs`, which shaping gave the left-to-right range of `input`,
+/// that the font does not attach to its base to where Core Text draws it, and returns false when an
+/// offset stops being finite.
+///
+/// Core Text stacks such marks on the cluster's first glyph in the order of the text, each by the
+/// rule of its combining class that [`MarkStack::place`] gives, and centers them over that glyph's
+/// advance. Over a base without ink, such as a space, the first mark centers but stays on the
+/// baseline, and the marks after it stack on its ink. A cluster that starts with a mark or with a
+/// character that shaping hides keeps its marks where shaping put them, apart from those that
+/// [`stack_leading_marks`] stacks after a mark that starts a line. So does a cluster that holds
+/// glyph 0, which stands for a character that the font lacks, as [`place_leading_mark`] leaves it.
+///
+/// A mark counts as attached when the font has a `GPOS` or a `kerx` table and shaping gave the
+/// mark's glyph an offset, and Core Text then leaves every mark of the cluster where the font puts
+/// it. Any other mark counts as unattached, also one that HarfRust's fallback positioning placed a
+/// 16th of an em from its base in a font without either table. The stack stops at a mark of a
+/// class that the layout does not place, at a mark with an advance, and at a mark whose glyph the
+/// font's `GDEF` table classes as a base and gives no advance, as STIX Two Math and Verdana do
+/// with their combining marks. In a font without either table, Core Text draws a mark whose glyph `GDEF` classes as
+/// a base with the glyph's advance, as Georgia draws its combining grave. That glyph is the one
+/// that the font maps the mark to, so U+0344 takes no advance in Georgia, which classes its glyph
+/// for U+0344 as no base, though shaping draws it as the glyphs of U+0308 and U+0301. The acute
+/// that shaping takes from the decomposition of Á before U+0323 takes none either, because Core
+/// Text draws it as part of the letter.
+///
+/// In 3,635 cases of `b` and a mark in 281 system fonts, the layout puts every glyph where Core
+/// Text does in 3,603, against 1,006 without these moves. In 7,591 cases of `b` or `x` and two
+/// marks in 254 fonts, it does in 7,371, against 695 (macOS 27.0.1, 2026-12-19).
+fn place_unattached_marks(
+    instance: &FontInstance,
+    input: &Input<'_>,
+    glyphs: &mut [ShapedGlyph],
+) -> bool {
+    if !MOVES_UNATTACHED_MARKS.contains(&input.script)
+        || !glyphs
+            .windows(2)
+            .any(|pair| pair[0].cluster == pair[1].cluster)
+    {
+        return true;
+    }
+    let marks = MarkFont::of(instance);
+    let mut sources = ClusterSources::default();
+    let mut finite = true;
+    let mut pen = 0.0;
+    let mut start = 0;
+    while start < glyphs.len() {
+        let end = (start + 1..glyphs.len())
+            .find(|&end| glyphs[end].cluster != glyphs[start].cluster)
+            .unwrap_or(glyphs.len());
+        let from = usize::try_from(glyphs[start].cluster).unwrap_or(usize::MAX);
+        let to = glyphs.get(end).map_or(input.range.end, |next| {
+            usize::try_from(next.cluster).unwrap_or(usize::MAX)
+        });
+        let source = input.text.get(from..to).unwrap_or_default();
+        let base = end - start > 1
+            && source
+                .chars()
+                .next()
+                .is_some_and(|first| !is_mark(first) && !shaping_hides(first));
+        let missing = glyphs[start..end].iter().any(|glyph| glyph.id == 0);
+        if base && !missing && source.chars().any(may_stand_for_mark) {
+            let cluster = &mut glyphs[start..end];
+            let ids = cluster.iter().map(|glyph| u32::from(glyph.id));
+            sources.read(&instance.font, (source, from), ids, None);
+            finite &= marks.place_on_base(&sources, cluster, pen);
+        }
+        pen += glyphs[start..end]
+            .iter()
+            .map(|glyph| glyph.x_advance)
+            .sum::<f64>();
+        start = end;
+    }
+    finite
+}
+
+/// Stacks the marks of `cluster`, the glyphs of a range's first cluster in the order that Core
+/// Text draws them, on the mark that starts the line, whose glyph is at `index`, after
+/// [`place_leading_mark`] moved the cluster. `source` is the cluster's text in `script`, `stacked`
+/// tells which glyphs Core Text stacks on that mark, and `shaped` holds the glyphs as shaping gave
+/// them.
+///
+/// Core Text stacks each such mark that the font does not attach on the ink of the mark that starts
+/// the line, in the order of the text, as [`place_unattached_marks`] stacks marks on a base. It
+/// centers the mark over the cluster's advance without the advances that shaping gave the glyphs
+/// that it does not stack, or over the ink of the first mark when that leaves no advance. The marks
+/// of a cluster that [`stack_later_glyphs`] holds back for a decomposition stay where shaping put
+/// them. In 14,688 cases of two marks and `a` in 254 system fonts, the layout puts every glyph
+/// where Core Text does in 14,388, against 780 without these moves (macOS 27.0.1, 2026-12-19).
+fn stack_leading_marks(
+    instance: &FontInstance,
+    cluster: &mut [ShapedGlyph],
+    source: &str,
+    script: Script,
+    index: usize,
+    stacked: &[bool],
+    shaped: &[ShapedGlyph],
+) {
+    if !MOVES_UNATTACHED_MARKS.contains(&script) {
+        return;
+    }
+    let marks = MarkFont::of(instance);
+    let stacks = |slot: usize| slot == index || stacked[slot];
+    if (0..cluster.len()).any(|slot| stacks(slot) && marks.is_attached(&shaped[slot])) {
+        return;
+    }
+    let mut sources = ClusterSources::default();
+    let ids = cluster.iter().map(|glyph| u32::from(glyph.id));
+    sources.read(&instance.font, (source, 0), ids, None);
+    let mut later: Vec<((usize, usize), usize, char)> = (0..cluster.len())
+        .filter(|&slot| slot != index && stacked[slot])
+        .filter_map(|slot| {
+            let (key, character) = sources.character(slot)?;
+            Some((key, slot, character))
+        })
+        .collect();
+    later.sort_unstable_by_key(|&(key, ..)| key);
+    let Some(base) = marks.ink(cluster[index].id) else {
+        return;
+    };
+    let pens = pens(cluster, 0.0);
+    let base = base.moved(
+        pens[index] + f64::from(cluster[index].x_offset),
+        cluster[index].y_offset,
+    );
+    let unstacked: f64 = (0..cluster.len())
+        .filter(|&slot| !stacks(slot))
+        .map(|slot| shaped[slot].x_advance)
+        .sum();
+    let width = cluster.iter().map(|glyph| glyph.x_advance).sum::<f64>() - unstacked;
+    let span = if width > 0.0 {
+        (0.0, width)
+    } else {
+        (base.left, base.right)
+    };
+    let mut stack = marks.stack(span, Some(base));
+    for (_, slot, character) in later {
+        let Some(placement) = mark_placement(character) else {
+            break;
+        };
+        if shaped[slot].x_advance != 0.0 {
+            break;
+        }
+        if let Some(ink) = marks.ink(cluster[slot].id) {
+            let (x, y) = stack.place(ink, placement, pens[slot]);
+            cluster[slot].x_offset = narrow(x);
+            cluster[slot].y_offset = narrow(y);
+        }
+    }
+}
+
+/// Returns where the pen is at each glyph of `glyphs`, from `pen` at the first.
+fn pens(glyphs: &[ShapedGlyph], pen: f64) -> Vec<f64> {
+    glyphs
+        .iter()
+        .scan(pen, |pen, glyph| {
+            let at = *pen;
+            *pen += glyph.x_advance;
+            Some(at)
+        })
+        .collect()
+}
+
+/// How Core Text places a nonspacing mark that the font does not attach, by its combining class,
+/// as [`MarkStack::place`] gives it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MarkPlacement {
+    Above,
+    AboveRight,
+    AttachedAboveRight,
+    DoubleAbove,
+    Below,
+    AttachedBelow,
+    DoubleBelow,
+    Overlay,
+    Enclosing,
+}
+
+/// Returns how Core Text places `character` when the font does not attach it, or `None` for a
+/// character that the layout leaves where shaping puts it. That holds for a character that is not a
+/// mark, for a spacing mark, and for a nonspacing mark of another combining class, such as the
+/// classes of single scripts, below 200.
+///
+/// The classes Below and Iota Subscript share a rule, and an enclosing mark has a rule of its own.
+fn mark_placement(character: char) -> Option<MarkPlacement> {
+    if CodePointMapData::<GeneralCategory>::new().get(character) == GeneralCategory::EnclosingMark {
+        return Some(MarkPlacement::Enclosing);
+    }
+    if !is_nonspacing_mark(character) {
+        return None;
+    }
+    let class = CodePointMapData::<CanonicalCombiningClass>::new().get(character);
+    [
+        (CanonicalCombiningClass::Above, MarkPlacement::Above),
+        (
+            CanonicalCombiningClass::AboveRight,
+            MarkPlacement::AboveRight,
+        ),
+        (
+            CanonicalCombiningClass::AttachedAboveRight,
+            MarkPlacement::AttachedAboveRight,
+        ),
+        (
+            CanonicalCombiningClass::DoubleAbove,
+            MarkPlacement::DoubleAbove,
+        ),
+        (CanonicalCombiningClass::Below, MarkPlacement::Below),
+        (CanonicalCombiningClass::IotaSubscript, MarkPlacement::Below),
+        (
+            CanonicalCombiningClass::AttachedBelow,
+            MarkPlacement::AttachedBelow,
+        ),
+        (
+            CanonicalCombiningClass::DoubleBelow,
+            MarkPlacement::DoubleBelow,
+        ),
+        (CanonicalCombiningClass::Overlay, MarkPlacement::Overlay),
+    ]
+    .into_iter()
+    .find(|&(placed, _)| placed == class)
+    .map(|(_, placement)| placement)
+}
+
+/// What placing the marks that a font does not attach reads from the font.
+struct MarkFont<'a> {
+    instance: &'a FontInstance,
+    /// Points to a font unit.
+    scale: f64,
+    /// Whether the font has a `GPOS` or a `kerx` table, either of which can attach a mark.
+    attaches: bool,
+    classes: Option<ClassDef<'a>>,
+    /// The x-height and the cap height of the font in points, read once a mark needs them.
+    heights: OnceCell<(f64, f64)>,
+}
+
+impl<'a> MarkFont<'a> {
+    fn of(instance: &'a FontInstance) -> Self {
+        let tables = instance.font.model().tables();
+        Self {
+            instance,
+            scale: instance.drawn_size() / f64::from(instance.font.model().units_per_em().max(1)),
+            attaches: tables.gpos().is_ok() || tables.kerx().is_ok(),
+            classes: instance.font.glyph_classes(),
+            heights: OnceCell::new(),
+        }
+    }
+
+    /// Returns the ink of `glyph` from its origin, or `None` when it draws none.
+    fn ink(&self, glyph: u16) -> Option<Ink> {
+        Ink::of(self.instance, glyph, self.scale)
+    }
+
+    /// Returns whether the font's `GDEF` table classes `glyph` as a base.
+    fn is_base(&self, glyph: u16) -> bool {
+        self.classes
+            .as_ref()
+            .is_some_and(|classes| classes.get(GlyphId::from(glyph)) == 1)
+    }
+
+    /// Returns the advance of `glyph` in points from the font's `hmtx` table, scaled by the `a`
+    /// of the font's matrix.
+    fn advance(&self, glyph: u16) -> f64 {
+        let advance = self
+            .instance
+            .font
+            .model()
+            .glyph_metrics()
+            .h_advance(GlyphId::from(glyph));
+        f64::from(advance) * self.scale * f64::from(self.instance.matrix.a)
+    }
+
+    /// Returns whether the font attached `glyph`, which it can only do with a `GPOS` or a `kerx`
+    /// table, so that shaping gave the glyph an offset.
+    fn is_attached(&self, glyph: &ShapedGlyph) -> bool {
+        self.attaches && (glyph.x_offset != 0.0 || glyph.y_offset != 0.0)
+    }
+
+    /// Returns the stack on `base`, the ink of a base or `None` for a base that draws none, with
+    /// `span` as the box that marks center over.
+    fn stack(&self, span: (f64, f64), base: Option<Ink>) -> MarkStack {
+        let heights = *self.heights.get_or_init(|| {
+            let font = &self.instance.font;
+            let d = f64::from(self.instance.matrix.d);
+            (
+                d * font.x_height() * self.scale,
+                d * font.cap_height() * self.scale,
+            )
+        });
+        let ink = base.unwrap_or(Ink {
+            left: span.0,
+            right: span.1,
+            bottom: 0.0,
+            top: 0.0,
+        });
+        MarkStack {
+            span,
+            base: ink,
+            top: ink.top,
+            bottom: ink.bottom,
+            empty: base.is_none(),
+            heights,
+        }
+    }
+
+    /// Places the marks of `cluster`, a cluster whose glyphs `sources` has read and whose pen is at
+    /// `pen`, as [`place_unattached_marks`] describes, and returns false when an offset stops being
+    /// finite.
+    fn place_on_base(
+        &self,
+        sources: &ClusterSources,
+        cluster: &mut [ShapedGlyph],
+        pen: f64,
+    ) -> bool {
+        let first = cluster[0];
+        let Some(mut later) = (1..cluster.len())
+            .map(|slot| {
+                let (key, character) = sources.character(slot)?;
+                Some((key, slot, character))
+            })
+            .collect::<Option<Vec<_>>>()
+        else {
+            return true;
+        };
+        if later
+            .iter()
+            .any(|&(_, slot, _)| self.is_attached(&cluster[slot]))
+        {
+            return true;
+        }
+        later.sort_unstable_by_key(|&(key, ..)| key);
+        if !self.attaches {
+            for &((owner, _), slot, _) in &later {
+                let Some((character, glyph)) = sources.owner(owner) else {
+                    continue;
+                };
+                let drawn = u16::try_from(glyph)
+                    .ok()
+                    .filter(|&glyph| glyph != 0)
+                    .unwrap_or(cluster[slot].id);
+                if is_nonspacing_mark(character) && self.is_base(drawn) {
+                    cluster[slot].x_advance = self.advance(cluster[slot].id);
+                    cluster[slot].x_offset = 0.0;
+                    cluster[slot].y_offset = 0.0;
+                }
+            }
+        }
+        let pens = pens(cluster, pen);
+        let origin = pen + f64::from(first.x_offset);
+        let base = self
+            .ink(first.id)
+            .map(|ink| ink.moved(origin, first.y_offset));
+        let mut stack = self.stack((origin, origin + self.advance(first.id)), base);
+        for (_, slot, character) in later {
+            let glyph = cluster[slot];
+            let Some(placement) = mark_placement(character) else {
+                break;
+            };
+            if glyph.x_advance != 0.0 || self.is_base(glyph.id) && self.advance(glyph.id) == 0.0 {
+                break;
+            }
+            if let Some(ink) = self.ink(glyph.id) {
+                let (x, y) = stack.place(ink, placement, pens[slot]);
+                cluster[slot].x_offset = narrow(x);
+                cluster[slot].y_offset = narrow(y);
+            }
+        }
+        cluster.iter().all(|glyph| {
+            narrow(glyph.x_advance).is_finite()
+                && glyph.x_offset.is_finite()
+                && glyph.y_offset.is_finite()
+        })
+    }
+}
+
+/// The box around the ink of a glyph in points, as Core Text draws the glyph under the font's
+/// matrix, from the glyph's origin or from the start of the range and the baseline.
+#[derive(Clone, Copy)]
+struct Ink {
+    left: f64,
+    right: f64,
+    bottom: f64,
+    top: f64,
+}
+
+impl Ink {
+    /// Returns the ink of `glyph` from its origin, with `scale` points to a font unit, or `None`
+    /// when the glyph draws no ink. Under the font's matrix, the ink is the box around the four
+    /// corners of the glyph's bounding box after the matrix, as [`overhang`] measures it.
+    fn of(instance: &FontInstance, glyph: u16, scale: f64) -> Option<Self> {
+        let extents = drawn_extents(&instance.font, glyph)?;
+        let FontMatrix { a, c, d, .. } = instance.matrix;
+        let (a, c, d) = (f64::from(a), f64::from(c), f64::from(d));
+        let top = f64::from(extents.y_bearing);
+        let bottom = top - f64::from(extents.height);
+        let left = f64::from(extents.x_bearing);
+        let right = left + f64::from(extents.width);
+        Some(Self {
+            left: a.mul_add(left, (c * bottom).min(c * top)) * scale,
+            right: a.mul_add(right, (c * bottom).max(c * top)) * scale,
+            bottom: d * bottom * scale,
+            top: d * top * scale,
+        })
+    }
+
+    /// Returns this ink with its origin at `x` along the baseline and `y` above it.
+    fn moved(self, x: f64, y: f32) -> Self {
+        let y = f64::from(y);
+        Self {
+            left: self.left + x,
+            right: self.right + x,
+            bottom: self.bottom + y,
+            top: self.top + y,
+        }
+    }
+
+    fn center(&self) -> f64 {
+        f64::midpoint(self.left, self.right)
+    }
+
+    fn middle(&self) -> f64 {
+        f64::midpoint(self.bottom, self.top)
+    }
+}
+
+/// The ink of a base and of the marks that Core Text has stacked on it so far, in points from the
+/// start of the range and the baseline.
+struct MarkStack {
+    /// The left and right ends of the box that marks center over, which is the base's advance or
+    /// the ink of a base that has no box of its own.
+    span: (f64, f64),
+    /// The ink of the base, or its box for a base that draws no ink.
+    base: Ink,
+    top: f64,
+    bottom: f64,
+    /// Whether no ink is stacked yet, because the base draws none.
+    empty: bool,
+    /// The x-height and the cap height of the font in points.
+    heights: (f64, f64),
+}
+
+impl MarkStack {
+    /// Returns the offsets that put a mark whose glyph draws `ink` from its origin, at `pen`, where
+    /// Core Text draws it by `placement`, and stacks its ink.
+    ///
+    /// A mark of the class Above centers its ink over the box and goes above the ink so far by a
+    /// gap, and one of the class Below goes below it by that gap. The gap is an eighth of the cap
+    /// height when the top of the ink so far reaches the cap height, and a fifth of the x-height
+    /// otherwise, from the top even for a mark below. A mark of the class Attached Below touches
+    /// the ink below it, and the classes Double Above and Double Below center the ink over the
+    /// right end of the box instead. The classes Above Right and Attached Above Right put the right
+    /// end of the ink at the right end of the base's ink, above the ink so far by the gap or
+    /// touching it. An overlay centers its ink over the box and at half the cap height, and the
+    /// marks after it stack on its ink too. An enclosing mark centers its ink on the base's ink.
+    /// Under a slanted matrix, the slanted ink is what centers.
+    fn place(&mut self, ink: Ink, placement: MarkPlacement, pen: f64) -> (f64, f64) {
+        let (x_height, cap_height) = self.heights;
+        let gap = if self.top >= cap_height {
+            cap_height / 8.0
+        } else {
+            x_height / 5.0
+        };
+        let y = match placement {
+            _ if self.empty => 0.0,
+            MarkPlacement::Above | MarkPlacement::AboveRight | MarkPlacement::DoubleAbove => {
+                self.top + gap - ink.bottom
+            }
+            MarkPlacement::AttachedAboveRight => self.top - ink.bottom,
+            MarkPlacement::Below | MarkPlacement::DoubleBelow => self.bottom - gap - ink.top,
+            MarkPlacement::AttachedBelow => self.bottom - ink.top,
+            MarkPlacement::Overlay => cap_height / 2.0 - ink.middle(),
+            MarkPlacement::Enclosing => self.base.middle() - ink.middle(),
+        };
+        match placement {
+            _ if self.empty => {
+                (self.top, self.bottom) = (y + ink.top, y + ink.bottom);
+                self.empty = false;
+            }
+            MarkPlacement::Above
+            | MarkPlacement::AboveRight
+            | MarkPlacement::AttachedAboveRight
+            | MarkPlacement::DoubleAbove => self.top = y + ink.top,
+            MarkPlacement::Below | MarkPlacement::AttachedBelow | MarkPlacement::DoubleBelow => {
+                self.bottom = y + ink.bottom;
+            }
+            MarkPlacement::Overlay => {
+                self.top = self.top.max(y + ink.top);
+                self.bottom = self.bottom.min(y + ink.bottom);
+            }
+            MarkPlacement::Enclosing => {}
+        }
+        let x = match placement {
+            MarkPlacement::Above
+            | MarkPlacement::Below
+            | MarkPlacement::AttachedBelow
+            | MarkPlacement::Overlay => f64::midpoint(self.span.0, self.span.1) - ink.center(),
+            MarkPlacement::DoubleAbove | MarkPlacement::DoubleBelow => self.span.1 - ink.center(),
+            MarkPlacement::AboveRight | MarkPlacement::AttachedAboveRight => {
+                self.base.right - ink.right
+            }
+            MarkPlacement::Enclosing => self.base.center() - ink.center(),
+        };
+        (x - pen, y)
+    }
+}
+
 /// Whether the layout keeps a mark that starts a line in place when `font` shapes the mark in
 /// `direction` with text of `script` after it.
 ///
@@ -1823,10 +2383,11 @@ fn mark_leading_cluster(
             shapes_right_to_left(script, direction, shaped),
         );
     }
-    if cluster
-        .iter()
-        .any(|glyph| !(narrow(glyph.x_advance).is_finite() && glyph.x_offset.is_finite()))
-    {
+    if cluster.iter().any(|glyph| {
+        !(narrow(glyph.x_advance).is_finite()
+            && glyph.x_offset.is_finite()
+            && glyph.y_offset.is_finite())
+    }) {
         return Err(Error::InvalidPointSize);
     }
     Ok(())
@@ -2385,7 +2946,7 @@ fn is_visible(font: &Font, character: char) -> bool {
 /// shaping draws for U+0340. That grave accent keeps its offset when the glyph of the mark moves
 /// right to keep its ink in the line, so it is at 9.78 points under a font matrix whose `c` is
 /// -0.25, as in Core Text. In Helvetica Neue Medium the acute accent stacks, and U+0340, U+0301 and
-/// `a` draw it at 0.5 points, near the 1.0 of Core Text, as do U+0340, U+034F, U+0301 and `a`.
+/// `a` draw it at 0.99 points, where Core Text draws it. So do U+0340, U+034F, U+0301 and `a`.
 /// Times New Roman gives the decomposition no advance, and the acute accent of U+0340, U+0301 and
 /// `a` keeps its offset to 3.5 points, near the 3.3 of Core Text.
 ///
@@ -2493,20 +3054,19 @@ fn place_leading_mark(
     .then(|| drop_decomposed_advances(cluster, &nominal, hidden, reversed))
     .flatten();
     let measured = overhang(instance, ink, slant);
-    let stacked = measured.map(|_| {
-        stacked_glyphs(
-            &instance.font,
-            cluster,
-            source,
-            &nominal,
-            hidden,
-            index,
-            reversed,
-        )
-    });
-    let (after, held) = stacked.as_ref().map_or((0.0, None), |stacked| {
+    let stacked = stacked_glyphs(
+        &instance.font,
+        cluster,
+        source,
+        &nominal,
+        hidden,
+        index,
+        reversed,
+    );
+    let shaped = cluster.to_vec();
+    let (after, held) = measured.map_or((0.0, None), |_| {
         let placeholder = instance.font.glyph(' ');
-        stack_later_glyphs(cluster, stacked, index, (decomposed_end, placeholder))
+        stack_later_glyphs(cluster, &stacked, index, (decomposed_end, placeholder))
     });
     let pen: f64 = cluster[..index].iter().map(|glyph| glyph.x_advance).sum();
     if let Some(drawn) = overhang(instance, id, slant) {
@@ -2516,9 +3076,12 @@ fn place_leading_mark(
             glyph.x_offset += shift;
         }
     }
-    if let (Some(measured), Some(stacked)) = (measured, stacked) {
+    if let Some(measured) = measured {
         let preceding = preceding_advance(cluster, index, (&nominal, hidden), &stacked);
         widen(cluster, (f64::from(measured) - preceding, after), held);
+    }
+    if direction == WritingDirection::LeftToRight && held.is_none() {
+        stack_leading_marks(instance, cluster, source, script, index, &stacked, &shaped);
     }
 }
 
@@ -2693,8 +3256,8 @@ fn composes(source: &str, hidden: usize) -> bool {
 /// the spacing mark U+0F7F after it too (macOS 27.0.1, 2026-12-18). Cochin's `hmtx` table gives
 /// the cedilla an advance, so U+0323, U+0327 and `g` keep the order of shaping, with the cedilla
 /// first. Cochin has a `morx` table, so both marks have no advance, as [`set_mark_advances`] gives
-/// them, and both draw at 4.96 points, where Core Text draws the cedilla at 0.48 (macOS 27.0.1,
-/// 2026-12-19).
+/// them. [`stack_leading_marks`] then puts the cedilla below the dot at 0.48 points, where Core
+/// Text draws it (macOS 27.0.1, 2026-12-19).
 fn follow_text_order(
     cluster: &mut [ShapedGlyph],
     source: &str,
@@ -3345,38 +3908,50 @@ fn is_stacked(character: char) -> bool {
 ///
 /// Under the instance's matrix, the ink is the box around the four corners of the glyph's bounding
 /// box after the matrix, as `CTFontGetBoundingRectsForGlyphs` gives it, not the bounds of the
-/// transformed outline.
-///
-/// read-fonts moves a TrueType outline so that it starts at the side bearing in `hmtx`, as
-/// HarfBuzz does, while Core Text draws the outline's points where they are. In Skia on macOS
-/// 27.0.1 (2026-12-17), the side bearing of the acute accent is 901 units left of its origin, and
-/// its outline starts 241 units right of it.
+/// transformed outline. The box is where [`drawn_extents`] puts it.
 fn overhang(instance: &FontInstance, glyph: u16, slant: f32) -> Option<f32> {
-    let model = instance.font.model();
+    let extents = drawn_extents(&instance.font, glyph)?;
+    let a = instance.matrix.a;
+    let bottom = extents.y_bearing - extents.height;
+    let left = a.mul_add(
+        extents.x_bearing,
+        (slant * bottom).min(slant * extents.y_bearing),
+    );
+    let scale =
+        narrow(instance.drawn_size()) / f32::from(instance.font.model().units_per_em().max(1));
+    Some(-left * scale).filter(|&overhang| overhang > 0.0)
+}
+
+/// Returns the extents of `glyph` in font units where Core Text draws its ink, or `None` when the
+/// glyph has no width.
+///
+/// Core Text moves a TrueType outline so that it starts at the side bearing in `hmtx`, as
+/// read-fonts and HarfBuzz do, but it draws the points of a composite glyph in a font with a `gvar`
+/// table where they are. In Skia on macOS 27.0.1 (2026-12-17), the side bearing of the acute accent
+/// is 901 units left of its origin, and its outline starts 241 units right of it. Of 883 glyphs in
+/// 26 system fonts whose outline starts 2 or more units from their side bearing, Core Text drew the
+/// 14 composite glyphs of Skia where their points are and the other 869 from their side bearing,
+/// among them the glyph of U+0338 in Hoefler Text (macOS 27.0.1, 2026-12-19).
+fn drawn_extents(font: &Font, glyph: u16) -> Option<OutlineExtents<f32>> {
     let id = GlyphId::from(glyph);
-    let extents = instance
-        .font
-        .extents(glyph)
-        .filter(|extents| extents.width > 0.0)?;
-    let tables = model.tables();
-    let moved = tables
+    let mut extents = font.extents(glyph).filter(|extents| extents.width > 0.0)?;
+    let tables = font.model().tables();
+    if tables.gvar().is_err() {
+        return Some(extents);
+    }
+    extents.x_bearing += tables
         .glyf()
         .ok()
         .zip(tables.loca(None).ok())
         .zip(tables.hmtx().ok())
         .and_then(|((glyf, loca), hmtx)| {
-            let outline = loca.get_glyf(id, &glyf).ok().flatten()?;
+            let Glyph::Composite(outline) = loca.get_glyf(id, &glyf).ok().flatten()? else {
+                return None;
+            };
             Some(f32::from(outline.x_min()) - f32::from(hmtx.side_bearing(id)?))
         })
         .unwrap_or(0.0);
-    let a = instance.matrix.a;
-    let bottom = extents.y_bearing - extents.height;
-    let left = a.mul_add(
-        extents.x_bearing + moved,
-        (slant * bottom).min(slant * extents.y_bearing),
-    );
-    let scale = narrow(instance.drawn_size()) / f32::from(model.units_per_em().max(1));
-    Some(-left * scale).filter(|&overhang| overhang > 0.0)
+    Some(extents)
 }
 
 /// Returns the glyphs that shaping starts from for each character of `source`, the text of a
