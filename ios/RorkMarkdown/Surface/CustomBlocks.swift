@@ -108,15 +108,6 @@ struct CustomBlock {
         }
     }
 
-    /// Whether the block shows a UIKit view, which takes its traits from the view hierarchy rather
-    /// than from an environment that the reply holds.
-    var showsUIKitView: Bool {
-        if case .uiKit = content {
-            return true
-        }
-        return false
-    }
-
     /// The view that a host shows, or `nil` while the code of a closed block is being joined.
     var hostedContent: CustomBlockContent? {
         switch content {

@@ -22,10 +22,6 @@ final class CustomBlockHost {
     /// The size that ``layoutIfNeeded(at:)`` last laid the view out at, or `nil` if it has not.
     private(set) var laidOutSize: CGSize?
 
-    /// The environment that a SwiftUI view reads, or `nil` if the view reads only what the hosting
-    /// controller gets from its traits.
-    private(set) var environment: RendererEnvironment?
-
     private let controller: UIHostingController<AnyView>?
     private let root: AnyView?
     private let renderer: CodeBlockRenderer?
@@ -50,13 +46,12 @@ final class CustomBlockHost {
     ///   - serial: The serial of the content.
     ///   - environment: The environment that a SwiftUI view reads, or `nil` to give it only what
     ///     the hosting controller gets from its traits.
-    init(content: CustomBlockContent, serial: UInt64, environment: RendererEnvironment?) {
+    init(content: CustomBlockContent, serial: UInt64, environment: EnvironmentValues?) {
         self.serial = serial
-        self.environment = environment
         switch content {
         case .swiftUI(let root):
             let controller = UIHostingController(
-                rootView: Self.rootView(root, environment: environment?.values)
+                rootView: Self.rootView(root, environment: environment)
             )
             controller.sizingOptions = []
             controller.safeAreaRegions = []
@@ -74,12 +69,11 @@ final class CustomBlockHost {
     }
 
     /// Gives a SwiftUI view a new environment.
-    func setEnvironment(_ environment: RendererEnvironment) {
-        self.environment = environment
+    func setEnvironment(_ environment: EnvironmentValues) {
         guard let controller, let root else {
             return
         }
-        controller.rootView = Self.rootView(root, environment: environment.values)
+        controller.rootView = Self.rootView(root, environment: environment)
     }
 
     private static func rootView(_ root: AnyView, environment: EnvironmentValues?) -> AnyView {
@@ -182,20 +176,5 @@ final class CustomBlockHost {
             renderer.append(added, to: view)
         }
         return true
-    }
-}
-
-/// The SwiftUI environment that a view showing a reply gives the views of renderers.
-///
-/// A view that shows a reply tells by identity whether a host has this environment.
-final class RendererEnvironment {
-    /// The values that the views read.
-    let values: EnvironmentValues
-
-    /// Wraps the values of an environment.
-    ///
-    /// - Parameter values: The values that the views read.
-    init(_ values: EnvironmentValues) {
-        self.values = values
     }
 }

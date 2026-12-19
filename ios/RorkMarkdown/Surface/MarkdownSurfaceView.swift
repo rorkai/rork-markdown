@@ -66,7 +66,6 @@ package final class MarkdownSurfaceView: UIView {
             cancelStripWait()
             removeAllLayers()
             forgetCodeBlocks()
-            earlierStyleEnvironment = nil
             pendingScroll = .none
             clearSelection()
             replyDidChange(anchorShift: 0)
@@ -410,14 +409,10 @@ package final class MarkdownSurfaceView: UIView {
     /// The environment that the SwiftUI views of renderers read.
     ///
     /// If it is `nil`, the views read only what their hosting controllers get from traits.
-    private var rendererEnvironment: RendererEnvironment?
+    private var rendererEnvironment: EnvironmentValues?
 
     /// Whether ``rendererEnvironment`` changed since the views of renderers that exist got it.
     private var hasEnvironmentToShow = false
-
-    /// The environment that the SwiftUI views of renderers had before the reply took its latest
-    /// style, or `nil` if the view showed no layout of the reply before that style.
-    private var earlierStyleEnvironment: RendererEnvironment?
 
     /// The queue that draws the tiles near the visible area and makes and measures the views of
     /// renderers there, in the main thread's spare time.
@@ -1333,8 +1328,7 @@ package final class MarkdownSurfaceView: UIView {
     /// Shows the reply's latest layout near the visible area.
     ///
     /// The pass first gives the views of renderers the environment that
-    /// ``setRendererEnvironment(_:)`` set last, or the environment from before the reply's latest
-    /// style to a view that keeps an earlier style, so that it measures them in that environment.
+    /// ``setRendererEnvironment(_:)`` set last, so that it measures them in that environment.
     /// After a reset, the code cards drop their scroll offsets and check marks in this pass,
     /// when they start to show the new blocks. Their copy buttons copy again only from then on.
     private func updateTiles() {
@@ -2304,45 +2298,23 @@ package final class MarkdownSurfaceView: UIView {
     /// makes nor measures a view, and while the view waits for the strips of a change, the views
     /// keep the environment they have, such as its color scheme.
     ///
-    /// A SwiftUI view that keeps an earlier style of the reply keeps the environment it had before
-    /// that style, so that it keeps the size that the reply measured, and a view made again
-    /// during the wait gets that environment too. If this view showed no layout of the reply
-    /// before its latest style, as when it is new, the reply gives those views the latest style at
-    /// once and they get the new environment.
-    ///
     /// - Parameter environment: The environment that the views read.
     package func setRendererEnvironment(_ environment: EnvironmentValues) {
-        rendererEnvironment = RendererEnvironment(environment)
+        rendererEnvironment = environment
         hasEnvironmentToShow = true
         setNeedsLayout()
     }
 
-    /// Gives each SwiftUI view of a renderer that exists the environment of its style.
+    /// Gives the SwiftUI views of renderers that exist the environment that
+    /// ``setRendererEnvironment(_:)`` set last.
     private func showRendererEnvironment() {
-        guard let rendererEnvironment else {
+        guard hasEnvironmentToShow, let rendererEnvironment else {
             return
         }
         hasEnvironmentToShow = false
-        if reply?.customBlocksAwaitStyle == true {
-            if earlierStyleEnvironment == nil {
-                reply?.showLatestStyleInCustomBlocks()
-            }
-        } else {
-            earlierStyleEnvironment = rendererEnvironment
+        for host in customHosts.values {
+            host.setEnvironment(rendererEnvironment)
         }
-        for (id, host) in customHosts {
-            if let environment = environment(forCustomBlock: id), host.environment !== environment {
-                host.setEnvironment(environment)
-            }
-        }
-    }
-
-    /// Returns the environment that the SwiftUI view of a block reads in the style it has.
-    private func environment(forCustomBlock id: UInt64) -> RendererEnvironment? {
-        guard reply?.keepsEarlierStyle(customBlock: id) == true, let earlierStyleEnvironment else {
-            return rendererEnvironment
-        }
-        return earlierStyleEnvironment
     }
 
     /// Returns whether a selection can start at a point.
@@ -2367,7 +2339,7 @@ package final class MarkdownSurfaceView: UIView {
         let host = CustomBlockHost(
             content: block.content,
             serial: block.serial,
-            environment: environment(forCustomBlock: block.id)
+            environment: rendererEnvironment
         )
         host.view.isHidden = true
         codeContainer.addSubview(host.view)
@@ -3275,9 +3247,8 @@ extension MarkdownSurfaceView: SpareTimeWork {
     ///
     /// The view takes no step while it waits for strips, so that no view of the layout it shows
     /// is replaced. It takes none while the views wait for the environment that
-    /// ``setRendererEnvironment(_:)`` set last either, and it measures no view that lacks the
-    /// environment of its style, so that no view is measured in an environment it is about to
-    /// lose.
+    /// ``setRendererEnvironment(_:)`` set last either, so that no view is measured in the
+    /// environment it is about to lose.
     func doNextPiece() {
         guard stripWaitStart == nil, !hasEnvironmentToShow else {
             return
@@ -3294,10 +3265,6 @@ extension MarkdownSurfaceView: SpareTimeWork {
             if block.isShown {
                 setNeedsLayout()
             }
-            return
-        }
-        guard host.environment === environment(forCustomBlock: block.id) else {
-            setNeedsLayout()
             return
         }
         guard let height = block.heightAhead else {
