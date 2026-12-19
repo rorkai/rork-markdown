@@ -21,7 +21,9 @@ use rork_markdown_math::{
 
 use self::stretch::Fit;
 use super::boxes::{MathBox, PlacedGlyph};
-use super::{Error, FormulaLayout, GlyphFont, MathFont, MathGlyph, MathSize, TextFonts, narrow};
+use super::{
+    Error, FormulaLayout, FormulaPiece, GlyphFont, MathFont, MathGlyph, MathSize, TextFonts, narrow,
+};
 use crate::analysis::{Analysis, Analyzer};
 use crate::display_list::{LineGroupContents, WritingDirection};
 use crate::fallback::Fallback;
@@ -79,13 +81,17 @@ pub(super) fn typeset<'a>(
         line_groups: Vec::new(),
         source_analysis: None,
     };
-    let formula_box = typesetter.items(&formula.list().items, style)?;
+    let pieces = typesetter.pieces(&formula.list().items, style)?;
+    let breaking = formula.mode() == Mode::Inline;
+    let (formula_box, parts) = typesetter.join_breaking(pieces, breaking)?;
     if formula_box.glyphs.len() + formula_box.rules.len() > MAX_ITEMS {
         return Err(Error::TooLarge);
     }
+    let parts = typesetter.checked_parts(parts, &formula_box)?;
     let width = narrow(formula_box.width);
     let height = narrow(formula_box.height);
     let depth = narrow(formula_box.depth);
+    let pieces = parts.into_iter().map(BrokenPart::into_piece).collect();
     let (glyphs, rules) = formula_box.into_parts();
     let layout = FormulaLayout {
         width,
@@ -93,6 +99,7 @@ pub(super) fn typeset<'a>(
         depth,
         glyphs,
         rules,
+        pieces,
     };
     let finite = [layout.width, layout.height, layout.depth]
         .into_iter()
@@ -108,11 +115,94 @@ pub(super) fn typeset<'a>(
                 .iter()
                 .flat_map(|rule| [rule.x, rule.y, rule.width, rule.height]),
         )
+        .chain(
+            layout
+                .pieces
+                .iter()
+                .flat_map(|piece| [piece.left, piece.right, piece.height, piece.depth]),
+        )
         .all(f32::is_finite);
     if finite {
         Ok(layout)
     } else {
         Err(Error::InvalidPointSize)
+    }
+}
+
+/// A part of a formula's row between two places where a line can break, which
+/// [`Typesetter::join_breaking`] finds, with its positions in `f64`.
+#[derive(Clone, Debug, Default)]
+struct BrokenPart {
+    source_start: usize,
+    glyphs: Range<usize>,
+    rules: Range<usize>,
+    /// Whether the part starts the formula, whose origin is then its left edge.
+    first: bool,
+    /// The x of the part's first box, or `None` before one is placed.
+    left: Option<f64>,
+    right: f64,
+    /// The furthest x that the part's boxes, the glyphs and rules inside them, and its end
+    /// reach, which can lie right of its end when a negative kern follows a box.
+    reach: f64,
+    /// The leftmost x of the part's boxes and the glyphs and rules inside them, or its end when
+    /// it holds none, which can lie left of its first box when a negative kern moves something
+    /// back, even inside a group.
+    low: f64,
+    height: f64,
+    depth: f64,
+}
+
+impl BrokenPart {
+    /// Ends the part at the end of `row`, which holds it, and starts it there when it holds no box.
+    fn end(&mut self, row: &MathBox) {
+        self.glyphs.end = row.glyphs.len();
+        self.rules.end = row.rules.len();
+        self.right = row.width;
+        self.reach = self.reach.max(row.width);
+        self.low = self.low.min(self.left.unwrap_or(row.width));
+        self.left.get_or_insert(row.width);
+    }
+
+    /// Returns whether `next`, the part after this one, can follow it on another line.
+    ///
+    /// It can when it ends no further left than all it holds and nothing in it lies left of
+    /// where this part's boxes, glyphs, rules and end reach, so that a break between them moves
+    /// nothing across the other part. A glyph's end carries its advance narrowed to `f32`, so the
+    /// comparison with glyph ends allows the error of that narrowing, while the edges that pieces
+    /// keep compare exactly.
+    fn can_precede(&self, next: &Self) -> bool {
+        let edge = self.left.map_or(self.right, |left| self.right.max(left));
+        let narrowing = (self.reach.abs() + next.low.abs()) * f64::from(f32::EPSILON);
+        next.right >= next.low && next.low >= edge && next.low + narrowing >= self.reach
+    }
+
+    /// Adds the part that comes right after this one, when no line can break between them.
+    fn join(&mut self, next: &Self) {
+        self.glyphs.end = next.glyphs.end;
+        self.rules.end = next.rules.end;
+        self.right = next.right;
+        self.reach = self.reach.max(next.reach);
+        self.low = self.low.min(next.low);
+        self.height = self.height.max(next.height);
+        self.depth = self.depth.max(next.depth);
+    }
+
+    /// Returns the part as a piece, whose right edge lies no further left than its left edge even
+    /// where negative space such as `\!` ends the part. A piece after the first starts at the
+    /// leftmost of its boxes, glyphs and rules, so a line that starts with it drops only the space
+    /// before all of them.
+    fn into_piece(self) -> FormulaPiece {
+        let left = self.left.unwrap_or(self.right);
+        let left = if self.first { left } else { left.min(self.low) };
+        FormulaPiece {
+            source_start: self.source_start,
+            glyphs: self.glyphs,
+            rules: self.rules,
+            left: narrow(left),
+            right: narrow(self.right.max(left)),
+            height: narrow(self.height),
+            depth: narrow(self.depth),
+        }
     }
 }
 
@@ -228,7 +318,7 @@ struct TextGlyph {
 
 /// An item of a list that [`Typesetter::pieces`] typeset and [`Typesetter::join`] puts in a row.
 enum Piece<'i> {
-    Atom(Class, MathBox, MathStyle),
+    Atom(Class, MathBox, MathStyle, &'i Range<usize>),
     Space(f64),
     Delimiter(Delimiter<'i>),
     Error(MathBox),
@@ -294,7 +384,7 @@ impl Typesetter<'_> {
                 ItemKind::Space(width) => pieces.push(Piece::Space(self.space(*width, style))),
                 ItemKind::Atom(atom) => {
                     let atom_box = self.atom(atom, &item.range, style)?;
-                    pieces.push(Piece::Atom(atom.class, atom_box, style));
+                    pieces.push(Piece::Atom(atom.class, atom_box, style, &item.range));
                 }
                 ItemKind::Middle(character) => pieces.push(Piece::Delimiter(Delimiter {
                     character: *character,
@@ -317,25 +407,59 @@ impl Typesetter<'_> {
     /// Explicit space and changes of style between two atoms do not separate them, and an item
     /// that shows its source as an error neither takes nor causes space, as rule 20 reads.
     fn join(&mut self, pieces: Vec<Piece<'_>>) -> Result<MathBox, Error> {
+        Ok(self.join_breaking(pieces, false)?.0)
+    }
+
+    /// Puts typeset pieces in a row as [`Self::join`] does, and returns with the row its parts
+    /// between the places where a line can break after a bin or rel atom, as
+    /// [`FormulaLayout::pieces`] describes them before the checks of their source. The row is one
+    /// part unless `breaking` is set.
+    ///
+    /// A part after a break starts at its first box, so it leaves out the space and the kerns that
+    /// TeX discards after a break.
+    fn join_breaking(
+        &mut self,
+        pieces: Vec<Piece<'_>>,
+        breaking: bool,
+    ) -> Result<(MathBox, Vec<BrokenPart>), Error> {
         let (height, depth) = pieces
             .iter()
             .filter_map(|piece| match piece {
-                Piece::Atom(_, atom_box, _) | Piece::Error(atom_box) => Some(atom_box),
+                Piece::Atom(_, atom_box, _, _) | Piece::Error(atom_box) => Some(atom_box),
                 Piece::Space(_) | Piece::Delimiter(_) => None,
             })
             .fold((0.0_f64, 0.0_f64), |(height, depth), atom_box| {
                 (height.max(atom_box.height), depth.max(atom_box.depth))
             });
+        let breaks: Vec<Option<usize>> = (0..pieces.len())
+            .map(|index| {
+                let Piece::Atom(Class::Bin | Class::Rel, _, _, range) = &pieces[index] else {
+                    return None;
+                };
+                let rest = &pieces[index + 1..];
+                let before_rel = matches!(rest.first(), Some(Piece::Atom(Class::Rel, ..)));
+                let before_box = rest.iter().any(|piece| !matches!(piece, Piece::Space(_)));
+                (breaking && before_box && !before_rel).then_some(range.end)
+            })
+            .collect();
         let mut row = MathBox::default();
         let mut previous: Option<Class> = None;
-        for piece in pieces {
+        let mut parts = Vec::new();
+        let mut part = BrokenPart {
+            first: true,
+            left: Some(0.0),
+            reach: f64::NEG_INFINITY,
+            low: f64::INFINITY,
+            ..BrokenPart::default()
+        };
+        for (piece, after) in pieces.into_iter().zip(breaks) {
             let (piece_box, classes) = match piece {
                 Piece::Space(width) => {
                     row.width += width;
                     continue;
                 }
                 Piece::Error(error) => (error, None),
-                Piece::Atom(class, atom_box, style) => (atom_box, Some((class, class, style))),
+                Piece::Atom(class, atom_box, style, _) => (atom_box, Some((class, class, style))),
                 Piece::Delimiter(delimiter) => {
                     let size = self.delimiter_size(height, depth, delimiter.style);
                     let grown = self.delimiter(
@@ -357,10 +481,88 @@ impl Typesetter<'_> {
                 previous = Some(after);
             }
             let x = row.width;
+            part.left.get_or_insert(x);
+            part.height = part.height.max(piece_box.height);
+            part.depth = part.depth.max(piece_box.depth);
             row.width += piece_box.width;
+            let placed = (row.glyphs.len(), row.rules.len());
             row.place(piece_box, x, 0.0);
+            let (low, reach) = row.extent(placed, x);
+            part.low = part.low.min(low);
+            part.reach = part.reach.max(reach);
+            if let Some(source_start) = after {
+                part.end(&row);
+                parts.push(part);
+                part = BrokenPart {
+                    source_start,
+                    glyphs: row.glyphs.len()..row.glyphs.len(),
+                    rules: row.rules.len()..row.rules.len(),
+                    reach: f64::NEG_INFINITY,
+                    low: f64::INFINITY,
+                    ..BrokenPart::default()
+                };
+            }
         }
-        Ok(row)
+        part.end(&row);
+        parts.push(part);
+        Ok((row, parts))
+    }
+
+    /// Joins each part of `row` to the part before it where a line cannot break between them,
+    /// because a glyph before the break shows source after it, a glyph after the break shows
+    /// source before it, the part cannot follow the part before it on another line, as
+    /// [`BrokenPart::can_precede`] tells, or the break does not lie between two grapheme clusters
+    /// of the source. A part that takes in the part after it joins the part before it in turn
+    /// when it then cannot follow that part.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Text`] when the source is too long to analyze.
+    fn checked_parts(
+        &mut self,
+        parts: Vec<BrokenPart>,
+        row: &MathBox,
+    ) -> Result<Vec<BrokenPart>, Error> {
+        if parts.len() < 2 {
+            return Ok(parts);
+        }
+        let sources = || row.glyphs.iter().map(|placed| &placed.glyph.source);
+        let mut highest_before = Vec::with_capacity(row.glyphs.len() + 1);
+        highest_before.push(0);
+        for source in sources() {
+            let highest = highest_before.last().copied().unwrap_or(0);
+            highest_before.push(highest.max(source.end));
+        }
+        let mut lowest_after = vec![usize::MAX; row.glyphs.len() + 1];
+        for (index, source) in sources().enumerate().rev() {
+            lowest_after[index] = lowest_after[index + 1].min(source.start);
+        }
+        let mut checked: Vec<BrokenPart> = Vec::with_capacity(parts.len());
+        for part in parts {
+            let Some(last) = checked.last_mut() else {
+                checked.push(part);
+                continue;
+            };
+            let at = part.glyphs.start;
+            let start = part.source_start;
+            let splits = highest_before[at] <= start
+                && start <= lowest_after[at]
+                && last.can_precede(&part)
+                && self.is_between_graphemes(&(start..start))?;
+            if splits {
+                checked.push(part);
+                continue;
+            }
+            last.join(&part);
+            while let [.., before, last] = checked.as_mut_slice() {
+                if before.can_precede(last) {
+                    break;
+                }
+                before.join(last);
+                checked.pop();
+            }
+        }
+        Ok(checked)
     }
 
     /// Typesets an atom with its scripts, whose source `range` gives.
