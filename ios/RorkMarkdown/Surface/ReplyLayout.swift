@@ -2211,7 +2211,10 @@ package final class ReplyLayout {
             return false
         }
         pending[key] = nil
-        let top = blockTop + tops[startUnit]
+        var top = blockTop + tops[startUnit]
+        if extendsUnits, let last = entries[index].units.last {
+            top = blockTop + last.offset + last.layout.advance
+        }
         let result = Self.layout(
             work(at: index, fromUnit: startUnit, toUnit: fillsAboveUnits ? firstUnit : .max),
             width: width,

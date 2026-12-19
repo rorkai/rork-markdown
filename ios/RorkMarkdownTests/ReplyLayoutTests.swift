@@ -829,6 +829,29 @@ func textInViewStaysWhenTheAreaMovesUpIntoATallUnit() throws {
 }
 
 @MainActor
+@Test("Units that a view adds below laid-out units reach the end of the visible area")
+func addedUnitsReachTheEndOfTheVisibleArea() throws {
+    var style = TextSize.standard.style
+    style.headings[0].lineHeight = .exact(points: 64)
+    let document = TestDocument([
+        .list(
+            TestList(
+                items: [(nil, [.heading(1, [.text("Overview")])])]
+                    + (1..<10).map { (nil, [.paragraph([.text("Item \($0)")])]) }
+            )
+        )
+    ])
+    let reply = unlaidOut(document, style: style, jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: 0..<10)
+    let first = try #require(reply.allUnits().first)
+    let visible = CGFloat.zero..<(first.layout.height + 20)
+    reply.ensureLayout(in: visible)
+
+    #expect(reply.needsLayout(in: visible) == false)
+}
+
+@MainActor
 @Test("Text in view stays laid out when a unit above it is too long to lay out on the main actor")
 func textInViewStaysWhenAUnitAboveIsTooLong() throws {
     let longLink: [TestInline] = [
