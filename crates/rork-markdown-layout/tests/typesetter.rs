@@ -2639,7 +2639,7 @@ fn a_leading_mark_widens_its_line_by_its_own_overhang_wherever_shaping_puts_it()
 }
 
 #[test]
-fn a_drawn_decomposition_reaches_as_far_under_a_slanted_font_matrix_as_upright()
+fn a_drawn_tibetan_decomposition_reaches_as_far_under_a_slanted_font_matrix_as_upright()
 -> Result<(), Box<dyn std::error::Error>> {
     let upright = TestFont::new(&[
         ("\u{F75}", 300),
@@ -2662,6 +2662,28 @@ fn a_drawn_decomposition_reaches_as_far_under_a_slanted_font_matrix_as_upright()
     assert_eq!(
         placements("\u{F75}\u{F87}\u{F40}", &slanted)?,
         [(12.0, vec![(2, 1.0), (3, 4.0), (4, 7.0), (5, 7.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn another_drawn_decomposition_reaches_as_far_as_its_slanted_ink()
+-> Result<(), Box<dyn std::error::Error>> {
+    let upright = TestFont::new(&[("\u{340}", 300), ("\u{300}", 0), ("\u{34F}", 0), ("a", 500)])
+        .outline(1, (-300, -100), (100, 700))
+        .outline(2, (-300, -100), (100, 700))
+        .table(*b"morx", empty_morx())
+        .instance()?;
+    let slanted = [FontInstance {
+        matrix: FontMatrix {
+            c: -0.25,
+            ..FontMatrix::IDENTITY
+        },
+        ..upright
+    }];
+    assert_eq!(
+        placements("\u{34F}\u{340}a", &slanted)?,
+        [(9.75, vec![(2, 4.75), (4, 4.75)])]
     );
     Ok(())
 }
@@ -2784,6 +2806,35 @@ fn a_decomposed_mark_keeps_the_advances_of_its_parts_when_its_own_glyph_has_an_a
     assert_eq!(
         placements("\u{344}\u{338}a", &greek)?,
         [(5.0, vec![(2, 0.0), (3, 0.0), (4, 0.0), (5, 0.0)])]
+    );
+    let shared = [TestFont::new(&[
+        ("\u{344}", 300),
+        ("\u{308}\u{301}", 300),
+        ("\u{338}", 0),
+        ("a", 500),
+    ])
+    .table(*b"GDEF", base_glyph(4))
+    .instance()?];
+    assert_eq!(
+        placements("\u{344}\u{338}a", &shared)?,
+        [(5.0, vec![(2, 0.0), (2, 0.0), (3, 0.0), (4, 0.0)])]
+    );
+    let replacing = [TestFont::new(&[
+        ("\u{344}", 300),
+        ("\u{308}", 300),
+        ("\u{301}", 300),
+        ("\u{338}", 0),
+        ("a", 500),
+    ])
+    .table(*b"GDEF", base_glyph(5))
+    .table(*b"GSUB", contextual(3, 3, 5))
+    .instance()?];
+    assert_eq!(
+        placements("\u{344}\u{301}\u{301}a", &replacing)?,
+        [(
+            19.0,
+            vec![(2, 0.0), (5, 3.0), (3, 8.0), (3, 11.0), (5, 14.0)]
+        )]
     );
     Ok(())
 }
@@ -3082,6 +3133,17 @@ fn a_copy_of_a_glyph_that_the_font_attached_stays_after_the_glyph_it_follows()
     assert_eq!(
         placements("\u{301}\u{323}\u{301}a", &fonts)?,
         [(9.0, vec![(1, 4.0), (2, 4.0), (1, 6.0), (3, 4.0)])]
+    );
+    let fonts = [TestFont::new(&[("\u{301}", 300), ("a", 500)])
+        .table(*b"GDEF", base_glyph(1))
+        .table(*b"GPOS", placing_second(1, 1, 200))
+        .instance()?];
+    assert_eq!(
+        placements("\u{301}\u{301}\u{301}\u{301}a", &fonts)?,
+        [(
+            17.0,
+            vec![(1, 0.0), (1, 5.0), (1, 6.0), (1, 11.0), (2, 12.0)]
+        )]
     );
     Ok(())
 }

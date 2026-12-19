@@ -570,9 +570,11 @@ impl std::error::Error for Error {}
 /// Core Text draws the decomposition instead when the mark is a nonspacing mark of the Tibetan
 /// script, or when it is nonspacing and that glyph has an advance in a font with a `morx` table, as
 /// Kailasa's glyph for U+0F75 has, and the advance then grows by the ink of the first glyph of the
-/// decomposition. It measures that ink without the slant of the font's matrix, so U+0F75, U+0F87
-/// and U+0F40 make a line 31.21 points wide in Kokonor slanted by a `c` of 0.25, as they do
-/// upright. A mark whose ink starts at or right of its origin does not move.
+/// decomposition. For a mark of the Tibetan script, it measures that ink without the slant of the
+/// font's matrix, so U+0F75, U+0F87 and U+0F40 make a line 31.21 points wide in Kokonor slanted by
+/// a `c` of 0.25, as they do upright. The ink of any other mark slants, so U+034F, U+0340 and `a`
+/// make a line 16.26 points wide in Times slanted by a `c` of -0.25 and 13.37 upright (macOS
+/// 27.0.1, 2026-12-19). A mark whose ink starts at or right of its origin does not move.
 ///
 /// In a range of Thai, Lao, Khmer or one of the nine Indic scripts from Devanagari to Malayalam,
 /// no mark moves whatever its own script, as in Core Text. That holds only in a font without a
@@ -1759,7 +1761,9 @@ fn place_leading_mark(
         .glyph(mark)
         .filter(|_| !decomposition)
         .unwrap_or(id);
-    let slant = if decomposition {
+    let slant = if decomposition
+        && CodePointMapData::<props::Script>::new().get(mark) == props::Script::Tibetan
+    {
         0.0
     } else {
         instance.matrix.c
@@ -1811,7 +1815,7 @@ fn place_leading_mark(
     let decomposed_end = (ink != id
         && CodePointMapData::<GeneralCategory>::new().get(mark) == GeneralCategory::NonspacingMark
         && !drawn_as_base(&instance.font, mark, &nominal[hidden]))
-    .then(|| drop_decomposed_advances(cluster, &nominal[hidden], reversed))
+    .then(|| drop_decomposed_advances(cluster, &nominal, hidden, reversed))
     .flatten();
     let measured = overhang(instance, ink, slant);
     let (after, held) = if measured.is_some() {
@@ -1883,24 +1887,40 @@ fn widen(cluster: &mut [ShapedGlyph], (reach, stacked): (f64, f64), held: Option
     }
 }
 
-/// Takes the advances off the glyphs of `cluster` that shaping decomposed a mark into, the first
-/// copy of each glyph of `decomposed` in the order of shaping, which is the reverse of the
-/// cluster's when `reversed` holds. Returns the place of the last of them, or `None` when there is
-/// none, when shaping gave none of them an advance, or when the cluster is reversed.
+/// Takes the advances off the glyphs of `cluster` that shaping decomposed a mark into, the glyphs
+/// that `nominal` gives the character at `hidden`. Each of them takes the first copy of its glyph
+/// in the order of shaping that no other has taken, and that order is the reverse of the cluster's
+/// when `reversed` holds. Returns the place of the last of them, or `None` when there is none,
+/// when shaping gave none of them an advance, or when the cluster is reversed. No advance changes
+/// when the cluster holds more or fewer copies of one of those glyphs than `nominal` gives the
+/// cluster's characters, as when the font's substitutions replace one of them, because a copy
+/// could then belong to another character.
 fn drop_decomposed_advances(
     cluster: &mut [ShapedGlyph],
-    decomposed: &[u16],
+    nominal: &[Vec<u16>],
+    hidden: usize,
     reversed: bool,
 ) -> Option<usize> {
+    let decomposed = nominal.get(hidden)?;
+    let copies = |id: u16| cluster.iter().filter(|glyph| glyph.id == id).count();
+    let mapped = |id: u16| {
+        nominal
+            .iter()
+            .flatten()
+            .filter(|&&glyph| glyph == id)
+            .count()
+    };
+    if decomposed.iter().any(|&own| copies(own) != mapped(own)) {
+        return None;
+    }
+    let mut taken = vec![false; cluster.len()];
     let mut end = None;
     let mut advanced = false;
     for &own in decomposed {
-        let position = if reversed {
-            cluster.iter().rposition(|glyph| glyph.id == own)
-        } else {
-            cluster.iter().position(|glyph| glyph.id == own)
-        };
-        if let Some(position) = position {
+        let found = shaping_positions(cluster.len(), reversed)
+            .find(|&position| cluster[position].id == own && !taken[position]);
+        if let Some(position) = found {
+            taken[position] = true;
             advanced |= cluster[position].x_advance != 0.0;
             cluster[position].x_advance = 0.0;
             end = end.max(Some(position));
@@ -2291,6 +2311,9 @@ fn first_free(next: &mut [usize], from: usize) -> usize {
 /// shaping wherever it stands. Shaping sorts U+0323 of U+0301, U+0323, U+0301 and `a` first and
 /// raises the second acute, and Core Text draws the first acute in the text unraised and the
 /// second raised (2026-12-19).
+///
+/// When the glyphs in the order of shaping are those of `nominal` one for one, shaping moved none
+/// of them, and each glyph's place is its own in that order, whatever its offset.
 fn text_ranks(
     cluster: &[ShapedGlyph],
     nominal: &[Vec<u16>],
@@ -2298,6 +2321,18 @@ fn text_ranks(
     attached: bool,
 ) -> Vec<Option<usize>> {
     let order: Vec<usize> = shaping_positions(cluster.len(), reversed).collect();
+    let glyphs: Vec<u16> = nominal.iter().flatten().copied().collect();
+    let mut ranks = vec![None; cluster.len()];
+    if order
+        .iter()
+        .map(|&position| cluster[position].id)
+        .eq(glyphs.iter().copied())
+    {
+        for (rank, &position) in order.iter().enumerate() {
+            ranks[position] = Some(rank);
+        }
+        return ranks;
+    }
     let offsets = |glyph: &ShapedGlyph| (glyph.x_offset.to_bits(), glyph.y_offset.to_bits());
     let mut first_offsets = HashMap::new();
     let mut varied = HashSet::new();
@@ -2321,8 +2356,6 @@ fn text_ranks(
                 .push_back(position);
         }
     }
-    let glyphs: Vec<u16> = nominal.iter().flatten().copied().collect();
-    let mut ranks = vec![None; cluster.len()];
     let mut ranked = vec![false; glyphs.len()];
     for rank in 1..glyphs.len() {
         if let Some(position) = following
