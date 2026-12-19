@@ -177,11 +177,12 @@ pub struct FormulaLayout {
     /// rel atom follows or nothing does, as TeX inserts `\binoppenalty` and `\relpenalty` there.
     /// It breaks only where the glyphs before the break show source before it and those after
     /// show source after it, at a grapheme cluster boundary of the source, so neither `\pmod{b=c}`
-    /// nor `=` followed by U+20D2 splits. It also breaks only where no box after the break lies
-    /// further left than the boxes and the end of the part before it reach, so pieces never
-    /// overlap, even after a negative kern such as the one in `x+\kern-3em y`. A piece's
-    /// right edge is where its content ends, as a formula's width is. A display formula has one
-    /// piece.
+    /// nor `=` followed by U+20D2 splits. It also breaks only where nothing after the break, no
+    /// box and no glyph or rule inside one, lies further left than what comes before it reaches,
+    /// so pieces never overlap, even after a negative kern such as the one in `x+\kern-3em y`.
+    /// A piece after the first starts at the leftmost of its boxes, glyphs and rules, and a
+    /// piece's right edge is where its content ends, as a formula's width is. A display formula
+    /// has one piece.
     pub pieces: Vec<FormulaPiece>,
 }
 

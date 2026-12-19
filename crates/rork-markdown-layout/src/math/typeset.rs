@@ -136,14 +136,17 @@ struct BrokenPart {
     source_start: usize,
     glyphs: Range<usize>,
     rules: Range<usize>,
+    /// Whether the part starts the formula, whose origin is then its left edge.
+    first: bool,
     /// The x of the part's first box, or `None` before one is placed.
     left: Option<f64>,
     right: f64,
-    /// The furthest x that the part's boxes or its end reach, which can lie right of its end
-    /// when a negative kern follows a box.
+    /// The furthest x that the part's boxes, the glyphs and rules inside them, and its end
+    /// reach, which can lie right of its end when a negative kern follows a box.
     reach: f64,
-    /// The leftmost x of the part's boxes, or its end when it holds none, which can lie left of
-    /// its first box when a negative kern moves a later box back.
+    /// The leftmost x of the part's boxes and the glyphs and rules inside them, or its end when
+    /// it holds none, which can lie left of its first box when a negative kern moves something
+    /// back, even inside a group.
     low: f64,
     height: f64,
     depth: f64,
@@ -178,9 +181,12 @@ impl BrokenPart {
     }
 
     /// Returns the part as a piece, whose right edge lies no further left than its left edge even
-    /// where negative space such as `\!` ends the part.
+    /// where negative space such as `\!` ends the part. A piece after the first starts at the
+    /// leftmost of its boxes, glyphs and rules, so a line that starts with it drops only the space
+    /// before all of them.
     fn into_piece(self) -> FormulaPiece {
         let left = self.left.unwrap_or(self.right);
+        let left = if self.first { left } else { left.min(self.low) };
         FormulaPiece {
             source_start: self.source_start,
             glyphs: self.glyphs,
@@ -433,6 +439,7 @@ impl Typesetter<'_> {
         let mut previous: Option<Class> = None;
         let mut parts = Vec::new();
         let mut part = BrokenPart {
+            first: true,
             left: Some(0.0),
             reach: f64::NEG_INFINITY,
             low: f64::INFINITY,
@@ -468,12 +475,14 @@ impl Typesetter<'_> {
             }
             let x = row.width;
             part.left.get_or_insert(x);
-            part.low = part.low.min(x);
             part.height = part.height.max(piece_box.height);
             part.depth = part.depth.max(piece_box.depth);
             row.width += piece_box.width;
-            part.reach = part.reach.max(row.width);
+            let placed = (row.glyphs.len(), row.rules.len());
             row.place(piece_box, x, 0.0);
+            let (low, reach) = row.extent(placed, x);
+            part.low = part.low.min(low);
+            part.reach = part.reach.max(reach);
             if let Some(source_start) = after {
                 part.end(&row);
                 parts.push(part);

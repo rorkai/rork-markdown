@@ -1437,6 +1437,8 @@ fn inline_formulas_break_after_bin_and_rel_atoms() -> Result<(), String> {
         ("x+y\\kern-3em +z", Mode::Inline, &[0]),
         ("x\\mathrel{\\phantom{=}}\\kern-1em y", Mode::Inline, &[0]),
         ("x={}\\kern-0.8em /\\kern0.4em y", Mode::Inline, &[0]),
+        ("x={\\kern-0.8em /\\kern0.6em}y", Mode::Inline, &[0]),
+        ("x=\\quad{}\\kern-1em y", Mode::Inline, &[0, 2]),
     ] {
         let formula = Formula::parse(tex, mode).map_err(|error| error.to_string())?;
         let layout = fonts
@@ -1457,10 +1459,10 @@ fn inline_formulas_break_after_bin_and_rel_atoms() -> Result<(), String> {
             && bounds
                 .last()
                 .is_some_and(|last| last.1 == layout.glyphs.len());
-        let ends_at_width = layout
-            .pieces
-            .last()
-            .is_some_and(|last| (last.right - layout.width.max(last.left)).abs() < 1e-4);
+        let ends_at_width = layout.pieces.last().is_some_and(|last| {
+            let unclamped = layout.pieces.len() == 1 || last.left <= layout.width;
+            unclamped && (last.right - layout.width.max(last.left)).abs() < 1e-4
+        });
         if found != starts || !contiguous || !ends_at_width {
             return Err(format!("{tex} breaks into {:?}", layout.pieces));
         }
