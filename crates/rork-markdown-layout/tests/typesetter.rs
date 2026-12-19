@@ -4823,6 +4823,323 @@ fn natural_stops(locations: &[f64]) -> Vec<TabStop> {
 }
 
 #[test]
+fn a_tab_that_ends_a_line_reaches_its_stop_past_a_tail_indent()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [latin_and_hebrew()?];
+    let stops = natural_stops(&[40.0]);
+    let style = ParagraphStyle {
+        tail_indent: -15.0,
+        tab_stops: &stops,
+        ..width(50.0)
+    };
+    let text = "ab\t ";
+    let lines = placements_in(text, &one_run(text), &fonts, &style)?;
+    let pens: Vec<f32> = lines[0].1.iter().map(|&(_, x)| x).collect();
+    assert_eq!((lines[0].0, pens), (35.0, vec![0.0, 5.0, 10.0, 40.0]));
+    for stop in [1e20, 1e40] {
+        let far = natural_stops(&[stop]);
+        let far_style = ParagraphStyle {
+            tab_stops: &far,
+            ..style
+        };
+        let text = "ab\t\ncd";
+        assert_eq!(
+            placements_in(text, &one_run(text), &fonts, &far_style)?[0].0,
+            35.0
+        );
+    }
+    let spaced = [TestFont::new(&[("ab", 500), ("\u{A0}", 500)]).instance()?];
+    let stops = natural_stops(&[40.0, 48.0]);
+    let spaced_style = ParagraphStyle {
+        tab_stops: &stops,
+        ..style
+    };
+    let text = "ab\t\u{A0}\t";
+    let lines = placements_in(text, &one_run(text), &spaced, &spaced_style)?;
+    let pens: Vec<f32> = lines[0].1.iter().map(|&(_, x)| x).collect();
+    assert_eq!((lines[0].0, pens), (35.0, vec![0.0, 5.0, 10.0, 40.0, 45.0]));
+    let text = "a\u{2066}\t\u{A0}\t\u{2069}";
+    let lines = placements_in(text, &one_run(text), &spaced, &spaced_style)?;
+    let pens: Vec<f32> = lines[0].1.iter().map(|&(_, x)| x).collect();
+    assert_eq!((lines[0].0, pens), (35.0, vec![0.0, 5.0, 40.0, 45.0]));
+    let stops = natural_stops(&[10.0, 35.0, 70.0]);
+    let indented = ParagraphStyle {
+        first_line_head_indent: 10.0,
+        tab_stops: &stops,
+        ..style
+    };
+    let text = "a\tb\t ";
+    let lines = placements_in(text, &one_run(text), &fonts, &indented)?;
+    let pens: Vec<f32> = lines[0].1.iter().map(|&(_, x)| x).collect();
+    assert_eq!(
+        (lines[0].0, pens),
+        (30.0, vec![10.0, 15.0, 35.0, 40.0, 50.0])
+    );
+    let text = format!("ab\t{}", " ".repeat(4094));
+    let groups = laid_out(&text, &one_run(&text), &fonts, &style)?;
+    let edges: Vec<_> = groups
+        .iter()
+        .flat_map(|group| &group.lines)
+        .map(|line| (line.left, line.right))
+        .collect();
+    assert_eq!(edges, [(0.0, 35.0), (35.0, 35.0)]);
+    Ok(())
+}
+
+#[test]
+fn whitespace_reordered_before_text_stays_in_the_box_and_a_later_tab_reaches_its_stop()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [latin_and_hebrew()?];
+    let stops = natural_stops(&[40.0]);
+    let style = ParagraphStyle {
+        tab_stops: &stops,
+        ..width(15.0)
+    };
+    let text = "a\u{5D0}\u{5D1}  \u{200F}\t";
+    let lines = placements_in(text, &one_run(text), &fonts, &style)?;
+    let pens: Vec<f32> = lines[0].1.iter().map(|&(_, x)| x).collect();
+    assert_eq!(
+        (lines[0].0, pens),
+        (15.0, vec![0.0, 5.0, 5.0, 5.0, 5.0, 10.0, 15.0])
+    );
+    let indented = ParagraphStyle {
+        tail_indent: -35.0,
+        tab_stops: &stops,
+        ..width(50.0)
+    };
+    let text = "a\u{5D0}\u{5D1}  \u{200F}\t ";
+    let lines = placements_in(text, &one_run(text), &fonts, &indented)?;
+    let pens: Vec<f32> = lines[0].1.iter().map(|&(_, x)| x).collect();
+    assert_eq!(
+        (lines[0].0, pens),
+        (15.0, vec![0.0, 5.0, 5.0, 5.0, 5.0, 10.0, 15.0, 40.0])
+    );
+    Ok(())
+}
+
+#[test]
+fn a_tab_after_a_negative_advance_keeps_the_content_edges_and_the_width()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500), (" ", 500)])
+        .table(*b"GPOS", kerning(2, 2, -1250))
+        .instance()?];
+    let stops = natural_stops(&[1.0, 8.0]);
+    for (text, expected) in [("a\t \t", (0.0, 2.0, 2.0)), ("a\t \t\t", (0.0, 5.0, 0.0))] {
+        let mut edges = Vec::new();
+        for paragraph_width in [6.0, 7.0, 8.0] {
+            let style = ParagraphStyle {
+                tail_indent: 5.0,
+                tab_stops: &stops,
+                ..width(paragraph_width)
+            };
+            let groups = laid_out(text, &one_run(text), &fonts, &style)?;
+            let line = groups[0].lines[0];
+            let run = groups[0].runs[line.first_run as usize];
+            let a = run.x + groups[0].glyphs[run.first_glyph as usize].x;
+            edges.push((line.left, line.right, a));
+            let runs = &groups[0].runs[line.first_run as usize..][..line.run_count as usize];
+            let farthest = runs
+                .iter()
+                .flat_map(|run| {
+                    groups[0].glyphs[run.first_glyph as usize..][..run.glyph_count as usize]
+                        .iter()
+                        .map(|glyph| run.x + glyph.x)
+                })
+                .fold(f32::NEG_INFINITY, f32::max);
+            let bound = paragraph_width.max(f64::from(a) + 5.0);
+            assert!(f64::from(farthest) <= bound, "{text:?} {farthest}");
+        }
+        assert_eq!(edges, [expected; 3], "{text:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn whitespace_past_the_box_takes_the_room_up_to_the_width_in_visual_order()
+-> Result<(), Box<dyn std::error::Error>> {
+    let plain = [latin_and_hebrew()?];
+    let kerned = [TestFont::new(&[("a", 500), (" ", 500)])
+        .table(*b"GPOS", kerning_on_second(2, 2, -750))
+        .instance()?];
+    let stops = natural_stops(&[15.0, 30.0]);
+    let style = ParagraphStyle {
+        tail_indent: 12.0,
+        tab_stops: &stops,
+        ..width(19.0)
+    };
+    let text = "a\t\u{200F}  \u{200F}\t";
+    for (fonts, expected) in [
+        (&plain[..], [0.0, 5.0, 15.0, 15.0, 19.0, 19.0, 19.0]),
+        (&kerned[..], [0.0, 5.0, 15.0, 15.0, 19.0, 16.5, 16.5]),
+    ] {
+        let lines = placements_in(text, &one_run(text), fonts, &style)?;
+        let pens: Vec<f32> = lines[0].1.iter().map(|&(_, x)| x).collect();
+        assert_eq!((lines[0].0, pens), (12.0, expected.to_vec()));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_tab_after_whitespace_clipped_at_the_width_still_reaches_its_stop()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500), (" ", 500)])
+        .table(*b"GPOS", kerning_on_second(2, 2, -750))
+        .instance()?];
+    let stops = natural_stops(&[15.0, 18.0]);
+    let style = ParagraphStyle {
+        tail_indent: 18.0,
+        tab_stops: &stops,
+        ..width(19.0)
+    };
+    let text = "a\t\u{200F}  \u{200F}\t";
+    let groups = laid_out(text, &one_run(text), &fonts, &style)?;
+    let line = groups[0].lines[0];
+    let runs = &groups[0].runs[line.first_run as usize..][..line.run_count as usize];
+    let end = runs
+        .iter()
+        .map(|run| run.x + run.advance)
+        .fold(f32::NEG_INFINITY, f32::max);
+    assert_eq!((line.right, end), (18.0, 18.0));
+    Ok(())
+}
+
+#[test]
+fn a_tab_after_the_pen_passes_the_width_moves_no_further_than_the_width()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500), (" ", 500)])
+        .table(*b"GPOS", kerning_on_second(2, 2, -1250))
+        .instance()?];
+    let stops = natural_stops(&[1.0, 8.0]);
+    let style = ParagraphStyle {
+        tail_indent: 5.0,
+        tab_stops: &stops,
+        ..width(8.0)
+    };
+    let text = "a  \t \t";
+    let lines = placements_in(text, &one_run(text), &fonts, &style)?;
+    let pens: Vec<f32> = lines[0].1.iter().map(|&(_, x)| x).collect();
+    assert_eq!(
+        (lines[0].0, pens),
+        (4.0, vec![4.0, 9.0, 9.0, 1.5, 8.0, 0.5])
+    );
+    Ok(())
+}
+
+#[test]
+fn tabs_around_a_space_whose_second_glyph_advances_backward_keep_their_stops()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500), (" ", 500), ("b", 500)])
+        .table(*b"GSUB", multiple(2, 2, 3))
+        .table(*b"GPOS", moving(3, -2000))
+        .instance()?];
+    let stops = natural_stops(&[12.0, 20.0]);
+    let style = ParagraphStyle {
+        tail_indent: 10.0,
+        tab_stops: &stops,
+        ..width(15.0)
+    };
+    let text = "a\t \t";
+    assert_eq!(
+        placements_in(text, &one_run(text), &fonts, &style)?,
+        [(
+            10.0,
+            vec![
+                (1, 0.0),
+                (2, 5.0),
+                (3, -8.0),
+                (2, 12.0),
+                (3, -3.0),
+                (2, 2.0),
+                (3, -8.0)
+            ]
+        )]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_tab_before_a_drawn_hyphen_moves_the_pen_no_further_than_the_box()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [
+        TestFont::new(&[("a", 600), (" ", 600), ("b", 600), ("\u{2010}", 600)])
+            .table(*b"GPOS", kerning(2, 2, -2600))
+            .instance()?,
+    ];
+    let stops = natural_stops(&[27.0]);
+    let style = ParagraphStyle {
+        tail_indent: 20.0,
+        tab_stops: &stops,
+        ..width(40.0)
+    };
+    let text = "a\t  \u{AD}bb";
+    assert_eq!(
+        placements_in(text, &one_run(text), &fonts, &style)?[0],
+        (
+            12.0,
+            vec![(1, 0.0), (2, 6.0), (2, 20.0), (2, 0.0), (4, 6.0)]
+        )
+    );
+    Ok(())
+}
+
+#[test]
+fn a_tab_on_a_line_that_negative_advances_shift_ends_at_its_stop()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500), (" ", 500)])
+        .table(*b"GPOS", kerning(2, 2, -1250))
+        .instance()?];
+    let stops = natural_stops(&[1.0, 8.0]);
+    for paragraph_width in [8.0, 10.0] {
+        let style = ParagraphStyle {
+            first_line_head_indent: 1.0,
+            tail_indent: 6.0,
+            tab_stops: &stops,
+            ..width(paragraph_width)
+        };
+        let text = "a\t \t";
+        let groups = laid_out(text, &one_run(text), &fonts, &style)?;
+        let line = groups[0].lines[0];
+        let runs = &groups[0].runs[line.first_run as usize..][..line.run_count as usize];
+        let ends: Vec<f32> = runs.iter().map(|run| run.x + run.advance).collect();
+        assert_eq!(
+            (line.left, line.right, ends.last()),
+            (1.0, 3.0, Some(&1.0)),
+            "{paragraph_width}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_stop_past_the_box_moves_no_tab_further_on_a_line_that_holds_a_formula()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500), (" ", 500)])
+        .table(*b"GPOS", kerning(1, 1, -1500))
+        .instance()?];
+    let layout = formula_of_glyphs(1);
+    let glyph_fonts = vec![0; layout.glyphs.len()];
+    let text = "aa\u{2066}x\u{2069}\t ";
+    let formulas = [inline_formula(2..9, &layout, &glyph_fonts)];
+    for stop in [40.0, 48.0] {
+        let stops = natural_stops(&[stop]);
+        let style = ParagraphStyle {
+            tail_indent: -15.0,
+            tab_stops: &stops,
+            ..width(50.0)
+        };
+        let mut groups = Vec::new();
+        Typesetter::new().lay_out(text, &one_run(text), &formulas, &fonts, &style, &mut groups)?;
+        let line = groups[0].lines[0];
+        let runs = &groups[0].runs[line.first_run as usize..][..line.run_count as usize];
+        let space = runs
+            .last()
+            .map(|run| (run.text_start, run.x, run.x + run.advance));
+        assert_eq!(space, Some((6, 40.0, 45.0)), "{stop}");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_tab_moves_to_the_first_stop_in_the_style_past_the_pen_less_the_left_edge_of_the_box()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [latin_and_hebrew()?];

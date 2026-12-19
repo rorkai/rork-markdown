@@ -952,6 +952,782 @@ fn a_zero_width_space_without_a_glyph_after_right_to_left_text_hangs() {
 }
 
 #[test]
+fn a_tab_that_ends_a_line_keeps_its_caret_in_the_box_and_its_selection_in_the_width() {
+    let text = utf16("ab\t\ncd");
+    for (stop, selected) in [(40.0, 40.0), (60.0, 50.0)] {
+        let glyphs = TestRun {
+            text: 0..3,
+            right_to_left: false,
+            x: 0.0,
+            advance: stop,
+            glyphs: vec![(0, 0.0), (1, 5.0), (2, 10.0)],
+        };
+        let mut groups = contents(vec![
+            line(0..4, 0.0, vec![glyphs]),
+            line(4..6, 20.0, vec![run(4..6, false, 0.0, 10.0)]),
+        ]);
+        groups.lines[0].right = 35.0;
+        let bytes = bytes(vec![groups]);
+        let groups = readers(&bytes);
+        let style = ParagraphStyle {
+            width: 50.0,
+            tail_indent: -15.0,
+            ..ParagraphStyle::default()
+        };
+        let geometry = Geometry::from_display_list(groups.as_slice(), &text, &style);
+
+        assert_eq!(caret_x(&geometry, downstream(3)), Some((35.0, 0.0)));
+        let mut rects = Vec::new();
+        geometry.selection_rects(0..3, EVERYWHERE, &mut rects);
+        assert_eq!(
+            parts(&rects),
+            vec![(0.0, selected, WritingDirection::LeftToRight, true, true)]
+        );
+        geometry.selection_rects(3..4, EVERYWHERE, &mut rects);
+        assert_eq!(
+            parts(&rects),
+            vec![(35.0, 15.0, WritingDirection::LeftToRight, true, true)]
+        );
+    }
+}
+
+#[test]
+fn a_line_feed_after_whitespace_past_the_box_is_selected_from_its_caret() {
+    let text = utf16("ab\t \ncd");
+    let tab = TestRun {
+        text: 0..3,
+        right_to_left: false,
+        x: 0.0,
+        advance: 55.0,
+        glyphs: vec![(0, 0.0), (1, 5.0), (2, 10.0)],
+    };
+    let mut groups = contents(vec![
+        line(0..5, 0.0, vec![tab, run(3..4, false, 55.0, 5.0)]).hanging_from(3),
+        line(5..7, 20.0, vec![run(5..7, false, 0.0, 5.0)]),
+    ]);
+    groups.lines[0].right = 35.0;
+    let bytes = bytes(vec![groups]);
+    let groups = readers(&bytes);
+    let style = ParagraphStyle {
+        width: 50.0,
+        tail_indent: -15.0,
+        ..ParagraphStyle::default()
+    };
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &style);
+    let mut rects = Vec::new();
+    geometry.selection_rects(3..5, EVERYWHERE, &mut rects);
+    assert_eq!(
+        parts(&rects),
+        vec![(35.0, 15.0, WritingDirection::LeftToRight, true, true)]
+    );
+}
+
+#[test]
+fn a_line_feed_after_a_negative_advance_is_selected_from_the_text_before_it() {
+    let text = utf16("ab\ncd");
+    for tail_indent in [0.0, -7.0] {
+        let glyphs = TestRun {
+            text: 0..2,
+            right_to_left: false,
+            x: 0.0,
+            advance: 2.0,
+            glyphs: vec![(0, 0.0), (1, 5.0)],
+        };
+        let bytes = bytes(vec![contents(vec![
+            line(0..3, 0.0, vec![glyphs]),
+            line(3..5, 20.0, vec![run(3..5, false, 0.0, 5.0)]),
+        ])]);
+        let groups = readers(&bytes);
+        let style = ParagraphStyle {
+            width: 10.0,
+            tail_indent,
+            ..ParagraphStyle::default()
+        };
+        let geometry = Geometry::from_display_list(groups.as_slice(), &text, &style);
+        let mut rects = Vec::new();
+        geometry.selection_rects(1..3, EVERYWHERE, &mut rects);
+        assert_eq!(
+            parts(&rects),
+            vec![
+                (2.0, 3.0, WritingDirection::LeftToRight, true, false),
+                (5.0, 5.0, WritingDirection::LeftToRight, false, true),
+            ]
+        );
+        geometry.selection_rects(2..3, EVERYWHERE, &mut rects);
+        assert_eq!(
+            parts(&rects),
+            vec![(5.0, 5.0, WritingDirection::LeftToRight, true, true)]
+        );
+    }
+}
+
+#[test]
+fn a_line_feed_after_a_negative_advance_leaves_text_that_reaches_past_it_unselected() {
+    let text = utf16("ab \nc");
+    let glyphs = TestRun {
+        text: 0..2,
+        right_to_left: false,
+        x: 0.0,
+        advance: 3.0,
+        glyphs: vec![(0, 0.0), (1, 15.0)],
+    };
+    let space = TestRun {
+        text: 2..4,
+        right_to_left: false,
+        x: 3.0,
+        advance: 5.0,
+        glyphs: vec![(0, 0.0)],
+    };
+    let mut groups = contents(vec![
+        line(0..4, 0.0, vec![glyphs, space]).hanging_from(2),
+        line(4..5, 20.0, vec![run(4..5, false, 0.0, 5.0)]),
+    ]);
+    groups.lines[0].right = 3.0;
+    let bytes = bytes(vec![groups]);
+    let groups = readers(&bytes);
+    let style = ParagraphStyle {
+        width: 50.0,
+        ..ParagraphStyle::default()
+    };
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &style);
+    let mut rects = Vec::new();
+    geometry.selection_rects(3..4, EVERYWHERE, &mut rects);
+    assert_eq!(
+        parts(&rects),
+        vec![
+            (8.0, 0.0, WritingDirection::LeftToRight, true, true),
+            (15.0, 35.0, WritingDirection::LeftToRight, false, false),
+        ]
+    );
+}
+
+#[test]
+fn a_selection_that_goes_on_covers_no_tab_that_it_leaves_out() {
+    let text = utf16("a\t\u{A0} bbbb");
+    let content = TestRun {
+        text: 0..3,
+        right_to_left: false,
+        x: 0.0,
+        advance: 8.0,
+        glyphs: vec![(0, 0.0), (1, 5.0), (2, 15.0)],
+    };
+    let mut groups = contents(vec![
+        line(0..4, 0.0, vec![content, run(3..4, false, 8.0, 5.0)]).hanging_from(3),
+        line(4..8, 20.0, vec![run(4..8, false, 0.0, 5.0)]),
+    ]);
+    groups.lines[0].right = 8.0;
+    let bytes = bytes(vec![groups]);
+    let groups = readers(&bytes);
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &at_width(19.0));
+    let mut rects = Vec::new();
+    geometry.selection_rects(3..5, EVERYWHERE, &mut rects);
+    assert_eq!(
+        parts(&rects),
+        vec![
+            (8.0, 5.0, WritingDirection::LeftToRight, true, false),
+            (15.0, 4.0, WritingDirection::LeftToRight, false, false),
+            (0.0, 5.0, WritingDirection::LeftToRight, false, true),
+        ]
+    );
+}
+
+#[test]
+fn a_line_feed_after_text_past_the_width_is_selected_no_further_than_the_width() {
+    let text = utf16("ab  \nc");
+    let content = TestRun {
+        text: 0..2,
+        right_to_left: false,
+        x: 0.0,
+        advance: 2.0,
+        glyphs: vec![(0, 0.0), (1, 5.0)],
+    };
+    let whitespace = TestRun {
+        text: 2..5,
+        right_to_left: false,
+        x: 2.0,
+        advance: 10.0,
+        glyphs: vec![(0, 0.0), (1, 5.0), (2, 10.0)],
+    };
+    let mut groups = contents(vec![
+        line(0..5, 0.0, vec![content, whitespace]).hanging_from(2),
+        line(5..6, 20.0, vec![run(5..6, false, 0.0, 5.0)]),
+    ]);
+    groups.lines[0].right = 2.0;
+    let bytes = bytes(vec![groups]);
+    let groups = readers(&bytes);
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &at_width(4.0));
+    let mut rects = Vec::new();
+    geometry.selection_rects(2..5, EVERYWHERE, &mut rects);
+    assert_eq!(
+        parts(&rects),
+        vec![(2.0, 2.0, WritingDirection::LeftToRight, true, true)]
+    );
+}
+
+#[test]
+fn a_selection_that_goes_on_runs_on_past_text_that_reordering_puts_after_the_last_character() {
+    let text = utf16("a\u{5D0}\u{5D1}123");
+    let groups = contents(vec![
+        line(
+            0..4,
+            0.0,
+            vec![
+                run(0..1, false, 0.0, 5.0),
+                run(3..4, false, 5.0, 5.0),
+                run(1..3, true, 10.0, 5.0),
+            ],
+        ),
+        line(4..6, 20.0, vec![run(4..6, false, 0.0, 5.0)]),
+    ]);
+    let bytes = bytes(vec![groups]);
+    let groups = readers(&bytes);
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &at_width(21.0));
+    let mut rects = Vec::new();
+    geometry.selection_rects(0..6, EVERYWHERE, &mut rects);
+    assert_eq!(
+        parts(&rects),
+        vec![
+            (0.0, 5.0, WritingDirection::LeftToRight, true, false),
+            (5.0, 5.0, WritingDirection::LeftToRight, false, false),
+            (10.0, 10.0, WritingDirection::RightToLeft, false, false),
+            (20.0, 1.0, WritingDirection::LeftToRight, false, false),
+            (0.0, 10.0, WritingDirection::LeftToRight, false, true),
+        ]
+    );
+}
+
+#[test]
+fn the_frame_of_a_line_feed_after_whitespace_past_the_box_starts_where_its_glyphs_lie() {
+    let text = utf16("ab   \ncd");
+    let mut groups = contents(vec![
+        line(
+            0..6,
+            0.0,
+            vec![run(0..2, false, 0.0, 10.0), run(2..5, false, 20.0, 10.0)],
+        )
+        .hanging_from(2),
+        line(6..8, 20.0, vec![run(6..8, false, 0.0, 10.0)]),
+    ]);
+    groups.lines[0].right = 20.0;
+    let bytes = bytes(vec![groups]);
+    let groups = readers(&bytes);
+    let style = ParagraphStyle {
+        width: 50.0,
+        tail_indent: -15.0,
+        ..ParagraphStyle::default()
+    };
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &style);
+    let mut rects = Vec::new();
+    geometry.line_rects(4..6, EVERYWHERE, &mut rects);
+    let spans: Vec<(f32, f32)> = rects.iter().map(|rect| (rect.x, rect.width)).collect();
+    assert_eq!(spans, [(40.0, 10.0)]);
+}
+
+#[test]
+fn a_tab_at_the_end_of_a_right_to_left_lines_content_keeps_its_edges() {
+    let text = utf16("\u{5D0}\t");
+    let mut test_line = line(0..2, 0.0, vec![run(0..2, true, -6.0, 6.0)]);
+    test_line.direction = WritingDirection::RightToLeft;
+    let mut groups = contents(vec![test_line]);
+    groups.lines[0].left = 0.0;
+    let bytes = bytes(vec![groups]);
+    let groups = readers(&bytes);
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &at_width(30.0));
+    let mut rects = Vec::new();
+    geometry.selection_rects(1..2, EVERYWHERE, &mut rects);
+    assert_eq!(
+        parts(&rects),
+        vec![(-6.0, 6.0, WritingDirection::RightToLeft, true, true)]
+    );
+    assert_eq!(caret_x(&geometry, downstream(2)), Some((-6.0, 0.0)));
+}
+
+#[test]
+fn whitespace_that_right_to_left_text_follows_before_a_trailing_tab_keeps_its_carets() {
+    let text = utf16("a\u{5D0} \t");
+    let reordered = TestRun {
+        text: 1..3,
+        right_to_left: true,
+        x: 5.0,
+        advance: 7.0,
+        glyphs: vec![(1, 0.0), (0, 2.0)],
+    };
+    let mut groups = contents(vec![line(
+        0..4,
+        0.0,
+        vec![
+            run(0..1, false, 0.0, 5.0),
+            reordered,
+            run(3..4, false, 12.0, 3.0),
+        ],
+    )]);
+    groups.lines[0].right = 5.0;
+    let bytes = bytes(vec![groups]);
+    let groups = readers(&bytes);
+    let style = ParagraphStyle {
+        width: 15.0,
+        tail_indent: -10.0,
+        ..ParagraphStyle::default()
+    };
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &style);
+    assert_eq!(caret_x(&geometry, upstream(2)), Some((7.0, 0.0)));
+    assert_eq!(caret_x(&geometry, downstream(2)), Some((7.0, 0.0)));
+}
+
+#[test]
+fn whitespace_that_reordering_puts_before_a_digit_keeps_its_carets_before_a_trailing_tab() {
+    let text = utf16("a\u{200F}1  \u{200F}\t\na");
+    let spaces = TestRun {
+        text: 3..6,
+        right_to_left: true,
+        x: 5.0,
+        advance: 1.0,
+        glyphs: vec![(2, 0.0), (1, 0.0), (0, 5.0)],
+    };
+    let mark = TestRun {
+        text: 1..2,
+        right_to_left: true,
+        x: 11.0,
+        advance: 0.0,
+        glyphs: vec![(0, 0.0)],
+    };
+    let mut groups = contents(vec![
+        line(
+            0..8,
+            0.0,
+            vec![
+                run(0..1, false, 0.0, 5.0),
+                spaces,
+                run(2..3, false, 6.0, 5.0),
+                mark,
+                run(6..7, false, 11.0, 4.0),
+            ],
+        ),
+        line(8..9, 20.0, vec![run(8..9, false, 0.0, 5.0)]),
+    ]);
+    groups.runs[2].bidi_level = 2;
+    groups.lines[0].right = 7.0;
+    let bytes = bytes(vec![groups]);
+    let groups = readers(&bytes);
+    let style = ParagraphStyle {
+        width: 20.0,
+        tail_indent: -13.0,
+        ..ParagraphStyle::default()
+    };
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &style);
+    assert_eq!(caret_x(&geometry, upstream(4)), Some((10.0, 0.0)));
+    assert_eq!(caret_x(&geometry, downstream(4)), Some((10.0, 0.0)));
+}
+
+#[test]
+fn whitespace_inside_a_left_to_right_isolate_before_a_trailing_tab_is_held_at_the_box() {
+    let text = utf16("a\u{2066}b\u{A0}\t\u{2069}\na");
+    let mut groups = contents(vec![
+        line(
+            0..7,
+            0.0,
+            vec![
+                run(0..1, false, 0.0, 6.0),
+                run(1..2, false, 6.0, 0.0),
+                run(2..4, false, 6.0, 6.0),
+                run(4..5, false, 18.0, 22.0),
+                run(5..6, false, 40.0, 0.0),
+            ],
+        ),
+        line(7..8, 20.0, vec![run(7..8, false, 0.0, 6.0)]),
+    ]);
+    groups.runs[2].bidi_level = 2;
+    groups.lines[0].right = 15.0;
+    let bytes = bytes(vec![groups]);
+    let groups = readers(&bytes);
+    let style = ParagraphStyle {
+        width: 50.0,
+        tail_indent: -35.0,
+        ..ParagraphStyle::default()
+    };
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &style);
+    assert_eq!(caret_x(&geometry, upstream(4)), Some((15.0, 0.0)));
+    assert_eq!(caret_x(&geometry, downstream(4)), Some((15.0, 0.0)));
+}
+
+#[test]
+fn a_tab_before_a_drawn_hyphen_keeps_its_carets() {
+    let text = utf16("a\t \u{AD}b");
+    for hyphen in [14.0, 20.0] {
+        let hyphenated = TestRun {
+            text: 0..4,
+            right_to_left: false,
+            x: 0.0,
+            advance: 20.0,
+            glyphs: vec![(0, 0.0), (1, 6.0), (2, 28.0), (3, hyphen)],
+        };
+        let mut groups = contents(vec![
+            line(0..4, 0.0, vec![hyphenated]),
+            line(4..5, 20.0, vec![run(4..5, false, 0.0, 6.0)]),
+        ]);
+        groups.lines[0].right = 20.0;
+        let bytes = bytes(vec![groups]);
+        let groups = readers(&bytes);
+        let style = ParagraphStyle {
+            width: 40.0,
+            tail_indent: -25.0,
+            ..ParagraphStyle::default()
+        };
+        let geometry = Geometry::from_display_list(groups.as_slice(), &text, &style);
+        assert_eq!(
+            caret_x(&geometry, upstream(2)),
+            Some((28.0, 0.0)),
+            "{hyphen}"
+        );
+        assert_eq!(
+            caret_x(&geometry, downstream(2)),
+            Some((28.0, 0.0)),
+            "{hyphen}"
+        );
+    }
+}
+
+#[test]
+fn whitespace_after_the_content_is_held_when_a_later_mark_moves_before_the_content() {
+    let text = utf16("a\u{202D}b \u{202C}\u{200F}\t\nc");
+    let embedded = TestRun {
+        text: 1..5,
+        right_to_left: false,
+        x: 6.0,
+        advance: 12.0,
+        glyphs: vec![(0, 0.0), (1, 0.0), (2, 6.0), (3, 12.0)],
+    };
+    let mut groups = contents(vec![
+        line(
+            0..8,
+            0.0,
+            vec![
+                run(0..1, false, 0.0, 6.0),
+                run(5..6, true, 6.0, 0.0),
+                embedded,
+                run(6..7, false, 18.0, 22.0),
+            ],
+        ),
+        line(8..9, 20.0, vec![run(8..9, false, 0.0, 6.0)]),
+    ]);
+    groups.runs[2].bidi_level = 2;
+    groups.lines[0].right = 15.0;
+    let bytes = bytes(vec![groups]);
+    let groups = readers(&bytes);
+    let style = ParagraphStyle {
+        width: 60.0,
+        tail_indent: -45.0,
+        ..ParagraphStyle::default()
+    };
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &style);
+    assert_eq!(caret_x(&geometry, upstream(4)), Some((15.0, 0.0)));
+    assert_eq!(caret_x(&geometry, downstream(4)), Some((15.0, 0.0)));
+    let mut rects = Vec::new();
+    geometry.selection_rects(7..8, EVERYWHERE, &mut rects);
+    assert_eq!(
+        parts(&rects),
+        vec![(15.0, 45.0, WritingDirection::LeftToRight, true, true)]
+    );
+}
+
+#[test]
+fn a_formula_without_width_before_a_trailing_tab_keeps_its_carets_at_the_box() {
+    let text = utf16("a\u{2066}x\u{2069}\t\nb");
+    for glyphs in [0, 1] {
+        let mut runs = vec![run(0..1, false, 0.0, 35.0)];
+        if glyphs == 1 {
+            runs.push(run(1..4, false, 35.0, 0.0));
+        }
+        runs.push(run(4..5, false, 35.0, 5.0));
+        let mut first = line(0..6, 0.0, runs);
+        first.pieces.push(FormulaPiece {
+            formula_text_start: 1,
+            formula_text_length: 3,
+            text_start: 1,
+            text_length: 3,
+            left: 35.0,
+            right: 35.0,
+            height: 12.0,
+            first_run: 1,
+            run_count: glyphs,
+            ..FormulaPiece::default()
+        });
+        let mut groups = contents(vec![
+            first,
+            line(6..7, 20.0, vec![run(6..7, false, 0.0, 6.0)]),
+        ]);
+        groups.lines[0].right = 35.0;
+        let bytes = bytes(vec![groups]);
+        let groups = readers(&bytes);
+        let style = ParagraphStyle {
+            width: 50.0,
+            tail_indent: -15.0,
+            ..ParagraphStyle::default()
+        };
+        let geometry = Geometry::from_display_list(groups.as_slice(), &text, &style);
+        assert_eq!(
+            caret_x(&geometry, upstream(5)),
+            Some((35.0, 0.0)),
+            "{glyphs}"
+        );
+        assert_eq!(
+            caret_x(&geometry, downstream(5)),
+            Some((35.0, 0.0)),
+            "{glyphs}"
+        );
+        let mut rects = Vec::new();
+        geometry.selection_rects(5..6, EVERYWHERE, &mut rects);
+        assert_eq!(
+            parts(&rects),
+            vec![(35.0, 15.0, WritingDirection::LeftToRight, true, true)],
+            "{glyphs}"
+        );
+    }
+}
+
+#[test]
+fn only_a_character_that_ends_a_paragraph_is_selected_from_its_caret() {
+    let left_to_right = WritingDirection::LeftToRight;
+    for (separator, expected) in [
+        ("\n", vec![(35.0, 15.0, left_to_right, true, true)]),
+        ("\u{2028}", vec![(40.0, 10.0, left_to_right, true, true)]),
+    ] {
+        let text = utf16(&format!("ab   {separator}cd"));
+        let mut groups = contents(vec![
+            line(
+                0..6,
+                0.0,
+                vec![run(0..2, false, 0.0, 10.0), run(2..5, false, 20.0, 10.0)],
+            )
+            .hanging_from(2),
+            line(6..8, 20.0, vec![run(6..8, false, 0.0, 10.0)]),
+        ]);
+        groups.lines[0].right = 20.0;
+        let bytes = bytes(vec![groups]);
+        let groups = readers(&bytes);
+        let style = ParagraphStyle {
+            width: 50.0,
+            tail_indent: -15.0,
+            ..ParagraphStyle::default()
+        };
+        let geometry = Geometry::from_display_list(groups.as_slice(), &text, &style);
+        let mut rects = Vec::new();
+        geometry.selection_rects(4..6, EVERYWHERE, &mut rects);
+        assert_eq!(parts(&rects), expected, "{separator:?}");
+    }
+}
+
+#[test]
+fn a_selection_that_goes_on_to_the_next_line_covers_the_end_whitespace_from_its_caret() {
+    let left_to_right = WritingDirection::LeftToRight;
+    let style = ParagraphStyle {
+        width: 50.0,
+        tail_indent: -15.0,
+        ..ParagraphStyle::default()
+    };
+    for separator in ["", "\u{2028}"] {
+        let text = utf16(&format!("ab   {separator}cd"));
+        let end = 5 + u32::try_from(separator.encode_utf16().count()).unwrap_or(0);
+        let mut groups = contents(vec![
+            line(
+                0..end,
+                0.0,
+                vec![run(0..2, false, 0.0, 10.0), run(2..5, false, 20.0, 10.0)],
+            )
+            .hanging_from(2),
+            line(
+                end..end + 2,
+                20.0,
+                vec![run(end..end + 2, false, 0.0, 10.0)],
+            ),
+        ]);
+        groups.lines[0].right = 20.0;
+        let bytes = bytes(vec![groups]);
+        let groups = readers(&bytes);
+        let geometry = Geometry::from_display_list(groups.as_slice(), &text, &style);
+        let mut rects = Vec::new();
+        geometry.selection_rects(4..end + 1, EVERYWHERE, &mut rects);
+        assert_eq!(
+            parts(&rects),
+            vec![
+                (35.0, 15.0, left_to_right, true, false),
+                (0.0, 10.0, left_to_right, false, true),
+            ],
+            "{separator:?}"
+        );
+    }
+    let text = utf16("\t cd");
+    let tab = TestRun {
+        text: 0..1,
+        right_to_left: false,
+        x: 0.0,
+        advance: 50.0,
+        glyphs: vec![(0, 0.0)],
+    };
+    let mut groups = contents(vec![
+        line(0..2, 0.0, vec![tab, run(1..2, false, 50.0, 6.0)]).hanging_from(1),
+        line(2..4, 20.0, vec![run(2..4, false, 0.0, 6.0)]),
+    ]);
+    groups.lines[0].right = 35.0;
+    let bytes = bytes(vec![groups]);
+    let groups = readers(&bytes);
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &style);
+    let mut rects = Vec::new();
+    geometry.selection_rects(1..3, EVERYWHERE, &mut rects);
+    assert_eq!(
+        parts(&rects),
+        vec![
+            (35.0, 15.0, left_to_right, true, false),
+            (0.0, 6.0, left_to_right, false, true),
+        ]
+    );
+}
+
+#[test]
+fn text_in_the_other_direction_at_a_line_end_keeps_its_edges_when_the_selection_goes_on() {
+    let text = utf16("a\u{5D0}b");
+    let bytes = bytes(vec![contents(vec![
+        line(
+            0..2,
+            0.0,
+            vec![run(0..1, false, 0.0, 5.0), run(1..2, true, 5.0, 0.0)],
+        ),
+        line(2..3, 20.0, vec![run(2..3, false, 0.0, 5.0)]),
+    ])]);
+    let groups = readers(&bytes);
+    let style = ParagraphStyle {
+        width: 35.0,
+        ..ParagraphStyle::default()
+    };
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &style);
+    let mut rects = Vec::new();
+    geometry.selection_rects(1..3, EVERYWHERE, &mut rects);
+    assert_eq!(
+        parts(&rects),
+        vec![
+            (5.0, 0.0, WritingDirection::RightToLeft, true, false),
+            (5.0, 30.0, WritingDirection::LeftToRight, false, false),
+            (0.0, 5.0, WritingDirection::LeftToRight, false, true),
+        ]
+    );
+}
+
+#[test]
+fn a_line_feed_selected_with_whitespace_that_reaches_back_runs_on_from_its_caret() {
+    let text = utf16("a  \nb");
+    let mut groups = contents(vec![
+        line(
+            0..4,
+            0.0,
+            vec![
+                run(0..1, false, 0.0, 4.0),
+                run(1..2, false, 6.0, 2.0),
+                run(2..3, false, 1.0, 5.0),
+            ],
+        )
+        .hanging_from(1),
+        line(4..5, 20.0, vec![run(4..5, false, 0.0, 5.0)]),
+    ]);
+    groups.lines[0].right = 4.0;
+    let bytes = bytes(vec![groups]);
+    let groups = readers(&bytes);
+    let style = ParagraphStyle {
+        width: 10.0,
+        tail_indent: -4.0,
+        ..ParagraphStyle::default()
+    };
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &style);
+    let mut rects = Vec::new();
+    geometry.selection_rects(3..4, EVERYWHERE, &mut rects);
+    assert_eq!(
+        parts(&rects),
+        vec![(6.0, 4.0, WritingDirection::LeftToRight, true, true)]
+    );
+    geometry.selection_rects(2..4, EVERYWHERE, &mut rects);
+    assert_eq!(
+        parts(&rects),
+        vec![(1.0, 9.0, WritingDirection::LeftToRight, true, true)]
+    );
+}
+
+#[test]
+fn a_line_feed_after_a_mark_between_tabs_keeps_the_rectangles_in_order() {
+    let text = utf16("a\t\u{200F}\t\ncd");
+    let first = TestRun {
+        text: 0..2,
+        right_to_left: false,
+        x: 0.0,
+        advance: 40.0,
+        glyphs: vec![(0, 0.0), (1, 5.0)],
+    };
+    let mark = TestRun {
+        text: 2..3,
+        right_to_left: true,
+        x: 40.0,
+        advance: 0.0,
+        glyphs: vec![(0, 0.0)],
+    };
+    let second = TestRun {
+        text: 3..4,
+        right_to_left: false,
+        x: 40.0,
+        advance: 8.0,
+        glyphs: vec![(0, 0.0)],
+    };
+    let mut groups = contents(vec![
+        line(0..5, 0.0, vec![first, mark, second]),
+        line(5..7, 20.0, vec![run(5..7, false, 0.0, 5.0)]),
+    ]);
+    groups.lines[0].right = 35.0;
+    let bytes = bytes(vec![groups]);
+    let groups = readers(&bytes);
+    let style = ParagraphStyle {
+        width: 50.0,
+        tail_indent: -15.0,
+        ..ParagraphStyle::default()
+    };
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &style);
+    let mut rects = Vec::new();
+    geometry.selection_rects(0..5, EVERYWHERE, &mut rects);
+    assert_eq!(
+        parts(&rects),
+        vec![
+            (0.0, 35.0, WritingDirection::LeftToRight, true, false),
+            (35.0, 15.0, WritingDirection::LeftToRight, false, true),
+            (35.0, 0.0, WritingDirection::RightToLeft, false, false),
+        ]
+    );
+}
+
+#[test]
+fn a_line_feed_under_a_head_indent_past_the_width_keeps_its_caret_at_the_width() {
+    let text = utf16(" \ncd");
+    let space = TestRun {
+        text: 0..2,
+        right_to_left: false,
+        x: 50.0,
+        advance: 5.0,
+        glyphs: vec![(0, 0.0)],
+    };
+    let mut groups = contents(vec![
+        line(0..2, 0.0, vec![space]).hanging_from(0),
+        line(2..4, 20.0, vec![run(2..4, false, 50.0, 5.0)]),
+    ]);
+    groups.lines[0].left = 50.0;
+    groups.lines[0].right = 50.0;
+    let bytes = bytes(vec![groups]);
+    let groups = readers(&bytes);
+    let style = ParagraphStyle {
+        width: 50.0,
+        first_line_head_indent: 60.0,
+        ..ParagraphStyle::default()
+    };
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &style);
+    assert_eq!(caret_x(&geometry, upstream(1)), Some((50.0, 0.0)));
+    assert_eq!(caret_x(&geometry, downstream(1)), Some((50.0, 0.0)));
+}
+
+#[test]
 fn a_figure_space_that_hangs_past_the_width_keeps_its_caret_at_the_width() {
     let text = utf16("ab\u{2007}");
     for (right, hangs_from, caret) in [(20.0, Some(2), 25.0), (30.0, None, 30.0)] {
