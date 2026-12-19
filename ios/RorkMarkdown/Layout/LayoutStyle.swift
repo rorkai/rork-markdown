@@ -323,17 +323,23 @@ package struct LayoutStyle: Sendable {
         return kind == .code ? codeBlockPadding : .zero
     }
 
-    /// Returns the background of a block, or `nil` for a block without one.
+    /// Returns the background of a block of a kind, or `nil` for a block without one.
     ///
     /// Only headings and code blocks can have a background.
-    func background(of block: LayoutUnits) -> BlockBackground? {
-        if let level = block.headingLevel {
+    ///
+    /// - Parameters:
+    ///   - kind: The kind of the block's root record.
+    ///   - headingLevel: The level of a heading, or `nil` for another kind of block.
+    /// - Returns: The heading's background for its level, the background of code blocks, or
+    ///   `nil`.
+    func background(kind: RecordKind?, headingLevel: Int?) -> BlockBackground? {
+        if let level = headingLevel {
             guard !headingBackgrounds.isEmpty else {
                 return nil
             }
             return headingBackgrounds[min(max(level, 1), headingBackgrounds.count) - 1]
         }
-        return block.rootKind == .code ? codeBlockBackground : nil
+        return kind == .code ? codeBlockBackground : nil
     }
 
     /// Returns the system's text styles at the content size of a trait collection, in the

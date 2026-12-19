@@ -1,5 +1,6 @@
 import CoreGraphics
 import RorkMarkdown
+import SwiftUI
 import Testing
 import UIKit
 
@@ -136,13 +137,14 @@ final class HeldJobs {
 private func unlaidOut(
     _ document: TestDocument,
     width: CGFloat = LayoutSample.width,
+    style: LayoutStyle = TextSize.standard.style,
     jobs: HeldJobs? = nil
 ) -> ReplyLayout {
     let reply =
         if let jobs {
-            ReplyLayout(width: width, style: TextSize.standard.style, schedule: jobs.schedule)
+            ReplyLayout(width: width, style: style, schedule: jobs.schedule)
         } else {
-            ReplyLayout(width: width, style: TextSize.standard.style)
+            ReplyLayout(width: width, style: style)
         }
     var replacement = PatchChanges()
     replacement.isFullReplacement = true
@@ -613,6 +615,309 @@ func firstScreenLeavesLongParagraphToTheJob() async {
     let whole = await laidOutAtOnce(document)
     #expect(lines(of: reply) == lines(of: whole))
     #expect(reply.height == whole.height)
+}
+
+/// A reply with a code block between two paragraphs.
+private let codeBetweenParagraphs = TestDocument([
+    .paragraph([.text("Opening paragraph.")]),
+    .code(info: "swift", lines: ["let x = 1"]),
+    .paragraph([.text("Closing paragraph.")]),
+])
+
+@MainActor
+@Test("A code card keeps the earlier style until the job lays out the text in the new one")
+func codeCardKeepsEarlierStyleUntilTheTextChanges() async throws {
+    let document = codeBetweenParagraphs
+    let whole = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 10_000)
+    let jobs = HeldJobs()
+    jobs.isHolding = false
+    let reply = unlaidOut(document, jobs: jobs)
+    await reply.laidOut()
+    let card = try #require(reply.codeBlocks(in: whole).first)
+    jobs.isHolding = true
+    reply.setStyle(TextSize.largest.style)
+    let waiting = try #require(reply.codeBlocks(in: whole).first)
+    #expect(waiting.frame == card.frame)
+    #expect(waiting.style.codeHeader == card.style.codeHeader)
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.laidOut()
+    let larger = unlaidOut(document, style: TextSize.largest.style)
+    await larger.laidOut()
+    let largerCard = try #require(larger.codeBlocks(in: whole).first)
+    #expect(largerCard.frame != card.frame)
+    let restyled = try #require(reply.codeBlocks(in: whole).first)
+    #expect(restyled.frame == largerCard.frame)
+    #expect(restyled.style.codeHeader == largerCard.style.codeHeader)
+}
+
+@MainActor
+@Test("A style set before the first layout places the code cards in that style at once")
+func styleBeforeFirstLayoutPlacesCodeCardsInIt() async throws {
+    let whole = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 10_000)
+    let reply = unlaidOut(codeBetweenParagraphs, jobs: HeldJobs())
+    reply.setStyle(TextSize.largest.style)
+    reply.ensureLayout(in: 0..<2_000)
+    let larger = unlaidOut(codeBetweenParagraphs, style: TextSize.largest.style)
+    await larger.laidOut()
+    let largerCard = try #require(larger.codeBlocks(in: whole).first)
+
+    #expect(reply.codeBlocks(in: whole).first?.frame == largerCard.frame)
+}
+
+@MainActor
+@Test("A block that a view lays out while a style change waits takes the padding of its layout")
+func blockLaidOutDuringAStyleChangeTakesItsPadding() async throws {
+    let whole = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 10_000)
+    let reply = unlaidOut(codeBetweenParagraphs, jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: 0..<1)
+    try #require(reply.allUnits().count == 1)
+    reply.setStyle(TextSize.largest.style)
+    reply.ensureLayout(in: 0..<2_000)
+    let larger = unlaidOut(codeBetweenParagraphs, style: TextSize.largest.style)
+    await larger.laidOut()
+    let code = try #require(reply.allUnits().first { $0.codeBlock != nil })
+    let largerCode = try #require(larger.allUnits().first { $0.codeBlock != nil })
+    let card = try #require(reply.codeBlocks(in: whole).first)
+    let largerCard = try #require(larger.codeBlocks(in: whole).first)
+
+    #expect(code.layout.height == largerCode.layout.height)
+    #expect(code.top - card.frame.minY == largerCode.top - largerCard.frame.minY)
+    #expect(card.frame.height == largerCard.frame.height)
+}
+
+@MainActor
+@Test("Text below a block that a view lays out in a new style is laid out if it shows")
+func textBelowABlockLaidOutInANewStyleIsLaidOut() async throws {
+    var style = TextSize.standard.style
+    try #require(style.codeBlockPadding.bottom > 1)
+    style.codeBlockPadding.bottom = 0
+    let reference = unlaidOut(codeBetweenParagraphs, style: style)
+    await reference.laidOut()
+    let closing = try #require(reference.allUnits().last)
+    let reply = unlaidOut(codeBetweenParagraphs, jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: 0..<1)
+    try #require(reply.allUnits().count == 1)
+    reply.setStyle(style)
+    reply.ensureLayout(in: 0..<(closing.top + 1))
+
+    #expect(reply.allUnits().count == 3)
+}
+
+@MainActor
+@Test(
+    "A block laid out in a new style that moves its text up lays out the lines that come into view"
+)
+func blockLaidOutInANewStyleLaysOutLinesThatComeIntoView() async throws {
+    var style = TextSize.standard.style
+    try #require(style.codeBlockPadding.top > 1)
+    style.codeBlockPadding.top = 0
+    let document = TestDocument([
+        .paragraph([.text("Opening paragraph.")]),
+        .code(info: "swift", lines: (0..<96).map { "let value\($0) = \($0)" }),
+    ])
+    let reference = unlaidOut(document, style: style)
+    await reference.laidOut()
+    let referenceUnits = reference.allUnits()
+    try #require(referenceUnits.count == 4)
+    let secondCodeUnit = referenceUnits[2]
+    let reply = unlaidOut(document, jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: 0..<1)
+    reply.ensureLayout(in: (reply.height - 120)..<(reply.height - 100))
+    try #require(reply.allUnits().count == 2)
+    reply.setStyle(style)
+    reply.ensureLayout(in: 0..<(secondCodeUnit.top + 1))
+
+    #expect(reply.allUnits().contains { abs($0.top - secondCodeUnit.top) < 0.01 })
+}
+
+@MainActor
+@Test(
+    "A paragraph that becomes a heading during a style change keeps its padding until its text changes"
+)
+func paragraphThatBecomesAHeadingKeepsItsPaddingUntilItsTextChanges() async throws {
+    let whole = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 10_000)
+    var decorated = TextSize.standard.style
+    decorated.headingPadding = decorated.headingPadding.map { _ in BlockPadding(top: 8, bottom: 8) }
+    decorated.headingBackgrounds = decorated.headingPadding.map { _ in
+        BlockBackground(color: .systemRed, cornerRadius: 4)
+    }
+    let paragraph = TestDocument([
+        .paragraph([.text("Opening paragraph.")]),
+        .paragraph([.text("Title")]),
+    ])
+    let heading = TestDocument([
+        .paragraph([.text("Opening paragraph.")]),
+        .heading(1, [.text("Title")]),
+    ])
+    let jobs = HeldJobs()
+    jobs.isHolding = false
+    let reply = unlaidOut(paragraph, style: decorated, jobs: jobs)
+    await reply.laidOut()
+    let height = reply.height
+    jobs.isHolding = true
+    reply.setStyle(TextSize.standard.style)
+    var changes = PatchChanges()
+    changes.changedBlocks[2] = 0
+    reply.apply(changes, blocks: heading.blocks, source: heading.source, plainTextFrom: nil)
+
+    #expect(reply.height == height)
+    #expect(reply.backgrounds(in: whole).isEmpty)
+}
+
+@MainActor
+@Test("A code block that becomes a paragraph keeps its code on its card until its text changes")
+func codeBlockThatBecomesAParagraphKeepsItsCodeOnItsCard() async throws {
+    let whole = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 10_000)
+    let code = TestDocument([
+        .paragraph([.text("Opening paragraph.")]),
+        .code(info: "swift", lines: ["let x = 1"]),
+    ])
+    let paragraph = TestDocument([
+        .paragraph([.text("Opening paragraph.")]),
+        .paragraph([.text("let x = 1")]),
+    ])
+    let jobs = HeldJobs()
+    jobs.isHolding = false
+    let reply = unlaidOut(code, jobs: jobs)
+    await reply.laidOut()
+    jobs.isHolding = true
+    var changes = PatchChanges()
+    changes.changedBlocks[2] = 0
+    reply.apply(changes, blocks: paragraph.blocks, source: paragraph.source, plainTextFrom: nil)
+    let card = try #require(reply.codeBlocks(in: whole).first)
+
+    #expect(reply.allUnits().last?.codeBlock == card.id)
+}
+
+/// Draws the code blocks in the plot language with a view that shows their language.
+private struct PlotRenderer: MarkdownStreamingCodeBlockRenderer {
+    func drawsBlocks(in language: String?) -> Bool {
+        language == "plot"
+    }
+
+    func makeBody(code: MarkdownStreamingCode) -> some View {
+        Text(code.language ?? "")
+    }
+}
+
+@MainActor
+@Test("A code block that a renderer drew and that becomes a paragraph shows no card")
+func renderedCodeBlockThatBecomesAParagraphShowsNoCard() async throws {
+    let whole = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 10_000)
+    let code = TestDocument([
+        .paragraph([.text("Opening paragraph.")]),
+        .code(info: "plot", lines: ["1 2 3"]),
+    ])
+    let paragraph = TestDocument([
+        .paragraph([.text("Opening paragraph.")]),
+        .paragraph([.text("1 2 3")]),
+    ])
+    let jobs = HeldJobs()
+    jobs.isHolding = false
+    let reply = unlaidOut(code, jobs: jobs)
+    reply.codeBlockRenderers = [CodeBlockRenderer(PlotRenderer())]
+    await reply.laidOut()
+    let id = try #require(reply.customBlocks(in: whole).first?.id)
+    reply.setHeight(50, ofCustomBlock: id)
+    jobs.isHolding = true
+    var changes = PatchChanges()
+    changes.changedBlocks[id] = 0
+    reply.apply(changes, blocks: paragraph.blocks, source: paragraph.source, plainTextFrom: nil)
+
+    #expect(reply.codeBlocks(in: whole).isEmpty)
+}
+
+@MainActor
+@Test(
+    "A view that lays out the reply while a new style reports its heights lays out no block in two styles"
+)
+func layoutWhileANewStyleReportsHeightsKeepsOneStylePerBlock() async throws {
+    let document = TestDocument([
+        .code(info: "plot", lines: ["1 2 3"]),
+        .code(info: "swift", lines: (0..<200).map { "let value\($0) = \($0)" }),
+    ])
+    let whole = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 20_000)
+    let reply = unlaidOut(document, jobs: HeldJobs())
+    reply.codeBlockRenderers = [CodeBlockRenderer(PlotRenderer())]
+    let plot = try #require(reply.customBlocks(in: whole).first?.id)
+    reply.setHeight(50, ofCustomBlock: plot)
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: 0..<300)
+    try #require(reply.allUnits().count == 1)
+    var style = TextSize.standard.style
+    style.code.font = style.code.font.withSize(style.code.font.pointSize * 2)
+    reply.onChange = { _ in reply.ensureLayout(in: 0..<3_000) }
+    reply.setStyle(style)
+    let units = reply.allUnits()
+    try #require(units.count > 2)
+
+    #expect(Set(units.dropLast().map(\.layout.height)).count == 1)
+}
+
+@MainActor
+@Test("A block that a view cannot lay out in a new style stays where the blocks after it expect")
+func blockThatCannotBeLaidOutInANewStyleStaysInPlace() async throws {
+    let whole = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 20_000)
+    let document = TestDocument([
+        .paragraph([.text("Opening paragraph.")]),
+        .code(info: "swift", lines: [String(repeating: "x", count: 3_000)]),
+        .paragraph([.text("Closing paragraph.")]),
+    ])
+    let reply = unlaidOut(document, jobs: HeldJobs())
+    reply.ensureLayout(in: 0..<2_000)
+    try #require(reply.allUnits().count == 2)
+    var style = TextSize.standard.style
+    style.codeBlockPadding.top += 70
+    reply.setStyle(style)
+    reply.ensureLayout(in: 0..<2_000)
+    let card = try #require(reply.codeBlocks(in: whole).first)
+    let closing = try #require(reply.allUnits().last)
+
+    #expect(card.frame.maxY <= closing.top)
+}
+
+@MainActor
+@Test("The first screen after a style change lays out the text that the new style puts in view")
+func firstScreenAfterAStyleChangeLaysOutTextInView() async throws {
+    let style = TextSize.standard.style
+    var earlier = style
+    earlier.codeBlockPadding.bottom += 100
+    let document = TestDocument([
+        .code(info: "swift", lines: ["let x = 1"]),
+        .paragraph([.text("First paragraph.")]),
+        .paragraph([.text("Second paragraph.")]),
+    ])
+    let reference = unlaidOut(document, style: style)
+    await reference.laidOut()
+    let referenceUnits = reference.allUnits()
+    try #require(referenceUnits.count == 3)
+    let reply = unlaidOut(document, style: earlier, jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    reply.setStyle(style)
+    reply.ensureLayout(in: (referenceUnits[1].top + 1)..<(referenceUnits[2].top + 1))
+
+    #expect(reply.allUnits().count { $0.codeBlock == nil } == 2)
+}
+
+@MainActor
+@Test("A code block with an estimated height keeps its card in place when the style changes")
+func estimatedCodeCardStaysInPlaceWhenTheStyleChanges() async throws {
+    let whole = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 20_000)
+    let document = TestDocument([
+        .paragraph([.text("Opening paragraph.")]),
+        .code(info: "swift", lines: [String(repeating: "x", count: 3_000)]),
+    ])
+    let reply = unlaidOut(document, jobs: HeldJobs())
+    reply.ensureLayout(in: 0..<2_000)
+    try #require(reply.allUnits().count == 1)
+    let card = try #require(reply.codeBlocks(in: whole).first)
+    reply.setStyle(TextSize.largest.style)
+
+    #expect(reply.codeBlocks(in: whole).first?.frame == card.frame)
 }
 
 @MainActor

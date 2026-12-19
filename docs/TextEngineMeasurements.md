@@ -408,6 +408,20 @@ Three captures recorded the phone's screen over USB at about 57 frames a second 
 
 In 14 and 13 frames of the dark mode phase, the background behind the reply showed another appearance than the text and the code block. Each run of this change waited 86 times, 7.9 and 7.5 ms at the median and at most 13.3 and 13.1 ms, and 36 and 40 of those waits took longer than one frame. Each also drew tiles twice in place of strips, at the jumps to the bottom and to the top that start two of the phases.
 
+Each section of the reply later got a code block whose code is a green emoji, and the script also measured the top edge of each card and its code against the link block above (iPhone 17 Pro, 2026-12-19). The capture of `main` at 8e123a8 ran with that reply too, from a build of 8e123a8 with the benchmark app of 444adca. On `main` at 8e123a8, the cards took a new text size before the text did, so a card stood apart from the text for the few frames between a switch and its new strips. At 92d9c31, each block keeps the style of its layout, so its card changes with its text.
+
+| | `main` at 8e123a8 | 92d9c31 |
+| --- | --- | --- |
+| Captures | 1 | 2 |
+| Text size frames with a card or its code apart | 84 of 886 | 0 of 886, 0 of 885 |
+| Frames with a card or its code apart in the other phases | 0 | 0 |
+| Dark mode frames with the background ahead of the text | 14 | 12, 0 |
+| Tiles drawn in place of strips in each capture | 16 | 16 |
+| Turns over 8.3 ms in two runs of `restyle-long` | 1 and 1, of 9.8 and 11.1 ms | none, the longest 4.7 and 7.4 ms |
+| Waits longer than one frame in two runs of `dark-mode-transcript` | 20 and 20 | 20 and 20 |
+
+With the code blocks, 14 of the 16 times that tiles drew in place of strips came while the last section went and came back. The earlier reply drew tiles twice in a whole capture.
+
 In an earlier session, one run of `fling-reversal` at 523b88f drew tiles twice in place of strips when the fling outran them, with one turn of 11.6 ms. It drew 1,021 strips, against 848 in each of the other three runs of that session, and had neither a wait nor a change of the reply. Five runs of each build on the simulator drew 841 to 3,287 strips on `main` and 841 to 1,200 at 523b88f. Two runs of `main` drew tiles while visible strips were not ready, counted 15 and 11 times, and had one and three turns over 8.3 ms, the longest of 15.5 ms. One run at 523b88f drew tiles once, with no turn over 8.3 ms. Why the number of strips varies from run to run is not known.
 
 Five alternating pairs of `restyle-long` at cb536bb ran for 15 seconds with tiles and with strips, with the footprint and the peak read as in [Footprint on the phone](#footprint-on-the-phone). Each cell gives the median and, in parentheses, the range.
