@@ -170,12 +170,14 @@ package final class MarkdownSurfaceView: UIView {
     /// draw, or `nil` once the view has chosen to show the latest layout.
     private var stripWaitStart: CFTimeInterval?
 
-    /// Whether a wait for strips ended outside a layout pass and the next pass shows the reply's
-    /// latest layout.
+    /// Whether the view reported the height or the scroll of the reply's latest layout outside a
+    /// layout pass, so that the next pass shows that layout.
     ///
-    /// Until that pass, a change of the reply or of the colors starts no other wait. The height
-    /// and the scroll that the end of the wait reported then stay, and the reader sees the
-    /// earlier layout no longer than ``stripWaitLimit`` after the change that started the wait.
+    /// That happens when a wait for strips ends, and when ``onAnchorShift`` receives the distance
+    /// of a change that needs no wait, because the host scrolls by that distance at once. Until
+    /// that pass, a change of the reply or of the colors starts no wait. The height and the
+    /// scroll that the view reported then stay, and the reader sees an earlier layout no longer
+    /// than ``stripWaitLimit`` after the change that started a wait.
     private var showsLatestLayoutInNextPass = false
 
     /// Ends a wait for strips at ``stripWaitLimit`` unless the strips end it first.
@@ -561,7 +563,8 @@ package final class MarkdownSurfaceView: UIView {
     /// view has the reply's height.
     ///
     /// Until the host gives the view its new height, the content below the view has not moved, so
-    /// scrolling earlier would move the visible text for a frame.
+    /// scrolling earlier would move the visible text for a frame. If the reader or the app
+    /// scrolled since the change, the scroll starts from the current offset.
     private func performPendingScroll() {
         let scale = max(1, traitCollection.displayScale)
         guard abs(bounds.height - intrinsicContentSize.height) <= 1.01 / scale else {
@@ -574,7 +577,9 @@ package final class MarkdownSurfaceView: UIView {
             return
         case .by(let scroll, let distance):
             if let scrollView {
-                if scrollView.isTracking || scrollView.isDecelerating {
+                if scrollView.isTracking || scrollView.isDecelerating
+                    || abs(scroll.target - scrollView.contentOffset.y) >= 0.5
+                {
                     scroll.target = scrollView.contentOffset.y
                 }
                 scroll.target += distance
@@ -1172,8 +1177,11 @@ package final class MarkdownSurfaceView: UIView {
         }
         let shift = anchorShiftDuringWait
         anchorShiftDuringWait = 0
-        if shift != 0 {
-            onAnchorShift?(shift)
+        if shift != 0, let onAnchorShift {
+            if !isUpdatingLayers {
+                showsLatestLayoutInNextPass = true
+            }
+            onAnchorShift(shift)
         }
     }
 
@@ -1565,23 +1573,26 @@ package final class MarkdownSurfaceView: UIView {
                     )
             }
             var first = visibleIndices.lowerBound
-            while first > indices.lowerBound, isDrawn(first - 1) {
-                first -= 1
+            var top = Self.stripTop(at: first, of: reply, scale: scale)
+            if reply.needsLayout(in: top..<max(top, visible.minY)) {
+                top = visible.minY
+            } else {
+                while first > indices.lowerBound, isDrawn(first - 1) {
+                    first -= 1
+                }
+                top = Self.stripTop(at: first, of: reply, scale: scale)
             }
             var last = visibleIndices.upperBound
-            while last < indices.upperBound, isDrawn(last) {
-                last += 1
+            var bottom = Self.stripTop(at: last, of: reply, scale: scale)
+            if reply.needsLayout(in: min(bottom, visible.maxY)..<bottom) {
+                bottom = visible.maxY
+            } else {
+                while last < indices.upperBound, isDrawn(last) {
+                    last += 1
+                }
+                bottom = Self.stripTop(at: last, of: reply, scale: scale)
             }
-            stripsReadyHeights =
-                Self.stripTop(
-                    at: first,
-                    of: reply,
-                    scale: scale
-                )..<Self.stripTop(
-                    at: last,
-                    of: reply,
-                    scale: scale
-                )
+            stripsReadyHeights = top..<max(top, bottom)
         }
         if drawsWithStrips {
             guard isVisibleAreaReady else {
