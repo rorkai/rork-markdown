@@ -275,6 +275,57 @@ impl Analysis {
     fn mark_word_boundary(&mut self, offset: u32) {
         set_bit(&mut self.word_boundaries, offset);
     }
+
+    /// Takes the text in each range of `formulas` as an inline formula, which is one word and one
+    /// grapheme cluster, except that a line can start at each offset of `breaks`, which also
+    /// starts a grapheme cluster there.
+    ///
+    /// The formulas lie in the order of the text without overlapping, each between two grapheme
+    /// clusters, and `breaks` lie inside them in increasing order. The bidi levels stay as the
+    /// analysis resolved them.
+    pub(crate) fn hold_formulas(
+        &mut self,
+        formulas: impl Iterator<Item = Range<u32>> + Clone,
+        breaks: &[u32],
+    ) {
+        for range in formulas.clone() {
+            for offset in range.start + 1..range.end {
+                clear_bit(&mut self.grapheme_boundaries, offset);
+                clear_bit(&mut self.tab_marks, offset);
+                clear_bit(&mut self.word_boundaries, offset);
+            }
+        }
+        for &offset in breaks {
+            self.mark_grapheme_boundary(offset);
+        }
+        let mut held = formulas.peekable();
+        self.break_opportunities.retain(|opportunity| {
+            while held
+                .next_if(|range| range.end <= opportunity.offset)
+                .is_some()
+            {}
+            held.peek()
+                .is_none_or(|range| opportunity.offset <= range.start)
+        });
+        let kept = self.break_opportunities.len();
+        self.break_opportunities
+            .resize(kept + breaks.len(), BreakOpportunity::default());
+        let (mut read, mut write, mut pending) = (kept, kept + breaks.len(), breaks.len());
+        while pending > 0 {
+            write -= 1;
+            if read > 0 && self.break_opportunities[read - 1].offset > breaks[pending - 1] {
+                read -= 1;
+                self.break_opportunities[write] = self.break_opportunities[read];
+            } else {
+                pending -= 1;
+                self.break_opportunities[write] = BreakOpportunity {
+                    offset: breaks[pending],
+                    mandatory: false,
+                    before_tab: false,
+                };
+            }
+        }
+    }
 }
 
 /// Returns whether `bits`, a bit for each byte offset of the text, has the bit of `offset` set.
@@ -289,6 +340,14 @@ fn set_bit(bits: &mut [u64], offset: u32) {
     let word = usize::try_from(offset / 64).unwrap_or(usize::MAX);
     if let Some(bits) = bits.get_mut(word) {
         *bits |= 1 << (offset % 64);
+    }
+}
+
+/// Clears the bit of `offset` in `bits`, a bit for each byte offset of the text.
+fn clear_bit(bits: &mut [u64], offset: u32) {
+    let word = usize::try_from(offset / 64).unwrap_or(usize::MAX);
+    if let Some(bits) = bits.get_mut(word) {
+        *bits &= !(1 << (offset % 64));
     }
 }
 

@@ -1340,13 +1340,14 @@ impl RmdFontState {
                 typesetter.lay_out_with_fallback(
                     text,
                     runs,
+                    &[],
                     &mut fonts,
                     answers,
                     style,
                     &mut contents,
                 )
             }
-            None => typesetter.lay_out(text, runs, &fonts, style, &mut contents),
+            None => typesetter.lay_out(text, runs, &[], &fonts, style, &mut contents),
         };
         self.give_back(typesetter, text.len());
         laid_out.map_err(|error| match error {

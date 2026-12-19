@@ -198,7 +198,8 @@ pub struct FormulaPiece {
     pub rules: Range<usize>,
     /// The x of the piece's left edge from the left edge of the formula's box.
     pub left: f32,
-    /// The x of the piece's right edge from the left edge of the formula's box.
+    /// The x of the piece's right edge from the left edge of the formula's box, at or right of its
+    /// left edge.
     pub right: f32,
     /// The height of the piece above the baseline.
     pub height: f32,

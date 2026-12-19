@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt::Write as _;
 use std::fs;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use rork_markdown_layout::display_list::{
@@ -15,6 +16,10 @@ use rork_markdown_layout::display_list::{
     LineGroup, LineGroupContents, RECTANGLE_LENGTH, RUN_LENGTH, Rectangle, RectangleKind, Run,
     STROKE_LENGTH, Stroke, VERTICAL_OFFSET_LENGTH, WritingDirection,
 };
+use rork_markdown_layout::font::{Font, TableData};
+use rork_markdown_layout::math::{self, FormulaLayout, GlyphFont, MathGlyph, MathRule};
+use rork_markdown_layout::shape::FontInstance;
+use rork_markdown_layout::typesetter::{InlineFormula, ParagraphStyle, StyleRun, Typesetter};
 
 const WRITE_VARIABLE: &str = "RORK_MARKDOWN_WRITE_FIXTURES";
 
@@ -516,6 +521,259 @@ fn continued_formula() -> Vec<LineGroupContents> {
     vec![first, second]
 }
 
+/// Returns an instance at `point_size` of a font with only a character map, which maps no
+/// character, so every glyph is the missing glyph and advances half an em.
+fn half_em_font(point_size: f32) -> Outcome<FontInstance> {
+    let cmap = TableData::from_owner(vec![0_u8, 0, 0, 0]);
+    let font = Font::from_tables(move |tag| (&tag == b"cmap").then(|| cmap.clone()))?;
+    Ok(FontInstance::with_point_size(font, point_size))
+}
+
+/// A glyph of a formula that advances half an em at 10 points, or at 7 points in a script.
+fn symbol(id: u16, x: f32, y: f32, script: bool) -> MathGlyph {
+    let point_size = if script { 7.0 } else { 10.0 };
+    MathGlyph {
+        id,
+        font: GlyphFont::Math,
+        point_size,
+        x,
+        y,
+        advance: point_size / 2.0,
+        error: false,
+        source: 0..0,
+    }
+}
+
+fn formula_piece(
+    source_start: usize,
+    (glyphs, rules): (Range<usize>, Range<usize>),
+    (left, right): (f32, f32),
+    (height, depth): (f32, f32),
+) -> math::FormulaPiece {
+    math::FormulaPiece {
+        source_start,
+        glyphs,
+        rules,
+        left,
+        right,
+        height,
+        depth,
+    }
+}
+
+/// The layout of `x+y=z` in glyphs half an em wide at 10 points, which can break after `+` and
+/// after `=`, with TeX's medium space around `+` and its thick space around `=`.
+fn relation() -> FormulaLayout {
+    FormulaLayout {
+        width: 35.0,
+        height: 7.0,
+        depth: 2.0,
+        glyphs: vec![
+            symbol(20, 0.0, 0.0, false),
+            symbol(21, 7.0, 0.0, false),
+            symbol(22, 14.0, 0.0, false),
+            symbol(23, 22.0, 0.0, false),
+            symbol(24, 30.0, 0.0, false),
+        ],
+        rules: Vec::new(),
+        pieces: vec![
+            formula_piece(0, (0..2, 0..0), (0.0, 12.0), (7.0, 2.0)),
+            formula_piece(2, (2..4, 0..0), (14.0, 27.0), (7.0, 2.0)),
+            formula_piece(4, (4..5, 0..0), (30.0, 35.0), (7.0, 2.0)),
+        ],
+    }
+}
+
+/// The layout of `u+v`, which can break after `+`.
+fn sum() -> FormulaLayout {
+    FormulaLayout {
+        width: 19.0,
+        height: 7.0,
+        depth: 2.0,
+        glyphs: vec![
+            symbol(30, 0.0, 0.0, false),
+            symbol(21, 7.0, 0.0, false),
+            symbol(31, 14.0, 0.0, false),
+        ],
+        rules: Vec::new(),
+        pieces: vec![
+            formula_piece(0, (0..2, 0..0), (0.0, 12.0), (7.0, 2.0)),
+            formula_piece(2, (2..3, 0..0), (14.0, 19.0), (7.0, 2.0)),
+        ],
+    }
+}
+
+/// The layout of a single letter, which has one piece.
+fn letter(id: u16) -> FormulaLayout {
+    FormulaLayout {
+        width: 5.0,
+        height: 7.0,
+        depth: 2.0,
+        glyphs: vec![symbol(id, 0.0, 0.0, false)],
+        rules: Vec::new(),
+        pieces: vec![formula_piece(0, (0..1, 0..0), (0.0, 5.0), (7.0, 2.0))],
+    }
+}
+
+/// Lays out `text` at `width` in the half-em font at 10 points, with one inline formula at each
+/// U+2066 of the text, whose layouts `layouts` give in order, and returns its line groups.
+///
+/// The formulas' glyphs take the half-em font at 10 points, or at 7 points in a script, their
+/// style is 1, their error style 2 and their rules' color 3. A formula's identity is the offset of
+/// its U+2066 plus 120, as in a reply whose paragraph starts at offset 120.
+fn typeset(text: &str, width: f32, layouts: &[FormulaLayout]) -> Outcome<Vec<LineGroupContents>> {
+    let fonts = [half_em_font(10.0)?, half_em_font(10.0)?, half_em_font(7.0)?];
+    let glyph_fonts: Vec<Vec<u16>> = layouts
+        .iter()
+        .map(|layout| {
+            let font = |glyph: &MathGlyph| if glyph.point_size < 10.0 { 2 } else { 1 };
+            layout.glyphs.iter().map(font).collect()
+        })
+        .collect();
+    let mut formulas = Vec::new();
+    let starts = text.match_indices('\u{2066}').map(|(start, _)| start);
+    for ((start, layout), glyph_fonts) in starts.zip(layouts).zip(&glyph_fonts) {
+        let end = text[start..]
+            .find('\u{2069}')
+            .map_or(text.len(), |end| start + end + 3);
+        formulas.push(InlineFormula {
+            range: u32::try_from(start)?..u32::try_from(end)?,
+            identity: u32::try_from(text[..start].encode_utf16().count() + 120)?,
+            layout,
+            glyph_fonts,
+            style: 1,
+            error_style: 2,
+            rule_color: 3,
+        });
+    }
+    let runs = [StyleRun {
+        range: 0..u32::try_from(text.len())?,
+        font: 0,
+        style: 0,
+    }];
+    let style = ParagraphStyle {
+        width,
+        ..ParagraphStyle::default()
+    };
+    let mut groups = Vec::new();
+    Typesetter::new().lay_out(text, &runs, &formulas, &fonts, &style, &mut groups)?;
+    Ok(groups)
+}
+
+/// `a $x+y$$\frac zz$ $$b $y^2$ $u+v` on one line, where two formulas touch and the third is
+/// empty, so it lays out as its isolates and has no pieces. The fraction is taller and deeper than
+/// the font, so the line grows to hold it. The fourth formula's piece has a run for each size of
+/// its glyphs, and the last formula is still open, so its last piece ends at the end of the text.
+fn inline_formulas() -> Outcome<Vec<LineGroupContents>> {
+    let fraction = FormulaLayout {
+        width: 3.5,
+        height: 13.0,
+        depth: 8.0,
+        glyphs: vec![symbol(25, 0.0, -6.0, true), symbol(25, 0.0, 6.0, true)],
+        rules: vec![MathRule {
+            x: 0.0,
+            y: -3.25,
+            width: 3.5,
+            height: 0.5,
+        }],
+        pieces: vec![formula_piece(0, (0..2, 0..1), (0.0, 3.5), (13.0, 8.0))],
+    };
+    let square = FormulaLayout {
+        width: 8.5,
+        height: 7.0,
+        depth: 2.0,
+        glyphs: vec![symbol(22, 0.0, 0.0, false), symbol(26, 5.0, -3.5, true)],
+        rules: Vec::new(),
+        pieces: vec![formula_piece(0, (0..2, 0..0), (0.0, 8.5), (7.0, 2.0))],
+    };
+    typeset(
+        concat!(
+            "a \u{2066}x+y\u{2069}\u{2066}\\frac zz\u{2069} \u{2066}\u{2069}b ",
+            "\u{2066}y^2\u{2069} \u{2066}u+v",
+        ),
+        f32::INFINITY,
+        &[sum(), fraction, FormulaLayout::default(), square, sum()],
+    )
+}
+
+/// `ab $x+y=z$ cd $u+v$` 30 points wide. The first formula is wider than a line, so it breaks
+/// after `+`, and the line after the break leaves out the space before `y`. The second fits a line
+/// of its own, so the line breaks before it rather than inside it.
+fn wrapped_formula() -> Outcome<Vec<LineGroupContents>> {
+    typeset(
+        "ab \u{2066}x+y=z\u{2069} cd \u{2066}u+v\u{2069}",
+        30.0,
+        &[relation(), sum()],
+    )
+}
+
+/// `אב $x+y=z$ גד $a$$b$` 30 points wide, a right-to-left paragraph whose formulas keep their
+/// pieces left to right on each line. The two formulas that touch take their order from the text
+/// around them, so the first lies right of the second.
+fn right_to_left_formula() -> Outcome<Vec<LineGroupContents>> {
+    typeset(
+        "אב \u{2066}x+y=z\u{2069} גד \u{2066}a\u{2069}\u{2066}b\u{2069}",
+        30.0,
+        &[relation(), letter(50), letter(51)],
+    )
+}
+
+/// `a $\boxed{\quad}$ b $u+v$`, whose first formula draws only the four rules of its frame, so its
+/// piece has no runs and its run index is that of the runs after it.
+fn formula_of_rules() -> Outcome<Vec<LineGroupContents>> {
+    let side = |x: f32, y: f32, width: f32, height: f32| MathRule {
+        x,
+        y,
+        width,
+        height,
+    };
+    let frame = FormulaLayout {
+        width: 20.0,
+        height: 13.0,
+        depth: 3.0,
+        glyphs: Vec::new(),
+        rules: vec![
+            side(1.0, -13.0, 18.0, 0.5),
+            side(1.0, 2.5, 18.0, 0.5),
+            side(1.0, -13.0, 0.5, 16.0),
+            side(18.5, -13.0, 0.5, 16.0),
+        ],
+        pieces: vec![formula_piece(0, (0..0, 0..4), (0.0, 20.0), (13.0, 3.0))],
+    };
+    typeset(
+        "a \u{2066}\\boxed{\\quad}\u{2069} b \u{2066}u+v\u{2069}",
+        f32::INFINITY,
+        &[frame, sum()],
+    )
+}
+
+/// `a $X$, b` 30 points wide, whose formula is one piece 50 points wide, so it takes a line of its
+/// own and scrolls sideways there.
+fn scrolled_formula_piece() -> Outcome<Vec<LineGroupContents>> {
+    let glyphs = (0..10_u16)
+        .map(|index| symbol(40 + index, f32::from(index) * 5.0, 0.0, false))
+        .collect();
+    let wide = FormulaLayout {
+        width: 50.0,
+        height: 7.0,
+        depth: 2.0,
+        glyphs,
+        rules: Vec::new(),
+        pieces: vec![formula_piece(0, (0..10, 0..0), (0.0, 50.0), (7.0, 2.0))],
+    };
+    typeset("a \u{2066}X\u{2069}, b", 30.0, &[wide])
+}
+
+fn typeset_cases() -> Outcome<Vec<(&'static str, Vec<LineGroupContents>)>> {
+    Ok(vec![
+        ("inline-formulas", inline_formulas()?),
+        ("wrapped-formula", wrapped_formula()?),
+        ("right-to-left-formula", right_to_left_formula()?),
+        ("formula-of-rules", formula_of_rules()?),
+        ("scrolled-formula-piece", scrolled_formula_piece()?),
+    ])
+}
+
 fn put_u32(bytes: &mut [u8], at: usize, value: u32) {
     bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
 }
@@ -656,7 +914,7 @@ fn valid_cases() -> Vec<(&'static str, Vec<LineGroupContents>)> {
 
 fn cases() -> Outcome<Vec<Case>> {
     let mut cases = Vec::new();
-    for (name, contents) in valid_cases() {
+    for (name, contents) in valid_cases().into_iter().chain(typeset_cases()?) {
         let groups = contents
             .iter()
             .map(LineGroupContents::to_bytes)

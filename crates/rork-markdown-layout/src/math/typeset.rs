@@ -161,13 +161,16 @@ impl BrokenPart {
         self.depth = self.depth.max(next.depth);
     }
 
+    /// Returns the part as a piece, whose right edge lies no further left than its left edge even
+    /// where negative space such as `\!` ends the part.
     fn into_piece(self) -> FormulaPiece {
+        let left = self.left.unwrap_or(self.right);
         FormulaPiece {
             source_start: self.source_start,
             glyphs: self.glyphs,
             rules: self.rules,
-            left: narrow(self.left.unwrap_or(self.right)),
-            right: narrow(self.right),
+            left: narrow(left),
+            right: narrow(self.right.max(left)),
             height: narrow(self.height),
             depth: narrow(self.depth),
         }
