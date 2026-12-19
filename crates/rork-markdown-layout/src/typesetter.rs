@@ -6017,8 +6017,8 @@ impl LineBox {
                     (first.min(last), first.max(last))
                 });
                 if self.scrolls {
-                    let left = left.clamp(self.left, self.right);
-                    (part.text.clone(), left, right.clamp(left, self.right))
+                    let left = left.max(self.left).min(self.right);
+                    (part.text.clone(), left, right.max(left).min(self.right))
                 } else {
                     (part.text.clone(), left, right)
                 }
