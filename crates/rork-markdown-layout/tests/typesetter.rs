@@ -4284,6 +4284,19 @@ fn a_mark_of_a_script_that_keeps_its_advance_keeps_it_in_a_morx_font()
 }
 
 #[test]
+fn a_character_that_a_morx_font_maps_keeps_its_advance_before_a_mark_that_it_does_not_map()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("\u{2126}", 600), ("a", 500)])
+        .table(*b"morx", empty_morx())
+        .instance()?];
+    assert_eq!(
+        placements("\u{2126}\u{31B}a", &fonts)?,
+        [(11.0, vec![(1, 0.0), (0, 6.0), (2, 6.0)])]
+    );
+    Ok(())
+}
+
+#[test]
 fn a_glyph_that_a_morx_font_puts_in_place_of_a_mark_is_a_mark()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [TestFont::new(&[("a", 500), ("\u{301}", 300), ("", 400)])

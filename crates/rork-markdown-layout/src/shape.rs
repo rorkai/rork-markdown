@@ -1005,11 +1005,15 @@ enum MarkAdvance {
 /// whose U+031B has an advance of 65,368 units, U+0300, U+031B and `a` make a line 16.57 points
 /// wide in Core Text (macOS 27.0.1, 2026-12-19).
 ///
-/// Each mark keeps the place that HarfRust gives it. In a font without a `GPOS` table, that
-/// matched Core Text in 3,821 of 3,977 cases of a mark after its base, which HarfRust's fallback
-/// positioning puts over the base, and in 1,986 of 1,993 cases of a mark alone before its base.
-/// Core Text centers a mark over its base in a font with a `GPOS` table and stacks the later marks
-/// that start a range over the first, which the layout does not do yet.
+/// Each mark keeps the offset that HarfRust gives it. A mark that `GPOS` attaches after a mark
+/// whose advance changes therefore moves with the pen in a build where HarfRust gave the earlier
+/// mark an advance. No system font with a `morx` table showed that, because 78,888 shapings of
+/// marks gave the same positions in a debug and a release build (macOS 27.0.1, 2026-12-19). In a
+/// font without a `GPOS` table, the offsets matched Core Text in 3,821 of 3,977 cases of a mark
+/// after its base, which HarfRust's fallback positioning puts over the base, and in 1,986 of 1,993
+/// cases of a mark alone before its base. Core Text centers a mark over its base in a font with a
+/// `GPOS` table and stacks the later marks that start a range over the first, which the layout does
+/// not do yet.
 fn set_mark_advances(input: &Input<'_>, shaper: &ShaperFont<'_, '_>, buffer: &mut Buffer) {
     let tables = input.font.model().tables();
     if !(tables.morx().is_ok() || tables.mort().is_ok())
@@ -1199,20 +1203,21 @@ struct Part {
     /// Whether the part comes first in the decomposition.
     first: bool,
     character: char,
-    /// The glyph that the font maps the part to, or 0.
+    /// The glyph that the font maps the part to, or `u32::MAX`, which no glyph has.
     glyph: u32,
     /// Whether a glyph stands for the part.
     has_glyph: bool,
 }
 
-/// Tells which glyphs of a cluster stand for which characters of its text. Each glyph stands for
-/// a part of a canonical decomposition that the font maps to it, or else for a character that it
-/// maps to it, the first glyph for the first such part or character and so on. A character that
-/// the font does not map counts for glyph 0. Any other glyph, such as one that normalization
-/// composed or a substitution put in place, stands for the parts that no other glyph stands for.
-/// Times draws U+0308 and U+0301 as the glyph of U+0344 (macOS 27.0.1, 2026-12-19). When the
-/// glyphs are the glyphs that the font maps the characters to, one for each in their order, each
-/// glyph stands for its character.
+/// Tells which glyphs of a cluster stand for which characters of its text. Each glyph stands for a
+/// part of a canonical decomposition that the font maps to it, or else for a character that it maps
+/// to it, the first glyph for the first such part or character and so on. A character that the font
+/// does not map counts for glyph 0, and a part that it does not map counts for none, because
+/// HarfRust decomposes a character only into parts that the font maps (harfrust 0.16.2, read
+/// 2026-12-19). Any other glyph, such as one that normalization composed or a substitution put in
+/// place, stands for the parts that no other glyph stands for. Times draws U+0308 and U+0301 as the
+/// glyph of U+0344 (macOS 27.0.1, 2026-12-19). When the glyphs are the glyphs that the font maps
+/// the characters to, one for each in their order, each glyph stands for its character.
 ///
 /// [`glyph_sources`] reads every cluster into one of these, which keeps its storage from one
 /// cluster to the next.
@@ -1297,7 +1302,7 @@ impl ClusterSources {
                         owner,
                         first: index == 0,
                         character: part,
-                        glyph: nominal(part),
+                        glyph: font.glyph(part).map_or(u32::MAX, u32::from),
                         has_glyph: false,
                     }),
             );
