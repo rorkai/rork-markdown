@@ -22,7 +22,8 @@ use rork_markdown_math::{
 use self::stretch::Fit;
 use super::boxes::{MathBox, PlacedGlyph};
 use super::{
-    Error, FormulaLayout, FormulaPiece, GlyphFont, MathFont, MathGlyph, MathSize, TextFonts, narrow,
+    Error, FormulaLayout, FormulaPiece, FormulaTag, GlyphFont, MathFont, MathGlyph, MathRule,
+    MathSize, TextFonts, narrow,
 };
 use crate::analysis::{Analysis, Analyzer};
 use crate::display_list::{LineGroupContents, WritingDirection};
@@ -45,6 +46,19 @@ const DISPLAY_OPERATOR_GROWTH: f64 = 1.25;
 /// work of one formula that `docs/Math.md` sets for layout.
 const MAX_ITEMS: usize = 65_536;
 
+/// The separation between a display formula and its tag in ems, which is amsmath's `\mintagsep`,
+/// half the quad of TeX's math symbol font.
+const TAG_SEPARATION: f64 = 0.5;
+
+/// The `\baselineskip` of LaTeX's `\normalbaselines` in ems, 12 points at the size of 10 points,
+/// which sets the line that TeX moves an `\eqno` to.
+const BASELINE_SKIP: f64 = 1.2;
+
+/// The `\lineskip` of LaTeX's `\normalbaselines` in ems, 1 point at the size of 10 points, which
+/// separates a tag below a formula from it when the formula's depth and the tag's height pass the
+/// `\baselineskip`.
+const LINE_SKIP: f64 = 0.1;
+
 /// The ISO 15924 code of mathematical notation, which HarfRust shapes with the font's `math`
 /// script.
 const MATH_SCRIPT: [u8; 4] = *b"Zmth";
@@ -58,9 +72,6 @@ pub(super) fn typeset<'a>(
     fallback: Fallback<'a>,
     text: TextFonts,
 ) -> Result<FormulaLayout, Error> {
-    if formula.tag().is_some() {
-        return Err(Error::Unsupported(0..formula.source().len()));
-    }
     let style = MathStyle {
         style: match formula.mode() {
             Mode::Display => Style::Display,
@@ -84,15 +95,21 @@ pub(super) fn typeset<'a>(
     let pieces = typesetter.pieces(&formula.list().items, style)?;
     let breaking = formula.mode() == Mode::Inline;
     let (formula_box, parts) = typesetter.join_breaking(pieces, breaking)?;
-    if formula_box.glyphs.len() + formula_box.rules.len() > MAX_ITEMS {
+    let tag_box = formula.tag().map(|tag| typesetter.tag(tag)).transpose()?;
+    let tag_items = tag_box
+        .as_ref()
+        .map_or(0, |tag| tag.glyphs.len() + tag.rules.len());
+    if formula_box.glyphs.len() + formula_box.rules.len() + tag_items > MAX_ITEMS {
         return Err(Error::TooLarge);
     }
     let parts = typesetter.checked_parts(parts, &formula_box)?;
     let width = narrow(formula_box.width);
     let height = narrow(formula_box.height);
     let depth = narrow(formula_box.depth);
+    let below = (formula_box.depth, typesetter.points(MathSize::Text));
     let pieces = parts.into_iter().map(BrokenPart::into_piece).collect();
-    let (glyphs, rules) = formula_box.into_parts();
+    let (mut glyphs, mut rules) = formula_box.into_parts();
+    let tag = tag_box.map(|tag| append_tag(tag, (&mut glyphs, &mut rules), below));
     let layout = FormulaLayout {
         width,
         height,
@@ -100,9 +117,19 @@ pub(super) fn typeset<'a>(
         glyphs,
         rules,
         pieces,
+        tag,
     };
     let finite = [layout.width, layout.height, layout.depth]
         .into_iter()
+        .chain(layout.tag.iter().flat_map(|tag| {
+            [
+                tag.width,
+                tag.height,
+                tag.depth,
+                tag.separation,
+                tag.shifted_baseline,
+            ]
+        }))
         .chain(
             layout
                 .glyphs
@@ -126,6 +153,36 @@ pub(super) fn typeset<'a>(
         Ok(layout)
     } else {
         Err(Error::InvalidPointSize)
+    }
+}
+
+/// Appends the glyphs and rules of `tag`, the box of a display formula's tag, after the formula's
+/// `glyphs` and `rules`, and returns the tag. `below` gives the formula's depth and the em, which
+/// set the line that TeX's interline glue puts the tag on when it moves below the formula.
+fn append_tag(
+    tag: MathBox,
+    (glyphs, rules): (&mut Vec<MathGlyph>, &mut Vec<MathRule>),
+    (depth, em): (f64, f64),
+) -> FormulaTag {
+    let reach = depth + tag.height;
+    let shifted_baseline = if reach <= BASELINE_SKIP * em {
+        BASELINE_SKIP * em
+    } else {
+        reach + LINE_SKIP * em
+    };
+    let (width, height, depth) = (tag.width, tag.height, tag.depth);
+    let (tag_glyphs, tag_rules) = tag.into_parts();
+    let first = (glyphs.len(), rules.len());
+    glyphs.extend(tag_glyphs);
+    rules.extend(tag_rules);
+    FormulaTag {
+        glyphs: first.0..glyphs.len(),
+        rules: first.1..rules.len(),
+        width: narrow(width),
+        height: narrow(height),
+        depth: narrow(depth),
+        separation: narrow(TAG_SEPARATION * em),
+        shifted_baseline: narrow(shifted_baseline),
     }
 }
 
@@ -776,7 +833,7 @@ impl Typesetter<'_> {
             Nucleus::Delimited(delimited) => self.delimited(delimited, range, style),
             Nucleus::BigDelimiter(big) => self.big_delimiter(*big, range, style),
             Nucleus::Boxed(list) => self.boxed(list),
-            Nucleus::Alignment(alignment) => self.alignment(alignment, range, style),
+            Nucleus::Alignment(alignment) => self.alignment(alignment, style),
             Nucleus::Text(text) => self.text_atom(text, range, style),
         }
     }

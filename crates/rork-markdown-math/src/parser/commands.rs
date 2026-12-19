@@ -626,6 +626,7 @@ impl Parser<'_> {
         let tag = Tag {
             text,
             parenthesized,
+            range: range.start..self.position,
         };
         if self.mode != Mode::Display || !self.place_tag(tag) {
             misplaced(items, range.start..self.position);

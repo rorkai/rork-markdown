@@ -386,6 +386,8 @@ pub struct Tag {
     pub text: Text,
     /// Whether the tag shows in parentheses, as `\tag` shows it and `\tag*` does not.
     pub parenthesized: bool,
+    /// The range of the source, in bytes, of `\tag` or `\tag*` and its text.
+    pub range: Range<usize>,
 }
 
 /// One of the four styles of TeX.

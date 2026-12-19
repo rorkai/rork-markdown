@@ -4,8 +4,6 @@
 //! of the text size, because TeX sets the cells of an alignment as lists of their own at full
 //! size even inside a script.
 
-use std::ops::Range;
-
 use read_fonts::tables::math::MathConstant;
 use rork_markdown_math::{Alignment, AlignmentKind, ColumnAlignment, Rule, Style};
 
@@ -100,8 +98,7 @@ impl LineSpacing {
 }
 
 impl Typesetter<'_> {
-    /// Typesets an alignment, whose source `range` gives, centered on the math axis of `style`, as
-    /// LaTeX's `\vcenter` sets it.
+    /// Typesets an alignment centered on the math axis of `style`, as LaTeX's `\vcenter` sets it.
     ///
     /// Each cell is a list of its own in the alignment's style, and each column is as wide as its
     /// widest cell. The alignment is never narrower than nothing, because `\vcenter` packs it as a
@@ -115,17 +112,16 @@ impl Typesetter<'_> {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Unsupported`] with `range` for an alignment with a tagged row, any error of
-    /// typesetting a cell, and [`Error::TooLarge`] when its cells and rules would pass the
-    /// formula's bound.
+    /// Returns [`Error::Unsupported`] with the range of the first tag for an alignment with a
+    /// tagged row, any error of typesetting a cell, and [`Error::TooLarge`] when its cells and
+    /// rules would pass the formula's bound.
     pub(super) fn alignment(
         &mut self,
         alignment: &Alignment,
-        range: &Range<usize>,
         style: MathStyle,
     ) -> Result<MathBox, Error> {
-        if alignment.rows.iter().any(|row| row.tag.is_some()) {
-            return Err(Error::Unsupported(range.clone()));
+        if let Some(tag) = alignment.rows.iter().find_map(|row| row.tag.as_ref()) {
+            return Err(Error::Unsupported(tag.range.clone()));
         }
         let em = self.points(MathSize::Text);
         let cell_style = MathStyle {

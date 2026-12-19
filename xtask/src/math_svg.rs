@@ -15,7 +15,7 @@ use std::fs;
 
 use read_fonts::model::glyph::outline::{DrawMemory, DrawOptions, SvgSink};
 use read_fonts::types::GlyphId;
-use rork_markdown_layout::math::{FormulaLayout, FormulaPiece, MathGlyph, MathRule};
+use rork_markdown_layout::math::{FormulaLayout, FormulaPiece, FormulaTag, MathGlyph, MathRule};
 use rork_markdown_math::{Formula, Mode};
 
 use crate::math_font::{self, MathFontFile};
@@ -158,7 +158,7 @@ fn parse_references(text: &str) -> Result<Vec<(String, Reference)>, String> {
     Ok(references)
 }
 
-/// Returns `layout` with its box, glyph positions, rules and pieces multiplied by `factor`.
+/// Returns `layout` with its box, glyph positions, rules, pieces and tag multiplied by `factor`.
 fn scaled(layout: FormulaLayout, factor: f32) -> FormulaLayout {
     FormulaLayout {
         width: layout.width * factor,
@@ -195,6 +195,14 @@ fn scaled(layout: FormulaLayout, factor: f32) -> FormulaLayout {
                 ..piece
             })
             .collect(),
+        tag: layout.tag.map(|tag| FormulaTag {
+            width: tag.width * factor,
+            height: tag.height * factor,
+            depth: tag.depth * factor,
+            separation: tag.separation * factor,
+            shifted_baseline: tag.shifted_baseline * factor,
+            ..tag
+        }),
     }
 }
 
