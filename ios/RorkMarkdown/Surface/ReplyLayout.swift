@@ -495,7 +495,11 @@ package final class ReplyLayout {
         /// Tells this entry apart from an earlier one with the same block id.
         let version: UInt64
 
-        /// Counts the changes to ``block``.
+        /// Counts the changes that the block's units do not show yet, such as new records, new code
+        /// colors or a new width.
+        ///
+        /// A new style does not count. The units keep the style that ``unitsStyle`` records until a
+        /// layout job replaces them.
         var revision: UInt64 = 0
 
         /// The revision whose layout the units show, or `nil` before the first layout.
@@ -525,6 +529,8 @@ package final class ReplyLayout {
 
         /// The estimated height in points of the part of the block below its units, or of the whole
         /// block before it has units.
+        ///
+        /// A block with units estimates in their style.
         var estimate: CGFloat = 0
         var top: CGFloat = 0
 
@@ -1042,20 +1048,25 @@ package final class ReplyLayout {
         if !hasBeenDrawn {
             var dropped: [Unit] = []
             for index in entries.indices where !entries[index].isCustom {
-                let plan = entries[index].plan
                 dropped.append(contentsOf: entries[index].units)
                 entries[index].units = []
                 entries[index].measureContentWidth()
                 entries[index].firstUnitIndex = 0
                 entries[index].laidOutRevision = nil
                 entries[index].isPartial = false
-                entries[index].estimate = estimateHeight(of: plan, units: 0..<plan.count)
+                entries[index].estimate = estimateHeight(
+                    of: entries[index],
+                    units: 0..<entries[index].plan.count
+                )
             }
             Self.release(consume dropped)
             hasLaidOut = false
             hasLaidOutFirstScreen = false
             leftBlocksForFirstScreen = false
             restack(from: 0)
+        }
+        for index in entries.indices where !entries[index].isCustom {
+            entries[index].revision += 1
         }
         invalidateLayout()
         reportHeightChange()
@@ -1086,9 +1097,10 @@ package final class ReplyLayout {
     /// Lays out the whole reply again with new fonts, colors or spacing.
     ///
     /// A built-in block with laid-out text keeps that layout and its style until a layout job lays
-    /// it out again. The views that renderers of the app draw for code blocks do not wait for the layout
-    /// job. They need a new measurement, and the lines of a streaming block are built again in the
-    /// new code style.
+    /// it out again. Until then, the block keeps the places of its text, and a view that shows more
+    /// of the block lays out the new part in that style. The views that renderers of the app draw
+    /// for code blocks do not wait for the layout job. They need a new measurement, and the lines
+    /// of a streaming block are built again in the new code style.
     package func setStyle(_ style: LayoutStyle) {
         self.style = style
         styleReference = StyleReference(style)
@@ -1553,10 +1565,7 @@ package final class ReplyLayout {
                 if entry.custom != nil, shownCode?.matches(entry.plan) != true {
                     changedLiveBlocks.remove(key)
                     if entry.isCustom {
-                        entry.estimate = estimateHeight(
-                            of: entry.plan,
-                            units: 0..<entry.plan.count
-                        )
+                        entry.estimate = estimateHeight(of: entry, units: 0..<entry.plan.count)
                     }
                     entry.custom = nil
                     entry.isClosed = false
@@ -1753,7 +1762,7 @@ package final class ReplyLayout {
         defer { nextVersion += 1 }
         var entry = Entry(key: key, version: nextVersion, plan: plan)
         if !hasLaidOut {
-            entry.estimate = estimateHeight(of: entry.plan, units: 0..<entry.plan.count)
+            entry.estimate = estimateHeight(of: entry, units: 0..<entry.plan.count)
         }
         return entry
     }
@@ -1828,10 +1837,12 @@ package final class ReplyLayout {
         return entry.top + entry.height + padding(of: entry).bottom
     }
 
+    /// Lays out every built-in block again in a layout job, from its first unit.
+    ///
+    /// Each block keeps its units until the job's results replace them.
     private func invalidateLayout() {
         layoutGeneration += 1
         for index in entries.indices where !entries[index].isCustom {
-            entries[index].revision += 1
             pending[entries[index].key] = 0
         }
         startJob()
@@ -2195,7 +2206,7 @@ package final class ReplyLayout {
         entries[index].laidOutRevision = result.revision
         entries[index].unitsStyle = unitsStyle
         entries[index].isPartial = true
-        entries[index].estimate = estimateHeight(of: plan, units: end..<plan.count)
+        entries[index].estimate = estimateHeight(of: entries[index], units: end..<plan.count)
         pending[key] = 0
         hasLaidOut = true
         return true
@@ -2220,7 +2231,7 @@ package final class ReplyLayout {
         tops.reserveCapacity(plan.count + 1)
         var top: CGFloat = 0
         func share(_ height: CGFloat, among units: Range<Int>) {
-            let estimates = units.map { estimateHeight(of: plan, units: $0..<($0 + 1)) }
+            let estimates = units.map { estimateHeight(of: entry, units: $0..<($0 + 1)) }
             let scale = max(0, height) / max(1, estimates.reduce(0, +))
             for estimate in estimates {
                 tops.append(top)
@@ -2259,10 +2270,12 @@ package final class ReplyLayout {
         Self.release(install(consume result, at: index))
     }
 
-    private func estimateHeight(of plan: LayoutUnits, units: Range<Int>) -> CGFloat {
+    private func estimateHeight(of entry: Entry, units: Range<Int>) -> CGFloat {
         guard !units.isEmpty else {
             return 0
         }
+        let style = styleReference(of: entry).style
+        let plan = entry.plan
         let (characters, paragraphs) = plan.textCounts(ofUnits: units)
         if plan.rootKind == .code {
             let distance = BlockText.lineDistance(of: style.code)
@@ -2421,7 +2434,7 @@ package final class ReplyLayout {
         } else {
             let next = result.firstUnit + result.units.count
             entries[index].estimate = estimateHeight(
-                of: entries[index].plan,
+                of: entries[index],
                 units: next..<entries[index].plan.count
             )
             pending[result.key] = min(pending[result.key] ?? next, next)
@@ -2887,8 +2900,10 @@ extension ReplyLayout {
         guard wasCustom else {
             return false
         }
-        let plan = entries[index].plan
-        entries[index].estimate = estimateHeight(of: plan, units: 0..<plan.count)
+        entries[index].estimate = estimateHeight(
+            of: entries[index],
+            units: 0..<entries[index].plan.count
+        )
         invalidateLayout(at: index, fromUnit: 0)
         return true
     }
@@ -2907,8 +2922,10 @@ extension ReplyLayout {
             return false
         }
         entries[index].custom?.height = nil
-        let plan = entries[index].plan
-        entries[index].estimate = estimateHeight(of: plan, units: 0..<plan.count)
+        entries[index].estimate = estimateHeight(
+            of: entries[index],
+            units: 0..<entries[index].plan.count
+        )
         invalidateLayout(at: index, fromUnit: 0)
         return true
     }
@@ -2924,9 +2941,9 @@ extension ReplyLayout {
         entries[index].firstUnitIndex = 0
         entries[index].laidOutRevision = nil
         entries[index].isPartial = false
-        let plan = entries[index].plan
         let isLive = entries[index].custom?.isLive ?? false
-        entries[index].estimate = isLive ? estimateHeight(of: plan, units: 0..<plan.count) : 0
+        entries[index].estimate =
+            isLive ? estimateHeight(of: entries[index], units: 0..<entries[index].plan.count) : 0
     }
 
     /// Brings a renderer's view up to date after a change to the records of its block.
@@ -2948,8 +2965,10 @@ extension ReplyLayout {
             scheduleLiveFrame()
         }
         if entries[index].custom?.isLive == true {
-            let plan = entries[index].plan
-            entries[index].estimate = estimateHeight(of: plan, units: 0..<plan.count)
+            entries[index].estimate = estimateHeight(
+                of: entries[index],
+                units: 0..<entries[index].plan.count
+            )
         }
     }
 
