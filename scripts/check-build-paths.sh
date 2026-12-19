@@ -22,8 +22,8 @@ while [ "$#" -gt 0 ]; do
 done
 
 work=$(mktemp -d)
-work=$(CDPATH= cd -- "$work" && pwd)
 trap 'rm -rf "$work"' EXIT
+work=$(CDPATH= cd -P -- "$work" && pwd -P)
 mkdir "$work/tree"
 count=0
 for file in "$@"; do
@@ -48,7 +48,7 @@ printf '%s\n' "$home_paths" "$root_paths" "$cargo_home_paths" "$extra_paths" | w
     '' | /cargo) ;;
     *) printf '%s/\n' "$prefix" ;;
     esac
-done > "$work/prefixes"
+done | sort -u | awk 'last == "" || index($0, last) != 1 { print; last = $0 }' > "$work/prefixes"
 
 status=0
 grep -a -r -o -E '(^|[^[:alnum:]._/-])/+(Users|home)/+[^/[:cntrl:]][^[:cntrl:]]*' -- . > "$work/paths" || status=$?

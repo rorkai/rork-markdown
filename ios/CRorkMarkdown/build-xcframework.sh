@@ -37,7 +37,14 @@ else
     IFS=' '
     set -f
     for flag in ${RUSTFLAGS-}; do
-        flags=${flags:+$flags$separator}$flag
+        while :; do
+            case $flag in
+            [[:space:]]*) flag=${flag#?} ;;
+            *[[:space:]]) flag=${flag%?} ;;
+            *) break ;;
+            esac
+        done
+        [ -z "$flag" ] || flags=${flags:+$flags$separator}$flag
     done
     set +f
 fi
