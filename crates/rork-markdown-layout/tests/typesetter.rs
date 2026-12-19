@@ -3580,6 +3580,30 @@ fn an_interval_that_f32_cannot_hold_takes_no_stop_that_the_text_reaches()
 }
 
 #[test]
+fn an_interval_too_small_to_count_its_stops_places_a_tab_just_past_the_text()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [latin_and_hebrew()?];
+    let style = ParagraphStyle {
+        tab_stops: &[],
+        default_tab_interval: f64::MIN_POSITIVE,
+        ..ParagraphStyle::default()
+    };
+    let text = "a\tb";
+    let groups = laid_out(text, &one_run(text), &fonts, &style)?;
+    assert_eq!(line_ranges(&groups), [(0, 3)]);
+    let stop = natural_stops(&[7.7705]);
+    let past_the_text = ParagraphStyle {
+        tab_stops: &stop,
+        default_tab_interval: f64::from_bits(1),
+        ..ParagraphStyle::default()
+    };
+    let text = "x\tx";
+    let lines = placements_in(text, &one_run(text), &[thousandths(15.0)?], &past_the_text)?;
+    assert_eq!(lines[0].1.last().map(|&(_, x)| x), Some(7.7705));
+    Ok(())
+}
+
+#[test]
 fn a_right_to_left_box_is_as_wide_as_its_right_edge_less_its_left_edge()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [thousandths(15.0)?];

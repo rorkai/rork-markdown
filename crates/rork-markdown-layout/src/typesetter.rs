@@ -4777,6 +4777,8 @@ impl LineTabs<'_> {
     /// alignment, or `None` when none lies past it. The last of the style's stops counts among
     /// the stops of the interval. Each stop is compared after the start of the line is taken
     /// from it, as in TextKit 2, so that adding the start does not round away the gap to the pen.
+    /// An interval so small that `f64` cannot count its stops up to the pen puts the stop at the
+    /// next `f64` past the tolerance, since its stops lie closer together than `f64` can tell.
     fn next(self, pen: f64) -> Option<(f64, TabAlignment)> {
         let found = self
             .maxima
@@ -4789,8 +4791,11 @@ impl LineTabs<'_> {
         }
         let last = self.stops.last().map_or(0.0, |stop| stop.location) - self.origin;
         let gap = |steps: f64| last + steps * self.interval - pen;
-        let mut steps =
-            (((pen - last + INTERVAL_TOLERANCE) / self.interval).floor() + 1.0).max(0.0);
+        let count = (pen - last + INTERVAL_TOLERANCE) / self.interval;
+        if count == f64::INFINITY {
+            return Some(((pen + INTERVAL_TOLERANCE).next_up(), TabAlignment::Natural));
+        }
+        let mut steps = (count.floor() + 1.0).max(0.0);
         if gap(steps) <= INTERVAL_TOLERANCE {
             steps += 1.0;
         } else if steps > 0.0 && gap(steps - 1.0) > INTERVAL_TOLERANCE {
