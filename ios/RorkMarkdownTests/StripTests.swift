@@ -718,7 +718,8 @@ struct StripTests {
     @Test("A paragraph that strips take over from tiles keeps its tiles until its strip is ready")
     func paragraphLeavingTilesKeepsThemUntilItsStripIsReady() async throws {
         try await loadStripRenderer()
-        let text = "Intro.\n\nRead [this][😀].\n\n"
+        let label = "\u{2066}x\u{2069}"
+        let text = "Intro.\n\nRead [this][\(label)].\n\n"
         let hosted = try await HostedSurface(
             text: text,
             drawsTextWithMetal: true,
@@ -728,7 +729,7 @@ struct StripTests {
         let tiles = hosted.tileCount
         try #require(!frames.isEmpty)
         try #require(tiles >= 1)
-        hosted.document.update(text: text + "[😀]: https://example.com\n", isComplete: true)
+        hosted.document.update(text: text + "[\(label)]: https://example.com\n", isComplete: true)
         await hosted.document.layout.laidOut()
         hosted.surface.layoutIfNeeded()
         #expect(hosted.surface.stripFrames == frames)
