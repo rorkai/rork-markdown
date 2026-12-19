@@ -350,7 +350,7 @@ Once the view shows strips, it shows a change of the reply or of its appearance 
 
 After a new style, a built-in block with laid-out text keeps the style of that layout until a job lays it out again. Its padding, background, code card and the spacing above it keep that style too. No such block therefore shows any part of the new style before its text. A block without laid-out text takes the new style the next time the reply places it. If renderers draw any of the reply's blocks, the reply places every block again at once, because their views need new measurements. A block that a view lays out on the main thread while the job runs shows the new style before the blocks around it do, with its card in the style of its own text.
 
-The views that renderers of the app draw for code blocks take the new style at once. The reply measures each of them again in the new style, so they can change size before the text around them does.
+The views that renderers of the app draw for code blocks do not wait for the layout job. The view measures them again in the new style in the layout pass that shows the new layout, so they can change size before the text around them does.
 
 A strip that only moved keeps its image, and its layer moves. Only a strip whose units changed draws again. Its layer shows its earlier image until the view shows the new layout, while the new image waits in a hidden layer from the moment it is ready. The layout pass that shows the new layout then only reveals the hidden layers and removes the layers they replace, so the earlier images go in that pass. A hidden layer keeps its strip even if the cache's budget drops it, and the system cannot discard the strip's pixels.
 

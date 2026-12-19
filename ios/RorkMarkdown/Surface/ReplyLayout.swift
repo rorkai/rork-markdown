@@ -1070,9 +1070,9 @@ package final class ReplyLayout {
     /// Lays out the whole reply again with new fonts, colors or spacing.
     ///
     /// A built-in block with laid-out text keeps that layout and its style until it is laid out
-    /// again. The views that renderers of the app draw for code blocks take the new style at
-    /// once. They need a new measurement, and the lines of a streaming block take the new code
-    /// style.
+    /// again. The views that renderers of the app draw for code blocks do not wait for the layout
+    /// job. They need a new measurement, and the lines of a streaming block are built again in the
+    /// new code style.
     package func setStyle(_ style: LayoutStyle) {
         self.style = style
         styleReference = StyleReference(style)
@@ -1968,6 +1968,7 @@ package final class ReplyLayout {
             }
             if layoutVisibleUnits(at: index, in: visible) {
                 firstChange = firstChange ?? index
+                place(at: index)
             }
             index += 1
         }

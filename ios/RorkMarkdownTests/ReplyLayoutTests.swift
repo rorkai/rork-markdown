@@ -687,6 +687,25 @@ func blockLaidOutDuringAStyleChangeTakesItsPadding() async throws {
 }
 
 @MainActor
+@Test("Text below a block that a view lays out in a new style is laid out if it shows")
+func textBelowABlockLaidOutInANewStyleIsLaidOut() async throws {
+    var style = TextSize.standard.style
+    try #require(style.codeBlockPadding.bottom > 1)
+    style.codeBlockPadding.bottom = 0
+    let reference = unlaidOut(codeBetweenParagraphs, style: style)
+    await reference.laidOut()
+    let closing = try #require(reference.allUnits().last)
+    let reply = unlaidOut(codeBetweenParagraphs, jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: 0..<1)
+    try #require(reply.allUnits().count == 1)
+    reply.setStyle(style)
+    reply.ensureLayout(in: 0..<(closing.top + 1))
+
+    #expect(reply.allUnits().count == 3)
+}
+
+@MainActor
 @Test("A code block with an estimated height keeps its card in place when the style changes")
 func estimatedCodeCardStaysInPlaceWhenTheStyleChanges() async throws {
     let whole = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 20_000)
