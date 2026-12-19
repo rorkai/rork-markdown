@@ -737,7 +737,10 @@ package final class MarkdownSurfaceView: UIView {
         }
         reply.anchor = shown.minY
         reply.anchorOwner = self
-        reply.ensureLayout(in: heights)
+        reply.ensureLayout(
+            in: heights,
+            followsAnchor: onAnchorShift != nil || (keepsVisibleContentInPlace && scrollView != nil)
+        )
     }
 
     /// Why a view stops waiting for the strips of the reply's latest layout.

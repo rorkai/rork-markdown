@@ -949,6 +949,41 @@ func textInViewStaysWhenTheBlockAboveEndsInALongUnit() async throws {
 }
 
 @MainActor
+@Test("Text in view stays in place when two blocks above it get their heights at once")
+func textInViewStaysWhenTwoBlocksAboveItGetTheirHeights() throws {
+    let reply = unlaidOut(paragraphAboveItems(withANote: true), width: 340, jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    ensureLayoutAsAView(reply, in: 130..<310)
+    let item = try #require(reply.allUnits().first { $0.layout.text.hasSuffix("Item 0") })
+    let distance = item.top - 10
+    ensureLayoutAsAView(reply, in: 10..<190)
+    let after = try #require(reply.allUnits().first { $0.id == item.id })
+
+    #expect(abs(after.top - reply.anchor - distance) < 0.5)
+    #expect(reply.needsLayout(in: reply.anchor..<(reply.anchor + 180)) == false)
+}
+
+@MainActor
+@Test("A fixed area lays out only its own units while a view anchors the reply far below it")
+func fixedAreaLaysOutOnlyItsOwnUnits() throws {
+    let items = TestList(items: (0..<800).map { (nil, [.paragraph([.text("Item \($0)")])]) })
+    let document = TestDocument([.list(items), .paragraph([.text("Closing")])])
+    let reply = unlaidOut(document, width: 340, jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    let view = UIView()
+    reply.anchorOwner = view
+    reply.visibleHeight = 300
+    try withExtendedLifetime(view) {
+        reply.anchor = reply.height - 300
+        reply.ensureLayout(in: reply.anchor..<reply.height, followsAnchor: true)
+        reply.anchor = try #require(reply.lastUnit).top
+        reply.ensureLayout(in: 0..<300)
+    }
+
+    #expect(reply.allUnits().contains { $0.layout.text.hasSuffix("Item 400") } == false)
+}
+
+@MainActor
 @Test("Text in view stays in place when the first unit of its block is too long to lay out")
 func textInViewStaysWhenTheFirstUnitIsTooLong() async throws {
     let items = TestList(
@@ -985,15 +1020,20 @@ private func distanceAfterScrollingUp(
 /// Returns a 20-line paragraph followed by a list of 120 short items.
 ///
 /// If `endingInALongLink` is `true`, the paragraph ends in a link too long to lay out on the
-/// main actor.
-private func paragraphAboveItems(endingInALongLink: Bool = false) -> TestDocument {
+/// main actor. If `withANote` is `true`, a one-line paragraph comes between it and the list.
+private func paragraphAboveItems(
+    endingInALongLink: Bool = false,
+    withANote: Bool = false
+) -> TestDocument {
     let lines: [TestInline] = (0..<20).flatMap { line -> [TestInline] in
         line < 19 ? [.text("Line"), .lineBreak] : [.text("Line")]
     }
-    return TestDocument([
-        .paragraph(endingInALongLink ? lines + [.lineBreak] + longLink() : lines),
-        .list(TestList(items: (0..<120).map { (nil, [.paragraph([.text("Item \($0)")])]) })),
-    ])
+    let paragraph = TestBlock.paragraph(
+        endingInALongLink ? lines + [.lineBreak] + longLink() : lines
+    )
+    let note = withANote ? [TestBlock.paragraph([.text("Note")])] : []
+    let items = TestList(items: (0..<120).map { (nil, [.paragraph([.text("Item \($0)")])]) })
+    return TestDocument([paragraph] + note + [.list(items)])
 }
 
 /// Returns a link whose destination is too long to lay out on the main actor.
@@ -1010,7 +1050,7 @@ private func ensureLayoutAsAView(_ reply: ReplyLayout, in visible: Range<CGFloat
     reply.anchorOwner = view
     reply.visibleHeight = visible.upperBound - visible.lowerBound
     withExtendedLifetime(view) {
-        reply.ensureLayout(in: visible)
+        reply.ensureLayout(in: visible, followsAnchor: true)
     }
 }
 

@@ -2016,9 +2016,9 @@ package final class ReplyLayout {
     /// block with an estimated height before then, the view calls this again for the new area.
     /// Each later call calls ``onChange`` only if it lays out new units.
     ///
-    /// While a view owns the anchor, units above the laid-out text at the anchor go in from the
-    /// bottom up, so that text stays in place. The visible area then moves with it, and blocks
-    /// above that it reaches are laid out from their bottom up too.
+    /// If the visible area follows the anchor, units above the laid-out text at the anchor go in
+    /// from the bottom up, so that text stays in place. The visible area then moves with it, and
+    /// blocks above that it reaches are laid out from their bottom up too.
     ///
     /// While no frame has shown the first screen that a job laid out for the blocks of a parse
     /// off the main actor, this lays out the visible blocks in another such job instead, and the
@@ -2026,14 +2026,20 @@ package final class ReplyLayout {
     /// the first screen, and when the area meets only blocks deep inside, which a job does not
     /// take.
     ///
-    /// - Parameter visible: The visible heights, in points from the top of the reply.
-    package func ensureLayout(in visible: Range<CGFloat>) {
+    /// - Parameters:
+    ///   - visible: The visible heights, in points from the top of the reply.
+    ///   - followsAnchor: Whether the visible area starts at ``anchor`` and moves with the text
+    ///     there. Pass `true` only from a view that scrolls by the distance that ``onChange``
+    ///     reports. A fixed area keeps the default, `false`.
+    package func ensureLayout(in visible: Range<CGFloat>, followsAnchor: Bool = false) {
         if firstScreenFollowsGeneration == layoutGeneration, startFirstScreenJob(in: visible) {
             return
         }
         let isFirstScreen = !hasLaidOutFirstScreen
         hasLaidOutFirstScreen = true
-        let anchorLocation = locateAnchor(visibleBottom: visible.upperBound)
+        let anchorLocation =
+            followsAnchor ? locateAnchor(visibleBottom: visible.upperBound) : locateAnchor()
+        let followedAnchor = followsAnchor ? anchorLocation : nil
         let clock = ContinuousClock()
         let deadline =
             isFirstScreen && !arrivedWithEstimates
@@ -2041,7 +2047,7 @@ package final class ReplyLayout {
         var firstChange: Int? = isFirstScreen ? 0 : nil
         var visible = visible
         let firstShown = entries.partitioningIndex { $0.top + $0.height > visible.lowerBound }
-        let anchored = anchorOwner == nil ? nil : anchorLocation?.key.flatMap { positions[$0] }
+        let anchored = followedAnchor?.key.flatMap { positions[$0] }
         let start = max(firstShown, anchored ?? firstShown)
         func layoutVisibleBlocks() {
             var index = start
@@ -2052,7 +2058,7 @@ package final class ReplyLayout {
                 guard entries[index].top < visible.upperBound else {
                     break
                 }
-                if layoutVisibleUnits(at: index, in: &visible, anchor: anchorLocation) {
+                if layoutVisibleUnits(at: index, in: &visible, anchor: followedAnchor) {
                     firstChange = firstChange ?? index
                 }
                 index += 1
@@ -2073,7 +2079,10 @@ package final class ReplyLayout {
             }
             index -= 1
         }
-        if movesVisibleArea {
+        if movesVisibleArea, let firstChange {
+            for index in (firstChange + 1)..<start {
+                place(at: index)
+            }
             layoutVisibleBlocks()
         }
         index = 0
@@ -2211,8 +2220,8 @@ package final class ReplyLayout {
     /// The new units take the places that their units have now, so the visible text does not move.
     /// If the visible area starts in units that are laid out, the new units follow them.
     ///
-    /// If the visible area starts above the laid-out units and reaches them, and the view that
-    /// owns the anchor follows those units, the new units go above them from the bottom up. They
+    /// If the visible area starts above the laid-out units and reaches them, and the anchor that
+    /// it follows lies in those units, the new units go above them from the bottom up. They
     /// stop once they fill the visible space above the laid-out units or reach a unit too long to
     /// lay out on the main actor. The laid-out units then follow the new ones, so the text in view
     /// stays in place, and the visible area moves with the anchor. If it then ends below the
@@ -2230,7 +2239,8 @@ package final class ReplyLayout {
     ///   - index: The index of the block's entry.
     ///   - visible: The visible heights, in points from the top of the reply. If the anchor
     ///     moves with the block's laid-out units, the heights move with it.
-    ///   - anchor: Where the anchor was before this layout.
+    ///   - anchor: Where the anchor was before this layout, or `nil` if the visible area does
+    ///     not follow the anchor.
     /// - Returns: Whether the block got new units.
     private func layoutVisibleUnits(
         at index: Int,
@@ -2262,7 +2272,7 @@ package final class ReplyLayout {
         }
         let fillsAboveUnits =
             hasCurrentUnits && !laidOutUnits.isEmpty && startUnit < firstUnit
-            && blockTop + tops[firstUnit] < visible.upperBound && anchorOwner != nil
+            && blockTop + tops[firstUnit] < visible.upperBound
             && anchor?.followsUnits(of: key, version: entries[index].version) == true
         if fillsAboveUnits {
             let space = blockTop + tops[firstUnit] - visible.lowerBound
