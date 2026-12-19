@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-root=$(cd "$(dirname "$0")/../.." && pwd)
+root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 build=.build/xcframework
 header=crates/rork-markdown-ffi/include/rork_markdown.h
 minimum=26.0
@@ -17,8 +17,11 @@ exports="$build/exports.txt"
 grep -E '^[A-Za-z].*[ *]rmd_[a-z0-9_]+\(' "$header" | sed -E 's/^.*[ *](rmd_[a-z0-9_]+)\(.*$/_\1/' | sort -u > "$exports"
 count=$(wc -l < "$exports" | tr -d ' ')
 
-mkdir -p "${CARGO_HOME:-$HOME/.cargo}"
 . scripts/machine-paths.sh
+metadata=$(cargo metadata --quiet --locked --format-version 1)
+cargo_paths=$(printf '%s' "$metadata" | grep -o '"manifest_path":"[^"]*"' | grep -E '/(registry/src|git/checkouts)/' |
+    sed -E 's#^"manifest_path":"##; s#/(registry/src|git/checkouts)/.*##' | sort -u)
+workspace_root=$(printf '%s' "$metadata" | grep -o '"workspace_root":"[^"]*"' | sed 's#^"workspace_root":"##; s#"$##')
 separator=$(printf '\037')
 newline='
 '
@@ -36,10 +39,10 @@ else
 fi
 IFS=$newline
 set -f
-for path in $root_paths; do
+for path in $root_paths $workspace_root; do
     flags=${flags:+$flags$separator}--remap-path-prefix=$path=.
 done
-for path in $cargo_home_paths; do
+for path in $cargo_home_paths $cargo_paths; do
     flags=${flags:+$flags$separator}--remap-path-prefix=$path=/cargo
 done
 set +f
@@ -96,7 +99,15 @@ xcodebuild -create-xcframework \
     -library "$build/slices/catalyst/librork_markdown.a" -headers "$build/headers" \
     -output "$build/CRorkMarkdown.xcframework" > /dev/null
 cp LICENSE NOTICE "$build/CRorkMarkdown.xcframework/"
-if ! scripts/check-build-paths.sh "$build/CRorkMarkdown.xcframework"; then
+set --
+IFS=$newline
+set -f
+for path in $workspace_root $cargo_paths; do
+    set -- "$@" --prefix "$path"
+done
+set +f
+IFS=$saved_ifs
+if ! scripts/check-build-paths.sh "$@" -- "$build/CRorkMarkdown.xcframework"; then
     rm -rf "$build/CRorkMarkdown.xcframework"
     exit 1
 fi

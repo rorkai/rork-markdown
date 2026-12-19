@@ -358,7 +358,7 @@ check-android:
 	$(GRADLE) build
 	rm -rf $(ANDROID_AAR_CONTENTS)
 	unzip -q $(ANDROID_AAR) -d $(ANDROID_AAR_CONTENTS)
-	unzip -q $(ANDROID_AAR_CONTENTS)/classes.jar -d $(ANDROID_AAR_CONTENTS)/classes
+	find $(ANDROID_AAR_CONTENTS) -name '*.jar' -exec sh -c 'for jar; do unzip -q "$$jar" -d "$$jar.contents" || exit 1; done' sh {} +
 	scripts/check-build-paths.sh $(ANDROID_AAR_CONTENTS)
 
 check: lint check-rust test-layout-release check-header-import check-panics check-android test-check-swift test check-abi check-link docs
