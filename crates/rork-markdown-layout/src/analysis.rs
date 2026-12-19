@@ -166,9 +166,12 @@ impl Analysis {
     /// The level runs of the text in logical order, which together cover all of it. Empty text
     /// has none.
     ///
-    /// Each grapheme cluster takes the level of its first character, so a run never splits a
+    /// Each grapheme cluster takes the level of its first character that rule X9 of UAX #9 does
+    /// not remove, or of its first character when X9 removes them all, so a run never splits a
     /// cluster. UAX #9 alone can give the characters of one cluster different levels, as it gives
-    /// the Arabic number sign U+0600 and a digit after it.
+    /// the Arabic number sign U+0600 and a digit after it. It also leaves the level of a character
+    /// that X9 removes, such as the joiner U+200D, to the implementation, so U+200D and a Bengali
+    /// vowel sign after U+202E take the right-to-left level of the sign.
     #[must_use]
     pub fn level_runs(&self) -> &[LevelRun] {
         &self.level_runs
@@ -552,7 +555,11 @@ impl Analyzer {
                 code,
             );
 
-            let level = levels.get(index).map_or(0, |level| level.to_u8());
+            let level = if grapheme_start && !levels.is_empty() {
+                cluster_level(&paragraph[start..], index, &self.analysis)
+            } else {
+                levels.get(index).map_or(0, |level| level.to_u8())
+            };
             analysis.add_to_level_runs(offset..end, level, grapheme_start);
             index += 1;
         }
@@ -616,6 +623,43 @@ impl fmt::Debug for Analyzer {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.debug_struct("Analyzer").finish_non_exhaustive()
     }
+}
+
+/// Returns the bidi level of the grapheme cluster that starts with the first character of `rest`,
+/// whose index among the characters of the paragraph that `analysis` covers is `index`, as
+/// [`Analysis::level_runs`] describes.
+fn cluster_level(rest: &str, index: usize, analysis: &parley_engine::Analysis) -> u8 {
+    let classes = CodePointMapData::<BidiClass>::new();
+    let source = rest
+        .chars()
+        .enumerate()
+        .take_while(|&(ahead, _)| {
+            ahead == 0
+                || analysis
+                    .char_info()
+                    .get(index + ahead)
+                    .is_some_and(|info| !info.is_grapheme_start())
+        })
+        .find(|&(_, character)| !removed_by_rule_x9(classes.get(character)))
+        .map_or(index, |(ahead, _)| index + ahead);
+    analysis
+        .bidi_levels()
+        .get(source)
+        .map_or(0, |level| level.to_u8())
+}
+
+/// Returns whether rule X9 of UAX #9 removes a character of bidi class `class`, which leaves the
+/// character's level to the implementation.
+fn removed_by_rule_x9(class: BidiClass) -> bool {
+    matches!(
+        class,
+        BidiClass::LeftToRightEmbedding
+            | BidiClass::RightToLeftEmbedding
+            | BidiClass::LeftToRightOverride
+            | BidiClass::RightToLeftOverride
+            | BidiClass::PopDirectionalFormat
+            | BidiClass::BoundaryNeutral
+    )
 }
 
 /// An entry of the directional status stack of UAX #9, without the levels.

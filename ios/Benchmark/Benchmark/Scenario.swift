@@ -57,6 +57,28 @@ struct Scenario {
         /// Scrolls down and back up through a finished 318 KB reply.
         case scrollLong = "scroll-long"
 
+        /// Scrolls through the reply of `scroll-long` as that run does, and switches its text
+        /// between two sizes every ``Scenario/restyleInterval``, so the reply lays out again while
+        /// it scrolls.
+        case restyleLong = "restyle-long"
+
+        /// Shows the conversation of `scroll-transcript` a third of the way down, at rest, and
+        /// switches between light and dark mode every ``Scenario/restyleInterval``.
+        case darkModeTranscript = "dark-mode-transcript"
+
+        /// Runs four phases on the reply of ``BenchmarkDocuments/markers(longSection:sections:)``,
+        /// each for a quarter of the run, and shows a square in the top right corner in the color
+        /// of the phase, so that a screen recording can tell the phases apart.
+        ///
+        /// The first phase scrolls down as `scroll-long` does and switches the text between two
+        /// sizes every ``Scenario/restyleInterval``. The second makes a paragraph on screen longer
+        /// and shorter again every ``Scenario/editInterval``, at rest for half the phase and then
+        /// while it scrolls down at ``Scenario/slowScrollSpeed``. The third shows the end of the
+        /// reply and removes its last section and adds it again every ``Scenario/editInterval``.
+        /// The fourth shows the top of the reply and switches between light and dark mode as
+        /// `dark-mode-transcript` does.
+        case relayoutMarkers = "relayout-markers"
+
         /// Opens the finished reply of `stream-long` below a short question in a SwiftUI scroll
         /// view that keeps showing its end, and measures the three seconds after it opens.
         case openLongSwiftUI = "open-long-swiftui"
@@ -131,6 +153,17 @@ struct Scenario {
     /// The speed in points per second below which `fling-reversal` turns a fling around.
     static let reversalTurnSpeed: CGFloat = 3_000
 
+    /// The time between two changes of the text size in `restyle-long`, and between two
+    /// switches of `dark-mode-transcript`.
+    static let restyleInterval: TimeInterval = 1
+
+    /// The time between two changes of the reply's text in `relayout-markers`.
+    static let editInterval: TimeInterval = 0.5
+
+    /// The speed in points per second at which `relayout-markers` scrolls while it changes a
+    /// paragraph on screen.
+    static let slowScrollSpeed: CGFloat = 300
+
     /// Reads the runs from launch arguments such as `-scenario stream-code -seconds 20`.
     ///
     /// Without `-scenario`, every kind runs once. `-scenario` takes a comma-separated list.
@@ -150,7 +183,7 @@ struct Scenario {
         while index + 1 < arguments.endIndex {
             switch arguments[index] {
             case "-seconds":
-                seconds = Double(arguments[index + 1]) ?? seconds
+                seconds = Double(arguments[index + 1]).flatMap { $0 > 0 ? $0 : nil } ?? seconds
             case "-highlight":
                 highlightsCode = arguments[index + 1] == "1"
             case "-code-lines":

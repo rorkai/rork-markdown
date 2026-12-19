@@ -9,7 +9,8 @@
 //! Whitespace at the end of a line does not count toward the width and hangs past the line's end,
 //! as in TextKit. That covers a no-break space, the invisible characters that rule L1 below treats
 //! as whitespace and the invisible directional marks. A figure space and a narrow no-break space
-//! hang only on a line that ends at a break opportunity or at the end of the text, as in TextKit 2.
+//! hang only on a line that ends at a break opportunity, right after a no-break space or at the end
+//! of the text, as in TextKit 2.
 //! On a line that starts and ends at a mandatory break, where the start and the end of the text
 //! count as such breaks, they hang like a space, and elsewhere only when nothing but spaces
 //! follows them. A tab counts, and so does a control character or a
@@ -17,9 +18,17 @@
 //! when all of its characters do. A line that breaks right after a soft hyphen draws it as the
 //! hyphen U+2010, or as a hyphen-minus when the font lacks that, and counts it toward the width,
 //! as TextKit 2 does. Anywhere else a soft hyphen stays invisible. When no opportunity fits, the
-//! line breaks between grapheme clusters, and it always holds at least one cluster. That break
-//! can pass a soft hyphen whose hyphen alone keeps the line from fitting, and the soft hyphen
-//! then stays invisible, as in TextKit 2.
+//! line ends right after the last no-break space that fits, as in TextKit 2. When no such space
+//! fits either, it breaks between grapheme clusters, and it always holds at least one cluster.
+//! That break can pass a soft hyphen whose hyphen alone keeps the line from fitting, and the soft
+//! hyphen then stays invisible, as in TextKit 2. When the line fits up to such a soft hyphen in the
+//! word that it breaks, it ends right after the last no-break space that fits only when that space
+//! comes before the soft hyphen. Otherwise it breaks between grapheme clusters, and the spaces at
+//! its end count toward the width that it has to fit, though its content still ends before them.
+//! The line still ends right after that no-break space when the search checked more than 32
+//! possible line ends for each byte of the line that such a break gives. Only text whose content
+//! grows without growing wider gets there, as with glyphs of no advance or a large negative
+//! kerning, and the bound keeps the time of the layout linear in the length of the text.
 //!
 //! The layout also does what TextKit 2's push-out does under the standard line break strategy,
 //! which the renderer sets. A line that starts the text or follows a character that ends a line
@@ -43,14 +52,19 @@
 //! is only an estimate, and shaping the whole line again checks it. The search for where a line
 //! ends checks only some of the estimates, so a line can end before a later break opportunity that
 //! would fit once shaped again. The checks of estimates that measured as fitting and of those that
-//! measured too wide each shape no more than 32 times the length of the text up to the furthest
-//! line end that the search has measured, so the limit does not depend on the text after it. Past
-//! that limit an estimate counts as too wide, so a long line in text whose glyphs seldom join, such
-//! as capitals that kern with every neighbor, can end early. The search also stops after 16
-//! possible line ends in a row whose content is too wide, and a line can end inside a shaped
-//! cluster only at one of the cluster's first 16 grapheme cluster boundaries. These bounds keep the
-//! time linear in the length of the text. HarfRust marks no break unsafe across more than 255
-//! glyphs, so a change that shaping a line again makes there can make the line overflow the width.
+//! measured too wide each cover no more than 32 times the length of the text up to the furthest
+//! line end that the search has measured, so the limit does not depend on the text after it. The
+//! ends right after no-break spaces have two such limits of their own, and the checks of whether
+//! only the hyphen at a soft hyphen keeps a line from fitting have one more, so that neither takes
+//! the checks of the break opportunities. Past its limit an estimate counts as too wide, so a long
+//! line in text whose glyphs seldom join, such as capitals that kern with every neighbor, can end
+//! early. A check of a line that ends at a soft hyphen can shape it three times, once to place a
+//! tab after it and with and without the hyphen. The search also stops after 16 possible line ends
+//! in a row whose content is too wide, and it stops checking the ends after no-break spaces after
+//! 16 such ends in a row. A line can end inside a shaped cluster only at one of the cluster's first
+//! 16 grapheme cluster boundaries. These bounds keep the time linear in the length of the text.
+//! HarfRust marks no break unsafe across more than 255 glyphs, so a change that shaping a line
+//! again makes there can make the line overflow the width.
 //!
 //! Each line is reordered on its own by rules L1 and L2 of UAX #9. Rule L1 gives the line's
 //! paragraph level to the whitespace at the end of the line and to each segment or paragraph
@@ -570,9 +584,14 @@ pub struct Typesetter {
     window_glyphs: Vec<ShapedGlyph>,
     window_widths: Vec<(u32, Advance)>,
     candidates: Vec<(LineEnd, Measured)>,
+    space_candidates: Vec<(LineEnd, Measured)>,
     checked: u64,
     too_wide_checked: u64,
+    space_checked: u64,
+    space_too_wide_checked: u64,
+    soft_hyphen_checked: u64,
     measured_to: u32,
+    line_checks: u64,
     lowest_ink: f64,
     edge_glyphs: Vec<ShapedGlyph>,
     hyphens: Vec<Option<Vec<ShapedGlyph>>>,
@@ -588,6 +607,8 @@ pub struct Typesetter {
     line_start: u32,
     glyph_info: HashMap<u32, GlyphInfo, BuildHasherDefault<GlyphKeyHasher>>,
     tabs: Vec<u32>,
+    no_break_space_ends: Vec<(u32, [u32; 2])>,
+    same_content_ends: Vec<usize>,
     hidden_before_tabs: Vec<u32>,
     tab_stops: Vec<TabStop>,
     tab_stop_maxima: Vec<f32>,
@@ -935,6 +956,7 @@ impl Typesetter {
         }
         self.set_tabs_and_indents(text, style);
         self.hold_formulas_in_analysis(text);
+        self.find_no_break_space_ends(text);
         self.find_content_ends(text, length);
         self.glyph_info.clear();
         runs.clear();
@@ -978,12 +1000,15 @@ impl Typesetter {
         let fonts = fallback.provider.fonts();
         let runs: &[StyleRun] = runs;
         self.advances_back = self.glyphs.iter().any(|glyph| glyph.x_advance < 0.0);
-        self.find_endable();
+        self.find_endable(text);
         self.end_widths.clear();
         self.next_mandatory = 0;
         self.following = None;
         self.checked = 0;
         self.too_wide_checked = 0;
+        self.space_checked = 0;
+        self.space_too_wide_checked = 0;
+        self.soft_hyphen_checked = 0;
         self.measured_to = 0;
         self.lowest_ink = f64::NEG_INFINITY;
         self.window = None;
@@ -1116,6 +1141,27 @@ impl Typesetter {
         let ends = (content_end.min(spaces_start), mandatory_end);
         record(length, ends, &mut self.content_ends);
         self.content_ends.push(ends);
+    }
+
+    /// Records the end of each no-break space that ends a grapheme cluster, with two offsets that
+    /// tell where the content of a line from the start of the text to that end would end under
+    /// two rules. The first offset leaves out the grapheme clusters at the end that hang by
+    /// [`hangs`], and the second those that hang by [`hangs_as_space`]. A line that ends right
+    /// after a no-break space leaves out both kinds, so its content ends at the smaller offset,
+    /// and the search reads that here without reading the line's text again.
+    fn find_no_break_space_ends(&mut self, text: &str) {
+        let mut ends = std::mem::take(&mut self.no_break_space_ends);
+        ends.clear();
+        let (mut content_ends, mut read_to) = ([0; 2], 0);
+        for (index, space) in text.match_indices(NO_BREAK_SPACE) {
+            let end = offset_of(index + space.len());
+            if self.analysis.is_grapheme_boundary(end) {
+                self.extend_content_ends(text, read_to..end, &mut content_ends);
+                read_to = end;
+                ends.push((end, content_ends));
+            }
+        }
+        self.no_break_space_ends = ends;
     }
 
     /// Writes to `runs` the runs of `given` with the fonts that their grapheme clusters take before
@@ -1483,8 +1529,19 @@ impl Typesetter {
 
     /// Records for each break opportunity, and for the end of the text after the last one, the
     /// index of the first opportunity at or after it where a line can end, as
-    /// [`Self::can_end_at`] tells.
-    fn find_endable(&mut self) {
+    /// [`Self::can_end_at`] tells, and keeps only the ends after no-break spaces where a line can
+    /// end. Of the ends after no-break spaces in a row, it keeps only the last, where TextKit 2
+    /// ends a line that fits up to any of them, because the spaces before that end hang.
+    ///
+    /// It then records for each kept end the index after the last of the ends from it on that hold
+    /// the same content as it does on a line from the start of the text, which ends at the smaller
+    /// of their two offsets. The whole text's glyphs can be cut at each of these ends, as
+    /// [`Self::is_safe`] tells, and no line must end at any of them but the first, as
+    /// [`Self::must_break`] tells. On a line that starts later, they still hold the same content
+    /// unless the line starts inside a grapheme cluster, and their content never shrinks from one
+    /// end to the next, so [`Self::check_no_break_space_ends`] finds the last of them whose content
+    /// matches the first by halving the range instead of reading each end of a long row of spaces.
+    fn find_endable(&mut self, text: &str) {
         let mut endable = std::mem::take(&mut self.endable);
         let opportunities = self.analysis.break_opportunities();
         endable.clear();
@@ -1497,6 +1554,42 @@ impl Typesetter {
             }
         }
         self.endable = endable;
+        let mut ends = std::mem::take(&mut self.no_break_space_ends);
+        ends.retain(|&(end, _)| self.can_end_at(end));
+        let space = offset_of(NO_BREAK_SPACE.len_utf8());
+        let mut kept = 0;
+        for index in 0..ends.len() {
+            let end = ends[index];
+            if ends
+                .get(index + 1)
+                .is_none_or(|&(next, _)| next - space != end.0)
+            {
+                ends[kept] = end;
+                kept += 1;
+            }
+        }
+        ends.truncate(kept);
+        let mut same_content_ends = std::mem::take(&mut self.same_content_ends);
+        same_content_ends.clear();
+        same_content_ends.resize(ends.len(), ends.len());
+        for index in (0..ends.len()).rev() {
+            let (end, content_ends) = ends[index];
+            let joins = ends.get(index + 1).is_some_and(
+                |&(next, [next_content_end, next_spaces_start])| {
+                    next_content_end.min(next_spaces_start) == content_ends[0].min(content_ends[1])
+                        && self.is_safe(end)
+                        && self.is_safe(next)
+                        && !self.must_break(text, next)
+                },
+            );
+            same_content_ends[index] = if joins {
+                same_content_ends[index + 1]
+            } else {
+                index + 1
+            };
+        }
+        self.same_content_ends = same_content_ends;
+        self.no_break_space_ends = ends;
     }
 
     /// Returns where the line that starts at `start` ends, and whether it ends at a soft hyphen
@@ -1508,10 +1601,24 @@ impl Typesetter {
     /// fits after the line, as [`before_tab`](crate::analysis::BreakOpportunity::before_tab)
     /// tells. When none fits, the line breaks inside the word that ends at the first opportunity
     /// it looked at. A soft hyphen whose hyphen alone keeps the content from fitting does not end
-    /// that word, as in TextKit 2. A line that breaks inside the word right after a soft hyphen
-    /// draws it as a hyphen when the hyphen fits, and a line that holds all of the word also
-    /// holds the text that hangs after it. Last, [`Self::push_out`] can end the line one
-    /// opportunity earlier, as TextKit 2's push-out does.
+    /// that word, as in TextKit 2. The line's own glyphs tell whether only the hyphen keeps it from
+    /// fitting when the whole text's glyphs measured it. A line that breaks inside the word right
+    /// after a soft hyphen draws it as a hyphen when the hyphen fits, and a line that holds all of
+    /// the word also holds the text that hangs after it. Last, [`Self::push_out`] can end the line
+    /// one opportunity earlier, as TextKit 2's push-out does.
+    ///
+    /// A line that breaks inside that word ends right after the last no-break space in it that
+    /// fits, as TextKit 2 ends it before it breaks between grapheme clusters, and the spaces before
+    /// that end hang as at a break opportunity. In Arial at 17 points and 60 points wide,
+    /// `"aaaa\u{A0}bbbbbbbbbbbb"` ends its first line after the no-break space though a `b` still
+    /// fits, as on macOS 27.0.1 (2026-12-18). Other characters that forbid a break there, such as
+    /// the figure space and the word joiner, give no such end. The search checks these ends as
+    /// candidates in the text's order with the opportunities before the end of that word, as
+    /// [`Self::check_no_break_space_ends`] does, so an opportunity that fits always ends the line
+    /// past them. When the last of them that fits comes after a soft hyphen whose hyphen alone
+    /// keeps the content from fitting, the line breaks between grapheme clusters instead, as
+    /// [`Self::cluster_break`] describes, unless the search checked far more candidates than that
+    /// line holds, as [`Self::end_after_search`] tells.
     ///
     /// At an infinite width, the line ends at the next break opportunity where a line must end, or
     /// before the first tab on the way that no tab stop lies past. That opportunity stays in
@@ -1554,29 +1661,18 @@ impl Typesetter {
         let tabs = self.tabs[self.tabs.partition_point(|&tab| tab < start)..]
             .partition_point(|&tab| tab < mandatory_end.content_end);
         if width == f64::INFINITY {
-            if tabs == 0 {
-                return Ok((mandatory_end.end, false));
-            }
-            let LineEnd { end, content_end } = mandatory_end;
-            let plain = self.measure(text, fonts, start, end, content_end)?.width;
-            let pen = self.tab_pen(
+            return self.unbounded_line_end(text, fonts, start, mandatory_end, tabs);
+        }
+        if tabs > 0
+            && self.must_break(text, start)
+            && self.fits(
                 text,
                 fonts,
                 start,
                 mandatory_end,
-                plain,
                 width,
-                TabOrigin::LineBox,
-                Glyphs::Measured,
-            )?;
-            return Ok(match pen {
-                TabPen::Placed(_) | TabPen::Hanging(_) => (end, false),
-                TabPen::Unplaced(tab) => (tab, false),
-            });
-        }
-        if tabs > 0
-            && self.must_break(text, start)
-            && self.fits(text, fonts, start, mandatory_end, width)? == (Fit::Fits, true)
+                EndKind::Opportunity,
+            )? == (Fit::Fits, true)
         {
             return Ok((mandatory_end.end, false));
         }
@@ -1586,11 +1682,24 @@ impl Typesetter {
             None
         };
         self.candidates.clear();
-        let mut word = None;
+        self.space_candidates.clear();
+        self.line_checks = 0;
+        let (mut word, mut hyphen_break) = (None, None);
         let mut scan = Scan::default();
         let mut index = first;
+        let mut spaces = NoBreakSpaces {
+            next: self
+                .no_break_space_ends
+                .partition_point(|&(end, _)| end <= start),
+            partial: self.partial_cluster(text, start),
+            scan: Scan::default(),
+        };
         loop {
             let (candidate, mandatory) = self.candidate(index, start, length);
+            if word.is_none() {
+                let ends = (candidate, mandatory_end, hanging);
+                self.check_no_break_space_ends(text, fonts, start, ends, width, &mut spaces)?;
+            }
             if index < last && hanging.is_some_and(|hanging| candidate.end > hanging) {
                 index = last;
                 continue;
@@ -1604,8 +1713,20 @@ impl Typesetter {
                 index += 1;
                 continue;
             }
-            let fit = self.check(text, fonts, start, candidate, width, &mut scan)?;
-            if fit != (Fit::TooWide { hyphen_only: true }) {
+            let fit = self.check(
+                text,
+                fonts,
+                start,
+                candidate,
+                width,
+                (EndKind::Opportunity, &mut scan),
+            )?;
+            spaces.pass(&self.no_break_space_ends, candidate.end);
+            if word.is_none()
+                && self.hyphen_alone(text, fonts, start, candidate, width, (fit, &mut scan))?
+            {
+                hyphen_break.get_or_insert(candidate.end);
+            } else {
                 word.get_or_insert(index);
             }
             if mandatory || scan.ended() {
@@ -1613,14 +1734,113 @@ impl Typesetter {
             }
             index += 1;
         }
-        if let Some(end) = self.last_fitting(text, fonts, start, width)? {
+        let fitting = self.fitting_end(text, fonts, start, width)?;
+        let found = (fitting, word.unwrap_or(index), hyphen_break);
+        self.end_after_search(text, fonts, (start, length), width, found)
+    }
+
+    /// Returns the end of the last candidate of the line from `start` that fits `width`, as
+    /// [`Self::last_fitting`] finds it among the break opportunities, and then among the ends
+    /// right after no-break spaces that lie past the one that it found there, with the kind of
+    /// candidate that it is, or `None` when none fits. The line thus ends right after a no-break
+    /// space only past the last break opportunity that fits.
+    fn fitting_end(
+        &mut self,
+        text: &str,
+        fonts: &[FontInstance],
+        start: u32,
+        width: f64,
+    ) -> Result<Option<(u32, EndKind)>, Error> {
+        let fitting = self.last_fitting(text, fonts, start, width, EndKind::Opportunity)?;
+        self.space_candidates
+            .retain(|&(space, _)| fitting.is_none_or(|end| space.end > end));
+        Ok(self
+            .last_fitting(text, fonts, start, width, EndKind::NoBreakSpace)?
+            .map(|end| (end, EndKind::NoBreakSpace))
+            .or(fitting.map(|end| (end, EndKind::Opportunity))))
+    }
+
+    /// Returns where the line from `start` ends at an infinite width, given `mandatory_end`, the
+    /// end of the line where it must end, and the number of `tabs` before that end's content
+    /// ends. The line ends there, or before the first of those tabs that no tab stop lies past.
+    fn unbounded_line_end(
+        &mut self,
+        text: &str,
+        fonts: &[FontInstance],
+        start: u32,
+        mandatory_end: LineEnd,
+        tabs: usize,
+    ) -> Result<(u32, bool), Error> {
+        if tabs == 0 {
+            return Ok((mandatory_end.end, false));
+        }
+        let LineEnd { end, content_end } = mandatory_end;
+        let plain = self.measure(text, fonts, start, end, content_end)?.width;
+        let pen = self.tab_pen(
+            text,
+            fonts,
+            start,
+            mandatory_end,
+            plain,
+            f64::INFINITY,
+            TabOrigin::LineBox,
+            Glyphs::Measured,
+        )?;
+        Ok(match pen {
+            TabPen::Placed(_) | TabPen::Hanging(_) => (end, false),
+            TabPen::Unplaced(tab) => (tab, false),
+        })
+    }
+
+    /// Returns where the line from `start` ends and whether it ends at a soft hyphen that it draws
+    /// as a hyphen, given what the search of [`Self::line_end`] found. That is the end of the last
+    /// candidate that fits, as [`Self::fitting_end`] returns it, the index of the break
+    /// opportunity that ends the word that the line breaks inside when no break opportunity fits,
+    /// and the first soft hyphen whose hyphen alone keeps the line from fitting.
+    ///
+    /// An end counts as one right after a no-break space when it fits as a candidate of that kind,
+    /// as [`Self::fitting_end`] tells. An end that is also a break opportunity before a tab is one
+    /// only when the search skipped that opportunity, as [`Self::ends_before_fitting_tab`] told it.
+    ///
+    /// When the last end after a no-break space that fits comes after such a soft hyphen, the line
+    /// breaks between grapheme clusters, unless the search checked more than twice [`MAX_REACH`]
+    /// candidates for each byte of the line that this break gives. The line then ends after that
+    /// no-break space. Many candidates fit that far past where such a line breaks only when their
+    /// content grows without growing wider, as it does with glyphs of no advance or with a large
+    /// negative kerning. Without the bound, each of the short lines that such text breaks into
+    /// would check them all again, and the layout would take time quadratic in the length of the
+    /// text.
+    fn end_after_search(
+        &mut self,
+        text: &str,
+        fonts: &[FontInstance],
+        (start, length): (u32, u32),
+        width: f64,
+        (fitting, word_index, hyphen_break): (Option<(u32, EndKind)>, usize, Option<u32>),
+    ) -> Result<(u32, bool), Error> {
+        let after_space = fitting
+            .filter(|&(end, kind)| kind == EndKind::NoBreakSpace && end < length)
+            .map(|(end, _)| end);
+        if let Some((end, _)) = fitting
+            && after_space.is_none()
+        {
             let hyphenated = self.hyphenates(text, start, end)
                 && !self.ends_before_unplaced_tab(text, fonts, start, end, Glyphs::Own)?;
             return self.push_out(text, fonts, (start, length), (end, hyphenated), width);
         }
-        let word_index = word.unwrap_or(index);
         let (word, _) = self.candidate(word_index, start, length);
-        let mut end = self.cluster_break(text, fonts, start, length, word, width)?;
+        let mut end = match after_space {
+            Some(end) if hyphen_break.is_none_or(|hyphen_break| end < hyphen_break) => end,
+            _ => {
+                let checks = self.line_checks;
+                let spaces_hang = hyphen_break.is_none();
+                let broken =
+                    self.cluster_break(text, fonts, start, length, word, width, spaces_hang)?;
+                after_space
+                    .filter(|_| checks > u64::from(broken - start) * 2 * MAX_REACH as u64)
+                    .unwrap_or(broken)
+            }
+        };
         if end == word.end {
             end = self.hanging_end(text, word_index, start, length);
         }
@@ -1882,7 +2102,7 @@ impl Typesetter {
             end: content_end,
             content_end,
         };
-        let (fit, exact) = self.fits(text, fonts, start, through, width)?;
+        let (fit, exact) = self.fits(text, fonts, start, through, width, EndKind::Opportunity)?;
         if exact {
             return Ok(fit == Fit::Fits);
         }
@@ -1891,7 +2111,14 @@ impl Typesetter {
         } else {
             Measured::TooWide
         };
-        self.fits_by_own_glyphs(text, fonts, start, (through, measured), width)
+        self.fits_by_own_glyphs(
+            text,
+            fonts,
+            start,
+            (through, measured),
+            width,
+            EndKind::Opportunity,
+        )
     }
 
     /// Returns whether the line from `start` to `end` ends right before a tab that no tab stop
@@ -2008,8 +2235,8 @@ impl Typesetter {
     }
 
     /// Checks how the content of the line from `start` to `candidate.end` compares with `width`,
-    /// records the candidate in [`Self::candidates`] when the line can end there, counts it in
-    /// `scan`, and returns the result.
+    /// records the candidate among the candidates of its `kind` when the line can end there, counts
+    /// it in `scan` and among the checks of the line's search, and returns the result.
     ///
     /// A candidate whose fit check could not join the glyphs that measured it is recorded even
     /// when it measured too wide, because the line's own glyphs can make it fit. After
@@ -2023,28 +2250,30 @@ impl Typesetter {
         start: u32,
         candidate: LineEnd,
         width: f64,
-        scan: &mut Scan,
+        (kind, scan): (EndKind, &mut Scan),
     ) -> Result<Fit, Error> {
         self.measured_to = self.measured_to.max(candidate.end);
-        let (fit, verified) = self.fits(text, fonts, start, candidate, width)?;
+        self.line_checks += 1;
+        let (fit, verified) = self.fits(text, fonts, start, candidate, width, kind)?;
         match (fit, verified) {
             (Fit::Fits, true) => {
-                self.candidates.push((candidate, Measured::Exact));
+                self.candidates_of(kind).push((candidate, Measured::Exact));
                 *scan = Scan::default();
             }
             (Fit::Fits, false) => {
                 scan.too_wide = 0;
                 scan.unverified += 1;
                 if scan.unverified < MAX_REACH {
-                    self.candidates.push((candidate, Measured::Fits));
+                    self.candidates_of(kind).push((candidate, Measured::Fits));
                 } else if self.fits_by_own_glyphs(
                     text,
                     fonts,
                     start,
                     (candidate, Measured::Fits),
                     width,
+                    kind,
                 )? {
-                    self.candidates.push((candidate, Measured::Exact));
+                    self.candidates_of(kind).push((candidate, Measured::Exact));
                     scan.unverified = 0;
                 } else {
                     scan.stopped = true;
@@ -2052,7 +2281,8 @@ impl Typesetter {
             }
             (Fit::TooWide { .. }, verified) => {
                 if !verified {
-                    self.candidates.push((candidate, Measured::TooWide));
+                    self.candidates_of(kind)
+                        .push((candidate, Measured::TooWide));
                 }
                 scan.too_wide += 1;
             }
@@ -2060,9 +2290,93 @@ impl Typesetter {
         Ok(fit)
     }
 
+    /// Returns the candidates of `kind` that the line's search has recorded.
+    fn candidates_of(&mut self, kind: EndKind) -> &mut Vec<(LineEnd, Measured)> {
+        match kind {
+            EndKind::Opportunity => &mut self.candidates,
+            EndKind::NoBreakSpace => &mut self.space_candidates,
+        }
+    }
+
+    /// Returns whether only the hyphen that the line from `start` to `candidate.end` draws at a
+    /// soft hyphen keeps it from fitting `width`, given the `fit` that [`Self::check`] returned for
+    /// it and counted in `scan`.
+    ///
+    /// When the whole text's glyphs measured the line, its own glyphs tell, in one check that
+    /// [`Self::spend_at_soft_hyphen`] counts once. They first measure the line with the hyphen that
+    /// it draws, as [`Self::own_glyphs_fit`] does. A line that fits stays recorded, as fitting
+    /// exactly. A line that draws a hyphen and does not fit is measured again without it, which
+    /// tells whether only the hyphen keeps it from fitting.
+    ///
+    /// A line that fits is recorded as [`Measured::Corrected`] when the whole text's glyphs
+    /// measured it too wide, so that [`Self::last_fitting`] still checks the candidates after it.
+    /// A line that only its hyphen keeps from fitting is no longer recorded, so that
+    /// [`Self::last_fitting`] goes on to the candidates after it. Nor is a line that the whole
+    /// text's glyphs measured as fitting and its own glyphs found too wide. Any other line that
+    /// does not fit stays recorded as [`Measured::Rejected`], so that [`Self::last_fitting`]
+    /// treats it as a check that found it too wide would, without that check. When
+    /// [`Self::spend_at_soft_hyphen`] does not allow the check, the whole text's glyphs tell.
+    fn hyphen_alone(
+        &mut self,
+        text: &str,
+        fonts: &[FontInstance],
+        start: u32,
+        candidate: LineEnd,
+        width: f64,
+        (fit, scan): (Fit, &mut Scan),
+    ) -> Result<bool, Error> {
+        let measured = match self.recorded(candidate) {
+            Some(measured @ (Measured::Fits | Measured::TooWide))
+                if self.hyphenates(text, start, candidate.end) =>
+            {
+                measured
+            }
+            _ => return Ok(fit == Fit::TooWide { hyphen_only: true }),
+        };
+        if !self.spend_at_soft_hyphen(start, candidate.end) {
+            return Ok(fit == Fit::TooWide { hyphen_only: true });
+        }
+        let hyphen = self.drawn_hyphen(text, fonts, start, candidate.end)?;
+        if self.fits_own(text, fonts, start, candidate, hyphen, width)? {
+            self.measured_last(if measured == Measured::TooWide {
+                Measured::Corrected
+            } else {
+                Measured::Exact
+            });
+            *scan = Scan::default();
+            return Ok(false);
+        }
+        let alone =
+            hyphen.is_some() && self.fits_own(text, fonts, start, candidate, None, width)?;
+        if measured == Measured::Fits || alone {
+            self.candidates.pop();
+        } else {
+            self.measured_last(Measured::Rejected);
+        }
+        Ok(alone)
+    }
+
+    /// Records that the last candidate in [`Self::candidates`] measured as `measured`.
+    fn measured_last(&mut self, measured: Measured) {
+        if let Some((_, recorded)) = self.candidates.last_mut() {
+            *recorded = measured;
+        }
+    }
+
+    /// Returns how [`Self::check`] recorded `candidate` in [`Self::candidates`] when it was the
+    /// last one that it checked, or `None` when it did not record it.
+    fn recorded(&self, candidate: LineEnd) -> Option<Measured> {
+        self.candidates
+            .last()
+            .filter(|(last, _)| last.end == candidate.end)
+            .map(|&(_, measured)| measured)
+    }
+
     /// Returns whether the line from `start` to `candidate.end`, which measured as `measured`,
-    /// fits `width` with the glyphs that it holds and the hyphen that it draws at a soft hyphen,
-    /// or `false` when the check would shape too much, as [`Self::spend`] counts it.
+    /// fits `width` with the glyphs that it holds and the hyphen that it draws at a soft hyphen.
+    /// It returns `false` without a check when those glyphs already measured the line too wide,
+    /// as [`Measured::Rejected`] records, or when the check would shape too much, as
+    /// [`Self::spend`] counts it.
     fn fits_by_own_glyphs(
         &mut self,
         text: &str,
@@ -2070,101 +2384,173 @@ impl Typesetter {
         start: u32,
         (candidate, measured): (LineEnd, Measured),
         width: f64,
+        kind: EndKind,
     ) -> Result<bool, Error> {
-        if !self.spend(start, candidate.end, measured) {
+        if measured == Measured::Rejected || !self.spend(start, candidate.end, (measured, kind)) {
             return Ok(false);
         }
-        let hyphen = if self.hyphenates(text, start, candidate.end)
-            && !self.ends_before_unplaced_tab(text, fonts, start, candidate.end, Glyphs::Own)?
-        {
-            Some(self.hyphen_width(text, fonts, start, candidate.end)?)
-        } else {
-            None
-        };
+        self.own_glyphs_fit(text, fonts, start, candidate, width)
+    }
+
+    /// Returns whether the line from `start` to `candidate.end` fits `width` with the glyphs that
+    /// it holds and the hyphen that it draws at a soft hyphen, whatever the checks have shaped.
+    fn own_glyphs_fit(
+        &mut self,
+        text: &str,
+        fonts: &[FontInstance],
+        start: u32,
+        candidate: LineEnd,
+        width: f64,
+    ) -> Result<bool, Error> {
+        let hyphen = self.drawn_hyphen(text, fonts, start, candidate.end)?;
         self.fits_own(text, fonts, start, candidate, hyphen, width)
     }
 
-    /// Counts the check of the line from `start` to `end`, which measured as `measured`, and
-    /// returns whether it may run.
-    ///
-    /// [`Self::too_wide_checked`] counts the length of every line that measured too wide and was
-    /// checked so far in the paragraph, and [`Self::checked`] counts that of every other checked
-    /// line. A check runs only when its count with its own line stays within twice [`MAX_REACH`]
-    /// times [`Self::measured_to`], the end of the furthest candidate that [`Self::check`] has
-    /// measured. The checks therefore shape no more than twice that in all, the text after that
-    /// candidate never changes which of them run, and checks of distant candidates that measured
-    /// too wide, such as the end of a long word, never take the checks that later lines need.
-    fn spend(&mut self, start: u32, end: u32, measured: Measured) -> bool {
-        let spent = if measured == Measured::TooWide {
-            &mut self.too_wide_checked
-        } else {
-            &mut self.checked
-        };
-        let checked = *spent + u64::from(end - start);
-        if checked > u64::from(self.measured_to) * 2 * MAX_REACH as u64 {
-            return false;
+    /// Returns the width of the hyphen that the line from `start` to `end` draws at a soft hyphen
+    /// with the glyphs that it holds, or `None` when it draws none.
+    fn drawn_hyphen(
+        &mut self,
+        text: &str,
+        fonts: &[FontInstance],
+        start: u32,
+        end: u32,
+    ) -> Result<Option<f64>, Error> {
+        if self.hyphenates(text, start, end)
+            && !self.ends_before_unplaced_tab(text, fonts, start, end, Glyphs::Own)?
+        {
+            return Ok(Some(self.hyphen_width(text, fonts, start, end)?));
         }
-        *spent = checked;
-        true
+        Ok(None)
     }
 
-    /// Returns the end of the last line in [`Self::candidates`] that fits `width`, or `None` when
-    /// none does, and empties the candidates.
+    /// Counts the check of the line from `start` to `end`, which measured as `measured` and ends
+    /// at a candidate of `kind`, and returns whether it may run.
+    ///
+    /// For a line that ends at a break opportunity, [`Self::too_wide_checked`] counts the length
+    /// of every line that measured too wide and was checked so far in the paragraph, and
+    /// [`Self::checked`] counts that of every other checked line, except those of
+    /// [`Self::hyphen_alone`], which [`Self::spend_at_soft_hyphen`] counts.
+    /// [`Self::space_too_wide_checked`] and [`Self::space_checked`] count the lines that end right
+    /// after a no-break space in the same way. A check runs only when its count with its own line
+    /// stays within twice [`MAX_REACH`] times [`Self::measured_to`], the end of the furthest
+    /// candidate that [`Self::check`] has measured. The text after that candidate never changes
+    /// which of them run, checks of distant candidates that measured too wide, such as the end of
+    /// a long word, never take the checks of the candidates that measured as fitting, and checks
+    /// of the ends after no-break spaces never take those of the break opportunities.
+    ///
+    /// A check shapes its line once, and once more when the line ends at a soft hyphen right
+    /// before a tab, to find where the tab goes. The checks of [`Self::hyphen_alone`] also shape
+    /// the line without the hyphen. No line that ends right after a no-break space ends at a soft
+    /// hyphen, so the checks shape no more than nine times that in all.
+    fn spend(&mut self, start: u32, end: u32, (measured, kind): (Measured, EndKind)) -> bool {
+        let spent = match (kind, measured == Measured::TooWide) {
+            (EndKind::Opportunity, false) => &mut self.checked,
+            (EndKind::Opportunity, true) => &mut self.too_wide_checked,
+            (EndKind::NoBreakSpace, false) => &mut self.space_checked,
+            (EndKind::NoBreakSpace, true) => &mut self.space_too_wide_checked,
+        };
+        within_checks(spent, end - start, self.measured_to)
+    }
+
+    /// Counts the check of [`Self::hyphen_alone`] for the line from `start` to `end` in
+    /// [`Self::soft_hyphen_checked`], within the same bound as [`Self::spend`], and returns
+    /// whether it may run.
+    ///
+    /// Each line's search checks the line to its first soft hyphen while the search looks past
+    /// it, even when the line is far shorter, as in a long word. Counted on their own, those
+    /// checks never take the checks that [`Self::last_fitting`] makes after the search.
+    fn spend_at_soft_hyphen(&mut self, start: u32, end: u32) -> bool {
+        within_checks(&mut self.soft_hyphen_checked, end - start, self.measured_to)
+    }
+
+    /// Returns the end of the last line among the candidates of `kind` that fits `width`, or
+    /// `None` when none does, and empties those candidates.
     ///
     /// A candidate whose fit check could not join the glyphs that measured it is checked again
     /// with [`Self::fits_by_own_glyphs`]. The candidates that measured as fitting are checked
     /// from the last, at most [`MAX_REACH`] of them, until one fits. Of the candidates after that
     /// one that measured too wide, the first is checked next, and only when it fits are the rest
-    /// checked from the last, until one fits or [`MAX_REACH`] of them have been checked. Every
-    /// other candidate counts as too wide.
+    /// checked from the last, until one fits or [`MAX_REACH`] of them have been checked. A
+    /// candidate recorded as [`Measured::Rejected`] counts among those that measured too wide and
+    /// as a check that found it too wide. One recorded as [`Measured::Corrected`] fits, and when
+    /// it is the last that does, it counts as that first one checked, so the rest after it are
+    /// checked from the last. Every other candidate counts as too wide.
     fn last_fitting(
         &mut self,
         text: &str,
         fonts: &[FontInstance],
         start: u32,
         width: f64,
+        kind: EndKind,
+    ) -> Result<Option<u32>, Error> {
+        let mut candidates = std::mem::take(self.candidates_of(kind));
+        let end = self.last_fitting_of(text, fonts, start, width, (kind, &candidates))?;
+        candidates.clear();
+        *self.candidates_of(kind) = candidates;
+        Ok(end)
+    }
+
+    /// Returns the end of the last line among `candidates`, candidates of `kind`, that fits
+    /// `width`, or `None` when none does, as [`Self::last_fitting`] describes.
+    fn last_fitting_of(
+        &mut self,
+        text: &str,
+        fonts: &[FontInstance],
+        start: u32,
+        width: f64,
+        (kind, candidates): (EndKind, &[(LineEnd, Measured)]),
     ) -> Result<Option<u32>, Error> {
         let mut fitting = None;
         let mut checks = 0;
-        for index in (0..self.candidates.len()).rev() {
-            let (candidate, measured) = self.candidates[index];
+        for index in (0..candidates.len()).rev() {
+            let (candidate, measured) = candidates[index];
             let fits = match measured {
-                Measured::Exact => true,
+                Measured::Exact | Measured::Corrected => true,
                 Measured::Fits if checks < MAX_REACH => {
                     checks += 1;
-                    self.fits_by_own_glyphs(text, fonts, start, (candidate, measured), width)?
+                    self.fits_by_own_glyphs(text, fonts, start, (candidate, measured), width, kind)?
                 }
-                Measured::Fits | Measured::TooWide => false,
+                Measured::Fits | Measured::TooWide | Measured::Rejected => false,
             };
             if fits {
                 fitting = Some(index);
                 break;
             }
         }
+        let corrected = fitting.filter(|&index| candidates[index].1 == Measured::Corrected);
         let after = fitting.map_or(0, |index| index + 1);
-        let nearest = (after..self.candidates.len())
-            .find(|&index| self.candidates[index].1 == Measured::TooWide);
+        let nearest = corrected.or_else(|| {
+            (after..candidates.len()).find(|&index| {
+                matches!(candidates[index].1, Measured::TooWide | Measured::Rejected)
+            })
+        });
         if let Some(nearest) = nearest
-            && self.fits_by_own_glyphs(text, fonts, start, self.candidates[nearest], width)?
+            && (corrected.is_some()
+                || self.fits_by_own_glyphs(text, fonts, start, candidates[nearest], width, kind)?)
         {
             fitting = Some(nearest);
             let mut checks = 1;
-            let mut index = self.candidates.len();
+            let mut index = candidates.len();
             while index > nearest + 1 && checks < MAX_REACH {
                 index -= 1;
-                let (candidate, measured) = self.candidates[index];
-                if measured == Measured::TooWide {
+                let (candidate, measured) = candidates[index];
+                if matches!(measured, Measured::TooWide | Measured::Rejected) {
                     checks += 1;
-                    if self.fits_by_own_glyphs(text, fonts, start, (candidate, measured), width)? {
+                    if self.fits_by_own_glyphs(
+                        text,
+                        fonts,
+                        start,
+                        (candidate, measured),
+                        width,
+                        kind,
+                    )? {
                         fitting = Some(index);
                         break;
                     }
                 }
             }
         }
-        let end = fitting.map(|index| self.candidates[index].0.end);
-        self.candidates.clear();
-        Ok(end)
+        Ok(fitting.map(|index| candidates[index].0.end))
     }
 
     /// Returns the width of the content of the line from `start` to `candidate.end` with the
@@ -2279,6 +2665,7 @@ impl Typesetter {
         start: u32,
         candidate: LineEnd,
         width: f64,
+        kind: EndKind,
     ) -> Result<(Fit, bool), Error> {
         let LineEnd {
             end, content_end, ..
@@ -2299,7 +2686,7 @@ impl Typesetter {
             Measured::TooWide
         };
         let by_own = hyphen_places_mark && !drops_hyphen || moves_start;
-        let (mut own, exact, glyphs) = if by_own && self.spend(start, end, measured) {
+        let (mut own, exact, glyphs) = if by_own && self.spend(start, end, (measured, kind)) {
             let own = self.line_width(text, fonts, start, candidate, drawn)?;
             (own + hyphen, true, Glyphs::Own)
         } else if measure.open_end {
@@ -2391,7 +2778,11 @@ impl Typesetter {
         candidate: LineEnd,
         width: f64,
     ) -> Result<bool, Error> {
-        if !self.spend(start, candidate.end, Measured::TooWide) {
+        if !self.spend(
+            start,
+            candidate.end,
+            (Measured::TooWide, EndKind::Opportunity),
+        ) {
             return Ok(false);
         }
         self.fits_own(text, fonts, start, candidate, None, width)
@@ -3050,6 +3441,18 @@ impl Typesetter {
     /// instead of filling a line of their own. A line that cannot end where none fits, as
     /// [`Self::can_end_at`] tells, ends at [`Self::allowed_end`]. `length` is the length of the
     /// text.
+    ///
+    /// When `spaces_hang` is false, a space counts toward the width wherever it lies, and the line
+    /// takes no space after its end. TextKit 2 so breaks a line that fits up to a soft hyphen in
+    /// the word that it breaks but not with the hyphen drawn there, when the last no-break space
+    /// after which the line fits comes after that soft hyphen or there is none. In Arial at 17
+    /// points and 26 points wide, `"a\u{A0}b\u{AD}\u{A0}c"` ends its first line at the soft
+    /// hyphen, and at 29 points after the second no-break space, while `"a\u{A0}b\u{AD}a"` ends it
+    /// after the first no-break space at 26 points, as on macOS 27.0.1 (2026-12-18).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the break needs the line, the word it breaks, the width and whether spaces hang"
+    )]
     fn cluster_break(
         &mut self,
         text: &str,
@@ -3058,7 +3461,10 @@ impl Typesetter {
         length: u32,
         word: LineEnd,
         width: f64,
+        spaces_hang: bool,
     ) -> Result<u32, Error> {
+        let hanging =
+            |character: char| hangs(character) && (spaces_hang || !character.is_whitespace());
         if word.content_end <= start {
             return Ok(self.allowed_end(word.end, length));
         }
@@ -3069,7 +3475,7 @@ impl Typesetter {
         let mut cluster_start = start;
         let mut offset = first;
         while !scan.ended() {
-            if !text[bytes(&(cluster_start..offset))].chars().all(hangs) {
+            if !text[bytes(&(cluster_start..offset))].chars().all(hanging) {
                 content_end = offset;
             }
             cluster_start = offset;
@@ -3084,19 +3490,30 @@ impl Typesetter {
                 end: offset,
                 content_end,
             };
-            self.check(text, fonts, start, candidate, width, &mut scan)?;
+            self.check(
+                text,
+                fonts,
+                start,
+                candidate,
+                width,
+                (EndKind::Opportunity, &mut scan),
+            )?;
             if offset >= word.content_end {
                 break;
             }
             offset = self.next_cluster_end(offset, word.content_end);
         }
-        let fitting = self.last_fitting(text, fonts, start, width)?;
+        let fitting = self.last_fitting(text, fonts, start, width, EndKind::Opportunity)?;
         let mut end = fitting.unwrap_or_else(|| self.allowed_end(first, length));
-        let content_end = self.content_end(text, start, end);
+        let content_end = if spaces_hang {
+            self.content_end(text, start, end)
+        } else {
+            self.trim_end(text, start, end, hanging)
+        };
         let mut checks = 0;
         while end < word.end {
             let next = self.next_cluster_end(end, word.end);
-            if !self.can_end_at(next) || !text[bytes(&(end..next))].chars().all(hangs) {
+            if !self.can_end_at(next) || !text[bytes(&(end..next))].chars().all(hanging) {
                 break;
             }
             if fitting.is_some() {
@@ -3104,14 +3521,17 @@ impl Typesetter {
                     end: next,
                     content_end,
                 };
-                let fits = match self.fits(text, fonts, start, candidate, width)? {
-                    (fit, true) => matches!(fit, Fit::Fits | Fit::TooWide { hyphen_only: true }),
-                    (_, false) if checks < MAX_REACH => {
-                        checks += 1;
-                        self.fits_own(text, fonts, start, candidate, None, width)?
-                    }
-                    (_, false) => false,
-                };
+                let fits =
+                    match self.fits(text, fonts, start, candidate, width, EndKind::Opportunity)? {
+                        (fit, true) => {
+                            matches!(fit, Fit::Fits | Fit::TooWide { hyphen_only: true })
+                        }
+                        (_, false) if checks < MAX_REACH => {
+                            checks += 1;
+                            self.fits_own(text, fonts, start, candidate, None, width)?
+                        }
+                        (_, false) => false,
+                    };
                 if !fits {
                     break;
                 }
@@ -3119,6 +3539,147 @@ impl Typesetter {
             end = next;
         }
         Ok(end)
+    }
+
+    /// Checks the ends right after no-break spaces that `spaces` has yet to check and that come
+    /// before `candidate`, the next break opportunity that the search looks at, for the line that
+    /// starts at `start`, as [`Self::check`] does, and moves `spaces` past them. The checks count
+    /// in the scan of `spaces`, so they stop once that scan ends and never end the search.
+    ///
+    /// Of the ends whose lines hold the same content, only the last is checked, once, as the
+    /// line that ends there fits when any of them does. That holds only while the whole text's
+    /// glyphs can be cut at each of those ends without shaping again, as [`Self::is_safe`] tells,
+    /// since the glyphs after an end can change how the content is shaped. An end at `candidate`
+    /// itself stays for the search, which moves past it once it checks the opportunity there. No
+    /// end past `hanging`, the tab where [`Self::hanging_skip`] lets the search skip ahead, is
+    /// checked. Nor is an end whose content reaches at least as far as that of `candidate` or of
+    /// `mandatory_end`, the end of the line where it must end, either of which ends the line
+    /// later with no more content, when the glyphs can be cut at both ends. The content of these
+    /// ends never shrinks along the text, so the check stops at the first such end, and `spaces`
+    /// moves past it only once the search checks the opportunity after it.
+    fn check_no_break_space_ends(
+        &mut self,
+        text: &str,
+        fonts: &[FontInstance],
+        start: u32,
+        (candidate, mandatory_end, hanging): (LineEnd, LineEnd, Option<u32>),
+        width: f64,
+        spaces: &mut NoBreakSpaces,
+    ) -> Result<(), Error> {
+        let (reach, later) = if candidate.content_end <= mandatory_end.content_end {
+            (candidate.content_end, candidate.end)
+        } else {
+            (mandatory_end.content_end, mandatory_end.end)
+        };
+        let before = |&(end, _): &(u32, [u32; 2])| {
+            end < candidate.end && hanging.is_none_or(|hanging| end <= hanging)
+        };
+        while self
+            .no_break_space_ends
+            .get(spaces.next)
+            .is_some_and(before)
+            && !spaces.scan.ended()
+        {
+            let ends = &self.no_break_space_ends[spaces.next..];
+            let space = self.no_break_space_end(text, start, ends[0], spaces.partial);
+            if space.content_end >= reach && self.is_safe(space.end) && self.is_safe(later) {
+                break;
+            }
+            let limit = spaces.next + ends.partition_point(before);
+            let partial = spaces.partial;
+            let same = |&entry: &(u32, [u32; 2])| {
+                self.no_break_space_end(text, start, entry, partial)
+                    .content_end
+                    <= space.content_end
+            };
+            if self.is_safe(space.end) {
+                while self
+                    .no_break_space_ends
+                    .get(spaces.next..limit)
+                    .and_then(<[_]>::first)
+                    .is_some_and(|entry| self.is_safe(entry.0) && same(entry))
+                {
+                    let group_end = self.same_content_ends[spaces.next].min(limit);
+                    spaces.next +=
+                        self.no_break_space_ends[spaces.next..group_end].partition_point(same);
+                }
+            } else {
+                spaces.next += 1;
+            }
+            let last = self.no_break_space_ends[spaces.next - 1];
+            let space = self.no_break_space_end(text, start, last, spaces.partial);
+            let checked = (EndKind::NoBreakSpace, &mut spaces.scan);
+            self.check(text, fonts, start, space, width, checked)?;
+        }
+        Ok(())
+    }
+
+    /// Returns the line end right after the no-break space of `entry`, an entry of
+    /// [`Self::no_break_space_ends`], for the line that starts at `start` inside the grapheme
+    /// cluster of `partial`, as [`Self::partial_cluster`] returns it.
+    fn no_break_space_end(
+        &self,
+        text: &str,
+        start: u32,
+        (end, [content_end, spaces_start]): (u32, [u32; 2]),
+        partial: Option<(u32, [bool; 2])>,
+    ) -> LineEnd {
+        let content_end = if self.must_break(text, end) && self.must_start_line(start) {
+            self.content_end(text, start, end)
+        } else {
+            let from_start = |content_end: u32, which: usize| match partial {
+                _ if content_end <= start => start,
+                Some((cluster_end, kept)) if content_end == cluster_end && !kept[which] => start,
+                _ => content_end,
+            };
+            from_start(content_end, 0).min(from_start(spaces_start, 1))
+        };
+        LineEnd { end, content_end }
+    }
+
+    /// Returns, for a line that starts inside a grapheme cluster at `start`, where that cluster
+    /// ends and whether its characters from `start` on hold one that does not hang by [`hangs`]
+    /// and one that does not hang by [`hangs_as_space`], or `None` for a line that starts at a
+    /// grapheme cluster boundary.
+    fn partial_cluster(&self, text: &str, start: u32) -> Option<(u32, [bool; 2])> {
+        if self.analysis.is_grapheme_boundary(start) {
+            return None;
+        }
+        let length = offset_of(text.len());
+        let end = (start + 1..length)
+            .find(|&offset| self.analysis.is_grapheme_boundary(offset))
+            .unwrap_or(length);
+        let characters = || text[bytes(&(start..end))].chars();
+        Some((
+            end,
+            [!characters().all(hangs), !characters().all(hangs_as_space)],
+        ))
+    }
+
+    /// Moves `content_ends` past each grapheme cluster in `range` that holds a character that
+    /// does not hang, as [`hangs`] tells, for the first, and that does not hang as a space at a
+    /// break, as [`hangs_as_space`] tells, for the second. `range` starts and ends at grapheme
+    /// cluster boundaries.
+    fn extend_content_ends(&self, text: &str, range: Range<u32>, content_ends: &mut [u32; 2]) {
+        let mut kept = [false; 2];
+        for (offset, character) in text[bytes(&range)].char_indices() {
+            let at = range.start + offset_of(offset);
+            if at > range.start && self.analysis.is_grapheme_boundary(at) {
+                for (content_end, kept) in content_ends.iter_mut().zip(&mut kept) {
+                    if *kept {
+                        *content_end = at;
+                    }
+                    *kept = false;
+                }
+            }
+            kept[0] |= !hangs(character);
+            kept[1] |= !hangs_as_space(character);
+        }
+        for (content_end, kept) in content_ends.iter_mut().zip(kept) {
+            if kept {
+                *content_end = range.end;
+            }
+        }
     }
 
     /// Returns whether a line can end at `offset`, which it can at a boundary of the whole text's
@@ -4321,15 +4882,16 @@ impl Typesetter {
 
     /// Returns where the content of the line from `start` to `end` ends, before the grapheme
     /// clusters at its end whose characters all hang, as [`hangs`] tells. A line that ends at a
-    /// break opportunity or at the end of the text also hangs the spaces at its end that
-    /// [`hangs_as_space`] tells, so a figure space hangs there when only such spaces follow it. A
-    /// line that starts and ends at a mandatory break hangs all the characters at its end that
-    /// [`can_hang`] tells instead.
+    /// break opportunity, right after a no-break space or at the end of the text also hangs the
+    /// spaces at its end that [`hangs_as_space`] tells, so a figure space hangs there when only
+    /// such spaces follow it. A line that starts and ends at a mandatory break hangs all the
+    /// characters at its end that [`can_hang`] tells instead.
     fn content_end(&self, text: &str, start: u32, end: u32) -> u32 {
         if self.must_break(text, end) && self.must_start_line(start) {
             return self.trim_end(text, start, end, can_hang);
         }
         let at_break = index(end) == text.len()
+            || text[..index(end)].ends_with(NO_BREAK_SPACE)
             || self
                 .analysis
                 .break_opportunities()
@@ -4412,6 +4974,10 @@ const MAX_RUN_UNITS: u32 = 65_535;
 /// The soft hyphen U+00AD, which marks where a word can break and is drawn as a hyphen only at
 /// the end of a line that breaks there.
 const SOFT_HYPHEN: char = '\u{AD}';
+
+/// The no-break space U+00A0. When no break opportunity fits a line, the line can end right after
+/// one instead of between grapheme clusters, as [`Typesetter::line_end`] describes.
+const NO_BREAK_SPACE: char = '\u{A0}';
 
 /// The most shaped clusters at each end of a line that a fit check shapes again on their own,
 /// when the whole text's glyphs cannot be cut there. It also bounds how many candidate line ends
@@ -4645,7 +5211,8 @@ struct Measure {
     joins: bool,
 }
 
-/// A place where a line can end, at a break opportunity or at the end of the text.
+/// A place where a line can end, at a break opportunity, right after a no-break space or at the end
+/// of the text.
 #[derive(Clone, Copy, Debug)]
 struct LineEnd {
     /// Where the line ends.
@@ -4655,7 +5222,20 @@ struct LineEnd {
     content_end: u32,
 }
 
-/// How the fit check of a candidate line end in [`Typesetter::candidates`] measured it.
+/// Which candidates a candidate line end counts among. The ends right after no-break spaces keep
+/// their candidates, their scan and their checks apart from those of the break opportunities, so
+/// that they never change which break opportunity a line ends at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EndKind {
+    /// A break opportunity, the end of the text or an end between grapheme clusters, which
+    /// [`Typesetter::candidates`] holds.
+    Opportunity,
+    /// An end right after a no-break space, which [`Typesetter::space_candidates`] holds.
+    NoBreakSpace,
+}
+
+/// How the fit check of a candidate line end in [`Typesetter::candidates`] or
+/// [`Typesetter::space_candidates`] measured it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Measured {
     /// The content fits, measured with glyphs that join.
@@ -4664,6 +5244,12 @@ enum Measured {
     Fits,
     /// The content measured too wide with glyphs that might not join.
     TooWide,
+    /// The content measured too wide with glyphs that might not join, and too wide again with the
+    /// line's own glyphs.
+    Rejected,
+    /// The content measured too wide with glyphs that might not join, and fits with the line's own
+    /// glyphs.
+    Corrected,
 }
 
 /// How the search for a line end counts the candidates it has checked since the last one that
@@ -4683,6 +5269,29 @@ impl Scan {
     /// Returns whether the search ends.
     fn ended(self) -> bool {
         self.stopped || self.too_wide >= MAX_REACH
+    }
+}
+
+/// The ends right after no-break spaces that the search for a line end has yet to check.
+#[derive(Clone, Copy, Debug)]
+struct NoBreakSpaces {
+    /// The entry of [`Typesetter::no_break_space_ends`] that the search checks next.
+    next: usize,
+    /// The grapheme cluster that the line starts inside, as [`Typesetter::partial_cluster`]
+    /// returns it.
+    partial: Option<(u32, [bool; 2])>,
+    /// How the search counts the ends right after no-break spaces that it has checked, apart from
+    /// the break opportunities, so that these ends never end the search.
+    scan: Scan,
+}
+
+impl NoBreakSpaces {
+    /// Moves past the entries of `ends` up to `end` once the search has checked the break
+    /// opportunity at `end`. [`Typesetter::check_no_break_space_ends`] leaves unchecked only the
+    /// entries before it whose content reaches at least as far as that of the opportunity or of
+    /// the line's mandatory end.
+    fn pass(&mut self, ends: &[(u32, [u32; 2])], end: u32) {
+        self.next += ends[self.next..].partition_point(|&(next, _)| next <= end);
     }
 }
 
@@ -6691,6 +7300,17 @@ fn shaping_error(error: shape::Error) -> Error {
 
 fn is_right_to_left(level: u8) -> bool {
     level % 2 == 1
+}
+
+/// Adds `length` to `spent` and returns `true` when the sum stays within twice [`MAX_REACH`]
+/// times `measured_to`, or returns `false` and leaves `spent` as it was.
+fn within_checks(spent: &mut u64, length: u32, measured_to: u32) -> bool {
+    let checked = *spent + u64::from(length);
+    if checked > u64::from(measured_to) * 2 * MAX_REACH as u64 {
+        return false;
+    }
+    *spent = checked;
+    true
 }
 
 /// Returns whether content that advances by `advance` points fits `width`, which it does up to

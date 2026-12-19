@@ -354,6 +354,70 @@ The documents of these runs were laid out before each run, so no height changed 
 
 No scroll, fling or reversal with strips showed a visible strip without pixels. The streamed reply counted 71 visible strips without pixels, each counted again in each layout pass that found it so. Streaming had that count before this change. On the simulator, the streamed reply counted 110 such strips in each of three runs at 38816e2 and 72 in each of three runs at 419ade4.
 
+## Changes shown with their strips
+
+[Frames](TextEngine.md#frames) describes how a view that shows strips shows a change of its reply only together with the strips of the change. The runs below used 10fc999 on the iPhone 17 Pro with iOS 27.0.1 (2026-12-19), against `main` at 5ab4e3a (2026-12-18). Each run lasted 20 seconds. Each scenario ran twice, and `restyle-long` and `stream-long-html` ran three more times, alternating with cb536bb, an earlier revision of this change. In the alternating runs the two revisions measured alike. Rows that name cb536bb come from that revision on the same phone (2026-12-18). The runs of `main` come from that day too. Its three runs of `stream-long-html` alternated with cb536bb.
+
+| Scenario | Revision | Turns over 8.3 ms on `main` | With this change |
+| --- | --- | --- | --- |
+| `restyle-long` | 10fc999 | 20, 20 | 2, 1, 1, 1, 1 |
+| `dark-mode-transcript` | 10fc999 | 19, 19 | 0, 0 |
+| `stream-long-html` | 10fc999 | 3, 3, 5 | 1, 11, 1, 3, 7 |
+| `stream-long-swiftui` | cb536bb | 1, 0 | 0, 0 |
+| `open-long-swiftui` | cb536bb | 1, 0 | 0, 0 |
+
+The other eleven scenarios had none on `main` or at cb536bb, and `stream-long` had none at 10fc999 either. The longest turn of `restyle-long` took 17.1 and 18.3 ms on `main` and 10.4 to 11.3 ms with this change, apart from one turn of 70.8 ms. In `dark-mode-transcript` it took 21.5 and 18.6 ms against 5.6 and 5.7 ms.
+
+The turn of 70.8 ms came in the first run of `restyle-long` and used 8.0 ms of CPU time on the main thread. For the rest of it the thread waited or was not running. It came once and did not come back in the next run or in the six alternating runs. In every other run of either revision, the longest turn used as much CPU time as it lasted, within 0.2 ms.
+
+`stream-long-html` keeps such turns in every build, 3 to 5 per run on `main`, 1 to 11 at 10fc999 and 2 to 5 at cb536bb. Three System Traces of `stream-long-html` at 10fc999 recorded about 22,000 turns of the main run loop. Inside a turn the main thread was blocked for at most 0.04 ms, and each turn over 8.3 ms ran on a CPU for its whole length. These turns are work on the main thread, not waits for a lock, the GPU or a surface. The traced runs had 64 to 73 turns over 8.3 ms each, many more than runs without a trace, so they count no slow turns here. Which work makes them slow is not known yet.
+
+No run of this change showed a frame with stale strips. `main` counted visible strips without pixels in each scenario of the table below, five streams and `restyle-long`. It counted a strip again in each layout pass that found it so.
+
+| Scenario | Visible strips without pixels on `main` |
+| --- | --- |
+| `stream-long` | 75, 75 |
+| `stream-long-html` | 75, 73, 79 |
+| `stream-long-swiftui` | 36, 36 |
+| `stream-scripts` | 98, 98 |
+| `stream-table` | 32, 32 |
+| `restyle-long` | 22, 22 |
+
+| Scenario | Revision | Waits | Median | Longest | Longer than one frame |
+| --- | --- | --- | --- | --- | --- |
+| `stream-long` | 10fc999 | 176, 176 | 3.2, 2.8 ms | 6.1, 5.6 ms | 0, 0 |
+| `stream-long-swiftui` | cb536bb | 176, 175 | 2.6, 2.8 ms | 5.4, 6.6 ms | 0, 0 |
+| `stream-long-html` | 10fc999 | 139 in each run | 6.0, 6.5, 5.9, 5.9, 5.6 ms | 8.7, 26.7, 8.8, 8.7, 8.8 ms | 13, 36, 4, 6, 11 |
+| `stream-scripts` | cb536bb | 161, 161 | 3.3, 3.1 ms | 4.9, 4.6 ms | 0, 0 |
+| `stream-table` | cb536bb | 104, 103 | 2.9, 2.9 ms | 3.9, 3.4 ms | 0, 0 |
+| `restyle-long` | 10fc999 | 20 in each run | 4.4, 4.5, 4.6, 4.4, 4.1 ms | 6.0, 6.5, 6.8, 7.5, 6.5 ms | 0 in each run |
+| `dark-mode-transcript` | 10fc999 | 20, 20 | 9.3, 9.8 ms | 10.0, 11.9 ms | 20, 18 |
+
+No wait ended at the limit or because of a scroll, and no run drew tiles in place of strips. At 10fc999, new text waited longer than one frame in 70 of 1,047 waits, all in `stream-long-html`. The run with eleven slow turns had 36 of them and the longest wait, 26.7 ms. No other wait of new text took longer than 8.8 ms. Three earlier runs of `stream-long-html` alternated cb536bb with 523b88f. At 523b88f, a view took each new strip from the cache only in the layout pass that showed the change. Both had a median wait of 5.5 to 5.6 ms. At cb536bb the view waited longer than one frame 1, 2 and 2 times, at most 8.4 ms, and at 523b88f 0, 0 and 2 times, at most 8.5 ms.
+
+A switch to dark mode draws every visible strip again, because the run's memory warning dropped the strips of the other appearance, so it waits up to two frames. On an iPhone 16 Pro Max simulator with iOS 27.2, the render queue spent 0.4 ms of each such strip creating its surface and 0.2 ms encoding it, two strips at a time.
+
+Three captures recorded the phone's screen over USB at about 57 frames a second while `relayout-markers` ran for 60 seconds, one of `main` and two of 10fc999. A script read the marks of every frame in which the app filled the screen. It counted the frames in which a red emoji and the link block below it stood apart, and those in which a code block showed another appearance than the text beside it.
+
+| Phase | Frames apart on `main` | With this change |
+| --- | --- | --- |
+| Text size switches while scrolling | 0 of 887 | 0 of 887, 0 of 887 |
+| A paragraph on screen grows and shrinks | 0 of 871 | 0 of 736, 0 of 617 |
+| The last section goes and comes back | 1 of 671 | 0 of 540, 0 of 542 |
+| Dark mode beside a code block | 1 of 594 | 0 of 876, 0 of 877 |
+
+In 14 and 13 frames of the dark mode phase, the background behind the reply showed another appearance than the text and the code block. Each run of this change waited 86 times, 7.9 and 7.5 ms at the median and at most 13.3 and 13.1 ms, and 36 and 40 of those waits took longer than one frame. Each also drew tiles twice in place of strips, at the jumps to the bottom and to the top that start two of the phases.
+
+In an earlier session, one run of `fling-reversal` at 523b88f drew tiles twice in place of strips when the fling outran them, with one turn of 11.6 ms. It drew 1,021 strips, against 848 in each of the other three runs of that session, and had neither a wait nor a change of the reply. Five runs of each build on the simulator drew 841 to 3,287 strips on `main` and 841 to 1,200 at 523b88f. Two runs of `main` drew tiles while visible strips were not ready, counted 15 and 11 times, and had one and three turns over 8.3 ms, the longest of 15.5 ms. One run at 523b88f drew tiles once, with no turn over 8.3 ms. Why the number of strips varies from run to run is not known.
+
+Five alternating pairs of `restyle-long` at cb536bb ran for 15 seconds with tiles and with strips, with the footprint and the peak read as in [Footprint on the phone](#footprint-on-the-phone). Each cell gives the median and, in parentheses, the range.
+
+| Tiles at the end | Strips at the end | Strips above tiles | Tiles peak | Strips peak | Peak above tiles |
+| --- | --- | --- | --- | --- | --- |
+| 83.7 MB (82.3 to 84.0) | 130.6 MB (127.6 to 133.0) | 46.5 MB (45.3 to 49.5) | 145.6 MB (145.0 to 153.6) | 201.3 MB (200.9 to 204.8) | 55.8 MB (47.4 to 57.3) |
+
+The strips miss the bar of 40 MB, by 6.5 MB at the end and 15.8 MB at the peak. At 523b88f, before the new strips waited in hidden layers, the same pairs peaked at 200.8 MB (200.5 to 202.7), 58.1 MB above tiles. In the runs of `restyle-long` above, the strips of `main` peaked at 214.8 and 213.8 MB, those of 10fc999 at 200.5 to 204.1 MB and those of cb536bb at 202.8 to 204.3 MB. Keeping the earlier strips through a change did not raise the peak. [Open decisions](TextEngine.md#open-decisions) keeps the miss with step 5.
+
 ## Footprint on the phone
 
 Two runs of five alternating pairs scrolled the 318 KB reply for 15 seconds with tiles and with the Metal layer, on the iPhone 17 Pro with iOS 27.0.1 (2026-12-16). Each run read the footprint and the peak from the kernel's footprint ledger when the scroll ended. A megabyte in this section is 1,048,576 bytes. Every run held 120 frames a second without a hitch. The layer of `main` changed the size of its drawables once in four of its five runs, and the smaller layer never did. The first run is `main` at 2b84d66, whose layer covered 498 by 1,536 points. In the second, the layer covered 370 by 1,311 points. That build also kept the full height at the ends of a reply, where the layer now covers only the reply's part, as [Drawing on iOS](TextEngine.md#drawing-on-ios) describes. In two runs of the current layer on the phone, one started at 370 by 1,311 points, and the other started at 370 by 1,280 and changed its drawables once to 1,311 points as the scroll left the reply's top (2026-12-17). Each cell gives the median and, in parentheses, the range. The columns above the tiles compare the runs of each pair.
