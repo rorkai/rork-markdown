@@ -130,14 +130,22 @@ func blocksThatRunsCannotDrawFallBack() throws {
         name: "directional isolate in a quote",
         document: TestDocument([.quote([.paragraph([.text("abc שלום\u{2066}site\u{2069}")])])])
     )
+    let outlinesFromEmojiFont = [
+        ("half of a flag", "Flag \u{1F1E6} next"),
+        ("two regional indicators that form no flag", "Pair \u{1F1E6}\u{1F1E6} next"),
+        ("digit with a variation selector and no keycap mark", "Step 1\u{FE0F} next"),
+        ("number sign with a variation selector", "Tag #\u{FE0F} next"),
+    ].map { name, text in
+        LayoutSample(name: name, document: TestDocument([.paragraph([.text(text)])]))
+    }
     let samples =
         try LayoutSamples.all().filter {
             ["task list", "inline styles"].contains($0.name)
         } + [
             softHyphens, longWord, supplementary, isolateInQuote, reorderedLink,
             markAfterCodeSpan, markAfterCodeSpanInQuote,
-        ]
-    #expect(samples.count == 9)
+        ] + outlinesFromEmojiFont
+    #expect(samples.count == 13)
     for sample in samples {
         #expect(
             sample.layouts(style: style).allSatisfy { !$0.isDrawableFromRuns },
@@ -147,6 +155,28 @@ func blocksThatRunsCannotDrawFallBack() throws {
             sample.layouts(style: style).allSatisfy {
                 $0.prepareGlyphRuns()
                 return !$0.isDrawableFromRuns
+            },
+            "\(sample.name) with prepared runs"
+        )
+    }
+}
+
+@MainActor
+@Test("A block with emoji draws from runs, with or without prepared runs")
+func blocksWithEmojiDrawFromRuns() throws {
+    let style = LayoutStyle.standard(for: .standard)
+    let names = [
+        "emoji paragraph", "emoji heading", "emoji list item before another", "emoji quote",
+        "warning sign with a variation selector before a non-joiner",
+    ]
+    let samples = try (LayoutSamples.all() + drawingSamples).filter { names.contains($0.name) }
+    #expect(samples.count == names.count)
+    for sample in samples {
+        #expect(sample.layouts(style: style).allSatisfy { $0.isDrawableFromRuns }, "\(sample.name)")
+        #expect(
+            sample.layouts(style: style).allSatisfy {
+                $0.prepareGlyphRuns()
+                return $0.isDrawableFromRuns
             },
             "\(sample.name) with prepared runs"
         )

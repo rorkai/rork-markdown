@@ -49,23 +49,24 @@ package struct GlyphKey: Hashable, Sendable {
 ///
 /// Core Graphics moves a color glyph's image to a whole number of pixels from the point that it
 /// draws from, so the image lies as far from the grid as that point does. TextKit draws each line
-/// from the line's origin on its baseline. Core Graphics resamples the image for that distance in
-/// steps of 1/256 of a pixel, and an image that lies exactly on a step can come out differently
-/// from one that lies between two steps (iOS 27.2 simulator, 2026-12-19). An even count therefore
-/// means a distance on a step, and an odd count stands for every distance between the steps on
-/// either side of it.
+/// from the line's origin on its baseline, and Core Graphics resamples the image for that
+/// distance. A 17-point image changed only in steps of 1/256 of a pixel, and one that lies exactly
+/// on a step can come out differently from one between two steps. A 58-point image at a scale of 3
+/// changed by up to 47 levels in a row or a column between distances 1/65,536 of a pixel apart
+/// (iOS 27.2 simulator, 2026-12-19). An even count therefore means a distance on a step, and an
+/// odd count stands for every distance between the steps on either side of it.
 package struct ImageSubpixelPosition: Hashable, Sendable {
     /// How far right of the left edge of its pixel the line's origin lies.
-    package var x: UInt16
+    package var x: UInt32
 
     /// How far above the bottom edge of its pixel the line's origin lies.
-    package var y: UInt16
+    package var y: UInt32
 
     /// The position of an image that lies on the grid.
     package static let zero = ImageSubpixelPosition(x: 0, y: 0)
 
     /// Creates a position from its counts of half steps.
-    package init(x: UInt16, y: UInt16) {
+    package init(x: UInt32, y: UInt32) {
         self.x = x
         self.y = y
     }
@@ -106,20 +107,19 @@ package struct GlyphMetrics: Equatable, Sendable {
     /// to a whole pixel and left to one of a few subpixel positions. The bitmap already holds
     /// the glyph at its subpixel position. A color glyph's image moves to the nearest whole
     /// number of pixels from the point that Core Graphics draws from, which for TextKit is the
-    /// origin of the glyph's line (iOS 27.2 simulator, 2026-12-19). The bitmap already holds the
-    /// image at the line origin's
-    /// ``GlyphRasterizer/imageSubpixelPosition(forLineAt:scale:)``. If the font's em square is
-    /// more than 1,024 device pixels wide or tall, Core Graphics draws an outline at its exact
-    /// origin. The bitmap then lands within 0.501 device pixels of it in each direction, because
-    /// this method still moves the origin by 0.001. TextKit draws its text through Core
-    /// Graphics, so a bitmap copied to this pixel matches TextKit's drawing.
+    /// origin of the glyph's line, and an image corner that lies exactly halfway between two
+    /// pixels moves left and down (iOS 27.2 simulator, 2026-12-19). The bitmap already holds the
+    /// image at the line origin's ``GlyphRasterizer/imageSubpixelPosition(forLineAt:scale:)``.
+    /// If the font's em square is more than 1,024 device pixels wide or tall, Core Graphics
+    /// draws an outline at its exact origin. The bitmap then lands within 0.501 device pixels of
+    /// it in each direction, because this method still moves the origin by 0.001. TextKit draws
+    /// its text through Core Graphics, so a bitmap copied to this pixel matches TextKit's
+    /// drawing.
     ///
-    /// Two cases can still land a pixel away. Core Graphics' own rounding decides which pixel gets
-    /// an image corner that lies exactly halfway between two pixels, and an outline glyph's origin
-    /// that lies exactly 0.001 device pixels from a pixel's edge. An image corner at -0.5 device
-    /// pixels moved one pixel further left than this method returns (iOS 27.2 simulator,
-    /// 2026-12-15). An outline in a color font, such as a lone regional indicator or the `*` of a
-    /// keycap in Apple Color Emoji, moves to a grid of its own that this method does not reproduce.
+    /// An outline glyph's origin that lies exactly 0.001 device pixels from a pixel's edge can
+    /// still land a pixel away. An outline in a color font, such as a lone regional indicator or
+    /// the `*` of a keycap in Apple Color Emoji, moves to a grid of its own that this method does
+    /// not reproduce.
     ///
     /// - Parameters:
     ///   - point: The glyph's origin in points, with y growing downward.
@@ -142,8 +142,8 @@ package struct GlyphMetrics: Equatable, Sendable {
         if isColor {
             let lineX = lineOrigin.x * scale
             let lineY = lineOrigin.y * scale
-            column = lineX.rounded(.down) + (x - lineX + imageOffsetX + 0.5).rounded(.down)
-            row = lineY.rounded(.up) + (y - lineY + imageOffsetY - 0.5).rounded(.up)
+            column = lineX.rounded(.down) + (x - lineX + imageOffsetX - 0.5).rounded(.up)
+            row = lineY.rounded(.up) + (y - lineY + imageOffsetY + 0.5).rounded(.down)
         } else {
             let tolerance = GlyphRasterizer.positionTolerance
             column = (x + tolerance).rounded(.down)
@@ -176,9 +176,13 @@ package enum GlyphRasterizer {
     /// The largest width or height of a bitmap, in device pixels.
     package static let maximumSide = 1024
 
-    /// The number of steps in a device pixel that Core Graphics resamples a color glyph's image
-    /// for.
-    package static let imageSubpixelSteps = 256
+    /// The number of steps in a device pixel that a color glyph's image can lie at.
+    ///
+    /// It is the most whose half steps fit in 32 bits. Each step of 1/256 of a pixel that Core
+    /// Graphics resamples a 17-point image in falls on one of them, and Core Graphics drew a
+    /// 58-point image at a scale of 3 the same within each of them (iOS 27.2 simulator,
+    /// 2026-12-19).
+    package static let imageSubpixelSteps = 1 << 31
 
     /// The largest width or height in device pixels of the temporary bitmap that an outline
     /// glyph is drawn into before its ink is cropped.
@@ -285,11 +289,11 @@ package enum GlyphRasterizer {
 
     /// Returns the number of half steps in a fraction of a pixel, which is even for a fraction
     /// that lies on a step.
-    private static func halfSteps(in fraction: CGFloat) -> UInt16 {
+    private static func halfSteps(in fraction: CGFloat) -> UInt32 {
         let steps = fraction * CGFloat(imageSubpixelSteps)
         let step = steps.rounded(.down)
         let count = 2 * Int(step) + (steps == step ? 0 : 1)
-        return UInt16(min(2 * imageSubpixelSteps - 1, count))
+        return UInt32(min(2 * imageSubpixelSteps - 1, count))
     }
 
     /// Rasterizes a glyph with its origin at one of its subpixel positions.
