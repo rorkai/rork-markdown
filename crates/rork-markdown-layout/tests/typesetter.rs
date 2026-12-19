@@ -16,7 +16,8 @@ use rork_markdown_layout::font::{self, Font, TableData};
 use rork_markdown_layout::math::{self, FormulaLayout, MathGlyph, MathRule};
 use rork_markdown_layout::shape::{FontInstance, FontMatrix, SegmentProperties, shape};
 use rork_markdown_layout::typesetter::{
-    Error, InlineFormula, ParagraphStyle, StyleRun, TabAlignment, TabStop, Typesetter,
+    DisplayFormula, Error, InlineFormula, ParagraphStyle, StyleRun, TabAlignment, TabStop,
+    Typesetter,
 };
 use thread_time::thread_time;
 
@@ -8406,6 +8407,128 @@ fn an_open_formula_ends_the_text_and_its_source_can_end_with_u2069()
             &ParagraphStyle::default(),
             &mut groups,
         );
+        assert_eq!(laid_out, expected);
+    }
+    Ok(())
+}
+
+fn display_formula<'a>(
+    closed: bool,
+    layout: &'a FormulaLayout,
+    fonts: &'a [u16],
+) -> DisplayFormula<'a> {
+    DisplayFormula {
+        closed,
+        identity: 7,
+        layout,
+        glyph_fonts: fonts,
+        style: 1,
+        error_style: 2,
+        rule_color: 3,
+    }
+}
+
+#[test]
+fn a_display_formula_is_centered_once_it_closes_and_starts_at_the_start_edge_while_open()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500)]).instance()?];
+    let layout = formula_of_glyphs(4);
+    let glyph_fonts = [0; 4];
+    let text = "x\n+y";
+    let rtl = Some(WritingDirection::RightToLeft);
+    let cases = [
+        (true, None, 100.0, (40.0, 60.0, false), (40.0, 60.0)),
+        (true, rtl, 100.0, (40.0, 60.0, false), (40.0, 60.0)),
+        (false, None, 100.0, (0.0, 20.0, false), (0.0, 20.0)),
+        (false, rtl, 100.0, (80.0, 100.0, false), (80.0, 100.0)),
+        (true, rtl, 10.0, (0.0, 20.0, true), (0.0, 10.0)),
+        (true, None, f64::INFINITY, (0.0, 20.0, false), (0.0, 20.0)),
+    ];
+    for (closed, direction, width, piece_box, line_edges) in cases {
+        let mut groups = Vec::new();
+        Typesetter::new().lay_out_display(
+            text,
+            &one_run(text),
+            &display_formula(closed, &layout, &glyph_fonts),
+            &fonts,
+            &ParagraphStyle {
+                width,
+                direction,
+                ..ParagraphStyle::default()
+            },
+            &mut groups,
+        )?;
+        let [group] = groups.as_slice() else {
+            panic!("{} line groups", groups.len());
+        };
+        let [line] = group.lines.as_slice() else {
+            panic!("{} lines", group.lines.len());
+        };
+        let [piece] = group.formula_pieces.as_slice() else {
+            panic!("{} pieces", group.formula_pieces.len());
+        };
+        assert_eq!((line.text_start, line.text_length), (0, 4));
+        assert_eq!((line.left, line.right), line_edges);
+        assert_eq!((piece.text_start, piece.text_length), (0, 4));
+        assert_eq!(
+            (piece.formula_text_start, piece.formula_text_length),
+            (0, 4)
+        );
+        assert_eq!((piece.left, piece.right, piece.scrolls), piece_box);
+        assert_eq!(group.rectangles.len(), 1);
+    }
+    Ok(())
+}
+
+#[test]
+fn display_formulas_without_text_have_no_lines_and_others_must_match_their_text()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500)]).instance()?];
+    let layout = formula_of_glyphs(2);
+    let glyph_fonts = [0; 2];
+    let two_pieces = sum_of_two_pieces();
+    let run = |range: Range<u32>| StyleRun {
+        range,
+        font: 0,
+        style: 0,
+    };
+    let cases = [
+        ("", vec![], &layout, &glyph_fonts[..], Ok(0)),
+        ("x+y", one_run("x+y"), &layout, &glyph_fonts[..], Ok(1)),
+        (
+            "x+y",
+            vec![run(0..1), run(1..3)],
+            &layout,
+            &glyph_fonts[..],
+            Err(Error::InvalidFormulas),
+        ),
+        (
+            "x+y",
+            one_run("x+y"),
+            &two_pieces,
+            &[0; 3][..],
+            Err(Error::InvalidFormulas),
+        ),
+        (
+            "x+y",
+            one_run("x+y"),
+            &layout,
+            &glyph_fonts[..1],
+            Err(Error::InvalidFormulas),
+        ),
+    ];
+    for (text, runs, layout, glyph_fonts, expected) in cases {
+        let mut groups = Vec::new();
+        let laid_out = Typesetter::new()
+            .lay_out_display(
+                text,
+                &runs,
+                &display_formula(true, layout, glyph_fonts),
+                &fonts,
+                &ParagraphStyle::default(),
+                &mut groups,
+            )
+            .map(|()| groups.iter().map(|group| group.lines.len()).sum::<usize>());
         assert_eq!(laid_out, expected);
     }
     Ok(())
