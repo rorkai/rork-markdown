@@ -4652,6 +4652,10 @@ const FIT_TOLERANCE: f64 = 0.001;
 /// because adding the tolerance to the pen can round the sum onto the stop.
 const TAB_TOLERANCE: f64 = 0.001;
 
+/// The count of a tab interval's stops at which `f64` stops holding every whole number, 2^53, so
+/// that a count this large can no longer step to the next stop.
+const MAX_STOP_COUNT: f64 = 9_007_199_254_740_992.0;
+
 /// How far in points a stop that the default tab interval adds, or the last of the style's stops
 /// that they count from, has to lie past a pen for a tab to move the pen there. TextKit 2 skips
 /// such a stop 1.18e-7 point past the pen and takes one 1.2e-7 point past it, whether the pen is
@@ -4777,8 +4781,13 @@ impl LineTabs<'_> {
     /// alignment, or `None` when none lies past it. The last of the style's stops counts among
     /// the stops of the interval. Each stop is compared after the start of the line is taken
     /// from it, as in TextKit 2, so that adding the start does not round away the gap to the pen.
-    /// An interval so small that `f64` cannot count its stops up to the pen puts the stop at the
-    /// next `f64` past the tolerance, since its stops lie closer together than `f64` can tell.
+    /// The last stop can lie so far before the pen that `f64` cannot count the interval's stops
+    /// up to it one by one. The count then starts from the interval's stop that lies within one
+    /// interval of the edge the stops count from, which the remainder of the last stop's location
+    /// over the interval gives exactly. Negative advances can pull the pen back past that edge, so
+    /// this count can also run backward. An interval so small that `f64` still cannot count its
+    /// stops puts the stop at the next `f64` past the tolerance, because its stops lie closer
+    /// together than `f64` can tell.
     fn next(self, pen: f64) -> Option<(f64, TabAlignment)> {
         let found = self
             .maxima
@@ -4789,16 +4798,23 @@ impl LineTabs<'_> {
         if self.interval <= 0.0 {
             return None;
         }
-        let last = self.stops.last().map_or(0.0, |stop| stop.location) - self.origin;
-        let gap = |steps: f64| last + steps * self.interval - pen;
-        let count = (pen - last + INTERVAL_TOLERANCE) / self.interval;
-        if count == f64::INFINITY {
-            return Some(((pen + INTERVAL_TOLERANCE).next_up(), TabAlignment::Natural));
+        let location = self.stops.last().map_or(0.0, |stop| stop.location);
+        let mut last = location - self.origin;
+        let mut count = (pen - last + INTERVAL_TOLERANCE) / self.interval;
+        let mut fewest = 0.0;
+        if count >= MAX_STOP_COUNT {
+            last = location % self.interval - self.origin;
+            count = (pen - last + INTERVAL_TOLERANCE) / self.interval;
+            if count.abs() >= MAX_STOP_COUNT {
+                return Some(((pen + INTERVAL_TOLERANCE).next_up(), TabAlignment::Natural));
+            }
+            fewest = f64::NEG_INFINITY;
         }
-        let mut steps = (count.floor() + 1.0).max(0.0);
+        let gap = |steps: f64| last + steps * self.interval - pen;
+        let mut steps = (count.floor() + 1.0).max(fewest);
         if gap(steps) <= INTERVAL_TOLERANCE {
             steps += 1.0;
-        } else if steps > 0.0 && gap(steps - 1.0) > INTERVAL_TOLERANCE {
+        } else if steps > fewest && gap(steps - 1.0) > INTERVAL_TOLERANCE {
             steps -= 1.0;
         }
         Some((last + steps * self.interval, TabAlignment::Natural))

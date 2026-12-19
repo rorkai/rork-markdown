@@ -3604,6 +3604,41 @@ fn an_interval_too_small_to_count_its_stops_places_a_tab_just_past_the_text()
 }
 
 #[test]
+fn a_last_stop_too_far_before_the_text_to_count_from_keeps_the_stops_of_the_interval()
+-> Result<(), Box<dyn std::error::Error>> {
+    let stop = natural_stops(&[-1e308]);
+    let style = ParagraphStyle {
+        tab_stops: &stop,
+        default_tab_interval: 0.5,
+        ..ParagraphStyle::default()
+    };
+    let text = "x\tx";
+    let fonts = [thousandths(15.0)?];
+    let lines = placements_in(text, &one_run(text), &fonts, &style)?;
+    assert_eq!(lines[0].1.last().map(|&(_, x)| x), Some(8.0));
+    let whole_points = ParagraphStyle {
+        default_tab_interval: 1.0,
+        ..style
+    };
+    let lines = placements_in(text, &one_run(text), &fonts, &whole_points)?;
+    assert_eq!(lines[0].1.last().map(|&(_, x)| x), Some(8.0));
+    let indented = ParagraphStyle {
+        first_line_head_indent: 0.25,
+        head_indent: 0.25,
+        ..style
+    };
+    let lines = placements_in(text, &one_run(text), &fonts, &indented)?;
+    assert_eq!(lines[0].1.last().map(|&(_, x)| x), Some(8.5));
+    let text = "ab\tc";
+    let pulled_back = [TestFont::new(&[("a", 500), ("b", 500), ("c", 500)])
+        .table(*b"GPOS", kerning(1, 2, -1300))
+        .instance()?];
+    let lines = placements_in(text, &one_run(text), &pulled_back, &style)?;
+    assert_eq!(lines[0].1.last().map(|&(_, x)| x), Some(-2.5));
+    Ok(())
+}
+
+#[test]
 fn a_right_to_left_box_is_as_wide_as_its_right_edge_less_its_left_edge()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [thousandths(15.0)?];
