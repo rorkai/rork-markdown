@@ -127,19 +127,47 @@ package final class ReplyLayout {
 
     /// A style that several blocks can share without a copy each.
     ///
-    /// Placement reads the spacing and paddings that it keeps apart from ``style``, because a call
-    /// to a method of the style copies the whole style.
+    /// Placement and estimates read the spacing, paddings and line heights that it keeps apart from
+    /// ``style``, because a call to a method of the style copies the whole style.
     private final class StyleReference {
         let style: LayoutStyle
         let blockSpacing: CGFloat
         private let headingPadding: [BlockPadding]
         private let codeBlockPadding: BlockPadding
+        private let codeLineDistance: CGFloat
+        private let bodyPointSize: CGFloat
+        private let bodyLineHeight: CGFloat
+        private let paragraphSpacing: CGFloat
 
         init(_ style: LayoutStyle) {
             self.style = style
             blockSpacing = style.blockSpacing
             headingPadding = style.headingPadding
             codeBlockPadding = style.codeBlockPadding
+            codeLineDistance = BlockText.lineDistance(of: style.code)
+            bodyPointSize = style.body.font.pointSize
+            bodyLineHeight = style.body.font.lineHeight
+            paragraphSpacing = style.paragraphSpacing
+        }
+
+        /// Estimates the height of some units of a block in the style.
+        ///
+        /// - Parameters:
+        ///   - plan: The units of the block.
+        ///   - units: The indices of the units in `plan` to estimate.
+        ///   - width: The width of the reply in points.
+        /// - Returns: The height in points, rounded up, or 0 for no units.
+        func estimateHeight(of plan: LayoutUnits, units: Range<Int>, width: CGFloat) -> CGFloat {
+            guard !units.isEmpty else {
+                return 0
+            }
+            let (characters, paragraphs) = plan.textCounts(ofUnits: units)
+            if plan.rootKind == .code {
+                return (CGFloat(max(1, paragraphs)) * codeLineDistance).rounded(.up)
+            }
+            let charactersPerLine = max(1, width / (bodyPointSize * 0.5))
+            let lines = CGFloat(max(1, paragraphs)) + CGFloat(characters) / charactersPerLine
+            return (lines * bodyLineHeight + CGFloat(paragraphs) * paragraphSpacing).rounded(.up)
         }
 
         /// Returns the padding of a block in the style.
@@ -495,11 +523,12 @@ package final class ReplyLayout {
         /// Tells this entry apart from an earlier one with the same block id.
         let version: UInt64
 
-        /// Counts the changes that the block's units do not show yet, such as new records, new code
+        /// Counts the changes after which the block needs new units, such as new records, new code
         /// colors or a new width.
         ///
-        /// A new style does not count. The units keep the style that ``unitsStyle`` records until a
-        /// layout job replaces them.
+        /// The units are current while ``laidOutRevision`` equals this count. A new style does not
+        /// count. The units keep the style that ``unitsStyle`` records until a layout job replaces
+        /// them.
         var revision: UInt64 = 0
 
         /// The revision whose layout the units show, or `nil` before the first layout.
@@ -2230,8 +2259,11 @@ package final class ReplyLayout {
         var tops: [CGFloat] = []
         tops.reserveCapacity(plan.count + 1)
         var top: CGFloat = 0
+        let reference = styleReference(of: entry)
         func share(_ height: CGFloat, among units: Range<Int>) {
-            let estimates = units.map { estimateHeight(of: entry, units: $0..<($0 + 1)) }
+            let estimates = units.map {
+                reference.estimateHeight(of: plan, units: $0..<($0 + 1), width: width)
+            }
             let scale = max(0, height) / max(1, estimates.reduce(0, +))
             for estimate in estimates {
                 tops.append(top)
@@ -2271,20 +2303,7 @@ package final class ReplyLayout {
     }
 
     private func estimateHeight(of entry: Entry, units: Range<Int>) -> CGFloat {
-        guard !units.isEmpty else {
-            return 0
-        }
-        let style = styleReference(of: entry).style
-        let plan = entry.plan
-        let (characters, paragraphs) = plan.textCounts(ofUnits: units)
-        if plan.rootKind == .code {
-            let distance = BlockText.lineDistance(of: style.code)
-            return (CGFloat(max(1, paragraphs)) * distance).rounded(.up)
-        }
-        let font = style.body.font
-        let charactersPerLine = max(1, width / (font.pointSize * 0.5))
-        let lines = CGFloat(max(1, paragraphs)) + CGFloat(characters) / charactersPerLine
-        return (lines * font.lineHeight + CGFloat(paragraphs) * style.paragraphSpacing).rounded(.up)
+        styleReference(of: entry).estimateHeight(of: entry.plan, units: units, width: width)
     }
 
     /// Returns what laying out the units of a block from one of them needs.
