@@ -369,6 +369,26 @@ struct ParagraphStyleSample: CustomTestStringConvertible, Sendable {
             tabStops: [20, 40, 85],
             fontName: "HelveticaNeue"
         ),
+        ParagraphStyleSample(
+            name: "a tab after spaces that reach a stop of an interval that Float cannot hold",
+            text: "    \tx",
+            width: 40,
+            tabStops: [],
+            defaultTabInterval: 16.68,
+            fontName: "HelveticaNeue",
+            pointSize: 15
+        ),
+        ParagraphStyleSample(
+            name: "right-to-left text as wide as its box between indents that Float cannot hold",
+            text: "xx",
+            width: 90,
+            direction: .rightToLeft,
+            firstLineHeadIndent: 2.1,
+            headIndent: 2.1,
+            tailIndent: -72.361,
+            fontName: "HelveticaNeue",
+            pointSize: 15
+        ),
     ]
 
     /// The paragraph style that TextKit lays the sample out with, which breaks lines with the
@@ -390,15 +410,15 @@ struct ParagraphStyleSample: CustomTestStringConvertible, Sendable {
     /// The paragraph style that the core lays the sample out with.
     var coreStyle: CoreFontState.ParagraphStyle {
         CoreFontState.ParagraphStyle(
-            width: Float(width),
+            width: width,
             baseWritingDirection: direction,
-            firstLineHeadIndent: Float(firstLineHeadIndent),
-            headIndent: Float(headIndent),
-            tailIndent: Float(tailIndent),
+            firstLineHeadIndent: firstLineHeadIndent,
+            headIndent: headIndent,
+            tailIndent: tailIndent,
             tabStops: tabStops.map { stops in
-                stops.map { CoreFontState.TabStop(location: Float($0)) }
+                stops.map { CoreFontState.TabStop(location: $0) }
             } ?? CoreFontState.TabStop.defaultStops,
-            defaultTabInterval: Float(defaultTabInterval)
+            defaultTabInterval: defaultTabInterval
         )
     }
 }
