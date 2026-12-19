@@ -170,11 +170,11 @@ func shapedCorpusGlyphsMatchDrawingInPlace(scale: CGFloat) throws {
 }
 
 @Test(
-    "A color glyph's image that lies within a hair of halfway between two pixels lands where Core Text puts it",
+    "A color glyph's image that lies halfway between two pixels, or within a hair of it, lands where Core Text puts it",
     arguments: [CGFloat(2), CGFloat(3)]
 )
 func colorImagesRoundLikeCoreText(scale: CGFloat) throws {
-    let fractions = [0, 0.25, 0.4985, 0.499, 0.4995, 0.5005, 0.501, 0.5015]
+    let fractions = [0, 0.25, 0.4985, 0.499, 0.4995, 0.5, 0.5005, 0.501, 0.5015]
     for size in [CGFloat(10), 17, 25, 33] {
         let font = CTFontCreateWithName("AppleColorEmoji" as CFString, size, nil)
         let glyph = try #require(glyphs(of: "😀", in: font).first)
@@ -197,7 +197,11 @@ func colorImagesRoundLikeCoreText(scale: CGFloat) throws {
                 let point = CGPoint(x: pixel.x / scale, y: pixel.y / scale)
                 let canvas = Canvas(scale: scale)
                 let origin = try #require(
-                    bitmap.metrics.originPixel(forGlyphAt: point, scale: scale)
+                    bitmap.metrics.originPixel(
+                        forGlyphAt: point,
+                        lineOrigin: canvas.origin,
+                        scale: scale
+                    )
                 )
                 #expect(
                     canvas.copying(bitmap, to: origin)
@@ -206,6 +210,51 @@ func colorImagesRoundLikeCoreText(scale: CGFloat) throws {
                 )
             }
         }
+    }
+}
+
+@Test(
+    "A color glyph's image that lies halfway between two pixels from its line's origin moves away from that origin",
+    arguments: [false, true]
+)
+func colorImagesRoundAwayFromTheLineOrigin(isFlipped: Bool) throws {
+    let scale = CGFloat(3)
+    let font = CTFontCreateWithName("AppleColorEmoji" as CFString, 30, nil)
+    let glyph = try #require(glyphs(of: "😀", in: font).first)
+    var bounds = CGRect.zero
+    var glyphs = [glyph]
+    CTFontGetBoundingRectsForGlyphs(font, .horizontal, &glyphs, &bounds, 1)
+    try #require(bounds.minX * scale == 1.5 && bounds.minY * scale == -13.5)
+    let canvas = Canvas(scale: scale, points: 120)
+    let lineOrigin = CGPoint(x: 50, y: 50)
+    let bitmap = try #require(
+        GlyphRasterizer.bitmap(
+            of: glyph,
+            in: font,
+            subpixelPosition: 0,
+            imageSubpixelPosition: GlyphRasterizer.imageSubpixelPosition(
+                forLineAt: lineOrigin,
+                scale: scale
+            ),
+            scale: scale
+        )
+    )
+    for offset in [(20, 0), (-20, 0), (20, -10), (20, 10)] {
+        let point = CGPoint(
+            x: lineOrigin.x + CGFloat(offset.0),
+            y: lineOrigin.y + CGFloat(offset.1)
+        )
+        let origin = try #require(
+            bitmap.metrics.originPixel(forGlyphAt: point, lineOrigin: lineOrigin, scale: scale)
+        )
+        let drawn = canvas.drawing(
+            glyph,
+            font: font,
+            at: point,
+            fromLineAt: lineOrigin,
+            isFlipped: isFlipped
+        )
+        #expect(canvas.copying(bitmap, to: origin) == drawn, "glyph at \(offset) from the line")
     }
 }
 
@@ -375,7 +424,13 @@ func colorGlyphsFitOnceRounded() throws {
                 "😀 at \(size) points"
             )
             let point = CGPoint(x: 20, y: 300)
-            let origin = try #require(bitmap.metrics.originPixel(forGlyphAt: point, scale: scale))
+            let origin = try #require(
+                bitmap.metrics.originPixel(
+                    forGlyphAt: point,
+                    lineOrigin: canvas.origin,
+                    scale: scale
+                )
+            )
             #expect(
                 canvas.copying(bitmap, to: origin) == canvas.drawing(glyph, font: font, at: point),
                 "😀 at \(size) points"
@@ -612,8 +667,56 @@ private struct Canvas {
         self.scale = scale
     }
 
+    /// The point that ``drawing(_:font:at:)`` draws from, the canvas's bottom left corner, in
+    /// points from the top left.
+    var origin: CGPoint {
+        CGPoint(x: 0, y: CGFloat(side) / scale)
+    }
+
     /// Draws a glyph with Core Text at a point measured from the top left, in points.
     func drawing(_ glyph: CGGlyph, font: CTFont, at point: CGPoint) -> [UInt8] {
+        drawing { context in
+            context.scaleBy(x: scale, y: scale)
+            var glyph = glyph
+            var position = CGPoint(x: point.x, y: CGFloat(side) / scale - point.y)
+            CTFontDrawGlyphs(font, &glyph, &position, 1, context)
+        }
+    }
+
+    /// Draws a glyph with Core Text from the origin of its line, as TextKit draws a line, in a
+    /// context that is flipped as UIKit's contexts are or one that is not.
+    ///
+    /// - Parameters:
+    ///   - glyph: The glyph.
+    ///   - font: The font.
+    ///   - point: The glyph's origin in points from the top left.
+    ///   - lineOrigin: The line's origin in points from the top left.
+    ///   - isFlipped: Whether y grows downward in the context.
+    /// - Returns: The canvas's pixels.
+    func drawing(
+        _ glyph: CGGlyph,
+        font: CTFont,
+        at point: CGPoint,
+        fromLineAt lineOrigin: CGPoint,
+        isFlipped: Bool
+    ) -> [UInt8] {
+        drawing { context in
+            var glyph = glyph
+            var position = CGPoint(x: point.x - lineOrigin.x, y: lineOrigin.y - point.y)
+            if isFlipped {
+                context.translateBy(x: 0, y: CGFloat(side))
+                context.scaleBy(x: scale, y: -scale)
+                context.translateBy(x: lineOrigin.x, y: lineOrigin.y)
+                context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+            } else {
+                context.scaleBy(x: scale, y: scale)
+                context.translateBy(x: lineOrigin.x, y: CGFloat(side) / scale - lineOrigin.y)
+            }
+            CTFontDrawGlyphs(font, &glyph, &position, 1, context)
+        }
+    }
+
+    private func drawing(_ draw: (CGContext) -> Void) -> [UInt8] {
         var pixels = [UInt8](repeating: 0, count: side * side * 4)
         pixels.withUnsafeMutableBytes { buffer in
             guard
@@ -631,10 +734,7 @@ private struct Canvas {
             else {
                 return
             }
-            context.scaleBy(x: scale, y: scale)
-            var glyph = glyph
-            var position = CGPoint(x: point.x, y: CGFloat(side) / scale - point.y)
-            CTFontDrawGlyphs(font, &glyph, &position, 1, context)
+            draw(context)
         }
         return pixels
     }

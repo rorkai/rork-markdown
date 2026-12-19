@@ -91,15 +91,13 @@ package struct GlyphMetrics: Equatable, Sendable {
     /// Whether the bitmap holds premultiplied BGRA color rather than one byte of coverage a pixel.
     package var isColor: Bool
 
-    /// How far a color glyph's image lies to the right of its nearest pixel, in device pixels.
-    ///
-    /// The value is at least -0.5 and less than 0.5, and it is zero for an outline glyph.
-    package var imageOffsetX: CGFloat
+    /// The distance from the glyph's origin right to the left edge of a color glyph's image, in
+    /// device pixels, or zero for an outline glyph.
+    package var imageLeft: CGFloat
 
-    /// How far a color glyph's image lies below its nearest pixel, in device pixels.
-    ///
-    /// The value is more than -0.5 and at most 0.5, and it is zero for an outline glyph.
-    package var imageOffsetY: CGFloat
+    /// The distance from the glyph's origin down to the bottom edge of a color glyph's image, in
+    /// device pixels, or zero for an outline glyph.
+    package var imageBottom: CGFloat
 
     /// Returns the pixel that holds the glyph's origin when Core Graphics draws it at a point.
     ///
@@ -108,8 +106,9 @@ package struct GlyphMetrics: Equatable, Sendable {
     /// the glyph at its subpixel position. A color glyph's image moves to the nearest whole
     /// number of pixels from the point that Core Graphics draws from, which for TextKit is the
     /// origin of the glyph's line, and an image corner that lies exactly halfway between two
-    /// pixels moves left and down (iOS 27.2 simulator, 2026-12-19). The bitmap already holds the
-    /// image at the line origin's ``GlyphRasterizer/imageSubpixelPosition(forLineAt:scale:)``.
+    /// pixels moves away from that point (iOS 27.2 simulator, 2026-12-19). The bitmap already
+    /// holds the image at the line origin's
+    /// ``GlyphRasterizer/imageSubpixelPosition(forLineAt:scale:)``.
     /// If the font's em square is more than 1,024 device pixels wide or tall, Core Graphics
     /// draws an outline at its exact origin. The bitmap then lands within 0.501 device pixels of
     /// it in each direction, because this method still moves the origin by 0.001. TextKit draws
@@ -142,8 +141,8 @@ package struct GlyphMetrics: Equatable, Sendable {
         if isColor {
             let lineX = lineOrigin.x * scale
             let lineY = lineOrigin.y * scale
-            column = lineX.rounded(.down) + (x - lineX + imageOffsetX - 0.5).rounded(.up)
-            row = lineY.rounded(.up) + (y - lineY + imageOffsetY + 0.5).rounded(.down)
+            column = lineX.rounded(.down) + (x - lineX + imageLeft).rounded() - imageLeft.rounded()
+            row = lineY.rounded(.up) + (y - lineY + imageBottom).rounded() - imageBottom.rounded()
         } else {
             let tolerance = GlyphRasterizer.positionTolerance
             column = (x + tolerance).rounded(.down)
@@ -572,8 +571,8 @@ package enum GlyphRasterizer {
             } else {
                 drawsAtExactOrigin(font, scale: scale) ? 0.5 : 0
             }
-        let imageOffsetX = isColor ? distanceToNearestPixel(deviceBounds.minX) : 0
-        let imageOffsetY = isColor ? distanceToNearestPixel(deviceBounds.minY) : 0
+        let imageOffsetX = isColor ? deviceBounds.minX - deviceBounds.minX.rounded() : 0
+        let imageOffsetY = isColor ? deviceBounds.minY - deviceBounds.minY.rounded() : 0
         let shiftX = offset - imageOffsetX
         let shiftY = offsetY - imageOffsetY
         let left = Int((deviceBounds.minX + shiftX).rounded(.down)) - padding
@@ -588,8 +587,8 @@ package enum GlyphRasterizer {
             left: left,
             top: top,
             isColor: isColor,
-            imageOffsetX: imageOffsetX,
-            imageOffsetY: -imageOffsetY
+            imageLeft: isColor ? deviceBounds.minX : 0,
+            imageBottom: isColor ? -deviceBounds.minY : 0
         )
         var pixels = [UInt8](repeating: 0, count: (isColor ? width * 4 : width) * height)
         let isDrawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
@@ -632,8 +631,8 @@ package enum GlyphRasterizer {
             left: 0,
             top: 0,
             isColor: isColor,
-            imageOffsetX: 0,
-            imageOffsetY: 0
+            imageLeft: 0,
+            imageBottom: 0
         )
         return GlyphBitmap(metrics: metrics, pixels: [])
     }
@@ -704,10 +703,6 @@ package enum GlyphRasterizer {
         }
         var identity = CGAffineTransform.identity
         return CTFontCreateCopyWithAttributes(font, 0, &identity, nil)
-    }
-
-    private static func distanceToNearestPixel(_ value: CGFloat) -> CGFloat {
-        value - (value + 0.5).rounded(.down)
     }
 
     private static func context(
