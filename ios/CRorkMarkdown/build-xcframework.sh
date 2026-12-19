@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+unset GREP_OPTIONS GREP_COLOR GREP_COLORS
 
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 build=.build/xcframework
