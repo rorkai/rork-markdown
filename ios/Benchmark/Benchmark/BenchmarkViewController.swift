@@ -253,6 +253,15 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         let scenario = scenarios[current]
         theme = Self.theme(for: traitCollection)
         layoutMilliseconds = nil
+        if scenario.kind.measuresCore {
+            messages = []
+            collectionView.reloadData()
+            Task {
+                await CoreBenchmark.run(scenario.kind)
+                runNext()
+            }
+            return
+        }
         if scenario.kind.showsSwiftUI {
             messages = []
             highlighter = nil
@@ -400,7 +409,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             let reply = BenchmarkDocuments.longReply()
             return earlier()
                 + [Message(reply, streamingFrom: max(0, reply.source.count - streamed))]
-        case .streamLongSwiftUI, .openLongSwiftUI, .openTablesSwiftUI:
+        case .streamLongSwiftUI, .openLongSwiftUI, .openTablesSwiftUI, .coreAppends, .coreFormulas:
             return []
         case .streamCode:
             return earlier() + [
@@ -1328,7 +1337,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         var longestMilliseconds: Double
     }
 
-    private static var deviceName: String {
+    static var deviceName: String {
         if let model = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] {
             return "Simulator \(model)"
         }
