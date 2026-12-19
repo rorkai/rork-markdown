@@ -360,7 +360,7 @@ fn glyphs_count_bytes_of_the_paragraph_and_advance_in_points() {
     let instance =
         FontInstance::with_point_size(latin_font().expect("the font has a character map"), 20.0);
     let glyphs = shaped(&instance, "añb c", 1..4).expect("the text shapes");
-    let summary: Vec<(u16, u32, f32)> = glyphs
+    let summary: Vec<(u16, u32, f64)> = glyphs
         .iter()
         .map(|glyph| (glyph.id, glyph.cluster, glyph.x_advance))
         .collect();
@@ -530,7 +530,7 @@ fn an_instance_that_enlarges_small_emoji_tracks_and_rounds_its_advances() {
             glyphs
                 .iter()
                 .map(|glyph| glyph.x_advance)
-                .collect::<Vec<f32>>()
+                .collect::<Vec<f64>>()
         })
     };
     let advances = |text: &str, point_size: f32, enlarges_small_emoji: bool| {
@@ -615,11 +615,11 @@ fn an_instance_that_enlarges_small_emoji_draws_glyphs_offset_over_their_cluster_
             glyphs
                 .iter()
                 .map(|glyph| {
-                    let origin = pen + glyph.x_offset;
+                    let origin = pen + f64::from(glyph.x_offset);
                     pen += glyph.x_advance;
                     (glyph.id, origin, glyph.x_advance)
                 })
-                .collect::<Vec<(u16, f32, f32)>>()
+                .collect::<Vec<(u16, f64, f64)>>()
         })
     };
     let together = vec![(1, 0.0, 0.0), (2, 0.0, 4.0), (3, 4.0, 6.0)];
@@ -994,7 +994,7 @@ fn the_matrix_scales_what_positioning_features_add_by_a_plus_c() {
             },
             ..FontInstance::with_point_size(moving, 10.0)
         };
-        let positions: Vec<(f32, f32, f32)> = shaped(&instance, "abc", 0..3)
+        let positions: Vec<(f64, f32, f32)> = shaped(&instance, "abc", 0..3)
             .expect("the text shapes")
             .iter()
             .map(|glyph| (glyph.x_advance, glyph.x_offset, glyph.y_offset))
@@ -1026,7 +1026,7 @@ fn a_mark_keeps_its_distance_from_its_base_scaled_by_a_plus_c() {
         },
         ..FontInstance::with_point_size(marked, 10.0)
     };
-    let positions: Vec<(f32, f32, f32)> = shaped(&instance, "a\u{301}", 0..3)
+    let positions: Vec<(f64, f32, f32)> = shaped(&instance, "a\u{301}", 0..3)
         .expect("the text shapes")
         .iter()
         .map(|glyph| (glyph.x_advance, glyph.x_offset, glyph.y_offset))
@@ -1070,7 +1070,7 @@ fn the_matrix_scales_what_a_feature_that_also_substitutes_adds_by_a_plus_c() {
         ..FontInstance::with_point_size(both, 10.0)
     };
     let glyphs = shaped(&instance, "ac", 0..2).expect("the text shapes");
-    let positions: Vec<(u16, f32, f32, f32)> = glyphs
+    let positions: Vec<(u16, f64, f32, f32)> = glyphs
         .iter()
         .map(|glyph| (glyph.id, glyph.x_advance, glyph.x_offset, glyph.y_offset))
         .collect();
@@ -1108,7 +1108,7 @@ fn the_matrix_scales_how_far_a_hebrew_point_moves_by_a_plus_c() {
         &mut glyphs,
     )
     .expect("the text shapes");
-    let positions: Vec<(u16, f32, f32, f32)> = glyphs
+    let positions: Vec<(u16, f64, f32, f32)> = glyphs
         .iter()
         .map(|glyph| (glyph.id, glyph.x_advance, glyph.x_offset, glyph.y_offset))
         .collect();

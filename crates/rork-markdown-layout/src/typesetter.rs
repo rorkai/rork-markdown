@@ -30,11 +30,12 @@
 //! which the renderer sets. A line that starts the text or follows a character that ends a line
 //! ends one break opportunity earlier when the text after it, up to the next such character, is a
 //! single word of at most 10 UTF-16 code units, so that the word does not stand alone on the next
-//! line. The line keeps its end when it ends at a soft hyphen drawn as a hyphen, or when the
-//! widths of the two lines it would leave are too far apart. A line that follows another line
-//! never moves a word, so the last line of a paragraph of three lines can still hold one word.
-//! The opportunity that push-out ends a line at can lie before a tab that ends the line, even
-//! when the tab's stop fits.
+//! line. The line keeps its end when it ends at a soft hyphen drawn as a hyphen, or when the widths
+//! of the two lines it would leave are too far apart. A line that follows another line never moves
+//! a word, so the last line of a paragraph of three lines can still hold one word. The opportunity
+//! that push-out ends a line at can lie before a tab that ends the line, even when the tab's stop
+//! fits. To compare the widths of the lines, push-out measures them with the tab stops of a line
+//! that starts at the left edge of the width, whatever the indents, as TextKit 2 does.
 //!
 //! The text is shaped once as a whole, leaving out each character that ends a line, such as a line
 //! feed or a form feed, which has no glyph, as it has no width in TextKit. A line can end where
@@ -66,15 +67,38 @@
 //! that hangs, such as a no-break space, takes the paragraph level too, so all of the whitespace
 //! that hangs lies at the line's visual end. A soft hyphen that a line draws as a hyphen keeps its
 //! own level instead, so that the hyphen stays with the word before it, as in TextKit 2. A line of
-//! a left-to-right paragraph starts its content at the left edge, and a line of a right-to-left
-//! paragraph ends its content at the right edge of the width, so the whitespace that hangs can lie
-//! past an edge. With an infinite width, every line starts its content at the left edge.
+//! a left-to-right paragraph starts its content at the left edge of its box, and a line of a
+//! right-to-left paragraph ends its content at the right edge of its box, so the whitespace that
+//! hangs can lie past an edge. When a line's box has no end, as at an infinite width without a
+//! positive tail indent, the line starts its content at the left edge of its box.
 //!
 //! When the paragraph style leaves the direction natural, TextKit 2 takes a paragraph's direction
 //! from its text before the first U+0085 alone, and when that text runs right to left, it takes the
 //! direction of the text after each U+0085 from that text alone. A right-to-left mark that starts
 //! a line follows those directions, but the layout still reorders and aligns every line by the
 //! direction of its whole paragraph.
+//!
+//! The indents of the paragraph style give each line a box inside the width, as in TextKit 2. The
+//! first line of a paragraph starts at the first-line head indent and every other line at the head
+//! indent, where a negative indent counts as 0. A paragraph starts the text and follows each line
+//! feed, carriage return and U+2029, so the line after U+2028, U+0085 or a form feed takes the head
+//! indent. A positive tail indent ends each line that far from the edge that the head indents start
+//! from, and any other tail indent ends it that far before the opposite edge, but never past it.
+//! The indents start from the right edge when the style makes the paragraph right to left, and from
+//! the left edge otherwise, also when the text makes the paragraph right to left. When the box
+//! would hold no width, it ends at the opposite edge instead. When the head indent reaches that
+//! edge too, the box of a paragraph that the style makes right to left covers the width, and the
+//! box of any other paragraph starts at the right edge and is as wide as the width. TextKit 2
+//! differs for a paragraph whose text makes it right to left when that paragraph has a single line
+//! that does not fill its box, which it moves further right. It ends a four-letter Hebrew word in
+//! the 17-point system font 263.23 points from the left edge of a width of 100 points with head
+//! indents of 120, on macOS 27.0.1 (2026-12-18), where the layout ends it at the right edge of the
+//! box. The empty line after a last paragraph that holds nothing but a line end of one character
+//! lies at the left edge of the width whatever the indents and the direction. With an infinite
+//! width, a box ends at infinity unless a positive tail indent ends it. A paragraph that the style
+//! makes right to left then has no right edge to start from, and TextKit 2 puts its text at
+//! infinity. The layout starts its box at the left edge instead, or as far from it as a negative
+//! tail indent reaches, and makes it as wide as the box of a left-to-right paragraph.
 //!
 //! A line box holds the largest ascent of the fonts of its text, rounded to a whole point, above
 //! the baseline. Below the baseline it holds the largest sum of a font's descent, rounded to a
@@ -96,14 +120,14 @@
 //! 28.5 points rounds up. The layout does neither. It does draw and advance the emoji of an
 //! instance whose `enlarges_small_emoji` is set as Core Text does, as `docs/TextEngine.md` says.
 //!
-//! A line that holds more than the characters that end it takes no metrics from their fonts, as
-//! in TextKit 2. Text that ends with a line end ends with an empty line. A line feed, a carriage
+//! A line that holds more than the characters that end it takes no metrics from their fonts, as in
+//! TextKit 2. Text that ends with a line end ends with an empty line. A line feed, a carriage
 //! return and U+2029 end a paragraph as well as a line, while a form feed, U+0085 and U+2028 end
-//! only a line. The empty line has the direction of the paragraph before it. It starts at the
-//! right edge when the paragraph style makes the paragraph right to left and at the left edge
-//! otherwise, as in TextKit 2. As in TextKit 2 too, the empty line takes the metrics of the font
-//! of the character before the line end when all of these hold, and those of the line end's own
-//! font otherwise.
+//! only a line. The empty line has the direction of the paragraph before it. It starts at the right
+//! edge of its box when the paragraph style makes the paragraph right to left and at the left edge
+//! of its box otherwise, as in TextKit 2. As in TextKit 2 too, the empty line takes the metrics of
+//! the font of the character before the line end when all of these hold, and those of the line
+//! end's own font otherwise.
 //!
 //! - The text's last paragraph fits on one line.
 //! - The paragraph holds at most 512 characters before its line end, in one font and text style.
@@ -174,33 +198,56 @@
 //! grapheme cluster that the font of its run cannot show a font that the platform picks, as
 //! TextKit's font fixing does.
 //!
-//! A tab moves the pen to the next of TextKit's default tab stops, which lie every 28 points from
-//! the start of the line up to 336 points, measured in the paragraph's direction. As in TextKit 2,
-//! a line breaks before a tab whose stop lies past the width, so a tab past the last stop starts
-//! the next line even at an infinite width. Before any other tab, a line breaks only where UAX #14
-//! lets it, and after a tab it breaks as the text analysis describes.
+//! A tab moves the pen to a tab stop of the paragraph style, measured from the start of the line in
+//! the paragraph's direction. As in TextKit 2, it takes the first stop in the style's order that
+//! lies past the pen, so a stop after one that lies further on is never taken. When negative
+//! advances move the pen back before a stop that an earlier tab took, a later tab takes that stop
+//! again, as TextKit 2 does with a font whose kerning gives text a negative advance, observed on
+//! macOS 27.0.1 (2026-12-18). A stop lies at its location less the distance from the left edge of
+//! the width to the left edge of the line's box, measured from the start of the line. In a
+//! left-to-right paragraph, each stop so lies at its location from the left edge of the width. In a
+//! right-to-left paragraph whose box starts 20 points from the left edge, a stop at 30 lies 10
+//! points from the start of the line, which is its right edge. Past the style's stops, more stops
+//! follow every default tab interval, counted from the last stop in the style's order or from 0
+//! without one, and they align as natural alignment does. As in TextKit 2, a line breaks before a
+//! tab whose stop lies past the width of its box, so without an interval a tab past the last stop
+//! starts the next line even at an infinite width. A tab that starts a line without a stop past it
+//! stays on that line and moves the pen by nothing, where TextKit 2 lays out none of the text from
+//! that tab on. A line places at most 256 tabs, and it breaks before the next one in the same way,
+//! which TextKit 2 does not do. Before any other tab, a line breaks only where UAX #14 lets it, and
+//! after a tab it breaks as the text analysis describes.
 //!
 //! The tabs at the end of a line can hang past the width, together with the whitespace around them,
-//! the figure space and the narrow no-break space included. They hang only on a line that starts
-//! the text or follows a character that ends a line, and that also ends the text or at such a
-//! character. The content before those tabs still has to end within the width itself, without the
-//! thousandth of a point that content can otherwise reach past it. Every other line has to fit its
-//! tabs, so after a soft break such tabs move to a line of their own unless their stop fits, as in
-//! TextKit 2.
+//! the figure space and the narrow no-break space included. They hang only in TextKit 2's check of
+//! whether a line holds the rest of its paragraph, which a later paragraph describes, so only on a
+//! line that starts the text or follows a character that ends a line, and that also ends the text
+//! or at such a character. The content before those tabs still has to end within the width itself,
+//! without the thousandth of a point that content can otherwise reach past it. Every other line,
+//! and such a line once that check fails, has to fit its tabs, so after a soft break such tabs move
+//! to a line of their own unless their stop fits, as in TextKit 2.
 //!
-//! In a right-to-left paragraph, TextKit 2 ends the text between a tab and the next tab, or the
-//! end of the line, at the tab stop when it fits between the tab and the stop with room to spare.
-//! Otherwise that text starts at the stop. The whitespace that hangs at the end of the line counts
-//! toward the text after the last tab with the advances that the whole text's glyphs give it,
-//! even where the line's own glyphs differ.
+//! In a right-to-left paragraph, TextKit 2 ends the text between a tab whose stop aligns left and
+//! the next tab, or the end of the line, at the stop when it fits between the tab and the stop with
+//! room to spare. Otherwise that text starts at the stop, as it always does after a tab whose stop
+//! has natural alignment. The whitespace that hangs at the end of the line counts toward the text
+//! after the last tab with the advances that the whole text's glyphs give it, even where the line's
+//! own glyphs differ.
 //!
-//! TextKit 2 checks whether a right-to-left line fits in two steps. First, the text after the
-//! line's last tab runs on past the line, as far as the text from the start of the line fits the
-//! width while tabs advance by nothing. When the line does not fit that way, it still fits if it
-//! starts the text or follows a character that ends a line, ends the text or at such a
-//! character, and fits with all of the text after its last tab, whitespace included. Either way,
-//! the line can keep a tab whose stop lies past the width, and its content can come out wider than
-//! the width.
+//! TextKit 2 checks whether a line with tabs fits in two steps. First, it places the tabs where it
+//! draws them. In a right-to-left paragraph, the text after the line's last tab then runs on past
+//! the line, as far as the text from the start of the line fits the width while tabs advance by
+//! nothing, which matters when the stop of that tab aligns left. A line that does not fit that way
+//! gets a second check only when it starts the text or follows a character that ends a line, and
+//! also ends the text or at such a character. In that check, the line fits when its content reaches
+//! no further than the width with each tab stop measured from the left edge of the width rather
+//! than of its box, and without the thousandth of a point that content can otherwise reach past the
+//! width, as observed on macOS 27.0.1 (2026-12-18). In a right-to-left paragraph, that second step
+//! also counts all of the text after the line's last tab, whitespace included. A tab past the last
+//! stop where the line draws it still ends the line. Either way, the line can keep a tab whose stop
+//! lies past the width, and its content can come out wider than the width or reach past its box
+//! once its tabs move to their stops. The layout takes the second step before it looks for any
+//! other end of such a line, so a line that fits that way holds all of that text however many
+//! shorter ends do not fit.
 //!
 //! The tabs and whitespace at the end of a line's content move the pen no further than the width
 //! together, and unlike the whitespace that hangs, they count toward the width of the line. A line
@@ -211,15 +258,20 @@
 //! glyphs. It also ends a line before a tab past the last stop whenever the text before that tab
 //! fits the width with every tab at the advance of its glyph, and lets that line run past the
 //! width. The layout keeps the tab stops on the first line and breaks the second where its tabs
-//! fit.
+//! fit. On a line that follows a line separator and whose box starts past the left edge of the
+//! width, TextKit 2 also keeps a tab that no stop lies past, at a place that observations on macOS
+//! 27.0.1 (2026-12-18) do not explain. The layout ends the line before that tab, as TextKit 2 does
+//! on the first line of a paragraph.
 //!
 //! Every behavior of TextKit and Core Text that this module describes is that of macOS 27.0.1,
 //! observed on 2026-12-16, except the behaviors under a font matrix, the grouping and rounding of
 //! line metrics and the size of Apple Color Emoji from 28 points. `docs/TextEngineMeasurements.md`
 //! records those for macOS 27.0.1 and the iOS 27.2 simulator on 2026-12-17. The empty line after a
-//! line end, the minimum line height, the tolerance of the width and the tab stops were observed on
-//! macOS 27.0.1 on 2026-12-17. Push-out was observed on macOS 27.0.1 and on the iOS 26.5 and 27.2
-//! simulators on 2026-12-17, and it moved the same words on all three.
+//! line end, the minimum line height, the tolerance of the width and the default tab stops were
+//! observed on macOS 27.0.1 on 2026-12-17. The indents, the style's tab stops and the default tab
+//! interval were observed on macOS 27.0.1 on 2026-12-18, and checked in the system font on the iOS
+//! 26.5 and 27.2 simulators the same day. Push-out was observed on macOS 27.0.1 and on the iOS 26.5
+//! and 27.2 simulators on 2026-12-17, and it moved the same words on all three.
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
@@ -262,16 +314,90 @@ pub struct StyleRun {
     pub style: u16,
 }
 
+/// How the text after a tab lines up at its tab stop, as the alignment of an `NSTextTab` sets it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum TabAlignment {
+    /// The text after the tab starts at the stop in a left-to-right paragraph. In a right-to-left
+    /// paragraph it ends at the stop when it fits between the tab and the stop with room to
+    /// spare, and starts at the stop otherwise, as in TextKit 2.
+    Left,
+    /// The text after the tab starts at the stop in the paragraph's direction.
+    Natural,
+}
+
+/// A tab stop, as an `NSTextTab` sets one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TabStop {
+    /// The stop's location in points, which in a left-to-right paragraph is its distance from the
+    /// left edge of the width. The module docs describe where it lies in other paragraphs.
+    pub location: f32,
+    /// How the text after a tab lines up at the stop.
+    pub alignment: TabAlignment,
+}
+
+/// TextKit's default tab stops, which align left and lie every 28 points from 28 to 336.
+pub const DEFAULT_TAB_STOPS: [TabStop; 12] = [
+    left_tab_stop(28.0),
+    left_tab_stop(56.0),
+    left_tab_stop(84.0),
+    left_tab_stop(112.0),
+    left_tab_stop(140.0),
+    left_tab_stop(168.0),
+    left_tab_stop(196.0),
+    left_tab_stop(224.0),
+    left_tab_stop(252.0),
+    left_tab_stop(280.0),
+    left_tab_stop(308.0),
+    left_tab_stop(336.0),
+];
+
+/// Returns a tab stop at `location` that aligns left.
+const fn left_tab_stop(location: f32) -> TabStop {
+    TabStop {
+        location,
+        alignment: TabAlignment::Left,
+    }
+}
+
 /// How the lines of a paragraph fill its width and stack, as an `NSParagraphStyle` sets them in
 /// TextKit.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ParagraphStyle<'a> {
-    /// The width in points that lines break to fit, or infinity for lines that end only where a
-    /// line must end, such as after a line feed, or before a tab past the last tab stop.
+    /// The width in points that lines break to fit, or infinity for none. Lines then wrap only
+    /// where a positive tail indent ends their box, and otherwise end only where a line must end,
+    /// such as after a line feed, or before a tab that the line cannot place, such as one past the
+    /// last tab stop.
     pub width: f32,
     /// The direction of every paragraph of the text, or `None` to give each paragraph the
     /// direction of its first strong character.
     pub direction: Option<WritingDirection>,
+    /// The distance in points from the start edge of the width to the start of the first line of
+    /// each paragraph, where a negative distance counts as 0. The start edge is the right edge
+    /// when `direction` is right to left and the left edge otherwise, also for a paragraph whose
+    /// text makes it run right to left. The module docs describe the lines that a paragraph
+    /// starts.
+    pub first_line_head_indent: f32,
+    /// The distance in points from the start edge of the width to the start of every line other
+    /// than the first of a paragraph, where a negative distance counts as 0.
+    pub head_indent: f32,
+    /// Where each line ends, in points. A positive value is the distance from the start edge of
+    /// the width, and any other value is the distance back from the opposite edge, so -10 ends
+    /// each line 10 points before it. Lines break to fit before that edge. The module docs
+    /// describe the box of a line that the indents leave no room for, which can reach past the
+    /// width, and a tab can move text past the edge too.
+    pub tail_indent: f32,
+    /// The tab stops. A tab moves to the first of them in this order that lies past the text
+    /// before it by at least a thousandth of a point, as in TextKit 2, which does not sort them.
+    /// When `default_tab_interval` is more than 0, the last of them only has to lie past the text
+    /// by more than `f32::EPSILON` points. A line places at most 256 tabs and breaks before the
+    /// next, which TextKit 2 does not do.
+    pub tab_stops: &'a [TabStop],
+    /// The distance in points between the tab stops that follow the last of `tab_stops`, which
+    /// align as [`TabAlignment::Natural`] does, or 0 for no more stops. When it is more than 0, a
+    /// tab takes these stops, and the last of `tab_stops` too, when they lie past the text before
+    /// it by more than `f32::EPSILON` points, as in TextKit 2.
+    pub default_tab_interval: f32,
     /// The least height of a line box without the space below its largest descent, in points.
     /// The empty line after a last paragraph that holds nothing but a line end of one character
     /// ignores it, as the module docs describe.
@@ -287,12 +413,19 @@ pub struct ParagraphStyle<'a> {
 }
 
 impl Default for ParagraphStyle<'_> {
-    /// Returns a style with an infinite width, no minimum line height, no line spacing and no
-    /// language, which gives each paragraph the direction of its first strong character.
+    /// Returns a style with an infinite width, no indents and TextKit's default tab stops with no
+    /// interval after them. It has no minimum line height, no line spacing and no language, and it
+    /// leaves the direction natural, so each paragraph takes the direction of its first strong
+    /// character.
     fn default() -> Self {
         Self {
             width: f32::INFINITY,
             direction: None,
+            first_line_head_indent: 0.0,
+            head_indent: 0.0,
+            tail_indent: 0.0,
+            tab_stops: &DEFAULT_TAB_STOPS,
+            default_tab_interval: 0.0,
             minimum_line_height: 0.0,
             line_spacing: 0.0,
             language: None,
@@ -309,7 +442,8 @@ pub enum Error {
     /// The style runs do not cover the text in order without gaps, a run is empty or does not end
     /// on a grapheme cluster boundary, or a run names a font that the fonts do not hold.
     InvalidRuns,
-    /// The width is negative or not a number, or the minimum line height or the line spacing is
+    /// The width is negative or not a number, an indent or the location of a tab stop is not
+    /// finite, or the default tab interval, the minimum line height or the line spacing is
     /// negative or not finite.
     InvalidStyle,
     /// A font instance's point size is negative or not finite, or a position or an advance in
@@ -332,8 +466,8 @@ impl fmt::Display for Error {
                  missing font"
             }
             Self::InvalidStyle => {
-                "the width is negative or not a number, or a line height or spacing is negative \
-                 or not finite"
+                "the width is negative or not a number, an indent or tab stop is not finite, or \
+                 the tab interval, a line height or the spacing is negative or not finite"
             }
             Self::InvalidPointSize => {
                 "a point size is negative or not finite, or a position in the layout is not finite"
@@ -384,7 +518,7 @@ pub struct Typesetter {
     end_widths: BTreeMap<(u32, u32), EndWidth>,
     window: Option<StartWindow>,
     window_glyphs: Vec<ShapedGlyph>,
-    window_widths: Vec<(u32, f64)>,
+    window_widths: Vec<(u32, Advance)>,
     candidates: Vec<(LineEnd, Measured)>,
     checked: u64,
     too_wide_checked: u64,
@@ -408,9 +542,18 @@ pub struct Typesetter {
     tabs: Vec<u32>,
     no_break_space_ends: Vec<(u32, [u32; 2])>,
     hidden_before_tabs: Vec<u32>,
-    tab_fields: Vec<f64>,
+    tab_stops: Vec<TabStop>,
+    tab_stop_maxima: Vec<f32>,
+    tab_interval: f64,
+    advances_back: bool,
+    indents: Indents,
+    tab_cuts: Vec<u32>,
+    tab_before: Vec<Advance>,
+    tab_pen_fields: Vec<Advance>,
+    tab_pen_advances: Vec<f64>,
+    tab_fields: Vec<Advance>,
     tab_widths: Vec<f64>,
-    tab_advances: Vec<(u32, f32)>,
+    tab_advances: Vec<(u32, f64)>,
     next_mandatory: u32,
     next_hanging: u32,
     suffix: Suffix,
@@ -458,12 +601,11 @@ impl Typesetter {
     ///
     /// Returns [`Error::TextTooLong`] when `text` is 4 GiB or longer, [`Error::InvalidRuns`] when
     /// `runs` leave a gap, split a grapheme cluster or name a missing font, and
-    /// [`Error::InvalidStyle`] when `style` holds a width, height or spacing that cannot be laid
-    /// out. Returns [`Error::InvalidPointSize`] when a point size is negative or not finite, or
-    /// a position or an advance in the layout is not finite, [`Error::InvalidMatrix`] when
-    /// shaping does not support a font's matrix, and
-    /// [`Error::Shaping`] when a font instance cannot shape the text, as [`shape::shape`]
-    /// describes. `line_groups` is empty after an error.
+    /// [`Error::InvalidStyle`] when a value in `style` cannot be laid out. Returns
+    /// [`Error::InvalidPointSize`] when a point size is negative or not finite, or a position or an
+    /// advance in the layout is not finite, [`Error::InvalidMatrix`] when shaping does not support
+    /// a font's matrix, and [`Error::Shaping`] when a font instance cannot shape the text, as
+    /// [`shape::shape`] describes. `line_groups` is empty after an error.
     pub fn lay_out(
         &mut self,
         text: &str,
@@ -561,6 +703,7 @@ impl Typesetter {
         let mut taken = mem::take(&mut self.runs);
         let laid_out = self.lay_out_lines(text, runs, &mut taken, fallback, style, line_groups);
         self.runs = taken;
+        self.release_tab_stops();
         if laid_out.is_err() {
             line_groups.clear();
         }
@@ -598,6 +741,51 @@ impl Typesetter {
         Ok(())
     }
 
+    /// Drops the copies of the paragraph style's tab stops when they hold more than
+    /// [`MAX_LINE_TABS`] stops, so that a typesetter kept for reuse holds a few kilobytes for them
+    /// at most, whatever the number of stops it laid out with.
+    fn release_tab_stops(&mut self) {
+        if self.tab_stops.capacity() > MAX_LINE_TABS {
+            self.tab_stops = Vec::new();
+            self.tab_stop_maxima = Vec::new();
+        }
+    }
+
+    /// Records where the paragraph's tabs lie and where the invisible characters right before each
+    /// one start, and the tab stops, the default tab interval and the indents of `style`.
+    fn set_tabs_and_indents(&mut self, text: &str, style: &ParagraphStyle<'_>) {
+        self.tabs.clear();
+        self.hidden_before_tabs.clear();
+        for (tab, _) in text.match_indices('\t') {
+            let hidden = text[..tab]
+                .char_indices()
+                .rev()
+                .take_while(|&(_, character)| hangs(character) && !character.is_whitespace())
+                .last()
+                .map_or(tab, |(hidden, _)| hidden);
+            self.tabs.push(offset_of(tab));
+            self.hidden_before_tabs.push(offset_of(hidden));
+        }
+        self.tab_stops.clear();
+        self.tab_stops.extend_from_slice(style.tab_stops);
+        self.tab_stop_maxima.clear();
+        self.tab_stop_maxima.extend(style.tab_stops.iter().scan(
+            f32::NEG_INFINITY,
+            |largest, stop| {
+                *largest = largest.max(stop.location);
+                Some(*largest)
+            },
+        ));
+        self.tab_interval = f64::from(style.default_tab_interval);
+        self.indents = Indents {
+            width: f64::from(style.width),
+            first_line_head: f64::from(style.first_line_head_indent),
+            head: f64::from(style.head_indent),
+            tail: f64::from(style.tail_indent),
+            mirrored: style.direction == Some(WritingDirection::RightToLeft),
+        };
+    }
+
     /// Lays out a paragraph whose style runs are `given`, after writing to `runs` the runs with
     /// the fonts that its grapheme clusters take.
     fn lay_out_lines(
@@ -628,18 +816,7 @@ impl Typesetter {
         {
             return Err(Error::InvalidRuns);
         }
-        self.tabs.clear();
-        self.hidden_before_tabs.clear();
-        for (tab, _) in text.match_indices('\t') {
-            let hidden = text[..tab]
-                .char_indices()
-                .rev()
-                .take_while(|&(_, character)| hangs(character) && !character.is_whitespace())
-                .last()
-                .map_or(tab, |(hidden, _)| hidden);
-            self.tabs.push(offset_of(tab));
-            self.hidden_before_tabs.push(offset_of(hidden));
-        }
+        self.set_tabs_and_indents(text, style);
         self.find_no_break_space_ends(text);
         self.find_content_ends(text, length);
         self.glyph_info.clear();
@@ -683,6 +860,7 @@ impl Typesetter {
         }
         let fonts = fallback.provider.fonts();
         let runs: &[StyleRun] = runs;
+        self.advances_back = self.glyphs.iter().any(|glyph| glyph.x_advance < 0.0);
         self.find_endable();
         self.end_widths.clear();
         self.next_mandatory = 0;
@@ -721,7 +899,8 @@ impl Typesetter {
         let mut start = 0;
         let mut last_line = (0, false);
         while start < length {
-            let (end, hyphenated) = self.line_end(text, fonts, style.width, start, length)?;
+            let width = self.frame(text, start).width;
+            let (end, hyphenated) = self.line_end(text, fonts, width, start, length)?;
             let metrics = metrics_range(text, start..end);
             let (line_top, height) = if start > 0 && holds_empty_paragraph(text, start..end) {
                 (bottom, LineHeight::EmptyParagraph(metrics))
@@ -729,9 +908,9 @@ impl Typesetter {
                 (top, LineHeight::Fonts(metrics))
             };
             let line = (start..end, hyphenated, height);
-            let (line_bottom, width) =
+            let (line_bottom, content) =
                 self.write_line(text, runs, fonts, style, line, line_top, writer)?;
-            last_line = (start, fits_width(width, style.width));
+            last_line = (start, fits_width(content, width));
             last_top = line_top;
             bottom = line_bottom;
             top = line_bottom + spacing;
@@ -1153,7 +1332,9 @@ impl Typesetter {
                         last_end: offset,
                     });
                 }
-                advance.add(cluster.iter().map(|glyph| f64::from(glyph.x_advance)).sum());
+                for glyph in cluster {
+                    advance.add(glyph.x_advance);
+                }
             };
             if is_right_to_left(item.level) {
                 clusters.rev().for_each(&mut add);
@@ -1218,7 +1399,7 @@ impl Typesetter {
     }
 
     /// Returns where the line that starts at `start` ends, and whether it ends at a soft hyphen
-    /// that it draws as a hyphen.
+    /// that it draws as a hyphen, when the line's box is `width` wide.
     ///
     /// The line ends at the last break opportunity whose content fits, looking no further than
     /// [`MAX_REACH`] opportunities in a row whose content is too wide, as [`Self::check`] counts
@@ -1245,21 +1426,25 @@ impl Typesetter {
     /// [`Self::cluster_break`] describes, unless the search checked far more candidates than that
     /// line holds, as [`Self::end_after_search`] tells.
     ///
-    /// At an infinite width, the line ends at the next break opportunity where a line must end,
-    /// or before the first tab on the way that no tab stop lies past. That opportunity stays in
-    /// [`Self::next_mandatory`], and where the tabs and whitespace at the end of the content
-    /// before it start in [`Self::next_hanging`], so that the lines before it do not search for
-    /// them again. At a finite width, when those tabs and whitespace hang, as
-    /// [`Self::hanging_tabs`] tells, and every tab of the line up to that opportunity has a tab
-    /// stop, the search skips the opportunities after the first of those tabs. The content that
-    /// ends at each of them reaches past that tab's stop, so it is too wide when the content
-    /// that ends at that opportunity is, and they could only use up the opportunities that the
-    /// search looks at before it gets there.
+    /// At an infinite width, the line ends at the next break opportunity where a line must end, or
+    /// before the first tab on the way that no tab stop lies past. That opportunity stays in
+    /// [`Self::next_mandatory`], and where the tabs and whitespace at the end of the content before
+    /// it start in [`Self::next_hanging`], so that the lines before it do not search for them
+    /// again. At a finite width, when the line fits up to that opportunity with those tabs and
+    /// whitespace hanging, as [`Self::hanging_skip`] tells, and the line holds no more tabs up to
+    /// that opportunity than [`Self::most_placed_tabs`], the search skips the opportunities among
+    /// them, which could only use up the opportunities that the search looks at before it gets
+    /// there.
+    ///
+    /// A line with tabs that starts the text or follows a break where a line must end first checks
+    /// whether it fits up to the next such break, as [`Self::tabs_fit`] describes, because that
+    /// check measures the tabs differently, so the content that ends at an earlier opportunity can
+    /// be too wide when the whole line fits.
     fn line_end(
         &mut self,
         text: &str,
         fonts: &[FontInstance],
-        width: f32,
+        width: f64,
         start: u32,
         length: u32,
     ) -> Result<(u32, bool), Error> {
@@ -1281,27 +1466,16 @@ impl Typesetter {
         let (mandatory_end, _) = self.candidate(last, start, length);
         let tabs = self.tabs[self.tabs.partition_point(|&tab| tab < start)..]
             .partition_point(|&tab| tab < mandatory_end.content_end);
-        if width == f32::INFINITY {
-            if tabs == 0 {
-                return Ok((mandatory_end.end, false));
-            }
-            let LineEnd { end, content_end } = mandatory_end;
-            let plain = self.measure(text, fonts, start, end, content_end)?.width;
-            let pen = self.tab_pen(
-                text,
-                fonts,
-                start,
-                mandatory_end,
-                plain,
-                width,
-                Glyphs::Measured,
-            )?;
-            return Ok(match pen {
-                TabPen::Placed(_) | TabPen::Hanging(_) => (end, false),
-                TabPen::Unplaced(tab) => (tab, false),
-            });
+        if width == f64::INFINITY {
+            return self.unbounded_line_end(text, fonts, start, mandatory_end, tabs);
         }
-        let hanging = if tabs <= usize::from(TAB_STOPS) {
+        if tabs > 0
+            && self.must_break(text, start)
+            && self.fits(text, fonts, start, mandatory_end, width)? == (Fit::Fits, true)
+        {
+            return Ok((mandatory_end.end, false));
+        }
+        let hanging = if tabs <= self.most_placed_tabs() {
             self.hanging_skip(text, fonts, start, mandatory_end, width)?
         } else {
             None
@@ -1365,6 +1539,38 @@ impl Typesetter {
         self.end_after_search(text, fonts, (start, length), width, found)
     }
 
+    /// Returns where the line from `start` ends at an infinite width, given `mandatory_end`, the
+    /// end of the line where it must end, and the number of `tabs` before that end's content
+    /// ends. The line ends there, or before the first of those tabs that no tab stop lies past.
+    fn unbounded_line_end(
+        &mut self,
+        text: &str,
+        fonts: &[FontInstance],
+        start: u32,
+        mandatory_end: LineEnd,
+        tabs: usize,
+    ) -> Result<(u32, bool), Error> {
+        if tabs == 0 {
+            return Ok((mandatory_end.end, false));
+        }
+        let LineEnd { end, content_end } = mandatory_end;
+        let plain = self.measure(text, fonts, start, end, content_end)?.width;
+        let pen = self.tab_pen(
+            text,
+            fonts,
+            start,
+            mandatory_end,
+            plain,
+            f64::INFINITY,
+            TabOrigin::LineBox,
+            Glyphs::Measured,
+        )?;
+        Ok(match pen {
+            TabPen::Placed(_) | TabPen::Hanging(_) => (end, false),
+            TabPen::Unplaced(tab) => (tab, false),
+        })
+    }
+
     /// Returns where the line from `start` ends and whether it ends at a soft hyphen that it draws
     /// as a hyphen, given what the search of [`Self::line_end`] found. That is the end of the last
     /// candidate that fits, as [`Self::last_fitting`] returns it, the index of the break
@@ -1388,7 +1594,7 @@ impl Typesetter {
         text: &str,
         fonts: &[FontInstance],
         (start, length): (u32, u32),
-        width: f32,
+        width: f64,
         (fitting, word_index, hyphen_break): (Option<u32>, usize, Option<u32>),
     ) -> Result<(u32, bool), Error> {
         let opportunity = fitting.map(|end| {
@@ -1455,19 +1661,23 @@ impl Typesetter {
     /// That second bound is a fit to measurements in Lucida Grande on macOS 27.0.1, taken on
     /// 2026-12-17 with the moved text up to half as wide as the line it left. It never moved a word
     /// that TextKit 2 kept, and the widest rest it accepted fell short of the widest that TextKit 2
-    /// accepted by at most 9 units of an em of 2048. The widths are those of
+    /// accepted by at most 9 units of an em of 2048. With tab stops other than TextKit's default
+    /// ones, TextKit 2 also takes into account where a moved tab stood on the line it left, which
+    /// these bounds do not. In Courier New at 10 points on macOS 27.0.1 (2026-12-18), it kept
+    /// `abcdef` and a tab on a line 80 points wide with stops at 18 and 46, and moved them with
+    /// stops at 18 and 52, where the bounds move both. The widths are those of
     /// [`Self::own_line_advance`]. Nothing checks that the new next line fits, so it can break
     /// again. Measuring the rest reads at most [`PUSH_OUT_UNITS`] UTF-16 code units and
-    /// [`TAB_STOPS`] placed tabs, and the fit check measures the shortened line once more with its
-    /// own glyphs, so push-out adds work in proportion to the line and the layout stays linear in
-    /// the text.
+    /// [`Self::most_placed_tabs`] placed tabs, and the fit check measures the shortened line once
+    /// more with its own glyphs, so push-out adds work in proportion to the line and the layout
+    /// stays linear in the text.
     fn push_out(
         &mut self,
         text: &str,
         fonts: &[FontInstance],
         (start, length): (u32, u32),
         chosen: (u32, bool),
-        width: f32,
+        width: f64,
     ) -> Result<(u32, bool), Error> {
         let (end, hyphenated) = chosen;
         if hyphenated || end >= self.next_mandatory || !self.must_break(text, start) {
@@ -1566,41 +1776,53 @@ impl Typesetter {
     /// the whole text's glyphs and with its tabs at their tab stops as [`tab_advances`] places
     /// them, or `None` when a tab lies past the last tab stop. A shaped cluster that `start` or
     /// `end` falls inside counts as before it, as the space before a mark that starts the next
-    /// line belongs to the line that it ends.
+    /// line belongs to the line that it ends. The tab stops lie as they do on a line that starts
+    /// at the left edge of the width, whatever the indents, because TextKit 2 measures the lines
+    /// that push-out compares that way.
     fn own_line_advance(&self, start: u32, end: u32) -> Option<f64> {
         let first = self.tabs.partition_point(|&tab| tab < start);
         let count = self.tabs[first..].partition_point(|&tab| tab < end);
-        if count > usize::from(TAB_STOPS) {
+        if count > self.most_placed_tabs() {
             return None;
         }
-        let mut fields = [0.0; TAB_CUTS];
+        let mut fields = Vec::with_capacity(count + 1);
         let mut field_start = start;
-        for (field, &tab) in fields.iter_mut().zip(&self.tabs[first..first + count]) {
-            *field = self
-                .content_advance(tab)
-                .since(self.content_advance(field_start));
+        for &tab in &self.tabs[first..first + count] {
+            fields.push(
+                self.content_advance(tab)
+                    .minus(self.content_advance(field_start)),
+            );
             field_start = tab;
         }
-        fields[count] = self
-            .content_advance(end)
-            .since(self.content_advance(field_start));
+        fields.push(
+            self.content_advance(end)
+                .minus(self.content_advance(field_start)),
+        );
         let right_to_left = self.direction_at(start) == WritingDirection::RightToLeft;
-        let mut advances = [0.0; TAB_CUTS];
-        tab_advances(&fields[..=count], 0.0, right_to_left, &mut advances).ok()
+        let mut advances = vec![0.0; count];
+        let tabs = LineTabs {
+            stops: &self.tab_stops,
+            maxima: &self.tab_stop_maxima,
+            interval: self.tab_interval,
+            origin: 0.0,
+            opens_line: false,
+        };
+        tab_advances(tabs, &fields, 0.0, right_to_left, &mut advances).ok()
     }
 
     /// Returns the offset past which the search for the end of the line from `start` goes straight
-    /// to `mandatory_end`, because the tabs and whitespace before it hang, or `None` when they do
-    /// not. When the line fits `width` with them hanging, nothing inside them ends the line
-    /// further, so the search skips from where they start. Otherwise it skips from their first
-    /// tab, as a line can still end in the whitespace before it.
+    /// to `mandatory_end`, or `None` for none. That offset is where the tabs and whitespace before
+    /// `mandatory_end` start, when the line fits `width` up to there with them hanging, as the
+    /// check of whether the line holds the rest of the paragraph places its tabs with
+    /// [`TabOrigin::Width`]. Nothing inside them then ends the line further. When the line does
+    /// not fit that way, they do not hang, so the search keeps every opportunity among them.
     fn hanging_skip(
         &mut self,
         text: &str,
         fonts: &[FontInstance],
         start: u32,
         mandatory_end: LineEnd,
-        width: f32,
+        width: f64,
     ) -> Result<Option<u32>, Error> {
         let Some(hanging) = self.hanging_tabs(text, start, mandatory_end) else {
             return Ok(None);
@@ -1614,14 +1836,12 @@ impl Typesetter {
             mandatory_end,
             plain,
             width,
+            TabOrigin::Width,
             Glyphs::Measured,
         )?;
         Ok(match pen {
-            TabPen::Hanging(pen) if pen.abs() <= f64::from(width) => Some(hanging),
-            TabPen::Hanging(_) => {
-                Some(hanging + offset_of(text[index(hanging)..].find('\t').unwrap_or(0)))
-            }
-            TabPen::Placed(_) | TabPen::Unplaced(_) => None,
+            TabPen::Hanging(pen) if pen.abs() <= width => Some(hanging),
+            TabPen::Hanging(_) | TabPen::Placed(_) | TabPen::Unplaced(_) => None,
         })
     }
 
@@ -1636,12 +1856,12 @@ impl Typesetter {
         fonts: &[FontInstance],
         start: u32,
         (index, length): (usize, u32),
-        width: f32,
+        width: f64,
     ) -> Result<bool, Error> {
         let Some(&opportunity) = self.analysis.break_opportunities().get(index) else {
             return Ok(false);
         };
-        if !opportunity.before_tab || width == f32::INFINITY {
+        if !opportunity.before_tab || width == f64::INFINITY {
             return Ok(false);
         }
         let tab_end = opportunity.offset + 1;
@@ -1664,7 +1884,7 @@ impl Typesetter {
         fonts: &[FontInstance],
         start: u32,
         content_end: u32,
-        width: f32,
+        width: f64,
     ) -> Result<bool, Error> {
         let through = LineEnd {
             end: content_end,
@@ -1708,7 +1928,16 @@ impl Typesetter {
             }
             Glyphs::Own => self.line_width(text, fonts, start, candidate, false)?,
         };
-        let pen = self.tab_pen(text, fonts, start, candidate, plain, f32::INFINITY, glyphs)?;
+        let pen = self.tab_pen(
+            text,
+            fonts,
+            start,
+            candidate,
+            plain,
+            f64::INFINITY,
+            TabOrigin::LineBox,
+            glyphs,
+        )?;
         Ok(matches!(pen, TabPen::Unplaced(tab) if tab == end))
     }
 
@@ -1744,7 +1973,7 @@ impl Typesetter {
         fonts: &[FontInstance],
         start: u32,
         end: u32,
-        width: f32,
+        width: f64,
     ) -> Result<bool, Error> {
         if index(end) >= text.len() || !text[bytes(&(start..end))].ends_with(SOFT_HYPHEN) {
             return Ok(false);
@@ -1756,7 +1985,7 @@ impl Typesetter {
         let hyphen: f64 = self
             .hyphen_glyphs(fonts, end)?
             .iter()
-            .map(|glyph| f64::from(glyph.x_advance))
+            .map(|glyph| glyph.x_advance)
             .sum();
         self.fits_own(text, fonts, start, candidate, Some(hyphen), width)
     }
@@ -1801,7 +2030,7 @@ impl Typesetter {
         fonts: &[FontInstance],
         start: u32,
         candidate: LineEnd,
-        width: f32,
+        width: f64,
         scan: &mut Scan,
     ) -> Result<Fit, Error> {
         self.measured_to = self.measured_to.max(candidate.end);
@@ -1862,7 +2091,7 @@ impl Typesetter {
         fonts: &[FontInstance],
         start: u32,
         candidate: LineEnd,
-        width: f32,
+        width: f64,
         (fit, scan): (Fit, &mut Scan),
     ) -> Result<bool, Error> {
         let measured = match self.recorded(candidate) {
@@ -1919,7 +2148,7 @@ impl Typesetter {
         fonts: &[FontInstance],
         start: u32,
         (candidate, measured): (LineEnd, Measured),
-        width: f32,
+        width: f64,
     ) -> Result<bool, Error> {
         if measured == Measured::Rejected || !self.spend(start, candidate.end, measured) {
             return Ok(false);
@@ -1935,7 +2164,7 @@ impl Typesetter {
         fonts: &[FontInstance],
         start: u32,
         candidate: LineEnd,
-        width: f32,
+        width: f64,
     ) -> Result<bool, Error> {
         let hyphen = self.drawn_hyphen(text, fonts, start, candidate.end)?;
         self.fits_own(text, fonts, start, candidate, hyphen, width)
@@ -2008,7 +2237,7 @@ impl Typesetter {
         text: &str,
         fonts: &[FontInstance],
         start: u32,
-        width: f32,
+        width: f64,
     ) -> Result<Option<u32>, Error> {
         let mut fitting = None;
         let mut checks = 0;
@@ -2146,7 +2375,7 @@ impl Typesetter {
         Ok(self
             .hyphen_glyphs(fonts, end)?
             .iter()
-            .map(|glyph| f64::from(glyph.x_advance))
+            .map(|glyph| glyph.x_advance)
             .sum())
     }
 
@@ -2168,7 +2397,7 @@ impl Typesetter {
         fonts: &[FontInstance],
         start: u32,
         candidate: LineEnd,
-        width: f32,
+        width: f64,
     ) -> Result<(Fit, bool), Error> {
         let LineEnd {
             end, content_end, ..
@@ -2279,7 +2508,7 @@ impl Typesetter {
         fonts: &[FontInstance],
         start: u32,
         candidate: LineEnd,
-        width: f32,
+        width: f64,
     ) -> Result<bool, Error> {
         if !self.spend(start, candidate.end, Measured::TooWide) {
             return Ok(false);
@@ -2298,7 +2527,7 @@ impl Typesetter {
         start: u32,
         candidate: LineEnd,
         hyphen: Option<f64>,
-        width: f32,
+        width: f64,
     ) -> Result<bool, Error> {
         let own = self.line_width(text, fonts, start, candidate, hyphen.is_some())?
             + hyphen.unwrap_or(0.0);
@@ -2310,10 +2539,12 @@ impl Typesetter {
     /// their tab stops, as [`Self::tab_pen`] places them. It does not fit when a tab lies past
     /// the last tab stop, whatever the width.
     ///
-    /// A right-to-left line that starts the text or follows a break where a line must end, and
-    /// that ends at such a break, also fits when its content fits with all of the text after
-    /// its last tab, whitespace included, because TextKit 2 first checks whether the rest of the
-    /// paragraph fits.
+    /// A line that starts the text or follows a break where a line must end, and that ends at such
+    /// a break, also fits when its content fits with its tab stops measured from the left edge of
+    /// the width, as [`TabOrigin::Width`] places them, because TextKit 2 first checks whether the
+    /// rest of the paragraph fits that way. That check grants the content no tolerance past
+    /// `width`, as observed on macOS 27.0.1 (2026-12-18). A right-to-left line then fits with all
+    /// of the text after its last tab, whitespace included.
     #[expect(
         clippy::too_many_arguments,
         reason = "the check needs the line, its measured advance, the width and the glyphs that measure it"
@@ -2325,22 +2556,44 @@ impl Typesetter {
         start: u32,
         candidate: LineEnd,
         plain: f64,
-        width: f32,
+        width: f64,
         glyphs: Glyphs,
     ) -> Result<bool, Error> {
         let fits = |pen| match pen {
             TabPen::Placed(pen) => fits_width(pen, width),
-            TabPen::Hanging(pen) => pen.abs() <= f64::from(width),
+            TabPen::Hanging(pen) => pen.abs() <= width,
             TabPen::Unplaced(_) => false,
         };
-        if fits(self.tab_pen(text, fonts, start, candidate, plain, width, glyphs)?) {
+        if fits(self.tab_pen(
+            text,
+            fonts,
+            start,
+            candidate,
+            plain,
+            width,
+            TabOrigin::LineBox,
+            glyphs,
+        )?) {
             return Ok(true);
         }
-        let whole = candidate.end >= self.next_mandatory
-            && self.must_break(text, start)
-            && self.direction_at(start) == WritingDirection::RightToLeft;
-        Ok(whole
-            && fits(self.tab_pen(text, fonts, start, candidate, plain, f32::INFINITY, glyphs)?))
+        let whole = candidate.end >= self.next_mandatory && self.must_break(text, start);
+        if !whole {
+            return Ok(false);
+        }
+        let pen = self.tab_pen(
+            text,
+            fonts,
+            start,
+            candidate,
+            plain,
+            f64::INFINITY,
+            TabOrigin::Width,
+            glyphs,
+        )?;
+        Ok(match pen {
+            TabPen::Placed(pen) | TabPen::Hanging(pen) => pen.abs() <= width,
+            TabPen::Unplaced(_) => false,
+        })
     }
 
     /// Returns whether a line must end at `offset`, as it must at the start and the end of the
@@ -2362,16 +2615,20 @@ impl Typesetter {
     /// Returns where the content of the line from `start` to `candidate.end`, whose glyphs
     /// advance by `plain` while its tabs advance by nothing, ends once its tabs move to their tab
     /// stops, as [`tab_advances`] describes, or the first of its tabs that no tab stop lies past.
-    /// `glyphs` tells which glyphs measure the text between the tabs.
+    /// `glyphs` tells which glyphs measure the text between the tabs. `origin` tells the edge that
+    /// the stops are measured from for the pen. A tab counts as past the last stop as it does
+    /// where the line draws it, whatever `origin` is.
     ///
-    /// In a right-to-left paragraph, the text after the line's last tab runs on past the line,
-    /// as far as [`Self::following_end`] tells for `width`, because TextKit 2 places that tab
-    /// with the text that follows it when it checks whether the line fits. The tabs and
-    /// whitespace at the end of the content that hang, as [`Self::hanging_tabs`] finds them,
-    /// still need tab stops, but the content ends before them.
+    /// In a right-to-left paragraph, the text after the line's last tab runs on past the line, as
+    /// far as [`Self::following_end`] tells for `width`, because TextKit 2 places that tab with the
+    /// text that follows it when it checks whether the line fits, which changes where the tab goes
+    /// when its stop aligns left. With [`TabOrigin::Width`], the tabs and whitespace at the end of
+    /// the content that hang, as [`Self::hanging_tabs`] finds them, still need tab stops, but the
+    /// content ends before them. The pen then adds the advances of the tabs to the advance of the
+    /// glyphs, whether or not anything hangs, so that both sums round alike.
     #[expect(
         clippy::too_many_arguments,
-        reason = "the pen needs the line, its measured advance, the width and the glyphs that measure it"
+        reason = "the pen needs the line, its measured advance, the width, where its stops lie and the glyphs that measure it"
     )]
     fn tab_pen(
         &mut self,
@@ -2380,7 +2637,8 @@ impl Typesetter {
         start: u32,
         candidate: LineEnd,
         plain: f64,
-        width: f32,
+        width: f64,
+        origin: TabOrigin,
         glyphs: Glyphs,
     ) -> Result<TabPen, Error> {
         let first = self.tabs.partition_point(|&tab| tab < start);
@@ -2388,25 +2646,35 @@ impl Typesetter {
         if total == 0 {
             return Ok(TabPen::Placed(plain));
         }
-        let stops = usize::from(TAB_STOPS);
-        let count = total.min(stops);
-        let past_stops = (total > stops).then(|| self.tabs[first + stops]);
-        let hanging = past_stops
-            .is_none()
+        let most = self.most_placed_tabs();
+        let count = total.min(most);
+        let past_stops = (total > most).then(|| self.tabs[first + most]);
+        let hanging = (origin == TabOrigin::Width && past_stops.is_none())
             .then(|| self.hanging_tabs(text, start, candidate))
             .flatten();
-        let mut cuts = [0; TAB_CUTS];
-        cuts[..count].copy_from_slice(&self.tabs[first..first + count]);
-        cuts[count] = past_stops.unwrap_or(candidate.content_end);
-        cuts[count + 1] = hanging.unwrap_or(candidate.content_end);
-        let mut before = [0.0; TAB_CUTS];
-        self.advances_before(text, fonts, start, &cuts[..count + 2], glyphs, &mut before)?;
-        let mut fields = [0.0; TAB_CUTS];
-        fields[0] = before[0];
-        for index in 1..count {
-            fields[index] = before[index] - before[index - 1];
-        }
-        fields[count] = past_stops.map_or(plain, |_| before[count]) - before[count - 1];
+        let mut cuts = mem::take(&mut self.tab_cuts);
+        cuts.clear();
+        cuts.extend_from_slice(&self.tabs[first..first + count]);
+        cuts.push(past_stops.unwrap_or(candidate.content_end));
+        cuts.push(hanging.unwrap_or(candidate.content_end));
+        let mut before = mem::take(&mut self.tab_before);
+        before.clear();
+        before.resize(cuts.len(), Advance::default());
+        self.advances_before(text, fonts, start, &cuts, glyphs, &mut before)?;
+        let mut fields = mem::take(&mut self.tab_pen_fields);
+        fields.clear();
+        fields.push(before[0]);
+        fields.extend(
+            before[..count]
+                .windows(2)
+                .map(|pair| pair[1].minus(pair[0])),
+        );
+        let last = before[count].minus(before[count - 1]);
+        fields.push(if past_stops.is_some() {
+            last
+        } else {
+            Advance::from(plain - before[count].total()).plus(last)
+        });
         let right_to_left = self.direction_at(start) == WritingDirection::RightToLeft;
         let content_end = candidate.content_end;
         let following_end = if right_to_left && past_stops.is_none() {
@@ -2421,23 +2689,50 @@ impl Typesetter {
         } else {
             0.0
         };
-        let mut advances = [0.0; TAB_CUTS];
-        let end = match tab_advances(&fields[..=count], trailing, right_to_left, &mut advances) {
-            Ok(end) => end,
-            Err(index) => return Ok(TabPen::Unplaced(cuts[index])),
+        let mut advances = mem::take(&mut self.tab_pen_advances);
+        advances.clear();
+        advances.resize(count, 0.0);
+        let tabs = self.line_tabs(text, start);
+        let placed =
+            tab_advances(tabs, &fields, trailing, right_to_left, &mut advances).and_then(|end| {
+                match origin {
+                    TabOrigin::LineBox => Ok(end),
+                    TabOrigin::Width => tab_advances(
+                        LineTabs {
+                            origin: 0.0,
+                            ..tabs
+                        },
+                        &fields,
+                        trailing,
+                        right_to_left,
+                        &mut advances,
+                    ),
+                }
+            });
+        let pen = match (placed, past_stops) {
+            (Err(index), _) => TabPen::Unplaced(cuts[index]),
+            (Ok(_), Some(tab)) => TabPen::Unplaced(tab),
+            (Ok(end), None) => match hanging {
+                Some(hanging) => {
+                    let moved: f64 = cuts[..count]
+                        .iter()
+                        .zip(&advances)
+                        .filter(|&(&tab, _)| tab < hanging)
+                        .map(|(_, advance)| advance)
+                        .sum();
+                    TabPen::Hanging(before[count + 1].total() + moved)
+                }
+                None if origin == TabOrigin::Width => {
+                    TabPen::Placed(plain + advances.iter().sum::<f64>())
+                }
+                None => TabPen::Placed(end),
+            },
         };
-        if let Some(tab) = past_stops {
-            return Ok(TabPen::Unplaced(tab));
-        }
-        Ok(hanging.map_or(TabPen::Placed(end), |hanging| {
-            let moved: f64 = cuts[..count]
-                .iter()
-                .zip(&advances)
-                .filter(|&(&tab, _)| tab < hanging)
-                .map(|(_, advance)| advance)
-                .sum();
-            TabPen::Hanging(before[count + 1] + moved)
-        }))
+        self.tab_cuts = cuts;
+        self.tab_before = before;
+        self.tab_pen_fields = fields;
+        self.tab_pen_advances = advances;
+        Ok(pen)
     }
 
     /// Returns where the text that follows the content of the line from `start` to
@@ -2453,7 +2748,7 @@ impl Typesetter {
         fonts: &[FontInstance],
         start: u32,
         content_end: u32,
-        width: f32,
+        width: f64,
     ) -> Result<u32, Error> {
         let next_tab = self.tabs[self.tabs.partition_point(|&tab| tab < content_end)..]
             .first()
@@ -2463,7 +2758,7 @@ impl Typesetter {
             text,
             &(start..self.next_mandatory.max(content_end)),
         ));
-        if width == f32::INFINITY {
+        if width == f64::INFINITY {
             return Ok(field_end.max(content_end));
         }
         let kept = self.following.filter(|following| {
@@ -2491,7 +2786,7 @@ impl Typesetter {
         fonts: &[FontInstance],
         start: u32,
         end: u32,
-        width: f32,
+        width: f64,
     ) -> Result<u32, Error> {
         let first = self
             .boundaries
@@ -2523,9 +2818,10 @@ impl Typesetter {
     /// to `candidate.end` start, when they hold a tab and hang, or `None`.
     ///
     /// In TextKit 2 they hang on a line that starts the text or follows a break where a line
-    /// must end, and that ends the text or at such a break. Every other line has to fit its
-    /// tabs, so a tab at the end of a line that follows a soft break moves to a line of its own
-    /// unless its tab stop fits, as [`Self::tab_pen`] places it.
+    /// must end, and that ends the text or at such a break, when it checks whether the line holds
+    /// the rest of the paragraph, as [`TabOrigin::Width`] places the tabs. Every other line has to
+    /// fit its tabs, so a tab at the end of a line that follows a soft break moves to a line of its
+    /// own unless its tab stop fits, as [`Self::tab_pen`] places it.
     fn hanging_tabs(&self, text: &str, start: u32, candidate: LineEnd) -> Option<u32> {
         let LineEnd { end, content_end } = candidate;
         if !self.must_break(text, start) || !self.must_break(text, end) {
@@ -2560,7 +2856,7 @@ impl Typesetter {
         start: u32,
         cuts: &[u32],
         glyphs: Glyphs,
-        before: &mut [f64],
+        before: &mut [Advance],
     ) -> Result<(), Error> {
         match glyphs {
             Glyphs::Measured => {
@@ -2570,7 +2866,7 @@ impl Typesetter {
                 }
             }
             Glyphs::Own => {
-                before.fill(0.0);
+                before.fill(Advance::default());
                 for portion in &self.portions {
                     let shaped = if portion.reshaped {
                         &self.reshaped
@@ -2580,7 +2876,7 @@ impl Typesetter {
                     for glyph in &shaped[portion.glyphs.clone()] {
                         for (&cut, before) in cuts.iter().zip(&mut *before) {
                             if glyph.cluster < cut {
-                                *before += f64::from(glyph.x_advance);
+                                before.add(glyph.x_advance);
                             }
                         }
                     }
@@ -2623,7 +2919,7 @@ impl Typesetter {
             let own = self.own_width(text, fonts, start..end, content_end)?;
             return Ok(measure(own + hyphen, false, true));
         }
-        let width = hyphen + self.advance_before(start, window_end, content_end);
+        let width = hyphen + self.advance_before(start, window_end, content_end).total();
         let open_end = content_end > window_end && end > window_end && !self.is_safe(end);
         Ok(measure(width, open_end, window_joins))
     }
@@ -2632,21 +2928,21 @@ impl Typesetter {
     /// on past `cut`, so that those glyphs keep their kerning against the text after them, such
     /// as a tab. The line's own glyphs in its [`Self::start_window`], which ends at `window_end`,
     /// measure its start, the whole text's glyphs measure the rest, and tabs advance by nothing.
-    fn advance_before(&self, start: u32, window_end: u32, cut: u32) -> f64 {
+    fn advance_before(&self, start: u32, window_end: u32, cut: u32) -> Advance {
         let own = if window_end > start {
             let before = self
                 .window_widths
                 .partition_point(|&(cluster, _)| cluster < cut);
             before
                 .checked_sub(1)
-                .map_or(0.0, |last| self.window_widths[last].1)
+                .map_or(Advance::default(), |last| self.window_widths[last].1)
         } else {
-            0.0
+            Advance::default()
         };
         if cut <= window_end {
             own
         } else {
-            own + self.content_advance(cut).since(self.advance_at(window_end))
+            own.plus(self.content_advance(cut).minus(self.advance_at(window_end)))
         }
     }
 
@@ -2817,16 +3113,21 @@ impl Typesetter {
         };
         self.window_glyphs.retain(|glyph| glyph.cluster < end);
         self.window_widths.clear();
-        self.window_widths.extend(
-            self.window_glyphs
-                .iter()
-                .map(|glyph| (glyph.cluster, f64::from(glyph.x_advance))),
-        );
+        self.window_widths
+            .extend(self.window_glyphs.iter().map(|glyph| {
+                (
+                    glyph.cluster,
+                    Advance {
+                        high: glyph.x_advance,
+                        low: 0.0,
+                    },
+                )
+            }));
         self.window_widths
             .sort_unstable_by_key(|&(cluster, _)| cluster);
-        let mut width = 0.0;
+        let mut width = Advance::default();
         for (_, advance) in &mut self.window_widths {
-            width += *advance;
+            width.add(advance.high);
             *advance = width;
         }
         self.window = Some(StartWindow { start, end, joins });
@@ -2886,7 +3187,7 @@ impl Typesetter {
         start: u32,
         length: u32,
         word: LineEnd,
-        width: f32,
+        width: f64,
         spaces_hang: bool,
     ) -> Result<u32, Error> {
         let hanging =
@@ -2976,7 +3277,7 @@ impl Typesetter {
         fonts: &[FontInstance],
         start: u32,
         (candidate, mandatory_end, hanging): (LineEnd, LineEnd, Option<u32>),
-        width: f32,
+        width: f64,
         (spaces, scan): (&mut NoBreakSpaces, &mut Scan),
     ) -> Result<(), Error> {
         let reach = candidate.content_end.min(mandatory_end.content_end);
@@ -3333,6 +3634,7 @@ impl Typesetter {
         top: f64,
         writer: &mut Writer<'_>,
     ) -> Result<(f64, f64), Error> {
+        let frame = self.line_frame(text, range.start, &line_height);
         let start = (!self.analysis.is_grapheme_boundary(range.start)).then_some(range.start);
         let ends = (start, Some(range.end));
         self.build_portions(text, fonts, range.clone(), ends, hyphenated)?;
@@ -3344,7 +3646,7 @@ impl Typesetter {
         };
         let direction = self.direction_at(range.start);
         let paragraph_level = u8::from(direction == WritingDirection::RightToLeft);
-        self.place_tabs(text, fonts, range.clone(), content_end, style.width)?;
+        self.place_tabs(text, fonts, range.clone(), content_end, frame.width)?;
         self.find_separators(text, range.clone(), content_end, hyphenated);
         self.build_segments(paragraph_level, content_end);
         self.reorder();
@@ -3382,10 +3684,10 @@ impl Typesetter {
             WritingDirection::LeftToRight => (0.0, 0.0),
             WritingDirection::RightToLeft => (advance, advance),
         });
-        let origin = if alignment == WritingDirection::RightToLeft && style.width.is_finite() {
-            f64::from(style.width) - content_right
+        let origin = if alignment == WritingDirection::RightToLeft && frame.width.is_finite() {
+            frame.left + frame.width - content_right
         } else {
-            -content_left
+            frame.left - content_left
         };
         let line = LineBox {
             top: narrow(top),
@@ -3435,8 +3737,10 @@ impl Typesetter {
 
     /// Gives each tab of the line in `range`, whose content ends at `content_end`, the advance
     /// that [`tab_advances`] gives it from the line's own glyphs, keeping it in
-    /// [`Self::tab_advances`]. A tab past the last tab stop, which only a line that cannot end
-    /// before it holds, advances by nothing.
+    /// [`Self::tab_advances`]. The text between two tabs advances by the sum of its glyph
+    /// advances rounded once, as the check of whether the line fits measures it, so that the
+    /// tabs take the stops that the check found whichever glyphs it read. A tab past the last tab stop or past [`Self::most_placed_tabs`],
+    /// which only a line that cannot end before it holds, advances by nothing.
     ///
     /// The tabs and whitespace at the end of the line's content, when they hold a tab, move the pen
     /// no further than `width` together, as in TextKit 2, which tabs that hang, tabs that start a
@@ -3448,7 +3752,7 @@ impl Typesetter {
         fonts: &[FontInstance],
         range: Range<u32>,
         content_end: u32,
-        width: f32,
+        width: f64,
     ) -> Result<(), Error> {
         self.tab_advances.clear();
         self.suffix.range = content_end..content_end;
@@ -3471,8 +3775,9 @@ impl Typesetter {
         let suffix = self
             .tab_suffix(text, range.start, content_end)
             .unwrap_or(content_end);
-        self.tab_fields.clear();
-        self.tab_fields.resize(tabs.len() + 1, 0.0);
+        let mut sums = mem::take(&mut self.tab_before);
+        sums.clear();
+        sums.resize(tabs.len() + 1, Advance::default());
         let mut before_suffix = 0.0;
         for portion in &self.portions {
             let glyphs = if portion.reshaped {
@@ -3481,29 +3786,35 @@ impl Typesetter {
                 &self.glyphs[portion.glyphs.clone()]
             };
             for glyph in glyphs {
-                let advance = f64::from(glyph.x_advance);
                 if glyph.cluster < content_end {
-                    self.tab_fields[tabs.partition_point(|&tab| tab < glyph.cluster)] += advance;
+                    sums[tabs.partition_point(|&tab| tab < glyph.cluster)].add(glyph.x_advance);
                 }
                 if glyph.cluster < suffix {
-                    before_suffix += advance;
+                    before_suffix += glyph.x_advance;
                 }
             }
         }
-        self.tab_widths.clear();
-        self.tab_widths.resize(tabs.len(), 0.0);
+        self.tab_fields.clear();
+        self.tab_fields.extend_from_slice(&sums);
+        self.tab_before = sums;
+        let mut widths = mem::take(&mut self.tab_widths);
+        widths.clear();
+        widths.resize(tabs.len(), 0.0);
+        let placed = tabs.len().min(self.most_placed_tabs());
         let _ = tab_advances(
-            &self.tab_fields,
+            self.line_tabs(text, range.start),
+            &self.tab_fields[..=placed],
             trailing,
             right_to_left,
-            &mut self.tab_widths,
+            &mut widths[..placed],
         );
-        for (&tab, &advance) in tabs.iter().zip(&self.tab_widths) {
-            self.tab_advances.push((tab, narrow(advance)));
+        for (&tab, &advance) in tabs.iter().zip(&widths) {
+            self.tab_advances.push((tab, advance));
             if tab < suffix {
                 before_suffix += advance;
             }
         }
+        self.tab_widths = widths;
         let mut clusters = std::mem::take(&mut self.suffix.clusters);
         clusters.clear();
         for portion in &self.portions {
@@ -3516,14 +3827,14 @@ impl Typesetter {
                 glyphs
                     .iter()
                     .filter(|glyph| (suffix..content_end).contains(&glyph.cluster))
-                    .map(|glyph| (glyph.cluster, f64::from(glyph.x_advance))),
+                    .map(|glyph| (glyph.cluster, glyph.x_advance)),
             );
         }
         clusters.extend(
             self.tab_advances
                 .iter()
                 .filter(|&&(tab, _)| tab >= suffix)
-                .map(|&(tab, advance)| (tab, f64::from(advance))),
+                .map(|&(tab, advance)| (tab, advance)),
         );
         clusters.sort_by_key(|&(cluster, _)| cluster);
         clusters.dedup_by(|(cluster, advance), (kept, total)| {
@@ -3533,7 +3844,7 @@ impl Typesetter {
             }
             same
         });
-        let mut room = (f64::from(width) - before_suffix).max(0.0);
+        let mut room = (width - before_suffix).max(0.0);
         for (_, advance) in &mut clusters {
             *advance = advance.min(room);
             room -= *advance;
@@ -3666,6 +3977,91 @@ impl Typesetter {
             direction,
             first,
             end,
+        }
+    }
+
+    /// Returns the box of the line that starts at `start`, between the indents of the paragraph
+    /// style, as the module docs describe.
+    fn frame(&self, text: &str, start: u32) -> Frame {
+        let Indents {
+            width,
+            first_line_head,
+            head,
+            tail,
+            mirrored,
+        } = self.indents;
+        let head = if starts_paragraph(text, start) {
+            first_line_head
+        } else {
+            head
+        }
+        .max(0.0);
+        if mirrored && width == f64::INFINITY {
+            let end = if tail > 0.0 { tail } else { f64::INFINITY };
+            return Frame {
+                left: (-tail).max(0.0),
+                width: if end > head {
+                    end - head
+                } else {
+                    f64::INFINITY
+                },
+            };
+        }
+        let end = if tail > 0.0 { tail } else { width + tail }.min(width);
+        let (start_edge, end_edge) = if end > head {
+            (head, end)
+        } else if width > head {
+            (head, width)
+        } else if mirrored {
+            (0.0, width)
+        } else {
+            (width, 2.0 * width)
+        };
+        Frame {
+            left: if mirrored && width > head {
+                width - end_edge
+            } else {
+                start_edge
+            },
+            width: end_edge - start_edge,
+        }
+    }
+
+    /// Returns the box of the line that starts at `start` with `height`, which covers the whole
+    /// width for the empty line after a last paragraph that holds nothing but a line end.
+    fn line_frame(&self, text: &str, start: u32, height: &LineHeight) -> Frame {
+        if matches!(height, LineHeight::AfterEmptyParagraph) {
+            Frame {
+                left: 0.0,
+                width: self.indents.width,
+            }
+        } else {
+            self.frame(text, start)
+        }
+    }
+
+    /// Returns the most tabs that a line places, which is [`MAX_LINE_TABS`] or, without a default
+    /// tab interval, the number of tab stops when that is less and no glyph of the paragraph
+    /// advances backward. Each tab then moves the pen past a stop that no later tab can take
+    /// again, while a glyph with a negative advance can move the pen back before a stop that a
+    /// later tab then takes again. It is at least 1, for a tab that starts a line without a stop
+    /// past it.
+    fn most_placed_tabs(&self) -> usize {
+        if self.tab_interval > 0.0 || self.advances_back {
+            MAX_LINE_TABS
+        } else {
+            self.tab_stops.len().clamp(1, MAX_LINE_TABS)
+        }
+    }
+
+    /// Returns the tab stops of the line that starts at `start`.
+    fn line_tabs(&self, text: &str, start: u32) -> LineTabs<'_> {
+        LineTabs {
+            stops: &self.tab_stops,
+            maxima: &self.tab_stop_maxima,
+            interval: self.tab_interval,
+            origin: self.frame(text, start).left,
+            opens_line: text.as_bytes().get(index(start)) == Some(&b'\t'),
         }
     }
 
@@ -3946,7 +4342,7 @@ impl Typesetter {
                     y_offset: glyph.y_offset,
                     ink,
                 });
-                advance += f64::from(x_advance);
+                advance += x_advance;
             }
             position += count;
         }
@@ -4067,35 +4463,30 @@ const MAX_REACH: usize = 16;
 /// without growing the line, which covers the rounding of ink positions that touch.
 const INK_TOLERANCE: f64 = 1.0 / 64.0;
 
-/// The distance in points between TextKit's default tab stops, the first of which lies that far
-/// from the start of a line.
-const TAB_INTERVAL: f64 = 28.0;
-
-/// The number of TextKit's default tab stops.
-const TAB_STOPS: u8 = 12;
+/// The most tabs that a line places at their tab stops. A line breaks before the next tab as it
+/// breaks before a tab past the last stop, which TextKit 2 does not do, so that the time that
+/// checking where a line ends takes stays in proportion to the length of the line.
+const MAX_LINE_TABS: usize = 256;
 
 /// How far in points content can reach past the width and still fit it, as in TextKit 2, where
 /// five glyphs of 10-point Courier New that advance by 30.0049 points fit a width of 30.0039
 /// points but not one of 30.0038.
 const FIT_TOLERANCE: f64 = 0.001;
 
-/// How far in points a pen has to fall short of a tab stop for a tab to move it there, as in
-/// TextKit 2, where `AN` in Trebuchet MS ends 1/1024 point before the first stop at 22.8 points
-/// and the tab after it moves on to the second stop, while a pen 0.001 point short moves to the
-/// first, as observed on macOS 27.0.1 (2026-12-17). That also covers the rounding of the glyph
-/// advances that moved the pen, far below any gap that a glyph leaves.
+/// How far in points one of the style's tab stops has to lie past a pen for a tab to move the pen
+/// there, as in TextKit 2, where `AN` in Trebuchet MS ends 1/1024 point before the first stop at
+/// 22.8 points and the tab after it moves on to the second stop, while a stop 0.001 point past the
+/// pen takes the tab, as observed on macOS 27.0.1 (2026-12-17). The gap is compared on its own,
+/// because adding the tolerance to the pen can round the sum onto the stop.
 const TAB_TOLERANCE: f64 = 0.001;
 
-/// How much less than the room up to a tab stop the text after a right-to-left tab can advance
-/// and still fill that room exactly, which covers the rounding of its glyph advances. TextKit 2
-/// ends that text at the stop when 1/1024 point is left over, but not when the rounding of the
-/// advances leaves a millionth of a point.
-const FILL_TOLERANCE: f64 = 1.0 / 65_536.0;
-
-/// The most offsets in a line at which [`Typesetter::tab_pen`] measures the line's glyphs, which
-/// are its tabs up to the last tab stop, the tab after those or the end of its content, and
-/// where its tabs start to hang.
-const TAB_CUTS: usize = TAB_STOPS as usize + 2;
+/// How far in points a stop that the default tab interval adds, or the last of the style's stops
+/// that they count from, has to lie past a pen for a tab to move the pen there. TextKit 2 skips
+/// such a stop 1.18e-7 point past the pen and takes one 1.2e-7 point past it, whether the pen is
+/// at 21, 40 or 4,000 points, as observed on macOS 27.0.1 (2026-12-18), which matches the machine
+/// epsilon of `f32`. So the tab after `bear` in Helvetica Neue at 10 points, which ends exactly at
+/// 20 points, moves on to the stop at 40.
+const INTERVAL_TOLERANCE: f64 = f32::EPSILON as f64;
 
 /// The most UTF-16 code units that the text after a line can hold for TextKit 2's push-out to
 /// move a word down to it, counting the whitespace and punctuation after its word but not the
@@ -4162,6 +4553,91 @@ enum Glyphs {
     Measured,
     /// The line's own glyphs, in [`Typesetter::portions`].
     Own,
+}
+
+/// The indents of a paragraph style and the width that they lie in, in points.
+#[derive(Clone, Copy, Debug, Default)]
+struct Indents {
+    width: f64,
+    first_line_head: f64,
+    head: f64,
+    tail: f64,
+    /// Whether the style makes the paragraph right to left, which measures the indents from the
+    /// right edge.
+    mirrored: bool,
+}
+
+/// The box that a line lies in, between the indents of the paragraph style.
+#[derive(Clone, Copy, Debug)]
+struct Frame {
+    /// The distance in points from the left edge of the width to the left edge of the box.
+    left: f64,
+    /// The width of the box in points, which is infinite when the box has no end, as at an
+    /// infinite width without a positive tail indent.
+    width: f64,
+}
+
+/// The tab stops of one line.
+#[derive(Clone, Copy, Debug)]
+struct LineTabs<'a> {
+    /// The paragraph style's tab stops, in the style's order.
+    stops: &'a [TabStop],
+    /// The largest location among each of `stops` and the stops before it, which grows along the
+    /// stops, so the first stop past a pen is the first whose entry here lies past it.
+    maxima: &'a [f32],
+    /// The distance in points between the stops after the last of `stops`, or 0 for none.
+    interval: f64,
+    /// The distance in points from the left edge of the width to the edge that the stops'
+    /// locations count from, which TextKit 2 takes from each location. That edge is the left edge
+    /// of the line's box where TextKit 2 draws the tabs.
+    origin: f64,
+    /// Whether a tab starts the line, so that the line keeps it with no advance when no stop lies
+    /// past it.
+    opens_line: bool,
+}
+
+impl LineTabs<'_> {
+    /// Returns the first tab stop in the style's order that lies at least [`TAB_TOLERANCE`] past
+    /// `pen`, or else the first stop of the interval that lies more than [`INTERVAL_TOLERANCE`]
+    /// past it, as its distance from the start of the line in the paragraph's direction and its
+    /// alignment, or `None` when none lies past it. The last of the style's stops counts among
+    /// the stops of the interval. Each stop is compared after the start of the line is taken
+    /// from it, as in TextKit 2, so that adding the start does not round away the gap to the pen.
+    fn next(self, pen: f64) -> Option<(f64, TabAlignment)> {
+        let found = self
+            .maxima
+            .partition_point(|&largest| f64::from(largest) - self.origin - pen < TAB_TOLERANCE);
+        if let Some(stop) = self.stops.get(found) {
+            return Some((f64::from(stop.location) - self.origin, stop.alignment));
+        }
+        if self.interval <= 0.0 {
+            return None;
+        }
+        let last = self
+            .stops
+            .last()
+            .map_or(0.0, |stop| f64::from(stop.location))
+            - self.origin;
+        let gap = |steps: f64| last + steps * self.interval - pen;
+        let mut steps =
+            (((pen - last + INTERVAL_TOLERANCE) / self.interval).floor() + 1.0).max(0.0);
+        if gap(steps) <= INTERVAL_TOLERANCE {
+            steps += 1.0;
+        } else if steps > 0.0 && gap(steps - 1.0) > INTERVAL_TOLERANCE {
+            steps -= 1.0;
+        }
+        Some((last + steps * self.interval, TabAlignment::Natural))
+    }
+}
+
+/// The edge that a fit check measures the locations of a line's tab stops from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TabOrigin {
+    /// The left edge of the line's box, where TextKit 2 draws the tabs.
+    LineBox,
+    /// The left edge of the width, where TextKit 2 measures the tabs when it checks whether the
+    /// rest of a paragraph fits on one line.
+    Width,
 }
 
 /// Where the content of a line ends once its tabs move to their tab stops.
@@ -4391,14 +4867,25 @@ impl Boundary {
     }
 }
 
-/// The advance of the whole text's glyphs before a shaped cluster boundary, kept as the sum of
-/// two `f64` values, so that the advance from one boundary to a later one keeps the precision of
-/// the glyphs between them however wide the glyphs before them are.
+/// An advance in points kept as the sum of two `f64` values, such as that of the whole text's
+/// glyphs before a shaped cluster boundary or that of the text between two tabs. Sums and
+/// differences of these keep the precision of the glyphs they cover, so the advance from one
+/// boundary to a later one does not depend on how wide the glyphs before them are, and adding
+/// the text after a tab to the text before it rounds once.
 #[derive(Clone, Copy, Debug, Default)]
 struct Advance {
     high: f64,
     /// The rounding error of the sums that `high` holds.
     low: f64,
+}
+
+impl From<f64> for Advance {
+    fn from(advance: f64) -> Self {
+        Self {
+            high: advance,
+            low: 0.0,
+        }
+    }
 }
 
 impl Advance {
@@ -4409,9 +4896,37 @@ impl Advance {
         self.high = sum;
     }
 
-    /// Returns the advance from `earlier` to this one.
+    /// Returns the advance from `earlier` to this one, which is the sum of the advances of the
+    /// glyphs between them rounded once, wherever they lie in the text.
     fn since(self, earlier: Self) -> f64 {
-        (self.high - earlier.high) + (self.low - earlier.low)
+        self.minus(earlier).total()
+    }
+
+    /// Returns the advance from `earlier` to this one, keeping the rounding error of the
+    /// difference.
+    fn minus(self, earlier: Self) -> Self {
+        let high = self.high - earlier.high;
+        let back = high - self.high;
+        let error = (self.high - (high - back)) - (earlier.high + back);
+        Self {
+            high,
+            low: error + (self.low - earlier.low),
+        }
+    }
+
+    /// Returns the sum of this advance and `other`, keeping the rounding error.
+    fn plus(self, other: Self) -> Self {
+        let mut sum = Self {
+            high: self.high,
+            low: self.low + other.low,
+        };
+        sum.add(other.high);
+        sum
+    }
+
+    /// Returns this advance rounded to one `f64`.
+    fn total(self) -> f64 {
+        self.high + self.low
     }
 }
 
@@ -4443,7 +4958,7 @@ struct Segment {
 struct Following {
     start: u32,
     field_end: u32,
-    width: f32,
+    width: f64,
     end: u32,
 }
 
@@ -4462,7 +4977,7 @@ impl Suffix {
     /// kept for that cluster, so each glyph takes its own advance or the part of that advance
     /// that the glyphs before it left, whichever is less, and that part shrinks by what it
     /// takes.
-    fn spend(&mut self, cluster: u32, advance: f32) -> f32 {
+    fn spend(&mut self, cluster: u32, advance: f64) -> f64 {
         if !self.range.contains(&cluster) {
             return advance;
         }
@@ -4473,9 +4988,9 @@ impl Suffix {
             return advance;
         };
         let left = &mut self.clusters[found].1;
-        let spent = f64::from(advance).min(*left);
+        let spent = advance.min(*left);
         *left -= spent;
-        narrow(spent)
+        spent
     }
 }
 
@@ -4522,7 +5037,7 @@ struct StagedGlyph {
     starts_cluster: bool,
     pen: f64,
     x_offset: f32,
-    advance: f32,
+    advance: f64,
     y_offset: f32,
     ink: Option<(f32, f32)>,
 }
@@ -4838,7 +5353,7 @@ fn write_run(
     };
     let (text_start, text_end) = (units(range.start), units(range.end));
     let x = narrow(line.origin + first.pen);
-    let advance = narrow(glyphs.iter().map(|glyph| f64::from(glyph.advance)).sum());
+    let advance = narrow(glyphs.iter().map(|glyph| glyph.advance).sum());
     let position = |glyph: &StagedGlyph| narrow(glyph.pen - first.pen) + glyph.x_offset;
     let finite = |glyph: &StagedGlyph| {
         let position = position(glyph);
@@ -5028,7 +5543,7 @@ fn shape_text(
                 .map_err(shaping_error)?;
         }
         let advance =
-            |glyphs: &[ShapedGlyph]| glyphs.iter().map(|glyph| glyph.x_advance).sum::<f32>();
+            |glyphs: &[ShapedGlyph]| glyphs.iter().map(|glyph| glyph.x_advance).sum::<f64>();
         let kerning = advance(&glyphs[at..end]) - advance(&alone);
         let offsets = (end - at == alone.len()).then_some(&alone);
         for (place, glyph) in glyphs[at..end].iter_mut().enumerate() {
@@ -5062,51 +5577,68 @@ fn joined_tab(text: &str, range: Range<u32>, glyphs: &[ShapedGlyph]) -> Option<u
 
 /// Returns the advance of a tab at `pen`, measured from the start of its line in the
 /// paragraph's direction, when the text after it, up to the next tab or the end of the line,
-/// advances by `following`, or `None` when no tab stop lies past `pen`.
+/// advances by `following`, together with where that text starts. Returns `None` when no tab
+/// stop lies past `pen`.
 ///
-/// The tab moves the pen to the first of TextKit's default tab stops at least [`TAB_TOLERANCE`]
-/// past it. In a right-to-left paragraph, TextKit 2 instead ends the text after the tab at that
-/// stop when it fits between `pen` and the stop with room to spare, and starts it at the stop when
-/// it fills that space exactly.
-fn tab_advance(pen: f64, following: f64, right_to_left: bool) -> Option<f64> {
-    let stop = ((pen + TAB_TOLERANCE) / TAB_INTERVAL).ceil().max(1.0) * TAB_INTERVAL;
-    if stop > TAB_INTERVAL * f64::from(TAB_STOPS) {
-        return None;
-    }
-    let advance = stop - pen;
-    if right_to_left && following + FILL_TOLERANCE < advance {
-        Some(advance - following)
+/// The tab moves the pen to the next tab stop, as [`LineTabs::next`] finds it, and the text after
+/// it starts at that stop, not at the sum of `pen` and the advance, which can round. When that
+/// stop aligns left in a right-to-left paragraph, TextKit 2 instead ends the text after the tab
+/// at the stop when that text, starting at `pen`, would end short of the stop by any distance,
+/// and otherwise starts it at the stop. So the comparison is between where the text ends and the
+/// stop, with no rounding between `pen` and `following`, not between the text and the room
+/// before the stop. In Helvetica Neue at 10 points, TextKit 2 starts 33 copies of `bear`, which
+/// advance by exactly 660 points, at a left-aligned stop at 660 points after a tab at the start of
+/// the line, and it ends one `bear` at a stop 1e-14 point past 20 points, as observed on macOS
+/// 27.0.1 (2026-12-18).
+fn tab_advance(
+    tabs: LineTabs<'_>,
+    pen: Advance,
+    following: Advance,
+    right_to_left: bool,
+) -> Option<(f64, Advance)> {
+    let at = pen.total();
+    let (stop, alignment) = tabs.next(at)?;
+    let end = pen.plus(following).total();
+    if right_to_left && alignment == TabAlignment::Left && end < stop {
+        Some((stop - end, Advance::from(stop).minus(following)))
     } else {
-        Some(advance)
+        Some((stop - at, Advance::from(stop)))
     }
 }
 
-/// Fills `advances` with the advance of each tab of a line, as [`tab_advance`] gives it, and
-/// returns the pen at the end of the line's content, or the index of the first tab that no tab
-/// stop lies past.
+/// Fills `advances` with the advance of each tab of a line whose tab stops `tabs` holds, as
+/// [`tab_advance`] gives it, and returns the pen at the end of the line's content, or the index
+/// of the first tab that no tab stop lies past. A tab that starts the line without a stop past it
+/// advances by 0 instead, so that every line holds some text.
 ///
 /// `fields[0]` is the advance of the line's glyphs before its first tab, and each later entry
 /// is that of its glyphs after a tab, up to the next tab or the end of its content. `trailing`
 /// is the advance of the text after the content that counts toward the text after the last tab
 /// in TextKit 2, such as the whitespace that hangs there.
 fn tab_advances(
-    fields: &[f64],
+    tabs: LineTabs<'_>,
+    fields: &[Advance],
     trailing: f64,
     right_to_left: bool,
     advances: &mut [f64],
 ) -> Result<f64, usize> {
-    let tabs = fields.len().saturating_sub(1);
+    let count = fields.len().saturating_sub(1);
     let mut pen = fields.first().copied().unwrap_or_default();
     for (index, (&following, advance)) in fields[1..].iter().zip(advances).enumerate() {
-        let field = if index + 1 == tabs {
-            following + trailing
+        let after = if index + 1 == count {
+            following.plus(Advance::from(trailing))
         } else {
             following
         };
-        *advance = tab_advance(pen, field, right_to_left).ok_or(index)?;
-        pen += *advance + following;
+        let start;
+        (*advance, start) = match tab_advance(tabs, pen, after, right_to_left) {
+            Some(placed) => placed,
+            None if index == 0 && tabs.opens_line => (0.0, pen),
+            None => return Err(index),
+        };
+        pen = start.plus(following);
     }
-    Ok(pen)
+    Ok(pen.total())
 }
 
 /// Returns the advance of the glyphs in `glyphs` whose cluster starts before `content_end`.
@@ -5114,7 +5646,7 @@ fn content_width(glyphs: &[ShapedGlyph], content_end: u32) -> f64 {
     glyphs
         .iter()
         .filter(|glyph| glyph.cluster < content_end)
-        .map(|glyph| f64::from(glyph.x_advance))
+        .map(|glyph| glyph.x_advance)
         .sum()
 }
 
@@ -5217,6 +5749,15 @@ fn metrics_range(text: &str, range: Range<u32>) -> Range<u32> {
     } else {
         range
     }
+}
+
+/// Returns whether a line that starts at `offset` starts a paragraph, as a line does at the start
+/// of the text and after a line feed, a carriage return or U+2029, as in TextKit.
+fn starts_paragraph(text: &str, offset: u32) -> bool {
+    text[..index(offset)]
+        .chars()
+        .next_back()
+        .is_none_or(|character| matches!(character, '\n' | '\r' | '\u{2029}'))
 }
 
 /// Returns whether `range` holds a whole paragraph of `text` that is nothing but a line end of one
@@ -5669,6 +6210,12 @@ fn cluster_slice(
 
 fn check_style(style: &ParagraphStyle) -> Result<(), Error> {
     let valid = style.width >= 0.0
+        && style.first_line_head_indent.is_finite()
+        && style.head_indent.is_finite()
+        && style.tail_indent.is_finite()
+        && style.tab_stops.iter().all(|stop| stop.location.is_finite())
+        && style.default_tab_interval.is_finite()
+        && style.default_tab_interval >= 0.0
         && style.minimum_line_height.is_finite()
         && style.minimum_line_height >= 0.0
         && style.line_spacing.is_finite()
@@ -5726,8 +6273,8 @@ fn within_checks(spent: &mut u64, length: u32, measured_to: u32) -> bool {
 /// Returns whether content that advances by `advance` points fits `width`, which it does up to
 /// [`FIT_TOLERANCE`] past the width. Its edges span the magnitude of the advance, which glyphs
 /// with negative advances can make negative.
-fn fits_width(advance: f64, width: f32) -> bool {
-    advance.abs() - FIT_TOLERANCE <= f64::from(width)
+fn fits_width(advance: f64, width: f64) -> bool {
+    advance.abs() - FIT_TOLERANCE <= width
 }
 
 /// Converts a font unit value to `f32`.

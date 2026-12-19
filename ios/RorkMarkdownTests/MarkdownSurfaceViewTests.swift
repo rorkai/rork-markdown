@@ -122,3 +122,33 @@ func tilesOfRightToLeftTextEndOnPixels() async throws {
         #expect(isOnPixel(tile.frame.minX) && isOnPixel(tile.frame.maxX), "\(tile.frame)")
     }
 }
+
+@MainActor
+@Test(
+    "Every view that shows a reply lays out again after the reply grows, until it stops showing it"
+)
+func everyViewOfAReplyFollowsItsChanges() async {
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    document.update(text: "First step", isComplete: false)
+    await document.layout.laidOut()
+    let frame = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 200)
+    let first = MarkdownSurfaceView(frame: frame)
+    let second = MarkdownSurfaceView(frame: frame)
+    first.reply = document.layout
+    second.reply = document.layout
+    first.layoutIfNeeded()
+    second.layoutIfNeeded()
+
+    document.update(text: "First step\n\nSecond step", isComplete: false)
+    await document.layout.laidOut()
+    #expect(first.layer.needsLayout())
+    #expect(second.layer.needsLayout())
+
+    second.reply = nil
+    first.layoutIfNeeded()
+    second.layoutIfNeeded()
+    document.update(text: "First step\n\nSecond step\n\nThird step", isComplete: false)
+    await document.layout.laidOut()
+    #expect(first.layer.needsLayout())
+    #expect(!second.layer.needsLayout())
+}

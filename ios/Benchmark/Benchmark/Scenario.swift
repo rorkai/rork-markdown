@@ -34,8 +34,9 @@ struct Scenario {
         /// it loads.
         case scrollTranscript = "scroll-transcript"
 
-        /// Scrolls through the same conversation, where each message lays out only once the
-        /// collection view prefetches its cell or shows it.
+        /// Scrolls through the same conversation right after creating the documents of its
+        /// messages, so they lay out off the main thread while the run measures. A row that the
+        /// collection view prefetches lays out its first screen on the main actor.
         case scrollTranscriptCold = "scroll-transcript-cold"
 
         /// Flings through the conversation of `scroll-transcript`, laid out the same way. Each

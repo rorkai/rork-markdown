@@ -1,5 +1,5 @@
 import Foundation
-import RorkMarkdown
+@_spi(TextEngine) import RorkMarkdown
 import SwiftUI
 import UIKit
 
@@ -8,7 +8,7 @@ import UIKit
 /// Each result is one line that starts with `BENCHMARK` and holds JSON. After the last scenario
 /// the app prints `BENCHMARK done` and exits.
 final class BenchmarkViewController: UIViewController, UICollectionViewDataSource,
-    UICollectionViewDataSourcePrefetching
+    UICollectionViewDataSourcePrefetching, UICollectionViewDelegateFlowLayout
 {
     private let scenarios: [Scenario]
     private var current = -1
@@ -33,7 +33,13 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     private var lastPreparation: (time: CFTimeInterval, offset: CGFloat)?
     private var startTime: CFTimeInterval = 0
     private var layoutMilliseconds: Double?
-    private var style = LayoutStyle.standard(for: UITraitCollection.current)
+    private var theme = MarkdownTheme(environment: EnvironmentValues())
+
+    /// The run's rows that showed a height other than their document's exact height.
+    private var rowHeights = RowHeights()
+
+    /// The link that checks the visible rows after each UI update commits, until the run ends.
+    private var updateLink: UIUpdateLink?
     private var textMessages: [TextMessage] = []
     private var transcript: UIHostingController<SwiftUITranscript>?
 
@@ -85,7 +91,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         collectionView.register(MessageCell.self, forCellWithReuseIdentifier: "message")
         collectionView.dataSource = self
         collectionView.prefetchDataSource = self
-        collectionView.selfSizingInvalidation = .enabledIncludingConstraints
+        collectionView.delegate = self
         collectionView.frame = view.bounds
         collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(collectionView)
@@ -98,28 +104,78 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         }
     }
 
+    /// Returns a flow layout that sizes each row from its message's document.
+    ///
+    /// A row never measures its cell, so a layout pass costs the same whether a cell enters or
+    /// not.
     private static func makeLayout() -> UICollectionViewLayout {
-        let size = NSCollectionLayoutSize(
-            widthDimension: .fractionalWidth(1),
-            heightDimension: .estimated(200)
-        )
-        let group = NSCollectionLayoutGroup.vertical(
-            layoutSize: size,
-            subitems: [NSCollectionLayoutItem(layoutSize: size)]
-        )
-        let section = NSCollectionLayoutSection(group: group)
-        section.interGroupSpacing = inset
-        section.contentInsets = NSDirectionalEdgeInsets(
-            top: inset,
-            leading: inset,
-            bottom: inset,
-            trailing: inset
-        )
-        return UICollectionViewCompositionalLayout(section: section)
+        let layout = UICollectionViewFlowLayout()
+        layout.minimumLineSpacing = inset
+        layout.sectionInset = UIEdgeInsets(top: inset, left: inset, bottom: inset, right: inset)
+        return layout
     }
 
     private var replyWidth: CGFloat {
         collectionView.bounds.width - 2 * Self.inset
+    }
+
+    /// Returns the theme that a ``Markdown`` view has in a trait collection.
+    private static func theme(for traits: UITraitCollection) -> MarkdownTheme {
+        var environment = EnvironmentValues()
+        if let size = DynamicTypeSize(traits.preferredContentSizeCategory) {
+            environment.dynamicTypeSize = size
+        }
+        environment.legibilityWeight = LegibilityWeight(traits.legibilityWeight)
+        return MarkdownTheme(environment: environment)
+    }
+
+    /// Returns the document of a message, and creates it with a change handler that resizes the
+    /// message's row.
+    private func document(of message: Message, at item: Int) -> MarkdownDocument {
+        if let document = message.existingDocument {
+            return document
+        }
+        let document = message.document(width: replyWidth, theme: theme)
+        document.layoutChangeHandler = { [weak self, weak message] change in
+            guard let self, let message else {
+                return
+            }
+            rowHeightDidChange(of: message, at: item, change)
+        }
+        return document
+    }
+
+    /// Returns the height of a row that shows a document, rounded up to whole pixels.
+    private func rowHeight(of document: MarkdownDocument) -> CGFloat {
+        let scale = max(1, traitCollection.displayScale)
+        return (document.height * scale).rounded(.up) / scale
+    }
+
+    /// Resizes a message's row if its document's height changed by a pixel or more.
+    private func rowHeightDidChange(
+        of message: Message,
+        at item: Int,
+        _ change: MarkdownLayoutChange
+    ) {
+        let scale = max(1, traitCollection.displayScale)
+        guard item < messages.count, messages[item] === message,
+            (change.oldHeight * scale).rounded(.up) != (change.newHeight * scale).rounded(.up)
+        else {
+            return
+        }
+        rowHeights.heightChanges += 1
+        let context = UICollectionViewFlowLayoutInvalidationContext()
+        context.invalidateFlowLayoutDelegateMetrics = true
+        collectionView.collectionViewLayout.invalidateLayout(with: context)
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        layout collectionViewLayout: UICollectionViewLayout,
+        sizeForItemAt indexPath: IndexPath
+    ) -> CGSize {
+        let document = document(of: messages[indexPath.item], at: indexPath.item)
+        return CGSize(width: replyWidth, height: rowHeight(of: document))
     }
 
     func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int)
@@ -137,7 +193,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             for: indexPath
         )
         if let cell = cell as? MessageCell {
-            cell.surface.reply = messages[indexPath.item].reply(width: replyWidth, style: style)
+            let document = document(of: messages[indexPath.item], at: indexPath.item)
+            cell.surface.reply = document.reply.layout
         }
         return cell
     }
@@ -146,8 +203,9 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         _ collectionView: UICollectionView,
         prefetchItemsAt indexPaths: [IndexPath]
     ) {
+        let screen = CGRect(x: 0, y: 0, width: replyWidth, height: collectionView.bounds.height)
         for indexPath in indexPaths {
-            _ = messages[indexPath.item].reply(width: replyWidth, style: style)
+            document(of: messages[indexPath.item], at: indexPath.item).layoutIfNeeded(for: screen)
         }
     }
 
@@ -158,7 +216,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             exit(0)
         }
         let scenario = scenarios[current]
-        style = LayoutStyle.standard(for: traitCollection)
+        theme = Self.theme(for: traitCollection)
         layoutMilliseconds = nil
         if scenario.kind.showsSwiftUI {
             messages = []
@@ -174,10 +232,12 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         }
         guard scenario.kind == .scrollTranscriptCold else {
             let layoutStart = CACurrentMediaTime()
-            let replies = next.map { $0.reply(width: replyWidth, style: style) }
+            for (item, message) in next.enumerated() {
+                _ = document(of: message, at: item)
+            }
             Task {
-                for reply in replies {
-                    await reply.laidOut()
+                for message in next {
+                    await message.laidOut()
                 }
                 layoutMilliseconds = (CACurrentMediaTime() - layoutStart) * 1000
                 start(scenario, with: next)
@@ -190,6 +250,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     private func start(_ scenario: Scenario, with next: [Message]) {
         stripsAtStart = StripCache.shared.statistics
         messages = next
+        rowHeights = RowHeights()
+        observeUpdates()
         collectionView.reloadData()
         collectionView.layoutIfNeeded()
         followsEnd = scenario.kind.rawValue.hasPrefix("stream")
@@ -480,16 +542,89 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             let frame = attributes.frame
             let heights = area.intersection(frame).offsetBy(dx: 0, dy: -frame.minY)
             guard item < messages.count, !heights.isNull,
-                let reply = messages[item].existingReply
+                let document = messages[item].existingDocument
             else {
                 continue
             }
             MarkdownSurfaceView.prepareStrips(
-                of: reply,
+                of: document.reply.layout,
                 in: heights.minY...heights.maxY,
                 width: frame.width,
                 traits: traitCollection
             )
+        }
+    }
+
+    /// Counts the stale rows of each UI update once it commits, until the run finishes.
+    ///
+    /// UIKit lays out the collection view in the UI update, so the commit holds the row heights
+    /// that the frame shows. The frame meter's display link keeps a UI update in every frame.
+    private func observeUpdates() {
+        let link = UIUpdateLink(view: collectionView)
+        link.addAction(to: .afterCATransactionCommit) { [weak self] _, _ in
+            guard let self else {
+                return
+            }
+            rowHeights.countFrame(showing: staleRows())
+        }
+        link.isEnabled = true
+        updateLink = link
+    }
+
+    /// Returns whether a row's height differs from its document's exact height by half a pixel or
+    /// more, or `nil` while the document's height is an estimate.
+    private func isStale(_ shownHeight: CGFloat?, document: MarkdownDocument) -> Bool? {
+        guard !document.isHeightEstimated else {
+            return nil
+        }
+        guard let shownHeight else {
+            return true
+        }
+        let scale = max(1, traitCollection.displayScale)
+        return abs(shownHeight - rowHeight(of: document)) >= 0.5 / scale
+    }
+
+    /// Returns the items of the visible rows whose height differs from their document's exact
+    /// height.
+    private func staleRows() -> Set<Int> {
+        var stale: Set<Int> = []
+        for indexPath in collectionView.indexPathsForVisibleItems
+        where indexPath.item < messages.count {
+            guard let document = messages[indexPath.item].existingDocument,
+                isStale(
+                    collectionView.cellForItem(at: indexPath)?.bounds.height,
+                    document: document
+                ) == true
+            else {
+                continue
+            }
+            stale.insert(indexPath.item)
+        }
+        return stale
+    }
+
+    /// Counts the rows whose height differs from their document's exact height when the run
+    /// ends, and the rows whose document still has an estimated height.
+    ///
+    /// The collection view first finishes any layout pass that a change handler asked for, so a
+    /// row counts only if no change handler resized it.
+    private func countRowsAtEnd() {
+        collectionView.layoutIfNeeded()
+        for (item, message) in messages.enumerated() {
+            guard let document = message.existingDocument else {
+                continue
+            }
+            let attributes = collectionView.layoutAttributesForItem(
+                at: IndexPath(item: item, section: 0)
+            )
+            switch isStale(attributes?.size.height, document: document) {
+            case nil:
+                rowHeights.estimatedRowsAtEnd += 1
+            case true?:
+                rowHeights.staleRowsAtEnd += 1
+            case false?:
+                break
+            }
         }
     }
 
@@ -533,6 +668,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             warmUpEnd: stripsAfterWarmUp ?? StripCache.shared.statistics
         )
         let footprint = Footprint()
+        updateLink?.isEnabled = false
+        updateLink = nil
         if let transcript {
             transcript.willMove(toParent: nil)
             transcript.view.removeFromSuperview()
@@ -554,6 +691,11 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             if let highlighter, let streamed {
                 lags = streamed.colorLags(highlighter.returns).sorted()
             }
+            var rows: RowHeights?
+            if !messages.isEmpty {
+                countRowsAtEnd()
+                rows = rowHeights
+            }
             let report = Report(
                 scenario: scenario.kind.rawValue,
                 device: Self.deviceName,
@@ -565,6 +707,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                 result: result,
                 strips: MarkdownSurfaceView.drawsTextWithMetalByDefault ? strips : nil,
                 footprint: footprint,
+                rows: rows,
                 highlighter: highlighter?.calls,
                 colorLag: lags.isEmpty
                     ? nil
@@ -601,7 +744,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         var selectedLength: Int?
 
         /// The time from creating the run's messages until all of them are laid out, or `nil`
-        /// when the run lays out each message only once it scrolls into view.
+        /// when the run measures while its messages lay out.
         var layoutMilliseconds: Double?
 
         var result: FrameMeter.Result
@@ -613,12 +756,58 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         /// The process's memory when the run ended.
         var footprint: Footprint?
 
+        /// The rows that showed a height other than their document's, or `nil` when the run
+        /// shows its messages in SwiftUI.
+        var rows: RowHeights?
+
         /// The calls of the run's highlighter, or `nil` when the run colors no code.
         var highlighter: BenchmarkHighlighter.Calls?
 
         /// How long the code lines that ended during the run waited for a highlighter call to
         /// return with them, or `nil` when the run colors no code.
         var colorLag: ColorLag?
+    }
+
+    /// The rows of a run that showed a height other than their document's exact height.
+    ///
+    /// A row counts only while its document's height is not an estimate.
+    private struct RowHeights: Encodable {
+        /// The frames that showed a stale row, counted once for each stale row in a frame.
+        var staleRowFrames = 0
+
+        /// The most frames in a row that one row stayed stale.
+        var longestStaleFrames = 0
+
+        /// The rows whose height differed from their document's exact height when the run ended.
+        var staleRowsAtEnd = 0
+
+        /// The rows whose document still had an estimated height when the run ended.
+        var estimatedRowsAtEnd = 0
+
+        /// The changes of a document's height that resized its row.
+        var heightChanges = 0
+
+        /// The number of frames in a row that each stale row has stayed stale, by item.
+        private var staleFrames: [Int: Int] = [:]
+
+        private enum CodingKeys: String, CodingKey {
+            case staleRowFrames, longestStaleFrames, staleRowsAtEnd, estimatedRowsAtEnd
+            case heightChanges
+        }
+
+        /// Counts a UI update that committed some stale rows.
+        ///
+        /// - Parameter staleRows: The items of the visible rows that the update committed stale.
+        mutating func countFrame(showing staleRows: Set<Int>) {
+            staleRowFrames += staleRows.count
+            var frames: [Int: Int] = [:]
+            for row in staleRows {
+                let count = (staleFrames[row] ?? 0) + 1
+                frames[row] = count
+                longestStaleFrames = max(longestStaleFrames, count)
+            }
+            staleFrames = frames
+        }
     }
 
     /// The strips that a run rendered, the strips it rendered before a surface asked for them,

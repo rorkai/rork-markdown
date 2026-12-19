@@ -49,13 +49,9 @@ package final class MarkdownSurfaceView: UIView {
             guard reply !== oldValue else {
                 return
             }
-            if let reply {
-                reply.onChange = { [weak self, weak reply] shift in
-                    guard let self, let reply, self.reply === reply else {
-                        return
-                    }
-                    replyDidChange(anchorShift: shift)
-                }
+            oldValue?.removeChangeObserver(self)
+            reply?.addChangeObserver(self) { [weak self] shift in
+                self?.replyDidChange(anchorShift: shift)
             }
             removeAllLayers()
             forgetCodeBlocks()
@@ -77,6 +73,13 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// A scroll view that adds the distance to its content offset keeps that content in place.
     package var onAnchorShift: ((CGFloat) -> Void)?
+
+    /// Whether the view sets the reply's width to its own width when it lays out.
+    ///
+    /// A view that owns its reply keeps the reply at its width. A view of a host's document
+    /// leaves the width to the host, so two views of one document at different widths never
+    /// resize it in turn.
+    package var setsReplyWidth = true
 
     /// Whether the view scrolls the enclosing scroll view after a change to the reply, so that
     /// the reader keeps seeing the same text.
@@ -406,7 +409,7 @@ package final class MarkdownSurfaceView: UIView {
     /// Lays the reply out at the view's width and draws the visible tiles.
     package override func layoutSubviews() {
         super.layoutSubviews()
-        if let reply, bounds.width > 0, reply.width != bounds.width {
+        if setsReplyWidth, let reply, bounds.width > 0, reply.width != bounds.width {
             reply.setWidth(bounds.width)
         }
         performPendingScroll()
@@ -578,6 +581,7 @@ package final class MarkdownSurfaceView: UIView {
         }
         let visible = visibleRect()
         reply.anchor = visible.minY
+        reply.anchorOwner = self
         reply.visibleHeight = visible.height
         reply.scrollEndArea = scrollEndArea(of: reply)
     }
@@ -591,6 +595,7 @@ package final class MarkdownSurfaceView: UIView {
         let shownHeights = max(0, shown.minY)..<max(0, shown.maxY)
         if reply.needsLayout(in: shownHeights) {
             reply.anchor = shown.minY
+            reply.anchorOwner = self
             reply.ensureLayout(in: shownHeights)
         }
         updateAnchor()

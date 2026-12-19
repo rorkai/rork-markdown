@@ -137,6 +137,31 @@ func zeroHeightLiveViewMeasuresAgain() async throws {
 }
 
 @MainActor
+@Test("A live view's height stays estimated while its new lines wait for the next frame")
+func liveLinesKeepHeightEstimatedUntilTheirFrame() async throws {
+    let frames = Frames()
+    let probe = RendererProbe()
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        nextFrame: { frames.schedule($0) }
+    )
+    document.layout.codeBlockRenderers = [CodeBlockRenderer(LineRenderer(probe: probe))]
+    document.update(text: "```swift\nlet a = 1", isComplete: false)
+    await document.layout.laidOut()
+    frames.run()
+    let block = try #require(document.layout.customBlocks(in: wholeReply(of: document)).first)
+    document.layout.setHeight(40, ofCustomBlock: block.id)
+    try #require(!document.layout.isHeightEstimated)
+
+    document.update(text: "```swift\nlet a = 1\nlet b = 2", isComplete: false)
+    await document.layout.laidOut()
+
+    #expect(frames.scheduled == 1)
+    #expect(document.layout.isHeightEstimated)
+}
+
+@MainActor
 @Test("Streamed lines reach a live view in one change per frame")
 func liveLinesChangeOncePerFrame() async throws {
     let frames = Frames()
