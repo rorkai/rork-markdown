@@ -12,7 +12,7 @@
 //!
 //! Every behavior of HarfRust, HarfBuzz, Core Text and TextKit 2 that this module describes is
 //! that of HarfRust 0.16.2, the HarfBuzz code that it ports, and Core Text and TextKit 2 on macOS
-//! 27.0.1, observed from 2026-12-16 to 2026-12-18, apart from the placement under a font matrix,
+//! 27.0.1, observed from 2026-12-16 to 2026-12-19, apart from the placement under a font matrix,
 //! which [`FontMatrix`] dates.
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -644,14 +644,14 @@ impl std::error::Error for Error {}
 /// before that character keeps the mark in place. When it stays in place, so are the glyphs right
 /// after a soft hyphen at or before that character, because a line that ends at the soft hyphen can
 /// draw a hyphen, which moves the mark. When a mark that moves starts a left-to-right range of a
-/// script that runs right to left, the glyphs after its cluster up to and including the first
-/// letter after a digit or regional indicator, or that digit or indicator when no letter follows,
-/// are unsafe to break and to concatenate, because a line that ends before that character shapes
-/// the cluster in the other direction. When a mark follows a character inside `range` that ends a
-/// line, after at most 255 characters that shaping hides, the glyphs whose clusters start from
-/// that line's start up to and including the mark's cluster are also [unsafe to
-/// break](ShapedGlyph::unsafe_to_break), because shaping from that line's start would move the
-/// mark. After more hidden characters, the layout leaves the mark in place, which
+/// script that runs right to left, and a digit or regional indicator comes before every letter of
+/// the range, the glyphs after its cluster up to and including the first letter, or that digit or
+/// indicator when no letter follows, are unsafe to break and to concatenate, because a line that
+/// ends before that character shapes the cluster in the other direction. When a mark follows a
+/// character inside `range` that ends a line, after at most 255 characters that shaping hides, the
+/// glyphs whose clusters start from that line's start up to and including the mark's cluster are
+/// also [unsafe to break](ShapedGlyph::unsafe_to_break), because shaping from that line's start
+/// would move the mark. After more hidden characters, the layout leaves the mark in place, which
 /// TextKit 2 still moves. When shaping folds the line's start into the cluster of the character
 /// that ends the line, breaking there splits that cluster, which needs shaping again anyway.
 ///
