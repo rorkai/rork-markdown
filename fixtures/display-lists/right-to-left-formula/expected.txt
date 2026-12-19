@@ -18,7 +18,7 @@ line top=12 height=12 baseline=22 ink=15..24 edges=9..30 text=6..11 direction=rt
   run font=1 style=1 level=2 text=8..10 x=25 advance=5
     glyph 24 cluster=0 x=0
   piece formula=123 formula-text=3..10 text=6..8 edges=9..22 height=7 depth=2 runs=3..4 rectangles=0..0 strokes=0..0
-  piece formula=123 formula-text=3..10 text=8..10 edges=25..30 height=7 depth=2 runs=4..5 rectangles=0..0 strokes=0..0
+  piece formula=123 formula-text=3..10 text=8..10 edges=22..30 height=7 depth=2 runs=4..5 rectangles=0..0 strokes=0..0
 line top=24 height=12 baseline=34 ink=27..36 edges=5..30 text=11..20 direction=rtl
   run font=1 style=1 level=2 text=17..20 x=5 advance=5
     glyph 51 cluster=0 x=0

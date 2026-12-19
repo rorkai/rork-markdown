@@ -441,13 +441,14 @@ impl Default for ParagraphStyle<'_> {
 /// An inline formula of a paragraph, which the math module typeset and the paragraph's lines hold
 /// as the formula's pieces.
 ///
-/// A line can break between two pieces, after a bin or rel atom, as
-/// [`FormulaLayout::pieces`] tells. The line breaks before the formula rather than inside it
-/// unless the formula is wider than a line that starts with it. The space between two pieces
-/// drops out where a line breaks between them, as TeX discards glue after a break. Each line grows
-/// to the height and depth of its pieces, rounded up to whole points. A piece wider than its line
-/// takes a line of its own, which starts at the left edge of the line's box in either direction,
-/// and scrolls sideways there, so the line's content edges stay inside its box.
+/// A line can break between two pieces, after a bin or rel atom, as [`FormulaLayout::pieces`]
+/// tells. The line breaks before the formula rather than inside it unless the formula is wider
+/// than a line that starts with it. The space between two pieces drops out where a line breaks
+/// between them, as TeX discards glue after a break, and belongs to the box of the piece after it
+/// where they share a line, so the formula's boxes leave no gap there. Each line grows to the
+/// height and depth of its pieces, rounded up to whole points. A piece wider than its line takes a
+/// line of its own, which starts at the left edge of the line's box in either direction, and
+/// scrolls sideways there, so the line's content edges stay inside its box.
 #[derive(Clone, Debug)]
 pub struct InlineFormula<'a> {
     /// The formula's bytes in the text, which start with U+2066 and end after U+2069, or at the
@@ -872,7 +873,7 @@ impl Typesetter {
         self.formula_breaks.clear();
         for index in 0..self.formulas.held.len() {
             let formula = &self.formulas.held[index];
-            if formula.width > self.frame(text, formula.range.start).width {
+            if !fits_width(formula.width, self.frame(text, formula.range.start).width) {
                 let pieces = &self.formulas.pieces[formula.pieces.clone()];
                 let starts = pieces.iter().skip(1).map(|piece| piece.range.start);
                 self.formula_breaks.extend(starts);
@@ -4304,7 +4305,7 @@ impl Typesetter {
                 identity: input.identity,
                 formula_text: held.utf16.clone(),
                 range: piece.range.clone(),
-                left,
+                left: pen,
                 right: left + piece.width,
                 height: piece.height,
                 depth: piece.depth,
@@ -5753,17 +5754,20 @@ fn write_run(
         covered.start.max(run.range.start)..covered.end.min(run.range.end)
     };
     let (text_start, text_end) = (units(range.start), units(range.end));
-    let x = narrow(line.origin + first.pen);
-    let advance = if run.formula {
+    let (left, advance) = if run.formula {
+        let pens = glyphs.iter().map(|glyph| glyph.pen);
+        let left = pens.fold(first.pen, f64::min);
         let right = glyphs
             .iter()
             .map(|glyph| glyph.pen + glyph.advance)
-            .fold(first.pen, f64::max);
-        narrow(right - first.pen)
+            .fold(left, f64::max);
+        (left, narrow(right - left))
     } else {
-        narrow(glyphs.iter().map(|glyph| glyph.advance).sum())
+        let advance = narrow(glyphs.iter().map(|glyph| glyph.advance).sum());
+        (first.pen, advance)
     };
-    let position = |glyph: &StagedGlyph| narrow(glyph.pen - first.pen) + glyph.x_offset;
+    let x = narrow(line.origin + left);
+    let position = |glyph: &StagedGlyph| narrow(glyph.pen - left) + glyph.x_offset;
     let finite = |glyph: &StagedGlyph| {
         let position = position(glyph);
         position.is_finite()
@@ -5792,7 +5796,7 @@ fn write_run(
             x: position(glyph),
         });
         if keeps_pen_positions {
-            group.pen_positions.push(narrow(glyph.pen - first.pen));
+            group.pen_positions.push(narrow(glyph.pen - left));
         }
         if has_vertical_offsets {
             group.vertical_offsets.push(-glyph.y_offset);

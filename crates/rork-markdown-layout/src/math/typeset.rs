@@ -505,9 +505,10 @@ impl Typesetter<'_> {
             };
             let at = part.glyphs.start;
             let start = part.source_start;
+            let last_right = last.left.map_or(last.right, |left| last.right.max(left));
             let splits = highest_before[at] <= start
                 && start <= lowest_after[at]
-                && part.left.unwrap_or(part.right) >= last.right
+                && part.left.unwrap_or(part.right) >= last_right
                 && self.is_between_graphemes(&(start..start))?;
             if splits {
                 checked.push(part);

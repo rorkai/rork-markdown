@@ -1434,6 +1434,7 @@ fn inline_formulas_break_after_bin_and_rel_atoms() -> Result<(), String> {
         ("a=\u{20D2}b", Mode::Inline, &[0]),
         ("x+\\kern-3em y", Mode::Inline, &[0]),
         ("x+\\kern-0.1em y", Mode::Inline, &[0, 2]),
+        ("x+y\\kern-3em +z", Mode::Inline, &[0, 2]),
     ] {
         let formula = Formula::parse(tex, mode).map_err(|error| error.to_string())?;
         let layout = fonts
