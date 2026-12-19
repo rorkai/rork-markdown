@@ -8,9 +8,9 @@
 //!
 //! A paragraph can hold formulas, which the core reads from its text and typesets with a math
 //! font of the state. A formula that cannot be typeset, such as one past a limit of
-//! `docs/Math.md` or one with `\tag`, lays out its text as the rest of the paragraph does, so
-//! its TeX shows. The display list names those formulas, so that the host can keep a streaming
-//! formula as its source for the rest of the reply.
+//! `docs/Math.md` or one with a `\tag` on a row of an alignment, lays out its text as the rest of
+//! the paragraph does, so its TeX shows. The display list names those formulas, so that the host
+//! can keep a streaming formula as its source for the rest of the reply.
 
 pub(crate) mod formulas;
 
@@ -857,11 +857,11 @@ pub unsafe extern "C" fn rmd_font_state_free(state: Option<&mut *mut RmdFontStat
 /// take the color role that `formulas` names. A formula that cannot be typeset lays out its text
 /// as the rest of the paragraph does, so its TeX shows in the style of its runs. That holds for a
 /// formula past a limit of `docs/Math.md`, one that holds something that the core does not
-/// typeset yet, such as `\tag`, and one whose glyphs need a font at a point size that
-/// `sized_font` does not give. A formula whose `shows_source` is set lays out as its text too,
-/// without the core parsing it, looking up its box or typesetting it. A display formula that shows
-/// its TeX lays out as a code block does, at an infinite width without the style's tail indent,
-/// and its display list has that width.
+/// typeset yet, such as a `\tag` on a row of an alignment, and one whose glyphs need a font at a
+/// point size that `sized_font` does not give. A formula whose `shows_source` is set lays out as
+/// its text too, without the core parsing it, looking up its box or typesetting it. A display
+/// formula that shows its TeX lays out as a code block does, at an infinite width without the
+/// style's tail indent, and its display list has that width.
 /// `rmd_display_list_formulas_shown_as_source` names the formulas that show their TeX.
 ///
 /// On `RMD_OK`, `*out_display_list` holds a display list that the caller owns and frees with

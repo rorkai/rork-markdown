@@ -1037,6 +1037,44 @@ fn a_glyph_whose_image_core_text_cannot_draw_takes_the_ink_of_its_outline() -> R
 }
 
 #[test]
+fn a_tag_sets_in_the_regular_text_font_after_the_formula() -> Result<(), String> {
+    let fonts = fonts()?;
+    let cases = [
+        ("x \\tag{1}", 3, 2..9),
+        ("x \\tag{ 1 }", 3, 2..11),
+        ("x \\tag*{1}", 1, 2..10),
+        ("\\int_0^1 x \\tag{1}", 3, 11..18),
+    ];
+    for (tex, glyphs, source) in cases {
+        let formula = Formula::parse(tex, Mode::Display).map_err(|error| error.to_string())?;
+        let layout = fonts
+            .lay_out(&formula, POINT_SIZE)
+            .map_err(|error| error.to_string())?;
+        let tag = layout.tag.clone().ok_or(format!("{tex} has no tag"))?;
+        let set = &layout.glyphs[tag.glyphs.clone()];
+        let regular = set
+            .iter()
+            .all(|glyph| glyph.font == GlyphFont::Text(0) && glyph.source == source);
+        let follows = layout.pieces.first().map(|piece| piece.glyphs.end);
+        let reach = layout.depth + tag.height;
+        let shifted = if reach <= 1200.0 {
+            1200.0
+        } else {
+            reach + 100.0
+        };
+        if set.len() != glyphs
+            || !regular
+            || follows != Some(tag.glyphs.start)
+            || (tag.separation - 500.0).abs() > 0.01
+            || (tag.shifted_baseline - shifted).abs() > 0.01
+        {
+            return Err(format!("{tex} gives {layout:?}"));
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn every_prefix_of_the_math_corpus_lays_out_or_is_unsupported() -> Result<(), String> {
     let fonts = fonts()?;
     for line in read("../rork-markdown-math/tests/corpus.txt")?

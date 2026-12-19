@@ -4,7 +4,7 @@
 use std::mem;
 use std::ops::Range;
 
-use rork_markdown_math::{Mode, Style, Text, TextRun, Variant};
+use rork_markdown_math::{Mode, Style, Tag, Text, TextRun, Variant};
 
 use super::{MathStyle, Typesetter};
 use crate::display_list::LineGroupContents;
@@ -59,6 +59,39 @@ impl Typesetter<'_> {
         let scale = self.text_scale(style.size());
         row.append(self.paragraph(&characters, &mut runs, source, scale)?);
         Ok(row)
+    }
+
+    /// Typesets the tag of a display formula as text in text style, in parentheses unless it comes
+    /// from `\tag*`, as amsmath sets `\tag` in `\normalfont`. Spaces at the edges of a tag in
+    /// parentheses drop out, as amsmath's `\tagform@` ignores them, and `\tag*` keeps its text as
+    /// it is.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::text_atom`].
+    pub(super) fn tag(&mut self, tag: &Tag) -> Result<MathBox, Error> {
+        let parenthesis = |character: &str| TextRun::Characters {
+            text: character.to_owned(),
+            variant: Variant::Normal,
+        };
+        let mut runs = Vec::with_capacity(tag.text.runs.len() + 2);
+        runs.extend(tag.text.runs.iter().cloned());
+        if tag.parenthesized {
+            if let Some(TextRun::Characters { text, .. }) = runs.first_mut() {
+                *text = text.trim_start_matches(' ').to_owned();
+            }
+            if let Some(TextRun::Characters { text, .. }) = runs.last_mut() {
+                *text = text.trim_end_matches(' ').to_owned();
+            }
+            runs.retain(|run| !matches!(run, TextRun::Characters { text, .. } if text.is_empty()));
+            runs.insert(0, parenthesis("("));
+            runs.push(parenthesis(")"));
+        }
+        let style = MathStyle {
+            style: Style::Text,
+            cramped: false,
+        };
+        self.text_atom(&Text { runs }, &tag.range, style)
     }
 
     /// Typesets `text`, whose characters the math font has no glyphs for, in the regular text
