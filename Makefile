@@ -22,6 +22,7 @@ XTASK_MANIFEST ?= Cargo.toml
 XTASK = $(CARGO) run --quiet --locked --manifest-path "$(XTASK_MANIFEST)" --package xtask --
 CBINDGEN ?= mise exec -- cbindgen
 GRADLE := mise exec -- android/gradlew --project-dir android
+ANDROID_AAR := android/rork-markdown/build/outputs/aar/rork-markdown-release.aar
 TYPOS := mise exec -- typos
 FFI_CRATE := rork-markdown-ffi
 HEADER := crates/$(FFI_CRATE)/include/rork_markdown.h
@@ -354,5 +355,6 @@ check-link: check-link-build
 
 check-android:
 	$(GRADLE) build
+	scripts/check-build-paths.sh $(ANDROID_AAR)
 
 check: lint check-rust test-layout-release check-header-import check-panics check-android test-check-swift test check-abi check-link docs
