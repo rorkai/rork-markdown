@@ -2016,9 +2016,8 @@ package final class MarkdownSurfaceView: UIView {
         var runs: [GlyphRun] = []
         var rectangles: [TextRectangle] = []
         for (unit, lines, offset) in plan.units {
-            for var run in unit.layout.glyphRuns(lines: lines) {
-                run.positions = run.positions.map { CGPoint(x: $0.x, y: $0.y + offset) }
-                runs.append(run)
+            for run in unit.layout.glyphRuns(lines: lines) {
+                runs.append(run.offsetBy(dx: 0, dy: offset))
             }
             for var rectangle in unit.layout.rectangles(lines: lines) {
                 rectangle.frame = rectangle.frame.offsetBy(dx: 0, dy: offset)
@@ -2469,7 +2468,6 @@ package final class MarkdownSurfaceView: UIView {
                 codeOffsets[placed.id] = card.configure(
                     placed,
                     frame: frame,
-                    style: reply.style,
                     contentOffset: codeOffsets[placed.id] ?? 0,
                     traits: traitCollection
                 )
@@ -2564,7 +2562,6 @@ package final class MarkdownSurfaceView: UIView {
             card.configure(
                 block,
                 frame: block.frame,
-                style: reply.style,
                 contentOffset: 0,
                 traits: traitCollection
             )
@@ -2883,7 +2880,7 @@ package final class MarkdownSurfaceView: UIView {
         for unit in reply.allUnits() {
             appendCustomBlocks(above: unit.top)
             if let id = unit.codeBlock, id != lastCodeBlock, let card = cards[id] {
-                elements.append(contentsOf: makeHeaderElements(of: card, style: reply.style))
+                elements.append(contentsOf: makeHeaderElements(of: card))
             }
             lastCodeBlock = unit.codeBlock
             let text = unit.layout.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2937,8 +2934,8 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Returns the VoiceOver elements of the row at the top of a code block, which are the
     /// language's name and the copy button.
-    private func makeHeaderElements(of card: PlacedCodeBlock, style: LayoutStyle) -> [Any] {
-        guard let frames = CodeBlockView.headerFrames(width: card.frame.width, style: style)
+    private func makeHeaderElements(of card: PlacedCodeBlock) -> [Any] {
+        guard let frames = CodeBlockView.headerFrames(width: card.frame.width, style: card.style)
         else {
             return []
         }

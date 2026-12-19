@@ -189,3 +189,58 @@ func lineRectsCoverEveryLine() throws {
     #expect(rects.count == lineCount)
     #expect(zip(rects, rects.dropFirst()).allSatisfy { $0.minY < $1.minY })
 }
+
+@Test("A formula typesets in the system's math font, with its script in a smaller instance")
+func formulaTypesetsInTheMathFontAtItsScriptSize() throws {
+    let state = try CoreFontState()
+    let math = CTFontCreateWithName("STIXTwoMath-Regular" as CFString, 19, nil)
+    try #require(CTFontCopyPostScriptName(math) as String == "STIXTwoMath-Regular")
+    let textFont = try state.add(UIFont.systemFont(ofSize: 17))
+    let mathFont = try state.add(math)
+    let before = "Then "
+    let formula = "\u{2066}x^2\u{2069}"
+    let paragraph = before + formula + " grows."
+    let start = before.utf8.count
+    let displayList = try state.displayList(
+        for: paragraph,
+        runs: [
+            CoreFontState.StyleRun(
+                range: 0..<paragraph.utf8.count,
+                fontInstance: textFont,
+                textStyle: 0
+            )
+        ],
+        style: CoreFontState.ParagraphStyle(width: 300),
+        formulas: CoreFontState.Formulas(
+            formulas: [
+                CoreFontState.Formula(
+                    range: start..<start + formula.utf8.count,
+                    identity: 5,
+                    isClosed: true,
+                    isDisplay: false
+                )
+            ],
+            mathFont: mathFont,
+            textFonts: CoreFontState.FormulaTextFonts(
+                regular: textFont,
+                bold: textFont,
+                italic: textFont,
+                boldItalic: textFont,
+                sansSerif: textFont,
+                monospace: textFont
+            ),
+            textStyle: 1,
+            errorTextStyle: 2,
+            ruleColorRole: 0
+        )
+    )
+    #expect(try displayList.formulasShownAsSource().isEmpty)
+    let group = try #require(displayList.lineGroups.first)
+    #expect(group.formulaPieceCount == 1)
+    let sizes = (0..<group.runCount).compactMap { index in
+        state.font(at: group.run(at: index).fontInstance).map(CTFontGetSize)
+    }
+    #expect(sizes.contains(17))
+    #expect(sizes.contains(19))
+    #expect(sizes.contains { $0 > 12 && $0 < 15 })
+}
