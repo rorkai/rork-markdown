@@ -378,6 +378,40 @@ impl Model {
             .then_some(index)
     }
 
+    /// Returns the last character that the segments of the innermost open record show before the
+    /// byte `end` of the source, when the segment that shows it ends after the byte `from`.
+    ///
+    /// A segment that starts at or after `end` is one that the inline scanner shows ahead of the
+    /// cursor while a construct waits, so it is skipped.
+    pub fn character_before(&self, source: &Source, from: usize, end: usize) -> Option<char> {
+        let block = self.document.blocks.last()?;
+        let parent = *self.path.last()?;
+        let (from_units, end_units) = (at(source, from), at(source, end));
+        let segment = block.records[parent + 1..].iter().rev().find(|record| {
+            record.start < end_units
+                && matches!(record.kind, RecordKind::Text | RecordKind::Replaced)
+        })?;
+        if segment.end <= from_units {
+            return None;
+        }
+        if segment.kind == RecordKind::Replaced {
+            return self
+                .document
+                .strings
+                .get(segment.values[0])?
+                .chars()
+                .next_back();
+        }
+        let text = source.text();
+        let (mut byte, mut units) = (end, end_units);
+        while units > segment.end && byte > from {
+            let character = text[..byte].chars().next_back()?;
+            byte -= character.len_utf8();
+            units -= count(character.len_utf16());
+        }
+        text[from..byte].chars().next_back()
+    }
+
     /// Moves the end of a segment in the last block, and the ends of the open records that hold
     /// it.
     pub fn set_end(&mut self, index: usize, end: u32) {

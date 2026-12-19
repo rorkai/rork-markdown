@@ -104,7 +104,7 @@ GitHub and GitLab render fenced code blocks with the info string `math` as displ
 
 A single `$` opens an inline formula only when all of these hold.
 
-- A character other than whitespace follows the opening `$`, and no ASCII letter or digit comes right before it. Neither does a character whose Grapheme_Cluster_Break is Prepend, such as U+0600 ARABIC NUMBER SIGN, because UAX #29 joins it to the `$` after it in one grapheme cluster.
+- A character other than whitespace follows the opening `$`, and no ASCII letter or digit comes right before it. Nor does the rendered text show a character whose Grapheme_Cluster_Break is Prepend, such as U+0600 ARABIC NUMBER SIGN, right before it, because UAX #29 joins it to the `$` after it in one grapheme cluster. That covers a character that a character reference such as `&#x600;` shows, and one at the end of a code span or of emphasis, whose closing delimiters show nothing.
 - A character other than whitespace comes right before the closing `$`. None of an ASCII letter or digit, `_`, `{`, `(`, `@` or `#` follows it, and neither does a period followed by a digit.
 - Both lie on the same line.
 - Neither `$` is part of a longer run of dollar signs, and no backslash escapes either one.

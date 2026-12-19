@@ -1,12 +1,13 @@
 //! Inline formulas, which open with a single `$` or with `\(`.
 //!
 //! A formula's content is opaque, as a code span's is, so a backslash only pairs with the byte
-//! after it. A single `$` opens only before a character other than whitespace and `$`, and after
-//! none of an ASCII letter, an ASCII digit, `$` and a Prepend character. It closes at the first
-//! `$` of its line that no backslash escapes, unless whitespace comes right before that `$` or a
-//! byte comes after it that a closing `$` may not have after it. The opening `$` then shows as
-//! text, and the cursor reads the bytes after it again. `\(` opens at once and closes at the
-//! first `\)`, or shows as an escaped parenthesis once its content ends without one.
+//! after it. A single `$` opens only before a character other than whitespace and `$`, after none
+//! of an ASCII letter, an ASCII digit and `$`, and where the rendered text shows no Prepend
+//! character right before it, which would join the `$` into its grapheme cluster. It closes at
+//! the first `$` of its line that no backslash escapes, unless whitespace comes right before that
+//! `$` or a byte comes after it that a closing `$` may not have after it. The opening `$` then
+//! shows as text, and the cursor reads the bytes after it again. `\(` opens at once and closes at
+//! the first `\)`, or shows as an escaped parenthesis once its content ends without one.
 //!
 //! While a single `$` waits, its record shows its source and carries the waiting flag, until
 //! [`WAIT_LIMIT`] code units have arrived after it. The text after it then shows as it is, and a
@@ -53,25 +54,27 @@ pub(super) enum Shown {
 }
 
 impl Inlines {
-    /// Reads a `$` at the cursor, or a backslash that may open a formula with `\(`.
-    pub(super) fn begin_formula(&mut self, source: &Source) -> Outcome {
-        let text = source.text();
-        let bytes = text.as_bytes();
-        if bytes[self.cursor] == b'\\' {
-            return if self.cursor + 1 < self.limit() && bytes[self.cursor + 1] == b'(' {
-                let at = At::on_cursor_line(self.cursor + 2);
-                self.parenthesis(source, Formula::new(Opener::Parenthesis, at))
-            } else {
-                self.backslash(bytes)
-            };
+    /// Reads a backslash at the cursor that may open a formula with `\(`.
+    pub(super) fn begin_parenthesis(&mut self, source: &Source) -> Outcome {
+        let bytes = source.text().as_bytes();
+        if self.cursor + 1 < self.limit() && bytes[self.cursor + 1] == b'(' {
+            let at = At::on_cursor_line(self.cursor + 2);
+            self.parenthesis(source, Formula::new(Opener::Parenthesis, at))
+        } else {
+            self.backslash(bytes)
         }
+    }
+
+    /// Reads a `$` at the cursor.
+    pub(super) fn begin_dollar(&mut self, source: &Source, model: &Model) -> Outcome {
         let first = self.line_first();
-        let joined = text[first..self.cursor]
+        let joined = source.text()[first..self.cursor]
             .chars()
             .next_back()
-            .is_some_and(|before| {
-                before.is_ascii_alphanumeric() || before == '$' || characters::is_prepend(before)
-            });
+            .is_some_and(|before| before.is_ascii_alphanumeric() || before == '$')
+            || model
+                .character_before(source, first, self.cursor)
+                .is_some_and(characters::is_prepend);
         if joined {
             return Outcome::Act(Act::Text(self.cursor + 1));
         }
