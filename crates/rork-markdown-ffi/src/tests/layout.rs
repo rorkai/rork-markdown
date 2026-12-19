@@ -1215,9 +1215,15 @@ fn a_geometry_query_with_an_invalid_argument_empties_its_outputs() {
                 0,
                 None,
             ),
+            rmd_display_list_formulas_shown_as_source(
+                display_list.as_ref(),
+                ptr::null_mut(),
+                0,
+                None,
+            ),
         ]
     };
-    assert_eq!(statuses, [RMD_INVALID_ARGUMENT; 4]);
+    assert_eq!(statuses, [RMD_INVALID_ARGUMENT; 5]);
     // SAFETY: `rmd_display_list_selection_rects` writes `*out_count` before anything else.
     assert_eq!(unsafe { count.assume_init() }, 0);
     take_line_groups(display_list);
@@ -1483,6 +1489,30 @@ fn an_injected_panic_in_a_layout_export_empties_its_outputs_and_frees_what_it_in
         line_rects(display_list, 0..3, EVERYWHERE)
     });
     assert_eq!(outcome, (RMD_PANIC, Vec::new()));
+    let mut identities = [u32::MAX];
+    let mut shown_as_source = |count: &mut MaybeUninit<usize>| {
+        // SAFETY: The display list came from `rmd_display_list_create` and has not been freed,
+        // and `identities` holds one writable value.
+        unsafe {
+            rmd_display_list_formulas_shown_as_source(
+                display_list.as_ref(),
+                identities.as_mut_ptr(),
+                identities.len(),
+                Some(count),
+            )
+        }
+    };
+    count = MaybeUninit::new(usize::MAX);
+    let status = inject(Function::DisplayListFormulasShownAsSource, || {
+        shown_as_source(&mut count)
+    });
+    // SAFETY: `rmd_display_list_formulas_shown_as_source` writes `*out_count` before anything
+    // else.
+    assert_eq!((status, unsafe { count.assume_init() }), (RMD_PANIC, 0));
+    count = MaybeUninit::new(usize::MAX);
+    let status = shown_as_source(&mut count);
+    // SAFETY: As above.
+    assert_eq!((status, unsafe { count.assume_init() }), (RMD_OK, 0));
     // SAFETY: The display list came from `rmd_display_list_create`, and nothing reads its bytes.
     let status = inject(Function::DisplayListFree, || unsafe {
         rmd_display_list_free(Some(&mut display_list))

@@ -93,7 +93,16 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
         sized?.pointee = font
         return pointSize > 0
     }
-    let formulaList = [RmdFormula(start: 0, end: 0, identity: 0, closed: true, display: false)]
+    let formulaList = [
+        RmdFormula(
+            start: 0,
+            end: 0,
+            identity: 0,
+            closed: true,
+            display: false,
+            shows_source: false
+        )
+    ]
     let textFonts = RmdTextFonts(
         regular: 0,
         bold: 0,
@@ -132,6 +141,8 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
             var selectionRects = [RmdSelectionRect](repeating: RmdSelectionRect(), count: 4)
             var lineRects = [RmdRect](repeating: RmdRect(), count: 4)
             var rectCount = 0
+            var identities = [UInt32](repeating: 0, count: 4)
+            var identityCount = 0
             var formulas = RmdFormulas(
                 formulas: formulaList.baseAddress,
                 formula_count: formulaList.count,
@@ -191,6 +202,12 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
                     &lineRects,
                     lineRects.count,
                     &rectCount
+                ),
+                rmd_display_list_formulas_shown_as_source(
+                    displayList,
+                    &identities,
+                    identities.count,
+                    &identityCount
                 ),
                 rmd_display_list_free(&displayList),
                 rmd_font_state_free(&state),

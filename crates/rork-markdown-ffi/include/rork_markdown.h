@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 8u
+#define RMD_ABI_VERSION 9u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -405,6 +405,12 @@ typedef struct {
    * than an inline formula between U+2066 and U+2069.
    */
   bool display;
+  /**
+   * Whether the formula lays out as its source without the core reading it, which a host asks
+   * for an open formula that `rmd_display_list_formulas_shown_as_source` named earlier in its
+   * parser's generation, so that the formula never turns from its source into its box.
+   */
+  bool shows_source;
 } RmdFormula;
 
 /**
@@ -1176,8 +1182,11 @@ RmdStatus rmd_font_state_free(RmdFontState **state);
  * as the rest of the paragraph does, so its TeX shows in the style of its runs. That holds for a
  * formula past a limit of `docs/Math.md`, one that holds something that the core does not
  * typeset yet, such as `\tag`, and one whose glyphs need a font at a point size that
- * `sized_font` does not give. A display formula that shows its TeX lays out as a code block does,
- * at an infinite width without the style's tail indent, and its display list has that width.
+ * `sized_font` does not give. A formula whose `shows_source` is set lays out as its text too,
+ * without the core parsing it, looking up its box or typesetting it. A display formula that shows
+ * its TeX lays out as a code block does, at an infinite width without the style's tail indent,
+ * and its display list has that width.
+ * `rmd_display_list_formulas_shown_as_source` names the formulas that show their TeX.
  *
  * On `RMD_OK`, `*out_display_list` holds a display list that the caller owns and frees with
  * `rmd_display_list_free`. The call borrows `state`, `text`, `runs`, `formulas` and `style` only
@@ -1401,6 +1410,37 @@ RmdStatus rmd_display_list_line_rects(const RmdDisplayList *display_list,
                                       RmdRect *out_rects,
                                       size_t capacity,
                                       size_t *out_count);
+
+/**
+ * Returns the identities of the formulas that a display list lays out as their source, in the
+ * order of the text.
+ *
+ * A formula shows its source when the core cannot typeset it or its `shows_source` is set, as
+ * `rmd_display_list_create` describes. A formula that has opened with no content yet typesets, so
+ * it is never named for being empty. `docs/Math.md` asks that a formula past a limit while it
+ * streams stay as its source for the rest of its parser's generation, so a host that finds an
+ * open formula here sets `shows_source` on it in each later layout of that generation.
+ *
+ * The call writes at most `capacity` identities to `out_identities` and sets `*out_count` to the
+ * number of formulas that show their source, which can exceed `capacity`. A caller whose array
+ * was too small calls again with a larger one. `out_identities` may be null when `capacity` is 0.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` when `display_list` or `out_count` is null, and when
+ * `out_identities` is null with a nonzero capacity. It borrows `display_list` only while it runs.
+ * A panic leaves `*out_count` at 0.
+ *
+ * # Safety
+ *
+ * `display_list` is null or a display list from `rmd_display_list_create` that is not being
+ * freed. `out_identities` points to `capacity` writable `uint32_t` values unless `capacity` is 0,
+ * and they may be uninitialized. `out_count` is null or points to aligned storage for a `size_t`,
+ * which may be uninitialized. The outputs do not overlap, and nothing else reads or writes them
+ * during the call.
+ */
+RmdStatus rmd_display_list_formulas_shown_as_source(const RmdDisplayList *display_list,
+                                                    uint32_t *out_identities,
+                                                    size_t capacity,
+                                                    size_t *out_count);
 
 /**
  * Frees a display list and sets the caller's pointer to null.
