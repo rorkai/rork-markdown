@@ -41,21 +41,25 @@ enum BenchmarkDocuments {
     /// The number of sections in ``markers(longSection:sections:)``.
     static let markerSections = 120
 
+    /// The number of blocks in each section of ``markers(longSection:sections:)``.
+    static let markerSectionBlocks = 5
+
     /// Returns a reply of marked sections that a screen recording checks frame by frame.
     ///
     /// Each section starts with a paragraph that names it, such as "Section 3.", and holds a red
     /// square emoji inside a left-to-right isolate, which keeps it in tiles, right above a block in
     /// the link color, which strips draw.
     /// If tiles and strips show different layouts in a frame, the two marks move apart, or one
-    /// shows without the other. The reply opens with a row of blocks in the text color above a
-    /// code block, so a recording also shows whether the strips and the code card switch to dark
-    /// mode together.
+    /// shows without the other. A code block follows with a green square emoji as its code, so
+    /// a recording also shows whether the code card and its code move with the text. The reply
+    /// opens with a row of blocks in the text color above a code block, so a recording also
+    /// shows whether the strips and the code card switch to dark mode together.
     ///
     /// - Parameters:
     ///   - longSection: The section whose first paragraph holds three sentences instead of one,
     ///     or `nil` for none.
     ///   - sections: The number of sections.
-    /// - Returns: The reply. The first paragraph of section `k` is block `4 + 4k`.
+    /// - Returns: The reply. The first paragraph of section `k` is block `4 + 5k`.
     static func markers(longSection: Int? = nil, sections: Int = markerSections) -> TestDocument {
         var blocks: [TestBlock] = [
             .paragraph([.text(String(repeating: "\u{2588}", count: 12))]),
@@ -68,6 +72,7 @@ enum BenchmarkDocuments {
                 .paragraph([.text("Section \(section). " + sentences.joined(separator: " "))]),
                 .paragraph([.text("\u{2066}\u{1F7E5}\u{2069}")]),
                 .paragraph([.link("https://example.com/\(section)", [.text("\u{2588}")])]),
+                .code(info: "swift", lines: ["\u{1F7E9}"]),
                 .paragraph([.text(sentence(section + 3))]),
             ]
         }

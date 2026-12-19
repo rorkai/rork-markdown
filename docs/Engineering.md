@@ -134,7 +134,7 @@ The core parser also has absolute budgets on the shared documents in `fixtures/d
 - A 318 KB reply parses in at most 10 ms when it arrives in one append.
 - The core adds at most 800 KB to a stripped app.
 
-`make benchmark-core` checks the first three and fails when a document goes over one. For now it runs only on the Mac that builds it, because the platforms cannot call the core yet. A Mac is faster than a phone, so a result there shows how much room the core has, not that a phone stays within the budget.
+`make benchmark-core` checks the first three on the machine that builds it and fails when a document goes over one. The benchmark app's `core-appends` scenario checks them on an iPhone through the C ABI, as [Testing.md](Testing.md#benchmarks) describes. On an iPhone 17 Pro with iOS 27.0.1, every document kept every budget with math off and on in three launches (2026-12-19). The slowest was `mixed` with math on, at 1.3 µs per append at the median, 3.8 µs at the 99th percentile and 5.3 ms in one append. The link map of that build puts the core at 2,477,459 bytes of the app, of which 548,716 lie within reach of the parser's functions, as [Testing.md](Testing.md#binary-size) describes.
 
 A pull request that claims a speedup or touches code that runs for every streamed update shows before and after numbers, measured as [Testing.md](Testing.md#benchmarks) describes.
 

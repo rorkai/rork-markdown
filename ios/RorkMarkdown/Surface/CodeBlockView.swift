@@ -123,9 +123,8 @@ final class CodeBlockView: UIView, UIScrollViewDelegate {
     /// Places the card and its code.
     ///
     /// - Parameters:
-    ///   - block: The code block.
+    ///   - block: The code block, whose style the card takes.
     ///   - frame: The card's frame in the surface's coordinates, on whole pixels.
-    ///   - style: The style of the reply.
     ///   - contentOffset: The horizontal content offset to show, which the view keeps inside the
     ///     code's width.
     ///   - traits: The traits that the card's colors resolve with.
@@ -134,10 +133,10 @@ final class CodeBlockView: UIView, UIScrollViewDelegate {
     func configure(
         _ block: PlacedCodeBlock,
         frame: CGRect,
-        style: LayoutStyle,
         contentOffset: CGFloat,
         traits: UITraitCollection
     ) -> CGFloat {
+        let style = block.style
         isConfiguring = true
         defer { isConfiguring = false }
         if self.frame != frame {
