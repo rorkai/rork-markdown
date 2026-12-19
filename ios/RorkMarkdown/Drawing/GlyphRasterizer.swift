@@ -205,14 +205,25 @@ package enum GlyphRasterizer {
     /// text color.
     ///
     /// A glyph counts as a color image if its font has color glyphs and no outline for it, which
-    /// is how Apple Color Emoji stores its images. A color font can hold outlines too. Apple Color
-    /// Emoji draws a lone regional indicator, such as the first half of a flag that is still
-    /// streaming in, as an outline. This method does not read color layers in a `COLR` table, so
-    /// a glyph with such layers rasterizes as its outline. Of the fonts that iOS 26.5 ships for
-    /// text, only Apple Color Emoji has color glyphs (simulator, 2026-12-15).
+    /// is how Apple Color Emoji stores its images, and its bounds have an area. A color font can
+    /// hold outlines too. Apple Color Emoji draws a lone regional indicator, such as the first
+    /// half of a flag that is still streaming in, as an outline. The tag characters of a flag
+    /// that is still streaming in have glyphs with neither an outline nor an area (iOS 27.2
+    /// simulator, 2026-12-19). They draw nothing, and as outline glyphs their empty bitmaps do
+    /// not depend on where their line starts. This method does not read color layers in a `COLR`
+    /// table, so a glyph with such layers rasterizes as its outline. Of the fonts that iOS 26.5
+    /// ships for text, only Apple Color Emoji has color glyphs (simulator, 2026-12-15).
     package static func isColorGlyph(_ glyph: CGGlyph, in font: CTFont) -> Bool {
-        CTFontGetSymbolicTraits(font).contains(.traitColorGlyphs)
-            && CTFontCreatePathForGlyph(font, glyph, nil) == nil
+        guard
+            CTFontGetSymbolicTraits(font).contains(.traitColorGlyphs),
+            CTFontCreatePathForGlyph(font, glyph, nil) == nil
+        else {
+            return false
+        }
+        var glyph = glyph
+        var bounds = CGRect.zero
+        CTFontGetBoundingRectsForGlyphs(font, .horizontal, &glyph, &bounds, 1)
+        return !bounds.isEmpty
     }
 
     /// Returns the number of horizontal subpixel positions that Core Graphics draws a font's
@@ -253,8 +264,8 @@ package enum GlyphRasterizer {
     ///     ``numberOfSubpixelPositions(for:scale:)``.
     /// - Returns: The index of the position, from 0 up to `numberOfPositions - 1`. The positions
     /// divide a pixel into equal parts, and the glyph moves left to the start of its part. It is 0
-    /// if `x` is infinite or not a number, where ``GlyphMetrics/originPixel(forGlyphAt:scale:)``
-    /// returns `nil`.
+    /// if `x` is infinite or not a number, where
+    /// ``GlyphMetrics/originPixel(forGlyphAt:lineOrigin:scale:)`` returns `nil`.
     package static func subpixelPosition(forOriginAt x: CGFloat, numberOfPositions: Int) -> UInt8 {
         guard x.isFinite else {
             return 0

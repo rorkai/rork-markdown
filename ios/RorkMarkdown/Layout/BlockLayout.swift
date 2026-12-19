@@ -1005,9 +1005,12 @@ package final class BlockLayout {
         contentStorage.attributedString.map { Self.hasRightToLeftCharacters($0.string) } ?? true
     }
 
-    /// Whether the text holds a character that defaults to emoji, the emoji presentation selector
-    /// U+FE0F, the keycap mark U+20E3 or a tag character, which can each make Core Text pick a
-    /// font with color glyphs.
+    /// Whether the text holds a character outside ASCII that Unicode marks as emoji, the emoji
+    /// presentation selector U+FE0F, the keycap mark U+20E3 or a tag character.
+    ///
+    /// Core Text can pick a font with color glyphs for each of them, also for a character that is
+    /// text by default, such as U+2640 before a zero-width joiner. The digits, `#` and `*` that
+    /// Unicode also marks as emoji take such a font only before U+FE0F or U+20E3.
     private var hasEmojiCharacters: Bool {
         guard let string = contentStorage.attributedString?.string else {
             return true
@@ -1017,7 +1020,7 @@ package final class BlockLayout {
             case 0xFE0F, 0x20E3, 0xE0020...0xE007F:
                 true
             default:
-                scalar.properties.isEmojiPresentation
+                scalar.value > 0x7F && scalar.properties.isEmoji
             }
         }
     }

@@ -135,6 +135,7 @@ func blocksThatRunsCannotDrawFallBack() throws {
         ("two regional indicators that form no flag", "Pair \u{1F1E6}\u{1F1E6} next"),
         ("digit with a variation selector and no keycap mark", "Step 1\u{FE0F} next"),
         ("number sign with a variation selector", "Tag #\u{FE0F} next"),
+        ("female sign before a joiner", "Run \u{2640}\u{200D} next"),
     ].map { name, text in
         LayoutSample(name: name, document: TestDocument([.paragraph([.text(text)])]))
     }
@@ -145,7 +146,7 @@ func blocksThatRunsCannotDrawFallBack() throws {
             softHyphens, longWord, supplementary, isolateInQuote, reorderedLink,
             markAfterCodeSpan, markAfterCodeSpanInQuote,
         ] + outlinesFromEmojiFont
-    #expect(samples.count == 13)
+    #expect(samples.count == 14)
     for sample in samples {
         #expect(
             sample.layouts(style: style).allSatisfy { !$0.isDrawableFromRuns },

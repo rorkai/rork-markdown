@@ -452,6 +452,18 @@ func loneRegionalIndicatorsAreOutlines() throws {
     #expect(!bitmap.metrics.isColor && bitmap.bytesPerRow == bitmap.metrics.width)
 }
 
+@Test("The tag characters of a flag that is still streaming in are not color images")
+func incompleteFlagTagsAreNotColorImages() throws {
+    let font = CTFontCreateWithName("AppleColorEmoji" as CFString, 17, nil)
+    let tags = glyphs(of: "\u{E0067}\u{E0062}", in: font)
+    try #require(tags.count == 2)
+    for tag in tags {
+        #expect(!GlyphRasterizer.isColorGlyph(tag, in: font))
+    }
+    let flag = try #require(glyphs(of: "\u{1F3F4}", in: font).first)
+    #expect(GlyphRasterizer.isColorGlyph(flag, in: font))
+}
+
 @Test("A glyph that paints no pixel has an empty bitmap even when its font reports bounds")
 func inklessGlyphsHaveEmptyBitmaps() throws {
     let font = CTFontCreateWithName("HoeflerText-Regular" as CFString, 17, nil)
