@@ -1803,8 +1803,8 @@ fn is_visible(font: &Font, character: char) -> bool {
 /// wide, upright and slanted by a `c` of -0.25 alike (macOS 27.0.1, 2026-12-19).
 ///
 /// The layout looks for such a reordering only in a left-to-right range. It compares the glyphs in
-/// the order of shaping, so a digit later in the range, which can make shaping reverse the cluster,
-/// does not change whether the mark moves.
+/// the order of shaping, so when a digit later in the range makes shaping reverse the cluster, the
+/// reversal alone does not count as the font's reordering.
 ///
 /// Core Text leaves the cluster in place as well when the mark is a spacing mark, or composes with
 /// the character after it into one, and [`keeps_spacing_mark`] holds.
