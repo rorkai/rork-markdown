@@ -92,9 +92,24 @@ struct Scenario {
         /// opens its reply.
         case openTablesSwiftUI = "open-tables-swiftui"
 
+        /// Streams each document in `fixtures/documents` through the core parser's C ABI in the
+        /// appends of `make benchmark-core`, with math off and then on, and checks the parser
+        /// budgets of `docs/Engineering.md`. It shows nothing.
+        case coreAppends = "core-appends"
+
+        /// Lays out the formulas of the math crate's corpus and of the layout's golden list in
+        /// the core, cold and after a warm-up pass, and lays out and streams an open formula of
+        /// 8,192 code units, against the budgets of `docs/Math.md`. It shows nothing.
+        case coreFormulas = "core-formulas"
+
         /// Whether the run shows its messages in a SwiftUI scroll view, through the core parser.
         var showsSwiftUI: Bool {
             self == .streamLongSwiftUI || opensReply
+        }
+
+        /// Whether the run measures the core alone, without views.
+        var measuresCore: Bool {
+            self == .coreAppends || self == .coreFormulas
         }
 
         /// Whether the run opens one finished reply instead of streaming or scrolling.
@@ -107,7 +122,7 @@ struct Scenario {
 
     /// The longest time in seconds that the run streams or scrolls.
     ///
-    /// A run that opens a reply ignores it.
+    /// A run that opens a reply or measures the core ignores it.
     var seconds: Double
 
     /// Whether the streamed reply colors its code with a ``BenchmarkHighlighter``.
