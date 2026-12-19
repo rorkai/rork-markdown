@@ -369,6 +369,26 @@ struct ParagraphStyleSample: CustomTestStringConvertible, Sendable {
             tabStops: [20, 40, 85],
             fontName: "HelveticaNeue"
         ),
+        ParagraphStyleSample(
+            name: "a tab after spaces that reach a stop of an interval that Float cannot hold",
+            text: "    \tx",
+            width: 40,
+            tabStops: [],
+            defaultTabInterval: 16.68,
+            fontName: "HelveticaNeue",
+            pointSize: 15
+        ),
+        ParagraphStyleSample(
+            name: "right-to-left text as wide as its box between indents that Float cannot hold",
+            text: "xx",
+            width: 90,
+            direction: .rightToLeft,
+            firstLineHeadIndent: 2.1,
+            headIndent: 2.1,
+            tailIndent: -72.361,
+            fontName: "HelveticaNeue",
+            pointSize: 15
+        ),
     ]
 
     /// The paragraph style that TextKit lays the sample out with, which breaks lines with the
@@ -390,15 +410,15 @@ struct ParagraphStyleSample: CustomTestStringConvertible, Sendable {
     /// The paragraph style that the core lays the sample out with.
     var coreStyle: CoreFontState.ParagraphStyle {
         CoreFontState.ParagraphStyle(
-            width: Float(width),
+            width: width,
             baseWritingDirection: direction,
-            firstLineHeadIndent: Float(firstLineHeadIndent),
-            headIndent: Float(headIndent),
-            tailIndent: Float(tailIndent),
+            firstLineHeadIndent: firstLineHeadIndent,
+            headIndent: headIndent,
+            tailIndent: tailIndent,
             tabStops: tabStops.map { stops in
-                stops.map { CoreFontState.TabStop(location: Float($0)) }
+                stops.map { CoreFontState.TabStop(location: $0) }
             } ?? CoreFontState.TabStop.defaultStops,
-            defaultTabInterval: Float(defaultTabInterval)
+            defaultTabInterval: defaultTabInterval
         )
     }
 }
@@ -550,4 +570,153 @@ func indentsAndTabStopsPlaceTextAsTextKitDoes(sample: ParagraphStyleSample) thro
         }
     }
     #expect(mismatches.isEmpty, "\(mismatches.joined(separator: "; "))")
+}
+
+/// A selection of a range of a paragraph whose indents and tab stops the core and TextKit 2 lay
+/// out alike.
+struct ParagraphSelectionSample: CustomTestStringConvertible, Sendable {
+    let paragraph: ParagraphStyleSample
+    let range: Range<Int>
+
+    var testDescription: String { "\(paragraph.name), \(range)" }
+
+    static let all: [ParagraphSelectionSample] = {
+        let words = ParagraphStyleSample(
+            name: "words after a head indent",
+            text: "ab cd ef",
+            width: 38,
+            headIndent: 12,
+            fontName: "CourierNewPSMT",
+            pointSize: 10
+        )
+        var indented = words
+        indented.firstLineHeadIndent = 12
+        let unbounded = ParagraphStyleSample(
+            name: "words at an infinite width",
+            text: "ab cd ef",
+            width: .infinity,
+            headIndent: 12,
+            tailIndent: 38,
+            fontName: "CourierNewPSMT",
+            pointSize: 10
+        )
+        let list = ParagraphStyleSample(
+            name: "a list item",
+            text: "•\taaaa bbb",
+            width: 75,
+            headIndent: 24,
+            tabStops: [24]
+        )
+        let hebrew = ParagraphStyleSample(
+            name: "Hebrew between indents",
+            text: "שלום עולם מה שלומך היום חברים",
+            width: 150,
+            direction: .rightToLeft,
+            firstLineHeadIndent: 10,
+            headIndent: 30,
+            tailIndent: -20
+        )
+        let tabbed = ParagraphStyleSample(
+            name: "a right-to-left list item between paragraphs",
+            text: "אב\n•\tפריט\nגד",
+            direction: .rightToLeft,
+            firstLineHeadIndent: 16,
+            tailIndent: -16
+        )
+        return [
+            ParagraphSelectionSample(paragraph: words, range: 1..<7),
+            ParagraphSelectionSample(paragraph: words, range: 3..<7),
+            ParagraphSelectionSample(paragraph: indented, range: 0..<8),
+            ParagraphSelectionSample(paragraph: unbounded, range: 1..<7),
+            ParagraphSelectionSample(paragraph: list, range: 2..<10),
+            ParagraphSelectionSample(paragraph: hebrew, range: 2..<29),
+            ParagraphSelectionSample(paragraph: tabbed, range: 0..<9),
+            ParagraphSelectionSample(paragraph: ParagraphStyleSample.all[0], range: 5..<60),
+        ]
+    }()
+}
+
+/// The left and right edges of a selection rectangle.
+private typealias Edges = ClosedRange<CGFloat>
+
+/// Returns the stretches that the rectangles cover on each line, from top to bottom and from left
+/// to right, with rectangles that touch on a line joined into one.
+///
+/// TextKit 2 can give the part of a selection past a line feed a rectangle of its own where the
+/// core extends the rectangle beside it, as it did on a right-to-left line in the iOS 27.2
+/// simulator (2026-12-19), so only the covered stretches are compared.
+private func coveredEdges(_ rects: [CGRect]) -> [Edges] {
+    var joined: [CGRect] = []
+    for rect in rects.sorted(by: { ($0.minY, $0.minX) < ($1.minY, $1.minX) }) {
+        if let last = joined.last, abs(last.minY - rect.minY) < 0.5,
+            rect.minX <= last.maxX + 0.01
+        {
+            joined[joined.count - 1] = last.union(rect)
+        } else {
+            joined.append(rect)
+        }
+    }
+    return joined.map { $0.minX...$0.maxX }
+}
+
+/// Returns the stretches that TextKit 2 covers on each line in a selection of the sample's range,
+/// as ``coveredEdges(_:)`` gives them.
+private func textKitSelection(_ sample: ParagraphSelectionSample, font: UIFont) -> [Edges] {
+    let paragraph = sample.paragraph
+    let storage = NSTextContentStorage()
+    let layoutManager = NSTextLayoutManager()
+    storage.addTextLayoutManager(layoutManager)
+    let container = NSTextContainer(size: CGSize(width: paragraph.width, height: 0))
+    container.lineFragmentPadding = 0
+    layoutManager.textContainer = container
+    storage.attributedString = NSAttributedString(
+        string: paragraph.text,
+        attributes: [.font: font, .paragraphStyle: paragraph.paragraphStyle]
+    )
+    layoutManager.ensureLayout(for: layoutManager.documentRange)
+    let start = layoutManager.documentRange.location
+    guard let location = storage.location(start, offsetBy: sample.range.lowerBound),
+        let end = storage.location(start, offsetBy: sample.range.upperBound),
+        let range = NSTextRange(location: location, end: end)
+    else {
+        return []
+    }
+    var rects: [CGRect] = []
+    layoutManager.enumerateTextSegments(in: range, type: .selection, options: []) { _, rect, _, _ in
+        rects.append(rect)
+        return true
+    }
+    return coveredEdges(rects)
+}
+
+/// Compares the stretch that a selection covers on each line it spans, which TextKit 2 runs to the
+/// edges of a finite width on every line between the selection's start and end.
+@Test(
+    "A selection covers each line where TextKit 2 does under indents",
+    arguments: ParagraphSelectionSample.all
+)
+func selectionsCoverLinesAsTextKitDoes(sample: ParagraphSelectionSample) throws {
+    let font = try #require(sample.paragraph.font)
+    let expected = textKitSelection(sample, font: font)
+    let state = try CoreFontState()
+    let instance = try state.add(font)
+    let displayList = try state.displayList(
+        for: sample.paragraph.text,
+        runs: [
+            CoreFontState.StyleRun(
+                range: 0..<sample.paragraph.text.utf8.count,
+                fontInstance: instance,
+                textStyle: 0
+            )
+        ],
+        style: sample.paragraph.coreStyle
+    )
+    let rects = try displayList.selectionRects(for: sample.range, in: .infinite)
+    let edges = coveredEdges(rects.map(\.rect))
+    #expect(edges.count == expected.count, "\(edges) instead of \(expected)")
+    let matches = zip(edges, expected).allSatisfy { core, textKit in
+        abs(core.lowerBound - textKit.lowerBound) <= 0.01
+            && abs(core.upperBound - textKit.upperBound) <= 0.01
+    }
+    #expect(matches, "\(edges) instead of \(expected)")
 }

@@ -72,7 +72,7 @@ private func coreDisplayList(_ text: String) throws -> CoreDisplayList {
         runs: [
             CoreFontState.StyleRun(range: 0..<text.utf8.count, fontInstance: instance, textStyle: 0)
         ],
-        style: CoreFontState.ParagraphStyle(width: Float(lineWidth))
+        style: CoreFontState.ParagraphStyle(width: lineWidth)
     )
 }
 

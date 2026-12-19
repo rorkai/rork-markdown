@@ -1,0 +1,25 @@
+> 1.bin
+group version=1.0 lines=3 runs=4 glyphs=15 offsets=0 rectangles=0 strokes=0 pieces=1 top=0 bottom=32
+line top=0 height=10 baseline=10 ink=10..10 edges=0..5 text=0..2 direction=ltr
+  run font=0 style=0 level=0 text=0..1 x=0 advance=5
+    glyph 0 cluster=0 x=0
+  run font=0 style=0 level=0 text=1..2 x=5 advance=5
+    glyph 0 cluster=0 x=0
+line top=10 height=12 baseline=20 ink=13..22 edges=0..30 text=2..5 direction=ltr
+  run font=1 style=1 level=2 text=2..5 x=0 advance=50
+    glyph 40 cluster=0 x=0
+    glyph 41 cluster=0 x=5
+    glyph 42 cluster=0 x=10
+    glyph 43 cluster=0 x=15
+    glyph 44 cluster=0 x=20
+    glyph 45 cluster=0 x=25
+    glyph 46 cluster=0 x=30
+    glyph 47 cluster=0 x=35
+    glyph 48 cluster=0 x=40
+    glyph 49 cluster=0 x=45
+  piece formula=122 formula-text=2..5 text=2..5 edges=0..50 height=7 depth=2 runs=2..3 rectangles=0..0 strokes=0..0 scrolls
+line top=22 height=10 baseline=32 ink=32..32 edges=0..15 text=5..8 direction=ltr
+  run font=0 style=0 level=0 text=5..8 x=0 advance=15
+    glyph 0 cluster=0 x=0
+    glyph 0 cluster=1 x=5
+    glyph 0 cluster=2 x=10

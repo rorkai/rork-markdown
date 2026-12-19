@@ -85,6 +85,22 @@ impl MathBox {
         }));
     }
 
+    /// Returns the leftmost and the rightmost x that the box reaches from `x` to its width, with
+    /// the glyphs from index `glyphs` on and the rules from index `rules` on, each glyph from its
+    /// origin to its advance.
+    pub(super) fn extent(&self, (glyphs, rules): (usize, usize), x: f64) -> (f64, f64) {
+        let glyphs = self.glyphs[glyphs..]
+            .iter()
+            .map(|placed| (placed.x, placed.x + f64::from(placed.glyph.advance)));
+        let rules = self.rules[rules..]
+            .iter()
+            .map(|placed| (placed.x, placed.x + placed.width));
+        glyphs.chain(rules).fold(
+            (x.min(self.width), x.max(self.width)),
+            |(low, high), (left, right)| (low.min(left).min(right), high.max(left).max(right)),
+        )
+    }
+
     /// Adds a rule of `width` and `thickness` whose top edge lies `top` below this box's
     /// baseline, and grows this box's height and depth to hold it. A rule that a negative space
     /// leaves no width or thickness keeps its place in the box and draws nothing, as in TeX.

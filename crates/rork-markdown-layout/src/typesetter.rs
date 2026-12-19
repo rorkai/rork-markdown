@@ -197,8 +197,9 @@
 //! font draws from a bitmap also covers the font's ascent and descent, because Core Text can draw
 //! the bitmap elsewhere than the font places it, as it draws Apple Color Emoji 0.125 em lower. A
 //! line whose ink would reach more than 1/64 point above the bottom of the ink of the lines
-//! before it grows by the difference, rounded up to a whole point, and that height lies above
-//! its glyphs, so the ink of two lines does not overlap.
+//! before it grows by whole points above its glyphs until its ink reaches at most 1/64 point into
+//! theirs. That 1/64 point covers the rounding of ink positions, so ink that would just meet the
+//! ink above after whole points does not grow the line by one point more.
 //!
 //! [`Typesetter::lay_out`] gives every character the font of its style run, so a character that
 //! the font lacks shapes to the missing glyph. [`Typesetter::lay_out_with_fallback`] gives a
@@ -270,6 +271,23 @@
 //! 27.0.1 (2026-12-18) do not explain. The layout ends the line before that tab, as TextKit 2 does
 //! on the first line of a paragraph.
 //!
+//! An inline formula, which [`InlineFormula`] describes, is a left-to-right isolate. The analysis
+//! keeps its U+2066 and U+2069 and reads every character between them as a neutral one, so the
+//! isolate characters take the level that the text around them gives and the content takes the
+//! level inside the isolate. Formulas side by side therefore keep the order of the text around
+//! them, as two words do. The content has no word boundary and no tab, and it has a grapheme
+//! boundary only where a line can break inside the formula. Font fallback never looks inside it.
+//! The formula is one item that the layout does not shape. Each of its pieces stands for a glyph
+//! whose advance is the piece's width and the space before it, so the search for a line's end
+//! measures pieces as it measures text.
+//!
+//! A display formula, which [`DisplayFormula`] describes, is a paragraph of its own whose text is
+//! the formula's content without isolates. The layout reads that text as the content of an inline
+//! formula that fills the paragraph, so the analysis and the measurement of its one piece are
+//! those of an inline formula. Only the place of its line differs. The paragraph's direction gives
+//! the start edge of an open formula, because its content holds no strong character, and a closed
+//! one is centered, as TeX centers a display.
+//!
 //! Every behavior of TextKit and Core Text that this module describes is that of macOS 27.0.1,
 //! observed on 2026-12-16, except the behaviors under a font matrix, the grouping and rounding of
 //! line metrics and the size of Apple Color Emoji from 28 points. `docs/TextEngineMeasurements.md`
@@ -293,16 +311,19 @@ use icu_properties::props::{
 use icu_properties::{CodePointMapData, CodePointSetData};
 use read_fonts::model;
 use read_fonts::types::F48Dot16;
+use rork_markdown_math::Mode;
 
 use crate::analysis::{Analysis, Analyzer};
 use crate::display_list::{
-    Glyph, Line, LineGroupContents, MAX_GLYPHS, MAX_LINES, Run, WritingDirection,
+    FormulaPiece, Glyph, Line, LineGroupContents, MAX_GLYPHS, MAX_LINES, Rectangle, RectangleKind,
+    Run, WritingDirection,
 };
 use crate::fallback::{
     Fallback, FallbackCache, FallbackProvider, FixedFonts, covers, covers_character,
     covers_with_selectors, fits, is_variation_selector, maps,
 };
 use crate::font::Font;
+use crate::math::FormulaLayout;
 use crate::shape::{
     self, FontInstance, FontMatrix, LineProperties, SegmentProperties, ShapedGlyph,
     TextBeforeFontRun, decimal, narrow,
@@ -338,7 +359,7 @@ pub enum TabAlignment {
 pub struct TabStop {
     /// The stop's location in points, which in a left-to-right paragraph is its distance from the
     /// left edge of the width. The module docs describe where it lies in other paragraphs.
-    pub location: f32,
+    pub location: f64,
     /// How the text after a tab lines up at the stop.
     pub alignment: TabAlignment,
 }
@@ -360,7 +381,7 @@ pub const DEFAULT_TAB_STOPS: [TabStop; 12] = [
 ];
 
 /// Returns a tab stop at `location` that aligns left.
-const fn left_tab_stop(location: f32) -> TabStop {
+const fn left_tab_stop(location: f64) -> TabStop {
     TabStop {
         location,
         alignment: TabAlignment::Left,
@@ -374,8 +395,9 @@ pub struct ParagraphStyle<'a> {
     /// The width in points that lines break to fit, or infinity for none. Lines then wrap only
     /// where a positive tail indent ends their box, and otherwise end only where a line must end,
     /// such as after a line feed, or before a tab that the line cannot place, such as one past the
-    /// last tab stop.
-    pub width: f32,
+    /// last tab stop. A width past `f32::MAX`, such as `f64::MAX`, lays out as infinity, because
+    /// the display list cannot place a line that reaches it.
+    pub width: f64,
     /// The direction of every paragraph of the text, or `None` to give each paragraph the
     /// direction of its first strong character.
     pub direction: Option<WritingDirection>,
@@ -384,16 +406,16 @@ pub struct ParagraphStyle<'a> {
     /// when `direction` is right to left and the left edge otherwise, also for a paragraph whose
     /// text makes it run right to left. The module docs describe the lines that a paragraph
     /// starts.
-    pub first_line_head_indent: f32,
+    pub first_line_head_indent: f64,
     /// The distance in points from the start edge of the width to the start of every line other
     /// than the first of a paragraph, where a negative distance counts as 0.
-    pub head_indent: f32,
+    pub head_indent: f64,
     /// Where each line ends, in points. A positive value is the distance from the start edge of
     /// the width, and any other value is the distance back from the opposite edge, so -10 ends
     /// each line 10 points before it. Lines break to fit before that edge. The module docs
     /// describe the box of a line that the indents leave no room for, which can reach past the
     /// width, and a tab can move text past the edge too.
-    pub tail_indent: f32,
+    pub tail_indent: f64,
     /// The tab stops. A tab moves to the first of them in this order that lies past the text
     /// before it by at least a thousandth of a point, as in TextKit 2, which does not sort them.
     /// When `default_tab_interval` is more than 0, the last of them only has to lie past the text
@@ -404,16 +426,16 @@ pub struct ParagraphStyle<'a> {
     /// align as [`TabAlignment::Natural`] does, or 0 for no more stops. When it is more than 0, a
     /// tab takes these stops, and the last of `tab_stops` too, when they lie past the text before
     /// it by more than `f32::EPSILON` points, as in TextKit 2.
-    pub default_tab_interval: f32,
+    pub default_tab_interval: f64,
     /// The least height of a line box without the space below its largest descent, in points.
     /// The empty line after a last paragraph that holds nothing but a line end of one character
     /// ignores it, as the module docs describe.
-    pub minimum_line_height: f32,
+    pub minimum_line_height: f64,
     /// The space in points between the bottom of one line box and the top of the next. The line
     /// box of a paragraph that holds nothing but a line end of one character holds the space
     /// before it at its bottom instead, and the empty line after such a last paragraph ignores
     /// it, as the module docs describe.
-    pub line_spacing: f32,
+    pub line_spacing: f64,
     /// The paragraph's language as a BCP 47 tag, such as `"en"` or `"zh-Hans"`, or `None` when it
     /// is not known. Fallback gives it to the [`FallbackProvider`], and shaping does not use it.
     pub language: Option<&'a str>,
@@ -426,7 +448,7 @@ impl Default for ParagraphStyle<'_> {
     /// character.
     fn default() -> Self {
         Self {
-            width: f32::INFINITY,
+            width: f64::INFINITY,
             direction: None,
             first_line_head_indent: 0.0,
             head_indent: 0.0,
@@ -438,6 +460,72 @@ impl Default for ParagraphStyle<'_> {
             language: None,
         }
     }
+}
+
+/// An inline formula of a paragraph, which the math module typeset and the paragraph's lines hold
+/// as the formula's pieces.
+///
+/// A line can break between two pieces, after a bin or rel atom, as [`FormulaLayout::pieces`]
+/// tells. The line breaks before the formula rather than inside it unless the formula is wider
+/// than a line that starts with it. The space between two pieces drops out where a line breaks
+/// between them, as TeX discards glue after a break, and belongs to the box of the piece after it
+/// where they share a line, so the formula's boxes leave no gap there. Each line grows to the
+/// height and depth of its pieces, rounded up to whole points. A piece wider than its line takes a
+/// line of its own, which starts at the left edge of the line's box in either direction, and
+/// scrolls sideways there, so the line's content edges stay inside its box.
+#[derive(Clone, Debug)]
+pub struct InlineFormula<'a> {
+    /// The formula's bytes in the text, which start with U+2066 and end after U+2069, or at the
+    /// end of the text while the formula is open. A formula with nothing between them lays out as
+    /// text and has no pieces.
+    pub range: Range<u32>,
+    /// Whether the formula's closing delimiter has arrived, so that `range` ends with the U+2069
+    /// that closes the isolate. An open formula ends the text, and its source can end with a
+    /// U+2069 of its own.
+    pub closed: bool,
+    /// The formula's identity, which is the offset of its opening delimiter in the reply's
+    /// source, in UTF-16 code units, and which its pieces in the display list keep.
+    pub identity: u32,
+    /// The formula typeset from the text between U+2066 and U+2069, whose source offsets count
+    /// from the end of U+2066.
+    pub layout: &'a FormulaLayout,
+    /// The index in the fonts of the instance that draws each glyph of `layout`, at the glyph's
+    /// point size.
+    pub glyph_fonts: &'a [u16],
+    /// The index of the text style of the formula's glyphs in the theme.
+    pub style: u16,
+    /// The index of the text style of the glyphs that show source which could not be typeset.
+    pub error_style: u16,
+    /// The index of the color role of the formula's rules in the theme.
+    pub rule_color: u16,
+}
+
+/// A display formula, which the math module typeset and which is a paragraph of its own.
+///
+/// The paragraph's text is the formula's content, which can span several lines of source, and
+/// the formula lies on one line as one piece, which never breaks. Once the formula closes, the
+/// line is centered in its box. While it is open, the line starts at the start edge of its box,
+/// so the formula keeps that edge as it grows rather than moving by half of each append. A
+/// formula wider than the line's box starts at the box's left edge in either direction and
+/// scrolls sideways there, as a piece wider than its line does in [`InlineFormula`].
+#[derive(Clone, Debug)]
+pub struct DisplayFormula<'a> {
+    /// Whether the formula's closing delimiter has arrived.
+    pub closed: bool,
+    /// The formula's identity, which is the offset of its opening delimiter in the reply's
+    /// source, in UTF-16 code units, and which its piece in the display list keeps.
+    pub identity: u32,
+    /// The formula typeset from the paragraph's text in display style, as one piece.
+    pub layout: &'a FormulaLayout,
+    /// The index in the fonts of the instance that draws each glyph of `layout`, at the glyph's
+    /// point size.
+    pub glyph_fonts: &'a [u16],
+    /// The index of the text style of the formula's glyphs in the theme.
+    pub style: u16,
+    /// The index of the text style of the glyphs that show source which could not be typeset.
+    pub error_style: u16,
+    /// The index of the color role of the formula's rules in the theme.
+    pub rule_color: u16,
 }
 
 /// Why a paragraph cannot be laid out.
@@ -454,14 +542,21 @@ pub enum Error {
     /// negative or not finite.
     InvalidStyle,
     /// A font instance's point size is negative or not finite, or a position or an advance in
-    /// the layout is not finite, which a large point size, minimum line height or line spacing
-    /// can cause.
+    /// the layout is not finite, which a large point size or a large value in the style can
+    /// cause.
     InvalidPointSize,
     /// A font instance's matrix is one that [`FontMatrix::is_supported`] rejects.
     InvalidMatrix,
     /// HarfRust could not shape the text with one of the fonts, as for
     /// [`shape::Error::Shaping`].
     Shaping,
+    /// The inline formulas are out of order or overlap, one does not start with U+2066 on a
+    /// character boundary of the text or lies across two style runs, or one does not match its
+    /// layout, as a glyph without a font or a piece that starts outside the formula's text does,
+    /// or a layout holds a position, an advance or a size that is not finite. A display formula
+    /// fails the same way when its text lies across two style runs, its layout does not match it,
+    /// or its layout has more than one piece.
+    InvalidFormulas,
 }
 
 impl fmt::Display for Error {
@@ -481,6 +576,9 @@ impl fmt::Display for Error {
             }
             Self::InvalidMatrix => "shaping does not support one of the fonts' matrices",
             Self::Shaping => "the text could not be shaped with one of the fonts",
+            Self::InvalidFormulas => {
+                "the formulas overlap, split a style run or do not match their layouts"
+            }
         })
     }
 }
@@ -505,7 +603,7 @@ impl std::error::Error for Error {}
 /// let runs = [StyleRun { range: 0..5, font: 0, style: 0 }];
 /// let style = ParagraphStyle { width: 12.0, ..ParagraphStyle::default() };
 /// let mut line_groups = Vec::new();
-/// Typesetter::new().lay_out("ab cd", &runs, &fonts, &style, &mut line_groups)?;
+/// Typesetter::new().lay_out("ab cd", &runs, &[], &fonts, &style, &mut line_groups)?;
 /// let lines = &line_groups[0].lines;
 /// assert_eq!(lines.len(), 2);
 /// assert_eq!((lines[0].text_start, lines[0].text_length), (0, 3));
@@ -554,7 +652,7 @@ pub struct Typesetter {
     same_content_ends: Vec<usize>,
     hidden_before_tabs: Vec<u32>,
     tab_stops: Vec<TabStop>,
-    tab_stop_maxima: Vec<f32>,
+    tab_stop_maxima: Vec<f64>,
     tab_interval: f64,
     advances_back: bool,
     indents: Indents,
@@ -571,6 +669,11 @@ pub struct Typesetter {
     following: Option<Following>,
     runs: Vec<StyleRun>,
     refits: Vec<(Range<u32>, u16)>,
+    formulas: Formulas,
+    formula_breaks: Vec<u32>,
+    formula_glyphs: Vec<usize>,
+    staged_pieces: Vec<StagedPiece>,
+    staged_rules: Vec<StagedRule>,
 }
 
 impl Typesetter {
@@ -584,8 +687,9 @@ impl Typesetter {
     /// Lays out a paragraph and replaces what `line_groups` held with its display list.
     ///
     /// `runs` gives each byte of `text` its font instance and text style, and each run's font is
-    /// an index into `fonts`. `style` sets the width and how the lines stack. Lines stack from
-    /// y = 0, and each one starts `style.line_spacing` below the bottom of the line before.
+    /// an index into `fonts`. `formulas` gives the inline formulas in the order of the text, which
+    /// [`InlineFormula`] describes. `style` sets the width and how the lines stack. Lines stack
+    /// from y = 0, and each one starts `style.line_spacing` below the bottom of the line before.
     /// Empty text has no lines. When the last character of `text` ends a line, such as a line
     /// feed, an empty line follows it, as in TextKit 2. U+000B ends a line inside the text, but a
     /// final U+000B adds no empty line, because TextKit 2 ends no line at U+000B. The line of a
@@ -616,11 +720,13 @@ impl Typesetter {
     /// [`Error::InvalidPointSize`] when a point size is negative or not finite, or a position or an
     /// advance in the layout is not finite, [`Error::InvalidMatrix`] when shaping does not support
     /// a font's matrix, and [`Error::Shaping`] when a font instance cannot shape the text, as
-    /// [`shape::shape`] describes. `line_groups` is empty after an error.
+    /// [`shape::shape`] describes. Returns [`Error::InvalidFormulas`] when `formulas` do not fit
+    /// the text or their layouts. `line_groups` is empty after an error.
     pub fn lay_out(
         &mut self,
         text: &str,
         runs: &[StyleRun],
+        formulas: &[InlineFormula<'_>],
         fonts: &[FontInstance],
         style: &ParagraphStyle<'_>,
         line_groups: &mut Vec<LineGroupContents>,
@@ -631,7 +737,8 @@ impl Typesetter {
             cache: None,
             language: style.language,
         };
-        self.lay_out_runs(text, runs, &mut fallback, style, line_groups)
+        let formulas = (formulas, Mode::Inline);
+        self.lay_out_runs(text, runs, formulas, &mut fallback, style, line_groups)
     }
 
     /// Lays out a paragraph as [`Self::lay_out`] does, but gives each grapheme cluster that the
@@ -683,10 +790,15 @@ impl Typesetter {
     /// Returns the errors of [`Self::lay_out`], for the fonts that the clusters took. A point size
     /// that is negative or not finite in the font of a run returns [`Error::InvalidPointSize`]
     /// even when every cluster of the run takes another font.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the text, runs, formulas, provider, cache and style are separate inputs"
+    )]
     pub fn lay_out_with_fallback(
         &mut self,
         text: &str,
         runs: &[StyleRun],
+        formulas: &[InlineFormula<'_>],
         provider: &mut dyn FallbackProvider,
         cache: &FallbackCache,
         style: &ParagraphStyle<'_>,
@@ -697,22 +809,87 @@ impl Typesetter {
             cache: Some(cache),
             language: style.language,
         };
-        self.lay_out_runs(text, runs, &mut fallback, style, line_groups)
+        let formulas = (formulas, Mode::Inline);
+        self.lay_out_runs(text, runs, formulas, &mut fallback, style, line_groups)
+    }
+
+    /// Lays out a paragraph that holds nothing but a display formula, which [`DisplayFormula`]
+    /// describes, and replaces what `line_groups` held with its display list.
+    ///
+    /// `text` is the formula's content, and `runs` give it the font instance whose metrics the
+    /// line box holds and its text style, as in [`Self::lay_out`]. The line box grows to the
+    /// height and depth of the formula, rounded up to whole points. Empty text has no lines and
+    /// no piece, as for a formula whose content has not arrived.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::lay_out`], and [`Error::InvalidFormulas`] when the text lies
+    /// across two style runs or `formula` does not match its layout.
+    pub fn lay_out_display(
+        &mut self,
+        text: &str,
+        runs: &[StyleRun],
+        formula: &DisplayFormula<'_>,
+        fonts: &[FontInstance],
+        style: &ParagraphStyle<'_>,
+        line_groups: &mut Vec<LineGroupContents>,
+    ) -> Result<(), Error> {
+        let whole = InlineFormula {
+            range: 0..u32::try_from(text.len()).unwrap_or(u32::MAX),
+            closed: formula.closed,
+            identity: formula.identity,
+            layout: formula.layout,
+            glyph_fonts: formula.glyph_fonts,
+            style: formula.style,
+            error_style: formula.error_style,
+            rule_color: formula.rule_color,
+        };
+        let formulas = if text.is_empty() {
+            &[]
+        } else {
+            std::slice::from_ref(&whole)
+        };
+        let mut fonts = FixedFonts(fonts);
+        let mut fallback = Fallback {
+            provider: &mut fonts,
+            cache: None,
+            language: style.language,
+        };
+        let formulas = (formulas, Mode::Display);
+        self.lay_out_runs(text, runs, formulas, &mut fallback, style, line_groups)
     }
 
     /// Lays out a paragraph with the fonts of `fallback`, and empties `line_groups` after an
-    /// error.
+    /// error. The formulas lie among the paragraph's text when their mode is
+    /// [`Mode::Inline`], and one formula is the whole paragraph when it is [`Mode::Display`].
     pub(crate) fn lay_out_runs(
         &mut self,
         text: &str,
         runs: &[StyleRun],
+        (formulas, mode): (&[InlineFormula<'_>], Mode),
         fallback: &mut Fallback<'_>,
         style: &ParagraphStyle<'_>,
         line_groups: &mut Vec<LineGroupContents>,
     ) -> Result<(), Error> {
         line_groups.clear();
         let mut taken = mem::take(&mut self.runs);
-        let laid_out = self.lay_out_lines(text, runs, &mut taken, fallback, style, line_groups);
+        let mut layout_text = mem::take(&mut self.formulas.layout_text);
+        let fonts = fallback.provider.fonts().len();
+        let laid_out = self
+            .formulas
+            .hold(text, runs, (formulas, mode), fonts, &mut layout_text)
+            .and_then(|held| {
+                let text = if held { layout_text.as_str() } else { text };
+                self.lay_out_lines(
+                    text,
+                    (runs, &mut taken),
+                    formulas,
+                    fallback,
+                    style,
+                    line_groups,
+                )
+            });
+        self.formulas.layout_text = layout_text;
         self.runs = taken;
         self.release_tab_stops();
         if laid_out.is_err() {
@@ -781,29 +958,68 @@ impl Typesetter {
         self.tab_stops.extend_from_slice(style.tab_stops);
         self.tab_stop_maxima.clear();
         self.tab_stop_maxima.extend(style.tab_stops.iter().scan(
-            f32::NEG_INFINITY,
+            f64::NEG_INFINITY,
             |largest, stop| {
                 *largest = largest.max(stop.location);
                 Some(*largest)
             },
         ));
-        self.tab_interval = f64::from(style.default_tab_interval);
+        self.tab_interval = style.default_tab_interval;
         self.indents = Indents {
-            width: f64::from(style.width),
-            first_line_head: f64::from(style.first_line_head_indent),
-            head: f64::from(style.head_indent),
-            tail: f64::from(style.tail_indent),
+            width: if style.width > f64::from(f32::MAX) {
+                f64::INFINITY
+            } else {
+                style.width
+            },
+            first_line_head: style.first_line_head_indent,
+            head: style.head_indent,
+            tail: style.tail_indent,
             mirrored: style.direction == Some(WritingDirection::RightToLeft),
         };
     }
 
+    /// Takes each formula that [`Self::formulas`] holds as one word and one grapheme cluster at
+    /// the bidi level of its content in the analysis, which is a left-to-right isolate, except
+    /// that a line can start at each of its pieces when the formula is wider than a line that
+    /// starts with it.
+    fn hold_formulas_in_analysis(&mut self, text: &str) {
+        if self.formulas.held.is_empty() {
+            return;
+        }
+        self.formula_breaks.clear();
+        for index in 0..self.formulas.held.len() {
+            let formula = &self.formulas.held[index];
+            if !fits_width(formula.width, self.frame(text, formula.range.start).width) {
+                let pieces = &self.formulas.pieces[formula.pieces.clone()];
+                let starts = pieces.iter().skip(1).map(|piece| piece.range.start);
+                self.formula_breaks.extend(starts);
+            }
+            let level = self.level_at(formula.content.start);
+            self.formulas.held[index].level = level + level % 2;
+        }
+        let ranges = self
+            .formulas
+            .held
+            .iter()
+            .map(|formula| formula.range.clone());
+        self.analysis.hold_formulas(ranges, &self.formula_breaks);
+    }
+
+    /// Returns the bidi level that the analysis resolved for the character at `offset`.
+    fn level_at(&self, offset: u32) -> u8 {
+        let runs = self.analysis.level_runs();
+        runs.get(runs.partition_point(|run| run.range.end <= offset))
+            .map_or(0, |run| run.level)
+    }
+
     /// Lays out a paragraph whose style runs are `given`, after writing to `runs` the runs with
-    /// the fonts that its grapheme clusters take.
+    /// the fonts that its grapheme clusters take. `text` holds a stand-in character for each
+    /// character of a formula that [`Self::formulas`] holds, as [`Formulas::hold`] writes it.
     fn lay_out_lines(
         &mut self,
         text: &str,
-        given: &[StyleRun],
-        runs: &mut Vec<StyleRun>,
+        (given, runs): (&[StyleRun], &mut Vec<StyleRun>),
+        formulas: &[InlineFormula<'_>],
         fallback: &mut Fallback<'_>,
         style: &ParagraphStyle<'_>,
         line_groups: &mut Vec<LineGroupContents>,
@@ -818,8 +1034,13 @@ impl Typesetter {
         }) {
             return Err(Error::InvalidPointSize);
         }
+        let analyzed = if self.formulas.held.is_empty() {
+            text
+        } else {
+            self.formulas.analysis_text.as_str()
+        };
         self.analyzer
-            .analyze(text, style.direction, &mut self.analysis)
+            .analyze(analyzed, style.direction, &mut self.analysis)
             .map_err(|_| Error::TextTooLong)?;
         if given
             .iter()
@@ -828,6 +1049,7 @@ impl Typesetter {
             return Err(Error::InvalidRuns);
         }
         self.set_tabs_and_indents(text, style);
+        self.hold_formulas_in_analysis(text);
         self.find_no_break_space_ends(text);
         self.find_content_ends(text, length);
         self.glyph_info.clear();
@@ -891,7 +1113,7 @@ impl Typesetter {
             text_start: 0,
             held_before: Vec::new(),
         };
-        self.write_lines(text, runs, fonts, style, &mut writer)
+        self.write_lines(text, runs, (fonts, formulas), style, &mut writer)
     }
 
     /// Breaks the shaped paragraph in `text` into lines, stacks them as the module docs describe
@@ -900,12 +1122,12 @@ impl Typesetter {
         &mut self,
         text: &str,
         runs: &[StyleRun],
-        fonts: &[FontInstance],
+        (fonts, formulas): (&[FontInstance], &[InlineFormula<'_>]),
         style: &ParagraphStyle,
         writer: &mut Writer<'_>,
     ) -> Result<(), Error> {
         let length = offset_of(text.len());
-        let spacing = f64::from(style.line_spacing);
+        let spacing = style.line_spacing;
         let mut top = 0.0_f64;
         let mut bottom = top;
         let mut last_top = top;
@@ -922,7 +1144,7 @@ impl Typesetter {
             };
             let line = (start..end, hyphenated, height);
             let (line_bottom, content) =
-                self.write_line(text, runs, fonts, style, line, line_top, writer)?;
+                self.write_line(text, runs, (fonts, formulas), style, line, line_top, writer)?;
             last_line = (start, fits_width(content, width));
             last_top = line_top;
             bottom = line_bottom;
@@ -944,7 +1166,7 @@ impl Typesetter {
                 )
             };
             let line = (length..length, false, height);
-            self.write_line(text, runs, fonts, style, line, top, writer)?;
+            self.write_line(text, runs, (fonts, formulas), style, line, top, writer)?;
         }
         Ok(())
     }
@@ -1053,6 +1275,13 @@ impl Typesetter {
         for run in given {
             let mut start = run.range.start;
             while start < run.range.end {
+                if let Some(formula) = self.formulas.starting_at(start) {
+                    let end = self.formulas.held[formula].range.end;
+                    push_run(runs, start..end, run.font, run.style);
+                    previous = None;
+                    start = end;
+                    continue;
+                }
                 if let Some((range, font)) = fixed.next_if(|(range, _)| range.start == start) {
                     push_run(runs, range.clone(), *font, run.style);
                     previous = Some((run.font, *font));
@@ -1061,7 +1290,8 @@ impl Typesetter {
                 }
                 let limit = fixed
                     .peek()
-                    .map_or(run.range.end, |(range, _)| range.start.min(run.range.end));
+                    .map_or(run.range.end, |(range, _)| range.start.min(run.range.end))
+                    .min(self.formulas.next_start(start, run.range.end));
                 let covered =
                     self.covered_ascii_end(text, start, limit, fallback.instance(run.font));
                 if covered > start {
@@ -1132,6 +1362,9 @@ impl Typesetter {
         for item in &self.items {
             let instance = &fonts[usize::from(item.font)];
             let glyphs = &self.glyphs[item.glyphs.clone()];
+            if item.formula.is_some() {
+                continue;
+            }
             if !instance.font.has_color_tables()
                 && text.as_bytes()[bytes(&item.range)].is_ascii()
                 && glyphs.iter().all(|glyph| glyph.id != 0)
@@ -1275,15 +1508,21 @@ impl Typesetter {
                     .last()
                     .map_or(length, |last| last.range.end);
             }
-            let end = style_end
-                .min(level_run.range.end)
-                .min(script_run.range.end)
-                .min(mandatory.peek().copied().unwrap_or(length))
-                .min(separators.peek().copied().unwrap_or(length));
+            let formula = self.formulas.starting_at(start);
+            let end = match formula {
+                Some(formula) => self.formulas.held[formula].range.end,
+                None => style_end
+                    .min(level_run.range.end)
+                    .min(script_run.range.end)
+                    .min(mandatory.peek().copied().unwrap_or(length))
+                    .min(separators.peek().copied().unwrap_or(length))
+                    .min(self.formulas.next_start(start, length)),
+            };
             if start >= part.end {
                 part = self.line_part(text, start, natural, part);
             }
-            let line_end_mark = (is_right_to_left(level_run.level)
+            let line_end_mark = (formula.is_none()
+                && is_right_to_left(level_run.level)
                 && part.direction == WritingDirection::RightToLeft)
                 .then(|| line_end_mark(&fonts[usize::from(style_run.font)].font, text, start..end))
                 .flatten();
@@ -1295,10 +1534,11 @@ impl Typesetter {
                 font_run_follows_mark: before.ends_with_mark(),
                 style: style_run.style,
                 style_run_start: style_start,
-                level: level_run.level,
+                level: formula.map_or(level_run.level, |formula| self.formulas.held[formula].level),
                 paragraph_direction: part.direction,
                 script: script_run.script,
                 line_end_mark,
+                formula,
                 glyphs: 0..0,
             });
             start = end;
@@ -1321,13 +1561,18 @@ impl Typesetter {
         for item in &mut self.items {
             let start = self.glyphs.len();
             let shaped_end = line_break_start(text, &item.range);
-            shape_text(
-                &fonts[usize::from(item.font)],
-                text,
-                item.range.start..shaped_end,
-                (&item.properties(), &item.line((None, None), false)),
-                &mut self.glyphs,
-            )?;
+            if let Some(formula) = item.formula {
+                self.formulas
+                    .shape(formula, item.range.clone(), false, &mut self.glyphs);
+            } else {
+                shape_text(
+                    &fonts[usize::from(item.font)],
+                    text,
+                    item.range.start..shaped_end,
+                    (&item.properties(), &item.line((None, None), false)),
+                    &mut self.glyphs,
+                )?;
+            }
             item.glyphs = start..self.glyphs.len();
             self.boundaries
                 .push(Boundary::edge(item.range.start, advance));
@@ -3037,7 +3282,7 @@ impl Typesetter {
         if end < window_end
             || end == window_end && (!window_joins || self.hyphenates(text, start, end))
         {
-            let own = self.own_width(text, fonts, start..end, content_end)?;
+            let own = self.own_width(text, fonts, (start..end, true), content_end)?;
             return Ok(measure(own + hyphen, false, true));
         }
         let width = hyphen + self.advance_before(start, window_end, content_end).total();
@@ -3098,7 +3343,7 @@ impl Typesetter {
             None => self.shape_end(text, fonts, start, end, content_end, measure)?,
         };
         let Some(kept) = kept else {
-            let own = self.own_width(text, fonts, start..end, content_end)?;
+            let own = self.own_width(text, fonts, (start..end, true), content_end)?;
             return Ok((own + measure.hyphen, true));
         };
         self.end_widths.insert(key, kept);
@@ -3150,7 +3395,7 @@ impl Typesetter {
                     joins: boundary.joins,
                 }));
             }
-            let own = self.own_width(text, fonts, boundary.offset..end, content_end)?;
+            let own = self.own_width(text, fonts, (boundary.offset..end, false), content_end)?;
             let joins = boundary.joins
                 && (boundary.edge
                     || !self
@@ -3212,11 +3457,11 @@ impl Typesetter {
                     .map_or(boundary.offset, |next| next.offset)
             };
             shape_alone(
-                &self.items,
+                (&self.items, &self.formulas),
                 text,
                 fonts,
                 start..beyond,
-                false,
+                (true, false),
                 &mut self.window_glyphs,
             )?;
             let mut at_boundary = self
@@ -3257,21 +3502,22 @@ impl Typesetter {
 
     /// Shapes `range`, which one item holds and which ends a candidate line, on its own into
     /// [`Self::edge_glyphs`] as [`Self::build_portions`] shapes it for a check, and returns the
-    /// advance of its glyphs before `content_end`.
+    /// advance of its glyphs before `content_end`. `starts_line` tells whether the range also
+    /// starts the line.
     fn own_width(
         &mut self,
         text: &str,
         fonts: &[FontInstance],
-        range: Range<u32>,
+        (range, starts_line): (Range<u32>, bool),
         content_end: u32,
     ) -> Result<f64, Error> {
         let hyphenated = self.hyphenates(text, range.start, range.end);
         shape_alone(
-            &self.items,
+            (&self.items, &self.formulas),
             text,
             fonts,
             range,
-            hyphenated,
+            (starts_line, hyphenated),
             &mut self.edge_glyphs,
         )?;
         Ok(content_width(&self.edge_glyphs, content_end))
@@ -3742,16 +3988,22 @@ impl Typesetter {
                     && item.line_end_mark.is_some_and(|(mark, _)| start <= mark));
             let glyphs = if reshape {
                 let first_glyph = self.reshaped.len();
-                shape_text(
-                    &fonts[usize::from(item.font)],
-                    text,
-                    start..line_break_start(text, &(start..end)),
-                    (
-                        &item.properties(),
-                        &item.line((line_start, line_end), hyphenated),
-                    ),
-                    &mut self.reshaped,
-                )?;
+                if let Some(formula) = item.formula {
+                    let starts_line = start == range.start;
+                    self.formulas
+                        .shape(formula, start..end, starts_line, &mut self.reshaped);
+                } else {
+                    shape_text(
+                        &fonts[usize::from(item.font)],
+                        text,
+                        start..line_break_start(text, &(start..end)),
+                        (
+                            &item.properties(),
+                            &item.line((line_start, line_end), hyphenated),
+                        ),
+                        &mut self.reshaped,
+                    )?;
+                }
                 first_glyph..self.reshaped.len()
             } else {
                 cluster_slice(
@@ -3782,7 +4034,7 @@ impl Typesetter {
         &mut self,
         text: &str,
         runs: &[StyleRun],
-        fonts: &[FontInstance],
+        (fonts, formulas): (&[FontInstance], &[InlineFormula<'_>]),
         style: &ParagraphStyle,
         (range, hyphenated, line_height): (Range<u32>, bool, LineHeight),
         top: f64,
@@ -3806,12 +4058,8 @@ impl Typesetter {
         self.reorder();
         self.fill_utf16(text, range.clone());
 
-        let (advance, content) = self.stage(fonts);
-        let ink_top = self
-            .staged_glyphs
-            .iter()
-            .filter_map(|glyph| glyph.ink)
-            .fold(f32::INFINITY, |highest, (top, _)| highest.min(top));
+        let (advance, content) = self.stage(fonts, formulas);
+        let (ink_top, formula_box, scrolls) = self.measure_staged(frame.width);
         let alignment = if line_height == LineHeight::AfterEmptyParagraph {
             WritingDirection::LeftToRight
         } else if range.is_empty() {
@@ -3819,12 +4067,13 @@ impl Typesetter {
         } else {
             direction
         };
-        let (mut height, mut baseline, spacing) = line_height.measure(runs, fonts, style, top);
+        let (mut height, mut baseline, spacing) =
+            line_height.measure(runs, fonts, style, top, formula_box);
         let overlap = self.lowest_ink - (baseline + f64::from(ink_top));
         if overlap > INK_TOLERANCE {
-            let raise = overlap.ceil();
+            let raise = (overlap - INK_TOLERANCE).ceil();
             baseline += raise;
-            height = narrow(f64::from(height) + raise);
+            height += raise;
         }
         let mut lowest_ink = self.lowest_ink;
         for glyph in &mut self.staged_glyphs {
@@ -3834,31 +4083,37 @@ impl Typesetter {
                 *bottom = narrow(baseline + f64::from(*bottom));
             }
         }
+        for piece in &self.staged_pieces {
+            lowest_ink = lowest_ink.max(baseline + f64::from(piece.depth));
+        }
         let (content_left, content_right) = content.unwrap_or(match alignment {
             WritingDirection::LeftToRight => (0.0, 0.0),
             WritingDirection::RightToLeft => (advance, advance),
         });
-        let origin = if alignment == WritingDirection::RightToLeft && frame.width.is_finite() {
+        let placed = frame.width.is_finite() && !scrolls;
+        let origin = if self.formulas.centered && placed {
+            frame.left + (frame.width - (content_right - content_left)) / 2.0 - content_left
+        } else if alignment == WritingDirection::RightToLeft && placed {
             frame.left + frame.width - content_right
         } else {
             frame.left - content_left
         };
+        let right = if scrolls {
+            (origin + content_right).min(frame.left + frame.width)
+        } else {
+            origin + content_right
+        };
         let line = LineBox {
             top: narrow(top),
-            height: narrow(f64::from(height) + f64::from(spacing)),
+            height: narrow(height + spacing),
             baseline: narrow(baseline),
             left: narrow(origin + content_left),
-            right: narrow(origin + content_right),
+            right: narrow(right),
             origin,
             direction,
+            scrolls,
         };
-        let glyphs_are_finite = self.staged_glyphs.iter().all(|glyph| {
-            narrow(origin + glyph.pen).is_finite()
-                && (narrow(glyph.pen) + glyph.x_offset).is_finite()
-                && glyph
-                    .ink
-                    .is_none_or(|(top, bottom)| top.is_finite() && bottom.is_finite())
-        });
+        let staged_is_finite = self.staged_is_finite(origin, line.baseline);
         let line_is_finite = [
             line.top,
             line.height,
@@ -3872,21 +4127,18 @@ impl Typesetter {
         ]
         .iter()
         .all(|value| value.is_finite());
-        if !glyphs_are_finite || !line_is_finite {
+        if !staged_is_finite || !line_is_finite {
             return Err(Error::InvalidPointSize);
         }
         self.lowest_ink = lowest_ink;
         writer.write(
             &line,
-            &self.staged_runs,
-            &self.staged_glyphs,
+            (&self.staged_runs, &self.staged_glyphs),
+            (&self.staged_pieces, &self.staged_rules),
             &self.utf16,
             range.start,
         )?;
-        Ok((
-            top + f64::from(height) + f64::from(spacing),
-            content_right - content_left,
-        ))
+        Ok((top + height + spacing, content_right - content_left))
     }
 
     /// Gives each tab of the line in `range`, whose content ends at `content_end`, the advance
@@ -4136,6 +4388,10 @@ impl Typesetter {
 
     /// Returns the box of the line that starts at `start`, between the indents of the paragraph
     /// style, as the module docs describe.
+    ///
+    /// The box of a right-to-left paragraph lies between edges measured from the left edge of the
+    /// width, as in TextKit 2. It is as wide as its right edge less its left edge, and it has no
+    /// room when that leaves no width, which rounds differently from its end less its start.
     fn frame(&self, text: &str, start: u32) -> Frame {
         let Indents {
             width,
@@ -4162,21 +4418,31 @@ impl Typesetter {
             };
         }
         let end = if tail > 0.0 { tail } else { width + tail }.min(width);
+        if mirrored {
+            let (left, right) = (width - end, width - head);
+            return if right > left {
+                Frame {
+                    left,
+                    width: right - left,
+                }
+            } else if width > head {
+                Frame {
+                    left: 0.0,
+                    width: right,
+                }
+            } else {
+                Frame { left: 0.0, width }
+            };
+        }
         let (start_edge, end_edge) = if end > head {
             (head, end)
         } else if width > head {
             (head, width)
-        } else if mirrored {
-            (0.0, width)
         } else {
             (width, 2.0 * width)
         };
         Frame {
-            left: if mirrored && width > head {
-                width - end_edge
-            } else {
-                start_edge
-            },
+            left: start_edge,
             width: end_edge - start_edge,
         }
     }
@@ -4287,8 +4553,13 @@ impl Typesetter {
     /// segment where the content of the line ends at `content_end`.
     fn build_segments(&mut self, paragraph_level: u8, content_end: u32) {
         self.segments.clear();
-        for (index, portion) in self.portions.iter().enumerate() {
+        for index in 0..self.portions.len() {
+            let portion = &self.portions[index];
             let item = &self.items[portion.item];
+            if let Some(formula) = item.formula {
+                self.build_formula_segments(index, formula, content_end);
+                continue;
+            }
             let mut start = portion.range.start;
             while start < portion.range.end {
                 let separator = self.separators.get(
@@ -4326,6 +4597,46 @@ impl Typesetter {
                 start = end;
             }
         }
+    }
+
+    /// Adds the segments of portion `index`, which holds pieces of `formula`, as the content
+    /// inside the formula's isolate at the content's level and the U+2066 and U+2069 that the
+    /// portion holds at the levels that the analysis resolved for them. The isolate characters
+    /// have no glyphs, but their levels keep formulas side by side in the order of the text
+    /// around them, as two words would be.
+    fn build_formula_segments(&mut self, index: usize, formula: usize, content_end: u32) {
+        let portion = &self.portions[index];
+        let formula = &self.formulas.held[formula];
+        let (range, glyphs) = (portion.range.clone(), portion.glyphs.clone());
+        let segment = |range: Range<u32>, level: u8, glyphs: Range<usize>| Segment {
+            portion: index,
+            trailing: range.start >= content_end,
+            range,
+            level,
+            glyphs,
+        };
+        let content = range.start.max(formula.content.start)..range.end.min(formula.content.end);
+        let start = (range.start == formula.range.start && range.start < formula.content.start)
+            .then(|| {
+                let isolate = range.start..formula.content.start;
+                segment(
+                    isolate,
+                    self.level_at(range.start),
+                    glyphs.start..glyphs.start,
+                )
+            });
+        let end = (range.end == formula.range.end && formula.content.end < range.end).then(|| {
+            let isolate = formula.content.end..range.end;
+            segment(
+                isolate,
+                self.level_at(formula.content.end),
+                glyphs.end..glyphs.end,
+            )
+        });
+        let content = segment(content, formula.level, glyphs);
+        self.segments.extend(start);
+        self.segments.push(content);
+        self.segments.extend(end);
     }
 
     /// Puts the line's segments in visual order by rule L2.
@@ -4373,6 +4684,49 @@ impl Typesetter {
         self.utf16.push(units);
     }
 
+    /// Returns the top of the ink of the staged line, which its formula pieces' boxes reach too,
+    /// the largest height and depth of those boxes, and whether one of them scrolls sideways
+    /// because it is wider than `width`, which it marks so.
+    fn measure_staged(&mut self, width: f64) -> (f32, (f32, f32), bool) {
+        let mut ink_top = self
+            .staged_glyphs
+            .iter()
+            .filter_map(|glyph| glyph.ink)
+            .fold(f32::INFINITY, |highest, (top, _)| highest.min(top));
+        let mut formula_box = (0.0_f32, 0.0_f32);
+        let mut scrolls = false;
+        for piece in &mut self.staged_pieces {
+            ink_top = ink_top.min(-piece.height);
+            formula_box = (
+                formula_box.0.max(piece.height),
+                formula_box.1.max(piece.depth),
+            );
+            piece.scrolls = !fits_width(piece.right - piece.left, width);
+            scrolls |= piece.scrolls;
+        }
+        (ink_top, formula_box, scrolls)
+    }
+
+    /// Returns whether every position of the staged line's glyphs, formula pieces and rules is
+    /// finite once the line starts at `origin` and its baseline lies at `baseline`.
+    fn staged_is_finite(&self, origin: f64, baseline: f32) -> bool {
+        self.staged_glyphs.iter().all(|glyph| {
+            narrow(origin + glyph.pen).is_finite()
+                && (narrow(glyph.pen) + glyph.x_offset).is_finite()
+                && glyph
+                    .ink
+                    .is_none_or(|(top, bottom)| top.is_finite() && bottom.is_finite())
+        }) && self.staged_pieces.iter().all(|piece| {
+            narrow(origin + piece.left).is_finite()
+                && narrow(origin + piece.right).is_finite()
+                && (baseline - piece.height).is_finite()
+                && (baseline + piece.depth).is_finite()
+        }) && self
+            .staged_rules
+            .iter()
+            .all(|rule| narrow(origin + rule.x).is_finite() && (baseline + rule.y).is_finite())
+    }
+
     /// Places the glyphs of the line's segments in visual order from x = 0 with their ink measured
     /// down from the baseline, splits them into glyph runs, and returns the line's advance with the
     /// left and right of its content, or `None` for the content when all of it hangs.
@@ -4381,24 +4735,37 @@ impl Typesetter {
     /// to where its last one ends, which leaves out the whitespace that hangs at the visual end.
     /// Taking pen positions instead of each segment's extent keeps the edges the same however
     /// style runs split the content, even when a glyph has a negative advance.
-    fn stage(&mut self, fonts: &[FontInstance]) -> (f64, Option<(f64, f64)>) {
+    fn stage(
+        &mut self,
+        fonts: &[FontInstance],
+        formulas: &[InlineFormula<'_>],
+    ) -> (f64, Option<(f64, f64)>) {
         self.staged_runs.clear();
         self.staged_glyphs.clear();
+        self.staged_pieces.clear();
+        self.staged_rules.clear();
         let mut pen = 0.0;
         let mut content: Option<(f64, f64)> = None;
         for position in 0..self.order.len() {
             let index = self.order[position];
-            let advance = self.stage_segment(fonts, index, pen);
+            let formula = self.items[self.portions[self.segments[index].portion].item].formula;
+            let advance = match formula {
+                Some(formula) => self.stage_formula(fonts, formulas, (index, formula), pen),
+                None => self.stage_segment(fonts, index, pen),
+            };
             if !self.segments[index].trailing {
                 content =
                     Some(content.map_or((pen, pen + advance), |(first, _)| (first, pen + advance)));
             }
             pen += advance;
         }
-        (
-            pen,
-            content.map(|(first, last)| (first.min(last), first.max(last))),
-        )
+        let content = content.map(|(first, last)| (first.min(last), first.max(last)));
+        let content = self.staged_pieces.iter().fold(content, |content, piece| {
+            Some(content.map_or((piece.left, piece.right), |(left, right)| {
+                (left.min(piece.left), right.max(piece.right))
+            }))
+        });
+        (pen, content)
     }
 
     /// Places the glyphs of segment `index` in visual order from x = `pen`, splits them into
@@ -4503,6 +4870,120 @@ impl Typesetter {
         if let Some(chunk) = chunk {
             let end = self.staged_glyphs.len();
             self.staged_runs.push(chunk.into_run(item, segment, end));
+        }
+        advance
+    }
+
+    /// Places the pieces of the held formula `formula` that segment `index` holds from x = `pen`,
+    /// with the glyphs and rules of each piece, and returns their advance.
+    ///
+    /// The glyphs of a piece form a glyph run for each font instance, text style and kind of
+    /// glyph, color or outline, and each glyph's cluster is the piece's text, so a glyph run can
+    /// hold all of the piece's glyphs of its font whatever their order in the formula.
+    fn stage_formula(
+        &mut self,
+        fonts: &[FontInstance],
+        formulas: &[InlineFormula<'_>],
+        (index, formula): (usize, usize),
+        pen: f64,
+    ) -> f64 {
+        let segment = &self.segments[index];
+        let portion = &self.portions[segment.portion];
+        let held = &self.formulas.held[formula];
+        let input = &formulas[held.input];
+        let source = if portion.reshaped {
+            &self.reshaped
+        } else {
+            &self.glyphs
+        };
+        let pieces = &self.formulas.pieces[held.pieces.clone()];
+        let mut advance = 0.0;
+        for glyph in &source[segment.glyphs.clone()] {
+            let pen = pen + advance;
+            advance += glyph.x_advance;
+            let Ok(found) = pieces.binary_search_by_key(&glyph.cluster, |piece| piece.range.start)
+            else {
+                continue;
+            };
+            let piece = &pieces[found];
+            let laid_out = &input.layout.pieces[piece.place];
+            let left = pen + f64::from(glyph.x_offset);
+            let first_run = self.staged_runs.len();
+            let first_rule = self.staged_rules.len();
+            let run_end = self.clipped_end(piece.range.start, piece.range.end);
+            let style = |glyph: usize| {
+                if input.layout.glyphs[glyph].error {
+                    input.error_style
+                } else {
+                    input.style
+                }
+            };
+            self.formula_glyphs.clear();
+            self.formula_glyphs.extend(laid_out.glyphs.clone());
+            self.formula_glyphs
+                .sort_by_key(|&glyph| (input.glyph_fonts[glyph], style(glyph)));
+            for (nth, &glyph) in self.formula_glyphs.iter().enumerate() {
+                let math = &input.layout.glyphs[glyph];
+                let font = input.glyph_fonts[glyph];
+                let instance = &fonts[usize::from(font)];
+                let info = glyph_info(&mut self.glyph_info, instance, font, math.id);
+                let run = (font, style(glyph), info.color);
+                let continues = self.staged_runs[first_run..]
+                    .last()
+                    .is_some_and(|last| (last.font, last.style, last.color) == run);
+                if !continues {
+                    self.staged_runs.push(StagedRun {
+                        font,
+                        style: run.1,
+                        level: segment.level,
+                        color: info.color,
+                        range: piece.range.start..run_end,
+                        glyphs: self.staged_glyphs.len()..self.staged_glyphs.len(),
+                        trailing: segment.trailing,
+                        formula: true,
+                    });
+                }
+                let ink = info.ink.map(|(highest, lowest)| {
+                    let top = math.y - highest;
+                    let bottom = math.y - lowest;
+                    (top.min(bottom), top.max(bottom))
+                });
+                self.staged_glyphs.push(StagedGlyph {
+                    id: math.id,
+                    cluster: piece.range.start,
+                    cluster_end: piece.range.end,
+                    starts_cluster: nth == 0,
+                    pen: left + f64::from(math.x - laid_out.left),
+                    x_offset: 0.0,
+                    advance: f64::from(math.advance),
+                    y_offset: -math.y,
+                    ink,
+                });
+                if let Some(last) = self.staged_runs.last_mut() {
+                    last.glyphs.end = self.staged_glyphs.len();
+                }
+            }
+            for rule in &input.layout.rules[laid_out.rules.clone()] {
+                self.staged_rules.push(StagedRule {
+                    x: left + f64::from(rule.x - laid_out.left),
+                    y: rule.y,
+                    width: rule.width,
+                    height: rule.height,
+                });
+            }
+            self.staged_pieces.push(StagedPiece {
+                identity: input.identity,
+                formula_text: held.utf16.clone(),
+                range: piece.range.clone(),
+                left: pen,
+                right: left + piece.width,
+                height: piece.height,
+                depth: piece.depth,
+                runs: first_run..self.staged_runs.len(),
+                rules: first_rule..self.staged_rules.len(),
+                rule_color: input.rule_color,
+                scrolls: false,
+            });
         }
         advance
     }
@@ -4613,8 +5094,9 @@ const NO_BREAK_SPACE: char = '\u{A0}';
 /// line's ends, and each search takes time bounded by the length of the line.
 const MAX_REACH: usize = 16;
 
-/// The most, in points, that the ink of a line can reach into the ink of the lines before it
-/// without growing the line, which covers the rounding of ink positions that touch.
+/// The most, in points, that the ink of a line can reach into the ink of the lines before it once
+/// the line has grown by whole points, or without growing it, which covers the rounding of ink
+/// positions that touch.
 const INK_TOLERANCE: f64 = 1.0 / 64.0;
 
 /// The most tabs that a line places at their tab stops. A line breaks before the next tab as it
@@ -4633,6 +5115,10 @@ const FIT_TOLERANCE: f64 = 0.001;
 /// pen takes the tab, as observed on macOS 27.0.1 (2026-12-17). The gap is compared on its own,
 /// because adding the tolerance to the pen can round the sum onto the stop.
 const TAB_TOLERANCE: f64 = 0.001;
+
+/// The count of a tab interval's stops at which `f64` stops holding every whole number, 2^53, so
+/// that a count this large can no longer step to the next stop.
+const MAX_STOP_COUNT: f64 = 9_007_199_254_740_992.0;
 
 /// How far in points a stop that the default tab interval adds, or the last of the style's stops
 /// that they count from, has to lie past a pen for a tab to move the pen there. TextKit 2 skips
@@ -4673,14 +5159,17 @@ enum LineHeight {
 
 impl LineHeight {
     /// Returns the height of a line at `top` before its ink can grow it, where its baseline lies,
-    /// and the line spacing that the line holds below that height.
+    /// and the line spacing that the line holds below that height. `formula_box` holds the
+    /// largest height and depth of the line's formula pieces, which the line's ascent and descent
+    /// grow to hold, rounded up to whole points, keeping the line gap below them.
     fn measure(
         self,
         runs: &[StyleRun],
         fonts: &[FontInstance],
         style: &ParagraphStyle,
         top: f64,
-    ) -> (f32, f64, f32) {
+        formula_box: (f32, f32),
+    ) -> (f64, f64, f64) {
         let spacing = match self {
             Self::EmptyParagraph(_) => style.line_spacing,
             Self::Fonts(_) | Self::AfterEmptyParagraph => 0.0,
@@ -4688,11 +5177,16 @@ impl LineHeight {
         match self {
             Self::Fonts(metrics) | Self::EmptyParagraph(metrics) => {
                 let (ascent, descent, below) = line_metrics(runs, fonts, metrics);
+                let (ascent, descent, below) =
+                    (f64::from(ascent), f64::from(descent), f64::from(below));
+                let ascent = ascent.max(f64::from(formula_box.0).ceil());
+                let deeper = (f64::from(formula_box.1).ceil() - descent).max(0.0);
+                let (descent, below) = (descent + deeper, below + deeper);
                 let height = (ascent + descent).max(style.minimum_line_height) + (below - descent);
-                (height, top + f64::from(height - below), spacing)
+                (height, top + (height - below), spacing)
             }
             Self::AfterEmptyParagraph => (
-                EMPTY_PARAGRAPH_LINE_HEIGHT,
+                f64::from(EMPTY_PARAGRAPH_LINE_HEIGHT),
                 top + f64::from(EMPTY_PARAGRAPH_BASELINE),
                 spacing,
             ),
@@ -4738,7 +5232,7 @@ struct LineTabs<'a> {
     stops: &'a [TabStop],
     /// The largest location among each of `stops` and the stops before it, which grows along the
     /// stops, so the first stop past a pen is the first whose entry here lies past it.
-    maxima: &'a [f32],
+    maxima: &'a [f64],
     /// The distance in points between the stops after the last of `stops`, or 0 for none.
     interval: f64,
     /// The distance in points from the left edge of the width to the edge that the stops'
@@ -4757,27 +5251,40 @@ impl LineTabs<'_> {
     /// alignment, or `None` when none lies past it. The last of the style's stops counts among
     /// the stops of the interval. Each stop is compared after the start of the line is taken
     /// from it, as in TextKit 2, so that adding the start does not round away the gap to the pen.
+    /// The last stop can lie so far before the pen that `f64` cannot count the interval's stops
+    /// up to it one by one. The count then starts from the interval's stop that lies within one
+    /// interval of the edge the stops count from, which the remainder of the last stop's location
+    /// over the interval gives exactly. Negative advances can pull the pen back past that edge, so
+    /// this count can also run backward. An interval so small that `f64` still cannot count its
+    /// stops puts the stop at the next `f64` past the tolerance, because its stops lie closer
+    /// together than `f64` can tell.
     fn next(self, pen: f64) -> Option<(f64, TabAlignment)> {
         let found = self
             .maxima
-            .partition_point(|&largest| f64::from(largest) - self.origin - pen < TAB_TOLERANCE);
+            .partition_point(|&largest| largest - self.origin - pen < TAB_TOLERANCE);
         if let Some(stop) = self.stops.get(found) {
-            return Some((f64::from(stop.location) - self.origin, stop.alignment));
+            return Some((stop.location - self.origin, stop.alignment));
         }
         if self.interval <= 0.0 {
             return None;
         }
-        let last = self
-            .stops
-            .last()
-            .map_or(0.0, |stop| f64::from(stop.location))
-            - self.origin;
+        let location = self.stops.last().map_or(0.0, |stop| stop.location);
+        let mut last = location - self.origin;
+        let mut count = (pen - last + INTERVAL_TOLERANCE) / self.interval;
+        let mut fewest = 0.0;
+        if count >= MAX_STOP_COUNT {
+            last = location % self.interval - self.origin;
+            count = (pen - last + INTERVAL_TOLERANCE) / self.interval;
+            if count.abs() >= MAX_STOP_COUNT {
+                return Some(((pen + INTERVAL_TOLERANCE).next_up(), TabAlignment::Natural));
+            }
+            fewest = f64::NEG_INFINITY;
+        }
         let gap = |steps: f64| last + steps * self.interval - pen;
-        let mut steps =
-            (((pen - last + INTERVAL_TOLERANCE) / self.interval).floor() + 1.0).max(0.0);
+        let mut steps = (count.floor() + 1.0).max(fewest);
         if gap(steps) <= INTERVAL_TOLERANCE {
             steps += 1.0;
-        } else if steps > 0.0 && gap(steps - 1.0) > INTERVAL_TOLERANCE {
+        } else if steps > fewest && gap(steps - 1.0) > INTERVAL_TOLERANCE {
             steps -= 1.0;
         }
         Some((last + steps * self.interval, TabAlignment::Natural))
@@ -4958,6 +5465,8 @@ struct Item {
     /// the mark decides whether it moves, with the offset of the last character that can decide
     /// it, as [`shape::line_end_reach`] finds it.
     line_end_mark: Option<(u32, u32)>,
+    /// The index of the held formula that the item is, as [`Formulas::held`] keeps it.
+    formula: Option<usize>,
     glyphs: Range<usize>,
 }
 
@@ -5184,6 +5693,7 @@ impl Chunk {
             range: self.range,
             glyphs: self.first_glyph..end,
             trailing: segment.trailing,
+            formula: false,
         }
     }
 }
@@ -5198,6 +5708,9 @@ struct StagedRun {
     range: Range<u32>,
     glyphs: Range<usize>,
     trailing: bool,
+    /// Whether the run holds glyphs of a formula piece, which can overlap and come in any order,
+    /// so the piece's box rather than the run gives the line's content edges.
+    formula: bool,
 }
 
 /// A glyph of a line, with the byte offsets of the grapheme cluster that holds it and its
@@ -5243,6 +5756,371 @@ impl Hasher for GlyphKeyHasher {
     }
 }
 
+/// The formulas of the paragraph being laid out, with the texts that the layout reads in place of
+/// the paragraph's text.
+#[derive(Default)]
+struct Formulas {
+    /// The formulas that have content, in the order of the text.
+    held: Vec<HeldFormula>,
+    /// The pieces of the held formulas, formula after formula.
+    pieces: Vec<HeldPiece>,
+    /// Whether the paragraph is a display formula that has closed, whose line is centered.
+    centered: bool,
+    /// The text that bidi analysis reads, in which each inline formula keeps its isolates and the
+    /// rest of its characters take the stand-ins that [`stand_in`] gives.
+    analysis_text: String,
+    /// The text that every other step reads, in which every character of a formula takes its
+    /// stand-in, so that no step finds a tab, a line end or a character that hangs inside one.
+    layout_text: String,
+}
+
+impl Formulas {
+    /// Checks `formulas` against the paragraph's `text`, its style `runs` and the number of font
+    /// instances, keeps those that have content, and writes the text that the layout reads to
+    /// `layout_text`. Returns whether it keeps any formula, without which the layout reads the
+    /// paragraph's own text. A formula in [`Mode::Display`] is the whole text, without isolates,
+    /// and has one piece.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::TextTooLong`] when the text is 4 GiB or longer and
+    /// [`Error::InvalidFormulas`] when a formula does not fit the text, the runs or its layout.
+    fn hold(
+        &mut self,
+        text: &str,
+        runs: &[StyleRun],
+        (formulas, mode): (&[InlineFormula<'_>], Mode),
+        fonts: usize,
+        layout_text: &mut String,
+    ) -> Result<bool, Error> {
+        self.held.clear();
+        self.pieces.clear();
+        let display = mode == Mode::Display;
+        self.centered = display && formulas.first().is_some_and(|formula| formula.closed);
+        if formulas.is_empty() {
+            return Ok(false);
+        }
+        let length = u32::try_from(text.len()).map_err(|_| Error::TextTooLong)?;
+        let mut counted = (0, 0);
+        let mut units = |offset: u32| {
+            let (from, units) = &mut counted;
+            *units += text[index(*from)..index(offset)]
+                .chars()
+                .map(|character| offset_of(character.len_utf16()))
+                .sum::<u32>();
+            *from = offset;
+            *units
+        };
+        let mut end = 0;
+        for (input, formula) in formulas.iter().enumerate() {
+            let range = formula.range.clone();
+            let next_run = runs.partition_point(|run| run.range.end <= range.start);
+            let valid = range.start >= end
+                && range.start < range.end
+                && range.end <= length
+                && text.is_char_boundary(index(range.start))
+                && text.is_char_boundary(index(range.end))
+                && (display || text[bytes(&range)].starts_with(ISOLATE_START))
+                && runs
+                    .get(next_run)
+                    .is_none_or(|run| run.range.end >= range.end)
+                && formula.glyph_fonts.len() == formula.layout.glyphs.len()
+                && formula
+                    .glyph_fonts
+                    .iter()
+                    .all(|&font| usize::from(font) < fonts)
+                && (!display || formula.layout.pieces.len() == 1)
+                && layout_is_valid(formula.layout);
+            if !valid {
+                return Err(Error::InvalidFormulas);
+            }
+            end = range.end;
+            let (opening, closing) = if display {
+                (0, 0)
+            } else {
+                let source = &text[bytes(&range)];
+                let closed = source.len() >= 2 * ISOLATE_LENGTH && source.ends_with(ISOLATE_END);
+                if (formula.closed && !closed) || (!formula.closed && range.end < length) {
+                    return Err(Error::InvalidFormulas);
+                }
+                (
+                    ISOLATE_LENGTH,
+                    if formula.closed { ISOLATE_LENGTH } else { 0 },
+                )
+            };
+            let content = range.start + offset_of(opening)..range.end - offset_of(closing);
+            if content.is_empty() {
+                continue;
+            }
+            let first = self.pieces.len();
+            let width = self.hold_pieces(text, formula, range.clone(), content.clone())?;
+            self.held.push(HeldFormula {
+                input,
+                utf16: units(range.start)..units(range.end),
+                range,
+                content,
+                level: 0,
+                pieces: first..self.pieces.len(),
+                width,
+            });
+        }
+        if self.held.is_empty() {
+            return Ok(false);
+        }
+        self.write_texts(text, layout_text);
+        Ok(true)
+    }
+
+    /// Writes the text that bidi analysis reads, in which each held inline formula keeps its
+    /// isolates, and to `layout_text` the text that every other step reads, from the paragraph's
+    /// `text`.
+    fn write_texts(&mut self, text: &str, layout_text: &mut String) {
+        self.analysis_text.clear();
+        layout_text.clear();
+        let mut written = 0;
+        for formula in &self.held {
+            let range = bytes(&formula.range);
+            for written_text in [&mut self.analysis_text, &mut *layout_text] {
+                written_text.push_str(&text[written..range.start]);
+            }
+            layout_text.extend(text[range.clone()].chars().map(stand_in));
+            if formula.range.start < formula.content.start {
+                self.analysis_text.push(ISOLATE_START);
+            }
+            let content = &text[bytes(&formula.content)];
+            self.analysis_text.extend(content.chars().map(stand_in));
+            if formula.content.end < formula.range.end {
+                self.analysis_text.push(ISOLATE_END);
+            }
+            written = range.end;
+        }
+        for written_text in [&mut self.analysis_text, &mut *layout_text] {
+            written_text.push_str(&text[written..]);
+        }
+    }
+
+    /// Keeps the pieces of `formula`, whose bytes in `text` are `range` and whose content is
+    /// `content`, and returns their advance with the space between them.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidFormulas`] when a piece does not fit the content or the layout, or
+    /// starts left of where the piece before it ends, and when the pieces do not hold each of the
+    /// layout's glyphs and rules once, in order.
+    fn hold_pieces(
+        &mut self,
+        text: &str,
+        formula: &InlineFormula<'_>,
+        range: Range<u32>,
+        content: Range<u32>,
+    ) -> Result<f64, Error> {
+        let layout = formula.layout;
+        let mut width = 0.0;
+        let mut previous: Option<&crate::math::FormulaPiece> = None;
+        for (place, piece) in layout.pieces.iter().enumerate() {
+            let start = u32::try_from(piece.source_start)
+                .ok()
+                .and_then(|start| content.start.checked_add(start))
+                .filter(|&start| {
+                    if place == 0 {
+                        piece.source_start == 0
+                    } else {
+                        previous.is_some_and(|previous| previous.source_start < piece.source_start)
+                            && start < content.end
+                            && text.is_char_boundary(index(start))
+                    }
+                });
+            let follows =
+                previous.map_or((0, 0), |previous| (previous.glyphs.end, previous.rules.end));
+            let valid = (piece.glyphs.start, piece.rules.start) == follows
+                && piece.glyphs.start <= piece.glyphs.end
+                && piece.glyphs.end <= layout.glyphs.len()
+                && piece.rules.start <= piece.rules.end
+                && piece.rules.end <= layout.rules.len()
+                && [piece.left, piece.right, piece.height, piece.depth]
+                    .iter()
+                    .all(|value| value.is_finite())
+                && piece.right >= piece.left
+                && previous.is_none_or(|previous| piece.left >= previous.right)
+                && piece.depth >= -piece.height;
+            let Some(start) = start.filter(|_| valid) else {
+                return Err(Error::InvalidFormulas);
+            };
+            let start = if place == 0 { range.start } else { start };
+            if let Some(last) = self.pieces.last_mut().filter(|_| place > 0) {
+                last.range.end = start;
+            }
+            let glue = previous.map_or(0.0, |previous| {
+                f64::from(piece.left) - f64::from(previous.right)
+            });
+            let piece_width = f64::from(piece.right) - f64::from(piece.left);
+            width += glue + piece_width;
+            self.pieces.push(HeldPiece {
+                place,
+                range: start..range.end,
+                glue,
+                width: piece_width,
+                height: piece.height,
+                depth: piece.depth,
+            });
+            previous = Some(piece);
+        }
+        let covers = previous.is_some_and(|last| {
+            (last.glyphs.end, last.rules.end) == (layout.glyphs.len(), layout.rules.len())
+        });
+        if !covers {
+            return Err(Error::InvalidFormulas);
+        }
+        Ok(width)
+    }
+
+    /// Returns the index of the held formula that starts at `offset`.
+    fn starting_at(&self, offset: u32) -> Option<usize> {
+        let found = self
+            .held
+            .partition_point(|formula| formula.range.start < offset);
+        self.held
+            .get(found)
+            .filter(|formula| formula.range.start == offset)
+            .map(|_| found)
+    }
+
+    /// Returns where the first held formula that starts after `offset` starts, or `limit` when
+    /// none does before it.
+    fn next_start(&self, offset: u32, limit: u32) -> u32 {
+        let found = self
+            .held
+            .partition_point(|formula| formula.range.start <= offset);
+        self.held
+            .get(found)
+            .map_or(limit, |formula| formula.range.start.min(limit))
+    }
+
+    /// Writes to `glyphs` a glyph for each piece of the held formula `formula` that starts in
+    /// `range`, which moves the pen over the space before the piece and the piece's box.
+    ///
+    /// The glyph of a piece that starts `range` on a line that `range` starts leaves out the space
+    /// before it, as TeX discards glue after a break, so a line can start at a piece only where
+    /// the text is shaped again, as HarfRust's `unsafe_to_break` flag tells for any other glyph.
+    fn shape(
+        &self,
+        formula: usize,
+        range: Range<u32>,
+        starts_line: bool,
+        glyphs: &mut Vec<ShapedGlyph>,
+    ) {
+        let Some(formula) = self.held.get(formula) else {
+            return;
+        };
+        let pieces = &self.pieces[formula.pieces.clone()];
+        let first = pieces.partition_point(|piece| piece.range.start < range.start);
+        for piece in &pieces[first..] {
+            if piece.range.start >= range.end {
+                break;
+            }
+            let glue = if starts_line && piece.range.start == range.start {
+                0.0
+            } else {
+                piece.glue
+            };
+            glyphs.push(ShapedGlyph {
+                id: 0,
+                cluster: piece.range.start,
+                x_advance: glue + piece.width,
+                x_offset: narrow(glue),
+                y_offset: 0.0,
+                unsafe_to_break: piece.glue != 0.0,
+                unsafe_to_concat: false,
+            });
+        }
+    }
+}
+
+/// An inline formula that has content, as [`Formulas::hold`] keeps it.
+struct HeldFormula {
+    /// The index of the formula among those that the layout takes.
+    input: usize,
+    range: Range<u32>,
+    /// The formula's text range in UTF-16 code units from the start of the text.
+    utf16: Range<u32>,
+    /// The formula's text between its U+2066 and its U+2069, or the end of the text while it is
+    /// open.
+    content: Range<u32>,
+    /// The bidi level of the formula's content inside its left-to-right isolate, which is even,
+    /// so its pieces keep their order. Where the text around the formula is nested too deep for
+    /// the isolate to open a level, the content takes the next even level, as rule I2 of UAX #9
+    /// raises a left-to-right character.
+    level: u8,
+    /// The formula's pieces among [`Formulas::pieces`].
+    pieces: Range<usize>,
+    /// The advance of the formula's pieces with the space between them.
+    width: f64,
+}
+
+/// A piece of an inline formula, as [`Formulas::hold`] keeps it.
+struct HeldPiece {
+    /// The index of the piece among the pieces of the formula's layout.
+    place: usize,
+    /// The piece's bytes in the text, which start at the formula's start for its first piece and
+    /// end at the formula's end for its last.
+    range: Range<u32>,
+    /// The space between the box of the piece before and this piece's box, which is 0 for the
+    /// first piece and never negative, because the layout's pieces never overlap.
+    glue: f64,
+    width: f64,
+    height: f32,
+    depth: f32,
+}
+
+/// A formula piece of a line, with its box from the line's start before the line is written.
+#[derive(Clone, Debug)]
+struct StagedPiece {
+    identity: u32,
+    /// The formula's text range in UTF-16 code units from the start of the text.
+    formula_text: Range<u32>,
+    range: Range<u32>,
+    left: f64,
+    right: f64,
+    height: f32,
+    depth: f32,
+    runs: Range<usize>,
+    rules: Range<usize>,
+    rule_color: u16,
+    scrolls: bool,
+}
+
+/// A rule of a formula piece of a line, with its left edge from the line's start and its top
+/// below the baseline.
+#[derive(Clone, Copy, Debug)]
+struct StagedRule {
+    x: f64,
+    y: f32,
+    width: f32,
+    height: f32,
+}
+
+/// Returns the character that takes the place of `character` in a formula's text, which has the
+/// same length in UTF-8 and in UTF-16. Each of them is a symbol that UAX #14 puts in the class
+/// AL and UAX #9 in the class ON, so the text around a formula breaks and runs as it would around
+/// a word whose direction the text around it sets.
+fn stand_in(character: char) -> char {
+    match character.len_utf8() {
+        1 => '*',
+        2 => '\u{A6}',
+        3 => '\u{2318}',
+        _ => '\u{1D300}',
+    }
+}
+
+/// U+2066 LEFT-TO-RIGHT ISOLATE, which starts an inline formula's text.
+const ISOLATE_START: char = '\u{2066}';
+
+/// U+2069 POP DIRECTIONAL ISOLATE, which ends the text of an inline formula that has closed.
+const ISOLATE_END: char = '\u{2069}';
+
+/// The length in bytes of [`ISOLATE_START`] and [`ISOLATE_END`] in UTF-8.
+const ISOLATE_LENGTH: usize = 3;
+
 /// The geometry of a line before it is written.
 struct LineBox {
     top: f32,
@@ -5252,12 +6130,21 @@ struct LineBox {
     right: f32,
     origin: f64,
     direction: WritingDirection,
+    /// Whether the line holds a formula piece that scrolls sideways, so that its content edges
+    /// stay inside `left` and `right`.
+    scrolls: bool,
 }
 
 impl LineBox {
-    /// Returns the line's entry in a line group, whose runs are those in `runs` and hold what
-    /// `part` covers, or the whole line, whose text is `whole_line`, when it has one entry.
-    fn entry(&self, part: &Part, whole_line: Option<Range<u32>>, runs: Range<usize>) -> Line {
+    /// Returns the line's entry in a line group, whose runs are those in `runs`, whose formula
+    /// pieces are those in `pieces`, and which hold what `part` covers, or the whole line, whose
+    /// text is `whole_line`, when it has one entry.
+    fn entry(
+        &self,
+        part: &Part,
+        whole_line: Option<Range<u32>>,
+        (runs, pieces): (Range<usize>, Range<usize>),
+    ) -> Line {
         let (text, left, right) = whole_line.map_or_else(
             || {
                 let edge = match self.direction {
@@ -5267,7 +6154,12 @@ impl LineBox {
                 let (left, right) = part.content.map_or((edge, edge), |(first, last)| {
                     (first.min(last), first.max(last))
                 });
-                (part.text.clone(), left, right)
+                if self.scrolls {
+                    let left = left.max(self.left).min(self.right);
+                    (part.text.clone(), left, right.max(left).min(self.right))
+                } else {
+                    (part.text.clone(), left, right)
+                }
             },
             |text| (text, self.left, self.right),
         );
@@ -5284,8 +6176,8 @@ impl LineBox {
             text_length: text.end - text.start,
             first_run: index_of(runs.start),
             run_count: index_of(runs.len()),
-            first_formula_piece: 0,
-            formula_piece_count: 0,
+            first_formula_piece: index_of(pieces.start),
+            formula_piece_count: index_of(pieces.len()),
             direction: self.direction,
         }
     }
@@ -5299,16 +6191,20 @@ struct Writer<'a> {
 }
 
 impl Writer<'_> {
-    /// Writes a line whose runs and glyphs `runs` and `glyphs` hold, starting a new line group
-    /// when the last one is full and continuing the line into the next one when it holds more
-    /// glyphs than one line group.
+    /// Writes a line whose runs and glyphs `runs` and `glyphs` hold, with the formula pieces and
+    /// rules in `pieces` and `rules`, starting a new line group when the last one is full and
+    /// continuing the line into the next one when it holds more glyphs than one line group.
+    ///
+    /// A piece's entry repeats in each line group that holds one of its runs, and a piece without
+    /// runs goes into the first line group that holds the runs before it. Its rules go into the
+    /// first line group that it reaches.
     ///
     /// Returns [`Error::InvalidPointSize`] when the advance of a glyph run is not finite.
     fn write(
         &mut self,
         line: &LineBox,
-        runs: &[StagedRun],
-        glyphs: &[StagedGlyph],
+        (runs, glyphs): (&[StagedRun], &[StagedGlyph]),
+        (pieces, rules): (&[StagedPiece], &[StagedRule]),
         utf16: &[u32],
         line_start: u32,
     ) -> Result<(), Error> {
@@ -5334,6 +6230,7 @@ impl Writer<'_> {
         let mut next = 0;
         let mut cluster_first = 0;
         let mut run_index = 0;
+        let mut decorated = 0;
         let mut continued = false;
         while let Some(group) = self.groups.last_mut() {
             let first_run = group.runs.len();
@@ -5345,6 +6242,8 @@ impl Writer<'_> {
                 glyphs.len()
             };
             let mut part = Part::default();
+            let touched_start = run_index;
+            let mut touched_end = run_index;
             while let Some(run) = runs.get(run_index) {
                 let start = run.glyphs.start.max(next);
                 let stop = run.glyphs.end.min(end);
@@ -5359,12 +6258,23 @@ impl Writer<'_> {
                         whole,
                         &units,
                     )?;
+                    touched_end = run_index + 1;
                 }
                 if run.glyphs.end > end {
                     break;
                 }
                 run_index += 1;
             }
+            let first_piece = group.formula_pieces.len();
+            write_pieces(
+                group,
+                &mut part,
+                line,
+                (pieces, rules),
+                (touched_start..touched_end, first_run),
+                &mut decorated,
+                &units,
+            );
             cluster_first = (next..=end)
                 .rev()
                 .find(|&index| glyphs.get(index).is_none_or(|glyph| glyph.starts_cluster))
@@ -5375,7 +6285,10 @@ impl Writer<'_> {
                 units(line_start)..units(line_start + offset_of(utf16.len().saturating_sub(1)))
             });
             let runs = first_run..group.runs.len();
-            group.lines.push(line.entry(&part, whole_line, runs));
+            let line_pieces = first_piece..group.formula_pieces.len();
+            group
+                .lines
+                .push(line.entry(&part, whole_line, (runs, line_pieces)));
             if finished {
                 break;
             }
@@ -5394,6 +6307,85 @@ impl Writer<'_> {
         }
         self.text_start = units(line_end);
         Ok(())
+    }
+}
+
+/// Writes to `group` the entries of the formula pieces of a line that it reaches, given the
+/// line's staged runs in `touched` that it holds from its run `first_run` on, adds what they
+/// cover to `part`, and writes the rules of each piece that `decorated` does not count yet.
+///
+/// A piece reaches the group when the group holds one of its runs, or, for a piece without runs,
+/// when the group holds the runs before it and no earlier group took the piece.
+fn write_pieces(
+    group: &mut LineGroupContents,
+    part: &mut Part,
+    line: &LineBox,
+    (pieces, rules): (&[StagedPiece], &[StagedRule]),
+    (touched, first_run): (Range<usize>, usize),
+    decorated: &mut usize,
+    units: &impl Fn(u32) -> u32,
+) {
+    for (place, piece) in pieces.iter().enumerate() {
+        let reached = if piece.runs.is_empty() {
+            place >= *decorated && piece.runs.start <= touched.end
+        } else {
+            piece.runs.start < touched.end && piece.runs.end > touched.start
+        };
+        if !reached {
+            continue;
+        }
+        let first_rectangle = group.rectangles.len();
+        if place >= *decorated {
+            group
+                .rectangles
+                .extend(rules[piece.rules.clone()].iter().map(|rule| Rectangle {
+                    kind: RectangleKind::Rule,
+                    color: piece.rule_color,
+                    x: narrow(line.origin + rule.x),
+                    y: line.baseline + rule.y,
+                    width: rule.width,
+                    height: rule.height,
+                }));
+            *decorated = place + 1;
+        }
+        let start = piece.runs.start.clamp(touched.start, touched.end);
+        let runs = start..piece.runs.end.clamp(start, touched.end);
+        let first_piece_run = first_run + runs.start - touched.start;
+        let (left, right) = (
+            narrow(line.origin + piece.left),
+            narrow(line.origin + piece.right),
+        );
+        let ink = (line.baseline - piece.height, line.baseline + piece.depth);
+        part.ink = Some(part.ink.map_or(ink, |(highest, lowest)| {
+            (highest.min(ink.0), lowest.max(ink.1))
+        }));
+        part.content = Some(part.content.map_or((left, right), |(first, last)| {
+            (first.min(left), last.max(right))
+        }));
+        let text = units(piece.range.start)..units(piece.range.end);
+        part.text = if part.text.is_empty() {
+            text.clone()
+        } else {
+            part.text.start.min(text.start)..part.text.end.max(text.end)
+        };
+        group.formula_pieces.push(FormulaPiece {
+            formula_id: piece.identity,
+            formula_text_start: piece.formula_text.start,
+            formula_text_length: piece.formula_text.end - piece.formula_text.start,
+            text_start: text.start,
+            text_length: text.end - text.start,
+            left,
+            right,
+            height: piece.height,
+            depth: piece.depth,
+            first_run: index_of(first_piece_run),
+            run_count: index_of(runs.len()),
+            first_rectangle: index_of(first_rectangle),
+            rectangle_count: index_of(group.rectangles.len() - first_rectangle),
+            first_stroke: index_of(group.strokes.len()),
+            stroke_count: 0,
+            scrolls: piece.scrolls,
+        });
     }
 }
 
@@ -5525,9 +6517,20 @@ fn write_run(
         covered.start.max(run.range.start)..covered.end.min(run.range.end)
     };
     let (text_start, text_end) = (units(range.start), units(range.end));
-    let x = narrow(line.origin + first.pen);
-    let advance = narrow(glyphs.iter().map(|glyph| glyph.advance).sum());
-    let position = |glyph: &StagedGlyph| narrow(glyph.pen - first.pen) + glyph.x_offset;
+    let (left, advance) = if run.formula {
+        let pens = glyphs.iter().map(|glyph| glyph.pen);
+        let left = pens.fold(first.pen, f64::min);
+        let right = glyphs
+            .iter()
+            .map(|glyph| glyph.pen + glyph.advance)
+            .fold(left, f64::max);
+        (left, narrow(right - left))
+    } else {
+        let advance = narrow(glyphs.iter().map(|glyph| glyph.advance).sum());
+        (first.pen, advance)
+    };
+    let x = narrow(line.origin + left);
+    let position = |glyph: &StagedGlyph| narrow(glyph.pen - left) + glyph.x_offset;
     let finite = |glyph: &StagedGlyph| {
         let position = position(glyph);
         position.is_finite()
@@ -5556,7 +6559,7 @@ fn write_run(
             x: position(glyph),
         });
         if keeps_pen_positions {
-            group.pen_positions.push(narrow(glyph.pen - first.pen));
+            group.pen_positions.push(narrow(glyph.pen - left));
         }
         if has_vertical_offsets {
             group.vertical_offsets.push(-glyph.y_offset);
@@ -5587,7 +6590,7 @@ fn write_run(
     } else {
         part.text.start.min(covered.start)..part.text.end.max(covered.end)
     };
-    if !run.trailing {
+    if !run.trailing && !run.formula {
         part.content = Some((part.content.map_or(x, |(first, _)| first), x + advance));
     }
     Ok(())
@@ -5638,18 +6641,23 @@ fn group_clusters(
 /// Shapes `range` on its own into `glyphs`, replacing what they held, with the properties of the
 /// item in `items` that holds it, and leaves out the characters at its end that end a line. When
 /// `hyphenated` is set, the range ends a line that draws the soft hyphen at its end as a hyphen.
+/// When `starts_line` is set, the range starts a line, which only a formula's glyphs tell.
 fn shape_alone(
-    items: &[Item],
+    (items, formulas): (&[Item], &Formulas),
     text: &str,
     fonts: &[FontInstance],
     range: Range<u32>,
-    hyphenated: bool,
+    (starts_line, hyphenated): (bool, bool),
     glyphs: &mut Vec<ShapedGlyph>,
 ) -> Result<(), Error> {
     glyphs.clear();
     let Some(item) = items.get(items.partition_point(|item| item.range.end <= range.start)) else {
         return Ok(());
     };
+    if let Some(formula) = item.formula {
+        formulas.shape(formula, range, starts_line, glyphs);
+        return Ok(());
+    }
     shape_text(
         &fonts[usize::from(item.font)],
         text,
@@ -6448,6 +7456,26 @@ fn within_checks(spent: &mut u64, length: u32, measured_to: u32) -> bool {
 /// with negative advances can make negative.
 fn fits_width(advance: f64, width: f64) -> bool {
     advance.abs() - FIT_TOLERANCE <= width
+}
+
+/// Returns whether the box, the glyphs and the rules of `layout` hold only finite positions,
+/// advances and sizes, and no rule has a negative width or height.
+fn layout_is_valid(layout: &FormulaLayout) -> bool {
+    [layout.width, layout.height, layout.depth]
+        .iter()
+        .all(|value| value.is_finite())
+        && layout.glyphs.iter().all(|glyph| {
+            [glyph.x, glyph.y, glyph.advance]
+                .iter()
+                .all(|value| value.is_finite())
+        })
+        && layout.rules.iter().all(|rule| {
+            [rule.x, rule.y, rule.width, rule.height]
+                .iter()
+                .all(|value| value.is_finite())
+                && rule.width >= 0.0
+                && rule.height >= 0.0
+        })
 }
 
 /// Converts a font unit value to `f32`.
