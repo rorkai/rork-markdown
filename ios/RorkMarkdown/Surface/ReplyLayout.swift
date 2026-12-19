@@ -112,8 +112,21 @@ package final class ReplyLayout {
     /// The width in points that the text wraps at.
     package private(set) var width: CGFloat
 
-    /// The fonts, colors and spacing of the reply.
+    /// The fonts, colors and spacing of the blocks that the reply has laid out.
+    ///
+    /// The places of the blocks, their backgrounds and their code cards take this style. After
+    /// ``setStyle(_:)``, it stays the earlier style until the job that lays out the blocks in the
+    /// new one ends, so that a view shows the new places and cards with the new text.
     package private(set) var style: LayoutStyle
+
+    /// The style that the last ``setStyle(_:)`` set while the blocks still have layouts in
+    /// ``style``, or `nil` once they have layouts in it.
+    private var nextStyle: LayoutStyle?
+
+    /// The style that new layouts take.
+    private var styleOfNewLayouts: LayoutStyle {
+        nextStyle ?? style
+    }
 
     /// The height in points of the whole reply, with estimated heights for blocks that are not
     /// laid out yet.
@@ -909,6 +922,7 @@ package final class ReplyLayout {
     /// Returns the height of a text estimated the way the height of its blocks is estimated, as
     /// if each run of lines between blank lines were one block.
     private func estimateHeight(of counts: TextCounts) -> CGFloat {
+        let style = styleOfNewLayouts
         let font = style.body.font
         let charactersPerLine = max(1, width / (font.pointSize * 0.5))
         let lines = CGFloat(counts.lines) + CGFloat(counts.characters) / charactersPerLine
@@ -1044,9 +1058,16 @@ package final class ReplyLayout {
     /// Lays out the whole reply again with new fonts, colors or spacing.
     ///
     /// The views that renderers of the app draw for code blocks need a new measurement, and the
-    /// lines of a streaming block take the new code style.
+    /// lines of a streaming block take the new code style. If the reply has text to lay out,
+    /// ``style`` changes when the job that lays it out in the new style ends. Otherwise it
+    /// changes at once.
     package func setStyle(_ style: LayoutStyle) {
-        self.style = style
+        if entries.allSatisfy(\.isCustom) {
+            self.style = style
+            nextStyle = nil
+        } else {
+            nextStyle = style
+        }
         let anchorLocation = locateAnchor()
         var hasCustomBlocks = false
         for index in entries.indices where entries[index].custom != nil {
@@ -1853,7 +1874,7 @@ package final class ReplyLayout {
                 let result = Self.layout(
                     work(at: index, fromUnit: 0),
                     width: width,
-                    style: style,
+                    style: styleOfNewLayouts,
                     maximumUnitLength: Self.largestSynchronousUnit
                 ) { _ in clock.now < deadline }
                 guard result.isComplete else {
@@ -1994,7 +2015,7 @@ package final class ReplyLayout {
         let generation = layoutGeneration
         firstScreenGeneration = generation
         let width = width
-        let style = style
+        let style = styleOfNewLayouts
         schedule { [weak self] in
             Task {
                 let results = await BackgroundRelease.shared.pausing {
@@ -2085,7 +2106,7 @@ package final class ReplyLayout {
         let result = Self.layout(
             work(at: index, fromUnit: startUnit),
             width: width,
-            style: style,
+            style: styleOfNewLayouts,
             maximumUnitLength: Self.largestSynchronousUnit
         ) { top + $0 < visible.upperBound }
         guard !result.units.isEmpty else {
@@ -2177,7 +2198,7 @@ package final class ReplyLayout {
         let result = Self.layout(
             work(at: index, fromUnit: 0),
             width: width,
-            style: style,
+            style: styleOfNewLayouts,
             maximumUnitLength: Self.largestSynchronousUnit,
             while: shouldContinue
         )
@@ -2193,6 +2214,7 @@ package final class ReplyLayout {
             return 0
         }
         let (characters, paragraphs) = plan.textCounts(ofUnits: units)
+        let style = styleOfNewLayouts
         if plan.rootKind == .code {
             let distance = BlockText.lineDistance(of: style.code)
             return (CGFloat(max(1, paragraphs)) * distance).rounded(.up)
@@ -2229,13 +2251,33 @@ package final class ReplyLayout {
     }
 
     private func startJob() {
-        guard !isLayingOut, !pending.isEmpty else {
+        guard !isLayingOut else {
+            return
+        }
+        guard !pending.isEmpty else {
+            showNextStyle()
             return
         }
         isLayingOut = true
         schedule { [weak self] in
             self?.runJob()
         }
+    }
+
+    /// Gives ``style`` the value of the last ``setStyle(_:)`` once no block waits for a layout.
+    ///
+    /// Usually the job that lays out the blocks in the new style does this when it ends. If a
+    /// later change makes that job's results stale and the main actor then lays out every block
+    /// that waits, no job ends with results, so the reply gives ``style`` the new value here.
+    private func showNextStyle() {
+        guard let nextStyle else {
+            return
+        }
+        let anchorLocation = locateAnchor()
+        style = nextStyle
+        self.nextStyle = nil
+        restack(from: 0)
+        report(anchorLocation)
     }
 
     /// Takes the blocks that wait for layout and lays them out off the main actor.
@@ -2252,7 +2294,7 @@ package final class ReplyLayout {
         isRunningJobWithWork = !work.isEmpty
         let generation = layoutGeneration
         let width = width
-        let style = style
+        let style = styleOfNewLayouts
         Task { [weak self] in
             let results = await BackgroundRelease.shared.pausing {
                 await Self.layout(work, width: width, style: style)
@@ -2274,6 +2316,9 @@ package final class ReplyLayout {
     }
 
     /// Puts the results of a job in place, unless the blocks changed generation since it started.
+    ///
+    /// Results of the current generation have the style of the last ``setStyle(_:)``, so
+    /// ``style`` takes it in the same change.
     private func install(_ results: consuming [LaidOutBlock], generation: UInt64) {
         guard generation == layoutGeneration else {
             Self.release(consume results)
@@ -2281,6 +2326,11 @@ package final class ReplyLayout {
         }
         let anchorLocation = locateAnchor()
         var firstMoved = entries.count
+        if let nextStyle {
+            style = nextStyle
+            self.nextStyle = nil
+            firstMoved = 0
+        }
         var dropped: [BlockLayout] = []
         for result in results {
             guard let index = positions[result.key], entries[index].version == result.version
@@ -2945,7 +2995,7 @@ extension ReplyLayout {
         let units = plan.units(from: firstUnit)
         let lineCount = plan.codeLineCounts.all
         let colors = entries[index].codeColors.lines
-        let style = CodeLineStyle(self.style.code)
+        let style = CodeLineStyle(styleOfNewLayouts.code)
         let key = entries[index].key
         let version = entries[index].version
         let serial = custom.serial

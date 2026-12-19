@@ -691,7 +691,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// longer or shorter.
     private func changes(of section: Int) -> PatchChanges {
         var changes = PatchChanges()
-        changes.changedBlocks[UInt64(4 + 4 * section)] = 0
+        changes.changedBlocks[UInt64(4 + BenchmarkDocuments.markerSectionBlocks * section)] = 0
         return changes
     }
 
@@ -701,7 +701,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             return
         }
         let sections = BenchmarkDocuments.markerSections
-        let ids = (0..<4).map { UInt64(4 + 4 * (sections - 1) + $0) }
+        let blocks = BenchmarkDocuments.markerSectionBlocks
+        let ids = (0..<blocks).map { UInt64(4 + blocks * (sections - 1) + $0) }
         var changes = PatchChanges()
         if isRemoved {
             changes.removedBlocks = Set(ids)

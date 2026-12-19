@@ -136,13 +136,14 @@ final class HeldJobs {
 private func unlaidOut(
     _ document: TestDocument,
     width: CGFloat = LayoutSample.width,
+    style: LayoutStyle = TextSize.standard.style,
     jobs: HeldJobs? = nil
 ) -> ReplyLayout {
     let reply =
         if let jobs {
-            ReplyLayout(width: width, style: TextSize.standard.style, schedule: jobs.schedule)
+            ReplyLayout(width: width, style: style, schedule: jobs.schedule)
         } else {
-            ReplyLayout(width: width, style: TextSize.standard.style)
+            ReplyLayout(width: width, style: style)
         }
     var replacement = PatchChanges()
     replacement.isFullReplacement = true
@@ -613,6 +614,36 @@ func firstScreenLeavesLongParagraphToTheJob() async {
     let whole = await laidOutAtOnce(document)
     #expect(lines(of: reply) == lines(of: whole))
     #expect(reply.height == whole.height)
+}
+
+@MainActor
+@Test("A code card keeps the earlier style until the job lays out the text in the new one")
+func codeCardKeepsEarlierStyleUntilTheTextChanges() async throws {
+    let document = TestDocument([
+        .paragraph([.text("Opening paragraph.")]),
+        .code(info: "swift", lines: ["let x = 1"]),
+        .paragraph([.text("Closing paragraph.")]),
+    ])
+    let whole = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 10_000)
+    let jobs = HeldJobs()
+    jobs.isHolding = false
+    let reply = unlaidOut(document, jobs: jobs)
+    await reply.laidOut()
+    let card = try #require(reply.codeBlocks(in: whole).first)
+    let header = reply.style.codeHeader
+    jobs.isHolding = true
+    reply.setStyle(TextSize.largest.style)
+    #expect(reply.codeBlocks(in: whole).first?.frame == card.frame)
+    #expect(reply.style.codeHeader == header)
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.laidOut()
+    let larger = unlaidOut(document, style: TextSize.largest.style)
+    await larger.laidOut()
+    let largerCard = try #require(larger.codeBlocks(in: whole).first)
+    #expect(largerCard.frame != card.frame)
+    #expect(reply.codeBlocks(in: whole).first?.frame == largerCard.frame)
+    #expect(reply.style.codeHeader == larger.style.codeHeader)
 }
 
 @MainActor
