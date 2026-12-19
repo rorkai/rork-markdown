@@ -891,13 +891,20 @@ func unitsAboveLaidOutUnitsStopAtTheVisibleSpace() throws {
 }
 
 @MainActor
-@Test("Text in view stays in place when the units above it end before the visible area does")
-func textInViewStaysWhenTheUnitsAboveEndFirst() async throws {
-    let opening: [TestInline] = (0..<20).flatMap { line -> [TestInline] in
+@Test(
+    "Text in view stays in place when the units above it end before the visible area does",
+    arguments: [false, true]
+)
+func textInViewStaysWhenTheUnitsAboveEndFirst(opensWithALongLink: Bool) async throws {
+    let lines: [TestInline] = (0..<20).flatMap { line -> [TestInline] in
         line < 19 ? [.text("Line"), .lineBreak] : [.text("Line")]
     }
+    let link: [TestInline] = [
+        .lineBreak,
+        .link("https://example.com/" + String(repeating: "a", count: 2_100), [.text("Link")]),
+    ]
     let document = TestDocument([
-        .paragraph(opening),
+        .paragraph(opensWithALongLink ? lines + link : lines),
         .list(TestList(items: (0..<120).map { (nil, [.paragraph([.text("Item \($0)")])]) })),
     ])
     let jobs = HeldJobs()
@@ -917,12 +924,13 @@ func textInViewStaysWhenTheUnitsAboveEndFirst() async throws {
 }
 
 /// Lays out a reply for a visible area as a view does, which sets the anchor to the top of the
-/// area and owns the anchor during the call.
+/// area and the visible height, and owns the anchor during the call.
 @MainActor
 private func ensureLayoutAsAView(_ reply: ReplyLayout, in visible: Range<CGFloat>) {
     let view = UIView()
     reply.anchor = visible.lowerBound
     reply.anchorOwner = view
+    reply.visibleHeight = visible.upperBound - visible.lowerBound
     withExtendedLifetime(view) {
         reply.ensureLayout(in: visible)
     }

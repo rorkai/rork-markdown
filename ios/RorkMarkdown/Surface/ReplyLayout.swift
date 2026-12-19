@@ -756,7 +756,8 @@ package final class ReplyLayout {
         ///
         /// If a laid-out unit ends below the anchor, `unit` is the index of the first such unit in
         /// the block's plan. The distance below its top is then `distanceBelowUnit`, and it is
-        /// negative if the anchor is above the unit.
+        /// negative if the anchor is above the unit. The anchor can also lie in blocks above the
+        /// block that have no laid-out units, and both distances are then negative.
         case inside(
             y: CGFloat,
             key: Key,
@@ -2984,6 +2985,9 @@ package final class ReplyLayout {
                 distanceBelowPadding: anchor - entry.top + padding(of: entry).top
             )
         }
+        if !entry.isCustom, entry.units.isEmpty, let below = locateAnchor(aboveTextBelow: index) {
+            return below
+        }
         let unit = entry.units.partitioningIndex {
             entry.top + $0.offset + $0.layout.height > anchor
         }
@@ -2996,6 +3000,42 @@ package final class ReplyLayout {
             distanceBelowUnit: anchor - entry.top - unitTop,
             distanceBelowBlock: anchor - entry.top
         )
+    }
+
+    /// Returns the place of the anchor above the first block below a block that holds the
+    /// anchor, if that block shows laid-out text or a renderer's view in the visible area.
+    ///
+    /// The block that holds the anchor and the blocks between have no laid-out units. When they
+    /// get their heights, the anchor keeps its distance to the text below, so the text in view
+    /// does not move.
+    private func locateAnchor(aboveTextBelow index: Int) -> AnchorLocation? {
+        var below = index + 1
+        while below < entries.count, entries[below].top < anchor + visibleHeight {
+            let entry = entries[below]
+            if let first = entry.units.first {
+                guard entry.top + first.offset < anchor + visibleHeight else {
+                    return nil
+                }
+                return .inside(
+                    y: anchor,
+                    key: entry.key,
+                    version: entry.version,
+                    unit: entry.firstUnitIndex,
+                    distanceBelowUnit: anchor - entry.top - first.offset,
+                    distanceBelowBlock: anchor - entry.top
+                )
+            }
+            if entry.isCustom {
+                return .aboveText(
+                    y: anchor,
+                    key: entry.key,
+                    version: entry.version,
+                    distanceBelowPadding: anchor - entry.top + padding(of: entry).top
+                )
+            }
+            below += 1
+        }
+        return nil
     }
 
     private func report(_ location: AnchorLocation?) {
