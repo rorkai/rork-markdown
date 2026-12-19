@@ -118,7 +118,8 @@ package final class ReplyLayout {
     /// The fonts, colors and spacing that the reply lays out text in.
     ///
     /// After ``setStyle(_:)``, a built-in block with laid-out text keeps the style of that layout
-    /// until it is laid out again. Its padding, background and code card keep that style too.
+    /// until a layout job lays it out again. Its padding, background and code card keep that style
+    /// too.
     package private(set) var style: LayoutStyle
 
     /// A reference to ``style`` that blocks keep while their layouts are in it.
@@ -406,10 +407,6 @@ package final class ReplyLayout {
     private var hasLaidOut = false
     private var hasLaidOutFirstScreen = false
 
-    /// Whether the style changed while no view had laid out the reply, so that the blocks keep
-    /// the places of the earlier style until the first screen places them again.
-    private var isRestyledBeforeFirstScreen = false
-
     /// Whether ``layoutFromTop()`` ran out of time before it laid out the whole reply.
     private var leftBlocksForFirstScreen = false
 
@@ -506,12 +503,6 @@ package final class ReplyLayout {
 
         /// The style that ``units`` were laid out in.
         var unitsStyle: StyleReference?
-
-        /// The style that the reply placed the block in.
-        ///
-        /// The block's padding, background and code card take this style until the reply places
-        /// the block again. So does the spacing between the block and the block above it.
-        var placedStyle: StyleReference?
 
         /// The units of the block's latest revision.
         ///
@@ -1094,8 +1085,8 @@ package final class ReplyLayout {
 
     /// Lays out the whole reply again with new fonts, colors or spacing.
     ///
-    /// A built-in block with laid-out text keeps that layout and its style until it is laid out
-    /// again. The views that renderers of the app draw for code blocks do not wait for the layout
+    /// A built-in block with laid-out text keeps that layout and its style until a layout job lays
+    /// it out again. The views that renderers of the app draw for code blocks do not wait for the layout
     /// job. They need a new measurement, and the lines of a streaming block are built again in the
     /// new code style.
     package func setStyle(_ style: LayoutStyle) {
@@ -1110,13 +1101,11 @@ package final class ReplyLayout {
             markLinesStale(at: index, from: 0)
             hasCustomBlocks = true
         }
-        invalidateLayout()
         if hasCustomBlocks {
             restack(from: 0)
             report(anchorLocation)
-        } else if !hasLaidOutFirstScreen {
-            isRestyledBeforeFirstScreen = true
         }
+        invalidateLayout()
     }
 
     /// Finds the laid-out units that overlap an area of the reply.
@@ -1159,7 +1148,7 @@ package final class ReplyLayout {
                 break
             }
             if entry.height > 0, !entry.key.isPlainText, entry.plan.rootKind != .code,
-                let background = placedStyle(of: entry).style.background(of: entry.plan)
+                let background = styleReference(of: entry).style.background(of: entry.plan)
             {
                 placed.append(
                     PlacedBackground(
@@ -1212,7 +1201,7 @@ package final class ReplyLayout {
                         ),
                         contentWidth: max(width, entry.contentWidth),
                         language: entry.plan.codeLanguage,
-                        style: placedStyle(of: entry).style
+                        style: styleReference(of: entry).style
                     )
                 )
             }
@@ -1788,16 +1777,10 @@ package final class ReplyLayout {
 
     /// Moves a block to follow the block above it in the style of its layout.
     private func place(at index: Int) {
-        place(at: index, in: styleReference(of: entries[index]))
-    }
-
-    /// Moves a block to follow the block above it in a style.
-    private func place(at index: Int, in style: StyleReference) {
-        entries[index].placedStyle = style
         var top = index > 0 ? bottom(of: index - 1) : 0
         if entries[index].height > 0 {
             if top > 0 {
-                top += style.blockSpacing
+                top += styleReference(of: entries[index]).blockSpacing
             }
             top += padding(of: entries[index]).top
         }
@@ -1807,13 +1790,7 @@ package final class ReplyLayout {
     /// Returns the padding around a block's text, which a block that a renderer's view shows
     /// does not have.
     private func padding(of entry: Entry) -> BlockPadding {
-        entry.isCustom ? .zero : placedStyle(of: entry).padding(of: entry.plan)
-    }
-
-    /// Returns the style that the reply placed a block in, or the latest ``style`` for a block
-    /// that it has not placed.
-    private func placedStyle(of entry: Entry) -> StyleReference {
-        entry.placedStyle ?? styleReference
+        entry.isCustom ? .zero : styleReference(of: entry).padding(of: entry.plan)
     }
 
     /// Returns the width in points of the border of a code block's card.
@@ -1822,7 +1799,7 @@ package final class ReplyLayout {
     /// - Returns: The width, or 0 if the card has no border or the reply has no such block.
     func codeBlockBorderWidth(ofBlock id: UInt64) -> CGFloat {
         positions[Key(id: id)].flatMap {
-            placedStyle(of: entries[$0]).style.codeBlockBackground?.borderWidth
+            styleReference(of: entries[$0]).style.codeBlockBackground?.borderWidth
         } ?? 0
     }
 
@@ -1990,10 +1967,6 @@ package final class ReplyLayout {
             isFirstScreen && !arrivedWithEstimates
             ? firstLayoutDeadline(from: clock.now) : clock.now
         var firstChange: Int? = isFirstScreen ? 0 : nil
-        if isFirstScreen, isRestyledBeforeFirstScreen {
-            restack(from: 0)
-        }
-        isRestyledBeforeFirstScreen = false
         var index = entries.partitioningIndex { $0.top + $0.height > visible.lowerBound }
         while index < entries.count {
             if let firstChange, firstChange < index {
@@ -2137,13 +2110,10 @@ package final class ReplyLayout {
     /// Lays out the units of a block that the visible area shows with estimated heights, from where
     /// the visible area starts to where it ends.
     ///
-    /// The block first moves to the place that the latest style gives it, because its new units
-    /// take that style. If nothing gets laid out, it goes back to its earlier place. The visible
-    /// area shows the block at its earlier place until the host scrolls by the distance that the
-    /// text moved. The new units therefore start where the visible area starts at that place,
-    /// and they reach where it ends at either place.
-    /// Inside the block, the new units take the places that their estimated units have now. If
-    /// the visible area starts in units that are laid out, the new units follow them. Otherwise
+    /// The new units take the style of the block's units, or the latest style if it has none, so
+    /// the block keeps its place and its padding until a job lays it out in the latest style.
+    /// The new units take the places that their units have now, so the visible text does not move.
+    /// If the visible area starts in units that are laid out, the new units follow them. Otherwise
     /// they replace the block's units, and the part of the block above them keeps its height as an
     /// estimate, so a block that the visible area meets deep inside does not lay out everything
     /// above on the main actor. The next job lays out the whole block.
@@ -2159,22 +2129,13 @@ package final class ReplyLayout {
         else {
             return false
         }
-        var hasNewUnits = false
-        let earlierTop = entries[index].top
-        let earlierStyle = entries[index].placedStyle
-        place(at: index, in: styleReference)
-        defer {
-            if !hasNewUnits {
-                entries[index].top = earlierTop
-                entries[index].placedStyle = earlierStyle
-            }
-        }
         let key = entries[index].key
         let plan = entries[index].plan
         let blockTop = entries[index].top
+        let unitsStyle = styleReference(of: entries[index])
         let tops = unitTops(of: entries[index])
         var startUnit = 0
-        while startUnit + 1 < plan.count, earlierTop + tops[startUnit + 1] <= visible.lowerBound {
+        while startUnit + 1 < plan.count, blockTop + tops[startUnit + 1] <= visible.lowerBound {
             startUnit += 1
         }
         let firstUnit = entries[index].firstUnitIndex
@@ -2190,18 +2151,17 @@ package final class ReplyLayout {
             return false
         }
         pending[key] = nil
-        let top = min(blockTop, earlierTop) + tops[startUnit]
+        let top = blockTop + tops[startUnit]
         let result = Self.layout(
             work(at: index, fromUnit: startUnit),
             width: width,
-            style: style,
+            style: unitsStyle.style,
             maximumUnitLength: Self.largestSynchronousUnit
         ) { top + $0 < visible.upperBound }
         guard !result.units.isEmpty else {
             pending[key] = 0
             return false
         }
-        hasNewUnits = true
         guard startUnit > 0 || entries[index].laidOutRevision != nil else {
             Self.release(install(consume result, at: index))
             return true
@@ -2233,7 +2193,7 @@ package final class ReplyLayout {
             entries[index].firstUnitIndex = result.firstUnit
         }
         entries[index].laidOutRevision = result.revision
-        entries[index].unitsStyle = styleReference
+        entries[index].unitsStyle = unitsStyle
         entries[index].isPartial = true
         entries[index].estimate = estimateHeight(of: plan, units: end..<plan.count)
         pending[key] = 0
@@ -2409,8 +2369,10 @@ package final class ReplyLayout {
 
     /// Puts a block's new units in place after the units it keeps.
     ///
-    /// A result that the block already shows, or an older one, changes nothing. If the units that
-    /// the result builds on are gone, the block lays out again whole.
+    /// The result is in the latest style. A result that the block already shows, or an older one,
+    /// changes nothing. If the units that the result builds on are gone, the block lays out again
+    /// whole. If the block's units are in an earlier style, the result replaces them all, even
+    /// when a view laid them out from the same revision while the job ran.
     ///
     /// - Returns: The layouts that the block no longer shows, and the layouts of the result that
     ///   it does not show. The caller releases them with `release(_:)`.
@@ -2419,7 +2381,9 @@ package final class ReplyLayout {
             return result.units.map(\.layout)
         }
         if let shown = entries[index].laidOutRevision,
-            result.revision < shown || (result.revision == shown && !entries[index].isPartial)
+            result.revision < shown
+                || (result.revision == shown && !entries[index].isPartial
+                    && styleReference(of: entries[index]) === styleReference)
         {
             return result.units.map(\.layout)
         }
@@ -2470,11 +2434,14 @@ package final class ReplyLayout {
     /// result does not fit after them.
     ///
     /// A result of the revision that the block shows only adds the units that the block lacks. A
-    /// block whose first units are missing takes only a whole result.
+    /// block whose first units are missing, or whose units are in an earlier style, takes only a
+    /// whole result.
     private func keptUnitCount(for result: LaidOutBlock, at index: Int) -> Int? {
         let laidOutRevision = entries[index].laidOutRevision
         let unitCount = entries[index].units.count
-        guard entries[index].firstUnitIndex == 0 else {
+        guard entries[index].firstUnitIndex == 0,
+            styleReference(of: entries[index]) === styleReference
+        else {
             return result.firstUnit == 0 ? 0 : nil
         }
         let kept: Int
