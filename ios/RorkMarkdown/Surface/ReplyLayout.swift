@@ -133,8 +133,8 @@ package final class ReplyLayout {
         }
     }
 
-    /// Whether the views of renderers keep an earlier style until the text around them is laid
-    /// out in the latest ``style``.
+    /// Whether the SwiftUI views of renderers keep an earlier style until the text around them is
+    /// laid out in the latest ``style``.
     ///
     /// While it is `true`, a view that shows the reply keeps giving the views of renderers the
     /// SwiftUI environment that they have, so that they keep the size that the reply measured.
@@ -1081,46 +1081,74 @@ package final class ReplyLayout {
     /// Lays out the whole reply again with new fonts, colors or spacing.
     ///
     /// Each block keeps its layout and the style of that layout until it is laid out again. The
-    /// views that renderers of the app draw for code blocks keep their measurements and spacing
-    /// until no text waits for a layout in the new style. They then need a new measurement, and
-    /// the lines of a streaming block take the new code style.
+    /// SwiftUI views that renderers of the app draw for code blocks keep their measurements and
+    /// spacing until the first layout job in the new style ends, or until no text waits for a
+    /// layout. A UIKit view reads its traits from the view hierarchy, so it takes the new style
+    /// at once. A view that takes the style needs a new measurement, and the lines of a streaming
+    /// block take the new code style.
     package func setStyle(_ style: LayoutStyle) {
         self.style = style
         styleReference = StyleReference(style)
-        customBlocksAwaitStyle = entries.contains { $0.custom != nil }
-        invalidateLayout()
         let anchorLocation = locateAnchor()
-        if showStyleInCustomBlocksIfTextIsLaidOut() {
+        var hasUIKitViews = false
+        var hasSwiftUIViews = false
+        for index in entries.indices {
+            guard let custom = entries[index].custom else {
+                continue
+            }
+            if custom.showsUIKitView {
+                showStyle(inCustomBlockAt: index)
+                hasUIKitViews = true
+            } else {
+                hasSwiftUIViews = true
+            }
+        }
+        customBlocksAwaitStyle = hasSwiftUIViews
+        invalidateLayout()
+        if endStyleWaitIfNoTextWaits() || hasUIKitViews {
             restack(from: 0)
             report(anchorLocation)
             startJob()
         }
     }
 
-    /// Gives the views of renderers the latest ``style`` once no text waits for a layout in it.
+    /// Ends the wait of the SwiftUI views of renderers for the latest ``style`` if no text waits
+    /// for a layout and no job runs.
     ///
-    /// The reply clears their measurements, places them with the style's spacing, and builds the
-    /// lines of streaming blocks again in its code style. A closed view that was measured at
-    /// zero points gives its block back to the built-in block, which then waits for a job.
+    /// - Returns: Whether the views waited.
+    private func endStyleWaitIfNoTextWaits() -> Bool {
+        guard pending.isEmpty, !isLayingOut, firstScreenGeneration == nil else {
+            return false
+        }
+        return endStyleWait()
+    }
+
+    /// Gives the SwiftUI views of renderers the latest ``style`` if they wait for it.
     ///
-    /// - Returns: Whether a view took the style.
-    private func showStyleInCustomBlocksIfTextIsLaidOut() -> Bool {
-        guard customBlocksAwaitStyle, pending.isEmpty, !isLayingOut, firstScreenGeneration == nil
-        else {
+    /// - Returns: Whether the views waited.
+    private func endStyleWait() -> Bool {
+        guard customBlocksAwaitStyle else {
             return false
         }
         customBlocksAwaitStyle = false
-        var hasCustomBlocks = false
         for index in entries.indices
-        where entries[index].custom != nil && entries[index].customStyle !== styleReference {
-            entries[index].custom?.heights = [:]
-            entries[index].custom?.heightsAhead = [:]
-            entries[index].customStyle = styleReference
-            forgetEmptyMeasurement(at: index)
-            markLinesStale(at: index, from: 0)
-            hasCustomBlocks = true
+        where entries[index].custom.map({ !$0.showsUIKitView }) ?? false {
+            showStyle(inCustomBlockAt: index)
         }
-        return hasCustomBlocks
+        return true
+    }
+
+    /// Clears the measurements of a renderer's view, places it with the spacing of the latest
+    /// ``style``, and builds the lines of a streaming block again in its code style.
+    ///
+    /// A closed view that was measured at zero points gives its block back to the built-in block,
+    /// which then waits for a job.
+    private func showStyle(inCustomBlockAt index: Int) {
+        entries[index].custom?.heights = [:]
+        entries[index].custom?.heightsAhead = [:]
+        entries[index].customStyle = styleReference
+        forgetEmptyMeasurement(at: index)
+        markLinesStale(at: index, from: 0)
     }
 
     /// Finds the laid-out units that overlap an area of the reply.
@@ -2372,7 +2400,7 @@ package final class ReplyLayout {
         guard generation == layoutGeneration else {
             Self.release(consume results)
             let anchorLocation = locateAnchor()
-            if showStyleInCustomBlocksIfTextIsLaidOut() {
+            if endStyleWaitIfNoTextWaits() {
                 restack(from: 0)
                 report(anchorLocation)
             }
@@ -2390,7 +2418,7 @@ package final class ReplyLayout {
             dropped += install(result, at: index)
             firstMoved = min(firstMoved, index)
         }
-        if showStyleInCustomBlocksIfTextIsLaidOut() {
+        if endStyleWait() {
             firstMoved = 0
         }
         restack(from: firstMoved)

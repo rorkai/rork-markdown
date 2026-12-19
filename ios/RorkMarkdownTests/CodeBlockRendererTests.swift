@@ -745,17 +745,45 @@ func rendererViewKeepsItsHeightUntilTheTextTakesANewSize() async throws {
     #expect(layout.customBlocks(in: wholeReply(of: document)).first?.frame.height == 80)
 }
 
+/// Returns a reply with a paragraph and a code block that a SwiftUI renderer draws 40 points
+/// tall, whose layout job waits for the test to start it.
+///
+/// - Parameters:
+///   - style: The style that the reply starts with.
+///   - jobs: The jobs that hold the reply's layout job.
+/// - Returns: The reply and the identifier of its code block.
+/// - Throws: An error if the reply does not hold exactly its layout job and the build of its
+///   code block, or has no view of a renderer.
+@MainActor
+private func replyWithRendererView(
+    style: LayoutStyle,
+    jobs: HeldJobs
+) async throws -> (document: ReplyDocument, id: UInt64) {
+    let document = ReplyDocument(width: LayoutSample.width, style: style, schedule: jobs.schedule)
+    let layout = document.layout
+    layout.codeBlockRenderers = [CodeBlockRenderer(CountingRenderer(probe: RendererProbe()))]
+    document.update(text: "Before.\n\n```swift\nlet a = 1\n```", isComplete: true)
+    try #require(jobs.heldCount == 2)
+    await withCheckedContinuation { continuation in
+        layout.onChange = { _ in
+            layout.onChange = nil
+            continuation.resume()
+        }
+        jobs.startNext()
+    }
+    try #require(jobs.heldCount == 1)
+    let id = try #require(layout.customBlocks(in: wholeReply(of: document)).first?.id)
+    layout.setHeight(40, ofCustomBlock: id)
+    return (document, id)
+}
+
 @MainActor
 @Test("A renderer's view takes a new style once the text around it is laid out on the main actor")
 func rendererViewTakesStyleOfTextLaidOutOnTheMainActor() async throws {
     let jobs = HeldJobs()
     var style = TextSize.standard.style
-    let document = ReplyDocument(width: LayoutSample.width, style: style, schedule: jobs.schedule)
+    let (document, id) = try await replyWithRendererView(style: style, jobs: jobs)
     let layout = document.layout
-    layout.codeBlockRenderers = [CodeBlockRenderer(EmptyViewRenderer())]
-    document.update(text: "Before.\n\n```swift\nlet a = 1\n```", isComplete: true)
-    let id = try #require(layout.customBlocks(in: wholeReply(of: document)).first?.id)
-    layout.setHeight(40, ofCustomBlock: id)
     jobs.startNext()
     style.blockSpacing = 55
     layout.setStyle(style)
@@ -770,22 +798,62 @@ func rendererViewTakesStyleOfTextLaidOutOnTheMainActor() async throws {
 
 @MainActor
 @Test("A reply's height counts as estimated while a renderer's view waits for a new style")
-func heightIsEstimatedWhileRendererViewWaitsForStyle() throws {
+func heightIsEstimatedWhileRendererViewWaitsForStyle() async throws {
     let jobs = HeldJobs()
+    let (document, _) = try await replyWithRendererView(
+        style: TextSize.standard.style,
+        jobs: jobs
+    )
+    let layout = document.layout
+    layout.setStyle(TextSize.largest.style)
+    layout.ensureLayout(in: 0..<2_000)
+
+    #expect(layout.isHeightEstimated)
+}
+
+@MainActor
+@Test("A renderer's view takes a new style after the first job in it while the reply streams")
+func rendererViewTakesStyleWhileTheReplyStreams() async throws {
+    let jobs = HeldJobs()
+    jobs.isHolding = false
     let document = ReplyDocument(
         width: LayoutSample.width,
         style: TextSize.standard.style,
         schedule: jobs.schedule
     )
     let layout = document.layout
+    layout.codeBlockRenderers = [CodeBlockRenderer(CountingRenderer(probe: RendererProbe()))]
+    let code = "```swift\nlet a = 1\n```\n\n"
+    document.update(text: code + "After", isComplete: false)
+    await layout.laidOut()
+    let id = try #require(layout.customBlocks(in: wholeReply(of: document)).first?.id)
+    layout.setHeight(40, ofCustomBlock: id)
+    jobs.isHolding = true
+    layout.setStyle(TextSize.largest.style)
+    document.update(text: code + "After more", isComplete: false)
+    try #require(jobs.heldCount == 1)
+    jobs.startNext()
+    document.update(text: code + "After more text", isComplete: false)
+    await jobs.held()
+
+    #expect(layout.customBlock(withID: id)?.needsHeight == true)
+}
+
+@MainActor
+@Test("A UIKit renderer's view takes a new style at once")
+func uiKitRendererViewTakesStyleAtOnce() throws {
+    let jobs = HeldJobs()
+    var style = TextSize.standard.style
+    let document = ReplyDocument(width: LayoutSample.width, style: style, schedule: jobs.schedule)
+    let layout = document.layout
     layout.codeBlockRenderers = [CodeBlockRenderer(EmptyViewRenderer())]
     document.update(text: "Before.\n\n```swift\nlet a = 1\n```", isComplete: true)
     let id = try #require(layout.customBlocks(in: wholeReply(of: document)).first?.id)
     layout.setHeight(40, ofCustomBlock: id)
-    layout.setStyle(TextSize.largest.style)
-    layout.ensureLayout(in: 0..<2_000)
+    style.blockSpacing = 55
+    layout.setStyle(style)
 
-    #expect(layout.isHeightEstimated)
+    #expect(layout.customBlock(withID: id)?.needsHeight == true)
 }
 
 @MainActor

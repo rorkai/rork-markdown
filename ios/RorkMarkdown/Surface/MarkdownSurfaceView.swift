@@ -414,6 +414,9 @@ package final class MarkdownSurfaceView: UIView {
     /// Whether ``rendererEnvironment`` changed since the views of renderers that exist got it.
     private var hasEnvironmentToShow = false
 
+    /// The environment that the views of renderers that exist got last.
+    private var shownRendererEnvironment: EnvironmentValues?
+
     /// The queue that draws the tiles near the visible area and makes and measures the views of
     /// renderers there, in the main thread's spare time.
     package var spareTimeQueue = SpareTimeQueue.main
@@ -2298,7 +2301,7 @@ package final class MarkdownSurfaceView: UIView {
     /// makes nor measures a view, and while the view waits for the strips of a change, the views
     /// keep the environment they have, such as its color scheme. They also keep it while they
     /// wait for the text around them to take a new style of the reply, so that they keep the
-    /// size that the reply measured.
+    /// size that the reply measured, and a view made during that wait gets the same environment.
     ///
     /// - Parameter environment: The environment that the views read.
     package func setRendererEnvironment(_ environment: EnvironmentValues) {
@@ -2315,6 +2318,7 @@ package final class MarkdownSurfaceView: UIView {
             return
         }
         hasEnvironmentToShow = false
+        shownRendererEnvironment = rendererEnvironment
         for host in customHosts.values {
             host.setEnvironment(rendererEnvironment)
         }
@@ -2339,10 +2343,12 @@ package final class MarkdownSurfaceView: UIView {
             return host
         }
         removeHost(of: block.id)
+        let waitsForStyle = reply?.customBlocksAwaitStyle == true
         let host = CustomBlockHost(
             content: block.content,
             serial: block.serial,
-            environment: rendererEnvironment
+            environment: waitsForStyle
+                ? shownRendererEnvironment ?? rendererEnvironment : rendererEnvironment
         )
         host.view.isHidden = true
         codeContainer.addSubview(host.view)
