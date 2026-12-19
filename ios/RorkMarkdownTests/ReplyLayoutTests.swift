@@ -735,10 +735,8 @@ func blockLaidOutInANewStyleLaysOutLinesThatComeIntoView() async throws {
 }
 
 @MainActor
-@Test(
-    "A paragraph that becomes a heading during a style change keeps its padding until its text changes"
-)
-func paragraphThatBecomesAHeadingKeepsItsPaddingUntilItsTextChanges() async throws {
+@Test("A paragraph that becomes a heading during a style change shows its text only as a heading")
+func paragraphThatBecomesAHeadingShowsItsTextOnlyAsAHeading() async throws {
     let whole = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 10_000)
     var decorated = TextSize.standard.style
     decorated.headingPadding = decorated.headingPadding.map { _ in BlockPadding(top: 8, bottom: 8) }
@@ -757,27 +755,31 @@ func paragraphThatBecomesAHeadingKeepsItsPaddingUntilItsTextChanges() async thro
     jobs.isHolding = false
     let reply = unlaidOut(paragraph, style: decorated, jobs: jobs)
     await reply.laidOut()
-    let height = reply.height
+    let bottom = reply.height + 200
     jobs.isHolding = true
     reply.setStyle(TextSize.standard.style)
     var changes = PatchChanges()
     changes.changedBlocks[2] = 0
     reply.apply(changes, blocks: heading.blocks, source: heading.source, plainTextFrom: nil)
 
-    #expect(reply.height == height)
+    #expect(reply.allUnits().count == 1)
     #expect(reply.backgrounds(in: whole).isEmpty)
+
+    reply.ensureLayout(in: 0..<bottom)
+
+    #expect(reply.allUnits().last?.isHeading == true)
 }
 
 @MainActor
 @Test(
-    "A code block that becomes a paragraph keeps its code, language and copy on its card until its text changes"
+    "A code block that becomes a paragraph shows neither its card nor its code",
+    arguments: [false, true]
 )
-func codeBlockThatBecomesAParagraphKeepsItsCodeOnItsCard() async throws {
+func codeBlockThatBecomesAParagraphShowsNoCardOrCode(byFullReplacement: Bool) async throws {
     let whole = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 10_000)
-    let lines = (0..<40).map { $0 == 3 ? "" : "let x\($0) = \($0)" }
     let code = TestDocument([
         .paragraph([.text("Opening paragraph.")]),
-        .code(info: "swift", lines: lines),
+        .code(info: "swift", lines: ["let x = 1"]),
     ])
     let paragraph = TestDocument([
         .paragraph([.text("Opening paragraph.")]),
@@ -789,13 +791,15 @@ func codeBlockThatBecomesAParagraphKeepsItsCodeOnItsCard() async throws {
     await reply.laidOut()
     jobs.isHolding = true
     var changes = PatchChanges()
-    changes.changedBlocks[2] = 0
+    if byFullReplacement {
+        changes.isFullReplacement = true
+    } else {
+        changes.changedBlocks[2] = 0
+    }
     reply.apply(changes, blocks: paragraph.blocks, source: paragraph.source, plainTextFrom: nil)
-    let card = try #require(reply.codeBlocks(in: whole).first)
 
-    #expect(reply.allUnits().last?.codeBlock == card.id)
-    #expect(card.language == "swift")
-    #expect(reply.code(ofBlock: card.id) == lines.joined(separator: "\n"))
+    #expect(reply.codeBlocks(in: whole).isEmpty)
+    #expect(reply.allUnits().count == 1)
 }
 
 /// Draws the code blocks in the plot language with a view that shows their language.
@@ -838,8 +842,11 @@ private struct PlotViewRenderer: MarkdownCodeBlockUIViewRepresentable {
 }
 
 @MainActor
-@Test("A layout that started before a renderer's view took a code block over brings back no card")
-func layoutFromBeforeARendererViewBringsBackNoCard() async throws {
+@Test(
+    "A layout that started before a code block became a paragraph brings back no card",
+    arguments: [false, true]
+)
+func layoutFromBeforeAKindChangeBringsBackNoCard(afterARendererView: Bool) async throws {
     let whole = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 10_000)
     let code = TestDocument([
         .paragraph([.text("Opening paragraph.")]),
@@ -855,7 +862,9 @@ func layoutFromBeforeARendererViewBringsBackNoCard() async throws {
     let reply = unlaidOut(code, jobs: jobs)
     await jobs.held()
     jobs.startNext()
-    reply.codeBlockRenderers = [CodeBlockRenderer(PlotViewRenderer())]
+    if afterARendererView {
+        reply.codeBlockRenderers = [CodeBlockRenderer(PlotViewRenderer())]
+    }
     var changes = PatchChanges()
     changes.changedBlocks[2] = 0
     reply.apply(changes, blocks: paragraph.blocks, source: paragraph.source, plainTextFrom: nil)

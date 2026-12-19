@@ -118,19 +118,37 @@ package final class ReplyLayout {
     /// The fonts, colors and spacing that the reply lays out text in.
     ///
     /// After ``setStyle(_:)``, a built-in block with laid-out text keeps the style of that layout
-    /// until it is laid out again. Its padding, background and code card keep that style too, and
-    /// they follow the kind of block that the laid-out text shows.
+    /// until it is laid out again. Its padding, background and code card keep that style too.
     package private(set) var style: LayoutStyle
 
     /// A reference to ``style`` that blocks keep while their layouts are in it.
     private var styleReference: StyleReference
 
     /// A style that several blocks can share without a copy each.
+    ///
+    /// Placement reads the spacing and paddings that it keeps apart from ``style``, because a call
+    /// to a method of the style copies the whole style.
     private final class StyleReference {
         let style: LayoutStyle
+        let blockSpacing: CGFloat
+        private let headingPadding: [BlockPadding]
+        private let codeBlockPadding: BlockPadding
 
         init(_ style: LayoutStyle) {
             self.style = style
+            blockSpacing = style.blockSpacing
+            headingPadding = style.headingPadding
+            codeBlockPadding = style.codeBlockPadding
+        }
+
+        /// Returns the padding of a block in the style.
+        func padding(of block: LayoutUnits) -> BlockPadding {
+            LayoutStyle.padding(
+                kind: block.rootKind,
+                headingLevel: block.headingLevel,
+                headingPadding: headingPadding,
+                codeBlockPadding: codeBlockPadding
+            )
         }
     }
 
@@ -489,28 +507,11 @@ package final class ReplyLayout {
         /// The style that ``units`` were laid out in.
         var unitsStyle: StyleReference?
 
-        /// The kind of block that ``units`` were laid out as.
-        var unitsKind: BlockKind?
-
-        /// The language and code of a code block that a patch made another kind of block, which
-        /// its card shows while ``units`` still show the code.
-        var earlierCode: (language: String?, text: String)?
-
-        /// The oldest revision whose layout the block can take.
-        ///
-        /// A renderer's view that takes the block over makes every layout that started before it
-        /// too old.
-        var oldestUsableRevision: UInt64 = 0
-
         /// The style that the reply placed the block in.
         ///
         /// The block's padding, background and code card take this style until the reply places
         /// the block again. So does the spacing between the block and the block above it.
         var placedStyle: StyleReference?
-
-        /// The kind of block that the reply placed the block as, which decides its padding and
-        /// background until the reply places it again.
-        var placedKind: BlockKind?
 
         /// The units of the block's latest revision.
         ///
@@ -659,8 +660,8 @@ package final class ReplyLayout {
         var offset: CGFloat = 0
     }
 
-    /// The kind of a block's root and the level of a heading, which decide the block's padding,
-    /// background and code card.
+    /// The kind of a block's root and the level of a heading, which a layout of the block holds
+    /// only while the block stays that kind.
     private struct BlockKind: Equatable, Sendable {
         let root: RecordKind?
         let headingLevel: Int?
@@ -1173,12 +1174,8 @@ package final class ReplyLayout {
             guard top < rect.maxY else {
                 break
             }
-            let kind = placedKind(of: entry)
-            if entry.height > 0, !entry.key.isPlainText, kind.root != .code,
-                let background = placedStyle(of: entry).style.background(
-                    kind: kind.root,
-                    headingLevel: kind.headingLevel
-                )
+            if entry.height > 0, !entry.key.isPlainText, entry.plan.rootKind != .code,
+                let background = placedStyle(of: entry).style.background(of: entry.plan)
             {
                 placed.append(
                     PlacedBackground(
@@ -1217,7 +1214,7 @@ package final class ReplyLayout {
             guard top < rect.maxY else {
                 break
             }
-            if entry.height > 0, !entry.key.isPlainText, placedKind(of: entry).root == .code,
+            if entry.height > 0, !entry.key.isPlainText, entry.plan.rootKind == .code,
                 !entry.isCustom
             {
                 placed.append(
@@ -1230,8 +1227,7 @@ package final class ReplyLayout {
                             height: padding.top + entry.height + padding.bottom
                         ),
                         contentWidth: max(width, entry.contentWidth),
-                        language: entry.plan.rootKind == .code
-                            ? entry.plan.codeLanguage : entry.earlierCode?.language,
+                        language: entry.plan.codeLanguage,
                         style: placedStyle(of: entry).style
                     )
                 )
@@ -1385,26 +1381,17 @@ package final class ReplyLayout {
     /// Returns the code of a code block as a reader copies it, with its lines joined by line
     /// feeds.
     ///
-    /// If a patch made the block another kind of block while its card still shows its laid-out
-    /// code, this returns that code. The time this takes grows with the length of the block.
+    /// The time this takes grows with the length of the block.
     ///
     /// - Parameter id: The id of the block.
-    /// - Returns: Every line of the block that has arrived, or `nil` if the reply shows no code
-    ///   block at the root with the id.
+    /// - Returns: Every line of the block that has arrived, or `nil` if the reply has no code block
+    ///   at the root with the id.
     package func code(ofBlock id: UInt64) -> String? {
-        guard let index = positions[Key(id: id)] else {
+        guard let index = positions[Key(id: id)], entries[index].plan.rootKind == .code else {
             return nil
         }
-        let entry = entries[index]
-        guard entry.plan.rootKind == .code else {
-            return placedKind(of: entry).root == .code ? entry.earlierCode?.text : nil
-        }
-        return Self.code(of: entry.plan)
-    }
-
-    /// Returns every line of a code block that has arrived, joined by line feeds.
-    private static func code(of plan: LayoutUnits) -> String {
-        plan.codeLines(0..<plan.codeLineCounts.all).joined(separator: "\n")
+        let plan = entries[index].plan
+        return plan.codeLines(0..<plan.codeLineCounts.all).joined(separator: "\n")
     }
 
     /// Returns every laid-out unit from top to bottom.
@@ -1539,9 +1526,8 @@ package final class ReplyLayout {
             layout: unit.layout,
             lineRuns: unit.lineRuns,
             top: entry.top + unit.offset,
-            isHeading: placedKind(of: entry).root == .heading,
-            codeBlock: placedKind(of: entry).root == .code && !entry.key.isPlainText
-                ? entry.key.id : nil
+            isHeading: entry.plan.rootKind == .heading,
+            codeBlock: entry.codeBlock
         )
     }
 
@@ -1554,8 +1540,10 @@ package final class ReplyLayout {
 
     /// Takes a new revision of a block's records.
     ///
-    /// - Returns: Whether the block needs a new place, because its height or the kind of block
-    ///   that it shows changed.
+    /// If the revision makes the block another kind of block, the block lets go of its laid-out
+    /// units, because their padding, background and card belong to the earlier kind.
+    ///
+    /// - Returns: Whether the block needs a new place, because its height or its kind changed.
     @discardableResult
     private func update(
         at index: Int,
@@ -1564,21 +1552,17 @@ package final class ReplyLayout {
         from record: Int
     ) -> Bool {
         let height = entries[index].height
-        let isCode = block.records.first?.kind == .code
-        if isCode {
-            entries[index].earlierCode = nil
-        } else if entries[index].plan.rootKind == .code, !entries[index].isCustom,
-            entries[index].unitsKind?.root == .code, !entries[index].units.isEmpty
-        {
-            let plan = entries[index].plan
-            entries[index].earlierCode = (plan.codeLanguage, Self.code(of: plan))
-        }
+        let kind = BlockKind(entries[index].plan)
         let highlighted = entries[index].highlightedCode(from: record)
         let unit = entries[index].plan.update(to: block, source: source, fromRecord: record)
         entries[index].revision += 1
         let key = entries[index].key
+        let isOtherKind = BlockKind(entries[index].plan) != kind
+        if isOtherKind, !entries[index].isCustom {
+            forgetUnits(at: index)
+        }
         if !entries[index].isCustom {
-            pending[key] = min(pending[key] ?? unit, unit)
+            pending[key] = isOtherKind ? 0 : min(pending[key] ?? unit, unit)
         }
         if entries[index].dropCodeColors(unlessMatching: highlighted) {
             colorsDidChange(at: index, fromLine: 0)
@@ -1586,8 +1570,7 @@ package final class ReplyLayout {
         if entries[index].custom != nil {
             customBlockDidChange(at: index, fromRecord: record)
         }
-        return entries[index].height != height
-            || kind(of: entries[index]) != placedKind(of: entries[index])
+        return isOtherKind || entries[index].height != height
     }
 
     private func replaceBlocks(
@@ -1610,8 +1593,13 @@ package final class ReplyLayout {
                         ? nil
                         : CodeExcerpt(of: entry.plan, lines: 0..<entry.plan.codeLineCounts.all)
                 }
+                let kind = BlockKind(entry.plan)
                 entry.plan = plan ?? LayoutUnits(of: block, source: source)
                 entry.revision += 1
+                if BlockKind(entry.plan) != kind, !entry.isCustom {
+                    let estimate = estimateHeight(of: entry.plan, units: 0..<entry.plan.count)
+                    Self.forgetUnits(of: &entry, estimate: estimate)
+                }
                 entry.dropCodeColors(unlessMatching: highlighted)
                 if entry.custom != nil, shownCode?.matches(entry.plan) != true {
                     changedLiveBlocks.remove(key)
@@ -1838,19 +1826,18 @@ package final class ReplyLayout {
         }
     }
 
-    /// Moves a block to follow the block above it in the style and kind of its layout.
+    /// Moves a block to follow the block above it in the style of its layout.
     private func place(at index: Int) {
-        place(at: index, in: styleReference(of: entries[index]), as: kind(of: entries[index]))
+        place(at: index, in: styleReference(of: entries[index]))
     }
 
-    /// Moves a block to follow the block above it in a style and as a kind of block.
-    private func place(at index: Int, in style: StyleReference, as kind: BlockKind) {
+    /// Moves a block to follow the block above it in a style.
+    private func place(at index: Int, in style: StyleReference) {
         entries[index].placedStyle = style
-        entries[index].placedKind = kind
         var top = index > 0 ? bottom(of: index - 1) : 0
         if entries[index].height > 0 {
             if top > 0 {
-                top += placedStyle(of: entries[index]).style.blockSpacing
+                top += style.blockSpacing
             }
             top += padding(of: entries[index]).top
         }
@@ -1860,31 +1847,7 @@ package final class ReplyLayout {
     /// Returns the padding around a block's text, which a block that a renderer's view shows
     /// does not have.
     private func padding(of entry: Entry) -> BlockPadding {
-        let kind = placedKind(of: entry)
-        guard !entry.isCustom, kind.headingLevel != nil || kind.root == .code else {
-            return .zero
-        }
-        return placedStyle(of: entry).style.padding(
-            kind: kind.root,
-            headingLevel: kind.headingLevel
-        )
-    }
-
-    /// Returns the kind of block that the reply placed a block as, or the kind of its latest
-    /// revision for a block that it has not placed.
-    private func placedKind(of entry: Entry) -> BlockKind {
-        entry.placedKind ?? BlockKind(entry.plan)
-    }
-
-    /// Returns the kind of block that a block's layout shows.
-    ///
-    /// A block that shows a renderer's view, and a block without units, take the kind of their
-    /// latest revision.
-    private func kind(of entry: Entry) -> BlockKind {
-        if !entry.isCustom, !entry.units.isEmpty, let unitsKind = entry.unitsKind {
-            return unitsKind
-        }
-        return BlockKind(entry.plan)
+        entry.isCustom ? .zero : placedStyle(of: entry).padding(of: entry.plan)
     }
 
     /// Returns the style that the reply placed a block in, or the latest ``style`` for a block
@@ -2236,11 +2199,10 @@ package final class ReplyLayout {
         }
         var hasNewUnits = false
         let earlierStyle = placedStyle(of: entries[index])
-        let earlierKind = placedKind(of: entries[index])
-        place(at: index, in: styleReference, as: BlockKind(entries[index].plan))
+        place(at: index, in: styleReference)
         defer {
             if !hasNewUnits {
-                place(at: index, in: earlierStyle, as: earlierKind)
+                place(at: index, in: earlierStyle)
             }
         }
         let key = entries[index].key
@@ -2308,10 +2270,6 @@ package final class ReplyLayout {
         }
         entries[index].laidOutRevision = result.revision
         entries[index].unitsStyle = styleReference
-        entries[index].unitsKind = result.kind
-        if result.kind.root != .code {
-            entries[index].earlierCode = nil
-        }
         entries[index].isPartial = true
         entries[index].estimate = estimateHeight(of: plan, units: end..<plan.count)
         pending[key] = 0
@@ -2489,14 +2447,13 @@ package final class ReplyLayout {
     /// Puts a block's new units in place after the units it keeps.
     ///
     /// A result that the block already shows, or an older one, changes nothing. Neither does a
-    /// result that started before a renderer's view took the block over. If the units that the
-    /// result builds on are gone, the block lays out again whole.
+    /// result of a kind of block that the block no longer is. If the units that the result
+    /// builds on are gone, the block lays out again whole.
     ///
     /// - Returns: The layouts that the block no longer shows, and the layouts of the result that
     ///   it does not show. The caller releases them with `release(_:)`.
     private func install(_ result: consuming LaidOutBlock, at index: Int) -> [BlockLayout] {
-        guard !entries[index].isCustom, result.revision >= entries[index].oldestUsableRevision
-        else {
+        guard !entries[index].isCustom, result.kind == BlockKind(entries[index].plan) else {
             return result.units.map(\.layout)
         }
         if let shown = entries[index].laidOutRevision,
@@ -2529,10 +2486,6 @@ package final class ReplyLayout {
         entries[index].firstUnitIndex = 0
         entries[index].laidOutRevision = result.revision
         entries[index].unitsStyle = styleReference
-        entries[index].unitsKind = result.kind
-        if result.kind.root != .code {
-            entries[index].earlierCode = nil
-        }
         entries[index].isPartial = !result.isComplete
         if result.isComplete {
             entries[index].estimate = 0
@@ -3032,15 +2985,31 @@ extension ReplyLayout {
         return true
     }
 
+    /// Lets go of a block's laid-out units after a revision made it another kind of block, so that
+    /// it shows its estimated height until a view or the job lays it out again.
+    private func forgetUnits(at index: Int) {
+        let estimate = estimateHeight(of: entries[index].plan, units: 0..<entries[index].plan.count)
+        Self.forgetUnits(of: &entries[index], estimate: estimate)
+    }
+
+    private static func forgetUnits(of entry: inout Entry, estimate: CGFloat) {
+        let dropped = entry.units
+        entry.units = []
+        entry.unitsStyle = nil
+        Self.release(consume dropped)
+        entry.measureContentWidth()
+        entry.firstUnitIndex = 0
+        entry.laidOutRevision = nil
+        entry.isPartial = false
+        entry.estimate = estimate
+    }
+
     /// Lets go of a block's laid-out units once a renderer's view shows the block in their place.
     private func dropUnits(at index: Int) {
         pending[entries[index].key] = nil
         let dropped = entries[index].units
         entries[index].units = []
         entries[index].unitsStyle = nil
-        entries[index].unitsKind = nil
-        entries[index].earlierCode = nil
-        entries[index].oldestUsableRevision = entries[index].revision + 1
         Self.release(consume dropped)
         entries[index].measureContentWidth()
         entries[index].firstUnitIndex = 0

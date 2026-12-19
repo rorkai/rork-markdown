@@ -317,29 +317,45 @@ package struct LayoutStyle: Sendable {
     ///   - headingLevel: The level of a heading, or `nil` for another kind of block.
     /// - Returns: The heading's padding for its level, the padding of code blocks, or no padding.
     func padding(kind: RecordKind?, headingLevel: Int?) -> BlockPadding {
+        Self.padding(
+            kind: kind,
+            headingLevel: headingLevel,
+            headingPadding: headingPadding,
+            codeBlockPadding: codeBlockPadding
+        )
+    }
+
+    /// Returns the padding of a block of a kind from the paddings of a style.
+    ///
+    /// - Parameters:
+    ///   - kind: The kind of the block's root record.
+    ///   - headingLevel: The level of a heading, or `nil` for another kind of block.
+    ///   - headingPadding: The padding of each heading level, as ``headingPadding`` holds it.
+    ///   - codeBlockPadding: The padding of code blocks.
+    /// - Returns: The heading's padding for its level, the padding of code blocks, or no padding.
+    static func padding(
+        kind: RecordKind?,
+        headingLevel: Int?,
+        headingPadding: [BlockPadding],
+        codeBlockPadding: BlockPadding
+    ) -> BlockPadding {
         if let level = headingLevel, !headingPadding.isEmpty {
             return headingPadding[min(max(level, 1), headingPadding.count) - 1]
         }
         return kind == .code ? codeBlockPadding : .zero
     }
 
-    /// Returns the background of a block of a kind, or `nil` for a block without one.
+    /// Returns the background of a block, or `nil` for a block without one.
     ///
     /// Only headings and code blocks can have a background.
-    ///
-    /// - Parameters:
-    ///   - kind: The kind of the block's root record.
-    ///   - headingLevel: The level of a heading, or `nil` for another kind of block.
-    /// - Returns: The heading's background for its level, the background of code blocks, or
-    ///   `nil`.
-    func background(kind: RecordKind?, headingLevel: Int?) -> BlockBackground? {
-        if let level = headingLevel {
+    func background(of block: LayoutUnits) -> BlockBackground? {
+        if let level = block.headingLevel {
             guard !headingBackgrounds.isEmpty else {
                 return nil
             }
             return headingBackgrounds[min(max(level, 1), headingBackgrounds.count) - 1]
         }
-        return kind == .code ? codeBlockBackground : nil
+        return block.rootKind == .code ? codeBlockBackground : nil
     }
 
     /// Returns the system's text styles at the content size of a trait collection, in the
