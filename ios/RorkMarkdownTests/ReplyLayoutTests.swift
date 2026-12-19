@@ -774,7 +774,7 @@ func paragraphThatBecomesAHeadingKeepsItsPaddingUntilItsTextChanges() async thro
 )
 func codeBlockThatBecomesAParagraphKeepsItsCodeOnItsCard() async throws {
     let whole = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 10_000)
-    let lines = (0..<40).map { "let x\($0) = \($0)" }
+    let lines = (0..<40).map { $0 == 3 ? "" : "let x\($0) = \($0)" }
     let code = TestDocument([
         .paragraph([.text("Opening paragraph.")]),
         .code(info: "swift", lines: lines),
@@ -818,6 +818,50 @@ private struct ClosedPlotRenderer: MarkdownCodeBlockRenderer {
     func makeBody(code: MarkdownCode) -> some View {
         Text(code.text)
     }
+}
+
+/// Draws the code blocks in the plot language with an empty UIKit view.
+private struct PlotViewRenderer: MarkdownCodeBlockUIViewRepresentable {
+    func drawsBlocks(in language: String?) -> Bool {
+        language == "plot"
+    }
+
+    func makeUIView(language: String?) -> UIView {
+        UIView()
+    }
+
+    func append(_ code: String, to view: UIView) {}
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        true
+    }
+}
+
+@MainActor
+@Test("A layout that started before a renderer's view took a code block over brings back no card")
+func layoutFromBeforeARendererViewBringsBackNoCard() async throws {
+    let whole = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 10_000)
+    let code = TestDocument([
+        .paragraph([.text("Opening paragraph.")]),
+        .code(info: "plot", lines: ["1 2 3"]),
+        .paragraph([.text("Closing paragraph.")]),
+    ])
+    let paragraph = TestDocument([
+        .paragraph([.text("Opening paragraph.")]),
+        .paragraph([.text("1 2 3")]),
+        .paragraph([.text("Closing paragraph.")]),
+    ])
+    let jobs = HeldJobs()
+    let reply = unlaidOut(code, jobs: jobs)
+    await jobs.held()
+    jobs.startNext()
+    reply.codeBlockRenderers = [CodeBlockRenderer(PlotViewRenderer())]
+    var changes = PatchChanges()
+    changes.changedBlocks[2] = 0
+    reply.apply(changes, blocks: paragraph.blocks, source: paragraph.source, plainTextFrom: nil)
+    await jobs.held()
+
+    #expect(reply.codeBlocks(in: whole).isEmpty)
 }
 
 @MainActor
