@@ -492,6 +492,9 @@ package final class ReplyLayout {
         /// The kind of block that ``units`` were laid out as.
         var unitsKind: BlockKind?
 
+        /// The language of the code block that ``units`` were laid out as.
+        var unitsCodeLanguage: String?
+
         /// The style that the reply placed the block in.
         ///
         /// The block's padding, background and code card take this style until the reply places
@@ -669,6 +672,7 @@ package final class ReplyLayout {
         let unitCount: Int
         let firstUnit: Int
         let kind: BlockKind
+        let codeLanguage: String?
 
         /// The units of the block from ``firstUnit`` to the end.
         let units: [LayoutUnit]
@@ -711,6 +715,7 @@ package final class ReplyLayout {
         let unitCount: Int
         let firstUnit: Int
         let kind: BlockKind
+        let codeLanguage: String?
         let units: [(layout: BlockLayout, lineRuns: [Range<Int>])]
 
         var isComplete: Bool {
@@ -894,7 +899,9 @@ package final class ReplyLayout {
                 $0.index < blockCount && blocks[$0.index].id == entries[$0.index].key.id
             }) {
                 for (index, record) in changed where !inserted.contains(blocks[index].id) {
-                    update(at: index, to: blocks[index], source: source, from: record)
+                    if update(at: index, to: blocks[index], source: source, from: record) {
+                        firstMoved = min(firstMoved, index)
+                    }
                 }
             } else {
                 replaceBlocks(with: blocks, source: source)
@@ -1218,7 +1225,8 @@ package final class ReplyLayout {
                             height: padding.top + entry.height + padding.bottom
                         ),
                         contentWidth: max(width, entry.contentWidth),
-                        language: entry.plan.codeLanguage,
+                        language: entry.plan.rootKind == .code
+                            ? entry.plan.codeLanguage : entry.unitsCodeLanguage,
                         style: placedStyle(of: entry).style
                     )
                 )
@@ -1372,17 +1380,26 @@ package final class ReplyLayout {
     /// Returns the code of a code block as a reader copies it, with its lines joined by line
     /// feeds.
     ///
-    /// The time this takes grows with the length of the block.
+    /// If a patch made the block another kind of block while its card still shows its laid-out
+    /// code, this returns that code. The time this takes grows with the length of the block.
     ///
     /// - Parameter id: The id of the block.
-    /// - Returns: Every line of the block that has arrived, or `nil` if the reply has no code block
-    ///   at the root with the id.
+    /// - Returns: Every line of the block that has arrived, or `nil` if the reply shows no code
+    ///   block at the root with the id.
     package func code(ofBlock id: UInt64) -> String? {
-        guard let index = positions[Key(id: id)], entries[index].plan.rootKind == .code else {
+        guard let index = positions[Key(id: id)] else {
             return nil
         }
-        let plan = entries[index].plan
-        return plan.codeLines(0..<plan.codeLineCounts.all).joined(separator: "\n")
+        let entry = entries[index]
+        guard entry.plan.rootKind == .code else {
+            guard placedKind(of: entry).root == .code, entry.unitsKind?.root == .code,
+                entry.firstUnitIndex == 0, !entry.isPartial
+            else {
+                return nil
+            }
+            return entry.units.map(\.layout.text).joined(separator: "\n")
+        }
+        return entry.plan.codeLines(0..<entry.plan.codeLineCounts.all).joined(separator: "\n")
     }
 
     /// Returns every laid-out unit from top to bottom.
@@ -1530,7 +1547,18 @@ package final class ReplyLayout {
         return blockCount - removed + inserted == blocks.count
     }
 
-    private func update(at index: Int, to block: PatchBlock, source: [UInt16], from record: Int) {
+    /// Takes a new revision of a block's records.
+    ///
+    /// - Returns: Whether the block needs a new place, because its height or the kind of block
+    ///   that it shows changed.
+    @discardableResult
+    private func update(
+        at index: Int,
+        to block: PatchBlock,
+        source: [UInt16],
+        from record: Int
+    ) -> Bool {
+        let height = entries[index].height
         let highlighted = entries[index].highlightedCode(from: record)
         let unit = entries[index].plan.update(to: block, source: source, fromRecord: record)
         entries[index].revision += 1
@@ -1544,6 +1572,8 @@ package final class ReplyLayout {
         if entries[index].custom != nil {
             customBlockDidChange(at: index, fromRecord: record)
         }
+        return entries[index].height != height
+            || kind(of: entries[index]) != placedKind(of: entries[index])
     }
 
     private func replaceBlocks(
@@ -1816,10 +1846,10 @@ package final class ReplyLayout {
     /// Returns the padding around a block's text, which a block that a renderer's view shows
     /// does not have.
     private func padding(of entry: Entry) -> BlockPadding {
-        guard !entry.isCustom else {
+        let kind = placedKind(of: entry)
+        guard !entry.isCustom, kind.headingLevel != nil || kind.root == .code else {
             return .zero
         }
-        let kind = placedKind(of: entry)
         return placedStyle(of: entry).style.padding(
             kind: kind.root,
             headingLevel: kind.headingLevel
@@ -2265,6 +2295,7 @@ package final class ReplyLayout {
         entries[index].laidOutRevision = result.revision
         entries[index].unitsStyle = styleReference
         entries[index].unitsKind = result.kind
+        entries[index].unitsCodeLanguage = result.codeLanguage
         entries[index].isPartial = true
         entries[index].estimate = estimateHeight(of: plan, units: end..<plan.count)
         pending[key] = 0
@@ -2365,6 +2396,7 @@ package final class ReplyLayout {
             unitCount: entry.plan.count,
             firstUnit: first,
             kind: BlockKind(entry.plan),
+            codeLanguage: entry.plan.codeLanguage,
             units: entry.plan.units(from: first),
             codeColors: entry.codeColors,
             preparesGlyphRuns: preparesGlyphRuns && entry.codeBlock == nil
@@ -2481,6 +2513,7 @@ package final class ReplyLayout {
         entries[index].laidOutRevision = result.revision
         entries[index].unitsStyle = styleReference
         entries[index].unitsKind = result.kind
+        entries[index].unitsCodeLanguage = result.codeLanguage
         entries[index].isPartial = !result.isComplete
         if result.isComplete {
             entries[index].estimate = 0
@@ -2587,6 +2620,7 @@ package final class ReplyLayout {
             unitCount: work.unitCount,
             firstUnit: work.firstUnit,
             kind: work.kind,
+            codeLanguage: work.codeLanguage,
             units: units
         )
     }
@@ -2987,6 +3021,7 @@ extension ReplyLayout {
         entries[index].units = []
         entries[index].unitsStyle = nil
         entries[index].unitsKind = nil
+        entries[index].unitsCodeLanguage = nil
         Self.release(consume dropped)
         entries[index].measureContentWidth()
         entries[index].firstUnitIndex = 0

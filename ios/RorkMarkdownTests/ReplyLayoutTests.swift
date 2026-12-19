@@ -769,12 +769,15 @@ func paragraphThatBecomesAHeadingKeepsItsPaddingUntilItsTextChanges() async thro
 }
 
 @MainActor
-@Test("A code block that becomes a paragraph keeps its code on its card until its text changes")
+@Test(
+    "A code block that becomes a paragraph keeps its code, language and copy on its card until its text changes"
+)
 func codeBlockThatBecomesAParagraphKeepsItsCodeOnItsCard() async throws {
     let whole = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 10_000)
+    let lines = (0..<40).map { "let x\($0) = \($0)" }
     let code = TestDocument([
         .paragraph([.text("Opening paragraph.")]),
-        .code(info: "swift", lines: ["let x = 1"]),
+        .code(info: "swift", lines: lines),
     ])
     let paragraph = TestDocument([
         .paragraph([.text("Opening paragraph.")]),
@@ -791,6 +794,8 @@ func codeBlockThatBecomesAParagraphKeepsItsCodeOnItsCard() async throws {
     let card = try #require(reply.codeBlocks(in: whole).first)
 
     #expect(reply.allUnits().last?.codeBlock == card.id)
+    #expect(card.language == "swift")
+    #expect(reply.code(ofBlock: card.id) == lines.joined(separator: "\n"))
 }
 
 /// Draws the code blocks in the plot language with a view that shows their language.
@@ -804,22 +809,41 @@ private struct PlotRenderer: MarkdownStreamingCodeBlockRenderer {
     }
 }
 
+/// Draws the closed code blocks in the plot language as plain text.
+private struct ClosedPlotRenderer: MarkdownCodeBlockRenderer {
+    func drawsBlocks(in language: String?) -> Bool {
+        language == "plot"
+    }
+
+    func makeBody(code: MarkdownCode) -> some View {
+        Text(code.text)
+    }
+}
+
 @MainActor
-@Test("A code block that a renderer drew and that becomes a paragraph shows no card")
-func renderedCodeBlockThatBecomesAParagraphShowsNoCard() async throws {
+@Test(
+    "A code block that a renderer drew and that becomes a paragraph shows no card",
+    arguments: [false, true]
+)
+func renderedCodeBlockThatBecomesAParagraphShowsNoCard(drawsOnceClosed: Bool) async throws {
     let whole = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 10_000)
     let code = TestDocument([
         .paragraph([.text("Opening paragraph.")]),
         .code(info: "plot", lines: ["1 2 3"]),
+        .paragraph([.text("Closing paragraph.")]),
     ])
     let paragraph = TestDocument([
         .paragraph([.text("Opening paragraph.")]),
         .paragraph([.text("1 2 3")]),
+        .paragraph([.text("Closing paragraph.")]),
     ])
     let jobs = HeldJobs()
     jobs.isHolding = false
     let reply = unlaidOut(code, jobs: jobs)
-    reply.codeBlockRenderers = [CodeBlockRenderer(PlotRenderer())]
+    reply.codeBlockRenderers = [
+        drawsOnceClosed
+            ? CodeBlockRenderer(ClosedPlotRenderer()) : CodeBlockRenderer(PlotRenderer())
+    ]
     await reply.laidOut()
     let id = try #require(reply.customBlocks(in: whole).first?.id)
     reply.setHeight(50, ofCustomBlock: id)
@@ -850,7 +874,7 @@ func layoutWhileANewStyleReportsHeightsKeepsOneStylePerBlock() async throws {
     try #require(reply.allUnits().count == 1)
     var style = TextSize.standard.style
     style.code.font = style.code.font.withSize(style.code.font.pointSize * 2)
-    reply.onChange = { _ in reply.ensureLayout(in: 0..<3_000) }
+    reply.onChange = { [weak reply] _ in reply?.ensureLayout(in: 0..<3_000) }
     reply.setStyle(style)
     let units = reply.allUnits()
     try #require(units.count > 2)
