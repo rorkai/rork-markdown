@@ -142,10 +142,11 @@ package final class CoreDisplayList: Sendable {
     /// An offset inside a grapheme cluster means the start of the cluster, and an offset past the
     /// end of the text means its end. The offset after a character that ends a line, such as a line
     /// feed, has its caret only at the start of the next line. Whitespace that hangs at the end of
-    /// a left-to-right line has its carets no further right than the end of the line's box, where
-    /// the tail indent puts it, or than the width when a head indent puts the box past it. That
-    /// limit never moves a caret back past the right edge of the line's content or of a formula on
-    /// it. A paragraph without lines gives `.zero`.
+    /// a left-to-right line, and a tab that ends the line's content and that no other content
+    /// follows in visual order, have their carets no further right than the end of the line's box,
+    /// where the tail indent puts it, or than the width when a head indent puts the box past it.
+    /// That limit never moves a caret back past the right edge of the line's content or of a
+    /// formula on it. A paragraph without lines gives `.zero`.
     ///
     /// - Throws: ``CoreFontState/Failure/status(_:)`` if the core fails.
     package func caretRect(for position: TextPosition) throws(CoreFontState.Failure) -> CGRect {
