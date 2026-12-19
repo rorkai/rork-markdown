@@ -37,6 +37,8 @@ struct TestFont {
     line: (i16, i16, i16),
     ink: Vec<Outline>,
     side_bearings: Vec<(u16, i16)>,
+    components: Vec<(u16, u16)>,
+    variable: bool,
     tables: Vec<([u8; 4], Vec<u8>)>,
     flags: u16,
     selectors: Vec<char>,
@@ -49,6 +51,8 @@ impl TestFont {
             line: (800, -200, 0),
             ink: Vec::new(),
             side_bearings: Vec::new(),
+            components: Vec::new(),
+            variable: false,
             tables: Vec::new(),
             flags: 0,
             selectors: Vec::new(),
@@ -96,6 +100,19 @@ impl TestFont {
     /// starts.
     fn side_bearing(mut self, glyph: u16, left: i16) -> Self {
         self.side_bearings.push((glyph, left));
+        self
+    }
+
+    /// Makes glyph `glyph` a composite glyph whose one component is glyph `component`, which
+    /// [`Self::outline`] gives an outline, at the composite glyph's origin.
+    fn component(mut self, glyph: u16, component: u16) -> Self {
+        self.components.push((glyph, component));
+        self
+    }
+
+    /// Adds a `gvar` table that varies no glyph.
+    fn variable(mut self) -> Self {
+        self.variable = true;
         self
     }
 
@@ -213,6 +230,16 @@ impl TestFont {
             })
             .collect();
         let maxp = bytes(&[&0x0000_5000_u32.to_be_bytes(), &count.to_be_bytes()]);
+        let offsets = 2 * (u32::from(count) + 1);
+        let gvar = bytes(&[
+            &1_u16.to_be_bytes(),
+            &[0; 6],
+            &(20 + offsets).to_be_bytes(),
+            &count.to_be_bytes(),
+            &0_u16.to_be_bytes(),
+            &(20 + offsets).to_be_bytes(),
+            &vec![0; usize::try_from(offsets).unwrap_or(0)],
+        ]);
         let mut tables: HashMap<[u8; 4], TableData> = [
             (*b"cmap", cmap),
             (*b"head", head),
@@ -221,6 +248,7 @@ impl TestFont {
             (*b"maxp", maxp),
         ]
         .into_iter()
+        .chain(self.variable.then_some((*b"gvar", gvar)))
         .chain(self.outlines())
         .chain(self.tables)
         .map(|(tag, data)| (tag, TableData::from_owner(data)))
@@ -231,7 +259,8 @@ impl TestFont {
     }
 
     /// Returns `glyf` and `loca` tables in which each glyph that [`Self::outline`] names is a line
-    /// from its lowest left to its highest right point, or nothing when it names none.
+    /// from its lowest left to its highest right point and each glyph that [`Self::component`]
+    /// names is that line of its component, or nothing when [`Self::outline`] names no glyph.
     fn outlines(&self) -> Vec<([u8; 4], Vec<u8>)> {
         if self.ink.is_empty() {
             return Vec::new();
@@ -256,6 +285,27 @@ impl TestFont {
                     &(right - left).to_be_bytes(),
                     &lowest.to_be_bytes(),
                     &(highest - lowest).to_be_bytes(),
+                ]));
+            } else if let Some((component, &(_, (left, right), (lowest, highest)))) = self
+                .components
+                .iter()
+                .find(|(id, _)| *id == glyph)
+                .and_then(|&(_, component)| {
+                    Some((
+                        component,
+                        self.ink.iter().find(|(id, ..)| *id == component)?,
+                    ))
+                })
+            {
+                glyf.extend(bytes(&[
+                    &(-1_i16).to_be_bytes(),
+                    &left.to_be_bytes(),
+                    &lowest.to_be_bytes(),
+                    &right.to_be_bytes(),
+                    &highest.to_be_bytes(),
+                    &3_u16.to_be_bytes(),
+                    &component.to_be_bytes(),
+                    &[0; 4],
                 ]));
             }
         }
@@ -647,7 +697,13 @@ fn mark_glyph(glyph: u16) -> Vec<u8> {
 
 /// Returns a `GDEF` table that gives `glyph` the glyph class `class`.
 fn glyph_class(glyph: u16, class: u16) -> Vec<u8> {
-    bytes(&[
+    glyph_classes(glyph, &[class])
+}
+
+/// Returns a `GDEF` table that gives the glyphs from `first` on the glyph classes `classes`, in
+/// order.
+fn glyph_classes(first: u16, classes: &[u16]) -> Vec<u8> {
+    let mut table = bytes(&[
         &1_u16.to_be_bytes(),
         &0_u16.to_be_bytes(),
         &12_u16.to_be_bytes(),
@@ -655,10 +711,13 @@ fn glyph_class(glyph: u16, class: u16) -> Vec<u8> {
         &0_u16.to_be_bytes(),
         &0_u16.to_be_bytes(),
         &1_u16.to_be_bytes(),
-        &glyph.to_be_bytes(),
-        &1_u16.to_be_bytes(),
-        &class.to_be_bytes(),
-    ])
+        &first.to_be_bytes(),
+        &u16::try_from(classes.len()).unwrap_or(0).to_be_bytes(),
+    ]);
+    for class in classes {
+        table.extend(class.to_be_bytes());
+    }
+    table
 }
 
 /// Returns a `morx` table without chains, so that shaping treats the font as one with a `morx`
@@ -2091,6 +2150,93 @@ fn a_point_size_too_large_for_finite_ink_cannot_be_laid_out()
 }
 
 #[test]
+fn marks_that_the_font_does_not_attach_stack_on_their_base_by_their_combining_classes()
+-> Result<(), Box<dyn std::error::Error>> {
+    let font = |circumflex: u16| {
+        TestFont::new(&[
+            ("xo", 500),
+            ("HO", 600),
+            ("\u{301}", 0),
+            ("\u{323}", 0),
+            ("\u{302}", circumflex),
+        ])
+        .outline(1, (50, 450), (0, 500))
+        .outline(2, (50, 550), (0, 700))
+        .outline(3, (-300, -100), (500, 700))
+        .outline(4, (-300, -200), (-200, -100))
+        .outline(5, (-300, -100), (500, 700))
+    };
+    let stacked = |fonts: &[FontInstance], text: &str| {
+        laid_out(text, &one_run(text), fonts, &ParagraphStyle::default()).map(|groups| {
+            let line = groups[0].lines[0];
+            let glyphs: Vec<_> = groups[0].glyphs.iter().map(|glyph| glyph.x).collect();
+            (
+                line.right - line.left,
+                glyphs,
+                groups[0].vertical_offsets.clone(),
+            )
+        })
+    };
+    let without_mark_lookups = [
+        [font(0).instance()?],
+        [font(0).table(*b"GPOS", raising(2, 0)).instance()?],
+    ];
+    for fonts in without_mark_lookups {
+        assert_eq!(
+            stacked(&fonts, "x\u{301}\u{301}\u{323}")?,
+            (
+                5.0,
+                vec![0.0, 5.0, 4.5, 4.5],
+                vec![0.0, -0.125, -1.0, -3.875]
+            )
+        );
+    }
+    let classed_as_base = [font(0)
+        .table(*b"GPOS", raising(2, 0))
+        .table(*b"GDEF", base_glyph(5))
+        .instance()?];
+    assert_eq!(
+        stacked(&classed_as_base, "x\u{302}")?,
+        (5.0, vec![0.0, 5.0], vec![])
+    );
+    let spacing = [font(300).table(*b"GDEF", base_glyph(5)).instance()?];
+    assert_eq!(
+        stacked(&spacing, "x\u{302}")?,
+        (8.0, vec![0.0, 5.0], vec![])
+    );
+    let slanted = [FontInstance {
+        matrix: FontMatrix {
+            c: 0.25,
+            ..FontMatrix::IDENTITY
+        },
+        ..font(0).instance()?
+    }];
+    assert_eq!(
+        stacked(&slanted, "x\u{301}\u{301}")?,
+        (5.0, vec![0.0, 3.0, 3.0], vec![0.0, -1.0, -3.875])
+    );
+    let missing = [font(0).outline(0, (0, 500), (0, 2000)).instance()?];
+    assert_eq!(
+        stacked(&missing, "x\u{315}\u{301}")?,
+        (5.0, vec![0.0, 4.5, 0.0], vec![0.0, -0.62, -5.62])
+    );
+    let decomposed = [TestFont::new(&[
+        ("A", 500),
+        ("\u{C1}", 500),
+        ("\u{1EA0}", 500),
+        ("\u{301}\u{308}", 300),
+        ("\u{323}", 0),
+        ("\u{344}", 0),
+    ])
+    .table(*b"GDEF", glyph_classes(1, &[1, 1, 1, 1, 3, 3]))
+    .instance()?];
+    assert_eq!(stacked(&decomposed, "\u{C1}\u{323}")?.0, 5.0);
+    assert_eq!(stacked(&decomposed, "A\u{344}")?.0, 5.0);
+    assert_eq!(stacked(&decomposed, "A\u{308}")?.0, 8.0);
+    Ok(())
+}
+
+#[test]
 fn a_mark_that_starts_a_line_moves_right_until_its_ink_starts_at_the_pen()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [TestFont::new(&[
@@ -2128,7 +2274,7 @@ fn a_mark_that_starts_a_line_moves_right_until_its_ink_starts_at_the_pen()
     assert_eq!(lines("\u{591}\u{5D0}")?, [(7.5, vec![(4, 0.0), (3, 7.5)])]);
     assert_eq!(
         lines("\u{301}\u{323}a")?,
-        [(8.0, vec![(1, 3.0), (6, 3.0), (2, 3.0)])]
+        [(8.0, vec![(1, 3.0), (6, 6.0), (2, 3.0)])]
     );
     let widths = |text: &str| {
         lines(text).map(|lines| lines.iter().map(|(width, _)| *width).collect::<Vec<_>>())
@@ -2156,7 +2302,7 @@ fn a_mark_that_starts_a_line_moves_right_until_its_ink_starts_at_the_pen()
     assert_eq!(widths("\u{200F}\u{301}\u{3164}")?, [8.0]);
     assert_eq!(
         lines("\u{340}\u{301}a")?,
-        [(8.0, vec![(15, 2.0), (1, 2.0), (2, 3.0)])]
+        [(8.0, vec![(15, 2.0), (1, 3.5), (2, 3.0)])]
     );
     assert_eq!(widths("a\t\u{301}a")?, [33.0]);
     assert_eq!(widths("\u{E34}\u{E01}")?, [5.0]);
@@ -2303,21 +2449,38 @@ fn a_mark_that_starts_a_line_inside_a_cluster_moves_where_shaping_can_cut_before
 }
 
 #[test]
-fn a_leading_mark_moves_by_where_its_outline_starts_not_by_its_side_bearing()
+fn a_leading_mark_moves_by_its_side_bearing_unless_a_variable_font_composes_its_glyph()
 -> Result<(), Box<dyn std::error::Error>> {
-    let font = |left: i16, right: i16, side_bearing: i16| {
-        TestFont::new(&[("\u{301}", 0), ("a", 500)])
-            .outline(1, (left, right), (500, 700))
-            .side_bearing(1, side_bearing)
-            .instance()
+    let font = |(left, right): (i16, i16), side_bearing: i16, composite: bool, variable: bool| {
+        let font = TestFont::new(&[("\u{301}", 0), ("a", 500), ("\u{302}", 0)])
+            .outline(if composite { 3 } else { 1 }, (left, right), (500, 700))
+            .side_bearing(1, side_bearing);
+        let font = if composite {
+            font.component(1, 3)
+        } else {
+            font
+        };
+        if variable { font.variable() } else { font }.instance()
     };
+    let starts_right = [(5.0, vec![(1, 0.0), (2, 0.0)])];
+    let starts_left = [(8.0, vec![(1, 3.0), (2, 3.0)])];
+    for (composite, variable) in [(false, false), (true, false), (false, true)] {
+        assert_eq!(
+            placements("\u{301}a", &[font((100, 300), -300, composite, variable)?])?,
+            starts_left
+        );
+        assert_eq!(
+            placements("\u{301}a", &[font((-300, -100), 100, composite, variable)?])?,
+            starts_right
+        );
+    }
     assert_eq!(
-        placements("\u{301}a", &[font(100, 300, -300)?])?,
-        [(5.0, vec![(1, 0.0), (2, 0.0)])]
+        placements("\u{301}a", &[font((100, 300), -300, true, true)?])?,
+        starts_right
     );
     assert_eq!(
-        placements("\u{301}a", &[font(-300, -100, 100)?])?,
-        [(8.0, vec![(1, 3.0), (2, 3.0)])]
+        placements("\u{301}a", &[font((-300, -100), 100, true, true)?])?,
+        starts_left
     );
     Ok(())
 }
@@ -3175,7 +3338,7 @@ fn a_leading_mark_widens_its_line_by_its_own_overhang_wherever_shaping_puts_it()
     );
     assert_eq!(
         placements("\u{31B}\u{31B}a", &after_a_spacing_mark)?,
-        [(8.0, vec![(3, 2.0), (3, 3.0), (2, 3.0)])]
+        [(8.0, vec![(3, 2.0), (3, 2.0), (2, 3.0)])]
     );
     for follower in ["\u{F7F}", "\u{F90}"] {
         let before_a_follower =

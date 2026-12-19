@@ -64,6 +64,10 @@ struct Scenario {
 
         /// Shows the conversation of `scroll-transcript` a third of the way down, at rest, and
         /// switches between light and dark mode every ``Scenario/restyleInterval``.
+        ///
+        /// The run sets the appearance of the collection view, not of the view controller. A view
+        /// controller that changes its appearance also updates the status bar, which belongs to
+        /// the app and not to the library.
         case darkModeTranscript = "dark-mode-transcript"
 
         /// Runs four phases on the reply of ``BenchmarkDocuments/markers(longSection:sections:)``,
