@@ -573,16 +573,16 @@ These budgets were set before anything was measured, as [TextEngineMeasurements.
 | Layout and drawing of a paragraph with 50 inline formulas and of an alignment at the length limit | No main-thread stall longer than one frame at 120 Hz | Step 4 |
 | Scrolling the `math` document with a selection across formulas | No more hitch time, as [Testing.md](Testing.md#benchmarks) measures it, than the same document with math off on the same run | Step 4 |
 | Memory that math adds while the `math` document is on screen, the box cache included | At most 2 MB at its peak | Step 4 |
-| Binary size of the math crate and the layout module in a stripped arm64 app | At most 250 KB, a provisional bar until the linked code is measured | 203,413 bytes |
+| Binary size of the math crate and the layout module in a stripped arm64 app | At most 250 KB | 203,413 bytes |
 | Font bytes that an app carries | None on iOS, 838,652 on Android, and 551,908 on the web, downloaded only by a page with math and not by a browser that exposes a system copy | None, because iOS ships the font |
 
-The iPhone missed three bars.
+The iPhone missed three bars, and each bar stays as written. [Steps](#steps) lists the two fixes that Step 4 waits for.
 
 The inline bar fails for long formulas. The corpora's inline formulas are 22 code units long at the median, longer than the measured replies' 10 and 12, and their 99th percentile stays within the bar. Twenty formulas of 152 code units, the 99th percentile of Gemini's inline formulas, each a list of corpus formulas joined by commas, took 168 to 207 µs at the median. From 22 to 152 code units the median grew by about 1.3 µs per code unit, which would put the bar near 120 code units. That is above the 99th percentile of Claude's inline formulas, 113 code units, and below Gemini's. Each time includes the 4 to 5 µs that a paragraph of one letter takes without a formula.
 
 The cold bar fails on the first formula after the app is installed. Of its 6.1 ms, creating STIX Two Math by name and sizing it to the system font's x-height took 3.7 ms, adding the font to the core took 0.3 ms, and the first layout took 2.1 ms. In the next two launches the same steps took 0.6 to 0.7 ms, under 0.1 ms and 0.25 ms. Most of the first launch's time is work done once, most likely the first read of the font file and of the app's code from storage, which the later launches found in memory. This run cannot tell whether a reader's first formula after the phone restarts pays the same cost. A fresh font state in a process that had already created the font took 101 to 107 µs for its first formula. The measurement starts from a state that has laid out text in the system fonts, so it leaves out the work of the text itself.
 
-The open formula keeps the bar at the median but not on every append. Its 8,192 code units are rows of corpus formulas joined by `\\`, and each layout of it took 2.7 to 2.9 ms at the median. The slowest of 20 layouts took 4.1 to 4.7 ms, and the run does not show what that layout spent the extra time on.
+The open formula keeps the bar at the median but not on every append. Its 8,192 code units are rows of corpus formulas joined by `\\`, and each layout of it took 2.7 to 2.9 ms at the median. The slowest of 20 layouts took 4.1 to 4.7 ms, and the run does not show what that layout spent the extra time on. A formula of 8,192 code units is the length limit, and its median keeps the bar, so Step 4 does not wait for a fix of this miss.
 
 The binary size comes from the link map of the benchmark app's Release build for devices, as [Testing.md](Testing.md#binary-size) describes. The math crate, the layout's `math` module, the C ABI's formula code, code generated for their types, and the constants and unwind entries that only they use take 203,413 bytes.
 
@@ -664,7 +664,12 @@ Math arrives in six steps. Each is one or more pull requests, each can be verifi
 5. The web, once the web build exists.
 6. Android, once its renderer exists.
 
-Step 4 waits for the VoiceOver check and the measurement of `100$` in [Open decisions](#open-decisions), and for a decision on the three bars that the iPhone missed in [Budgets](#budgets).
+Step 4 waits for the VoiceOver check and the measurement of `100$` in [Open decisions](#open-decisions), and for fixes of two bars that the iPhone missed in [Budgets](#budgets).
+
+- A profile of inline formula layout explains its cost of about 1.3 µs per code unit, and a fix brings a formula of 152 code units within 150 µs at the median.
+- STIX Two Math is created and added to the font state off the main thread as soon as the first formula delimiter of a reply arrives, so the first formula does not wait the 3.7 ms of creating and sizing it.
+
+No reader waits for that font today, because the library creates it only once Step 4 draws math, and the benchmark created it on the main thread. Under [Threading](TextEngine.md#threading), the thread that lays out the paragraph of a reply's first formula would create it. While a reply streams that is a layout job, and before a reply first appears it is the main thread for a paragraph that crosses the visible area.
 
 ## Alternatives
 
