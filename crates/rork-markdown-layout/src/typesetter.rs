@@ -456,7 +456,8 @@ pub struct InlineFormula<'a> {
     /// text and has no pieces.
     pub range: Range<u32>,
     /// Whether the formula's closing delimiter has arrived, so that `range` ends with the U+2069
-    /// that closes the isolate. The source of an open formula can end with a U+2069 of its own.
+    /// that closes the isolate. An open formula ends the text, and its source can end with a
+    /// U+2069 of its own.
     pub closed: bool,
     /// The formula's identity, which is the offset of its opening delimiter in the reply's
     /// source, in UTF-16 code units, and which its pieces in the display list keep.
@@ -5092,7 +5093,15 @@ impl Formulas {
             end = range.end;
             let source = &text[bytes(&range)];
             let closed = source.len() >= 2 * ISOLATE_LENGTH && source.ends_with(ISOLATE_END);
-            if formula.closed && !closed {
+            let rules_fit = formula.layout.rules.iter().all(|rule| {
+                [rule.x, rule.y, rule.width, rule.height]
+                    .iter()
+                    .all(|value| value.is_finite())
+                    && rule.width >= 0.0
+                    && rule.height >= 0.0
+            });
+            if (formula.closed && !closed) || (!formula.closed && range.end < length) || !rules_fit
+            {
                 return Err(Error::InvalidFormulas);
             }
             let content = range.start + offset_of(ISOLATE_LENGTH)

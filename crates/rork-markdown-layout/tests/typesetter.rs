@@ -6412,10 +6412,8 @@ fn formulas_that_do_not_fit_the_text_or_their_layouts_are_rejected()
         right: 10.0,
         ..math::FormulaPiece::default()
     });
-    let mut overlapping = past_content.clone();
-    overlapping.pieces[1].left = 9.0;
-    let mut at_content_start = past_content.clone();
-    at_content_start.pieces[1].source_start = 0;
+    let mut stretched = layout.clone();
+    stretched.rules[0].height = -1.0;
     let text = "a\u{2066}x\u{2069}\u{2066}y\u{2069}";
     let run = |range: Range<u32>| StyleRun {
         range,
@@ -6447,28 +6445,18 @@ fn formulas_that_do_not_fit_the_text_or_their_layouts_are_rejected()
             Err(Error::InvalidFormulas),
         ),
         (
-            vec![InlineFormula {
-                closed: false,
-                ..first(&past_content, &glyph_fonts)
-            }],
-            Ok(()),
-        ),
-        (
-            vec![InlineFormula {
-                closed: false,
-                ..first(&overlapping, &glyph_fonts)
-            }],
-            Err(Error::InvalidFormulas),
-        ),
-        (
-            vec![InlineFormula {
-                closed: false,
-                ..first(&at_content_start, &glyph_fonts)
-            }],
+            vec![first(&stretched, &glyph_fonts)],
             Err(Error::InvalidFormulas),
         ),
         (
             vec![inline_formula(1..5, &layout, &glyph_fonts)],
+            Err(Error::InvalidFormulas),
+        ),
+        (
+            vec![InlineFormula {
+                closed: false,
+                ..first(&layout, &glyph_fonts)
+            }],
             Err(Error::InvalidFormulas),
         ),
     ];
@@ -6576,5 +6564,50 @@ fn a_line_can_end_between_a_han_character_and_a_formula() -> Result<(), Box<dyn 
         &mut groups,
     )?;
     assert_eq!(line_ranges(&groups).first(), Some(&(0, 2)));
+    Ok(())
+}
+
+#[test]
+fn an_open_formula_ends_the_text_and_its_source_can_end_with_u2069()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500)]).instance()?];
+    let glyph_fonts = [0, 0];
+    let mut layout = formula_of_glyphs(2);
+    layout.pieces.push(math::FormulaPiece {
+        source_start: 1,
+        left: 10.0,
+        right: 10.0,
+        ..math::FormulaPiece::default()
+    });
+    let mut overlapping = layout.clone();
+    overlapping.pieces[1].left = 9.0;
+    let mut at_content_start = layout.clone();
+    at_content_start.pieces[1].source_start = 0;
+    let text = "a\u{2066}x\u{2069}";
+    let open = |layout| InlineFormula {
+        closed: false,
+        ..inline_formula(1..8, layout, &glyph_fonts)
+    };
+    let cases = [
+        (open(&layout), Ok(())),
+        (open(&overlapping), Err(Error::InvalidFormulas)),
+        (open(&at_content_start), Err(Error::InvalidFormulas)),
+        (
+            inline_formula(1..8, &layout, &glyph_fonts),
+            Err(Error::InvalidFormulas),
+        ),
+    ];
+    for (formula, expected) in cases {
+        let mut groups = Vec::new();
+        let laid_out = Typesetter::new().lay_out(
+            text,
+            &one_run(text),
+            &[formula],
+            &fonts,
+            &ParagraphStyle::default(),
+            &mut groups,
+        );
+        assert_eq!(laid_out, expected);
+    }
     Ok(())
 }

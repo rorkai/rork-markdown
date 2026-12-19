@@ -1439,6 +1439,12 @@ fn inline_formulas_break_after_bin_and_rel_atoms() -> Result<(), String> {
         ("x={}\\kern-0.8em /\\kern0.4em y", Mode::Inline, &[0]),
         ("x={\\kern-0.8em /\\kern0.6em}y", Mode::Inline, &[0]),
         ("x=\\quad{}\\kern-1em y", Mode::Inline, &[0, 2]),
+        ("x=y\\kern-1em", Mode::Inline, &[0]),
+        (
+            "\\scriptstyle 1+2+3+4+5",
+            Mode::Inline,
+            &[0, 15, 17, 19, 21],
+        ),
     ] {
         let formula = Formula::parse(tex, mode).map_err(|error| error.to_string())?;
         let layout = fonts

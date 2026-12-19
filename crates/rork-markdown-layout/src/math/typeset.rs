@@ -163,10 +163,17 @@ impl BrokenPart {
         self.left.get_or_insert(row.width);
     }
 
-    /// Returns whether a box of `next`, the part after this one, lies left of where this part's
-    /// boxes reach, so that a break between them would move it.
-    fn overlaps(&self, next: &Self) -> bool {
-        next.low < self.left.map_or(self.reach, |left| self.reach.max(left))
+    /// Returns whether `next`, the part after this one, can follow it on another line.
+    ///
+    /// It can when it ends no further left than all it holds and nothing in it lies left of
+    /// where this part's boxes, glyphs, rules and end reach, so that a break between them moves
+    /// nothing across the other part. A glyph's end carries its advance narrowed to `f32`, so the
+    /// comparison with glyph ends allows the error of that narrowing, while the edges that pieces
+    /// keep compare exactly.
+    fn can_precede(&self, next: &Self) -> bool {
+        let edge = self.left.map_or(self.right, |left| self.right.max(left));
+        let narrowing = (self.reach.abs() + next.low.abs()) * f64::from(f32::EPSILON);
+        next.right >= next.low && next.low >= edge && next.low + narrowing >= self.reach
     }
 
     /// Adds the part that comes right after this one, when no line can break between them.
@@ -503,9 +510,10 @@ impl Typesetter<'_> {
 
     /// Joins each part of `row` to the part before it where a line cannot break between them,
     /// because a glyph before the break shows source after it, a glyph after the break shows
-    /// source before it, a box of the part lies left of where the boxes of the part before it
-    /// reach, or the break does not lie between two grapheme clusters of the source. A part that
-    /// takes in the part after it joins the part before it in turn when it then overlaps it.
+    /// source before it, the part cannot follow the part before it on another line, as
+    /// [`BrokenPart::can_precede`] tells, or the break does not lie between two grapheme clusters
+    /// of the source. A part that takes in the part after it joins the part before it in turn
+    /// when it then cannot follow that part.
     ///
     /// # Errors
     ///
@@ -539,7 +547,7 @@ impl Typesetter<'_> {
             let start = part.source_start;
             let splits = highest_before[at] <= start
                 && start <= lowest_after[at]
-                && !last.overlaps(&part)
+                && last.can_precede(&part)
                 && self.is_between_graphemes(&(start..start))?;
             if splits {
                 checked.push(part);
@@ -547,7 +555,7 @@ impl Typesetter<'_> {
             }
             last.join(&part);
             while let [.., before, last] = checked.as_mut_slice() {
-                if !before.overlaps(last) {
+                if before.can_precede(last) {
                     break;
                 }
                 before.join(last);
