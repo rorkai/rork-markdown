@@ -1177,34 +1177,47 @@ package final class ReplyLayout {
         var index = entries.partitioningIndex { bottom(of: $0) > rect.minY }
         while index < entries.count {
             let entry = entries[index]
-            let padding = padding(of: entry)
-            let top = entry.top - padding.top
-            guard top < rect.maxY else {
+            guard entry.top - padding(of: entry).top < rect.maxY else {
                 break
             }
-            if let custom = entry.custom, let content = custom.hostedContent {
-                placed.append(
-                    PlacedCustomBlock(
-                        id: entry.key.id,
-                        serial: custom.serial,
-                        frame: CGRect(
-                            x: 0,
-                            y: top,
-                            width: width,
-                            height: padding.top + entry.height + padding.bottom
-                        ),
-                        content: content,
-                        needsHeight: custom.heights[width] == nil,
-                        isShown: entry.isCustom,
-                        isLive: custom.isLive,
-                        revision: entry.liveRevision,
-                        heightAhead: custom.heightsAhead[width]
-                    )
-                )
+            if let block = customBlock(of: entry) {
+                placed.append(block)
             }
             index += 1
         }
         return placed
+    }
+
+    /// Finds a code block at the root of the reply that a renderer of the app draws by its id.
+    ///
+    /// - Parameter id: The id of the block.
+    /// - Returns: The block, or `nil` if the reply has no such block or no renderer draws it.
+    package func customBlock(withID id: UInt64) -> PlacedCustomBlock? {
+        positions[Key(id: id)].flatMap { customBlock(of: entries[$0]) }
+    }
+
+    /// Returns the block of an entry with its frame, or `nil` if no renderer of the app draws it.
+    private func customBlock(of entry: Entry) -> PlacedCustomBlock? {
+        guard let custom = entry.custom, let content = custom.hostedContent else {
+            return nil
+        }
+        let padding = padding(of: entry)
+        return PlacedCustomBlock(
+            id: entry.key.id,
+            serial: custom.serial,
+            frame: CGRect(
+                x: 0,
+                y: entry.top - padding.top,
+                width: width,
+                height: padding.top + entry.height + padding.bottom
+            ),
+            content: content,
+            needsHeight: custom.heights[width] == nil,
+            isShown: entry.isCustom,
+            isLive: custom.isLive,
+            revision: entry.liveRevision,
+            heightAhead: custom.heightsAhead[width]
+        )
     }
 
     /// Records the height that a renderer's view asks for at the reply's width, and shows the

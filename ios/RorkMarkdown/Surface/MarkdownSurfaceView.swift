@@ -818,18 +818,14 @@ package final class MarkdownSurfaceView: UIView {
     /// the view cannot keep an earlier layout around it.
     private func showsLiveSwiftUIView(in area: CGRect, of reply: ReplyLayout) -> Bool {
         var blocks = reply.customBlocks(in: area)
-        let shownIDs = Set(
-            customHosts.compactMap { id, host in
-                !host.view.isHidden
-                    && host.view.convert(host.view.bounds, to: self).intersects(area)
-                    ? id : nil
+        let found = Set(blocks.map(\.id))
+        for (id, host) in customHosts
+        where !found.contains(id) && !host.view.isHidden
+            && host.view.convert(host.view.bounds, to: self).intersects(area)
+        {
+            if let block = reply.customBlock(withID: id) {
+                blocks.append(block)
             }
-        )
-        if !shownIDs.isSubset(of: blocks.map(\.id)) {
-            blocks = reply.customBlocks(
-                in: CGRect(x: 0, y: 0, width: max(bounds.width, reply.width), height: reply.height)
-            )
-            .filter { $0.frame.intersects(area) || shownIDs.contains($0.id) }
         }
         return blocks.contains { block in
             guard block.isLive, block.needsHeight, case .swiftUI = block.content else {
@@ -974,12 +970,13 @@ package final class MarkdownSurfaceView: UIView {
     /// layout.
     ///
     /// The part follows the text only if ``keepsVisibleContentInPlace`` or ``onAnchorShift``
-    /// scrolls by the distance that the text moved.
+    /// scrolls by the distance that the text moved. It moves to the end of the scroll view only
+    /// if the view will scroll there.
     private func latestVisibleRect(of reply: ReplyLayout) -> CGRect {
         var visible = visibleRect()
         switch pendingScroll {
-        case .toEnd:
-            visible.origin.y += reply.height - (presentation?.height ?? reply.height)
+        case .toEnd(let offset):
+            visible.origin.y += endScrollDistance(from: offset, of: reply)
         case .by(_, let distance):
             visible.origin.y += distance
         case .none where onAnchorShift != nil:
@@ -988,6 +985,32 @@ package final class MarkdownSurfaceView: UIView {
             break
         }
         return visible
+    }
+
+    /// Returns the distance that a scroll to the end of the scroll view will take once the view
+    /// shows the reply's latest layout, or 0 if the view will not scroll there.
+    ///
+    /// The view scrolls there under the conditions of ``performPendingScroll()``, to the end of
+    /// the content that has grown by the difference between the latest and the shown heights.
+    ///
+    /// - Parameters:
+    ///   - offset: The offset at which the scroll view showed the end before the change.
+    ///   - reply: The reply that the view shows.
+    /// - Returns: The distance in points, which is negative if the content shrinks.
+    private func endScrollDistance(from offset: CGFloat, of reply: ReplyLayout) -> CGFloat {
+        guard let scrollView, !scrollView.isTracking,
+            Self.selectingView?.scrollView !== scrollView,
+            abs(scrollView.contentOffset.y - offset) < 1
+        else {
+            return 0
+        }
+        let growth = reply.height - (presentation?.height ?? reply.height)
+        let insets = scrollView.adjustedContentInset
+        let end = max(
+            -insets.top,
+            scrollView.contentSize.height + growth + insets.bottom - scrollView.bounds.height
+        )
+        return end - scrollView.contentOffset.y
     }
 
     /// Starts to show the layout that the layers show at its height while the strips of the
