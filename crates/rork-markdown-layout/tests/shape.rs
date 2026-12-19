@@ -672,6 +672,35 @@ fn a_combining_accent_that_starts_the_paragraph_gets_no_dotted_circle() {
 }
 
 #[test]
+fn a_vowel_sign_without_a_base_gets_a_dotted_circle_only_in_a_font_with_gsub() {
+    let cmap = || character_map(&[((3, 10), format_12(&[(0x1703, 1), (0x1712, 2), (0x25CC, 3)]))]);
+    let ids = |font: Font| {
+        let instance = FontInstance::with_point_size(font, 10.0);
+        let mut glyphs = Vec::new();
+        let properties = properties(WritingDirection::LeftToRight, *b"Tglg");
+        shape(
+            &instance,
+            "\u{1712}\u{1703}",
+            0..6,
+            &properties,
+            &mut glyphs,
+        )
+        .expect("the text shapes");
+        glyphs.iter().map(|glyph| glyph.id).collect::<Vec<_>>()
+    };
+    let without = font(cmap(), Vec::new()).expect("the font has a character map");
+    assert_eq!(ids(without), [2, 1]);
+    let mut tagalog = gsub_turning_1_into_2(*b"zzzz");
+    let script = tagalog
+        .windows(4)
+        .position(|tag| tag == b"DFLT")
+        .expect("the table lists a script");
+    tagalog[script..script + 4].copy_from_slice(b"tglg");
+    let with = font(cmap(), vec![(*b"GSUB", tagalog)]).expect("the font has a character map");
+    assert_eq!(ids(with), [3, 2, 1]);
+}
+
+#[test]
 fn a_mark_that_starts_the_range_is_unsafe_to_concatenate() {
     let instance = marks().expect("the font has a character map");
     let flags: Vec<bool> = shaped(&instance, "\t\u{301}a", 1..4)
@@ -719,6 +748,36 @@ fn a_mark_after_hidden_characters_at_a_line_start_stays_unsafe_wherever_the_rang
     let far = format!("{}\u{301}a", "\u{200B}".repeat(256));
     let concatenation: Vec<bool> = flags(&far, 768).iter().map(|&(_, concat)| concat).collect();
     assert!(!concatenation.is_empty() && concatenation.iter().all(|&concat| concat));
+}
+
+#[test]
+fn a_digit_that_decides_the_direction_of_a_leading_mark_is_unsafe_to_break_and_to_concatenate() {
+    let instance = FontInstance::with_point_size(
+        font(
+            character_map(&[(
+                (3, 10),
+                format_12(&[(0x07A6, 1), (0x07A7, 2), (u32::from('1'), 3)]),
+            )]),
+            Vec::new(),
+        )
+        .expect("the font has a character map"),
+        10.0,
+    );
+    let mut glyphs = Vec::new();
+    shape(
+        &instance,
+        "\u{7A6}\u{7A7}1",
+        0..5,
+        &properties(WritingDirection::LeftToRight, *b"Thaa"),
+        &mut glyphs,
+    )
+    .expect("the text shapes");
+    let digit: Vec<(bool, bool)> = glyphs
+        .iter()
+        .filter(|glyph| glyph.cluster == 4)
+        .map(|glyph| (glyph.unsafe_to_break, glyph.unsafe_to_concat))
+        .collect();
+    assert_eq!(digit, [(true, true)]);
 }
 
 #[test]
