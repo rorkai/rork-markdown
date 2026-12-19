@@ -4,12 +4,12 @@ line top=0 height=21 baseline=13 ink=0..21 edges=0..80 text=0..32 direction=ltr
   run font=0 style=0 level=0 text=0..2 x=0 advance=10
     glyph 0 cluster=0 x=0
     glyph 0 cluster=1 x=5
-  run font=1 style=1 level=2 text=2..5 x=10 advance=10
+  run font=1 style=1 level=2 text=2..5 x=10 advance=12
     glyph 30 cluster=0 x=0
     glyph 21 cluster=0 x=7
   run font=1 style=1 level=2 text=5..7 x=24 advance=5
     glyph 31 cluster=0 x=0
-  run font=2 style=1 level=2 text=7..17 x=29 advance=7
+  run font=2 style=1 level=2 text=7..17 x=29 advance=3.5
     glyph 25 cluster=0 x=0 y=-6
     glyph 25 cluster=0 x=0 y=6
   run font=0 style=0 level=0 text=17..22 x=32.5 advance=15
@@ -22,7 +22,7 @@ line top=0 height=21 baseline=13 ink=0..21 edges=0..80 text=0..32 direction=ltr
     glyph 26 cluster=0 x=0 y=-3.5
   run font=0 style=0 level=0 text=27..28 x=56 advance=5
     glyph 0 cluster=0 x=0
-  run font=1 style=1 level=2 text=28..31 x=61 advance=10
+  run font=1 style=1 level=2 text=28..31 x=61 advance=12
     glyph 30 cluster=0 x=0
     glyph 21 cluster=0 x=7
   run font=1 style=1 level=2 text=31..32 x=75 advance=5

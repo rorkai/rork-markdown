@@ -633,11 +633,10 @@ fn typeset(text: &str, width: f32, layouts: &[FormulaLayout]) -> Outcome<Vec<Lin
     let mut formulas = Vec::new();
     let starts = text.match_indices('\u{2066}').map(|(start, _)| start);
     for ((start, layout), glyph_fonts) in starts.zip(layouts).zip(&glyph_fonts) {
-        let end = text[start..]
-            .find('\u{2069}')
-            .map_or(text.len(), |end| start + end + 3);
+        let end = text[start..].find('\u{2069}').map(|end| start + end + 3);
         formulas.push(InlineFormula {
-            range: u32::try_from(start)?..u32::try_from(end)?,
+            range: u32::try_from(start)?..u32::try_from(end.unwrap_or(text.len()))?,
+            closed: end.is_some(),
             identity: u32::try_from(text[..start].encode_utf16().count() + 120)?,
             layout,
             glyph_fonts,

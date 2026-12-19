@@ -283,6 +283,10 @@ impl Analysis {
     /// The formulas lie in the order of the text without overlapping, each between two grapheme
     /// clusters, and `breaks` lie inside them in increasing order. The bidi levels stay as the
     /// analysis resolved them.
+    ///
+    /// UAX #14 attaches a formula's U+2066 to the character before it as a combining mark, so the
+    /// break before a formula that follows a Han character lies right after the U+2066. That
+    /// break moves before the U+2066, where a line can end before the formula.
     pub(crate) fn hold_formulas(
         &mut self,
         formulas: impl Iterator<Item = Range<u32>> + Clone,
@@ -299,13 +303,22 @@ impl Analysis {
             self.mark_grapheme_boundary(offset);
         }
         let mut held = formulas.peekable();
-        self.break_opportunities.retain(|opportunity| {
+        let mut last_kept = None;
+        self.break_opportunities.retain_mut(|opportunity| {
             while held
                 .next_if(|range| range.end <= opportunity.offset)
                 .is_some()
             {}
-            held.peek()
-                .is_none_or(|range| opportunity.offset <= range.start)
+            if let Some(range) = held.peek().filter(|range| range.start < opportunity.offset) {
+                if opportunity.offset != range.start + ISOLATE_START_LENGTH
+                    || last_kept == Some(range.start)
+                {
+                    return false;
+                }
+                opportunity.offset = range.start;
+            }
+            last_kept = Some(opportunity.offset);
+            true
         });
         let kept = self.break_opportunities.len();
         self.break_opportunities
@@ -327,6 +340,9 @@ impl Analysis {
         }
     }
 }
+
+/// The length of U+2066 in UTF-8, which starts every inline formula.
+const ISOLATE_START_LENGTH: u32 = 3;
 
 /// Returns whether `bits`, a bit for each byte offset of the text, has the bit of `offset` set.
 fn has_bit(bits: &[u64], offset: u32) -> bool {

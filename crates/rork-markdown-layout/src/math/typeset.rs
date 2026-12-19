@@ -156,7 +156,7 @@ impl BrokenPart {
     fn join(&mut self, next: &Self) {
         self.glyphs.end = next.glyphs.end;
         self.rules.end = next.rules.end;
-        self.right = next.right;
+        self.right = self.right.max(next.right);
         self.height = self.height.max(next.height);
         self.depth = self.depth.max(next.depth);
     }
@@ -472,7 +472,8 @@ impl Typesetter<'_> {
 
     /// Joins each part of `row` to the part before it where a line cannot break between them,
     /// because a glyph before the break shows source after it, a glyph after the break shows
-    /// source before it, or the break does not lie between two grapheme clusters of the source.
+    /// source before it, the part starts left of where the part before it ends, or the break
+    /// does not lie between two grapheme clusters of the source.
     ///
     /// # Errors
     ///
@@ -506,6 +507,7 @@ impl Typesetter<'_> {
             let start = part.source_start;
             let splits = highest_before[at] <= start
                 && start <= lowest_after[at]
+                && part.left.unwrap_or(part.right) >= last.right
                 && self.is_between_graphemes(&(start..start))?;
             if splits {
                 checked.push(part);

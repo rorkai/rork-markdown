@@ -8,7 +8,7 @@ line top=0 height=16 baseline=13 ink=0..16 edges=0..64 text=0..25 direction=ltr
     glyph 0 cluster=0 x=0
     glyph 0 cluster=1 x=5
     glyph 0 cluster=2 x=10
-  run font=1 style=1 level=2 text=20..23 x=45 advance=10
+  run font=1 style=1 level=2 text=20..23 x=45 advance=12
     glyph 30 cluster=0 x=0
     glyph 21 cluster=0 x=7
   run font=1 style=1 level=2 text=23..25 x=59 advance=5

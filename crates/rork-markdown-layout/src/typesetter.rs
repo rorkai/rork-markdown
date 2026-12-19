@@ -454,7 +454,11 @@ pub struct InlineFormula<'a> {
     /// end of the text while the formula is open. A formula with nothing between them lays out as
     /// text and has no pieces.
     pub range: Range<u32>,
-    /// The formula's identity, which its pieces in the display list keep.
+    /// Whether the formula's closing delimiter has arrived, so that `range` ends with the U+2069
+    /// that closes the isolate. The source of an open formula can end with a U+2069 of its own.
+    pub closed: bool,
+    /// The formula's identity, which is the offset of its opening delimiter in the reply's
+    /// source, in UTF-16 code units, and which its pieces in the display list keep.
     pub identity: u32,
     /// The formula typeset from the text between U+2066 and U+2069, whose source offsets count
     /// from the end of U+2066.
@@ -874,7 +878,7 @@ impl Typesetter {
                 self.formula_breaks.extend(starts);
             }
             let level = self.level_at(formula.content.start);
-            self.formulas.held[index].level = level;
+            self.formulas.held[index].level = level + level % 2;
         }
         let ranges = self
             .formulas
@@ -4265,6 +4269,7 @@ impl Typesetter {
                         range: piece.range.start..run_end,
                         glyphs: self.staged_glyphs.len()..self.staged_glyphs.len(),
                         trailing: segment.trailing,
+                        formula: true,
                     });
                 }
                 let ink = info.ink.map(|(highest, lowest)| {
@@ -4949,6 +4954,7 @@ impl Chunk {
             range: self.range,
             glyphs: self.first_glyph..end,
             trailing: segment.trailing,
+            formula: false,
         }
     }
 }
@@ -4963,6 +4969,9 @@ struct StagedRun {
     range: Range<u32>,
     glyphs: Range<usize>,
     trailing: bool,
+    /// Whether the run holds glyphs of a formula piece, which can overlap and come in any order,
+    /// so the piece's box rather than the run gives the line's content edges.
+    formula: bool,
 }
 
 /// A glyph of a line, with the byte offsets of the grapheme cluster that holds it and its
@@ -5082,8 +5091,16 @@ impl Formulas {
             end = range.end;
             let source = &text[bytes(&range)];
             let closed = source.len() >= 2 * ISOLATE_LENGTH && source.ends_with(ISOLATE_END);
+            if formula.closed && !closed {
+                return Err(Error::InvalidFormulas);
+            }
             let content = range.start + offset_of(ISOLATE_LENGTH)
-                ..range.end - if closed { offset_of(ISOLATE_LENGTH) } else { 0 };
+                ..range.end
+                    - if formula.closed {
+                        offset_of(ISOLATE_LENGTH)
+                    } else {
+                        0
+                    };
             if content.is_empty() {
                 continue;
             }
@@ -5110,14 +5127,11 @@ impl Formulas {
             for written_text in [&mut self.analysis_text, &mut *layout_text] {
                 written_text.push_str(&text[written..range.start]);
             }
-            let source = &text[range.clone()];
-            layout_text.extend(source.chars().map(stand_in));
-            let closed = source.len() >= 2 * ISOLATE_LENGTH && source.ends_with(ISOLATE_END);
-            let content =
-                &source[ISOLATE_LENGTH..source.len() - if closed { ISOLATE_LENGTH } else { 0 }];
+            layout_text.extend(text[range.clone()].chars().map(stand_in));
             self.analysis_text.push(ISOLATE_START);
+            let content = &text[bytes(&formula.content)];
             self.analysis_text.extend(content.chars().map(stand_in));
-            if closed {
+            if formula.content.end < formula.range.end {
                 self.analysis_text.push(ISOLATE_END);
             }
             written = range.end;
@@ -5234,9 +5248,11 @@ impl Formulas {
         let Some(formula) = self.held.get(formula) else {
             return;
         };
-        for piece in &self.pieces[formula.pieces.clone()] {
-            if !range.contains(&piece.range.start) {
-                continue;
+        let pieces = &self.pieces[formula.pieces.clone()];
+        let first = pieces.partition_point(|piece| piece.range.start < range.start);
+        for piece in &pieces[first..] {
+            if piece.range.start >= range.end {
+                break;
             }
             let glue = if starts_line && piece.range.start == range.start {
                 0.0
@@ -5266,7 +5282,10 @@ struct HeldFormula {
     /// The formula's text between its U+2066 and its U+2069, or the end of the text while it is
     /// open.
     content: Range<u32>,
-    /// The bidi level of the formula's content, inside the left-to-right isolate.
+    /// The bidi level of the formula's content inside its left-to-right isolate, which is even,
+    /// so its pieces keep their order. Where the text around the formula is nested too deep for
+    /// the isolate to open a level, the content takes the next even level, as rule I2 of UAX #9
+    /// raises a left-to-right character.
     level: u8,
     /// The formula's pieces among [`Formulas::pieces`].
     pieces: Range<usize>,
@@ -5735,7 +5754,15 @@ fn write_run(
     };
     let (text_start, text_end) = (units(range.start), units(range.end));
     let x = narrow(line.origin + first.pen);
-    let advance = narrow(glyphs.iter().map(|glyph| glyph.advance).sum());
+    let advance = if run.formula {
+        let right = glyphs
+            .iter()
+            .map(|glyph| glyph.pen + glyph.advance)
+            .fold(first.pen, f64::max);
+        narrow(right - first.pen)
+    } else {
+        narrow(glyphs.iter().map(|glyph| glyph.advance).sum())
+    };
     let position = |glyph: &StagedGlyph| narrow(glyph.pen - first.pen) + glyph.x_offset;
     let finite = |glyph: &StagedGlyph| {
         let position = position(glyph);
@@ -5796,7 +5823,7 @@ fn write_run(
     } else {
         part.text.start.min(covered.start)..part.text.end.max(covered.end)
     };
-    if !run.trailing {
+    if !run.trailing && !run.formula {
         part.content = Some((part.content.map_or(x, |(first, _)| first), x + advance));
     }
     Ok(())

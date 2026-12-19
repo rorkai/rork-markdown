@@ -6335,6 +6335,7 @@ fn inline_formula<'a>(
 ) -> InlineFormula<'a> {
     InlineFormula {
         range,
+        closed: true,
         identity: 7,
         layout,
         glyph_fonts: fonts,
@@ -6439,6 +6440,17 @@ fn formulas_that_do_not_fit_the_text_or_their_layouts_are_rejected()
             vec![first(&past_content, &glyph_fonts)],
             Err(Error::InvalidFormulas),
         ),
+        (
+            vec![InlineFormula {
+                closed: false,
+                ..first(&past_content, &glyph_fonts)
+            }],
+            Ok(()),
+        ),
+        (
+            vec![inline_formula(1..5, &layout, &glyph_fonts)],
+            Err(Error::InvalidFormulas),
+        ),
     ];
     for (formulas, expected) in cases {
         let mut groups = Vec::new();
@@ -6452,5 +6464,97 @@ fn formulas_that_do_not_fit_the_text_or_their_layouts_are_rejected()
         );
         assert_eq!(laid_out, expected);
     }
+    Ok(())
+}
+
+/// Returns the layout of `x+y`, whose pieces `x+` and `y` are 10 and 5 points wide with 2 points
+/// between them.
+fn sum_of_two_pieces() -> FormulaLayout {
+    let glyph = |x: f32| MathGlyph {
+        id: 1,
+        point_size: 10.0,
+        x,
+        advance: 5.0,
+        ..MathGlyph::default()
+    };
+    let piece =
+        |source_start: usize, glyphs: Range<usize>, (left, right): (f32, f32)| math::FormulaPiece {
+            source_start,
+            glyphs,
+            left,
+            right,
+            height: 7.0,
+            depth: 2.0,
+            ..math::FormulaPiece::default()
+        };
+    FormulaLayout {
+        width: 17.0,
+        height: 7.0,
+        depth: 2.0,
+        glyphs: vec![glyph(0.0), glyph(5.0), glyph(12.0)],
+        rules: Vec::new(),
+        pieces: vec![piece(0, 0..2, (0.0, 10.0)), piece(2, 2..3, (12.0, 17.0))],
+    }
+}
+
+#[test]
+fn a_formula_inside_the_deepest_isolates_keeps_its_pieces_left_to_right()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("א", 500)]).instance()?];
+    let layout = sum_of_two_pieces();
+    let glyph_fonts = [0, 0, 0];
+    let text = format!("א{}\u{2066}x+y\u{2069}", "\u{2067}".repeat(62));
+    let start = u32::try_from(text.len() - 9)?;
+    let formulas = [inline_formula(start..start + 9, &layout, &glyph_fonts)];
+    for width in [f32::INFINITY, 10.0] {
+        let mut groups = Vec::new();
+        Typesetter::new().lay_out(
+            &text,
+            &one_run(&text),
+            &formulas,
+            &fonts,
+            &ParagraphStyle {
+                width,
+                ..ParagraphStyle::default()
+            },
+            &mut groups,
+        )?;
+        let pieces: Vec<&FormulaPiece> = groups
+            .iter()
+            .flat_map(|group| &group.formula_pieces)
+            .collect();
+        assert_eq!(pieces.len(), 2);
+        if width.is_infinite() {
+            assert!(pieces[0].right <= pieces[1].left);
+        }
+        for group in &groups {
+            LineGroup::new(&group.to_bytes()?)?;
+            for piece in &group.formula_pieces {
+                let runs = piece.first_run as usize..(piece.first_run + piece.run_count) as usize;
+                assert!(group.runs[runs].iter().all(|run| run.bidi_level == 126));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_line_can_end_between_a_han_character_and_a_formula() -> Result<(), Box<dyn std::error::Error>>
+{
+    let fonts = [TestFont::new(&[("计", 500), ("算", 500), (" ", 500)]).instance()?];
+    let layout = formula_of_glyphs(2);
+    let glyph_fonts = [0, 0];
+    let text = "计算\u{2066}x\u{2069} 计算 计算";
+    let formulas = [inline_formula(6..13, &layout, &glyph_fonts)];
+    let mut groups = Vec::new();
+    Typesetter::new().lay_out(
+        text,
+        &one_run(text),
+        &formulas,
+        &fonts,
+        &width(15.0),
+        &mut groups,
+    )?;
+    assert_eq!(line_ranges(&groups).first(), Some(&(0, 2)));
     Ok(())
 }
