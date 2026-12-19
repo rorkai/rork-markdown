@@ -1,0 +1,10 @@
+> 1.bin
+group version=1.0 lines=1 runs=1 glyphs=4 offsets=4 rectangles=1 strokes=0 pieces=1 top=0 bottom=25
+line top=0 height=25 baseline=15 ink=0..25 edges=19.5..40.5 text=0..12 direction=ltr
+  run font=1 style=1 level=0 text=0..12 x=19.5 advance=21
+    glyph 60 cluster=0 x=0 y=-8
+    glyph 61 cluster=0 x=0 y=8
+    glyph 23 cluster=0 x=8 y=0
+    glyph 62 cluster=0 x=16 y=0
+  piece formula=120 formula-text=0..12 text=0..12 edges=19.5..40.5 height=15 depth=10 runs=0..1 rectangles=0..1 strokes=0..0
+rectangle rule color=3 x=19.5 y=12.25 width=5 height=0.5

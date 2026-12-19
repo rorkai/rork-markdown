@@ -281,6 +281,13 @@
 //! whose advance is the piece's width and the space before it, so the search for a line's end
 //! measures pieces as it measures text.
 //!
+//! A display formula, which [`DisplayFormula`] describes, is a paragraph of its own whose text is
+//! the formula's content without isolates. The layout reads that text as the content of an inline
+//! formula that fills the paragraph, so the analysis and the measurement of its one piece are
+//! those of an inline formula. Only the place of its line differs. The paragraph's direction gives
+//! the start edge of an open formula, because its content holds no strong character, and a closed
+//! one is centered, as TeX centers a display.
+//!
 //! Every behavior of TextKit and Core Text that this module describes is that of macOS 27.0.1,
 //! observed on 2026-12-16, except the behaviors under a font matrix, the grouping and rounding of
 //! line metrics and the size of Apple Color Emoji from 28 points. `docs/TextEngineMeasurements.md`
@@ -304,6 +311,7 @@ use icu_properties::props::{
 use icu_properties::{CodePointMapData, CodePointSetData};
 use read_fonts::model;
 use read_fonts::types::F48Dot16;
+use rork_markdown_math::Mode;
 
 use crate::analysis::{Analysis, Analyzer};
 use crate::display_list::{
@@ -492,6 +500,34 @@ pub struct InlineFormula<'a> {
     pub rule_color: u16,
 }
 
+/// A display formula, which the math module typeset and which is a paragraph of its own.
+///
+/// The paragraph's text is the formula's content, which can span several lines of source, and
+/// the formula lies on one line as one piece, which never breaks. Once the formula closes, the
+/// line is centered in its box. While it is open, the line starts at the start edge of its box,
+/// so the formula keeps that edge as it grows rather than moving by half of each append. A
+/// formula wider than the line's box starts at the box's left edge in either direction and
+/// scrolls sideways there, as a piece wider than its line does in [`InlineFormula`].
+#[derive(Clone, Debug)]
+pub struct DisplayFormula<'a> {
+    /// Whether the formula's closing delimiter has arrived.
+    pub closed: bool,
+    /// The formula's identity, which is the offset of its opening delimiter in the reply's
+    /// source, in UTF-16 code units, and which its piece in the display list keeps.
+    pub identity: u32,
+    /// The formula typeset from the paragraph's text in display style, as one piece.
+    pub layout: &'a FormulaLayout,
+    /// The index in the fonts of the instance that draws each glyph of `layout`, at the glyph's
+    /// point size.
+    pub glyph_fonts: &'a [u16],
+    /// The index of the text style of the formula's glyphs in the theme.
+    pub style: u16,
+    /// The index of the text style of the glyphs that show source which could not be typeset.
+    pub error_style: u16,
+    /// The index of the color role of the formula's rules in the theme.
+    pub rule_color: u16,
+}
+
 /// Why a paragraph cannot be laid out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -517,7 +553,9 @@ pub enum Error {
     /// The inline formulas are out of order or overlap, one does not start with U+2066 on a
     /// character boundary of the text or lies across two style runs, or one does not match its
     /// layout, as a glyph without a font or a piece that starts outside the formula's text does,
-    /// or a layout holds a position, an advance or a size that is not finite.
+    /// or a layout holds a position, an advance or a size that is not finite. A display formula
+    /// fails the same way when its text lies across two style runs, its layout does not match it,
+    /// or its layout has more than one piece.
     InvalidFormulas,
 }
 
@@ -539,7 +577,7 @@ impl fmt::Display for Error {
             Self::InvalidMatrix => "shaping does not support one of the fonts' matrices",
             Self::Shaping => "the text could not be shaped with one of the fonts",
             Self::InvalidFormulas => {
-                "the inline formulas overlap, split a style run or do not match their layouts"
+                "the formulas overlap, split a style run or do not match their layouts"
             }
         })
     }
@@ -699,6 +737,7 @@ impl Typesetter {
             cache: None,
             language: style.language,
         };
+        let formulas = (formulas, Mode::Inline);
         self.lay_out_runs(text, runs, formulas, &mut fallback, style, line_groups)
     }
 
@@ -770,16 +809,64 @@ impl Typesetter {
             cache: Some(cache),
             language: style.language,
         };
+        let formulas = (formulas, Mode::Inline);
+        self.lay_out_runs(text, runs, formulas, &mut fallback, style, line_groups)
+    }
+
+    /// Lays out a paragraph that holds nothing but a display formula, which [`DisplayFormula`]
+    /// describes, and replaces what `line_groups` held with its display list.
+    ///
+    /// `text` is the formula's content, and `runs` give it the font instance whose metrics the
+    /// line box holds and its text style, as in [`Self::lay_out`]. The line box grows to the
+    /// height and depth of the formula, rounded up to whole points. Empty text has no lines and
+    /// no piece, as for a formula whose content has not arrived.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::lay_out`], and [`Error::InvalidFormulas`] when the text lies
+    /// across two style runs or `formula` does not match its layout.
+    pub fn lay_out_display(
+        &mut self,
+        text: &str,
+        runs: &[StyleRun],
+        formula: &DisplayFormula<'_>,
+        fonts: &[FontInstance],
+        style: &ParagraphStyle<'_>,
+        line_groups: &mut Vec<LineGroupContents>,
+    ) -> Result<(), Error> {
+        let whole = InlineFormula {
+            range: 0..u32::try_from(text.len()).unwrap_or(u32::MAX),
+            closed: formula.closed,
+            identity: formula.identity,
+            layout: formula.layout,
+            glyph_fonts: formula.glyph_fonts,
+            style: formula.style,
+            error_style: formula.error_style,
+            rule_color: formula.rule_color,
+        };
+        let formulas = if text.is_empty() {
+            &[]
+        } else {
+            std::slice::from_ref(&whole)
+        };
+        let mut fonts = FixedFonts(fonts);
+        let mut fallback = Fallback {
+            provider: &mut fonts,
+            cache: None,
+            language: style.language,
+        };
+        let formulas = (formulas, Mode::Display);
         self.lay_out_runs(text, runs, formulas, &mut fallback, style, line_groups)
     }
 
     /// Lays out a paragraph with the fonts of `fallback`, and empties `line_groups` after an
-    /// error.
+    /// error. The formulas lie among the paragraph's text when their mode is
+    /// [`Mode::Inline`], and one formula is the whole paragraph when it is [`Mode::Display`].
     pub(crate) fn lay_out_runs(
         &mut self,
         text: &str,
         runs: &[StyleRun],
-        formulas: &[InlineFormula<'_>],
+        (formulas, mode): (&[InlineFormula<'_>], Mode),
         fallback: &mut Fallback<'_>,
         style: &ParagraphStyle<'_>,
         line_groups: &mut Vec<LineGroupContents>,
@@ -790,7 +877,7 @@ impl Typesetter {
         let fonts = fallback.provider.fonts().len();
         let laid_out = self
             .formulas
-            .hold(text, runs, formulas, fonts, &mut layout_text)
+            .hold(text, runs, (formulas, mode), fonts, &mut layout_text)
             .and_then(|held| {
                 let text = if held { layout_text.as_str() } else { text };
                 self.lay_out_lines(
@@ -4003,12 +4090,14 @@ impl Typesetter {
             WritingDirection::LeftToRight => (0.0, 0.0),
             WritingDirection::RightToLeft => (advance, advance),
         });
-        let origin =
-            if alignment == WritingDirection::RightToLeft && frame.width.is_finite() && !scrolls {
-                frame.left + frame.width - content_right
-            } else {
-                frame.left - content_left
-            };
+        let placed = frame.width.is_finite() && !scrolls;
+        let origin = if self.formulas.centered && placed {
+            frame.left + (frame.width - (content_right - content_left)) / 2.0 - content_left
+        } else if alignment == WritingDirection::RightToLeft && placed {
+            frame.left + frame.width - content_right
+        } else {
+            frame.left - content_left
+        };
         let right = if scrolls {
             (origin + content_right).min(frame.left + frame.width)
         } else {
@@ -4527,14 +4616,15 @@ impl Typesetter {
             glyphs,
         };
         let content = range.start.max(formula.content.start)..range.end.min(formula.content.end);
-        let start = (range.start == formula.range.start).then(|| {
-            let isolate = range.start..formula.content.start;
-            segment(
-                isolate,
-                self.level_at(range.start),
-                glyphs.start..glyphs.start,
-            )
-        });
+        let start = (range.start == formula.range.start && range.start < formula.content.start)
+            .then(|| {
+                let isolate = range.start..formula.content.start;
+                segment(
+                    isolate,
+                    self.level_at(range.start),
+                    glyphs.start..glyphs.start,
+                )
+            });
         let end = (range.end == formula.range.end && formula.content.end < range.end).then(|| {
             let isolate = formula.content.end..range.end;
             segment(
@@ -5666,16 +5756,18 @@ impl Hasher for GlyphKeyHasher {
     }
 }
 
-/// The inline formulas of the paragraph being laid out, with the texts that the layout reads in
-/// place of the paragraph's text.
+/// The formulas of the paragraph being laid out, with the texts that the layout reads in place of
+/// the paragraph's text.
 #[derive(Default)]
 struct Formulas {
     /// The formulas that have content, in the order of the text.
     held: Vec<HeldFormula>,
     /// The pieces of the held formulas, formula after formula.
     pieces: Vec<HeldPiece>,
-    /// The text that bidi analysis reads, in which each formula keeps its isolates and the rest of
-    /// its characters take the stand-ins that [`stand_in`] gives.
+    /// Whether the paragraph is a display formula that has closed, whose line is centered.
+    centered: bool,
+    /// The text that bidi analysis reads, in which each inline formula keeps its isolates and the
+    /// rest of its characters take the stand-ins that [`stand_in`] gives.
     analysis_text: String,
     /// The text that every other step reads, in which every character of a formula takes its
     /// stand-in, so that no step finds a tab, a line end or a character that hangs inside one.
@@ -5686,7 +5778,8 @@ impl Formulas {
     /// Checks `formulas` against the paragraph's `text`, its style `runs` and the number of font
     /// instances, keeps those that have content, and writes the text that the layout reads to
     /// `layout_text`. Returns whether it keeps any formula, without which the layout reads the
-    /// paragraph's own text.
+    /// paragraph's own text. A formula in [`Mode::Display`] is the whole text, without isolates,
+    /// and has one piece.
     ///
     /// # Errors
     ///
@@ -5696,12 +5789,14 @@ impl Formulas {
         &mut self,
         text: &str,
         runs: &[StyleRun],
-        formulas: &[InlineFormula<'_>],
+        (formulas, mode): (&[InlineFormula<'_>], Mode),
         fonts: usize,
         layout_text: &mut String,
     ) -> Result<bool, Error> {
         self.held.clear();
         self.pieces.clear();
+        let display = mode == Mode::Display;
+        self.centered = display && formulas.first().is_some_and(|formula| formula.closed);
         if formulas.is_empty() {
             return Ok(false);
         }
@@ -5725,7 +5820,7 @@ impl Formulas {
                 && range.end <= length
                 && text.is_char_boundary(index(range.start))
                 && text.is_char_boundary(index(range.end))
-                && text[bytes(&range)].starts_with(ISOLATE_START)
+                && (display || text[bytes(&range)].starts_with(ISOLATE_START))
                 && runs
                     .get(next_run)
                     .is_none_or(|run| run.range.end >= range.end)
@@ -5733,26 +5828,27 @@ impl Formulas {
                 && formula
                     .glyph_fonts
                     .iter()
-                    .all(|&font| usize::from(font) < fonts);
+                    .all(|&font| usize::from(font) < fonts)
+                && (!display || formula.layout.pieces.len() == 1)
+                && layout_is_valid(formula.layout);
             if !valid {
                 return Err(Error::InvalidFormulas);
             }
             end = range.end;
-            let source = &text[bytes(&range)];
-            let closed = source.len() >= 2 * ISOLATE_LENGTH && source.ends_with(ISOLATE_END);
-            if (formula.closed && !closed)
-                || (!formula.closed && range.end < length)
-                || !layout_is_valid(formula.layout)
-            {
-                return Err(Error::InvalidFormulas);
-            }
-            let content = range.start + offset_of(ISOLATE_LENGTH)
-                ..range.end
-                    - if formula.closed {
-                        offset_of(ISOLATE_LENGTH)
-                    } else {
-                        0
-                    };
+            let (opening, closing) = if display {
+                (0, 0)
+            } else {
+                let source = &text[bytes(&range)];
+                let closed = source.len() >= 2 * ISOLATE_LENGTH && source.ends_with(ISOLATE_END);
+                if (formula.closed && !closed) || (!formula.closed && range.end < length) {
+                    return Err(Error::InvalidFormulas);
+                }
+                (
+                    ISOLATE_LENGTH,
+                    if formula.closed { ISOLATE_LENGTH } else { 0 },
+                )
+            };
+            let content = range.start + offset_of(opening)..range.end - offset_of(closing);
             if content.is_empty() {
                 continue;
             }
@@ -5771,6 +5867,14 @@ impl Formulas {
         if self.held.is_empty() {
             return Ok(false);
         }
+        self.write_texts(text, layout_text);
+        Ok(true)
+    }
+
+    /// Writes the text that bidi analysis reads, in which each held inline formula keeps its
+    /// isolates, and to `layout_text` the text that every other step reads, from the paragraph's
+    /// `text`.
+    fn write_texts(&mut self, text: &str, layout_text: &mut String) {
         self.analysis_text.clear();
         layout_text.clear();
         let mut written = 0;
@@ -5780,7 +5884,9 @@ impl Formulas {
                 written_text.push_str(&text[written..range.start]);
             }
             layout_text.extend(text[range.clone()].chars().map(stand_in));
-            self.analysis_text.push(ISOLATE_START);
+            if formula.range.start < formula.content.start {
+                self.analysis_text.push(ISOLATE_START);
+            }
             let content = &text[bytes(&formula.content)];
             self.analysis_text.extend(content.chars().map(stand_in));
             if formula.content.end < formula.range.end {
@@ -5791,7 +5897,6 @@ impl Formulas {
         for written_text in [&mut self.analysis_text, &mut *layout_text] {
             written_text.push_str(&text[written..]);
         }
-        Ok(true)
     }
 
     /// Keeps the pieces of `formula`, whose bytes in `text` are `range` and whose content is

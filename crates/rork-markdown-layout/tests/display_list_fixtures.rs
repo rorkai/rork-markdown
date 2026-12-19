@@ -19,7 +19,9 @@ use rork_markdown_layout::display_list::{
 use rork_markdown_layout::font::{Font, TableData};
 use rork_markdown_layout::math::{self, FormulaLayout, GlyphFont, MathGlyph, MathRule};
 use rork_markdown_layout::shape::FontInstance;
-use rork_markdown_layout::typesetter::{InlineFormula, ParagraphStyle, StyleRun, Typesetter};
+use rork_markdown_layout::typesetter::{
+    DisplayFormula, InlineFormula, ParagraphStyle, StyleRun, Typesetter,
+};
 
 const WRITE_VARIABLE: &str = "RORK_MARKDOWN_WRITE_FIXTURES";
 
@@ -622,14 +624,8 @@ fn letter(id: u16) -> FormulaLayout {
 /// style is 1, their error style 2 and their rules' color 3. A formula's identity is the offset of
 /// its U+2066 plus 120, as in a reply whose paragraph starts at offset 120.
 fn typeset(text: &str, width: f64, layouts: &[FormulaLayout]) -> Outcome<Vec<LineGroupContents>> {
-    let fonts = [half_em_font(10.0)?, half_em_font(10.0)?, half_em_font(7.0)?];
-    let glyph_fonts: Vec<Vec<u16>> = layouts
-        .iter()
-        .map(|layout| {
-            let font = |glyph: &MathGlyph| if glyph.point_size < 10.0 { 2 } else { 1 };
-            layout.glyphs.iter().map(font).collect()
-        })
-        .collect();
+    let fonts = half_em_fonts()?;
+    let glyph_fonts: Vec<Vec<u16>> = layouts.iter().map(glyph_fonts).collect();
     let mut formulas = Vec::new();
     let starts = text.match_indices('\u{2066}').map(|(start, _)| start);
     for ((start, layout), glyph_fonts) in starts.zip(layouts).zip(&glyph_fonts) {
@@ -656,6 +652,52 @@ fn typeset(text: &str, width: f64, layouts: &[FormulaLayout]) -> Outcome<Vec<Lin
     };
     let mut groups = Vec::new();
     Typesetter::new().lay_out(text, &runs, &formulas, &fonts, &style, &mut groups)?;
+    Ok(groups)
+}
+
+/// The half-em font at 10 points for text, then for a formula's glyphs at 10 points, and then
+/// for its glyphs at 7 points in a script.
+fn half_em_fonts() -> Outcome<[FontInstance; 3]> {
+    Ok([half_em_font(10.0)?, half_em_font(10.0)?, half_em_font(7.0)?])
+}
+
+/// The index in [`half_em_fonts`] of the font of each glyph of `layout`.
+fn glyph_fonts(layout: &FormulaLayout) -> Vec<u16> {
+    let font = |glyph: &MathGlyph| if glyph.point_size < 10.0 { 2 } else { 1 };
+    layout.glyphs.iter().map(font).collect()
+}
+
+/// Lays out `text` at `width` in `direction` as a display formula, whose layout `layout` gives,
+/// and returns its line groups. Its fonts, styles and rules' color are those of [`typeset`], and
+/// its identity is 120, as in a reply whose display formula starts at offset 120.
+fn typeset_display(
+    (text, closed): (&str, bool),
+    (width, direction): (f64, Option<WritingDirection>),
+    layout: &FormulaLayout,
+) -> Outcome<Vec<LineGroupContents>> {
+    let fonts = half_em_fonts()?;
+    let glyph_fonts = glyph_fonts(layout);
+    let formula = DisplayFormula {
+        closed,
+        identity: 120,
+        layout,
+        glyph_fonts: &glyph_fonts,
+        style: 1,
+        error_style: 2,
+        rule_color: 3,
+    };
+    let runs = [StyleRun {
+        range: 0..u32::try_from(text.len())?,
+        font: 0,
+        style: 0,
+    }];
+    let style = ParagraphStyle {
+        width,
+        direction,
+        ..ParagraphStyle::default()
+    };
+    let mut groups = Vec::new();
+    Typesetter::new().lay_out_display(text, &runs, &formula, &fonts, &style, &mut groups)?;
     Ok(groups)
 }
 
@@ -763,6 +805,61 @@ fn scrolled_formula_piece() -> Outcome<Vec<LineGroupContents>> {
     typeset("a \u{2066}X\u{2069}, b", 30.0, &[wide])
 }
 
+/// The layout of `\frac ab` in display style, followed by `=` and `c` when `whole` is true, in
+/// glyphs half an em wide at 10 points.
+fn display_fraction(whole: bool) -> FormulaLayout {
+    let mut glyphs = vec![
+        symbol(60, 0.0, -8.0, false),
+        symbol(61, 0.0, 8.0, false),
+        symbol(23, 8.0, 0.0, false),
+    ];
+    let width = if whole {
+        glyphs.push(symbol(62, 16.0, 0.0, false));
+        21.0
+    } else {
+        13.0
+    };
+    let count = glyphs.len();
+    FormulaLayout {
+        width,
+        height: 15.0,
+        depth: 10.0,
+        glyphs,
+        rules: vec![MathRule {
+            x: 0.0,
+            y: -2.75,
+            width: 5.0,
+            height: 0.5,
+        }],
+        pieces: vec![formula_piece(
+            0,
+            (0..count, 0..1),
+            (0.0, width),
+            (15.0, 10.0),
+        )],
+    }
+}
+
+/// `$$\frac ab` and `= c$$` on two lines of source, a closed display formula that lays out as one
+/// piece centered on a line 60 points wide, which grows to hold the fraction.
+fn display_formula() -> Outcome<Vec<LineGroupContents>> {
+    typeset_display(
+        ("\\frac ab\n= c", true),
+        (60.0, None),
+        &display_fraction(true),
+    )
+}
+
+/// The display formula of [`display_formula`] while its source has arrived only up to `=`, in a
+/// right-to-left paragraph, so it starts at the right edge of the line until it closes.
+fn open_display_formula() -> Outcome<Vec<LineGroupContents>> {
+    typeset_display(
+        ("\\frac ab\n=", false),
+        (60.0, Some(WritingDirection::RightToLeft)),
+        &display_fraction(false),
+    )
+}
+
 fn typeset_cases() -> Outcome<Vec<(&'static str, Vec<LineGroupContents>)>> {
     Ok(vec![
         ("inline-formulas", inline_formulas()?),
@@ -770,6 +867,8 @@ fn typeset_cases() -> Outcome<Vec<(&'static str, Vec<LineGroupContents>)>> {
         ("right-to-left-formula", right_to_left_formula()?),
         ("formula-of-rules", formula_of_rules()?),
         ("scrolled-formula-piece", scrolled_formula_piece()?),
+        ("display-formula", display_formula()?),
+        ("open-display-formula", open_display_formula()?),
     ])
 }
 
