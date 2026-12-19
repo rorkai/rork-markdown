@@ -4,7 +4,7 @@
 use std::mem;
 use std::ops::Range;
 
-use rork_markdown_math::{Style, Text, TextRun, Variant};
+use rork_markdown_math::{Mode, Style, Text, TextRun, Variant};
 
 use super::{MathStyle, Typesetter};
 use crate::display_list::LineGroupContents;
@@ -150,7 +150,7 @@ impl Typesetter<'_> {
             let laid_out = self.paragraphs.lay_out_runs(
                 text,
                 runs,
-                &[],
+                (&[], Mode::Inline),
                 &mut fallback,
                 &style,
                 &mut line_groups,
@@ -160,7 +160,7 @@ impl Typesetter<'_> {
             let laid_out = self.paragraphs.lay_out_runs(
                 text,
                 runs,
-                &[],
+                (&[], Mode::Inline),
                 &mut self.fallback,
                 &style,
                 &mut line_groups,
