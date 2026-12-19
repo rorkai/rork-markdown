@@ -342,6 +342,10 @@ enum CoreBenchmark {
         if total > 4_000 {
             over.append("open: append and layout \(total) µs at the median")
         }
+        let slowest = open.appendMaxMicroseconds + open.layoutMaxMicroseconds
+        if slowest > 4_000 {
+            over.append("open: slowest append and layout \(slowest) µs")
+        }
         return over
     }
 
@@ -587,9 +591,10 @@ private struct FormulaSample {
         content.utf16.count
     }
 
-    /// The text of the paragraph that holds only the formula.
-    var text: String {
-        isDisplay ? content : "\u{2066}" + content + "\u{2069}"
+    /// The text of the paragraph that holds only the formula, which for an inline formula still
+    /// open lacks the closing U+2069 as the parser's text does.
+    func text(isClosed: Bool) -> String {
+        isDisplay ? content : "\u{2066}" + content + (isClosed ? "\u{2069}" : "")
     }
 
     /// Reads the distinct formulas of the math crate's corpus and the layout's golden list, each
@@ -709,7 +714,7 @@ private struct FormulaFonts {
         identity: Int,
         isClosed: Bool = true
     ) throws(CoreFontState.Failure) -> CoreDisplayList {
-        let text = sample.text
+        let text = sample.text(isClosed: isClosed)
         var formulas = formulas
         formulas.formulas = [
             CoreFontState.Formula(
