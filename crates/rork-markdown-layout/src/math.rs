@@ -107,12 +107,17 @@
 //! on either side of it apart from it. Its box is as tall and as deep as its ink, it has no italic
 //! correction, and an accent over it attaches at its middle.
 //!
+//! The tag of a display formula sets as text in the regular font that [`TextFonts`] names at the
+//! paragraph's point size, in parentheses unless it comes from `\tag*`, as amsmath sets `\tag` in
+//! `\normalfont`. The layout of the paragraph places it, because where amsmath puts a tag depends
+//! on the width of the line, which [`FormulaTag`] describes.
+//!
 //! [`MathFont::lay_out`] returns [`Error::Unsupported`] for a formula that holds something that
 //! the module does not typeset yet.
 //!
 //! - An extensible arrow whose labels are wider than its glyph when the font cannot grow the
 //!   glyph, as STIX Two Math cannot grow the equals sign of `\xlongequal{n}`
-//! - Tags
+//! - The tag of a row of an alignment
 //! - Text that holds a character that ends a line, such as U+2028
 //! - A delimiter, a radical sign or an accent that the math font lacks, because its place in the
 //!   formula comes from the `MATH` table's entries for its glyph
@@ -171,7 +176,7 @@ pub struct FormulaLayout {
     /// MathML writes for them, so a fraction's bar comes before the rules of its numerator.
     pub rules: Vec<MathRule>,
     /// The parts of the formula between the places where a line can break inside it, from left
-    /// to right, which together hold all of its glyphs and rules.
+    /// to right, which together hold all of its glyphs and rules but those of its tag.
     ///
     /// A line can break after a bin or rel atom at the top level of an inline formula, unless a
     /// rel atom follows or nothing does, as TeX inserts `\binoppenalty` and `\relpenalty` there.
@@ -185,6 +190,39 @@ pub struct FormulaLayout {
     /// piece's right edge is where its content ends, as a formula's width is. A display formula
     /// has one piece.
     pub pieces: Vec<FormulaPiece>,
+    /// The tag of a display formula, from `\tag` or `\tag*`, whose glyphs and rules follow those
+    /// of the pieces.
+    pub tag: Option<FormulaTag>,
+}
+
+/// The tag of a display formula, which the layout of the paragraph places on the formula's line.
+///
+/// The tag sits at the right edge of the line, on the formula's baseline when the line has room
+/// for it there and at [`shifted_baseline`](Self::shifted_baseline) below the formula otherwise,
+/// as TeX places the `\eqno` that amsmath 2.18f makes of an equation's tag.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FormulaTag {
+    /// The tag's glyphs among the formula's glyphs, after those of the pieces, with their x from
+    /// the tag's left edge and their y below the tag's baseline.
+    pub glyphs: Range<usize>,
+    /// The tag's rules among the formula's rules, after those of the pieces, with their x from
+    /// the tag's left edge and their y below the tag's baseline.
+    pub rules: Range<usize>,
+    /// The advance of the tag's box.
+    pub width: f32,
+    /// The height of the tag's box above its baseline.
+    pub height: f32,
+    /// The depth of the tag's box below its baseline.
+    pub depth: f32,
+    /// The separation between the formula and its tag that amsmath's `\mintagsep` sets, half an
+    /// em of the math font. The tag stays beside the formula only on a line that holds the
+    /// formula, the tag and twice this separation, the quad that TeX's `\eqno` asks for.
+    pub separation: f32,
+    /// The y of the tag's baseline below the formula's when the tag moves below the formula. It is
+    /// one `\baselineskip` of 1.2 ems, or the formula's depth, the tag's height and a `\lineskip`
+    /// of 0.1 em when the depth and the height pass the `\baselineskip`, as TeX's interline glue
+    /// with LaTeX's `\normalbaselines` sets the line that TeX moves an `\eqno` to.
+    pub shifted_baseline: f32,
 }
 
 /// The part of a typeset formula between two places where a line can break, which a line holds
@@ -222,9 +260,11 @@ pub struct MathGlyph {
     pub font: GlyphFont,
     /// The size in points of the font's instance that draws the glyph.
     pub point_size: f32,
-    /// The x of the glyph's origin from the left edge of the formula's box.
+    /// The x of the glyph's origin from the left edge of the formula's box, or of the tag's box
+    /// for a glyph of the tag.
     pub x: f32,
-    /// The y of the glyph's origin below the formula's baseline, which is negative above it.
+    /// The y of the glyph's origin below the formula's baseline, or the tag's for a glyph of the
+    /// tag, which is negative above it.
     pub y: f32,
     /// How far the glyph moves the pen in its text, which a superscript or the italic correction
     /// after it can exceed.
@@ -275,9 +315,11 @@ pub struct TextFonts {
 /// which a renderer fills as a rectangle of the rule kind.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MathRule {
-    /// The x of the left edge from the left edge of the formula's box.
+    /// The x of the left edge from the left edge of the formula's box, or of the tag's box for a
+    /// rule of the tag.
     pub x: f32,
-    /// The y of the top edge below the formula's baseline, which is negative above it.
+    /// The y of the top edge below the formula's baseline, or the tag's for a rule of the tag,
+    /// which is negative above it.
     pub y: f32,
     /// The width, at least 0, which is the thickness of a vertical rule.
     pub width: f32,
@@ -295,8 +337,7 @@ pub enum Error {
     /// overflows `f32`.
     InvalidPointSize,
     /// The formula holds an item that this module does not typeset yet, whose range of the source
-    /// in bytes this gives. The math list keeps no range for a tag, so the tag of a formula gives
-    /// the range of the whole formula and the tag of an alignment's row that of the alignment.
+    /// in bytes this gives.
     Unsupported(Range<usize>),
     /// The math font could not shape a character, as [`shape::shape`] describes.
     Shaping(shape::Error),
