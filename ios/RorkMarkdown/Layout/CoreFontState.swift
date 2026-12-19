@@ -54,19 +54,19 @@ package final class CoreFontState: Sendable {
         /// the left edge of the width. In a right-to-left paragraph whose box starts 20 points from
         /// the left edge of the width, a stop at 30 lies 10 points from the start of the line,
         /// which is its right edge.
-        package var location: Float
+        package var location: CGFloat
 
         /// How the text after a tab lines up at the stop, `.left` or `.natural`.
         package var alignment: NSTextAlignment
 
         /// TextKit's default tab stops, which align left and lie every 28 points from 28 to 336.
         package static let defaultStops = (1...12).map {
-            TabStop(location: Float($0 * 28), alignment: .left)
+            TabStop(location: CGFloat($0 * 28), alignment: .left)
         }
 
         /// Creates a tab stop that aligns naturally unless `alignment` says otherwise, unlike
         /// ``defaultStops``, which align left.
-        package init(location: Float, alignment: NSTextAlignment = .natural) {
+        package init(location: CGFloat, alignment: NSTextAlignment = .natural) {
             self.location = location
             self.alignment = alignment
         }
@@ -79,7 +79,7 @@ package final class CoreFontState: Sendable {
         /// Lines then wrap only where a positive tail indent ends their box, and otherwise end only
         /// where a line must end or before a tab that the line cannot place, such as one past the
         /// last tab stop.
-        package var width: Float
+        package var width: CGFloat
 
         /// The direction of the paragraph.
         package var baseWritingDirection: NSWritingDirection
@@ -91,11 +91,11 @@ package final class CoreFontState: Sendable {
         /// the left edge otherwise, also for a paragraph whose text runs right to left, as in
         /// TextKit 2. A paragraph starts the text and follows each line feed, carriage return and
         /// U+2029.
-        package var firstLineHeadIndent: Float
+        package var firstLineHeadIndent: CGFloat
 
         /// The distance in points from the start edge of the width to the start of every line
         /// other than the first of a paragraph, where a negative distance counts as 0.
-        package var headIndent: Float
+        package var headIndent: CGFloat
 
         /// Where each line ends, in points.
         ///
@@ -105,7 +105,7 @@ package final class CoreFontState: Sendable {
         /// far edge of the width, as in TextKit 2. When the head indent also reaches past the
         /// width, the line instead spans the width that follows it, unless
         /// ``baseWritingDirection`` is `.rightToLeft`. A tab can move text past the edge too.
-        package var tailIndent: Float
+        package var tailIndent: CGFloat
 
         /// The tab stops.
         ///
@@ -121,13 +121,13 @@ package final class CoreFontState: Sendable {
         ///
         /// When it is more than 0, a tab takes these stops, and the last of ``tabStops`` too, when
         /// they lie past the text before it by more than `Float.ulpOfOne` points, as in TextKit 2.
-        package var defaultTabInterval: Float
+        package var defaultTabInterval: CGFloat
 
         /// The least height of a line box, in points.
         ///
         /// The empty line after a last paragraph that holds nothing but a line end of one Unicode
         /// scalar, which a carriage return and line feed pair is not, ignores it, as in TextKit 2.
-        package var minimumLineHeight: Float
+        package var minimumLineHeight: CGFloat
 
         /// The space in points between the bottom of one line box and the top of the next.
         ///
@@ -135,7 +135,7 @@ package final class CoreFontState: Sendable {
         /// which a carriage return and line feed pair is not, holds the space before it at its
         /// bottom instead, and the empty line after such a last paragraph ignores it and can
         /// overlap the line before it, as in TextKit 2.
-        package var lineSpacing: Float
+        package var lineSpacing: CGFloat
 
         /// The paragraph's language as a BCP 47 tag, such as `ja`, which fallback picks fonts
         /// for, or nil when it is not known.
@@ -143,15 +143,15 @@ package final class CoreFontState: Sendable {
 
         /// Creates a style.
         package init(
-            width: Float,
+            width: CGFloat,
             baseWritingDirection: NSWritingDirection = .natural,
-            firstLineHeadIndent: Float = 0,
-            headIndent: Float = 0,
-            tailIndent: Float = 0,
+            firstLineHeadIndent: CGFloat = 0,
+            headIndent: CGFloat = 0,
+            tailIndent: CGFloat = 0,
             tabStops: [TabStop] = TabStop.defaultStops,
-            defaultTabInterval: Float = 0,
-            minimumLineHeight: Float = 0,
-            lineSpacing: Float = 0,
+            defaultTabInterval: CGFloat = 0,
+            minimumLineHeight: CGFloat = 0,
+            lineSpacing: CGFloat = 0,
             language: String? = nil
         ) {
             self.width = width
