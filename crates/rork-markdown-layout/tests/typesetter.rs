@@ -1601,12 +1601,57 @@ fn a_break_before_a_tab_right_after_a_no_break_space_ends_the_line_past_a_soft_h
 }
 
 #[test]
+fn a_line_that_fits_to_its_mandatory_end_holds_the_no_break_spaces_before_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = format!("a{} \u{A0}", "\u{2007}\u{2060}\u{A0}".repeat(17));
+    let fonts =
+        [TestFont::new(&[("a\u{2007}", 500), ("\u{A0} ", 200), ("\u{2060}", 0)]).instance()?];
+    let groups = laid_out(&text, &one_run(&text), &fonts, &width(6.0))?;
+    assert_eq!(line_ranges(&groups), [(0, 54)]);
+    Ok(())
+}
+
+#[test]
+fn no_break_spaces_whose_lines_hold_the_same_content_count_as_one_check()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = format!("a\u{AD}{}b", "\u{2007}\u{A0}".repeat(95));
+    let fonts = [TestFont::new(&[("ab\u{2007}\u{2010}", 500), ("\u{A0}", 200)]).instance()?];
+    let groups = laid_out(&text, &one_run(&text), &fonts, &width(6.0))?;
+    assert_eq!(line_ranges(&groups)[0], (0, 2));
+    Ok(())
+}
+
+#[test]
+fn a_soft_hyphen_line_that_kerning_narrows_is_checked_after_a_shorter_line_that_does_not_fit()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = format!(
+        "a\u{A0}{}\u{A0}xaa\u{AD}y{}",
+        "a".repeat(18),
+        "a".repeat(10)
+    );
+    let fonts = [TestFont::new(&[
+        ("a\u{A0}", 600),
+        ("", 500),
+        ("x", 50),
+        ("y", 500),
+        ("\u{2010}", 100),
+    ])
+    .table(*b"GSUB", backtracking(1, 1, 2))
+    .table(*b"GPOS", kernings(2, &[(3, -1800), (4, 1000)]))
+    .instance()?];
+    let groups = laid_out(&text, &one_run(&text), &fonts, &width(100.5))?;
+    assert_eq!(line_ranges(&groups)[0], (0, 25));
+    Ok(())
+}
+
+#[test]
 fn a_line_ends_after_a_no_break_space_before_a_tab_that_fits()
 -> Result<(), Box<dyn std::error::Error>> {
-    let text = "a\u{A0}i\u{A0}\t.a";
     let fonts = [TestFont::new(&[("a", 500), ("i\u{A0}", 200), (".", 300)]).instance()?];
-    let groups = laid_out(text, &one_run(text), &fonts, &width(28.0))?;
-    assert_eq!(line_ranges(&groups)[0], (0, 4));
+    for text in ["a\u{A0}i\u{A0}\t.a", "a\u{A0}i\u{A0}\u{200E}\t.a"] {
+        let groups = laid_out(text, &one_run(text), &fonts, &width(28.0))?;
+        assert_eq!(line_ranges(&groups)[0], (0, 4));
+    }
     Ok(())
 }
 
