@@ -8887,3 +8887,24 @@ fn display_formulas_without_text_have_no_lines_and_others_must_match_their_text(
     }
     Ok(())
 }
+
+#[test]
+fn runs_of_text_that_hangs_past_the_end_of_a_line_say_so() -> Result<(), Box<dyn std::error::Error>>
+{
+    let fonts = [TestFont::new(&[("abc", 500), (" \u{2007}", 500)]).instance()?];
+    let runs = |text: &str| {
+        laid_out(text, &one_run(text), &fonts, &width(12.0)).map(|groups| {
+            groups[0]
+                .runs
+                .iter()
+                .map(|run| (run.hangs, run.text_start, run.text_length))
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(runs("ab  c")?, [(false, 0, 2), (true, 2, 2), (false, 4, 1)]);
+    assert_eq!(
+        runs("ab\u{2007}\u{2060} c")?,
+        [(false, 0, 2), (false, 2, 1), (true, 3, 2), (false, 5, 1)]
+    );
+    Ok(())
+}

@@ -10,7 +10,7 @@ line top=0 height=12 baseline=10 ink=3..12 edges=3..30 text=0..6 direction=rtl
     glyph 0 cluster=0 x=10
   piece formula=123 formula-text=3..10 text=3..6 edges=3..15 height=7 depth=2 runs=0..1 rectangles=0..0 strokes=0..0
 line top=12 height=12 baseline=22 ink=15..24 edges=9..30 text=6..11 direction=rtl
-  run font=0 style=0 level=1 text=10..11 x=4 advance=5
+  run font=0 style=0 level=1 text=10..11 x=4 advance=5 hangs
     glyph 0 cluster=0 x=0
   run font=1 style=1 level=2 text=6..8 x=9 advance=13
     glyph 22 cluster=0 x=0

@@ -1313,7 +1313,10 @@ RmdStatus rmd_display_list_closest_position(const RmdDisplayList *display_list,
  * An offset inside a grapheme cluster or a formula means the start of the cluster or the formula,
  * and an offset past the end of the text means its end. The offset after a character that ends a
  * line, such as a line feed, has its caret only at the start of the next line, whatever its
- * affinity. A display list without lines gives a rectangle of zeros.
+ * affinity. Whitespace that hangs at the end of a left-to-right line has its carets no further
+ * right than the end of the line's box, where the tail indent puts it, or than the width when a
+ * head indent puts the box past it. That limit never moves a caret back past the right edge of the
+ * line's content or of a formula on it. A display list without lines gives a rectangle of zeros.
  *
  * The call returns `RMD_INVALID_ARGUMENT` when `display_list` or `out_rect` is null, and when
  * the position's affinity is not one of the `RMD_AFFINITY` values. It borrows `display_list`

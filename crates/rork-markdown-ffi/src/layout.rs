@@ -93,7 +93,9 @@ const POOL_LIMIT: usize = 4;
 pub struct RmdDisplayList {
     line_groups: Box<[LineGroup]>,
     text: Box<[u16]>,
-    width: f32,
+    /// The width, direction and indents of the style that laid the paragraph out, which the
+    /// geometry queries read, without its tab stops and language.
+    style: ParagraphStyle<'static>,
     formulas_shown_as_source: Box<[u32]>,
 }
 
@@ -151,7 +153,7 @@ impl<'a> CheckedLineGroups<'a> {
 
     /// Returns the geometry queries over the display list's line groups and text.
     fn geometry(&self) -> Geometry<'_, Self> {
-        Geometry::from_display_list(self, &self.display_list.text, self.display_list.width)
+        Geometry::from_display_list(self, &self.display_list.text, &self.display_list.style)
     }
 }
 
@@ -1137,7 +1139,10 @@ pub unsafe extern "C" fn rmd_display_list_closest_position(
 /// An offset inside a grapheme cluster or a formula means the start of the cluster or the formula,
 /// and an offset past the end of the text means its end. The offset after a character that ends a
 /// line, such as a line feed, has its caret only at the start of the next line, whatever its
-/// affinity. A display list without lines gives a rectangle of zeros.
+/// affinity. Whitespace that hangs at the end of a left-to-right line has its carets no further
+/// right than the end of the line's box, where the tail indent puts it, or than the width when a
+/// head indent puts the box past it. That limit never moves a caret back past the right edge of the
+/// line's content or of a formula on it. A display list without lines gives a rectangle of zeros.
 ///
 /// The call returns `RMD_INVALID_ARGUMENT` when `display_list` or `out_rect` is null, and when
 /// the position's affinity is not one of the `RMD_AFFINITY` values. It borrows `display_list`
@@ -1428,20 +1433,6 @@ fn visible_area(rect: RmdRect) -> Option<Rect> {
     })
 }
 
-/// Converts the width of a paragraph style to the `f32` points that the queries of its display
-/// list measure in, taking a width past `f32::MAX` as infinity, as the layout does.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "a width that f32 holds only rounds, since a larger one becomes infinity first"
-)]
-fn narrow(width: f64) -> f32 {
-    if width > f64::from(f32::MAX) {
-        f32::INFINITY
-    } else {
-        width as f32
-    }
-}
-
 /// Returns `style` with an infinite width and no tail indent, so that its lines lay out without
 /// wrapping as a code block's do, or `style` itself when its width or tail indent is one that the
 /// layout rejects.
@@ -1562,7 +1553,14 @@ impl RmdFontState {
         Ok(RmdDisplayList {
             line_groups,
             text: text.encode_utf16().collect(),
-            width: narrow(style.width),
+            style: ParagraphStyle {
+                width: style.width,
+                direction: style.direction,
+                first_line_head_indent: style.first_line_head_indent,
+                head_indent: style.head_indent,
+                tail_indent: style.tail_indent,
+                ..ParagraphStyle::default()
+            },
             formulas_shown_as_source,
         })
     }

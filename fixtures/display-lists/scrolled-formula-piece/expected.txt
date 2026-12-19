@@ -3,7 +3,7 @@ group version=1.0 lines=3 runs=4 glyphs=15 offsets=0 rectangles=0 strokes=0 piec
 line top=0 height=10 baseline=10 ink=10..10 edges=0..5 text=0..2 direction=ltr
   run font=0 style=0 level=0 text=0..1 x=0 advance=5
     glyph 0 cluster=0 x=0
-  run font=0 style=0 level=0 text=1..2 x=5 advance=5
+  run font=0 style=0 level=0 text=1..2 x=5 advance=5 hangs
     glyph 0 cluster=0 x=0
 line top=10 height=12 baseline=20 ink=13..22 edges=0..30 text=2..5 direction=ltr
   run font=1 style=1 level=2 text=2..5 x=0 advance=50
