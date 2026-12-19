@@ -14,11 +14,23 @@ package struct GlyphRun: Sendable {
     /// Each glyph's origin on its baseline, in points from the top left of the drawn area.
     package var positions: [CGPoint]
 
-    /// The color of outline glyphs, whose alpha is also the opacity of color glyphs.
+    /// The origin on the baseline of the line that holds the run, in points from the top left of
+    /// the drawn area.
+    ///
+    /// TextKit draws each line from this point, and Core Graphics moves a color glyph's image to
+    /// a whole number of pixels from the point that it draws from, so the image keeps the
+    /// fraction of a pixel that lies between this point and the pixel grid. Drawn at a baseline
+    /// that lies off the grid, the image covers one more row of pixels than the same image
+    /// placed on the grid (iOS 27.2 simulator, 2026-12-19).
+    package var lineOrigin: CGPoint
+
+    /// The color of outline glyphs.
     ///
     /// The renderer clamps each component to sRGB, as a Core Graphics context in sRGB does. A
     /// color without RGB components, such as a pattern color, draws outline glyphs in black with
-    /// the color's alpha.
+    /// the color's alpha. Color glyphs draw opaque whatever the color's alpha, because Core Text
+    /// and TextKit draw an emoji's image opaque in text whose color is translucent, such as
+    /// `secondaryLabel` (iOS 27.2 simulator, 2026-12-19).
     package var color: UIColor
 
     /// Creates a run.
@@ -27,12 +39,29 @@ package struct GlyphRun: Sendable {
     ///   - font: The font that draws the glyphs.
     ///   - glyphs: The glyphs' indexes in `font`.
     ///   - positions: One origin for each glyph, in points from the top left of the drawn area.
-    ///   - color: The color of outline glyphs and the opacity of color glyphs.
-    package init(font: UIFont, glyphs: [CGGlyph], positions: [CGPoint], color: UIColor) {
+    ///   - lineOrigin: The origin of the run's line on its baseline, in the same coordinates. The
+    ///     top left of the drawn area, the default, puts color images on whole pixels.
+    ///   - color: The color of outline glyphs.
+    package init(
+        font: UIFont,
+        glyphs: [CGGlyph],
+        positions: [CGPoint],
+        lineOrigin: CGPoint = .zero,
+        color: UIColor
+    ) {
         self.font = font
         self.glyphs = glyphs
         self.positions = positions
+        self.lineOrigin = lineOrigin
         self.color = color
+    }
+
+    /// Returns the run moved by a distance in points, with its glyphs and its line's origin.
+    package func offsetBy(dx: CGFloat, dy: CGFloat) -> GlyphRun {
+        var run = self
+        run.positions = positions.map { CGPoint(x: $0.x + dx, y: $0.y + dy) }
+        run.lineOrigin = CGPoint(x: lineOrigin.x + dx, y: lineOrigin.y + dy)
+        return run
     }
 }
 
@@ -157,11 +186,13 @@ package final class GlyphRenderer {
     ///
     /// Use this method where Metal cannot draw, such as in the context that `render(in:)` of a
     /// layer tree draws into. Glyphs draw with `CTFontDrawGlyphs`, as TextKit draws them, so a
-    /// glyph of any size draws. The text matrix flips y, so the glyph positions go to Core Text
-    /// with y negated. If the context neither rotates nor shears user space, the left and right
-    /// edges of a background move left to whole pixels of its device space. Otherwise backgrounds
-    /// draw where the rectangles are. Dynamic colors resolve with the current trait collection,
-    /// so call this method inside `performAsCurrent(_:)` of the traits to draw with.
+    /// glyph of any size draws. Each run draws from its line's origin, as TextKit draws a line,
+    /// so a color glyph's image lands where TextKit puts it. The text matrix flips y, so the glyph
+    /// positions go to Core Text from that origin with y negated. If the context neither rotates
+    /// nor shears user space, the left and right edges of a background move left to whole pixels
+    /// of its device space. Otherwise backgrounds draw where the rectangles are. Dynamic colors
+    /// resolve with the current trait collection, so call this method inside
+    /// `performAsCurrent(_:)` of the traits to draw with.
     ///
     /// - Parameters:
     ///   - runs: The runs to draw, in points from the top left of the drawn area.
@@ -185,8 +216,14 @@ package final class GlyphRenderer {
         context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
         context.setTextDrawingMode(.fill)
         for run in runs where !run.glyphs.isEmpty && run.glyphs.count == run.positions.count {
+            context.saveGState()
+            defer { context.restoreGState() }
+            let origin = run.lineOrigin
+            context.translateBy(x: origin.x, y: origin.y)
             context.setFillColor(cgColor(of: run.color))
-            let textPositions = run.positions.map { CGPoint(x: $0.x, y: -$0.y) }
+            let textPositions = run.positions.map {
+                CGPoint(x: $0.x - origin.x, y: origin.y - $0.y)
+            }
             run.glyphs.withUnsafeBufferPointer { glyphs in
                 textPositions.withUnsafeBufferPointer { positions in
                     guard let glyphs = glyphs.baseAddress, let positions = positions.baseAddress
@@ -520,6 +557,7 @@ package final class GlyphRenderer {
         to batches: inout [QuadBatch]
     ) {
         let color = Self.components(of: run.color)
+        let opaque = SIMD4(color.x, color.y, color.z, 1)
         forEachGlyph(of: run, scale: pixelsPerPoint, in: frame) { entry, page, origin in
             let metrics = entry.metrics
             let quad = GlyphQuad(
@@ -535,7 +573,7 @@ package final class GlyphRenderer {
                     Float(metrics.width),
                     Float(metrics.height)
                 ),
-                color: color,
+                color: metrics.isColor ? opaque : color,
                 isColor: metrics.isColor ? 1 : 0
             )
             if batches.last?.page == page {
@@ -558,6 +596,10 @@ package final class GlyphRenderer {
         let font = run.font as CTFont
         let fontInstance = fontInstances.identifier(for: run.font)
         let numberOfPositions = GlyphRasterizer.numberOfSubpixelPositions(for: font, scale: scale)
+        let imageSubpixelPosition = GlyphRasterizer.imageSubpixelPosition(
+            forLineAt: run.lineOrigin,
+            scale: scale
+        )
         for (glyph, position) in zip(run.glyphs, run.positions) {
             let isColor = GlyphRasterizer.isColorGlyph(glyph, in: font)
             let subpixelPosition =
@@ -571,12 +613,17 @@ package final class GlyphRenderer {
                 fontInstance: fontInstance,
                 glyph: glyph,
                 subpixelPosition: subpixelPosition,
+                imageSubpixelPosition: isColor ? imageSubpixelPosition : .zero,
                 scale: pixelsPerPoint
             )
             guard
                 let entry = atlas.entry(for: key, in: frame),
                 let page = entry.page,
-                let origin = entry.metrics.originPixel(forGlyphAt: position, scale: scale)
+                let origin = entry.metrics.originPixel(
+                    forGlyphAt: position,
+                    lineOrigin: run.lineOrigin,
+                    scale: scale
+                )
             else {
                 continue
             }

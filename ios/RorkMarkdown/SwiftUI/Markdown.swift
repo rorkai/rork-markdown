@@ -91,7 +91,8 @@ public struct Markdown: View {
     /// The view makes the choice for each paragraph, heading, quote, list item and table row. One
     /// of these still draws in tiles with TextKit if any of the following is true:
     ///
-    /// - It holds a task box, emoji, or struck or underlined text.
+    /// - It holds a task box or struck or underlined text.
+    /// - Core Text draws an outline glyph of an emoji font in it, such as half of a flag.
     /// - It holds a directional embedding, override or isolate.
     /// - It holds a code span and a default-ignorable character, such as a zero-width space.
     /// - Core Text orders its right-to-left text differently from TextKit.

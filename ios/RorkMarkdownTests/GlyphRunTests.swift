@@ -30,11 +30,7 @@ func glyphRendererDrawsBlocksLikeTextKit() async throws {
             }
             let lines = 0..<layout.lines.count
             let margin = InkCanvas.margin
-            let runs = layout.glyphRuns(lines: lines).map { run in
-                var run = run
-                run.positions = run.positions.map { CGPoint(x: $0.x + margin, y: $0.y + margin) }
-                return run
-            }
+            let runs = layout.glyphRuns(lines: lines).map { $0.offsetBy(dx: margin, dy: margin) }
             let rectangles = layout.rectangles(lines: lines).map { rectangle in
                 TextRectangle(
                     kind: rectangle.kind,
@@ -112,10 +108,6 @@ func blocksThatRunsCannotDrawFallBack() throws {
             .paragraph([.text(String(repeating: "tim\u{1D41E}line", count: 6) + " ends.")])
         ])
     )
-    let emojiByJoinerControl = LayoutSample(
-        name: "warning sign with a variation selector before a non-joiner",
-        document: TestDocument([.paragraph([.text("Watch \u{26A0}\u{FE0F}\u{200C} out")])])
-    )
     let reorderedLink = LayoutSample(
         name: "link after digits and a right-to-left mark",
         document: TestDocument([
@@ -138,14 +130,23 @@ func blocksThatRunsCannotDrawFallBack() throws {
         name: "directional isolate in a quote",
         document: TestDocument([.quote([.paragraph([.text("abc שלום\u{2066}site\u{2069}")])])])
     )
+    let outlinesFromEmojiFont = [
+        ("half of a flag", "Flag \u{1F1E6} next"),
+        ("two regional indicators that form no flag", "Pair \u{1F1E6}\u{1F1E6} next"),
+        ("digit with a variation selector and no keycap mark", "Step 1\u{FE0F} next"),
+        ("number sign with a variation selector", "Tag #\u{FE0F} next"),
+        ("female sign before a joiner", "Run \u{2640}\u{200D} next"),
+    ].map { name, text in
+        LayoutSample(name: name, document: TestDocument([.paragraph([.text(text)])]))
+    }
     let samples =
         try LayoutSamples.all().filter {
-            ["task list", "inline styles", "emoji paragraph"].contains($0.name)
+            ["task list", "inline styles"].contains($0.name)
         } + [
-            softHyphens, longWord, supplementary, emojiByJoinerControl, isolateInQuote,
-            reorderedLink, markAfterCodeSpan, markAfterCodeSpanInQuote,
-        ]
-    #expect(samples.count == 11)
+            softHyphens, longWord, supplementary, isolateInQuote, reorderedLink,
+            markAfterCodeSpan, markAfterCodeSpanInQuote,
+        ] + outlinesFromEmojiFont
+    #expect(samples.count == 14)
     for sample in samples {
         #expect(
             sample.layouts(style: style).allSatisfy { !$0.isDrawableFromRuns },
@@ -155,6 +156,28 @@ func blocksThatRunsCannotDrawFallBack() throws {
             sample.layouts(style: style).allSatisfy {
                 $0.prepareGlyphRuns()
                 return !$0.isDrawableFromRuns
+            },
+            "\(sample.name) with prepared runs"
+        )
+    }
+}
+
+@MainActor
+@Test("A block with emoji draws from runs, with or without prepared runs")
+func blocksWithEmojiDrawFromRuns() throws {
+    let style = LayoutStyle.standard(for: .standard)
+    let names = [
+        "emoji paragraph", "emoji heading", "emoji list item before another", "emoji quote",
+        "warning sign with a variation selector before a non-joiner",
+    ]
+    let samples = try (LayoutSamples.all() + drawingSamples).filter { names.contains($0.name) }
+    #expect(samples.count == names.count)
+    for sample in samples {
+        #expect(sample.layouts(style: style).allSatisfy { $0.isDrawableFromRuns }, "\(sample.name)")
+        #expect(
+            sample.layouts(style: style).allSatisfy {
+                $0.prepareGlyphRuns()
+                return $0.isDrawableFromRuns
             },
             "\(sample.name) with prepared runs"
         )
@@ -379,6 +402,10 @@ private let drawingSamples: [LayoutSample] = {
         LayoutSample(
             name: "trailing line separator",
             document: TestDocument([.paragraph([.text("A line that ends at a separator\u{2028}")])])
+        ),
+        LayoutSample(
+            name: "warning sign with a variation selector before a non-joiner",
+            document: TestDocument([.paragraph([.text("Watch \u{26A0}\u{FE0F}\u{200C} out")])])
         ),
     ]
 }()
