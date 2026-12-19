@@ -284,7 +284,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
 
     private func start(_ scenario: Scenario, with next: [Message]) {
         if scenario.kind == .darkModeTranscript || scenario.kind == .relayoutMarkers {
-            overrideUserInterfaceStyle = .light
+            collectionView.overrideUserInterfaceStyle = .light
         }
         stripsAtStart = StripCache.shared.statistics
         messages = next
@@ -724,7 +724,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// again, as the first switch of a session does.
     private func restyle(_ kind: Scenario.Kind, step: Int) {
         if kind == .darkModeTranscript {
-            overrideUserInterfaceStyle = step.isMultiple(of: 2) ? .light : .dark
+            collectionView.overrideUserInterfaceStyle = step.isMultiple(of: 2) ? .light : .dark
             memoryWarningTime = CACurrentMediaTime() + Scenario.restyleInterval / 2
             return
         }
@@ -833,7 +833,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                 of: document.reply.layout,
                 in: heights.minY...heights.maxY,
                 width: frame.width,
-                traits: traitCollection
+                traits: collectionView.traitCollection
             )
         }
     }
@@ -981,7 +981,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             staleStrips: staleStrips,
             frameMilliseconds: 1_000 / Double(max(1, framesPerSecond))
         )
-        overrideUserInterfaceStyle = .unspecified
+        collectionView.overrideUserInterfaceStyle = .unspecified
         if markerPhase != nil {
             print(
                 "MARKERS phase=end staleFrames=\(staleStrips.frames)"
