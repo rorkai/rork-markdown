@@ -107,12 +107,17 @@
 //! on either side of it apart from it. Its box is as tall and as deep as its ink, it has no italic
 //! correction, and an accent over it attaches at its middle.
 //!
+//! The tag of a display formula sets as text in the regular font that [`TextFonts`] names at the
+//! paragraph's point size, in parentheses unless it comes from `\tag*`, as amsmath sets `\tag` in
+//! `\normalfont`. The layout of the paragraph places it, because where amsmath puts a tag depends
+//! on the width of the line, which [`FormulaTag`] describes.
+//!
 //! [`MathFont::lay_out`] returns [`Error::Unsupported`] for a formula that holds something that
 //! the module does not typeset yet.
 //!
 //! - An extensible arrow whose labels are wider than its glyph when the font cannot grow the
 //!   glyph, as STIX Two Math cannot grow the equals sign of `\xlongequal{n}`
-//! - Tags
+//! - The tag of a row of an alignment
 //! - Text that holds a character that ends a line, such as U+2028
 //! - A delimiter, a radical sign or an accent that the math font lacks, because its place in the
 //!   formula comes from the `MATH` table's entries for its glyph
@@ -183,8 +188,41 @@ pub struct FormulaLayout {
     /// overlap, even after a negative kern such as the one in `x+\kern-3em y` or `x=y\kern-1em`.
     /// A piece after the first starts at the leftmost of its boxes, glyphs and rules, and a
     /// piece's right edge is where its content ends, as a formula's width is. A display formula
-    /// has one piece.
+    /// has one piece. The pieces hold every glyph and rule but those of the tag.
     pub pieces: Vec<FormulaPiece>,
+    /// The tag of a display formula, from `\tag` or `\tag*`, whose glyphs and rules follow those
+    /// of the pieces.
+    pub tag: Option<FormulaTag>,
+}
+
+/// The tag of a display formula, which the layout of the paragraph places on the formula's line.
+///
+/// The tag sits at the right edge of the line, on the formula's baseline when the line has room
+/// for it there and at [`shifted_baseline`](Self::shifted_baseline) below the formula otherwise,
+/// as amsmath 2.18f places the tag of an equation.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FormulaTag {
+    /// The tag's glyphs among the formula's glyphs, after those of the pieces, with their x from
+    /// the tag's left edge and their y below the tag's baseline.
+    pub glyphs: Range<usize>,
+    /// The tag's rules among the formula's rules, after those of the pieces, with their x from
+    /// the tag's left edge and their y below the tag's baseline.
+    pub rules: Range<usize>,
+    /// The advance of the tag's box.
+    pub width: f32,
+    /// The height of the tag's box above its baseline.
+    pub height: f32,
+    /// The depth of the tag's box below its baseline.
+    pub depth: f32,
+    /// The separation between the formula and its tag that amsmath's `\mintagsep` sets, half an
+    /// em of the math font. The tag stays beside the formula only on a line that holds the
+    /// formula, the tag and twice this separation.
+    pub separation: f32,
+    /// The y of the tag's baseline below the formula's when the tag moves below the formula,
+    /// which is one `\baselineskip` of 1.2 ems, or the formula's depth, the tag's height and a
+    /// `\lineskip` of 0.1 em when those reach further, as LaTeX's `\normalbaselines` set the line
+    /// that amsmath moves a tag to.
+    pub shifted_baseline: f32,
 }
 
 /// The part of a typeset formula between two places where a line can break, which a line holds
@@ -295,8 +333,7 @@ pub enum Error {
     /// overflows `f32`.
     InvalidPointSize,
     /// The formula holds an item that this module does not typeset yet, whose range of the source
-    /// in bytes this gives. The math list keeps no range for a tag, so the tag of a formula gives
-    /// the range of the whole formula and the tag of an alignment's row that of the alignment.
+    /// in bytes this gives.
     Unsupported(Range<usize>),
     /// The math font could not shape a character, as [`shape::shape`] describes.
     Shaping(shape::Error),

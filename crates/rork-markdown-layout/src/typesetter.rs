@@ -286,7 +286,8 @@
 //! formula that fills the paragraph, so the analysis and the measurement of its one piece are
 //! those of an inline formula. Only the place of its line differs. The paragraph's direction gives
 //! the start edge of an open formula, because its content holds no strong character, and a closed
-//! one is centered, as TeX centers a display.
+//! one is centered, as TeX centers a display. The formula's tag joins its piece at the right edge
+//! of the line, where amsmath puts it.
 //!
 //! Every behavior of TextKit and Core Text that this module describes is that of macOS 27.0.1,
 //! observed on 2026-12-16, except the behaviors under a font matrix, the grouping and rounding of
@@ -323,7 +324,7 @@ use crate::fallback::{
     covers_with_selectors, fits, is_variation_selector, maps,
 };
 use crate::font::Font;
-use crate::math::FormulaLayout;
+use crate::math::{FormulaLayout, FormulaTag};
 use crate::shape::{
     self, FontInstance, FontMatrix, LineProperties, SegmentProperties, ShapedGlyph,
     TextBeforeFontRun, decimal, narrow,
@@ -508,6 +509,12 @@ pub struct InlineFormula<'a> {
 /// so the formula keeps that edge as it grows rather than moving by half of each append. A
 /// formula wider than the line's box starts at the box's left edge in either direction and
 /// scrolls sideways there, as a piece wider than its line does in [`InlineFormula`].
+///
+/// The formula's tag lies in its piece at the right edge of the line's box, beside the formula or
+/// below it, as [`FormulaTag`] describes. A closed formula with a tag beside it moves left by half
+/// the tag when the room beside it is less than four times the tag's width, as TeX's `\eqno`
+/// moves it. An open formula in a right-to-left paragraph ends before the tag and its separation.
+/// On a line of infinite width, the tag follows the formula at twice its separation.
 #[derive(Clone, Debug)]
 pub struct DisplayFormula<'a> {
     /// Whether the formula's closing delimiter has arrived.
@@ -674,6 +681,10 @@ pub struct Typesetter {
     formula_glyphs: Vec<usize>,
     staged_pieces: Vec<StagedPiece>,
     staged_rules: Vec<StagedRule>,
+    /// The x from the left edge of the line's box where the staged line of a display formula with
+    /// a tag starts, which [`place_tag`] gives, or `None` when the line's alignment places the
+    /// line.
+    staged_origin: Option<f64>,
 }
 
 impl Typesetter {
@@ -4058,8 +4069,6 @@ impl Typesetter {
         self.reorder();
         self.fill_utf16(text, range.clone());
 
-        let (advance, content) = self.stage(fonts, formulas);
-        let (ink_top, formula_box, scrolls) = self.measure_staged(frame.width);
         let alignment = if line_height == LineHeight::AfterEmptyParagraph {
             WritingDirection::LeftToRight
         } else if range.is_empty() {
@@ -4067,6 +4076,8 @@ impl Typesetter {
         } else {
             direction
         };
+        let (advance, content) = self.stage(fonts, formulas, (frame.width, alignment));
+        let (ink_top, formula_box, scrolls) = self.measure_staged(frame.width);
         let (mut height, mut baseline, spacing) =
             line_height.measure(runs, fonts, style, top, formula_box);
         let overlap = self.lowest_ink - (baseline + f64::from(ink_top));
@@ -4091,7 +4102,9 @@ impl Typesetter {
             WritingDirection::RightToLeft => (advance, advance),
         });
         let placed = frame.width.is_finite() && !scrolls;
-        let origin = if self.formulas.centered && placed {
+        let origin = if let Some(start) = self.staged_origin {
+            frame.left + start
+        } else if self.formulas.centered && placed {
             frame.left + (frame.width - (content_right - content_left)) / 2.0 - content_left
         } else if alignment == WritingDirection::RightToLeft && placed {
             frame.left + frame.width - content_right
@@ -4729,7 +4742,9 @@ impl Typesetter {
 
     /// Places the glyphs of the line's segments in visual order from x = 0 with their ink measured
     /// down from the baseline, splits them into glyph runs, and returns the line's advance with the
-    /// left and right of its content, or `None` for the content when all of it hangs.
+    /// left and right of its content, or `None` for the content when all of it hangs. `line` gives
+    /// the width of the line's box and the direction that aligns the line, which place the tag of
+    /// a display formula.
     ///
     /// The content reaches from the pen position where its first segment in visual order starts
     /// to where its last one ends, which leaves out the whitespace that hangs at the visual end.
@@ -4739,18 +4754,20 @@ impl Typesetter {
         &mut self,
         fonts: &[FontInstance],
         formulas: &[InlineFormula<'_>],
+        line: (f64, WritingDirection),
     ) -> (f64, Option<(f64, f64)>) {
         self.staged_runs.clear();
         self.staged_glyphs.clear();
         self.staged_pieces.clear();
         self.staged_rules.clear();
+        self.staged_origin = None;
         let mut pen = 0.0;
         let mut content: Option<(f64, f64)> = None;
         for position in 0..self.order.len() {
             let index = self.order[position];
             let formula = self.items[self.portions[self.segments[index].portion].item].formula;
             let advance = match formula {
-                Some(formula) => self.stage_formula(fonts, formulas, (index, formula), pen),
+                Some(formula) => self.stage_formula(fonts, formulas, (index, formula), pen, line),
                 None => self.stage_segment(fonts, index, pen),
             };
             if !self.segments[index].trailing {
@@ -4879,90 +4896,68 @@ impl Typesetter {
     ///
     /// The glyphs of a piece form a glyph run for each font instance, text style and kind of
     /// glyph, color or outline, and each glyph's cluster is the piece's text, so a glyph run can
-    /// hold all of the piece's glyphs of its font whatever their order in the formula.
+    /// hold all of the piece's glyphs of its font whatever their order in the formula. The piece
+    /// of a display formula with a tag holds the tag too, where [`place_tag`] puts it on a line
+    /// of the width and direction that `line` gives, and the line starts where that places the
+    /// formula.
     fn stage_formula(
         &mut self,
         fonts: &[FontInstance],
         formulas: &[InlineFormula<'_>],
         (index, formula): (usize, usize),
         pen: f64,
+        line: (f64, WritingDirection),
     ) -> f64 {
         let segment = &self.segments[index];
-        let portion = &self.portions[segment.portion];
+        let (level, trailing) = (segment.level, segment.trailing);
+        let reshaped = self.portions[segment.portion].reshaped;
+        let glyphs = segment.glyphs.clone();
         let held = &self.formulas.held[formula];
-        let input = &formulas[held.input];
-        let source = if portion.reshaped {
-            &self.reshaped
-        } else {
-            &self.glyphs
-        };
-        let pieces = &self.formulas.pieces[held.pieces.clone()];
+        let (input, formula_text) = (&formulas[held.input], held.utf16.clone());
+        let held_pieces = held.pieces.clone();
         let mut advance = 0.0;
-        for glyph in &source[segment.glyphs.clone()] {
+        for position in glyphs {
+            let glyph = if reshaped {
+                &self.reshaped[position]
+            } else {
+                &self.glyphs[position]
+            };
             let pen = pen + advance;
             advance += glyph.x_advance;
+            let left = pen + f64::from(glyph.x_offset);
+            let pieces = &self.formulas.pieces[held_pieces.clone()];
             let Ok(found) = pieces.binary_search_by_key(&glyph.cluster, |piece| piece.range.start)
             else {
                 continue;
             };
             let piece = &pieces[found];
+            let (range, width) = (piece.range.clone(), piece.width);
+            let mut extent = (piece.height, piece.depth);
             let laid_out = &input.layout.pieces[piece.place];
-            let left = pen + f64::from(glyph.x_offset);
+            let tag = input.layout.tag.as_ref().map(|tag| {
+                let placement = place_tag(tag, width, line, self.formulas.centered);
+                self.staged_origin = Some(placement.formula - left);
+                (tag, placement.tag - placement.formula, placement.baseline)
+            });
             let first_run = self.staged_runs.len();
             let first_rule = self.staged_rules.len();
-            let run_end = self.clipped_end(piece.range.start, piece.range.end);
-            let style = |glyph: usize| {
-                if input.layout.glyphs[glyph].error {
-                    input.error_style
-                } else {
-                    input.style
-                }
-            };
+            let run_end = self.clipped_end(range.start, range.end);
             self.formula_glyphs.clear();
             self.formula_glyphs.extend(laid_out.glyphs.clone());
-            self.formula_glyphs
-                .sort_by_key(|&glyph| (input.glyph_fonts[glyph], style(glyph)));
-            for (nth, &glyph) in self.formula_glyphs.iter().enumerate() {
-                let math = &input.layout.glyphs[glyph];
-                let font = input.glyph_fonts[glyph];
-                let instance = &fonts[usize::from(font)];
-                let info = glyph_info(&mut self.glyph_info, instance, font, math.id);
-                let run = (font, style(glyph), info.color);
-                let continues = self.staged_runs[first_run..]
-                    .last()
-                    .is_some_and(|last| (last.font, last.style, last.color) == run);
-                if !continues {
-                    self.staged_runs.push(StagedRun {
-                        font,
-                        style: run.1,
-                        level: segment.level,
-                        color: info.color,
-                        range: piece.range.start..run_end,
-                        glyphs: self.staged_glyphs.len()..self.staged_glyphs.len(),
-                        trailing: segment.trailing,
-                        formula: true,
-                    });
-                }
-                let ink = info.ink.map(|(highest, lowest)| {
-                    let top = math.y - highest;
-                    let bottom = math.y - lowest;
-                    (top.min(bottom), top.max(bottom))
-                });
-                self.staged_glyphs.push(StagedGlyph {
-                    id: math.id,
-                    cluster: piece.range.start,
-                    cluster_end: piece.range.end,
-                    starts_cluster: nth == 0,
-                    pen: left + f64::from(math.x - laid_out.left),
-                    x_offset: 0.0,
-                    advance: f64::from(math.advance),
-                    y_offset: -math.y,
-                    ink,
-                });
-                if let Some(last) = self.staged_runs.last_mut() {
-                    last.glyphs.end = self.staged_glyphs.len();
-                }
+            if let Some((tag, ..)) = tag {
+                self.formula_glyphs.extend(tag.glyphs.clone());
             }
+            let place = |glyph: usize| {
+                let math = &input.layout.glyphs[glyph];
+                match tag {
+                    Some((tag, tag_left, baseline)) if tag.glyphs.contains(&glyph) => {
+                        (left + tag_left + f64::from(math.x), baseline + math.y)
+                    }
+                    _ => (left + f64::from(math.x - laid_out.left), math.y),
+                }
+            };
+            let clusters = (range.start..run_end, range.end);
+            self.stage_formula_glyphs(fonts, input, (level, trailing), clusters, place);
             for rule in &input.layout.rules[laid_out.rules.clone()] {
                 self.staged_rules.push(StagedRule {
                     x: left + f64::from(rule.x - laid_out.left),
@@ -4971,14 +4966,33 @@ impl Typesetter {
                     height: rule.height,
                 });
             }
+            let mut edges = (pen, left + width);
+            if let Some((tag, tag_left, baseline)) = tag {
+                for rule in &input.layout.rules[tag.rules.clone()] {
+                    self.staged_rules.push(StagedRule {
+                        x: left + tag_left + f64::from(rule.x),
+                        y: baseline + rule.y,
+                        width: rule.width,
+                        height: rule.height,
+                    });
+                }
+                edges = (
+                    edges.0.min(left + tag_left),
+                    edges.1.max(left + tag_left + f64::from(tag.width)),
+                );
+                extent = (
+                    extent.0.max(tag.height - baseline),
+                    extent.1.max(tag.depth + baseline),
+                );
+            }
             self.staged_pieces.push(StagedPiece {
                 identity: input.identity,
-                formula_text: held.utf16.clone(),
-                range: piece.range.clone(),
-                left: pen,
-                right: left + piece.width,
-                height: piece.height,
-                depth: piece.depth,
+                formula_text: formula_text.clone(),
+                range,
+                left: edges.0,
+                right: edges.1,
+                height: extent.0,
+                depth: extent.1,
                 runs: first_run..self.staged_runs.len(),
                 rules: first_rule..self.staged_rules.len(),
                 rule_color: input.rule_color,
@@ -4986,6 +5000,75 @@ impl Typesetter {
             });
         }
         advance
+    }
+
+    /// Stages the glyphs of `input` that [`Self::formula_glyphs`] lists, in a segment of the bidi
+    /// level and the trailing state that `segment` gives, as glyph runs over the range that
+    /// `clusters` gives with the end of the cluster that every glyph shares. `place` gives the x of
+    /// each glyph's origin from the line's start and its y below the baseline.
+    ///
+    /// The glyphs form a glyph run for each font instance, text style and kind of glyph, color or
+    /// outline, in the order of those keys.
+    fn stage_formula_glyphs(
+        &mut self,
+        fonts: &[FontInstance],
+        input: &InlineFormula<'_>,
+        (level, trailing): (u8, bool),
+        (range, cluster_end): (Range<u32>, u32),
+        place: impl Fn(usize) -> (f64, f32),
+    ) {
+        let style = |glyph: usize| {
+            if input.layout.glyphs[glyph].error {
+                input.error_style
+            } else {
+                input.style
+            }
+        };
+        self.formula_glyphs
+            .sort_by_key(|&glyph| (input.glyph_fonts[glyph], style(glyph)));
+        let first_run = self.staged_runs.len();
+        for (nth, &glyph) in self.formula_glyphs.iter().enumerate() {
+            let math = &input.layout.glyphs[glyph];
+            let (x, y) = place(glyph);
+            let font = input.glyph_fonts[glyph];
+            let instance = &fonts[usize::from(font)];
+            let info = glyph_info(&mut self.glyph_info, instance, font, math.id);
+            let key = (font, style(glyph), info.color);
+            let continues = self.staged_runs[first_run..]
+                .last()
+                .is_some_and(|last| (last.font, last.style, last.color) == key);
+            if !continues {
+                self.staged_runs.push(StagedRun {
+                    font,
+                    style: key.1,
+                    level,
+                    color: info.color,
+                    range: range.clone(),
+                    glyphs: self.staged_glyphs.len()..self.staged_glyphs.len(),
+                    trailing,
+                    formula: true,
+                });
+            }
+            let ink = info.ink.map(|(highest, lowest)| {
+                let top = y - highest;
+                let bottom = y - lowest;
+                (top.min(bottom), top.max(bottom))
+            });
+            self.staged_glyphs.push(StagedGlyph {
+                id: math.id,
+                cluster: range.start,
+                cluster_end,
+                starts_cluster: nth == 0,
+                pen: x,
+                x_offset: 0.0,
+                advance: f64::from(math.advance),
+                y_offset: -y,
+                ink,
+            });
+            if let Some(last) = self.staged_runs.last_mut() {
+                last.glyphs.end = self.staged_glyphs.len();
+            }
+        }
     }
 
     /// Returns where the content of the line from `start` to `end` ends, before the grapheme
@@ -5830,6 +5913,7 @@ impl Formulas {
                     .iter()
                     .all(|&font| usize::from(font) < fonts)
                 && (!display || formula.layout.pieces.len() == 1)
+                && (display || formula.layout.tag.is_none())
                 && layout_is_valid(formula.layout);
             if !valid {
                 return Err(Error::InvalidFormulas);
@@ -5965,9 +6049,13 @@ impl Formulas {
             });
             previous = Some(piece);
         }
-        let covers = previous.is_some_and(|last| {
-            (last.glyphs.end, last.rules.end) == (layout.glyphs.len(), layout.rules.len())
-        });
+        let end = layout
+            .tag
+            .as_ref()
+            .map_or((layout.glyphs.len(), layout.rules.len()), |tag| {
+                (tag.glyphs.start, tag.rules.start)
+            });
+        let covers = previous.is_some_and(|last| (last.glyphs.end, last.rules.end) == end);
         if !covers {
             return Err(Error::InvalidFormulas);
         }
@@ -7458,12 +7546,89 @@ fn fits_width(advance: f64, width: f64) -> bool {
     advance.abs() - FIT_TOLERANCE <= width
 }
 
-/// Returns whether the box, the glyphs and the rules of `layout` hold only finite positions,
-/// advances and sizes, and no rule has a negative width or height.
+/// Where the line of a display formula puts the formula and its tag, as [`place_tag`] gives it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct TagPlacement {
+    /// The x of the formula's left edge from the left edge of the line's box.
+    formula: f64,
+    /// The x of the tag's left edge from the left edge of the line's box.
+    tag: f64,
+    /// The y of the tag's baseline below the formula's.
+    baseline: f32,
+}
+
+/// Places a display formula of `width` and its `tag` on a line whose box has the width and
+/// aligns in the direction that `line` gives, centering the formula when it is `closed`, as
+/// amsmath's `\calc@shift@gather` and `\place@tag@gather` do in version 2.18f.
+///
+/// The tag sits at the right edge of the line's box. It stays on the formula's baseline when the
+/// line holds the formula, the tag and twice the tag's separation, and moves below otherwise. A
+/// closed formula is centered in the line's box, or in the room left of the tag when that room is
+/// less than four times the tag's width, as TeX's `\eqno` shifts it. An open formula starts at
+/// the start edge, beside the tag in a right-to-left line. A formula wider than the line starts
+/// at its left edge. On a line of infinite width, the formula starts at the left edge and the tag
+/// follows at twice the separation, so a line as wide as their extent holds both.
+fn place_tag(
+    tag: &FormulaTag,
+    width: f64,
+    (line_width, direction): (f64, WritingDirection),
+    closed: bool,
+) -> TagPlacement {
+    let tag_width = f64::from(tag.width);
+    let separation = f64::from(tag.separation);
+    if !line_width.is_finite() {
+        return TagPlacement {
+            formula: 0.0,
+            tag: width + 2.0 * separation,
+            baseline: 0.0,
+        };
+    }
+    let beside = tag_width <= 0.0 || fits_width(width + tag_width + 2.0 * separation, line_width);
+    let room = line_width - width;
+    let formula = if !fits_width(width, line_width) {
+        0.0
+    } else if closed {
+        let shift = if beside && room < 4.0 * tag_width {
+            room - tag_width
+        } else {
+            room
+        };
+        (shift / 2.0).max(0.0)
+    } else if direction == WritingDirection::RightToLeft {
+        let beside_tag = if beside { tag_width + separation } else { 0.0 };
+        (room - beside_tag).max(0.0)
+    } else {
+        0.0
+    };
+    TagPlacement {
+        formula,
+        tag: (line_width - tag_width).max(0.0),
+        baseline: if beside { 0.0 } else { tag.shifted_baseline },
+    }
+}
+
+/// Returns whether the box, the glyphs, the rules and the tag of `layout` hold only finite
+/// positions, advances and sizes, no rule has a negative width or height, and the tag's glyphs
+/// and rules end those of the layout.
 fn layout_is_valid(layout: &FormulaLayout) -> bool {
     [layout.width, layout.height, layout.depth]
         .iter()
         .all(|value| value.is_finite())
+        && layout.tag.as_ref().is_none_or(|tag| {
+            tag.glyphs.start <= tag.glyphs.end
+                && tag.glyphs.end == layout.glyphs.len()
+                && tag.rules.start <= tag.rules.end
+                && tag.rules.end == layout.rules.len()
+                && [
+                    tag.width,
+                    tag.height,
+                    tag.depth,
+                    tag.separation,
+                    tag.shifted_baseline,
+                ]
+                .iter()
+                .all(|value| value.is_finite())
+        })
         && layout.glyphs.iter().all(|glyph| {
             [glyph.x, glyph.y, glyph.advance]
                 .iter()

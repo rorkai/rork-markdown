@@ -8365,6 +8365,7 @@ fn formula_of_glyphs(count: u16) -> FormulaLayout {
             depth: 2.0,
             ..math::FormulaPiece::default()
         }],
+        tag: None,
     }
 }
 
@@ -8562,6 +8563,7 @@ fn sum_of_two_pieces() -> FormulaLayout {
         glyphs: vec![glyph(0.0), glyph(5.0), glyph(12.0)],
         rules: Vec::new(),
         pieces: vec![piece(0, 0..2, (0.0, 10.0)), piece(2, 2..3, (12.0, 17.0))],
+        tag: None,
     }
 }
 
@@ -8745,6 +8747,80 @@ fn a_display_formula_is_centered_once_it_closes_and_starts_at_the_start_edge_whi
     Ok(())
 }
 
+/// Returns `formula_of_glyphs(4)`, 20 points wide, with a tag of one glyph 6 points wide whose
+/// separation is 5 points and which moves 12 points down when it moves below the formula.
+fn tagged_formula() -> FormulaLayout {
+    let mut layout = formula_of_glyphs(4);
+    layout.glyphs.push(MathGlyph {
+        id: 1,
+        point_size: 10.0,
+        advance: 6.0,
+        ..MathGlyph::default()
+    });
+    layout.tag = Some(math::FormulaTag {
+        glyphs: 4..5,
+        rules: 1..1,
+        width: 6.0,
+        height: 7.0,
+        depth: 2.0,
+        separation: 5.0,
+        shifted_baseline: 12.0,
+    });
+    layout
+}
+
+#[test]
+fn a_display_formulas_tag_sits_at_the_right_edge_and_moves_below_when_the_line_has_no_room()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500)]).instance()?];
+    let layout = tagged_formula();
+    let glyph_fonts = [0; 5];
+    let text = "x\n+y";
+    let rtl = Some(WritingDirection::RightToLeft);
+    let cases = [
+        (true, None, 100.0, (40.0, 100.0, false), (94.0, 0.0)),
+        (true, None, 40.0, (7.0, 40.0, false), (34.0, 0.0)),
+        (true, None, 30.0, (5.0, 30.0, false), (24.0, 12.0)),
+        (false, None, 100.0, (0.0, 100.0, false), (94.0, 0.0)),
+        (false, rtl, 100.0, (69.0, 100.0, false), (94.0, 0.0)),
+        (false, rtl, 30.0, (10.0, 30.0, false), (24.0, 12.0)),
+        (true, None, 10.0, (0.0, 20.0, true), (4.0, 12.0)),
+        (true, None, f64::INFINITY, (0.0, 36.0, false), (30.0, 0.0)),
+    ];
+    for (closed, direction, width, piece_box, (tag_x, tag_y)) in cases {
+        let mut groups = Vec::new();
+        Typesetter::new().lay_out_display(
+            text,
+            &one_run(text),
+            &display_formula(closed, &layout, &glyph_fonts),
+            &fonts,
+            &ParagraphStyle {
+                width,
+                direction,
+                ..ParagraphStyle::default()
+            },
+            &mut groups,
+        )?;
+        let [group] = groups.as_slice() else {
+            panic!("{} line groups", groups.len());
+        };
+        let [piece] = group.formula_pieces.as_slice() else {
+            panic!("{} pieces", group.formula_pieces.len());
+        };
+        let [run] = group.runs.as_slice() else {
+            panic!("{} runs", group.runs.len());
+        };
+        let Some(tag) = group.glyphs.last() else {
+            panic!("no glyphs");
+        };
+        let offset = group.vertical_offsets.last().copied().unwrap_or_default();
+        assert_eq!((piece.left, piece.right, piece.scrolls), piece_box);
+        assert_eq!((run.x + tag.x, offset), (tag_x, tag_y));
+        assert_eq!((piece.height, piece.depth), (7.0, 2.0 + tag_y));
+    }
+    Ok(())
+}
+
 #[test]
 fn display_formulas_without_text_have_no_lines_and_others_must_match_their_text()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -8752,6 +8828,13 @@ fn display_formulas_without_text_have_no_lines_and_others_must_match_their_text(
     let layout = formula_of_glyphs(2);
     let glyph_fonts = [0; 2];
     let two_pieces = sum_of_two_pieces();
+    let tagged = tagged_formula();
+    let mut tag_in_piece = tagged.clone();
+    let mut tag_rule_in_piece = tagged.clone();
+    if let (Some(glyphs), Some(rules)) = (&mut tag_in_piece.tag, &mut tag_rule_in_piece.tag) {
+        glyphs.glyphs = 3..5;
+        rules.rules = 0..1;
+    }
     let run = |range: Range<u32>| StyleRun {
         range,
         font: 0,
@@ -8760,6 +8843,21 @@ fn display_formulas_without_text_have_no_lines_and_others_must_match_their_text(
     let cases = [
         ("", vec![], &layout, &glyph_fonts[..], Ok(0)),
         ("x+y", one_run("x+y"), &layout, &glyph_fonts[..], Ok(1)),
+        ("x+y", one_run("x+y"), &tagged, &[0; 5][..], Ok(1)),
+        (
+            "x+y",
+            one_run("x+y"),
+            &tag_in_piece,
+            &[0; 5][..],
+            Err(Error::InvalidFormulas),
+        ),
+        (
+            "x+y",
+            one_run("x+y"),
+            &tag_rule_in_piece,
+            &[0; 5][..],
+            Err(Error::InvalidFormulas),
+        ),
         (
             "x+y",
             vec![run(0..1), run(1..3)],
