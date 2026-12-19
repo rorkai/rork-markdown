@@ -491,10 +491,10 @@ impl std::error::Error for Error {}
 /// glyph of U+0326 an advance (macOS 27.0.1, 2026-12-18).
 ///
 /// The marks of a script that runs left to right keep the order of shaping, though, when every
-/// later mark in the cluster up to the first spacing mark is one that Core Text stacks and the
-/// font gives the glyph of one of them an advance. Core Text then draws such a mark where that order puts it, so U+0323, U+0327
-/// and `g` draw the cedilla at 0.48 points in Cochin, and the layout at 0.56 (macOS 27.0.1,
-/// 2026-12-18).
+/// later mark in the cluster up to the first spacing mark is one that Core Text stacks and the font
+/// gives the glyph of one of them an advance. Core Text then draws such a mark where that order
+/// puts it, so U+0323, U+0327 and `g` draw the cedilla at 0.48 points in Cochin, and the layout at
+/// 0.56 (macOS 27.0.1, 2026-12-18).
 ///
 /// The layout does not follow Core Text in Kailasa, which gives U+0F90 after U+0F7C no advance
 /// where shaping gives it 8.62 points, so that line before U+0F40 is 17.6 points wide in TextKit 2
@@ -1926,15 +1926,16 @@ fn composes(source: &str, hidden: usize) -> bool {
 ///
 /// Sorted glyphs of a script that runs left to right also keep the order of shaping when each mark
 /// after the moved one up to the first spacing mark is one that Core Text stacks and the font draws
-/// one of them with an advance, as [`stacks_spacing_marks`] tells. Core Text draws such a glyph so that it ends where the mark
-/// before it sits, as the order of shaping puts it, and not on that mark. In Cochin, U+0323, U+0327
-/// and `g` draw the cedilla at 0.48 points in Core Text, at 0.56 in the order of shaping and at
-/// 4.96 in the text's order, and U+031B, U+0327, U+031B and `a` draw it at 0.2, 0 and 4.4. Cochin's
-/// horn has no advance, and U+0301, U+031B and `a` draw it at 4.74 points in Core Text and at 4.4
-/// in the text's order. Arial Unicode MS has no `morx` table and gives U+302C an advance of 17
-/// points, and U+0361, U+302C and `a` draw U+302C at 0 points in Core Text and in the order of
-/// shaping, where the text's order would stack it on the moved mark at 17 points. Core Text draws it
-/// at 0 points with the spacing mark U+0F7F after it too (macOS 27.0.1, 2026-12-18).
+/// one of them with an advance, as [`stacks_spacing_marks`] tells. Core Text draws such a glyph so
+/// that it ends where the mark before it sits, as the order of shaping puts it, and not on that
+/// mark. In Cochin, U+0323, U+0327 and `g` draw the cedilla at 0.48 points in Core Text, at 0.56 in
+/// the order of shaping and at 4.96 in the text's order, and U+031B, U+0327, U+031B and `a` draw it
+/// at 0.2, 0 and 4.4. Cochin's horn has no advance, and U+0301, U+031B and `a` draw it at 4.74
+/// points in Core Text and at 4.4 in the text's order. Arial Unicode MS has no `morx` table and
+/// gives U+302C an advance of 17 points, and U+0361, U+302C and `a` draw U+302C at 0 points in Core
+/// Text and in the order of shaping, where the text's order would stack it on the moved mark at 17
+/// points. Core Text draws it at 0 points with the spacing mark U+0F7F after it too (macOS 27.0.1,
+/// 2026-12-18).
 fn follow_text_order(
     cluster: &mut [ShapedGlyph],
     source: &str,
@@ -1971,9 +1972,9 @@ fn follow_text_order(
 /// first `hidden` characters and before the first spacing mark after it is a mark that Core Text
 /// stacks, and `font` draws one of them with an advance. A character stacks here as in
 /// [`stacked_glyphs`]: each part of its canonical decomposition stacks, as [`is_stacked`] tells,
-/// and `font` does not class its glyph as a base, as [`drawn_as_base`] tells. It has an advance when `font` gives one
-/// to each glyph that [`nominal_glyphs`] gives it in `nominal`. The characters that
-/// [`shaping_hides`] do not count.
+/// and `font` does not class its glyph as a base, as [`drawn_as_base`] tells. It has an advance
+/// when `font` gives one to each glyph that [`nominal_glyphs`] gives it in `nominal`. The
+/// characters that [`shaping_hides`] do not count.
 fn stacks_spacing_marks(font: &Font, source: &str, nominal: &[Vec<u16>], hidden: usize) -> bool {
     let metrics = font.model().glyph_metrics();
     let categories = CodePointMapData::<GeneralCategory>::new();
@@ -2271,12 +2272,15 @@ fn first_free(next: &mut [usize], from: usize) -> usize {
 /// reverse of the cluster's when `reversed` holds.
 ///
 /// When `attached` holds and the copies of a glyph have different offsets, as when the font
-/// attached one of them to the mark before it, a copy that follows the same glyph in the order of
-/// shaping as a character's glyph follows in the text goes to that character first, so that it
-/// stays with that glyph. In
-/// Times New Roman at 17 points, shaping sorts U+0651 of U+06DB, U+0615, U+0651 and U+06DB first
-/// and attaches the U+06DB after it, and Core Text draws the U+06DB that follows U+0651 in the text
-/// raised at 7.44 points and the other at 0.91 (macOS 27.0.1, 2026-12-18).
+/// attached one of them to the mark before it, a copy with an offset that follows the same glyph
+/// in the order of shaping as a character's glyph follows in the text goes to that character
+/// first, so that it stays with that glyph. In Times New Roman at 17 points, shaping sorts U+0651
+/// of U+06DB, U+0615, U+0651 and U+06DB first and attaches the U+06DB after it, and Core Text
+/// draws the U+06DB that follows U+0651 in the text raised at 7.44 points and the other at 0.91
+/// (macOS 27.0.1, 2026-12-18). A copy without an offset was not attached and goes in the order of
+/// shaping wherever it stands. Shaping sorts U+0323 of U+0301, U+0323, U+0301 and `a` first and
+/// raises the second acute, and Core Text draws the first acute in the text unraised and the
+/// second raised (2026-12-19).
 fn text_ranks(
     cluster: &[ShapedGlyph],
     nominal: &[Vec<u16>],
@@ -2299,6 +2303,7 @@ fn text_ranks(
         copies.entry(id).or_default().push_back(position);
         if let Some(&before) = step.checked_sub(1).and_then(|step| order.get(step))
             && varied.contains(&id)
+            && (cluster[position].x_offset != 0.0 || cluster[position].y_offset != 0.0)
         {
             following
                 .entry((id, cluster[before].id))

@@ -3073,6 +3073,14 @@ fn a_copy_of_a_glyph_that_the_font_attached_stays_after_the_glyph_it_follows()
         placements("\u{301}\u{302}\u{327}\u{301}a", &fonts)?,
         [(9.0, vec![(1, 4.0), (2, 4.0), (3, 4.0), (1, 6.0), (4, 4.0)])]
     );
+    let fonts = [TestFont::new(&[("\u{301}", 0), ("\u{323}", 0), ("a", 500)])
+        .outline(1, (-400, -100), (500, 700))
+        .table(*b"GPOS", placing_second(1, 1, 200))
+        .instance()?];
+    assert_eq!(
+        placements("\u{301}\u{323}\u{301}a", &fonts)?,
+        [(9.0, vec![(1, 4.0), (2, 4.0), (1, 6.0), (3, 4.0)])]
+    );
     Ok(())
 }
 
