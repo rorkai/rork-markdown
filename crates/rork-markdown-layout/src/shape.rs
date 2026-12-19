@@ -36,6 +36,7 @@ use icu_properties::{CodePointMapData, CodePointSetData, props};
 use read_fonts::TableProvider;
 use read_fonts::model::metrics::GlyphExtents as OutlineExtents;
 use read_fonts::tables::gdef::ClassDef;
+use read_fonts::tables::glyf::Glyph;
 
 use crate::analysis::ends_line;
 use crate::display_list::WritingDirection;
@@ -1430,6 +1431,14 @@ impl ClusterSources {
             Source::Rest => None,
         }
     }
+
+    /// Returns the glyph that the font maps the character at `owner` to, or 0, where `owner` is
+    /// the first index of a key that [`ClusterSources::character`] gives.
+    fn mapped_glyph(&self, owner: usize) -> u32 {
+        self.characters
+            .get(owner)
+            .map_or(0, |character| character.glyph)
+    }
 }
 
 /// Puts in `paired`, for each of `glyphs`, the index of an entry of `candidates` with the same
@@ -1736,11 +1745,12 @@ fn passes_kerning(character: char) -> bool {
 /// The scripts in which the layout moves the marks that the font does not attach, as
 /// [`place_unattached_marks`] and [`stack_leading_marks`] describe.
 ///
-/// Core Text moves them in every font in the text of these scripts that the layout was compared
-/// with. It left them where the font put them in Devanagari, Bengali, Tamil and Thai text in Arial
-/// Unicode MS and in Tamil text in Tamil Sangam MN, and in Tibetan text in Kailasa and Kokonor. It
-/// moved them in Devanagari text in Devanagari MT, in Thai text in Thonburi and in Tibetan text in
-/// Arial Unicode MS, so those scripts keep the places that shaping gives (macOS 27.0.1,
+/// A script is here when Core Text moved such marks in every font that the layout was compared
+/// with in text of that script. Devanagari is not, because Core Text left the marks where Arial
+/// Unicode MS put them and moved them in Devanagari MT. Thai is not for the same reason, with Arial
+/// Unicode MS against Thonburi. Tibetan is not, because Core Text left them in Kailasa and Kokonor
+/// and moved them in Arial Unicode MS. In Bengali text in Arial Unicode MS and in Tamil text in
+/// Arial Unicode MS and Tamil Sangam MN, Core Text left them where the font put them (macOS 27.0.1,
 /// 2026-12-19).
 const MOVES_UNATTACHED_MARKS: [Script; 13] = [
     Script::ARMENIAN,
@@ -1776,7 +1786,10 @@ const MOVES_UNATTACHED_MARKS: [Script; 13] = [
 /// class that the layout does not place, at a mark with an advance, and at a mark whose glyph the
 /// font's `GDEF` table classes as a base and gives no advance, as STIX Two Math and Verdana do
 /// with their combining marks. In a font without either table, Core Text draws a mark whose glyph
-/// `GDEF` classes as a base with the glyph's advance, as Georgia draws its combining grave.
+/// `GDEF` classes as a base with the glyph's advance, as Georgia draws its combining grave. That
+/// glyph is the one that the font maps the mark to, so U+0344 takes no advance in Georgia, which
+/// classes its glyph for U+0344 as no base, though shaping draws it as the glyphs of U+0308 and
+/// U+0301.
 ///
 /// In 3,635 cases of `b` and a mark in 281 system fonts, the layout puts every glyph where Core
 /// Text does in 3,603, against 1,006 without these moves. In 7,591 cases of `b` or `x` and two
@@ -1786,7 +1799,11 @@ fn place_unattached_marks(
     input: &Input<'_>,
     glyphs: &mut [ShapedGlyph],
 ) -> bool {
-    if !MOVES_UNATTACHED_MARKS.contains(&input.script) {
+    if !MOVES_UNATTACHED_MARKS.contains(&input.script)
+        || !glyphs
+            .windows(2)
+            .any(|pair| pair[0].cluster == pair[1].cluster)
+    {
         return true;
     }
     let marks = MarkFont::of(instance);
@@ -1803,10 +1820,11 @@ fn place_unattached_marks(
             usize::try_from(next.cluster).unwrap_or(usize::MAX)
         });
         let source = input.text.get(from..to).unwrap_or_default();
-        let base = source
-            .chars()
-            .next()
-            .is_some_and(|first| !is_mark(first) && !shaping_hides(first));
+        let base = end - start > 1
+            && source
+                .chars()
+                .next()
+                .is_some_and(|first| !is_mark(first) && !shaping_hides(first));
         if base && source.chars().any(may_stand_for_mark) {
             let cluster = &mut glyphs[start..end];
             let ids = cluster.iter().map(|glyph| u32::from(glyph.id));
@@ -1828,13 +1846,13 @@ fn place_unattached_marks(
 /// tells which glyphs Core Text stacks on that mark, and `shaped` holds the glyphs as shaping gave
 /// them.
 ///
-/// Core Text stacks each such mark that the font does not attach on the ink of the mark that
-/// starts the line, in the order of the text, as [`place_unattached_marks`] stacks marks on a base.
-/// It centers the mark over the cluster's advance, or over the ink of the first mark when the
-/// cluster takes no advance. The marks of a cluster that [`stack_later_glyphs`] holds back for a
-/// decomposition stay where shaping put them. In 14,688 cases of two marks and `a` in 254 system
-/// fonts, the layout puts every glyph where Core Text does in 14,388, against 780 without these
-/// moves (macOS 27.0.1, 2026-12-19).
+/// Core Text stacks each such mark that the font does not attach on the ink of the mark that starts
+/// the line, in the order of the text, as [`place_unattached_marks`] stacks marks on a base. It
+/// centers the mark over the cluster's advance without the advances that shaping gave the glyphs
+/// that it does not stack, or over the ink of the first mark when that leaves no advance. The marks
+/// of a cluster that [`stack_later_glyphs`] holds back for a decomposition stay where shaping put
+/// them. In 14,688 cases of two marks and `a` in 254 system fonts, the layout puts every glyph
+/// where Core Text does in 14,388, against 780 without these moves (macOS 27.0.1, 2026-12-19).
 fn stack_leading_marks(
     instance: &FontInstance,
     cluster: &mut [ShapedGlyph],
@@ -1848,6 +1866,10 @@ fn stack_leading_marks(
         return;
     }
     let marks = MarkFont::of(instance);
+    let stacks = |slot: usize| slot == index || stacked[slot];
+    if (0..cluster.len()).any(|slot| stacks(slot) && marks.is_attached(&shaped[slot])) {
+        return;
+    }
     let mut sources = ClusterSources::default();
     let ids = cluster.iter().map(|glyph| u32::from(glyph.id));
     sources.read(&instance.font, (source, 0), ids, None);
@@ -1858,12 +1880,6 @@ fn stack_leading_marks(
             Some((key, slot, character))
         })
         .collect();
-    if later
-        .iter()
-        .any(|&(_, slot, _)| marks.is_attached(&shaped[slot]))
-    {
-        return;
-    }
     later.sort_unstable_by_key(|&(key, ..)| key);
     let Some(base) = marks.ink(cluster[index].id) else {
         return;
@@ -1873,7 +1889,11 @@ fn stack_leading_marks(
         marks.origin(pens[index], &cluster[index]),
         cluster[index].y_offset,
     );
-    let width: f64 = cluster.iter().map(|glyph| glyph.x_advance).sum();
+    let unstacked: f64 = (0..cluster.len())
+        .filter(|&slot| !stacks(slot))
+        .map(|slot| shaped[slot].x_advance)
+        .sum();
+    let width = cluster.iter().map(|glyph| glyph.x_advance).sum::<f64>() - unstacked;
     let span = if width > 0.0 {
         (0.0, width)
     } else {
@@ -2080,8 +2100,12 @@ impl<'a> MarkFont<'a> {
         }
         later.sort_unstable_by_key(|&(key, ..)| key);
         if !self.attaches {
-            for &(_, slot, character) in &later {
-                if is_nonspacing_mark(character) && self.is_base(cluster[slot].id) {
+            for &((owner, _), slot, character) in &later {
+                let drawn = u16::try_from(sources.mapped_glyph(owner))
+                    .ok()
+                    .filter(|&glyph| glyph != 0)
+                    .unwrap_or(cluster[slot].id);
+                if is_nonspacing_mark(character) && self.is_base(drawn) {
                     cluster[slot].x_advance = self.advance(cluster[slot].id);
                     cluster[slot].x_offset = 0.0;
                     cluster[slot].y_offset = 0.0;
@@ -2108,9 +2132,11 @@ impl<'a> MarkFont<'a> {
                 cluster[slot].y_offset = narrow(y);
             }
         }
-        cluster
-            .iter()
-            .all(|glyph| glyph.x_offset.is_finite() && glyph.y_offset.is_finite())
+        cluster.iter().all(|glyph| {
+            narrow(glyph.x_advance).is_finite()
+                && glyph.x_offset.is_finite()
+                && glyph.y_offset.is_finite()
+        })
     }
 }
 
@@ -3899,21 +3925,29 @@ fn overhang(instance: &FontInstance, glyph: u16, slant: f32) -> Option<f32> {
 /// Returns the extents of `glyph` in font units where Core Text draws its ink, or `None` when the
 /// glyph has no width.
 ///
-/// read-fonts moves a TrueType outline so that it starts at the side bearing in `hmtx`, as
-/// HarfBuzz does, while Core Text draws the outline's points where they are. In Skia on macOS
-/// 27.0.1 (2026-12-17), the side bearing of the acute accent is 901 units left of its origin, and
-/// its outline starts 241 units right of it.
+/// Core Text moves a TrueType outline so that it starts at the side bearing in `hmtx`, as
+/// read-fonts and HarfBuzz do, but it draws the points of a composite glyph in a font with a `gvar`
+/// table where they are. In Skia on macOS 27.0.1 (2026-12-17), the side bearing of the acute accent
+/// is 901 units left of its origin, and its outline starts 241 units right of it. Of 883 glyphs in
+/// 26 system fonts whose outline starts 2 or more units from their side bearing, Core Text drew the
+/// 14 composite glyphs of Skia where their points are and the other 869 from their side bearing,
+/// among them the glyph of U+0338 in Hoefler Text (macOS 27.0.1, 2026-12-19).
 fn drawn_extents(font: &Font, glyph: u16) -> Option<OutlineExtents<f32>> {
     let id = GlyphId::from(glyph);
     let mut extents = font.extents(glyph).filter(|extents| extents.width > 0.0)?;
     let tables = font.model().tables();
+    if tables.gvar().is_err() {
+        return Some(extents);
+    }
     extents.x_bearing += tables
         .glyf()
         .ok()
         .zip(tables.loca(None).ok())
         .zip(tables.hmtx().ok())
         .and_then(|((glyf, loca), hmtx)| {
-            let outline = loca.get_glyf(id, &glyf).ok().flatten()?;
+            let Glyph::Composite(outline) = loca.get_glyf(id, &glyf).ok().flatten()? else {
+                return None;
+            };
             Some(f32::from(outline.x_min()) - f32::from(hmtx.side_bearing(id)?))
         })
         .unwrap_or(0.0);
