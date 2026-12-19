@@ -631,10 +631,12 @@ package final class StripCache {
         statistics.tileFallbacks += 1
     }
 
-    /// Counts a visible strip that is not ready in a layout pass in which its view draws tiles in
-    /// its place.
-    package func noteVisibleWait() {
-        statistics.visibleStripWaits += 1
+    /// Counts the visible strips that are not ready in a layout pass in which their view draws
+    /// tiles in their place.
+    ///
+    /// - Parameter count: The number of those strips.
+    package func noteVisibleWaits(_ count: Int) {
+        statistics.visibleStripWaits += count
     }
 
     /// Records the time of the first layout pass in which a view shows strips in place of its

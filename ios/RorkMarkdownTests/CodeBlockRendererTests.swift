@@ -619,6 +619,57 @@ func rendererViewReadsValuesThatChangeWithText() async throws {
     #expect(probe.phases.last == "done")
 }
 
+/// A clear box 40 points tall, or 80 points at an accessibility text size.
+private struct TextSizeBox: View {
+    @Environment(\.dynamicTypeSize) private var size
+
+    var body: some View {
+        Color.clear.frame(height: size.isAccessibilitySize ? 80 : 40)
+    }
+}
+
+/// Draws closed code blocks with a ``TextSizeBox``.
+private struct TextSizeRenderer: MarkdownCodeBlockRenderer {
+    func makeBody(code: MarkdownCode) -> some View {
+        TextSizeBox()
+    }
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        true
+    }
+}
+
+@MainActor
+@Test("A renderer's view takes its height at a new text size in the pass that shows the text size")
+func rendererViewMeasuresAtANewTextSize() async throws {
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    document.layout.codeBlockRenderers = [CodeBlockRenderer(TextSizeRenderer())]
+    document.update(text: "A paragraph.\n\n```swift\nlet a = 1\n```", isComplete: true)
+    await document.layout.laidOut()
+    let window = try makeWindow()
+    window.isHidden = false
+    let surface = MarkdownSurfaceView(frame: window.bounds)
+    surface.spareTimeQueue = SpareTimeQueue(now: { 0 })
+    surface.setRendererEnvironment(EnvironmentValues())
+    surface.reply = document.layout
+    window.addSubview(surface)
+    surface.layoutIfNeeded()
+    surface.layoutIfNeeded()
+    let block = try #require(document.layout.customBlocks(in: wholeReply(of: document)).first)
+    try #require(block.isShown)
+    try #require(block.frame.height == 40)
+
+    var environment = EnvironmentValues()
+    environment.dynamicTypeSize = .accessibility3
+    document.layout.setStyle(TextSize.largest.style)
+    surface.setRendererEnvironment(environment)
+    await document.layout.laidOut()
+    surface.layoutIfNeeded()
+
+    let resized = try #require(document.layout.customBlocks(in: wholeReply(of: document)).first)
+    #expect(resized.frame.height == 80)
+}
+
 /// A time in seconds that a test sets.
 @MainActor
 private final class TestTime {

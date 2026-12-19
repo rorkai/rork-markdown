@@ -472,7 +472,9 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             moveThroughMarkerPhases(link, elapsed: elapsed, seconds: scenario.seconds)
             return
         }
-        if scenario.kind == .restyleLong || scenario.kind == .darkModeTranscript {
+        if scenario.kind == .restyleLong || scenario.kind == .darkModeTranscript,
+            elapsed <= scenario.seconds
+        {
             let step = Int(elapsed / Scenario.restyleInterval)
             if step > restyles {
                 restyles = step

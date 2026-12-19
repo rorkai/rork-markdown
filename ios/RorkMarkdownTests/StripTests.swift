@@ -68,6 +68,7 @@ struct StripTests {
         hosted.scrollView.contentOffset.y = 900
         hosted.surface.layoutIfNeeded()
         await StripCache.shared.rendersFinished()
+        hosted.surface.layoutIfNeeded()
         let scrolled = hosted.surface.stripFrames
         #expect(try #require(scrolled.values.map(\.minY).min()) <= 900)
         #expect(scrolled.values.allSatisfy { $0.maxY > 900 - near })
@@ -180,6 +181,72 @@ struct StripTests {
         let ink = stride(from: 0, to: expected.count, by: 4).count { expected[$0 + 3] >= 24 }
         let different = stride(from: 0, to: expected.count, by: 4).count { start in
             (start..<start + 4).contains { abs(Int(rendered[$0]) - Int(expected[$0])) > 2 }
+        }
+        #expect(ink > 10_000)
+        #expect(different == 0)
+    }
+
+    @Test(
+        "Strips and tiles put text on the same pixels after the strip origin moved by part of one"
+    )
+    func stripsDrawLikeTilesAtAMovedOrigin() async throws {
+        try await loadStripRenderer()
+        var style = TextSize.standard.style
+        style.blockSpacing += 0.5
+        style.headingPadding[0].top += 0.5
+        let paragraphs: [TestBlock] = (2...12).map {
+            .paragraph([.text("Paragraph \($0). " + LayoutSamples.latin)])
+        }
+        let short = TestDocument([.paragraph([.text("An opening.")])] + paragraphs)
+        let long = TestDocument([.heading(1, [.text("An opening.")])] + paragraphs)
+        let reply = ReplyLayout(width: LayoutSample.width, style: style)
+        var replacement = PatchChanges()
+        replacement.isFullReplacement = true
+        reply.apply(replacement, blocks: short.blocks, source: short.source, plainTextFrom: nil)
+        await reply.laidOut()
+        let window = try makeWindow()
+        window.overrideUserInterfaceStyle = .light
+        let scrollView = UIScrollView(frame: window.bounds)
+        window.addSubview(scrollView)
+        window.isHidden = false
+        let surface = MarkdownSurfaceView(frame: scrollView.bounds)
+        surface.stripWaitLimit = .infinity
+        surface.drawsTextWithMetal = true
+        surface.reply = reply
+        scrollView.addSubview(surface)
+        surface.frame.size.height = reply.height
+        scrollView.contentSize = surface.frame.size
+        scrollView.contentOffset.y = scrollView.bounds.height / 2
+        surface.layoutIfNeeded()
+        await StripCache.shared.rendersFinished()
+        surface.layoutIfNeeded()
+        var changes = PatchChanges()
+        changes.changedBlocks[1] = 1
+        reply.apply(changes, blocks: long.blocks, source: long.source, plainTextFrom: nil)
+        await reply.laidOut()
+        surface.frame.size.height = reply.height
+        scrollView.contentSize = surface.frame.size
+        surface.layoutIfNeeded()
+        await StripCache.shared.rendersFinished()
+        surface.layoutIfNeeded()
+        let scale = surface.traitCollection.displayScale
+        let origin = reply.stripOrigin * scale
+        try #require(abs(origin - origin.rounded()) >= 0.25, "\(origin)")
+        try #require(!surface.stripFrames.isEmpty)
+        try #require(countTiles(of: surface) == 0)
+        let strips = layerPixels(of: surface)
+        surface.drawsTextWithMetal = false
+        surface.layoutIfNeeded()
+        CATransaction.flush()
+        try #require(surface.stripFrames.isEmpty)
+        let tiles = layerPixels(of: surface)
+        let rowBytes = Int(surface.bounds.width * scale) * 4
+        let visible = scrollView.convert(scrollView.bounds, to: surface)
+        let rows = Int(visible.minY * scale) * rowBytes..<Int(visible.maxY * scale) * rowBytes
+        let pixels = stride(from: rows.lowerBound, to: min(rows.upperBound, tiles.count), by: 4)
+        let ink = pixels.count { tiles[$0 + 3] >= 24 }
+        let different = pixels.count { start in
+            (start..<start + 4).contains { abs(Int(strips[$0]) - Int(tiles[$0])) > 2 }
         }
         #expect(ink > 10_000)
         #expect(different == 0)
@@ -686,6 +753,9 @@ struct StripTests {
         let frames = hosted.surface.stripFrames
         try #require(!frames.isEmpty)
         try #require(hosted.surface.link(at: point)?.destination == "https://one.example")
+        var now: CFTimeInterval = 0
+        hosted.surface.currentTime = { now }
+        hosted.surface.stripWaitLimit = 1_000
         hosted.document.update(
             text: text.replacingOccurrences(of: "one.example", with: "two.example"),
             isComplete: true
@@ -695,6 +765,12 @@ struct StripTests {
         try #require(hosted.surface.stripFrames == frames)
         #expect(layout.link(at: point)?.destination == "https://two.example")
         #expect(hosted.surface.link(at: point) == nil)
+        now = 1_000
+        hosted.scrollView.contentOffset.y = 1
+        #expect(hosted.surface.stripFrames == frames)
+        #expect(hosted.surface.link(at: point) == nil)
+        hosted.surface.layoutIfNeeded()
+        #expect(hosted.surface.link(at: point)?.destination == "https://two.example")
         await StripCache.shared.rendersFinished()
         hosted.surface.layoutIfNeeded()
         #expect(hosted.surface.link(at: point)?.destination == "https://two.example")
@@ -1044,6 +1120,7 @@ private struct HostedSurface {
         isComplete: Bool = true
     ) async throws {
         window = try makeWindow()
+        window.overrideUserInterfaceStyle = .light
         scrollView = UIScrollView(frame: window.bounds)
         window.addSubview(scrollView)
         window.isHidden = false
@@ -1070,34 +1147,41 @@ private struct HostedSurface {
     /// Returns the RGBA pixels, premultiplied and from the top row down, that `render(in:)` of
     /// the surface's layer draws at the display scale.
     func renderedPixels() -> [UInt8] {
-        let scale = surface.traitCollection.displayScale
-        let width = Int(surface.bounds.width * scale)
-        let height = Int(surface.bounds.height * scale)
-        var pixels = [UInt8](repeating: 0, count: width * height * 4)
-        pixels.withUnsafeMutableBytes { buffer in
-            guard
-                let context = CGContext(
-                    data: buffer.baseAddress,
-                    width: width,
-                    height: height,
-                    bitsPerComponent: 8,
-                    bytesPerRow: width * 4,
-                    space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
-                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-                )
-            else {
-                return
-            }
-            context.translateBy(x: 0, y: CGFloat(height))
-            context.scaleBy(x: scale, y: -scale)
-            surface.layer.render(in: context)
-        }
-        return pixels
+        layerPixels(of: surface)
     }
 
     var tileCount: Int {
         countTiles(of: surface)
     }
+}
+
+/// Returns the RGBA pixels, premultiplied and from the top row down, that `render(in:)` of a
+/// surface's layer draws at the display scale.
+@MainActor
+private func layerPixels(of surface: MarkdownSurfaceView) -> [UInt8] {
+    let scale = surface.traitCollection.displayScale
+    let width = Int(surface.bounds.width * scale)
+    let height = Int(surface.bounds.height * scale)
+    var pixels = [UInt8](repeating: 0, count: width * height * 4)
+    pixels.withUnsafeMutableBytes { buffer in
+        guard
+            let context = CGContext(
+                data: buffer.baseAddress,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )
+        else {
+            return
+        }
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: scale, y: -scale)
+        surface.layer.render(in: context)
+    }
+    return pixels
 }
 
 /// Returns the cards of the code blocks that a surface shows, which are the shown subviews of
