@@ -139,6 +139,9 @@ struct BrokenPart {
     /// The x of the part's first box, or `None` before one is placed.
     left: Option<f64>,
     right: f64,
+    /// The furthest x that the part's boxes or its end reach, which can lie right of its end
+    /// when a negative kern follows a box.
+    reach: f64,
     height: f64,
     depth: f64,
 }
@@ -149,6 +152,7 @@ impl BrokenPart {
         self.glyphs.end = row.glyphs.len();
         self.rules.end = row.rules.len();
         self.right = row.width;
+        self.reach = self.reach.max(row.width);
         self.left.get_or_insert(row.width);
     }
 
@@ -156,7 +160,8 @@ impl BrokenPart {
     fn join(&mut self, next: &Self) {
         self.glyphs.end = next.glyphs.end;
         self.rules.end = next.rules.end;
-        self.right = self.right.max(next.right);
+        self.right = next.right;
+        self.reach = self.reach.max(next.reach);
         self.height = self.height.max(next.height);
         self.depth = self.depth.max(next.depth);
     }
@@ -418,6 +423,7 @@ impl Typesetter<'_> {
         let mut parts = Vec::new();
         let mut part = BrokenPart {
             left: Some(0.0),
+            reach: f64::NEG_INFINITY,
             ..BrokenPart::default()
         };
         for (piece, after) in pieces.into_iter().zip(breaks) {
@@ -453,6 +459,7 @@ impl Typesetter<'_> {
             part.height = part.height.max(piece_box.height);
             part.depth = part.depth.max(piece_box.depth);
             row.width += piece_box.width;
+            part.reach = part.reach.max(row.width);
             row.place(piece_box, x, 0.0);
             if let Some(source_start) = after {
                 part.end(&row);
@@ -461,6 +468,7 @@ impl Typesetter<'_> {
                     source_start,
                     glyphs: row.glyphs.len()..row.glyphs.len(),
                     rules: row.rules.len()..row.rules.len(),
+                    reach: f64::NEG_INFINITY,
                     ..BrokenPart::default()
                 };
             }
@@ -472,8 +480,8 @@ impl Typesetter<'_> {
 
     /// Joins each part of `row` to the part before it where a line cannot break between them,
     /// because a glyph before the break shows source after it, a glyph after the break shows
-    /// source before it, the part starts left of where the part before it ends, or the break
-    /// does not lie between two grapheme clusters of the source.
+    /// source before it, the part starts left of where the boxes of the part before it reach, or
+    /// the break does not lie between two grapheme clusters of the source.
     ///
     /// # Errors
     ///
@@ -505,10 +513,10 @@ impl Typesetter<'_> {
             };
             let at = part.glyphs.start;
             let start = part.source_start;
-            let last_right = last.left.map_or(last.right, |left| last.right.max(left));
+            let last_reach = last.left.map_or(last.reach, |left| last.reach.max(left));
             let splits = highest_before[at] <= start
                 && start <= lowest_after[at]
-                && part.left.unwrap_or(part.right) >= last_right
+                && part.left.unwrap_or(part.right) >= last_reach
                 && self.is_between_graphemes(&(start..start))?;
             if splits {
                 checked.push(part);

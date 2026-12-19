@@ -5148,7 +5148,8 @@ impl Formulas {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::InvalidFormulas`] when a piece does not fit the content or the layout.
+    /// Returns [`Error::InvalidFormulas`] when a piece does not fit the content or the layout, or
+    /// starts left of where the piece before it ends.
     fn hold_pieces(
         &mut self,
         text: &str,
@@ -5182,6 +5183,7 @@ impl Formulas {
                     .iter()
                     .all(|value| value.is_finite())
                 && piece.right >= piece.left
+                && previous.is_none_or(|previous| piece.left >= previous.right)
                 && piece.depth >= -piece.height;
             let Some(start) = start.filter(|_| valid) else {
                 return Err(Error::InvalidFormulas);

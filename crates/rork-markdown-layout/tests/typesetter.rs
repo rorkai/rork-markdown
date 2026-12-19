@@ -6408,8 +6408,12 @@ fn formulas_that_do_not_fit_the_text_or_their_layouts_are_rejected()
     let mut past_content = layout.clone();
     past_content.pieces.push(math::FormulaPiece {
         source_start: 1,
+        left: 10.0,
+        right: 10.0,
         ..math::FormulaPiece::default()
     });
+    let mut overlapping = past_content.clone();
+    overlapping.pieces[1].left = 9.0;
     let text = "a\u{2066}x\u{2069}\u{2066}y\u{2069}";
     let run = |range: Range<u32>| StyleRun {
         range,
@@ -6446,6 +6450,13 @@ fn formulas_that_do_not_fit_the_text_or_their_layouts_are_rejected()
                 ..first(&past_content, &glyph_fonts)
             }],
             Ok(()),
+        ),
+        (
+            vec![InlineFormula {
+                closed: false,
+                ..first(&overlapping, &glyph_fonts)
+            }],
+            Err(Error::InvalidFormulas),
         ),
         (
             vec![inline_formula(1..5, &layout, &glyph_fonts)],
