@@ -721,7 +721,9 @@ pub fn shape(
 /// Shapes `range` of `text` as [`shape`] does, on the line that `line` describes.
 ///
 /// A mark also starts a line when [`leading_mark`] finds it in the text from `line.line_start`,
-/// as after a break between a space and the mark.
+/// as after a break between a space and the mark. Marks that start a line right after a space stay
+/// in place when the font's `mkmk` feature attaches one of them to another and nothing attaches
+/// any of them to the space, as [`keeps_attached_marks`] describes.
 ///
 /// In a right-to-left range of a right-to-left paragraph, a mark that starts a line moves only
 /// when visible text follows it on that line, which ends at `line.line_end`, or else at the next
@@ -785,7 +787,7 @@ pub(crate) fn shape_line(
     let font = ShaperFont::new(instance.font.model())
         .with_font_funcs(Some(&character_map))
         .with_scale(i32::from(units_per_em) * SUBUNITS);
-    let mut features: Vec<Feature> = [b"frac", b"numr", b"dnom"]
+    let features: Vec<Feature> = [b"frac", b"numr", b"dnom"]
         .map(|tag| Feature::new(Tag::new(tag), 0, ..))
         .into_iter()
         .chain(
@@ -817,8 +819,12 @@ pub(crate) fn shape_line(
         )
         .with_font_funcs(Some(&character_map))
         .with_scale(i32::from(units_per_em) * SUBUNITS);
-        features.push(Feature::new(Tag::new(b"kern"), 0, ..));
-        Some(shape_buffer(&font, &input, instance.point_size, &features)?).filter(|unpositioned| {
+        let unkerned = [
+            features.as_slice(),
+            &[Feature::new(Tag::new(b"kern"), 0, ..)],
+        ]
+        .concat();
+        Some(shape_buffer(&font, &input, instance.point_size, &unkerned)?).filter(|unpositioned| {
             unpositioned.glyph_infos().len() == shaped.glyph_infos().len()
                 && unpositioned
                     .glyph_infos()
@@ -846,15 +852,11 @@ pub(crate) fn shape_line(
         input.range.clone(),
         &mut glyphs[start..],
     );
-    mark_leading_cluster(
-        instance,
-        text,
-        input.range,
-        (properties, line),
-        script,
-        glyphs,
-        start,
-    )
+    let marked = mark_leading_cluster(instance, &input, (&font, &features), &mut glyphs[start..]);
+    if marked.is_err() {
+        glyphs.truncate(start);
+    }
+    marked
 }
 
 /// Returns the flags of the buffer that shapes text in `font`, which keep HarfRust from adding a
@@ -899,14 +901,7 @@ fn shape_buffer(
     point_size: f32,
     features: &[Feature],
 ) -> Result<Buffer, Error> {
-    let Input {
-        text,
-        range,
-        properties,
-        script,
-        flags,
-        ..
-    } = input;
+    let Input { text, range, .. } = input;
     let base = u32::try_from(range.start).map_err(|_| Error::InvalidRange)?;
     let mut buffer = Buffer::new();
     for (offset, character) in text[range.clone()].char_indices() {
@@ -915,26 +910,45 @@ fn shape_buffer(
     }
     buffer.set_pre_context(&text[..range.start]);
     buffer.set_post_context(&text[range.end..]);
+    shape_in_place(font, input, &mut buffer, Some(point_size), features)?;
+    set_mark_advances(input, font, &mut buffer);
+    Ok(buffer)
+}
+
+/// Shapes the characters of `buffer` with `font` and `features` in the direction, script and
+/// language of `input`, at `point_size` points when there is one.
+///
+/// # Errors
+///
+/// [`Error::Shaping`] when HarfRust cannot shape the text.
+fn shape_in_place(
+    font: &ShaperFont<'_, '_>,
+    input: &Input<'_>,
+    buffer: &mut Buffer,
+    point_size: Option<f32>,
+    features: &[Feature],
+) -> Result<(), Error> {
+    let properties = input.properties;
     buffer.set_direction(match properties.direction {
         WritingDirection::LeftToRight => Direction::LeftToRight,
         WritingDirection::RightToLeft => Direction::RightToLeft,
     });
-    buffer.set_script(Some(*script));
+    buffer.set_script(Some(input.script));
     buffer.set_language(
         properties
             .language
             .and_then(|tag| Language::from_str(tag).ok()),
     );
-    buffer.set_flags(*flags);
+    buffer.set_flags(input.flags);
     let options = ShapeOptions::new()
-        .point_size(Some(point_size))
+        .point_size(point_size)
         .features(features);
-    harfrust::shape(font, &mut buffer, options).map_err(|_| Error::Shaping)?;
-    if !buffer.allocation_successful() {
-        return Err(Error::Shaping);
+    harfrust::shape(font, buffer, options).map_err(|_| Error::Shaping)?;
+    if buffer.allocation_successful() {
+        Ok(())
+    } else {
+        Err(Error::Shaping)
     }
-    set_mark_advances(input, font, &mut buffer);
-    Ok(buffer)
 }
 
 /// The scripts in which Core Text keeps the `hmtx` advances of marks in the fonts that
@@ -1724,23 +1738,24 @@ fn keeps_leading_marks(font: &Font, script: Script, direction: WritingDirection)
     ) && (direction == WritingDirection::RightToLeft || font.model().tables().morx().is_err())
 }
 
-/// Marks the glyphs of `range` that shaping appended to `glyphs` from `start` as unsafe to
-/// concatenate up to and including the cluster of the mark that starts the range after characters
-/// that [`shaping_hides`], or up to the first other character when the range starts with a mark
-/// that shaping hides, and moves the cluster of the mark that [`leading_mark`] finds as
-/// [`place_leading_mark`] describes when that mark starts a line and [`keeps_leading_marks`] does
-/// not hold for the instance's font, `script` and the range's direction. In a right-to-left range
-/// of a right-to-left paragraph, it moves only when [`visible_text_follows`] the mark on its line,
-/// and [`mark_deciding_glyphs`] marks the glyphs that decide it.
+/// Marks `glyphs`, which shaping gave the range of `input`, as unsafe to concatenate up to and
+/// including the cluster of the mark that starts the range after characters that
+/// [`shaping_hides`], or up to the first other character when the range starts with a mark that
+/// shaping hides, and moves the cluster of the mark that [`leading_mark`] finds
+/// as [`place_leading_mark`] describes when that mark starts a line. It does not move when
+/// [`keeps_leading_marks`] holds for the instance's font, the script of `input` and the range's
+/// direction, or [`keeps_attached_marks`] holds for the mark with the shaper font and features of
+/// `shaping`. In a right-to-left range of a right-to-left paragraph, it moves only when
+/// [`visible_text_follows`] the mark on its line, and [`mark_deciding_glyphs`] marks the glyphs
+/// that decide it.
 fn mark_leading_cluster(
     instance: &FontInstance,
-    text: &str,
-    range: Range<usize>,
-    (properties, line): (&SegmentProperties<'_>, &LineProperties),
-    script: Script,
-    glyphs: &mut Vec<ShapedGlyph>,
-    start: usize,
+    input: &Input<'_>,
+    shaping: (&ShaperFont<'_, '_>, &[Feature]),
+    glyphs: &mut [ShapedGlyph],
 ) -> Result<(), Error> {
+    let (text, range, script) = (input.text, input.range.clone(), input.script);
+    let (properties, line) = (input.properties, input.line);
     let base = range.start;
     let font = &instance.font;
     let direction = properties.direction;
@@ -1756,7 +1771,7 @@ fn mark_leading_cluster(
         Some((offset, _)) => offset,
     };
     let prefix_end = u32::try_from(base + prefix_end).map_err(|_| Error::InvalidRange)?;
-    for glyph in &mut glyphs[start..] {
+    for glyph in glyphs.iter_mut() {
         if glyph.cluster < prefix_end {
             glyph.unsafe_to_concat = true;
         }
@@ -1767,9 +1782,7 @@ fn mark_leading_cluster(
     let mark_offset = base + offset;
     let starts_line = mark_starts_line(font, text, (properties, line), base, hidden);
     let mark_cluster = u32::try_from(mark_offset).map_err(|_| Error::InvalidRange)?;
-    let leading = &mut glyphs[start..];
-    let (cluster_start, end, cluster_glyphs) =
-        mark_cluster_bounds(leading, mark_cluster, range.end);
+    let (cluster_start, end, cluster_glyphs) = mark_cluster_bounds(glyphs, mark_cluster, range.end);
     let moves = starts_line
         && !keeps_leading_marks(font, script, direction)
         && match (direction, line.paragraph_direction) {
@@ -1782,19 +1795,20 @@ fn mark_leading_cluster(
                     line.line_end,
                     line.hyphenated,
                 );
-                mark_deciding_glyphs(leading, text, cluster_start, decision);
+                mark_deciding_glyphs(glyphs, text, cluster_start, decision);
                 decision.0
             }
         };
-    for glyph in leading.iter_mut() {
+    let moves = moves && !keeps_attached_marks(shaping, input, mark_offset)?;
+    for glyph in glyphs.iter_mut() {
         if glyph.cluster <= cluster_start {
             glyph.unsafe_to_concat = true;
         }
     }
     if moves {
-        mark_direction_deciding_glyphs(leading, shaped, (base, cluster_start), (script, direction));
+        mark_direction_deciding_glyphs(glyphs, shaped, (base, cluster_start), (script, direction));
     }
-    let cluster = &mut leading[cluster_glyphs];
+    let cluster = &mut glyphs[cluster_glyphs];
     if moves {
         let cluster_offset = usize::try_from(cluster_start).map_err(|_| Error::InvalidRange)?;
         let before_mark = text[cluster_offset..mark_offset].chars().count();
@@ -1813,10 +1827,61 @@ fn mark_leading_cluster(
         .iter()
         .any(|glyph| !(narrow(glyph.x_advance).is_finite() && glyph.x_offset.is_finite()))
     {
-        glyphs.truncate(start);
         return Err(Error::InvalidPointSize);
     }
     Ok(())
+}
+
+/// Returns whether Core Text keeps the marks from byte `mark_offset` of the text of `input` in
+/// place on a line that starts there, right after a space. It keeps them when the font's `mkmk`
+/// feature attaches one of them to another and nothing attaches any of them to the space, as
+/// HarfRust shapes U+0020 and the marks up to the first other character in the range of `input`
+/// with the shaper font and features of `shaping`, and again without `mkmk`.
+///
+/// In Arial at 17 points and 24 points wide, `"ab \u{308}\u{301}ab"` breaks after the space, and
+/// TextKit 2 puts the second line's `a` at 0, because the acute attaches to the dieresis. It moves
+/// U+0308 alone, U+0323 before U+0308, and both marks at the start of a paragraph. STIX Two Text
+/// attaches marks to the space, and there the marks move too. U+200C between the marks keeps Core
+/// Text from attaching them, while U+034F, which is a mark, does not. Of 2,304 pairs of 24 Latin
+/// marks in Arial, Arial Bold, Times New Roman and Microsoft Sans Serif, TextKit 2 kept 880 in
+/// place. This rule keeps those 880 and 48 more whose line is as wide either way (macOS 27.0.1,
+/// 2026-12-19).
+///
+/// HarfRust ignores the `GDEF` table of the Tahoma that macOS ships, as HarfBuzz does, so it
+/// attaches no mark to another there, and 212 pairs that TextKit 2 keeps in place move.
+///
+/// # Errors
+///
+/// [`Error::Shaping`] when HarfRust cannot shape the marks.
+fn keeps_attached_marks(
+    (font, features): (&ShaperFont<'_, '_>, &[Feature]),
+    input: &Input<'_>,
+    mark_offset: usize,
+) -> Result<bool, Error> {
+    let text = input.text;
+    if input.line.line_start != Some(mark_offset) || !text[..mark_offset].ends_with(' ') {
+        return Ok(false);
+    }
+    let marks_end = text[mark_offset..input.range.end]
+        .char_indices()
+        .find(|&(_, character)| !is_mark(character))
+        .map_or(input.range.end, |(offset, _)| mark_offset + offset);
+    if text[mark_offset..marks_end].chars().nth(1).is_none() {
+        return Ok(false);
+    }
+    let offsets = |features: &[Feature]| {
+        let mut buffer = Buffer::new();
+        buffer.push_str(&text[mark_offset - 1..marks_end]);
+        shape_in_place(font, input, &mut buffer, None, features).map(|()| {
+            buffer
+                .glyph_positions()
+                .iter()
+                .map(|position| (position.x_offset, position.y_offset))
+                .collect::<Vec<_>>()
+        })
+    };
+    let unattached = offsets(&[features, &[Feature::new(Tag::new(b"mkmk"), 0, ..)]].concat())?;
+    Ok(unattached.iter().all(|&offset| offset == (0, 0)) && offsets(features)? != unattached)
 }
 
 /// Returns the start of the cluster of `glyphs` that holds the mark at byte `mark_cluster`, the

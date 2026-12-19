@@ -96,7 +96,7 @@ public struct Markdown: View {
     /// - It holds a code span and a default-ignorable character, such as a zero-width space.
     /// - Core Text orders its right-to-left text differently from TextKit.
     /// - TextKit adds a hyphen at one of its line breaks.
-    /// - It is longer than 2,048 UTF-16 code units.
+    /// - It is longer than 2,048 UTF-16 code units and lays out on the main thread.
     /// - It draws more than 64 points past a side of the view.
     ///
     /// The built-in cards of code blocks at the top level of the reply always draw their text in

@@ -977,17 +977,7 @@ impl Typesetter {
             },
         ));
         self.tab_interval = style.default_tab_interval;
-        self.indents = Indents {
-            width: if style.width > f64::from(f32::MAX) {
-                f64::INFINITY
-            } else {
-                style.width
-            },
-            first_line_head: style.first_line_head_indent,
-            head: style.head_indent,
-            tail: style.tail_indent,
-            mirrored: style.direction == Some(WritingDirection::RightToLeft),
-        };
+        self.indents = Indents::new(style);
     }
 
     /// Takes each formula that [`Self::formulas`] holds as one word and one grapheme cluster at
@@ -3952,14 +3942,16 @@ impl Typesetter {
     /// shaping puts it, beside the space, and moves it only on the line that it draws. A mark after
     /// U+200B, which starts a cluster of its own, stays in place on a line that starts at it. In
     /// Arial at 17 points and 24 points wide, `"ab \u{323}ab"` breaks after the space, and the
-    /// second line keeps `b` though the mark moves it to 25.41 points.
+    /// second line keeps `b` though the mark moves it to 25.41 points. Marks that the font
+    /// attaches to one another stay in place on that line, as [`shape::shape_line`] describes.
     ///
-    /// TextKit 2 measures the line with the mark moved when the line holds a tab, ends right
-    /// before one or draws a hyphen. At 25 points wide, `"ab \u{301}ab\u{AD}cd"` draws no hyphen
-    /// after `b`, because the hyphen would end at 27.72 points. At 42 points wide,
+    /// TextKit 2 measures the line with the mark where it draws it when the line holds a tab,
+    /// ends right before one or draws a hyphen. At 25 points wide, `"ab \u{301}ab\u{AD}cd"` draws
+    /// no hyphen after `b`, because the hyphen would end at 27.72 points. At 42 points wide,
     /// `"abcd \u{301}abc\tx"` breaks before the tab. At 28 points wide, `"W \u{301}aa i\t!"` moves
     /// `i` to the tab's line, because `i` would end at 30.56 points. TextKit 2 does all of this on
-    /// macOS 27.0.1 (2026-12-18).
+    /// macOS 27.0.1 (2026-12-18). Arial attaches U+0301 to U+0308, so `"abcd \u{308}\u{301}abc\tx"`
+    /// keeps the tab on its second line (macOS 27.0.1, 2026-12-19).
     ///
     /// So the checks pass the start of a line that starts inside a grapheme cluster only for such
     /// a line, as [`Self::checked_line_start`] tells, while [`Self::write_line`] passes it for
@@ -4402,63 +4394,8 @@ impl Typesetter {
 
     /// Returns the box of the line that starts at `start`, between the indents of the paragraph
     /// style, as the module docs describe.
-    ///
-    /// The box of a right-to-left paragraph lies between edges measured from the left edge of the
-    /// width, as in TextKit 2. It is as wide as its right edge less its left edge, and it has no
-    /// room when that leaves no width, which rounds differently from its end less its start.
     fn frame(&self, text: &str, start: u32) -> Frame {
-        let Indents {
-            width,
-            first_line_head,
-            head,
-            tail,
-            mirrored,
-        } = self.indents;
-        let head = if starts_paragraph(text, start) {
-            first_line_head
-        } else {
-            head
-        }
-        .max(0.0);
-        if mirrored && width == f64::INFINITY {
-            let end = if tail > 0.0 { tail } else { f64::INFINITY };
-            return Frame {
-                left: (-tail).max(0.0),
-                width: if end > head {
-                    end - head
-                } else {
-                    f64::INFINITY
-                },
-            };
-        }
-        let end = if tail > 0.0 { tail } else { width + tail }.min(width);
-        if mirrored {
-            let (left, right) = (width - end, width - head);
-            return if right > left {
-                Frame {
-                    left,
-                    width: right - left,
-                }
-            } else if width > head {
-                Frame {
-                    left: 0.0,
-                    width: right,
-                }
-            } else {
-                Frame { left: 0.0, width }
-            };
-        }
-        let (start_edge, end_edge) = if end > head {
-            (head, end)
-        } else if width > head {
-            (head, width)
-        } else {
-            (width, 2.0 * width)
-        };
-        Frame {
-            left: start_edge,
-            width: end_edge - start_edge,
-        }
+        self.indents.frame(starts_paragraph(text, start))
     }
 
     /// Returns the box of the line that starts at `start` with `height`, which covers the whole
@@ -5289,7 +5226,7 @@ enum Glyphs {
 
 /// The indents of a paragraph style and the width that they lie in, in points.
 #[derive(Clone, Copy, Debug, Default)]
-struct Indents {
+pub(crate) struct Indents {
     width: f64,
     first_line_head: f64,
     head: f64,
@@ -5299,14 +5236,92 @@ struct Indents {
     mirrored: bool,
 }
 
+impl Indents {
+    /// Returns the indents of `style`, with a width past `f32::MAX` taken as infinity.
+    pub(crate) fn new(style: &ParagraphStyle<'_>) -> Self {
+        Self {
+            width: if style.width > f64::from(f32::MAX) {
+                f64::INFINITY
+            } else {
+                style.width
+            },
+            first_line_head: style.first_line_head_indent,
+            head: style.head_indent,
+            tail: style.tail_indent,
+            mirrored: style.direction == Some(WritingDirection::RightToLeft),
+        }
+    }
+
+    /// Returns the box of a line, whose head indent is the first line's when the line starts a
+    /// paragraph.
+    ///
+    /// The box of a right-to-left paragraph lies between edges measured from the left edge of the
+    /// width, as in TextKit 2. It is as wide as its right edge less its left edge, and it has no
+    /// room when that leaves no width, which rounds differently from its end less its start.
+    pub(crate) fn frame(&self, starts_paragraph: bool) -> Frame {
+        let Indents {
+            width,
+            first_line_head,
+            head,
+            tail,
+            mirrored,
+        } = *self;
+        let head = if starts_paragraph {
+            first_line_head
+        } else {
+            head
+        }
+        .max(0.0);
+        if mirrored && width == f64::INFINITY {
+            let end = if tail > 0.0 { tail } else { f64::INFINITY };
+            return Frame {
+                left: (-tail).max(0.0),
+                width: if end > head {
+                    end - head
+                } else {
+                    f64::INFINITY
+                },
+            };
+        }
+        let end = if tail > 0.0 { tail } else { width + tail }.min(width);
+        if mirrored {
+            let (left, right) = (width - end, width - head);
+            return if right > left {
+                Frame {
+                    left,
+                    width: right - left,
+                }
+            } else if width > head {
+                Frame {
+                    left: 0.0,
+                    width: right,
+                }
+            } else {
+                Frame { left: 0.0, width }
+            };
+        }
+        let (start_edge, end_edge) = if end > head {
+            (head, end)
+        } else if width > head {
+            (head, width)
+        } else {
+            (width, 2.0 * width)
+        };
+        Frame {
+            left: start_edge,
+            width: end_edge - start_edge,
+        }
+    }
+}
+
 /// The box that a line lies in, between the indents of the paragraph style.
 #[derive(Clone, Copy, Debug)]
-struct Frame {
+pub(crate) struct Frame {
     /// The distance in points from the left edge of the width to the left edge of the box.
-    left: f64,
+    pub(crate) left: f64,
     /// The width of the box in points, which is infinite when the box has no end, as at an
     /// infinite width without a positive tail indent.
-    width: f64,
+    pub(crate) width: f64,
 }
 
 /// The tab stops of one line.
@@ -6665,6 +6680,7 @@ fn write_run(
         bidi_level: run.level,
         has_vertical_offsets,
         has_color_glyphs: run.color,
+        hangs: run.trailing,
         text_start,
         text_length: u16::try_from(text_end - text_start).unwrap_or(u16::MAX),
         x,
@@ -7027,7 +7043,13 @@ fn starts_paragraph(text: &str, offset: u32) -> bool {
     text[..index(offset)]
         .chars()
         .next_back()
-        .is_none_or(|character| matches!(character, '\n' | '\r' | '\u{2029}'))
+        .is_none_or(ends_paragraph)
+}
+
+/// Returns whether `character` ends a paragraph, so that the line after it starts one, as a line
+/// feed, a carriage return and U+2029 do.
+pub(crate) fn ends_paragraph(character: char) -> bool {
+    matches!(character, '\n' | '\r' | '\u{2029}')
 }
 
 /// Returns whether `range` holds a whole paragraph of `text` that is nothing but a line end of one

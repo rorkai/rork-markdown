@@ -69,6 +69,7 @@ fn run(font: u16, text: (u16, u16), x: f32, advance: f32, glyphs: (u32, u32)) ->
         bidi_level: 0,
         has_vertical_offsets: false,
         has_color_glyphs: false,
+        hangs: false,
         text_start: u32::from(text.0),
         text_length: text.1 - text.0,
         x,
@@ -1137,6 +1138,9 @@ fn describe_run(transcript: &mut String, group: &LineGroup<'_>, run: &Run) {
     );
     if run.has_color_glyphs {
         transcript.push_str(" color");
+    }
+    if run.hangs {
+        transcript.push_str(" hangs");
     }
     transcript.push('\n');
     let mut offsets = group.vertical_offsets_of(run);
