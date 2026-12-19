@@ -618,6 +618,7 @@ enum PanicChecks {
             paragraph.count,
             runs,
             runs.count,
+            nil,
             &style,
             &displayList
         )

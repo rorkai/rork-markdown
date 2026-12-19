@@ -610,6 +610,7 @@ package final class CoreFontState: Sendable {
                         bytes.count,
                         coreRuns,
                         coreRuns.count,
+                        nil,
                         &coreStyle,
                         &displayList
                     )

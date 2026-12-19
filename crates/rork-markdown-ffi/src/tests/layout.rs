@@ -10,6 +10,8 @@ use rork_markdown_layout::typesetter::Typesetter;
 
 use super::*;
 
+mod formulas;
+
 /// A paragraph style without a width, so that lines end only where the text ends a line, and
 /// without indents or tab stops.
 const STYLE: RmdParagraphStyle = RmdParagraphStyle {
@@ -410,15 +412,27 @@ fn add_instance(
     (status, unsafe { index.assume_init() })
 }
 
-/// Calls `rmd_display_list_create` with an output that holds a stale pointer.
+/// Calls `rmd_display_list_create` without formulas, with an output that holds a stale pointer.
 fn create(
     state: Option<&RmdFontState>,
     text: &[u8],
     runs: &[RmdStyleRun],
     style: Option<&RmdParagraphStyle>,
 ) -> (RmdStatus, *mut RmdDisplayList) {
+    create_with_formulas(state, text, runs, None, style)
+}
+
+/// Calls `rmd_display_list_create` with an output that holds a stale pointer.
+fn create_with_formulas(
+    state: Option<&RmdFontState>,
+    text: &[u8],
+    runs: &[RmdStyleRun],
+    formulas: Option<&RmdFormulas>,
+    style: Option<&RmdParagraphStyle>,
+) -> (RmdStatus, *mut RmdDisplayList) {
     let mut display_list = MaybeUninit::new(ptr::dangling_mut());
-    // SAFETY: `text` and `runs` hold as many readable values as their lengths say.
+    // SAFETY: `text` and `runs` hold as many readable values as their lengths say, and the
+    // formulas' callback keeps the promises of `RmdSizedFontCallback`.
     let status = unsafe {
         rmd_display_list_create(
             state,
@@ -426,6 +440,7 @@ fn create(
             text.len(),
             runs.as_ptr(),
             runs.len(),
+            formulas,
             style,
             Some(&mut display_list),
         )
@@ -758,6 +773,7 @@ fn a_layout_with_an_invalid_argument_returns_no_display_list() {
                 1,
                 runs.as_ptr(),
                 1,
+                None,
                 Some(&STYLE),
                 Some(&mut display_list),
             ),
@@ -767,6 +783,7 @@ fn a_layout_with_an_invalid_argument_returns_no_display_list() {
                 3,
                 ptr::null(),
                 1,
+                None,
                 Some(&STYLE),
                 Some(&mut display_list),
             ),
@@ -776,6 +793,7 @@ fn a_layout_with_an_invalid_argument_returns_no_display_list() {
                 3,
                 runs.as_ptr(),
                 1,
+                None,
                 Some(&STYLE),
                 None,
             ),
