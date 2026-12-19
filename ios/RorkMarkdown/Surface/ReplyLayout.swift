@@ -703,7 +703,8 @@ package final class ReplyLayout {
         let unitCount: Int
         let firstUnit: Int
 
-        /// The units of the block from ``firstUnit`` to the end.
+        /// The units of the block to lay out, from ``firstUnit`` to the end or to a unit that
+        /// the work stops before.
         let units: [LayoutUnit]
 
         /// The colors of the lines of a code block.
@@ -2162,10 +2163,17 @@ package final class ReplyLayout {
     /// The new units take the style of the block's units, or the latest style if it has none, so
     /// the block keeps its place and its padding until a job lays it out in the latest style.
     /// The new units take the places that their units have now, so the visible text does not move.
-    /// If the visible area starts in units that are laid out, the new units follow them. Otherwise
-    /// they replace the block's units, and the part of the block above them keeps its height as an
-    /// estimate, so a block that the visible area meets deep inside does not lay out everything
-    /// above on the main actor. The next job lays out the whole block.
+    /// If the visible area starts in units that are laid out, the new units follow them.
+    ///
+    /// If the visible area starts above the laid-out units and reaches them, the new units fill
+    /// the space up to them, even where it goes past the end of the visible area. The laid-out
+    /// units then follow the new ones, and the anchor moves with them, so the text in view stays
+    /// in place. If a unit in that space is too long to lay out on the main actor, the block
+    /// keeps its units and waits for the job.
+    ///
+    /// Otherwise the new units replace the block's units, and the part of the block above them
+    /// keeps its height as an estimate, so a block that the visible area meets deep inside does
+    /// not lay out everything above on the main actor. The next job lays out the whole block.
     ///
     /// If several views in a window show the reply, a block keeps the units of its current
     /// revision, because another view can show them. The visible area then keeps its estimated height until the job
@@ -2196,18 +2204,24 @@ package final class ReplyLayout {
         } else if hasCurrentUnits, showsInSeveralViews {
             return false
         }
+        let fillsAboveUnits =
+            hasCurrentUnits && !laidOutUnits.isEmpty && startUnit < firstUnit
+            && blockTop + tops[firstUnit] < visible.upperBound
         guard startUnit < plan.count else {
             return false
         }
         pending[key] = nil
         let top = blockTop + tops[startUnit]
         let result = Self.layout(
-            work(at: index, fromUnit: startUnit),
+            work(at: index, fromUnit: startUnit, toUnit: fillsAboveUnits ? firstUnit : .max),
             width: width,
             style: unitsStyle.style,
             maximumUnitLength: Self.largestSynchronousUnit
-        ) { top + $0 < visible.upperBound }
-        guard !result.units.isEmpty else {
+        ) { fillsAboveUnits || top + $0 < visible.upperBound }
+        guard !result.units.isEmpty,
+            !fillsAboveUnits || result.firstUnit + result.units.count == firstUnit
+        else {
+            Self.release(result.units.map(\.layout))
             pending[key] = 0
             return false
         }
@@ -2216,8 +2230,11 @@ package final class ReplyLayout {
             return true
         }
         var units: [Unit] = []
+        var unitsBelow: [Unit] = []
         if extendsUnits {
             swap(&units, &entries[index].units)
+        } else if fillsAboveUnits {
+            swap(&unitsBelow, &entries[index].units)
         }
         for unit in result.units {
             let offset =
@@ -2233,7 +2250,13 @@ package final class ReplyLayout {
             )
             nextSerial += 1
         }
-        let end = result.firstUnit + result.units.count
+        for var unit in unitsBelow {
+            if let previous = units.last {
+                unit.offset = previous.offset + previous.layout.advance + unit.layout.leadingSpacing
+            }
+            units.append(unit)
+        }
+        let end = fillsAboveUnits ? laidOutUnits.upperBound : result.firstUnit + result.units.count
         let replaced = entries[index].units
         entries[index].units = units
         Self.release(consume replaced)
@@ -2320,11 +2343,18 @@ package final class ReplyLayout {
     /// - Parameters:
     ///   - index: The index of the block's entry.
     ///   - unit: The index of the first unit to lay out.
+    ///   - end: The index of the unit to stop before. Without it, the work goes to the end of
+    ///     the block.
     ///   - preparesGlyphRuns: Whether to prepare the glyph runs of each unit for strips while
     ///     laying it out. A code block never prepares them, because its units draw on its
     ///     card.
     /// - Returns: The work for ``layout(_:width:style:maximumUnitLength:while:)``.
-    private func work(at index: Int, fromUnit unit: Int, preparesGlyphRuns: Bool = false) -> Work {
+    private func work(
+        at index: Int,
+        fromUnit unit: Int,
+        toUnit end: Int = .max,
+        preparesGlyphRuns: Bool = false
+    ) -> Work {
         let entry = entries[index]
         let first = min(unit, entry.plan.count)
         return Work(
@@ -2334,7 +2364,7 @@ package final class ReplyLayout {
             previousRevision: entry.laidOutRevision,
             unitCount: entry.plan.count,
             firstUnit: first,
-            units: entry.plan.units(from: first),
+            units: entry.plan.units(from: first, to: end),
             codeColors: entry.codeColors,
             preparesGlyphRuns: preparesGlyphRuns && entry.codeBlock == nil
         )

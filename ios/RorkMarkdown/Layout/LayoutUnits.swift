@@ -109,10 +109,15 @@ package struct LayoutUnits: Sendable {
 
     /// Returns the units from an index to the end, in an array of their own.
     package func units(from first: Int) -> [LayoutUnit] {
-        var copy: [LayoutUnit] = []
-        copy.reserveCapacity(max(0, units.count - first))
-        copy.append(contentsOf: units[min(first, units.count)...])
-        return copy
+        units(from: first, to: units.count)
+    }
+
+    /// Returns the units from one index up to another, in an array of their own.
+    ///
+    /// Indexes past the last unit stand for the end of the units.
+    package func units(from first: Int, to end: Int) -> [LayoutUnit] {
+        let end = min(end, units.count)
+        return Array(units[min(first, end)..<end])
     }
 
     /// About how many bytes of memory the units keep in their copies of the source and the

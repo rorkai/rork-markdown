@@ -799,6 +799,61 @@ func blockLaidOutWhileAStyleJobWaitsKeepsTheHeight() throws {
     #expect(reply.height == reference.height)
 }
 
+@MainActor
+@Test("Text in view stays in place when the visible area moves up into a tall estimated unit")
+func textInViewStaysWhenTheAreaMovesUpIntoATallUnit() throws {
+    let tallItem: [TestInline] = (0..<20).flatMap { line -> [TestInline] in
+        line < 19 ? [.text("x"), .lineBreak] : [.text("x")]
+    }
+    let document = TestDocument([
+        .list(
+            TestList(
+                items: (0..<120).map { item in
+                    (nil, [.paragraph(item == 7 ? tallItem : [.text("Item \(item)")])])
+                }
+            )
+        )
+    ])
+    let reply = unlaidOut(document, width: 340, jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: 272..<457)
+    let shown = reply.allUnits().map(\.id.index)
+    let first = try #require(reply.allUnits().first)
+    reply.anchor = first.top - 1
+    reply.ensureLayout(in: reply.anchor..<(reply.anchor + 185))
+    let units = reply.allUnits()
+
+    #expect(Set(shown).isSubset(of: Set(units.map(\.id.index))))
+    let moved = units.first { $0.id.index == first.id.index }
+    #expect(moved.map { abs($0.top - reply.anchor - 1) < 0.01 } == true)
+}
+
+@MainActor
+@Test("Text in view stays laid out when a unit above it is too long to lay out on the main actor")
+func textInViewStaysWhenAUnitAboveIsTooLong() throws {
+    let longLink: [TestInline] = [
+        .link("https://example.com/" + String(repeating: "a", count: 2_100), [.text("Link")])
+    ]
+    let document = TestDocument([
+        .list(
+            TestList(
+                items: (0..<40).map { item in
+                    (nil, [.paragraph(item == 5 ? longLink : [.text("Item \(item)")])])
+                }
+            )
+        )
+    ])
+    let reply = unlaidOut(document, width: 340, jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: 260..<445)
+    let shown = reply.allUnits().map(\.id.index)
+    let first = try #require(reply.allUnits().first)
+    try #require(first.id.index == 8)
+    reply.ensureLayout(in: (first.top - 130)..<(first.top + 55))
+
+    #expect(Set(shown).isSubset(of: Set(reply.allUnits().map(\.id.index))))
+}
+
 /// Draws the code blocks in the plot language with a view that shows their language.
 private struct PlotRenderer: MarkdownStreamingCodeBlockRenderer {
     func drawsBlocks(in language: String?) -> Bool {
