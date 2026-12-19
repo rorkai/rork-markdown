@@ -153,16 +153,17 @@ package final class BlockLayout {
     /// Core Text did (iOS 27.2 simulator, 2026-12-16), and an override can reorder text that has
     /// no right-to-left letters.
     ///
-    /// It is also false for a block longer than ``maximumLengthDrawnFromRuns``, because the
-    /// first read and the first runs both lay out its paragraphs again with Core Text on the
-    /// main thread. The first read checks the text's attributes and lays out again each line
-    /// that ends inside a word, and every line of a block with right-to-left text. A layout that
-    /// never draws from runs does none of that work.
+    /// If ``prepareGlyphRuns()`` has not run, it is also false for a block longer than
+    /// ``maximumLengthDrawnFromRuns``, because the first read and the first runs both lay out its
+    /// paragraphs again with Core Text on the main thread. The first read checks the text's
+    /// attributes and lays out again each line that ends inside a word, and every line of a block
+    /// with right-to-left text. A layout that never draws from runs does none of that work.
     package private(set) lazy var isDrawableFromRuns =
         textLength <= Self.maximumLengthDrawnFromRuns && taskBoxes.isEmpty
         && !hasTextThatRunsMiss() && !hasLinesThatCoreTextLaysOutDifferently()
 
-    /// The most UTF-16 code units that a block drawn from runs can hold.
+    /// The most UTF-16 code units that a block can hold to draw from runs without
+    /// ``prepareGlyphRuns()``.
     ///
     /// For a Japanese paragraph of this length, the first read of ``isDrawableFromRuns`` and the
     /// runs and rectangles of 50 lines took 3.7 ms together, and the time grows with the length.
@@ -178,7 +179,8 @@ package final class BlockLayout {
     /// ``isDrawableFromRuns`` and the runs. Without this call, the first read of
     /// ``isDrawableFromRuns``, ``glyphRuns(lines:)`` and ``rectangles(lines:)`` each lay out the
     /// lines again. Call it where the block is laid out, off the main thread, so that drawing
-    /// the block on the main thread only copies the runs.
+    /// the block on the main thread only copies the runs. A block of any length can then draw
+    /// from runs, because no part of the work is left for the main thread.
     ///
     /// ``retainedBytes`` counts the runs as 18 bytes for each glyph and 320 for each run. On an
     /// iOS 27.2 simulator (2026-12-17), the malloc statistics grew by 26 bytes for each glyph of
@@ -188,9 +190,7 @@ package final class BlockLayout {
         guard preparedLines == nil else {
             return
         }
-        guard textLength <= Self.maximumLengthDrawnFromRuns, taskBoxes.isEmpty,
-            !hasTextThatRunsMiss()
-        else {
+        guard taskBoxes.isEmpty, !hasTextThatRunsMiss() else {
             isDrawableFromRuns = false
             return
         }
@@ -875,6 +875,17 @@ package final class BlockLayout {
     /// share one.
     private typealias CoreTextTypesetters = [ObjectIdentifier: (NSAttributedString, CTTypesetter)]
 
+    /// Returns a typesetter that shapes a paragraph of any length as TextKit does.
+    ///
+    /// Without the option for unbounded layout, a typesetter of a string longer than 10,240
+    /// UTF-16 code units lays out its lines without kerning, so a run of `"To "` drew wider than
+    /// TextKit's line (macOS 27.0 and the iOS 27.2 simulator, 2026-12-19).
+    private static func typesetter(for string: NSAttributedString) -> CTTypesetter {
+        let options = [kCTTypesetterOptionAllowUnboundedLayout: kCFBooleanTrue] as CFDictionary
+        return CTTypesetterCreateWithAttributedStringAndOptions(string, options)
+            ?? CTTypesetterCreateWithAttributedString(string)
+    }
+
     /// Returns Core Text's layout of one of the block's lines at the line break that TextKit
     /// chose, with the origin of the line on the baseline in the block's coordinates.
     ///
@@ -897,7 +908,7 @@ package final class BlockLayout {
         if let known = typesetters[ObjectIdentifier(string)], known.0 === string {
             typesetter = known.1
         } else {
-            typesetter = CTTypesetterCreateWithAttributedString(string)
+            typesetter = Self.typesetter(for: string)
             typesetters[ObjectIdentifier(string)] = (string, typesetter)
         }
         let frame = fragment.layoutFragmentFrame
