@@ -17,9 +17,30 @@ exports="$build/exports.txt"
 grep -E '^[A-Za-z].*[ *]rmd_[a-z0-9_]+\(' "$header" | sed -E 's/^.*[ *](rmd_[a-z0-9_]+)\(.*$/_\1/' | sort -u > "$exports"
 count=$(wc -l < "$exports" | tr -d ' ')
 
+physical_root=$(pwd -P)
+cargo_home=${CARGO_HOME:-$HOME/.cargo}
+case $cargo_home in
+/*) ;;
+*) cargo_home=$physical_root/$cargo_home ;;
+esac
+mkdir -p "$cargo_home"
+physical_cargo_home=$(cd "$cargo_home" && pwd -P)
 separator=$(printf '\037')
-IPHONEOS_DEPLOYMENT_TARGET=$minimum \
-CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$root=.$separator--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo" \
+if [ -n "${CARGO_ENCODED_RUSTFLAGS+set}" ]; then
+    flags=$CARGO_ENCODED_RUSTFLAGS
+else
+    flags=
+    set -f
+    for flag in ${RUSTFLAGS-}; do
+        flags=${flags:+$flags$separator}$flag
+    done
+    set +f
+fi
+for remap in "$root=." "$physical_root=." "$cargo_home=/cargo" "$physical_cargo_home=/cargo"; do
+    flags=${flags:+$flags$separator}--remap-path-prefix=$remap
+done
+
+IPHONEOS_DEPLOYMENT_TARGET=$minimum CARGO_ENCODED_RUSTFLAGS=$flags \
     cargo build --quiet --locked --release --package rork-markdown-ffi \
     $(for target in $targets; do echo "--target $target"; done) --target-dir "$build/target"
 
