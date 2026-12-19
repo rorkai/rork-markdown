@@ -147,8 +147,8 @@ package final class MarkdownSurfaceView: UIView {
     /// is not ready.
     private var drawsWithStrips = false
 
-    /// The heights around the visible area in which every strip was ready in the last layout pass
-    /// that drew with strips.
+    /// The heights around the visible area in which every strip was ready and every unit laid out
+    /// in the last layout pass that drew with strips.
     ///
     /// The range is empty if no strip of the reply was visible in that pass, so that a scroll
     /// that then shows any of the reply's text ends a wait for strips.
@@ -708,10 +708,11 @@ package final class MarkdownSurfaceView: UIView {
     /// Lays out the visible part of the reply where it has only estimated heights.
     ///
     /// While the view waits for strips, it lays out the part that will be visible once it shows
-    /// the latest layout, and leaves the anchor where it is. If the view draws with strips, the
-    /// reply reports the height of the shown layout meanwhile, so that a host resizes only once
-    /// the view has chosen to show the new layout or to wait for its strips. A view that draws
-    /// only tiles never waits, so its reply reports each new height at once.
+    /// the latest layout, and the anchor moves to the top of that part. If the view draws with
+    /// strips and has not chosen yet to show the latest layout, the reply reports the height of
+    /// the shown layout meanwhile, so that a host resizes only once the view has chosen to show
+    /// the new layout or to wait for its strips. A view that draws only tiles never waits, so its
+    /// reply reports each new height at once.
     private func layOutVisibleArea() {
         guard let reply, window != nil else {
             return
@@ -721,13 +722,11 @@ package final class MarkdownSurfaceView: UIView {
         guard reply.needsLayout(in: heights) else {
             return
         }
-        if drawsWithStrips, let presentation {
+        if drawsWithStrips, !showsLatestLayoutInNextPass, let presentation {
             reply.holdHeight(presentation.height, for: self)
         }
-        if stripWaitStart == nil {
-            reply.anchor = shown.minY
-            reply.anchorOwner = self
-        }
+        reply.anchor = shown.minY
+        reply.anchorOwner = self
         reply.ensureLayout(in: heights)
     }
 
@@ -984,7 +983,8 @@ package final class MarkdownSurfaceView: UIView {
         guard stripWaitLimit.isFinite else {
             return
         }
-        let timer = Timer(timeInterval: stripWaitLimit, repeats: false) { [weak self] _ in
+        let remaining = max(0, stripWaitLimit - (currentTime() - start))
+        let timer = Timer(timeInterval: remaining, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.endStripWait(.limit)
             }
@@ -1006,12 +1006,14 @@ package final class MarkdownSurfaceView: UIView {
             endedByLimit: end == .limit,
             endedByScroll: end == .scroll
         )
+        if !isUpdatingLayers {
+            showsLatestLayoutInNextPass = true
+        }
         releaseColors()
         reply?.releaseHeight(for: self)
         guard !isUpdatingLayers else {
             return
         }
-        showsLatestLayoutInNextPass = true
         showLatestLayout()
         setNeedsLayout()
     }
@@ -1194,9 +1196,8 @@ package final class MarkdownSurfaceView: UIView {
                 guard let self else {
                     return
                 }
-                if self.stripWaitStart == nil {
-                    self.updateAnchor()
-                } else {
+                self.updateAnchor()
+                if self.stripWaitStart != nil {
                     self.updateStripWait()
                 }
                 self.setNeedsLayout()
@@ -1236,8 +1237,17 @@ package final class MarkdownSurfaceView: UIView {
     }
 
     /// Sets the reply's anchor, visible height and scroll end area from the visible area.
+    ///
+    /// While the view waits for strips, it sets only the anchor, to the top of the part that will
+    /// be visible once it shows the latest layout, because the reply's other heights belong to
+    /// that layout.
     private func updateAnchor() {
         guard let reply, window != nil else {
+            return
+        }
+        guard stripWaitStart == nil else {
+            reply.anchor = latestVisibleRect(of: reply).minY
+            reply.anchorOwner = self
             return
         }
         let visible = visibleRect()
@@ -1544,12 +1554,22 @@ package final class MarkdownSurfaceView: UIView {
         if visibleIndices.isEmpty {
             stripsReadyHeights = 0..<0
         } else {
+            let isDrawn = { (index: Int) in
+                !notReady.contains(index)
+                    && !reply.needsLayout(
+                        in: Self.stripTop(
+                            at: index,
+                            of: reply,
+                            scale: scale
+                        )..<Self.stripTop(at: index + 1, of: reply, scale: scale)
+                    )
+            }
             var first = visibleIndices.lowerBound
-            while first > indices.lowerBound, !notReady.contains(first - 1) {
+            while first > indices.lowerBound, isDrawn(first - 1) {
                 first -= 1
             }
             var last = visibleIndices.upperBound
-            while last < indices.upperBound, !notReady.contains(last) {
+            while last < indices.upperBound, isDrawn(last) {
                 last += 1
             }
             stripsReadyHeights =
