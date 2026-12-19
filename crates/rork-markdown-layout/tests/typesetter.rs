@@ -5561,6 +5561,25 @@ fn a_line_grows_so_that_its_ink_stays_below_the_ink_of_the_lines_before_it()
 }
 
 #[test]
+fn rounding_grows_no_line_by_a_point_more_where_its_ink_meets_the_ink_before_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500)]).ink(1, -220, 1400).instance()?];
+    let style = ParagraphStyle {
+        line_spacing: 2.2,
+        ..ParagraphStyle::default()
+    };
+    let text = "a\na\na\na";
+    let groups = laid_out(text, &one_run(text), &fonts, &style)?;
+    let baselines: Vec<_> = groups
+        .iter()
+        .flat_map(|group| &group.lines)
+        .map(|line| line.baseline)
+        .collect();
+    assert_eq!(baselines, [8.0, 24.2, 40.4, 56.6]);
+    Ok(())
+}
+
+#[test]
 fn text_after_a_line_feed_leaves_the_lines_before_it_in_place()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [TestFont::new(&[("a", 500)])

@@ -197,8 +197,9 @@
 //! font draws from a bitmap also covers the font's ascent and descent, because Core Text can draw
 //! the bitmap elsewhere than the font places it, as it draws Apple Color Emoji 0.125 em lower. A
 //! line whose ink would reach more than 1/64 point above the bottom of the ink of the lines
-//! before it grows by the difference, rounded up to a whole point, and that height lies above
-//! its glyphs, so the ink of two lines does not overlap.
+//! before it grows by whole points above its glyphs until its ink reaches at most 1/64 point into
+//! theirs. That 1/64 point covers the rounding of ink positions, so ink that would just meet the
+//! ink above after whole points does not grow the line by one point more.
 //!
 //! [`Typesetter::lay_out`] gives every character the font of its style run, so a character that
 //! the font lacks shapes to the missing glyph. [`Typesetter::lay_out_with_fallback`] gives a
@@ -3822,7 +3823,7 @@ impl Typesetter {
         let (mut height, mut baseline, spacing) = line_height.measure(runs, fonts, style, top);
         let overlap = self.lowest_ink - (baseline + f64::from(ink_top));
         if overlap > INK_TOLERANCE {
-            let raise = overlap.ceil();
+            let raise = (overlap - INK_TOLERANCE).ceil();
             baseline += raise;
             height += raise;
         }
@@ -4610,8 +4611,9 @@ const NO_BREAK_SPACE: char = '\u{A0}';
 /// line's ends, and each search takes time bounded by the length of the line.
 const MAX_REACH: usize = 16;
 
-/// The most, in points, that the ink of a line can reach into the ink of the lines before it
-/// without growing the line, which covers the rounding of ink positions that touch.
+/// The most, in points, that the ink of a line can reach into the ink of the lines before it once
+/// the line has grown by whole points, or without growing it, which covers the rounding of ink
+/// positions that touch.
 const INK_TOLERANCE: f64 = 1.0 / 64.0;
 
 /// The most tabs that a line places at their tab stops. A line breaks before the next tab as it
