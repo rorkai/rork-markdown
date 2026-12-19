@@ -68,6 +68,7 @@ struct StripTests {
         hosted.scrollView.contentOffset.y = 900
         hosted.surface.layoutIfNeeded()
         await StripCache.shared.rendersFinished()
+        hosted.surface.layoutIfNeeded()
         let scrolled = hosted.surface.stripFrames
         #expect(try #require(scrolled.values.map(\.minY).min()) <= 900)
         #expect(scrolled.values.allSatisfy { $0.maxY > 900 - near })
@@ -180,6 +181,73 @@ struct StripTests {
         let ink = stride(from: 0, to: expected.count, by: 4).count { expected[$0 + 3] >= 24 }
         let different = stride(from: 0, to: expected.count, by: 4).count { start in
             (start..<start + 4).contains { abs(Int(rendered[$0]) - Int(expected[$0])) > 2 }
+        }
+        #expect(ink > 10_000)
+        #expect(different == 0)
+    }
+
+    @Test(
+        "Strips and tiles put text on the same pixels after the strip origin moved by part of one"
+    )
+    func stripsDrawLikeTilesAtAMovedOrigin() async throws {
+        try await loadStripRenderer()
+        let window = try makeWindow()
+        window.overrideUserInterfaceStyle = .light
+        let scale = window.traitCollection.displayScale
+        var style = TextSize.standard.style
+        style.blockSpacing += 1.5 / scale
+        style.headingPadding[0].top += 1.5 / scale
+        let paragraphs: [TestBlock] = (2...12).map {
+            .paragraph([.text("Paragraph \($0). " + LayoutSamples.latin)])
+        }
+        let short = TestDocument([.paragraph([.text("An opening.")])] + paragraphs)
+        let long = TestDocument([.heading(1, [.text("An opening.")])] + paragraphs)
+        let reply = ReplyLayout(width: LayoutSample.width, style: style)
+        var replacement = PatchChanges()
+        replacement.isFullReplacement = true
+        reply.apply(replacement, blocks: short.blocks, source: short.source, plainTextFrom: nil)
+        await reply.laidOut()
+        let scrollView = UIScrollView(frame: window.bounds)
+        window.addSubview(scrollView)
+        window.isHidden = false
+        let surface = MarkdownSurfaceView(frame: scrollView.bounds)
+        surface.stripWaitLimit = .infinity
+        surface.drawsTextWithMetal = true
+        surface.reply = reply
+        scrollView.addSubview(surface)
+        surface.frame.size.height = reply.height
+        scrollView.contentSize = surface.frame.size
+        scrollView.contentOffset.y = scrollView.bounds.height / 2
+        surface.layoutIfNeeded()
+        await StripCache.shared.rendersFinished()
+        surface.layoutIfNeeded()
+        var changes = PatchChanges()
+        changes.changedBlocks[1] = 1
+        reply.apply(changes, blocks: long.blocks, source: long.source, plainTextFrom: nil)
+        await reply.laidOut()
+        surface.frame.size.height = reply.height
+        scrollView.contentSize = surface.frame.size
+        surface.layoutIfNeeded()
+        await StripCache.shared.rendersFinished()
+        surface.layoutIfNeeded()
+        try #require(surface.traitCollection.displayScale == scale)
+        let origin = reply.stripOrigin * scale
+        try #require(abs(origin - origin.rounded()) >= 0.25, "\(origin)")
+        try #require(!surface.stripFrames.isEmpty)
+        try #require(countTiles(of: surface) == 0)
+        let strips = layerPixels(of: surface)
+        surface.drawsTextWithMetal = false
+        surface.layoutIfNeeded()
+        CATransaction.flush()
+        try #require(surface.stripFrames.isEmpty)
+        let tiles = layerPixels(of: surface)
+        let rowBytes = Int(surface.bounds.width * scale) * 4
+        let visible = scrollView.convert(scrollView.bounds, to: surface)
+        let rows = Int(visible.minY * scale) * rowBytes..<Int(visible.maxY * scale) * rowBytes
+        let pixels = stride(from: rows.lowerBound, to: min(rows.upperBound, tiles.count), by: 4)
+        let ink = pixels.count { tiles[$0 + 3] >= 24 }
+        let different = pixels.count { start in
+            (start..<start + 4).contains { abs(Int(strips[$0]) - Int(tiles[$0])) > 2 }
         }
         #expect(ink > 10_000)
         #expect(different == 0)
@@ -470,21 +538,29 @@ struct StripTests {
         #expect(Set(serials).count == keys.count)
     }
 
-    @Test("A reply that replaces a complete one never shows the old reply's strips")
-    func replacedReplyShowsNoOldStrips() async throws {
+    @Test(
+        "A reply that replaces a complete one shows the old reply whole until its strips are ready"
+    )
+    func replacedReplyShowsOldReplyUntilItsStripsAreReady() async throws {
         try await loadStripRenderer()
         let hosted = try await HostedSurface(
             text: "# Plan\n\nFirst step",
             drawsTextWithMetal: true
         )
-        #expect(!hosted.surface.stripFrames.isEmpty)
+        let frames = hosted.surface.stripFrames
+        let height = hosted.document.layout.height
+        #expect(!frames.isEmpty)
         hosted.document.update(text: "Another reply\n\nWith a second paragraph", isComplete: true)
         hosted.surface.layoutIfNeeded()
-        #expect(hosted.surface.stripFrames.isEmpty)
-        #expect(hosted.tileCount > 0)
+        #expect(hosted.surface.stripFrames == frames)
+        #expect(hosted.document.layout.shownHeight == height)
+        #expect(hosted.surface.countStaleVisibleStrips() == 0)
         await StripCache.shared.rendersFinished()
         hosted.surface.layoutIfNeeded()
         #expect(!hosted.surface.stripFrames.isEmpty)
+        #expect(hosted.surface.stripFrames != frames)
+        #expect(hosted.document.layout.shownHeight == hosted.document.layout.height)
+        #expect(hosted.surface.countStaleVisibleStrips() == 0)
     }
 
     @Test(
@@ -574,33 +650,47 @@ struct StripTests {
         #expect(rendered == expected)
     }
 
-    @Test("A strip whose earlier pixels hold a unit that tiles now draw gives way to tiles")
-    func earlierStripTextGivesWayToTiles() async throws {
+    @Test(
+        "A change shows the earlier layout at its height until the strips of the new one are ready"
+    )
+    func changeShowsEarlierLayoutUntilItsStripsAreReady() async throws {
         try await loadStripRenderer()
         let hosted = try await HostedSurface(
             text: "A first paragraph.\n\na",
             drawsTextWithMetal: true,
             isComplete: false
         )
-        try #require(!hosted.surface.stripFrames.isEmpty)
+        let layout = hosted.document.layout
+        let frames = hosted.surface.stripFrames
+        let height = layout.height
+        try #require(!frames.isEmpty)
         try #require(hosted.tileCount == 0)
+        var reportedHeights: [CGFloat] = []
+        layout.onHeightChange = { reportedHeights.append($0) }
         hosted.document.update(
             text: "A first paragraph.\n\na" + String(repeating: " ", count: 1_000)
                 + "b\n\nA third.",
             isComplete: false
         )
-        await hosted.document.layout.laidOut()
+        await layout.laidOut()
         hosted.surface.layoutIfNeeded()
-        #expect(hosted.surface.stripFrames.isEmpty)
-        #expect(hosted.tileCount >= 2)
+        #expect(layout.height > height)
+        #expect(layout.shownHeight == height)
+        #expect(reportedHeights.isEmpty)
+        #expect(hosted.surface.stripFrames == frames)
+        #expect(hosted.tileCount == 0)
+        #expect(hosted.surface.countStaleVisibleStrips() == 0)
         await StripCache.shared.rendersFinished()
         hosted.surface.layoutIfNeeded()
+        #expect(layout.shownHeight == layout.height)
+        #expect(reportedHeights == [height])
         #expect(!hosted.surface.stripFrames.isEmpty)
         #expect(hosted.tileCount >= 1)
+        #expect(hosted.surface.countStaleVisibleStrips() == 0)
     }
 
-    @Test("A style change draws the reply in tiles until the strips of the new style are ready")
-    func styleChangeDrawsTilesUntilItsStripsAreReady() async throws {
+    @Test("A style change shows the earlier style until the strips of the new style are ready")
+    func styleChangeShowsEarlierStyleUntilItsStripsAreReady() async throws {
         try await loadStripRenderer()
         var style = TextSize.standard.style
         style.link.isUnderlined = true
@@ -609,21 +699,23 @@ struct StripTests {
             drawsTextWithMetal: true,
             style: style
         )
-        try #require(!hosted.surface.stripFrames.isEmpty)
-        try #require(hosted.tileCount >= 1)
+        let frames = hosted.surface.stripFrames
+        let tiles = hosted.tileCount
+        try #require(!frames.isEmpty)
+        try #require(tiles >= 1)
         style.link.isUnderlined = false
         hosted.document.layout.setStyle(style)
         await hosted.document.layout.laidOut()
         hosted.surface.layoutIfNeeded()
-        #expect(hosted.surface.stripFrames.isEmpty)
-        #expect(hosted.tileCount >= 1)
+        #expect(hosted.surface.stripFrames == frames)
+        #expect(hosted.tileCount == tiles)
         await StripCache.shared.rendersFinished()
         hosted.surface.layoutIfNeeded()
         #expect(!hosted.surface.stripFrames.isEmpty)
         #expect(hosted.tileCount == 0)
     }
 
-    @Test("A paragraph that leaves its tiles keeps them until the strip that draws it is ready")
+    @Test("A paragraph that strips take over from tiles keeps its tiles until its strip is ready")
     func paragraphLeavingTilesKeepsThemUntilItsStripIsReady() async throws {
         try await loadStripRenderer()
         let text = "Intro.\n\nRead [this][😀].\n\n"
@@ -632,17 +724,218 @@ struct StripTests {
             drawsTextWithMetal: true,
             isComplete: false
         )
-        try #require(!hosted.surface.stripFrames.isEmpty)
-        try #require(hosted.tileCount >= 1)
+        let frames = hosted.surface.stripFrames
+        let tiles = hosted.tileCount
+        try #require(!frames.isEmpty)
+        try #require(tiles >= 1)
         hosted.document.update(text: text + "[😀]: https://example.com\n", isComplete: true)
         await hosted.document.layout.laidOut()
         hosted.surface.layoutIfNeeded()
+        #expect(hosted.surface.stripFrames == frames)
+        #expect(hosted.tileCount == tiles)
+        await StripCache.shared.rendersFinished()
+        hosted.surface.layoutIfNeeded()
+        #expect(!hosted.surface.stripFrames.isEmpty)
+        #expect(hosted.tileCount == 0)
+    }
+
+    @Test("A link tap while a view waits for strips finds only a link that the shown strips draw")
+    func linkTapDuringAWaitFindsOnlyAShownLink() async throws {
+        try await loadStripRenderer()
+        let text = "A [link](https://one.example) in a paragraph.\n\nA second paragraph."
+        let hosted = try await HostedSurface(text: text, drawsTextWithMetal: true)
+        let layout = hosted.document.layout
+        let unit = try #require(
+            layout.units(in: CGRect(x: 0, y: 0, width: LayoutSample.width, height: layout.height))
+                .first { !$0.layout.links.isEmpty }
+        )
+        let frame = try #require(unit.layout.links.first?.frames.first)
+        let point = CGPoint(x: frame.midX, y: unit.top + frame.midY)
+        let frames = hosted.surface.stripFrames
+        try #require(!frames.isEmpty)
+        try #require(hosted.surface.link(at: point)?.destination == "https://one.example")
+        var now: CFTimeInterval = 0
+        hosted.surface.currentTime = { now }
+        hosted.surface.stripWaitLimit = 1_000
+        hosted.document.update(
+            text: text.replacingOccurrences(of: "one.example", with: "two.example"),
+            isComplete: true
+        )
+        await layout.laidOut()
+        hosted.surface.layoutIfNeeded()
+        try #require(hosted.surface.stripFrames == frames)
+        #expect(layout.link(at: point)?.destination == "https://two.example")
+        #expect(hosted.surface.link(at: point) == nil)
+        now = 1_000
+        hosted.scrollView.contentOffset.y = 1
+        #expect(hosted.surface.stripFrames == frames)
+        #expect(hosted.surface.link(at: point) == nil)
+        hosted.surface.layoutIfNeeded()
+        #expect(hosted.surface.link(at: point)?.destination == "https://two.example")
+        await StripCache.shared.rendersFinished()
+        hosted.surface.layoutIfNeeded()
+        #expect(hosted.surface.link(at: point)?.destination == "https://two.example")
+    }
+
+    @Test("A wait for strips ends at its limit, and tiles draw the text until the strips are ready")
+    func stripWaitEndsAtItsLimit() async throws {
+        try await loadStripRenderer()
+        let hosted = try await HostedSurface(
+            text: "A first paragraph.\n\na",
+            drawsTextWithMetal: true,
+            isComplete: false
+        )
+        var now: CFTimeInterval = 0
+        hosted.surface.currentTime = { now }
+        hosted.surface.stripWaitLimit = 1_000
+        let frames = hosted.surface.stripFrames
+        let limitEnds = StripCache.shared.statistics.stripWaitsEndedByLimit
+        try #require(!frames.isEmpty)
+        try #require(hosted.tileCount == 0)
+        hosted.document.update(text: "A first paragraph.\n\nand more", isComplete: false)
+        await hosted.document.layout.laidOut()
+        hosted.surface.layoutIfNeeded()
+        #expect(hosted.surface.stripFrames == frames)
+        #expect(hosted.tileCount == 0)
+        now = 1_000
+        hosted.surface.setNeedsLayout()
+        hosted.surface.layoutIfNeeded()
+        #expect(StripCache.shared.statistics.stripWaitsEndedByLimit == limitEnds + 1)
         #expect(hosted.surface.stripFrames.isEmpty)
         #expect(hosted.tileCount >= 1)
         await StripCache.shared.rendersFinished()
         hosted.surface.layoutIfNeeded()
         #expect(!hosted.surface.stripFrames.isEmpty)
         #expect(hosted.tileCount == 0)
+    }
+
+    @Test("A change after a wait for strips ended and before the next layout pass starts no wait")
+    func changeBeforeTheLayoutPassAfterAWaitStartsNoWait() async throws {
+        try await loadStripRenderer()
+        let hosted = try await HostedSurface(
+            text: "A first paragraph.\n\na",
+            drawsTextWithMetal: true,
+            isComplete: false
+        )
+        let layout = hosted.document.layout
+        var now: CFTimeInterval = 0
+        hosted.surface.currentTime = { now }
+        hosted.surface.stripWaitLimit = 1_000
+        let frames = hosted.surface.stripFrames
+        let height = layout.height
+        try #require(!frames.isEmpty)
+        hosted.document.update(
+            text: "A first paragraph.\n\nand a second one\n\nwith a third.",
+            isComplete: false
+        )
+        await layout.laidOut()
+        hosted.surface.layoutIfNeeded()
+        try #require(hosted.surface.stripFrames == frames)
+        try #require(layout.height > height)
+        try #require(layout.shownHeight == height)
+        now = 1_000
+        hosted.scrollView.contentOffset.y = 1
+        try #require(layout.shownHeight == layout.height)
+        hosted.surface.traitOverrides.userInterfaceStyle = .dark
+        hosted.surface.updateTraitsIfNeeded()
+        #expect(layout.shownHeight == layout.height)
+        #expect(hosted.surface.intrinsicContentSize.height >= layout.height)
+        hosted.surface.layoutIfNeeded()
+        #expect(hosted.surface.stripFrames != frames)
+        #expect(hosted.tileCount >= 1)
+        await StripCache.shared.rendersFinished()
+        hosted.surface.layoutIfNeeded()
+        #expect(!hosted.surface.stripFrames.isEmpty)
+        #expect(hosted.tileCount == 0)
+    }
+
+    @Test("Strips below a change above the visible area move with their text without drawing again")
+    func stripsBelowAChangeMoveWithTheirText() async throws {
+        try await loadStripRenderer()
+        let paragraphs: [TestBlock] = (2...60).map {
+            .paragraph([.text("Paragraph \($0). " + LayoutSamples.latin)])
+        }
+        let short = TestDocument([.paragraph([.text("Short opening.")])] + paragraphs)
+        let long = TestDocument(
+            [.paragraph([.text(String(repeating: "A longer opening that wraps. ", count: 8))])]
+                + paragraphs
+        )
+        let reply = ReplyLayout(width: LayoutSample.width, style: TextSize.standard.style)
+        var replacement = PatchChanges()
+        replacement.isFullReplacement = true
+        reply.apply(replacement, blocks: short.blocks, source: short.source, plainTextFrom: nil)
+        await reply.laidOut()
+        let window = try makeWindow()
+        let scrollView = UIScrollView(frame: window.bounds)
+        window.addSubview(scrollView)
+        window.isHidden = false
+        let surface = MarkdownSurfaceView(frame: scrollView.bounds)
+        surface.stripWaitLimit = .infinity
+        surface.drawsTextWithMetal = true
+        surface.onAnchorShift = { scrollView.contentOffset.y += $0 }
+        surface.reply = reply
+        scrollView.addSubview(surface)
+        surface.frame.size.height = reply.height
+        scrollView.contentSize = surface.frame.size
+        let offset = 2 * scrollView.bounds.height
+        try #require(reply.height > offset + 2 * scrollView.bounds.height)
+        scrollView.contentOffset.y = offset
+        surface.layoutIfNeeded()
+        await StripCache.shared.rendersFinished()
+        surface.layoutIfNeeded()
+        let frames = surface.stripFrames
+        let rendered = StripCache.shared.statistics.stripsRendered
+        let fallbacks = StripCache.shared.statistics.tileFallbacks
+        try #require(frames.count > 4)
+        var changes = PatchChanges()
+        changes.changedBlocks[1] = 1
+        reply.apply(changes, blocks: long.blocks, source: long.source, plainTextFrom: nil)
+        await reply.laidOut()
+        surface.layoutIfNeeded()
+        let scale = surface.traitCollection.displayScale
+        let shift = (reply.stripOrigin * scale).rounded() / scale
+        #expect(shift > 0)
+        #expect(StripCache.shared.statistics.tileFallbacks == fallbacks)
+        #expect(countTiles(of: surface) == 0)
+        let moved = surface.stripFrames
+        let kept = Set(frames.keys).intersection(moved.keys)
+        #expect(kept.count >= frames.count - 1)
+        for index in kept {
+            #expect(moved[index] == frames[index]?.offsetBy(dx: 0, dy: shift))
+        }
+        #expect(StripCache.shared.statistics.stripsRendered - rendered <= frames.count - kept.count)
+    }
+
+    @Test("A dark mode switch keeps code cards in light colors until the dark strips are ready")
+    func darkModeSwitchKeepsCardColorsUntilItsStripsAreReady() async throws {
+        try await loadStripRenderer()
+        var style = TextSize.standard.style
+        style.codeBlockBackground?.color = UIColor {
+            $0.userInterfaceStyle == .dark ? .black : .white
+        }
+        let hosted = try await HostedSurface(
+            text: "A paragraph.\n\n```swift\nlet x = 1\n```\n\nAnother paragraph.",
+            drawsTextWithMetal: true,
+            style: style
+        )
+        let card = try #require(codeCards(of: hosted.surface).first)
+        let frames = hosted.surface.stripFrames
+        try #require(hosted.surface.traitCollection.userInterfaceStyle == .light)
+        try #require(!frames.isEmpty)
+        try #require(card.layer.backgroundColor == UIColor.white.cgColor)
+        hosted.surface.traitOverrides.userInterfaceStyle = .dark
+        hosted.surface.layoutIfNeeded()
+        card.updateTraitsIfNeeded()
+        #expect(hosted.surface.traitCollection.userInterfaceStyle == .dark)
+        #expect(card.traitCollection.userInterfaceStyle == .light)
+        #expect(card.layer.backgroundColor == UIColor.white.cgColor)
+        #expect(hosted.surface.stripFrames == frames)
+        await StripCache.shared.rendersFinished()
+        hosted.surface.layoutIfNeeded()
+        card.updateTraitsIfNeeded()
+        #expect(card.traitCollection.userInterfaceStyle == .dark)
+        #expect(card.layer.backgroundColor == UIColor.black.cgColor)
+        #expect(!hosted.surface.stripFrames.isEmpty)
     }
 
     @Test(
@@ -868,6 +1161,7 @@ private struct HostedSurface {
         isComplete: Bool = true
     ) async throws {
         window = try makeWindow()
+        window.overrideUserInterfaceStyle = .light
         scrollView = UIScrollView(frame: window.bounds)
         window.addSubview(scrollView)
         window.isHidden = false
@@ -875,6 +1169,7 @@ private struct HostedSurface {
         document.update(text: text, isComplete: isComplete)
         await document.layout.laidOut()
         surface = MarkdownSurfaceView(frame: scrollView.bounds)
+        surface.stripWaitLimit = .infinity
         surface.drawsTextWithMetal = drawsTextWithMetal
         surface.reply = document.layout
         scrollView.addSubview(surface)
@@ -893,34 +1188,48 @@ private struct HostedSurface {
     /// Returns the RGBA pixels, premultiplied and from the top row down, that `render(in:)` of
     /// the surface's layer draws at the display scale.
     func renderedPixels() -> [UInt8] {
-        let scale = surface.traitCollection.displayScale
-        let width = Int(surface.bounds.width * scale)
-        let height = Int(surface.bounds.height * scale)
-        var pixels = [UInt8](repeating: 0, count: width * height * 4)
-        pixels.withUnsafeMutableBytes { buffer in
-            guard
-                let context = CGContext(
-                    data: buffer.baseAddress,
-                    width: width,
-                    height: height,
-                    bitsPerComponent: 8,
-                    bytesPerRow: width * 4,
-                    space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
-                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-                )
-            else {
-                return
-            }
-            context.translateBy(x: 0, y: CGFloat(height))
-            context.scaleBy(x: scale, y: -scale)
-            surface.layer.render(in: context)
-        }
-        return pixels
+        layerPixels(of: surface)
     }
 
     var tileCount: Int {
         countTiles(of: surface)
     }
+}
+
+/// Returns the RGBA pixels, premultiplied and from the top row down, that `render(in:)` of a
+/// surface's layer draws at the display scale.
+@MainActor
+private func layerPixels(of surface: MarkdownSurfaceView) -> [UInt8] {
+    let scale = surface.traitCollection.displayScale
+    let width = Int(surface.bounds.width * scale)
+    let height = Int(surface.bounds.height * scale)
+    var pixels = [UInt8](repeating: 0, count: width * height * 4)
+    pixels.withUnsafeMutableBytes { buffer in
+        guard
+            let context = CGContext(
+                data: buffer.baseAddress,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )
+        else {
+            return
+        }
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: scale, y: -scale)
+        surface.layer.render(in: context)
+    }
+    return pixels
+}
+
+/// Returns the cards of the code blocks that a surface shows, which are the shown subviews of
+/// its subviews in a reply without views of renderers.
+@MainActor
+private func codeCards(of surface: MarkdownSurfaceView) -> [UIView] {
+    surface.subviews.flatMap(\.subviews).filter { !$0.isHidden }
 }
 
 /// Returns the number of a surface's tiles, which are its own sublayers apart from the first,

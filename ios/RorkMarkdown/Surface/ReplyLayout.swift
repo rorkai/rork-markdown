@@ -166,14 +166,72 @@ package final class ReplyLayout {
     /// the anchor, every handler then receives zero.
     package weak var anchorOwner: AnyObject?
 
-    /// Called after a change of ``height``, with the height before it.
+    /// Called after a change of ``shownHeight``, with the height before it.
     ///
     /// The call comes in the run-loop turn that commits the change, after ``onChange``, so a host
-    /// that resizes its row here never shows the row at a height other than the reply's.
+    /// that resizes its row here never shows the row at a height other than the one that the
+    /// reply's views show.
     package var onHeightChange: ((_ oldHeight: CGFloat) -> Void)?
 
     /// The height that ``onHeightChange`` last reported.
     private var reportedHeight: CGFloat = 0
+
+    /// Counts the changes that the reply reported to its views, so a view can tell whether it
+    /// shows the latest layout.
+    package private(set) var revision: UInt64 = 0
+
+    /// The distance in points from the top of the reply to the top of the strip at index 0.
+    ///
+    /// The reply moves it with the content at ``anchor``, so a strip whose units only moved with
+    /// that content keeps its index and the pixels it drew. Strips 128 points tall stack from it
+    /// up and down.
+    package private(set) var stripOrigin: CGFloat = 0
+
+    /// The heights that views show while they wait for the strips of a newer layout, by the
+    /// identities of the views.
+    private var heldHeights: [ObjectIdentifier: HeldHeight] = [:]
+
+    /// The height that the views of the reply show, which a host sizes the reply's row to.
+    ///
+    /// It is ``height`` unless a view in a window still shows an earlier layout while the strips
+    /// of the new one draw. It is then the height of that earlier layout, and it changes to
+    /// ``height`` in the run-loop turn in which the view shows the new layout.
+    package var shownHeight: CGFloat {
+        for (id, held) in heldHeights {
+            guard let owner = held.owner else {
+                heldHeights[id] = nil
+                continue
+            }
+            if owner.window != nil {
+                return held.height
+            }
+        }
+        return height
+    }
+
+    /// Reports the height that a view shows while it waits for the strips of a newer layout.
+    ///
+    /// ``shownHeight`` and ``onHeightChange`` report it until the view calls
+    /// ``releaseHeight(for:)``.
+    ///
+    /// - Parameters:
+    ///   - height: The height of the layout that the view shows.
+    ///   - owner: The view. The reply keeps a weak reference to it.
+    package func holdHeight(_ height: CGFloat, for owner: UIView) {
+        heldHeights[ObjectIdentifier(owner)] = HeldHeight(owner: owner, height: height)
+        reportHeightChange()
+    }
+
+    /// Ends the height that a view held with ``holdHeight(_:for:)``, once the view shows the
+    /// latest layout.
+    ///
+    /// - Parameter owner: The view.
+    package func releaseHeight(for owner: UIView) {
+        guard heldHeights.removeValue(forKey: ObjectIdentifier(owner)) != nil else {
+            return
+        }
+        reportHeightChange()
+    }
 
     /// Adds a handler that the reply calls after each change of its layout, until the owner
     /// removes it or goes away.
@@ -214,6 +272,7 @@ package final class ReplyLayout {
 
     /// Calls ``onChange`` and the handler of every view that shows the reply.
     private func notifyChange(_ anchorShift: CGFloat) {
+        revision += 1
         onChange?(anchorShift)
         for (id, observer) in changeObservers {
             guard let owner = observer.owner else {
@@ -364,10 +423,6 @@ package final class ReplyLayout {
     /// A view that keeps state for a block by its id drops that state when the count changes.
     package private(set) var resets: UInt64 = 0
 
-    /// The number of times ``setStyle(_:)`` gave the reply new fonts, colors or spacing.
-    ///
-    /// A view that keeps pixels of the reply in one style shows none of them in the next.
-    package private(set) var styleChanges: UInt64 = 0
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
 
     /// The number of highlighter calls that have not returned yet.
@@ -635,6 +690,15 @@ package final class ReplyLayout {
 
         /// The anchor is below the reply, so it moves with the reply's height.
         case below(height: CGFloat)
+
+        /// Whether the anchor lies at text, which then moves by the distance that the anchor
+        /// moves.
+        var isInText: Bool {
+            switch self {
+            case .inside, .aboveText: true
+            case .below: false
+            }
+        }
     }
 
     /// Starts each layout job on the main actor some time after the reply asks for it.
@@ -967,7 +1031,7 @@ package final class ReplyLayout {
             setWidth(proposedWidth)
             layoutFromTop()
         }
-        return height
+        return shownHeight
     }
 
     /// Records that a view drew the reply.
@@ -983,7 +1047,6 @@ package final class ReplyLayout {
     /// lines of a streaming block take the new code style.
     package func setStyle(_ style: LayoutStyle) {
         self.style = style
-        styleChanges += 1
         let anchorLocation = locateAnchor()
         var hasCustomBlocks = false
         for index in entries.indices where entries[index].custom != nil {
@@ -1114,34 +1177,47 @@ package final class ReplyLayout {
         var index = entries.partitioningIndex { bottom(of: $0) > rect.minY }
         while index < entries.count {
             let entry = entries[index]
-            let padding = padding(of: entry)
-            let top = entry.top - padding.top
-            guard top < rect.maxY else {
+            guard entry.top - padding(of: entry).top < rect.maxY else {
                 break
             }
-            if let custom = entry.custom, let content = custom.hostedContent {
-                placed.append(
-                    PlacedCustomBlock(
-                        id: entry.key.id,
-                        serial: custom.serial,
-                        frame: CGRect(
-                            x: 0,
-                            y: top,
-                            width: width,
-                            height: padding.top + entry.height + padding.bottom
-                        ),
-                        content: content,
-                        needsHeight: custom.heights[width] == nil,
-                        isShown: entry.isCustom,
-                        isLive: custom.isLive,
-                        revision: entry.liveRevision,
-                        heightAhead: custom.heightsAhead[width]
-                    )
-                )
+            if let block = customBlock(of: entry) {
+                placed.append(block)
             }
             index += 1
         }
         return placed
+    }
+
+    /// Finds a code block at the root of the reply that a renderer of the app draws by its id.
+    ///
+    /// - Parameter id: The id of the block.
+    /// - Returns: The block, or `nil` if the reply has no such block or no renderer draws it.
+    package func customBlock(withID id: UInt64) -> PlacedCustomBlock? {
+        positions[Key(id: id)].flatMap { customBlock(of: entries[$0]) }
+    }
+
+    /// Returns the block of an entry with its frame, or `nil` if no renderer of the app draws it.
+    private func customBlock(of entry: Entry) -> PlacedCustomBlock? {
+        guard let custom = entry.custom, let content = custom.hostedContent else {
+            return nil
+        }
+        let padding = padding(of: entry)
+        return PlacedCustomBlock(
+            id: entry.key.id,
+            serial: custom.serial,
+            frame: CGRect(
+                x: 0,
+                y: entry.top - padding.top,
+                width: width,
+                height: padding.top + entry.height + padding.bottom
+            ),
+            content: content,
+            needsHeight: custom.heights[width] == nil,
+            isShown: entry.isCustom,
+            isLive: custom.isLive,
+            revision: entry.liveRevision,
+            heightAhead: custom.heightsAhead[width]
+        )
     }
 
     /// Records the height that a renderer's view asks for at the reply's width, and shows the
@@ -1337,10 +1413,17 @@ package final class ReplyLayout {
 
     /// Finds the link at a point.
     ///
-    /// - Parameter point: The point in points from the top-left corner of the reply.
+    /// - Parameters:
+    ///   - point: The point in points from the top-left corner of the reply.
+    ///   - isShown: Returns whether the reader sees a unit where the latest layout places it.
+    ///     The method skips the links of a unit for which it returns `false`.
     /// - Returns: The link whose text covers the point, or `nil` when no link does.
-    package func link(at point: CGPoint) -> LinkArea? {
-        for unit in units(in: CGRect(x: point.x, y: point.y, width: 0, height: 0)) {
+    package func link(
+        at point: CGPoint,
+        where isShown: (PlacedUnit) -> Bool = { _ in true }
+    ) -> LinkArea? {
+        for unit in units(in: CGRect(x: point.x, y: point.y, width: 0, height: 0))
+        where isShown(unit) {
             let local = CGPoint(x: point.x, y: point.y - unit.top)
             if let link = unit.layout.links.first(where: { link in
                 link.frames.contains { $0.contains(local) }
@@ -1460,6 +1543,7 @@ package final class ReplyLayout {
     /// width still leaves the layout alone.
     private func forgetBlocks() {
         resets += 1
+        stripOrigin = 0
         let dropped = entries
         entries = []
         Self.release(consume dropped)
@@ -2577,12 +2661,16 @@ package final class ReplyLayout {
             }
         }
         anchor += shift
+        if location?.isInText == true {
+            stripOrigin += shift
+        }
         notifyChange(shift)
         reportHeightChange()
     }
 
-    /// Calls ``onHeightChange`` if ``height`` differs from the height it last reported.
+    /// Calls ``onHeightChange`` if ``shownHeight`` differs from the height it last reported.
     private func reportHeightChange() {
+        let height = shownHeight
         guard height != reportedHeight else {
             return
         }
@@ -2968,6 +3056,15 @@ extension ReplyLayout {
             reportHeightChange()
         }
     }
+}
+
+/// The height of an earlier layout that a view shows while the strips of a newer one draw.
+private struct HeldHeight {
+    /// The view that shows the earlier layout.
+    weak var owner: UIView?
+
+    /// The height of that layout in points.
+    let height: CGFloat
 }
 
 /// A handler that a view added to follow the changes of a reply.

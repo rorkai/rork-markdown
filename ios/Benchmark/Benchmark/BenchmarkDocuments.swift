@@ -38,6 +38,41 @@ enum BenchmarkDocuments {
         return TestDocument(blocks)
     }
 
+    /// The number of sections in ``markers(longSection:sections:)``.
+    static let markerSections = 120
+
+    /// Returns a reply of marked sections that a screen recording checks frame by frame.
+    ///
+    /// Each section starts with a paragraph that names it, such as "Section 3.", and holds a red
+    /// square emoji, which tiles draw, right above a block in the link color, which strips draw.
+    /// If tiles and strips show different layouts in a frame, the two marks move apart, or one
+    /// shows without the other. The reply opens with a row of blocks in the text color above a
+    /// code block, so a recording also shows whether the strips and the code card switch to dark
+    /// mode together.
+    ///
+    /// - Parameters:
+    ///   - longSection: The section whose first paragraph holds three sentences instead of one,
+    ///     or `nil` for none.
+    ///   - sections: The number of sections.
+    /// - Returns: The reply. The first paragraph of section `k` is block `4 + 4k`.
+    static func markers(longSection: Int? = nil, sections: Int = markerSections) -> TestDocument {
+        var blocks: [TestBlock] = [
+            .paragraph([.text(String(repeating: "\u{2588}", count: 12))]),
+            .code(info: "swift", lines: ["let x = 1"]),
+            .paragraph([.text(sentence(0))]),
+        ]
+        for section in 0..<sections {
+            let sentences = (0..<(section == longSection ? 3 : 1)).map { sentence(section + $0) }
+            blocks += [
+                .paragraph([.text("Section \(section). " + sentences.joined(separator: " "))]),
+                .paragraph([.text("\u{1F7E5}")]),
+                .paragraph([.link("https://example.com/\(section)", [.text("\u{2588}")])]),
+                .paragraph([.text(sentence(section + 3))]),
+            ]
+        }
+        return TestDocument(blocks)
+    }
+
     /// The Markdown source of release notes of about `length` UTF-8 bytes.
     ///
     /// Each section has a heading and a paragraph with struck text and bare links. A table of 12
