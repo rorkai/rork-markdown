@@ -112,18 +112,6 @@ func blocksThatRunsCannotDrawFallBack() throws {
             .paragraph([.text(String(repeating: "tim\u{1D41E}line", count: 6) + " ends.")])
         ])
     )
-    let longParagraph = LayoutSample(
-        name: "paragraph longer than the limit",
-        document: TestDocument([
-            .paragraph([
-                .text(
-                    String(repeating: LayoutSamples.latin + " ", count: 20)
-                        .prefix(BlockLayout.maximumLengthDrawnFromRuns + 1)
-                        .description
-                )
-            ])
-        ])
-    )
     let emojiByJoinerControl = LayoutSample(
         name: "warning sign with a variation selector before a non-joiner",
         document: TestDocument([.paragraph([.text("Watch \u{26A0}\u{FE0F}\u{200C} out")])])
@@ -154,10 +142,10 @@ func blocksThatRunsCannotDrawFallBack() throws {
         try LayoutSamples.all().filter {
             ["task list", "inline styles", "emoji paragraph"].contains($0.name)
         } + [
-            softHyphens, longWord, supplementary, longParagraph, emojiByJoinerControl,
-            isolateInQuote, reorderedLink, markAfterCodeSpan, markAfterCodeSpanInQuote,
+            softHyphens, longWord, supplementary, emojiByJoinerControl, isolateInQuote,
+            reorderedLink, markAfterCodeSpan, markAfterCodeSpanInQuote,
         ]
-    #expect(samples.count == 12)
+    #expect(samples.count == 11)
     for sample in samples {
         #expect(
             sample.layouts(style: style).allSatisfy { !$0.isDrawableFromRuns },
@@ -171,6 +159,50 @@ func blocksThatRunsCannotDrawFallBack() throws {
             "\(sample.name) with prepared runs"
         )
     }
+}
+
+@MainActor
+@Test("A paragraph longer than the limit draws from runs only if the layout prepares them")
+func longParagraphDrawsFromPreparedRuns() {
+    let style = LayoutStyle.standard(for: .standard)
+    let longParagraph = LayoutSample(
+        name: "paragraph longer than the limit",
+        document: TestDocument([
+            .paragraph([
+                .text(
+                    String(repeating: LayoutSamples.latin + " ", count: 20)
+                        .prefix(BlockLayout.maximumLengthDrawnFromRuns + 1)
+                        .description
+                )
+            ])
+        ])
+    )
+    #expect(longParagraph.layouts(style: style).allSatisfy { !$0.isDrawableFromRuns })
+    #expect(
+        longParagraph.layouts(style: style).allSatisfy {
+            $0.prepareGlyphRuns()
+            return $0.isDrawableFromRuns && !$0.glyphRuns(lines: 0..<$0.lines.count).isEmpty
+        }
+    )
+}
+
+@MainActor
+@Test("Prepared runs of a paragraph over 10,240 UTF-16 code units put glyphs where TextKit does")
+func preparedRunsOfAVeryLongParagraphMatchTextKit() throws {
+    let style = LayoutStyle.standard(for: .standard)
+    let sample = LayoutSample(
+        name: "paragraph over 10,240 UTF-16 code units",
+        document: TestDocument([.paragraph([.text(String(repeating: "To ", count: 5_000) + "To")])])
+    )
+    let layout = try #require(sample.layouts(style: style).first)
+    layout.prepareGlyphRuns()
+    try #require(layout.isDrawableFromRuns)
+    let run = try #require(layout.glyphRuns(lines: 0..<1).first)
+    try #require(run.positions.count > 30)
+    let drawn = run.positions[30].x - run.positions[0].x
+    let laidOut = layout.caretRect(at: 30).minX - layout.caretRect(at: 0).minX
+
+    #expect(abs(drawn - laidOut) < 0.5)
 }
 
 @Test(
