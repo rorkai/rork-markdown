@@ -33,7 +33,7 @@ Clone the repository, read `mise.toml`, and run `make setup` once. It installs t
 | `make check-notices` | Fails if `NOTICE` differs from what `make notices` writes, such as after a dependency was added or updated. |
 | `make fuzz` | Streams 1,000 seeded random replies into the core parser in random chunks and fails if a patch does not apply or the model differs from a parse of the reply so far, as [Testing.md](docs/Testing.md#fuzzing) describes. `FUZZ_ARGUMENTS` picks the seed and the cases. |
 | `make miri` | Installs the nightly toolchain that the Makefile pins, with Miri, and runs the tests of the FFI crate under Miri, as [Testing.md](docs/Testing.md#miri) describes. |
-| `make check-android` | Builds the Android library with Gradle, then runs its unit tests and Android lint. |
+| `make check-android` | Builds the Android library with Gradle, runs its unit tests and Android lint, and fails if the release AAR holds a path of the machine that built it. |
 | `make check-header-import` | Type-checks a Swift file that uses every export and constant of the C header, so a header that Swift imports with the wrong types fails. |
 | `make check-panics` | Makes each export of a Release build of the FFI crate panic once and checks what the export leaves behind, as [Testing.md](docs/Testing.md#panics) describes. |
 | `make check-abi` | Builds its programs with `make check-abi-build`, then streams the shared documents through the C ABI into the Swift decoder on a simulator and fails if its transcript differs from the Rust one, as [Testing.md](docs/Testing.md#the-c-abi) describes. |
