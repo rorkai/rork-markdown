@@ -1222,6 +1222,33 @@ fn layout_takes_time_linear_in_the_number_of_lines() -> Result<(), Box<dyn std::
     assert_linear(&kerned_across_hyphen, 50.0, 1_000, |count| {
         format!("{}T\u{AD}o", "x".repeat(count))
     })?;
+    let spaced = [TestFont::new(&[("a\u{A0}b", 500)]).instance()?];
+    assert_linear(&spaced, 5.0, 1_000, |count| {
+        format!("{}\u{A0}b", "a".repeat(count))
+    })?;
+    assert_linear(&spaced, 40.0, 1_000, |count| {
+        format!("a {}{}b", "\u{200D}".repeat(count), "\u{A0}".repeat(count))
+    })?;
+    assert_linear(&spaced, 5.0, 1_000, |count| {
+        format!("{}{}", "a".repeat(count), "\u{A0}\u{202F}".repeat(count))
+    })?;
+    assert_linear(&spaced, 5.0, 1_000, |count| {
+        format!("{}{}b", "a".repeat(count), "\u{A0}\u{202F}".repeat(count))
+    })?;
+    let canceled_groups =
+        [
+            TestFont::new(&[("a", 200), ("b", 200), ("\u{A0}", 5), ("\u{2010}x", 10_000)])
+                .table(*b"GPOS", kerning(1, 2, -4_300))
+                .instance()?,
+        ];
+    assert_linear(&canceled_groups, 1.0, 100, |count| {
+        let group = format!("{}b{}", "a".repeat(20), "\u{A0}".repeat(20));
+        format!("{}\u{AD}\u{A0}x", group.repeat(count))
+    })?;
+    assert_linear(&canceled_groups, 1.0, 100, |count| {
+        let group = format!("{}b{}", "a".repeat(20), "\u{A0}\u{2060}".repeat(20));
+        format!("{}\u{AD}\u{A0}x", group.repeat(count))
+    })?;
     let joined = [TestFont::new(&[("W", 1_600), ("a b", 500)]).instance()?];
     assert_linear(&joined, 20.0, 1_000, |count| {
         format!("W \u{200C}a{}\tb", "\u{200B}\u{200E}".repeat(count))
@@ -1393,6 +1420,400 @@ fn figure_and_narrow_no_break_spaces_hang_where_a_line_ends_at_a_break()
         );
         assert_eq!(ranges(&format!("c ab{space}"))?, [(0, 2), (2, 3)]);
     }
+    Ok(())
+}
+
+/// TextKit 2 ends a line that no break opportunity fits right after a no-break space before it
+/// ends it between grapheme clusters, and hangs the spaces before that end as at a break. In
+/// Arial at 17 points and 60 points wide, `"aaaa\u{A0}bbbbbbbbbbbb"` ends its first line after
+/// the no-break space though a `b` still fits, and `"aaaa\u{2007}\u{A0}bbbbbbbbbbbb"` hangs both
+/// spaces there, as on macOS 27.0.1 (2026-12-18). When that no-break space comes after a soft
+/// hyphen up to which the line fits, but not with the hyphen drawn there, the line breaks between
+/// grapheme clusters instead, and no space hangs at its end. At 20 points wide,
+/// `"aa\u{AD}\u{2007}\u{A0}b"` ends its first line at the soft hyphen, and at 26 points wide
+/// `"a\u{A0}b\u{AD}\u{A0}c"` does too, while at 29 points it ends that line after the second
+/// no-break space. At 26 points wide, `"a\u{A0}b\u{AD}a"` ends it after the first one.
+#[test]
+fn a_line_that_no_break_opportunity_fits_ends_after_a_no_break_space()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("abc\u{2010}", 500), ("\u{A0}\u{2007}", 250)]).instance()?];
+    let ranges = |text: &str, line_width: f32| {
+        laid_out(text, &one_run(text), &fonts, &width(line_width))
+            .map(|groups| line_ranges(&groups))
+    };
+    assert_eq!(ranges("aa\u{A0}bbbbbbbb", 30.0)?, [(0, 3), (3, 6), (9, 2)]);
+    assert_eq!(
+        ranges("aa\u{2007}\u{A0}bbbbb", 10.5)?,
+        [(0, 4), (4, 2), (6, 2), (8, 1)]
+    );
+    assert_eq!(ranges("aa\u{AD}\u{2007}\u{A0}b", 12.0)?, [(0, 3), (3, 3)]);
+    assert_eq!(ranges("a\u{A0}b\u{AD}\u{A0}c", 13.0)?, [(0, 4), (4, 2)]);
+    assert_eq!(ranges("a\u{A0}b\u{AD}\u{A0}c", 16.0)?, [(0, 5), (5, 1)]);
+    assert_eq!(ranges("a\u{A0}b\u{AD}a", 13.0)?, [(0, 2), (2, 3)]);
+    Ok(())
+}
+
+#[test]
+fn a_no_break_space_after_a_soft_hyphen_counts_when_its_own_glyphs_fit()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = format!("a\u{A0}{}\u{AD}a\u{A0}a", "a".repeat(18));
+    for ((first, replacement), line_width, line) in
+        [((500, 600), 124.0, (0, 2)), ((600, 500), 106.0, (0, 21))]
+    {
+        let fonts = [
+            TestFont::new(&[("a\u{A0}", first), ("", replacement), ("\u{2010}", 1000)])
+                .table(*b"GSUB", backtracking(1, 1, 2))
+                .instance()?,
+        ];
+        let groups = laid_out(&text, &one_run(&text), &fonts, &width(line_width))?;
+        assert_eq!(line_ranges(&groups)[0], line);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_soft_hyphen_keeps_its_break_when_its_own_glyphs_fit_without_the_hyphen()
+-> Result<(), Box<dyn std::error::Error>> {
+    let group = "a".repeat(18);
+    for ((first, replacement), text, line_width, line) in [
+        (
+            (600, 500),
+            format!("a\u{A0}{group}\u{AD}\u{A0}a"),
+            101.0,
+            (0, 21),
+        ),
+        (
+            (500, 600),
+            format!("a\u{A0}{group}\u{AD}a\u{A0}a"),
+            128.0,
+            (0, 22),
+        ),
+    ] {
+        let fonts = [
+            TestFont::new(&[("a\u{A0}", first), ("", replacement), ("\u{2010}", 1000)])
+                .table(*b"GSUB", backtracking(1, 1, 2))
+                .instance()?,
+        ];
+        let groups = laid_out(&text, &one_run(&text), &fonts, &width(line_width))?;
+        assert_eq!(line_ranges(&groups)[0], line);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_soft_hyphen_whose_line_fits_by_its_own_glyphs_ends_it_once_checks_run_short()
+-> Result<(), Box<dyn std::error::Error>> {
+    let a = |count| "a".repeat(count);
+    for (text, line_width, lengths) in [
+        (
+            format!("a{}{}\u{AD}{}", "\u{A0}".repeat(1008), a(40), a(19)),
+            212.0,
+            vec![1009, 41, 19],
+        ),
+        (
+            format!("{}\u{A0}{}\u{AD}{}", a(307), a(30), a(12)),
+            171.0,
+            vec![34, 34, 34, 34, 34, 34, 34, 34, 34, 33, 12],
+        ),
+    ] {
+        let fonts = [
+            TestFont::new(&[("a\u{A0}", 600), ("", 500), ("\u{2010}", 1000)])
+                .table(*b"GSUB", backtracking(1, 1, 2))
+                .instance()?,
+        ];
+        let groups = laid_out(&text, &one_run(&text), &fonts, &width(line_width))?;
+        let line_lengths: Vec<u32> = line_ranges(&groups)
+            .iter()
+            .map(|&(_, length)| length)
+            .collect();
+        assert_eq!(line_lengths, lengths);
+    }
+    Ok(())
+}
+
+#[test]
+fn the_lines_of_a_long_word_leave_checks_for_the_line_that_reaches_its_soft_hyphen()
+-> Result<(), Box<dyn std::error::Error>> {
+    let a = |count| "a".repeat(count);
+    for (text, line_width, lengths) in [
+        (
+            format!("{}\u{A0}{}\u{AD}a\u{A0}{}", a(316), a(32), a(10)),
+            176.0,
+            [vec![35; 10], vec![12]].concat(),
+        ),
+        (
+            format!("{}\u{A0}{}\u{AD}{}", a(477), a(30), a(12)),
+            171.0,
+            [vec![34; 14], vec![33, 12]].concat(),
+        ),
+    ] {
+        let fonts = [
+            TestFont::new(&[("a\u{A0}", 600), ("", 500), ("\u{2010}", 1000)])
+                .table(*b"GSUB", backtracking(1, 1, 2))
+                .instance()?,
+        ];
+        let groups = laid_out(&text, &one_run(&text), &fonts, &width(line_width))?;
+        let line_lengths: Vec<u32> = line_ranges(&groups)
+            .iter()
+            .map(|&(_, length)| length)
+            .collect();
+        assert_eq!(line_lengths, lengths);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_line_ends_after_the_last_of_many_no_break_spaces_in_a_row()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = format!(
+        "{}{}{}",
+        "a".repeat(62),
+        "\u{A0}".repeat(2000),
+        "a".repeat(40)
+    );
+    let fonts = [
+        TestFont::new(&[("a\u{A0}", 600), ("", 500), ("\u{2010}", 1000)])
+            .table(*b"GSUB", backtracking(1, 1, 2))
+            .instance()?,
+    ];
+    let groups = laid_out(&text, &one_run(&text), &fonts, &width(176.0))?;
+    let line_lengths: Vec<u32> = line_ranges(&groups)
+        .iter()
+        .map(|&(_, length)| length)
+        .collect();
+    assert_eq!(line_lengths, [35, 2027, 35, 5]);
+    Ok(())
+}
+
+#[test]
+fn a_no_break_space_that_ends_the_text_after_a_soft_hyphen_hangs_on_its_line()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = "aa\u{AD}\u{A0}";
+    let fonts = [TestFont::new(&[("a", 500), ("\u{A0}", 200), ("\u{2010}", 500)]).instance()?];
+    let groups = laid_out(text, &one_run(text), &fonts, &width(12.0))?;
+    assert_eq!(line_ranges(&groups), [(0, 4)]);
+    Ok(())
+}
+
+#[test]
+fn a_break_before_a_tab_right_after_a_no_break_space_ends_the_line_past_a_soft_hyphen()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = "aa\u{AD}\u{A0}\tb";
+    let fonts = [TestFont::new(&[("ab", 500), ("\u{A0}", 200), ("\u{2010}", 500)]).instance()?];
+    let groups = laid_out(text, &one_run(text), &fonts, &width(12.0))?;
+    assert_eq!(line_ranges(&groups)[0], (0, 4));
+    Ok(())
+}
+
+#[test]
+fn a_line_that_fits_to_its_mandatory_end_holds_the_no_break_spaces_before_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = format!("a{} \u{A0}", "\u{2007}\u{2060}\u{A0}".repeat(17));
+    let fonts =
+        [TestFont::new(&[("a\u{2007}", 500), ("\u{A0} ", 200), ("\u{2060}", 0)]).instance()?];
+    let groups = laid_out(&text, &one_run(&text), &fonts, &width(6.0))?;
+    assert_eq!(line_ranges(&groups), [(0, 54)]);
+    Ok(())
+}
+
+#[test]
+fn no_break_spaces_whose_lines_hold_the_same_content_count_as_one_check()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = format!("a\u{AD}{}b", "\u{2007}\u{A0}".repeat(95));
+    let fonts = [TestFont::new(&[("ab\u{2007}\u{2010}", 500), ("\u{A0}", 200)]).instance()?];
+    let groups = laid_out(&text, &one_run(&text), &fonts, &width(6.0))?;
+    assert_eq!(line_ranges(&groups)[0], (0, 2));
+    Ok(())
+}
+
+#[test]
+fn a_soft_hyphen_line_that_kerning_narrows_is_checked_after_a_shorter_line_that_does_not_fit()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = format!(
+        "a\u{A0}{}\u{A0}xaa\u{AD}y{}",
+        "a".repeat(18),
+        "a".repeat(10)
+    );
+    let fonts = [TestFont::new(&[
+        ("a\u{A0}", 600),
+        ("", 500),
+        ("x", 50),
+        ("y", 500),
+        ("\u{2010}", 100),
+    ])
+    .table(*b"GSUB", backtracking(1, 1, 2))
+    .table(*b"GPOS", kernings(2, &[(3, -1800), (4, 1000)]))
+    .instance()?];
+    let groups = laid_out(&text, &one_run(&text), &fonts, &width(100.5))?;
+    assert_eq!(line_ranges(&groups)[0], (0, 25));
+    Ok(())
+}
+
+#[test]
+fn a_no_break_space_too_wide_with_its_own_glyphs_leaves_the_check_of_a_later_break()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = format!("a\u{A0}{}\u{A0}xa-y{}", "a".repeat(18), "a".repeat(10));
+    let fonts = [TestFont::new(&[
+        ("a\u{A0}-", 600),
+        ("", 500),
+        ("x", 50),
+        ("y", 500),
+        ("\u{2010}", 100),
+    ])
+    .table(*b"GSUB", backtracking(1, 1, 2))
+    .table(*b"GPOS", kernings(2, &[(3, -1800), (4, 1000)]))
+    .instance()?];
+    let groups = laid_out(&text, &one_run(&text), &fonts, &width(100.0))?;
+    assert_eq!(line_ranges(&groups)[0], (0, 24));
+    Ok(())
+}
+
+#[test]
+fn no_break_spaces_too_wide_in_a_row_leave_the_check_of_the_mandatory_end()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = format!("a{}c", "b\u{A0}".repeat(16));
+    let fonts = [TestFont::new(&[("a", 500), ("b\u{A0}", 10), ("c", 10)])
+        .table(*b"GPOS", kerning(2, 3, -350))
+        .instance()?];
+    let groups = laid_out(&text, &one_run(&text), &fonts, &width(4.9))?;
+    assert_eq!(line_ranges(&groups), [(0, 34)]);
+    Ok(())
+}
+
+#[test]
+fn no_break_spaces_that_fit_by_estimate_leave_the_check_of_a_soft_hyphen()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = format!(
+        "{}{}aaaaa\u{AD}a\u{A0}{}",
+        "a".repeat(20),
+        "a\u{A0}".repeat(15),
+        "a".repeat(20)
+    );
+    let fonts = [
+        TestFont::new(&[("a\u{A0}", 500), ("", 600), ("\u{2010}", 1000)])
+            .table(*b"GSUB", backtracking(1, 1, 2))
+            .instance()?,
+    ];
+    for line_width in [337.0, 338.0] {
+        let groups = laid_out(&text, &one_run(&text), &fonts, &width(line_width))?;
+        assert_eq!(line_ranges(&groups)[0], (0, 57));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_soft_hyphen_line_that_only_its_own_glyphs_fit_leaves_the_checks_of_later_ends()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = format!("{}\u{AD}a\u{AD}a aaa", "a".repeat(16));
+    let fonts = [
+        TestFont::new(&[("a\u{A0} ", 600), ("", 500), ("\u{2010}", 1000)])
+            .table(*b"GSUB", backtracking(1, 1, 2))
+            .instance()?,
+    ];
+    let groups = laid_out(&text, &one_run(&text), &fonts, &width(91.0))?;
+    assert_eq!(line_ranges(&groups), [(0, 21), (21, 3)]);
+    Ok(())
+}
+
+#[test]
+fn a_no_break_space_end_is_checked_when_the_text_after_it_changes_its_shaping()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = "b\u{A0}a\u{A0} b";
+    let fonts = [TestFont::new(&[("ab", 500), ("\u{A0} ", 250), ("x", 900)])
+        .table(*b"GSUB", contextual(1, 2, 3))
+        .instance()?];
+    let groups = laid_out(text, &one_run(text), &fonts, &width(13.0))?;
+    assert_eq!(line_ranges(&groups), [(0, 4), (4, 2)]);
+    Ok(())
+}
+
+#[test]
+fn the_tab_after_a_no_break_space_that_ends_a_line_is_checked_once()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = format!("{}\u{AD}\u{A0}\t..{}", "a".repeat(2059), "a".repeat(100));
+    let fonts = [
+        TestFont::new(&[("a\u{A0}", 6), ("", 5), ("\u{2010}", 1000), (".", 500)])
+            .table(*b"GSUB", backtracking(1, 1, 2))
+            .instance()?,
+    ];
+    let groups = laid_out(&text, &one_run(&text), &fonts, &width(56.0))?;
+    assert_eq!(line_ranges(&groups)[1], (1119, 943));
+    Ok(())
+}
+
+#[test]
+fn a_line_ends_after_a_no_break_space_before_a_tab_that_fits()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500), ("i\u{A0}", 200), (".", 300)]).instance()?];
+    for text in ["a\u{A0}i\u{A0}\t.a", "a\u{A0}i\u{A0}\u{200E}\t.a"] {
+        let groups = laid_out(text, &one_run(text), &fonts, &width(28.0))?;
+        assert_eq!(line_ranges(&groups)[0], (0, 4));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_no_break_space_whose_line_holds_less_than_the_next_break_is_checked()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = "a\u{A0}a\u{AD}\u{2007}\u{A0}\u{2060} b";
+    let fonts = [TestFont::new(&[
+        ("ab\u{2007}\u{2010}", 500),
+        ("\u{A0} ", 200),
+        ("\u{2060}", 0),
+    ])
+    .instance()?];
+    let groups = laid_out(text, &one_run(text), &fonts, &width(13.0))?;
+    assert_eq!(line_ranges(&groups)[0], (0, 4));
+    Ok(())
+}
+
+#[test]
+fn a_soft_hyphen_line_that_kerning_turns_backward_is_checked_with_its_hyphen()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = format!("xy{}\u{AD}{}", "a".repeat(20), "a".repeat(10));
+    let fonts = [TestFont::new(&[
+        ("a", 50),
+        ("", 60),
+        ("\u{2010}", 100),
+        ("x", 100),
+        ("y", 100),
+    ])
+    .table(*b"GSUB", backtracking(1, 1, 2))
+    .table(*b"GPOS", kerning(4, 5, -1700))
+    .instance()?];
+    let groups = laid_out(&text, &one_run(&text), &fonts, &width(2.1))?;
+    let line_lengths: Vec<u32> = line_ranges(&groups)
+        .iter()
+        .map(|&(_, length)| length)
+        .collect();
+    assert_eq!(line_lengths, [23, 3, 3, 3, 1]);
+    let text = format!("xy{}\u{A0}a\u{AD}{}", "a".repeat(18), "a".repeat(10));
+    let fonts = [TestFont::new(&[
+        ("a\u{A0}", 50),
+        ("", 60),
+        ("\u{2010}", 100),
+        ("x", 100),
+        ("y", 100),
+    ])
+    .table(*b"GSUB", backtracking(1, 1, 2))
+    .table(*b"GPOS", kerning(4, 5, -1700))
+    .instance()?];
+    let groups = laid_out(&text, &one_run(&text), &fonts, &width(2.1))?;
+    assert_eq!(line_ranges(&groups)[0], (0, 23));
+    Ok(())
+}
+
+#[test]
+fn a_soft_hyphen_after_the_word_that_breaks_leaves_its_spaces_hanging()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = "a b\u{AD}bbb";
+    let fonts = [
+        TestFont::new(&[("a", 500), (" ", 200), ("b", 300), ("\u{2010}", 500)])
+            .table(*b"GPOS", kerning(2, 3, -700))
+            .instance()?,
+    ];
+    let groups = laid_out(text, &one_run(text), &fonts, &width(4.0))?;
+    assert_eq!(line_ranges(&groups)[0], (0, 2));
     Ok(())
 }
 
