@@ -1039,7 +1039,13 @@ fn a_glyph_whose_image_core_text_cannot_draw_takes_the_ink_of_its_outline() -> R
 #[test]
 fn a_tag_sets_in_the_regular_text_font_after_the_formula() -> Result<(), String> {
     let fonts = fonts()?;
-    for (tex, glyphs, source) in [("x \\tag{1}", 3, 2..9), ("x \\tag*{1}", 1, 2..10)] {
+    let cases = [
+        ("x \\tag{1}", 3, 2..9),
+        ("x \\tag{ 1 }", 3, 2..11),
+        ("x \\tag*{1}", 1, 2..10),
+        ("\\int_0^1 x \\tag{1}", 3, 11..18),
+    ];
+    for (tex, glyphs, source) in cases {
         let formula = Formula::parse(tex, Mode::Display).map_err(|error| error.to_string())?;
         let layout = fonts
             .lay_out(&formula, POINT_SIZE)
@@ -1050,7 +1056,12 @@ fn a_tag_sets_in_the_regular_text_font_after_the_formula() -> Result<(), String>
             .iter()
             .all(|glyph| glyph.font == GlyphFont::Text(0) && glyph.source == source);
         let follows = layout.pieces.first().map(|piece| piece.glyphs.end);
-        let shifted = 1200.0_f32.max(layout.depth + tag.height + 100.0);
+        let reach = layout.depth + tag.height;
+        let shifted = if reach <= 1200.0 {
+            1200.0
+        } else {
+            reach + 100.0
+        };
         if set.len() != glyphs
             || !regular
             || follows != Some(tag.glyphs.start)

@@ -513,8 +513,9 @@ pub struct InlineFormula<'a> {
 /// The formula's tag lies in its piece at the right edge of the line's box, beside the formula or
 /// below it, as [`FormulaTag`] describes. A closed formula with a tag beside it moves left by half
 /// the tag when the room beside it is less than four times the tag's width, as TeX's `\eqno`
-/// moves it. An open formula in a right-to-left paragraph ends before the tag and its separation.
-/// On a line of infinite width, the tag follows the formula at twice its separation.
+/// moves it. An open formula in a right-to-left paragraph ends before a tag beside it and the
+/// tag's separation. On a line of infinite width, the tag follows the formula at twice its
+/// separation.
 #[derive(Clone, Debug)]
 pub struct DisplayFormula<'a> {
     /// Whether the formula's closing delimiter has arrived.
@@ -4978,7 +4979,7 @@ impl Typesetter {
                 }
                 edges = (
                     edges.0.min(left + tag_left),
-                    edges.1.max(left + tag_left + f64::from(tag.width)),
+                    edges.1.max(left + tag_left + f64::from(tag.width.max(0.0))),
                 );
                 extent = (
                     extent.0.max(tag.height - baseline),
@@ -7558,23 +7559,25 @@ struct TagPlacement {
 }
 
 /// Places a display formula of `width` and its `tag` on a line whose box has the width and
-/// aligns in the direction that `line` gives, centering the formula when it is `closed`, as
-/// amsmath's `\calc@shift@gather` and `\place@tag@gather` do in version 2.18f.
+/// aligns in the direction that `line` gives, centering the formula when it is `closed`, as TeX
+/// places the `\eqno` that amsmath 2.18f makes of an equation's tag, in sections 1199 to 1205 of
+/// TeX: The Program.
 ///
 /// The tag sits at the right edge of the line's box. It stays on the formula's baseline when the
 /// line holds the formula, the tag and twice the tag's separation, and moves below otherwise. A
-/// closed formula is centered in the line's box, or in the room left of the tag when that room is
-/// less than four times the tag's width, as TeX's `\eqno` shifts it. An open formula starts at
-/// the start edge, beside the tag in a right-to-left line. A formula wider than the line starts
-/// at its left edge. On a line of infinite width, the formula starts at the left edge and the tag
-/// follows at twice the separation, so a line as wide as their extent holds both.
+/// tag whose advance is negative takes no room. A closed formula is centered in the line's box,
+/// or in the room left of a tag beside it when that room is less than four times the tag's width.
+/// An open formula starts at the start edge, which in a right-to-left line lies before a tag
+/// beside it. A formula wider than the line starts at its left edge. On a line of infinite width,
+/// the formula starts at the left edge and the tag follows at twice the separation, so a line as
+/// wide as their extent holds both.
 fn place_tag(
     tag: &FormulaTag,
     width: f64,
     (line_width, direction): (f64, WritingDirection),
     closed: bool,
 ) -> TagPlacement {
-    let tag_width = f64::from(tag.width);
+    let tag_width = f64::from(tag.width).max(0.0);
     let separation = f64::from(tag.separation);
     if !line_width.is_finite() {
         return TagPlacement {
@@ -7609,7 +7612,8 @@ fn place_tag(
 
 /// Returns whether the box, the glyphs, the rules and the tag of `layout` hold only finite
 /// positions, advances and sizes, no rule has a negative width or height, and the tag's glyphs
-/// and rules end those of the layout.
+/// and rules end those of the layout. The tag's depth cannot lie above its height, and its
+/// separation and shifted baseline cannot be negative.
 fn layout_is_valid(layout: &FormulaLayout) -> bool {
     [layout.width, layout.height, layout.depth]
         .iter()
@@ -7628,6 +7632,9 @@ fn layout_is_valid(layout: &FormulaLayout) -> bool {
                 ]
                 .iter()
                 .all(|value| value.is_finite())
+                && tag.depth >= -tag.height
+                && tag.separation >= 0.0
+                && tag.shifted_baseline >= 0.0
         })
         && layout.glyphs.iter().all(|glyph| {
             [glyph.x, glyph.y, glyph.advance]

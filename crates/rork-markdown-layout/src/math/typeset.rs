@@ -22,8 +22,8 @@ use rork_markdown_math::{
 use self::stretch::Fit;
 use super::boxes::{MathBox, PlacedGlyph};
 use super::{
-    Error, FormulaLayout, FormulaPiece, FormulaTag, GlyphFont, MathFont, MathGlyph, MathSize,
-    TextFonts, narrow,
+    Error, FormulaLayout, FormulaPiece, FormulaTag, GlyphFont, MathFont, MathGlyph, MathRule,
+    MathSize, TextFonts, narrow,
 };
 use crate::analysis::{Analysis, Analyzer};
 use crate::display_list::{LineGroupContents, WritingDirection};
@@ -46,16 +46,17 @@ const DISPLAY_OPERATOR_GROWTH: f64 = 1.25;
 /// work of one formula that `docs/Math.md` sets for layout.
 const MAX_ITEMS: usize = 65_536;
 
-/// The least space between a display formula and its tag in ems, which is amsmath's `\mintagsep`,
+/// The separation between a display formula and its tag in ems, which is amsmath's `\mintagsep`,
 /// half the quad of TeX's math symbol font.
 const TAG_SEPARATION: f64 = 0.5;
 
 /// The `\baselineskip` of LaTeX's `\normalbaselines` in ems, 12 points at the size of 10 points,
-/// which sets the line that amsmath moves a tag to.
+/// which sets the line that TeX moves an `\eqno` to.
 const BASELINE_SKIP: f64 = 1.2;
 
 /// The `\lineskip` of LaTeX's `\normalbaselines` in ems, 1 point at the size of 10 points, which
-/// separates a tag that moves below a deep formula from it.
+/// separates a tag below a formula from it when the formula's depth and the tag's height pass the
+/// `\baselineskip`.
 const LINE_SKIP: f64 = 0.1;
 
 /// The ISO 15924 code of mathematical notation, which HarfRust shapes with the font's `math`
@@ -105,28 +106,10 @@ pub(super) fn typeset<'a>(
     let width = narrow(formula_box.width);
     let height = narrow(formula_box.height);
     let depth = narrow(formula_box.depth);
-    let em = typesetter.points(MathSize::Text);
-    let shifted_baseline = tag_box.as_ref().map_or(0.0, |tag| {
-        (BASELINE_SKIP * em).max(formula_box.depth + tag.height + LINE_SKIP * em)
-    });
+    let below = (formula_box.depth, typesetter.points(MathSize::Text));
     let pieces = parts.into_iter().map(BrokenPart::into_piece).collect();
     let (mut glyphs, mut rules) = formula_box.into_parts();
-    let tag = tag_box.map(|tag_box| {
-        let (width, height, depth) = (tag_box.width, tag_box.height, tag_box.depth);
-        let (tag_glyphs, tag_rules) = tag_box.into_parts();
-        let first = (glyphs.len(), rules.len());
-        glyphs.extend(tag_glyphs);
-        rules.extend(tag_rules);
-        FormulaTag {
-            glyphs: first.0..glyphs.len(),
-            rules: first.1..rules.len(),
-            width: narrow(width),
-            height: narrow(height),
-            depth: narrow(depth),
-            separation: narrow(TAG_SEPARATION * em),
-            shifted_baseline: narrow(shifted_baseline),
-        }
-    });
+    let tag = tag_box.map(|tag| append_tag(tag, (&mut glyphs, &mut rules), below));
     let layout = FormulaLayout {
         width,
         height,
@@ -170,6 +153,36 @@ pub(super) fn typeset<'a>(
         Ok(layout)
     } else {
         Err(Error::InvalidPointSize)
+    }
+}
+
+/// Appends the glyphs and rules of `tag`, the box of a display formula's tag, after the formula's
+/// `glyphs` and `rules`, and returns the tag. `below` gives the formula's depth and the em, which
+/// set the line that TeX's interline glue puts the tag on when it moves below the formula.
+fn append_tag(
+    tag: MathBox,
+    (glyphs, rules): (&mut Vec<MathGlyph>, &mut Vec<MathRule>),
+    (depth, em): (f64, f64),
+) -> FormulaTag {
+    let reach = depth + tag.height;
+    let shifted_baseline = if reach <= BASELINE_SKIP * em {
+        BASELINE_SKIP * em
+    } else {
+        reach + LINE_SKIP * em
+    };
+    let (width, height, depth) = (tag.width, tag.height, tag.depth);
+    let (tag_glyphs, tag_rules) = tag.into_parts();
+    let first = (glyphs.len(), rules.len());
+    glyphs.extend(tag_glyphs);
+    rules.extend(tag_rules);
+    FormulaTag {
+        glyphs: first.0..glyphs.len(),
+        rules: first.1..rules.len(),
+        width: narrow(width),
+        height: narrow(height),
+        depth: narrow(depth),
+        separation: narrow(TAG_SEPARATION * em),
+        shifted_baseline: narrow(shifted_baseline),
     }
 }
 

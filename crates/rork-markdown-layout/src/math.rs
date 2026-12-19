@@ -176,7 +176,7 @@ pub struct FormulaLayout {
     /// MathML writes for them, so a fraction's bar comes before the rules of its numerator.
     pub rules: Vec<MathRule>,
     /// The parts of the formula between the places where a line can break inside it, from left
-    /// to right, which together hold all of its glyphs and rules.
+    /// to right, which together hold all of its glyphs and rules but those of its tag.
     ///
     /// A line can break after a bin or rel atom at the top level of an inline formula, unless a
     /// rel atom follows or nothing does, as TeX inserts `\binoppenalty` and `\relpenalty` there.
@@ -188,7 +188,7 @@ pub struct FormulaLayout {
     /// overlap, even after a negative kern such as the one in `x+\kern-3em y` or `x=y\kern-1em`.
     /// A piece after the first starts at the leftmost of its boxes, glyphs and rules, and a
     /// piece's right edge is where its content ends, as a formula's width is. A display formula
-    /// has one piece. The pieces hold every glyph and rule but those of the tag.
+    /// has one piece.
     pub pieces: Vec<FormulaPiece>,
     /// The tag of a display formula, from `\tag` or `\tag*`, whose glyphs and rules follow those
     /// of the pieces.
@@ -199,7 +199,7 @@ pub struct FormulaLayout {
 ///
 /// The tag sits at the right edge of the line, on the formula's baseline when the line has room
 /// for it there and at [`shifted_baseline`](Self::shifted_baseline) below the formula otherwise,
-/// as amsmath 2.18f places the tag of an equation.
+/// as TeX places the `\eqno` that amsmath 2.18f makes of an equation's tag.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FormulaTag {
     /// The tag's glyphs among the formula's glyphs, after those of the pieces, with their x from
@@ -216,12 +216,12 @@ pub struct FormulaTag {
     pub depth: f32,
     /// The separation between the formula and its tag that amsmath's `\mintagsep` sets, half an
     /// em of the math font. The tag stays beside the formula only on a line that holds the
-    /// formula, the tag and twice this separation.
+    /// formula, the tag and twice this separation, the quad that TeX's `\eqno` asks for.
     pub separation: f32,
-    /// The y of the tag's baseline below the formula's when the tag moves below the formula,
-    /// which is one `\baselineskip` of 1.2 ems, or the formula's depth, the tag's height and a
-    /// `\lineskip` of 0.1 em when those reach further, as LaTeX's `\normalbaselines` set the line
-    /// that amsmath moves a tag to.
+    /// The y of the tag's baseline below the formula's when the tag moves below the formula. It is
+    /// one `\baselineskip` of 1.2 ems, or the formula's depth, the tag's height and a `\lineskip`
+    /// of 0.1 em when the depth and the height pass the `\baselineskip`, as TeX's interline glue
+    /// with LaTeX's `\normalbaselines` sets the line that TeX moves an `\eqno` to.
     pub shifted_baseline: f32,
 }
 
@@ -260,9 +260,11 @@ pub struct MathGlyph {
     pub font: GlyphFont,
     /// The size in points of the font's instance that draws the glyph.
     pub point_size: f32,
-    /// The x of the glyph's origin from the left edge of the formula's box.
+    /// The x of the glyph's origin from the left edge of the formula's box, or of the tag's box
+    /// for a glyph of the tag.
     pub x: f32,
-    /// The y of the glyph's origin below the formula's baseline, which is negative above it.
+    /// The y of the glyph's origin below the formula's baseline, or the tag's for a glyph of the
+    /// tag, which is negative above it.
     pub y: f32,
     /// How far the glyph moves the pen in its text, which a superscript or the italic correction
     /// after it can exceed.
@@ -313,9 +315,11 @@ pub struct TextFonts {
 /// which a renderer fills as a rectangle of the rule kind.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MathRule {
-    /// The x of the left edge from the left edge of the formula's box.
+    /// The x of the left edge from the left edge of the formula's box, or of the tag's box for a
+    /// rule of the tag.
     pub x: f32,
-    /// The y of the top edge below the formula's baseline, which is negative above it.
+    /// The y of the top edge below the formula's baseline, or the tag's for a rule of the tag,
+    /// which is negative above it.
     pub y: f32,
     /// The width, at least 0, which is the thickness of a vertical rule.
     pub width: f32,

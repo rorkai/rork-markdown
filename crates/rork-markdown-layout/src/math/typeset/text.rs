@@ -62,7 +62,9 @@ impl Typesetter<'_> {
     }
 
     /// Typesets the tag of a display formula as text in text style, in parentheses unless it comes
-    /// from `\tag*`, as amsmath sets `\tag` in `\normalfont`.
+    /// from `\tag*`, as amsmath sets `\tag` in `\normalfont`. Spaces at the edges of a tag in
+    /// parentheses drop out, as amsmath's `\tagform@` ignores them, and `\tag*` keeps its text as
+    /// it is.
     ///
     /// # Errors
     ///
@@ -73,11 +75,16 @@ impl Typesetter<'_> {
             variant: Variant::Normal,
         };
         let mut runs = Vec::with_capacity(tag.text.runs.len() + 2);
-        if tag.parenthesized {
-            runs.push(parenthesis("("));
-        }
         runs.extend(tag.text.runs.iter().cloned());
         if tag.parenthesized {
+            if let Some(TextRun::Characters { text, .. }) = runs.first_mut() {
+                *text = text.trim_start_matches(' ').to_owned();
+            }
+            if let Some(TextRun::Characters { text, .. }) = runs.last_mut() {
+                *text = text.trim_end_matches(' ').to_owned();
+            }
+            runs.retain(|run| !matches!(run, TextRun::Characters { text, .. } if text.is_empty()));
+            runs.insert(0, parenthesis("("));
             runs.push(parenthesis(")"));
         }
         let style = MathStyle {

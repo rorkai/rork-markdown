@@ -8831,9 +8831,15 @@ fn display_formulas_without_text_have_no_lines_and_others_must_match_their_text(
     let tagged = tagged_formula();
     let mut tag_in_piece = tagged.clone();
     let mut tag_rule_in_piece = tagged.clone();
-    if let (Some(glyphs), Some(rules)) = (&mut tag_in_piece.tag, &mut tag_rule_in_piece.tag) {
+    let mut inverted_tag = tagged.clone();
+    if let (Some(glyphs), Some(rules), Some(inverted)) = (
+        &mut tag_in_piece.tag,
+        &mut tag_rule_in_piece.tag,
+        &mut inverted_tag.tag,
+    ) {
         glyphs.glyphs = 3..5;
         rules.rules = 0..1;
+        inverted.depth = -8.0;
     }
     let run = |range: Range<u32>| StyleRun {
         range,
@@ -8855,6 +8861,13 @@ fn display_formulas_without_text_have_no_lines_and_others_must_match_their_text(
             "x+y",
             one_run("x+y"),
             &tag_rule_in_piece,
+            &[0; 5][..],
+            Err(Error::InvalidFormulas),
+        ),
+        (
+            "x+y",
+            one_run("x+y"),
+            &inverted_tag,
             &[0; 5][..],
             Err(Error::InvalidFormulas),
         ),
