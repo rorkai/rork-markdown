@@ -1647,6 +1647,58 @@ fn a_soft_hyphen_line_that_kerning_narrows_is_checked_after_a_shorter_line_that_
 }
 
 #[test]
+fn a_no_break_space_too_wide_with_its_own_glyphs_leaves_the_check_of_a_later_break()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = format!("a\u{A0}{}\u{A0}xa-y{}", "a".repeat(18), "a".repeat(10));
+    let fonts = [TestFont::new(&[
+        ("a\u{A0}-", 600),
+        ("", 500),
+        ("x", 50),
+        ("y", 500),
+        ("\u{2010}", 100),
+    ])
+    .table(*b"GSUB", backtracking(1, 1, 2))
+    .table(*b"GPOS", kernings(2, &[(3, -1800), (4, 1000)]))
+    .instance()?];
+    let groups = laid_out(&text, &one_run(&text), &fonts, &width(100.0))?;
+    assert_eq!(line_ranges(&groups)[0], (0, 24));
+    Ok(())
+}
+
+#[test]
+fn no_break_spaces_too_wide_in_a_row_leave_the_check_of_the_mandatory_end()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = format!("a{}c", "b\u{A0}".repeat(16));
+    let fonts = [TestFont::new(&[("a", 500), ("b\u{A0}", 10), ("c", 10)])
+        .table(*b"GPOS", kerning(2, 3, -350))
+        .instance()?];
+    let groups = laid_out(&text, &one_run(&text), &fonts, &width(4.9))?;
+    assert_eq!(line_ranges(&groups), [(0, 34)]);
+    Ok(())
+}
+
+#[test]
+fn no_break_spaces_that_fit_by_estimate_leave_the_check_of_a_soft_hyphen()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = format!(
+        "{}{}aaaaa\u{AD}a\u{A0}{}",
+        "a".repeat(20),
+        "a\u{A0}".repeat(15),
+        "a".repeat(20)
+    );
+    let fonts = [
+        TestFont::new(&[("a\u{A0}", 500), ("", 600), ("\u{2010}", 1000)])
+            .table(*b"GSUB", backtracking(1, 1, 2))
+            .instance()?,
+    ];
+    for line_width in [337.0, 338.0] {
+        let groups = laid_out(&text, &one_run(&text), &fonts, &width(line_width))?;
+        assert_eq!(line_ranges(&groups)[0], (0, 57));
+    }
+    Ok(())
+}
+
+#[test]
 fn a_line_ends_after_a_no_break_space_before_a_tab_that_fits()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [TestFont::new(&[("a", 500), ("i\u{A0}", 200), (".", 300)]).instance()?];
