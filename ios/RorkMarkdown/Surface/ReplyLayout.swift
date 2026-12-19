@@ -645,17 +645,15 @@ package final class ReplyLayout {
         var offset: CGFloat = 0
     }
 
-    /// The kind of a block's root, the level of a heading and the language of a code block, which
-    /// decide the block's padding, background and code card.
+    /// The kind of a block's root and the level of a heading, which decide the block's padding,
+    /// background and code card.
     private struct BlockKind: Equatable, Sendable {
         let root: RecordKind?
         let headingLevel: Int?
-        let codeLanguage: String?
 
         init(_ plan: LayoutUnits) {
             root = plan.rootKind
             headingLevel = plan.headingLevel
-            codeLanguage = plan.codeLanguage
         }
     }
 
@@ -1214,7 +1212,7 @@ package final class ReplyLayout {
                             height: padding.top + entry.height + padding.bottom
                         ),
                         contentWidth: max(width, entry.contentWidth),
-                        language: placedKind(of: entry).codeLanguage,
+                        language: entry.plan.codeLanguage,
                         style: placedStyle(of: entry).style
                     )
                 )
@@ -2019,6 +2017,9 @@ package final class ReplyLayout {
             isFirstScreen && !arrivedWithEstimates
             ? firstLayoutDeadline(from: clock.now) : clock.now
         var firstChange: Int? = isFirstScreen ? 0 : nil
+        if isFirstScreen {
+            restack(from: 0)
+        }
         var index = entries.partitioningIndex { $0.top + $0.height > visible.lowerBound }
         while index < entries.count {
             if let firstChange, firstChange < index {
@@ -2163,7 +2164,8 @@ package final class ReplyLayout {
     /// the visible area starts to where it ends.
     ///
     /// The block first moves to the place that the latest style and the kind of its latest
-    /// revision give it, because its new units take both. If nothing gets laid out, it moves back.
+    /// revision give it, because its new units take both. If nothing gets laid out, it moves back
+    /// to its earlier place.
     /// Inside the block, the new units take the places that their estimated units have now. If
     /// the visible area starts in units that are laid out, the new units follow them. Otherwise
     /// they replace the block's units, and the part of the block above them keeps its height as an
@@ -2182,10 +2184,12 @@ package final class ReplyLayout {
             return false
         }
         var hasNewUnits = false
+        let earlierStyle = placedStyle(of: entries[index])
+        let earlierKind = placedKind(of: entries[index])
         place(at: index, in: styleReference, as: BlockKind(entries[index].plan))
         defer {
             if !hasNewUnits {
-                place(at: index)
+                place(at: index, in: earlierStyle, as: earlierKind)
             }
         }
         let key = entries[index].key
