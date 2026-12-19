@@ -1139,7 +1139,8 @@ pub unsafe extern "C" fn rmd_display_list_closest_position(
 /// An offset inside a grapheme cluster or a formula means the start of the cluster or the formula,
 /// and an offset past the end of the text means its end. The offset after a character that ends a
 /// line, such as a line feed, has its caret only at the start of the next line, whatever its
-/// affinity. Whitespace that hangs at the end of a left-to-right line has its carets no further
+/// affinity. Whitespace that hangs at the end of a left-to-right line, and a tab that ends the
+/// line's content and that no other content follows in visual order, have their carets no further
 /// right than the end of the line's box, where the tail indent puts it, or than the width when a
 /// head indent puts the box past it. That limit never moves a caret back past the right edge of the
 /// line's content or of a formula on it. A display list without lines gives a rectangle of zeros.
@@ -1199,11 +1200,14 @@ pub unsafe extern "C" fn rmd_display_list_caret_rect(
 /// runs on to the width that the paragraph was laid out at, or to the left edge on a right-to-left
 /// line, unless that width is infinite. It does so in the rectangle at the line's end, or in a
 /// rectangle of its own when text that it leaves out or text in the other direction lies at the
-/// line's end. Unless that width is infinite, a selection that started on an earlier line also
-/// covers the line's indent, from the line's start back to the left edge, or on to that width on a
-/// right-to-left line. It does so in the rectangle at the line's start, or in a rectangle of its
-/// own when text that it leaves out, text in the other direction or text that a negative advance
-/// reverses lies at the line's start. An empty selection gives no rectangles.
+/// line's end. On a left-to-right line, a selection that goes on past the line's end, or holds a
+/// line feed, a carriage return or U+2029 there, runs on from the caret of the whitespace at the
+/// line's end, also across that whitespace where it reaches past the line's box, but not across
+/// other text that it leaves out. Unless that width is infinite, a selection that started on an
+/// earlier line also covers the line's indent, from the line's start back to the left edge, or on
+/// to that width on a right-to-left line. It does so in the rectangle at the line's start, or in a
+/// rectangle of its own when text that it leaves out, text in the other direction or text that a
+/// negative advance reverses lies at the line's start. An empty selection gives no rectangles.
 ///
 /// The call writes up to `capacity` rectangles to `out_rects` and sets `*out_count` to the number
 /// of rectangles that the selection has, which can exceed `capacity`. A caller whose array was
