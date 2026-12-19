@@ -697,7 +697,13 @@ fn mark_glyph(glyph: u16) -> Vec<u8> {
 
 /// Returns a `GDEF` table that gives `glyph` the glyph class `class`.
 fn glyph_class(glyph: u16, class: u16) -> Vec<u8> {
-    bytes(&[
+    glyph_classes(glyph, &[class])
+}
+
+/// Returns a `GDEF` table that gives the glyphs from `first` on the glyph classes `classes`, in
+/// order.
+fn glyph_classes(first: u16, classes: &[u16]) -> Vec<u8> {
+    let mut table = bytes(&[
         &1_u16.to_be_bytes(),
         &0_u16.to_be_bytes(),
         &12_u16.to_be_bytes(),
@@ -705,10 +711,13 @@ fn glyph_class(glyph: u16, class: u16) -> Vec<u8> {
         &0_u16.to_be_bytes(),
         &0_u16.to_be_bytes(),
         &1_u16.to_be_bytes(),
-        &glyph.to_be_bytes(),
-        &1_u16.to_be_bytes(),
-        &class.to_be_bytes(),
-    ])
+        &first.to_be_bytes(),
+        &u16::try_from(classes.len()).unwrap_or(0).to_be_bytes(),
+    ]);
+    for class in classes {
+        table.extend(class.to_be_bytes());
+    }
+    table
 }
 
 /// Returns a `morx` table without chains, so that shaping treats the font as one with a `morx`
@@ -2195,6 +2204,35 @@ fn marks_that_the_font_does_not_attach_stack_on_their_base_by_their_combining_cl
         stacked(&spacing, "x\u{302}")?,
         (8.0, vec![0.0, 5.0], vec![])
     );
+    let slanted = [FontInstance {
+        matrix: FontMatrix {
+            c: 0.25,
+            ..FontMatrix::IDENTITY
+        },
+        ..font(0).instance()?
+    }];
+    assert_eq!(
+        stacked(&slanted, "x\u{301}\u{301}")?,
+        (5.0, vec![0.0, 3.0, 3.0], vec![0.0, -1.0, -3.875])
+    );
+    let missing = [font(0).outline(0, (0, 500), (0, 2000)).instance()?];
+    assert_eq!(
+        stacked(&missing, "x\u{315}\u{301}")?,
+        (5.0, vec![0.0, 4.5, 0.0], vec![0.0, -0.62, -5.62])
+    );
+    let decomposed = [TestFont::new(&[
+        ("A", 500),
+        ("\u{C1}", 500),
+        ("\u{1EA0}", 500),
+        ("\u{301}\u{308}", 300),
+        ("\u{323}", 0),
+        ("\u{344}", 0),
+    ])
+    .table(*b"GDEF", glyph_classes(1, &[1, 1, 1, 1, 3, 3]))
+    .instance()?];
+    assert_eq!(stacked(&decomposed, "\u{C1}\u{323}")?.0, 5.0);
+    assert_eq!(stacked(&decomposed, "A\u{344}")?.0, 5.0);
+    assert_eq!(stacked(&decomposed, "A\u{308}")?.0, 8.0);
     Ok(())
 }
 

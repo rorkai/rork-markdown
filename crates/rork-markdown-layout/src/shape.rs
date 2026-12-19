@@ -248,17 +248,20 @@ pub struct FeatureSetting {
 /// measures it, so a slanted mark can move further than its outline needs.
 ///
 /// Shaping cannot see which glyphs the font's `GPOS` or `kerx` table attaches, so it takes a mark
-/// that one of them moves to be attached, and a mark attached exactly where it would sit unattached
-/// keeps its place scaled by a. It also measures each attached mark from its base, where Core Text
-/// measures a mark attached to an unattached mark from that mark. Shaping centers the slanted ink
-/// of a mark that neither table attaches where its upright ink would center, as Core Text draws the
-/// marks of Bodoni 72 and Helvetica Neue, which have neither table. In 3,635 cases of `b` and a
-/// mark in 281 system fonts at 17 points, the layout puts every glyph where Core Text does in 3,446
-/// with a c of 0.25 and in as many with a c of −0.25, against 609 without this centering (macOS
-/// 27.0.1, 2026-12-19). In one more case Core Text places slanted glyphs where shaping does not, as
-/// the checks record. In a font that joins letters through cursive attachment, such as Noto
-/// Nastaliq Urdu, it scales every distance within a joined word by a + c, where shaping scales only
-/// what `GPOS` changes.
+/// that one of them moves to be attached. A mark that one of them attaches exactly where it would
+/// sit unattached counts as unattached and moves as such a mark does, where Core Text keeps it in
+/// place. Of 166,495 attachments of a mark from U+0300 to U+036F to a Latin, Greek or Cyrillic
+/// letter or a digit in 180 system fonts with a `GPOS` table, 90 are such, all in STIX Two Text and
+/// STIX Two Text Italic (macOS 27.0.1, 2026-12-19). It also measures each attached mark from its
+/// base, where Core Text measures a mark attached to an unattached mark from that mark. Shaping
+/// centers the slanted ink of a mark that neither table attaches where its upright ink would
+/// center, as Core Text draws the marks of Bodoni 72 and Helvetica Neue, which have neither table.
+/// In 3,635 cases of `b` and a mark in 281 system fonts at 17 points, the layout puts every glyph
+/// where Core Text does, under the run's text matrix, in 3,603 with a c of 0.25 and in as many with
+/// a c of −0.25, against 767 without this centering (macOS 27.0.1, 2026-12-19). In one more case
+/// Core Text places slanted glyphs where shaping does not, as the checks record. In a font that
+/// joins letters through cursive attachment, such as Noto Nastaliq Urdu, it scales every distance
+/// within a joined word by a + c, where shaping scales only what `GPOS` changes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FontMatrix {
     /// The factor that x contributes to the new x.
@@ -1432,12 +1435,11 @@ impl ClusterSources {
         }
     }
 
-    /// Returns the glyph that the font maps the character at `owner` to, or 0, where `owner` is
-    /// the first index of a key that [`ClusterSources::character`] gives.
-    fn mapped_glyph(&self, owner: usize) -> u32 {
-        self.characters
-            .get(owner)
-            .map_or(0, |character| character.glyph)
+    /// Returns the character at `owner`, the first index of a key that
+    /// [`ClusterSources::character`] gives, with the glyph that the font maps it to, or 0.
+    fn owner(&self, owner: usize) -> Option<(char, u32)> {
+        let owner = self.characters.get(owner)?;
+        Some((owner.character, owner.glyph))
     }
 }
 
@@ -1777,7 +1779,8 @@ const MOVES_UNATTACHED_MARKS: [Script; 13] = [
 /// advance. Over a base without ink, such as a space, the first mark centers but stays on the
 /// baseline, and the marks after it stack on its ink. A cluster that starts with a mark or with a
 /// character that shaping hides keeps its marks where shaping put them, apart from those that
-/// [`stack_leading_marks`] stacks after a mark that starts a line.
+/// [`stack_leading_marks`] stacks after a mark that starts a line. So does a cluster that holds
+/// glyph 0, which stands for a character that the font lacks, as [`place_leading_mark`] leaves it.
 ///
 /// A mark counts as attached when the font has a `GPOS` or a `kerx` table and shaping gave the
 /// mark's glyph an offset, and Core Text then leaves every mark of the cluster where the font puts
@@ -1785,11 +1788,12 @@ const MOVES_UNATTACHED_MARKS: [Script; 13] = [
 /// 16th of an em from its base in a font without either table. The stack stops at a mark of a
 /// class that the layout does not place, at a mark with an advance, and at a mark whose glyph the
 /// font's `GDEF` table classes as a base and gives no advance, as STIX Two Math and Verdana do
-/// with their combining marks. In a font without either table, Core Text draws a mark whose glyph
-/// `GDEF` classes as a base with the glyph's advance, as Georgia draws its combining grave. That
-/// glyph is the one that the font maps the mark to, so U+0344 takes no advance in Georgia, which
-/// classes its glyph for U+0344 as no base, though shaping draws it as the glyphs of U+0308 and
-/// U+0301.
+/// with their combining marks. In a font without either table, Core Text draws a mark whose glyph `GDEF` classes as
+/// a base with the glyph's advance, as Georgia draws its combining grave. That glyph is the one
+/// that the font maps the mark to, so U+0344 takes no advance in Georgia, which classes its glyph
+/// for U+0344 as no base, though shaping draws it as the glyphs of U+0308 and U+0301. The acute
+/// that shaping takes from the decomposition of Á before U+0323 takes none either, because Core
+/// Text draws it as part of the letter.
 ///
 /// In 3,635 cases of `b` and a mark in 281 system fonts, the layout puts every glyph where Core
 /// Text does in 3,603, against 1,006 without these moves. In 7,591 cases of `b` or `x` and two
@@ -1825,7 +1829,8 @@ fn place_unattached_marks(
                 .chars()
                 .next()
                 .is_some_and(|first| !is_mark(first) && !shaping_hides(first));
-        if base && source.chars().any(may_stand_for_mark) {
+        let missing = glyphs[start..end].iter().any(|glyph| glyph.id == 0);
+        if base && !missing && source.chars().any(may_stand_for_mark) {
             let cluster = &mut glyphs[start..end];
             let ids = cluster.iter().map(|glyph| u32::from(glyph.id));
             sources.read(&instance.font, (source, from), ids, None);
@@ -1886,7 +1891,7 @@ fn stack_leading_marks(
     };
     let pens = pens(cluster, 0.0);
     let base = base.moved(
-        marks.origin(pens[index], &cluster[index]),
+        pens[index] + f64::from(cluster[index].x_offset),
         cluster[index].y_offset,
     );
     let unstacked: f64 = (0..cluster.len())
@@ -2016,13 +2021,6 @@ impl<'a> MarkFont<'a> {
         Ink::of(self.instance, glyph, self.scale)
     }
 
-    /// Returns where Core Text draws the origin of `glyph` along the baseline, whose pen is at
-    /// `pen`, which is right of where its offsets put it by the slant of its height.
-    fn origin(&self, pen: f64, glyph: &ShapedGlyph) -> f64 {
-        f64::from(self.instance.matrix.c)
-            .mul_add(f64::from(glyph.y_offset), pen + f64::from(glyph.x_offset))
-    }
-
     /// Returns whether the font's `GDEF` table classes `glyph` as a base.
     fn is_base(&self, glyph: u16) -> bool {
         self.classes
@@ -2053,8 +2051,11 @@ impl<'a> MarkFont<'a> {
     fn stack(&self, span: (f64, f64), base: Option<Ink>) -> MarkStack {
         let heights = *self.heights.get_or_init(|| {
             let font = &self.instance.font;
-            let height = self.scale * f64::from(self.instance.matrix.d);
-            (font.x_height() * height, font.cap_height() * height)
+            let d = f64::from(self.instance.matrix.d);
+            (
+                d * font.x_height() * self.scale,
+                d * font.cap_height() * self.scale,
+            )
         });
         let ink = base.unwrap_or(Ink {
             left: span.0,
@@ -2069,7 +2070,6 @@ impl<'a> MarkFont<'a> {
             bottom: ink.bottom,
             empty: base.is_none(),
             heights,
-            slant: f64::from(self.instance.matrix.c),
         }
     }
 
@@ -2100,8 +2100,11 @@ impl<'a> MarkFont<'a> {
         }
         later.sort_unstable_by_key(|&(key, ..)| key);
         if !self.attaches {
-            for &((owner, _), slot, character) in &later {
-                let drawn = u16::try_from(sources.mapped_glyph(owner))
+            for &((owner, _), slot, _) in &later {
+                let Some((character, glyph)) = sources.owner(owner) else {
+                    continue;
+                };
+                let drawn = u16::try_from(glyph)
                     .ok()
                     .filter(|&glyph| glyph != 0)
                     .unwrap_or(cluster[slot].id);
@@ -2113,7 +2116,7 @@ impl<'a> MarkFont<'a> {
             }
         }
         let pens = pens(cluster, pen);
-        let origin = self.origin(pen, &first);
+        let origin = pen + f64::from(first.x_offset);
         let base = self
             .ink(first.id)
             .map(|ink| ink.moved(origin, first.y_offset));
@@ -2204,8 +2207,6 @@ struct MarkStack {
     empty: bool,
     /// The x-height and the cap height of the font in points.
     heights: (f64, f64),
-    /// The `c` of the font's matrix.
-    slant: f64,
 }
 
 impl MarkStack {
@@ -2221,8 +2222,7 @@ impl MarkStack {
     /// end of the ink at the right end of the base's ink, above the ink so far by the gap or
     /// touching it. An overlay centers its ink over the box and at half the cap height, and the
     /// marks after it stack on its ink too. An enclosing mark centers its ink on the base's ink.
-    /// Under a slanted matrix, the slanted ink is what centers, and the offset along the baseline
-    /// leaves out the slant of the mark's height.
+    /// Under a slanted matrix, the slanted ink is what centers.
     fn place(&mut self, ink: Ink, placement: MarkPlacement, pen: f64) -> (f64, f64) {
         let (x_height, cap_height) = self.heights;
         let gap = if self.top >= cap_height {
@@ -2270,7 +2270,7 @@ impl MarkStack {
             }
             MarkPlacement::Enclosing => self.base.center() - ink.center(),
         };
-        (self.slant.mul_add(-y, x) - pen, y)
+        (x - pen, y)
     }
 }
 
@@ -2946,7 +2946,7 @@ fn is_visible(font: &Font, character: char) -> bool {
 /// shaping draws for U+0340. That grave accent keeps its offset when the glyph of the mark moves
 /// right to keep its ink in the line, so it is at 9.78 points under a font matrix whose `c` is
 /// -0.25, as in Core Text. In Helvetica Neue Medium the acute accent stacks, and U+0340, U+0301 and
-/// `a` draw it at 0.5 points, near the 1.0 of Core Text, as do U+0340, U+034F, U+0301 and `a`.
+/// `a` draw it at 0.99 points, where Core Text draws it. So do U+0340, U+034F, U+0301 and `a`.
 /// Times New Roman gives the decomposition no advance, and the acute accent of U+0340, U+0301 and
 /// `a` keeps its offset to 3.5 points, near the 3.3 of Core Text.
 ///
@@ -3256,8 +3256,8 @@ fn composes(source: &str, hidden: usize) -> bool {
 /// the spacing mark U+0F7F after it too (macOS 27.0.1, 2026-12-18). Cochin's `hmtx` table gives
 /// the cedilla an advance, so U+0323, U+0327 and `g` keep the order of shaping, with the cedilla
 /// first. Cochin has a `morx` table, so both marks have no advance, as [`set_mark_advances`] gives
-/// them, and both draw at 4.96 points, where Core Text draws the cedilla at 0.48 (macOS 27.0.1,
-/// 2026-12-19).
+/// them. [`stack_leading_marks`] then puts the cedilla below the dot at 0.48 points, where Core
+/// Text draws it (macOS 27.0.1, 2026-12-19).
 fn follow_text_order(
     cluster: &mut [ShapedGlyph],
     source: &str,
