@@ -170,6 +170,40 @@ pub struct FormulaLayout {
     /// The rules, such as fraction bars, in the order of the elements that the math crate's
     /// MathML writes for them, so a fraction's bar comes before the rules of its numerator.
     pub rules: Vec<MathRule>,
+    /// The parts of the formula between the places where a line can break inside it, from left
+    /// to right, which together hold all of its glyphs and rules.
+    ///
+    /// A line can break after a bin or rel atom at the top level of an inline formula, unless a
+    /// rel atom follows or nothing does, as TeX inserts `\binoppenalty` and `\relpenalty` there.
+    /// It breaks only where the glyphs before the break show source before it and those after
+    /// show source after it, at a grapheme cluster boundary of the source, so neither `\pmod{b=c}`
+    /// nor `=` followed by U+20D2 splits. A display formula has one piece.
+    pub pieces: Vec<FormulaPiece>,
+}
+
+/// The part of a typeset formula between two places where a line can break, which a line holds
+/// whole.
+///
+/// The space that TeX puts between the bin or rel atom that ends a piece and the atom that starts
+/// the next lies between the two pieces, and a line that breaks there drops it, as TeX discards
+/// glue after a break.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FormulaPiece {
+    /// The byte offset in the formula's source where the piece's source starts, which is 0 for the
+    /// first piece and the end of the bin or rel atom before the break for any other.
+    pub source_start: usize,
+    /// The piece's glyphs among the formula's glyphs.
+    pub glyphs: Range<usize>,
+    /// The piece's rules among the formula's rules.
+    pub rules: Range<usize>,
+    /// The x of the piece's left edge from the left edge of the formula's box.
+    pub left: f32,
+    /// The x of the piece's right edge from the left edge of the formula's box.
+    pub right: f32,
+    /// The height of the piece above the baseline.
+    pub height: f32,
+    /// The depth of the piece below the baseline.
+    pub depth: f32,
 }
 
 /// A glyph of a typeset formula.
