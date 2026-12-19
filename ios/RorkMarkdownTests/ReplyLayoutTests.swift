@@ -802,19 +802,7 @@ func blockLaidOutWhileAStyleJobWaitsKeepsTheHeight() throws {
 @MainActor
 @Test("Text in view stays in place when the visible area moves up into a tall estimated unit")
 func textInViewStaysWhenTheAreaMovesUpIntoATallUnit() throws {
-    let tallItem: [TestInline] = (0..<20).flatMap { line -> [TestInline] in
-        line < 19 ? [.text("x"), .lineBreak] : [.text("x")]
-    }
-    let document = TestDocument([
-        .list(
-            TestList(
-                items: (0..<120).map { item in
-                    (nil, [.paragraph(item == 7 ? tallItem : [.text("Item \(item)")])])
-                }
-            )
-        )
-    ])
-    let reply = unlaidOut(document, width: 340, jobs: HeldJobs())
+    let reply = unlaidOut(listWithATallItem(), width: 340, jobs: HeldJobs())
     reply.synchronousBudget = .zero
     reply.ensureLayout(in: 272..<457)
     let shown = reply.allUnits().map(\.id.index)
@@ -872,7 +860,8 @@ func textInViewStaysWhenAUnitAboveIsTooLong() throws {
     let shown = reply.allUnits().map(\.id.index)
     let first = try #require(reply.allUnits().first)
     try #require(first.id.index == 8)
-    reply.ensureLayout(in: (first.top - 130)..<(first.top + 55))
+    reply.anchor = first.top - 130
+    reply.ensureLayout(in: reply.anchor..<(first.top + 55))
 
     #expect(Set(shown).isSubset(of: Set(reply.allUnits().map(\.id.index))))
 }
@@ -880,17 +869,45 @@ func textInViewStaysWhenAUnitAboveIsTooLong() throws {
 @MainActor
 @Test("A visible area that grows above and below laid-out units is laid out in one call")
 func visibleAreaThatGrowsAroundLaidOutUnitsIsLaidOut() throws {
-    let document = TestDocument([
-        .list(TestList(items: (0..<40).map { (nil, [.paragraph([.text("Item \($0)")])]) }))
-    ])
+    let reply = unlaidOut(listWithATallItem(), width: 340, jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: 272..<457)
+    let first = try #require(reply.allUnits().first)
+    reply.anchor = first.top - 1
+    reply.ensureLayout(in: reply.anchor..<(reply.anchor + 350))
+
+    #expect(reply.needsLayout(in: reply.anchor..<(reply.anchor + 350)) == false)
+}
+
+@MainActor
+@Test("Units laid out above laid-out units stop once they fill the visible space above them")
+func unitsAboveLaidOutUnitsStopAtTheVisibleSpace() throws {
+    let document = TestDocument([.list(TestList(items: (0..<3_000).map { _ in (nil, []) }))])
     let reply = unlaidOut(document, width: 340, jobs: HeldJobs())
     reply.synchronousBudget = .zero
-    reply.ensureLayout(in: 260..<445)
+    reply.ensureLayout(in: 17..<817)
+    reply.anchor = 2
+    reply.ensureLayout(in: 2..<802)
     let first = try #require(reply.allUnits().first)
-    try #require(first.id.index > 0)
-    reply.ensureLayout(in: 0..<800)
+    let last = try #require(reply.allUnits().last)
 
-    #expect(reply.needsLayout(in: 0..<800) == false)
+    #expect(last.top + last.layout.height - first.top < 1_600)
+}
+
+/// Returns a list of 120 short items in which item 7 has 20 lines.
+private func listWithATallItem() -> TestDocument {
+    let tallItem: [TestInline] = (0..<20).flatMap { line -> [TestInline] in
+        line < 19 ? [.text("x"), .lineBreak] : [.text("x")]
+    }
+    return TestDocument([
+        .list(
+            TestList(
+                items: (0..<120).map { item in
+                    (nil, [.paragraph(item == 7 ? tallItem : [.text("Item \(item)")])])
+                }
+            )
+        )
+    ])
 }
 
 /// Draws the code blocks in the plot language with a view that shows their language.
