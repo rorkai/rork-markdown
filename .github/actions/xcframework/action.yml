@@ -12,7 +12,7 @@ runs:
       shell: bash
       run: |
         xcodebuild -version | tee "$RUNNER_TEMP/inputs"
-        git ls-files --stage -- ':(glob)**/.gitattributes' .cargo Cargo.toml Cargo.lock crates rust-toolchain.toml ios/CRorkMarkdown scripts/check-build-paths.sh Makefile LICENSE NOTICE xtask/Cargo.toml >> "$RUNNER_TEMP/inputs"
+        git ls-files --stage -- ':(glob)**/.gitattributes' .cargo Cargo.toml Cargo.lock crates rust-toolchain.toml ios/CRorkMarkdown scripts Makefile LICENSE NOTICE xtask/Cargo.toml >> "$RUNNER_TEMP/inputs"
         key=$(shasum -a 256 < "$RUNNER_TEMP/inputs" | cut -d ' ' -f1)
         echo "key=xcframework-${{ runner.arch }}-$key" >> "$GITHUB_OUTPUT"
     - name: Restore the core

@@ -2,23 +2,17 @@
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-physical_root=$(cd "$root" && pwd -P)
-cargo_home=${CARGO_HOME:-$HOME/.cargo}
-case $cargo_home in
-/*) ;;
-*) cargo_home=$physical_root/$cargo_home ;;
-esac
-physical_cargo_home=$(cd "$cargo_home" 2> /dev/null && pwd -P || printf '%s' "$cargo_home")
+. "$root/scripts/machine-paths.sh"
 prefixes=$(mktemp)
 paths=$(mktemp)
 trap 'rm -f "$prefixes" "$paths"' EXIT
 
-for prefix in "$HOME" "$root" "$physical_root" "$cargo_home" "$physical_cargo_home"; do
+printf '%s\n' "$home_paths" "$root_paths" "$cargo_home_paths" | while IFS= read -r prefix; do
     case $prefix in
-    / | /cargo) ;;
-    *) printf '%s/\n' "$prefix" >> "$prefixes" ;;
+    '' | /cargo) ;;
+    *) printf '%s/\n' "$prefix" ;;
     esac
-done
+done > "$prefixes"
 
 status=0
 LC_ALL=C grep -a -r -o -E '(^|[^[:alnum:]._/-])/(Users|home)/[^/[:cntrl:]][^[:cntrl:]]*' -- "$@" > "$paths" || status=$?
