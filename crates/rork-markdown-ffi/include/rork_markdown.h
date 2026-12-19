@@ -493,7 +493,8 @@ typedef struct {
    */
   uint16_t rule_color;
   /**
-   * What `sized_font` gives fonts with, such as an object of the host.
+   * What `sized_font` gives fonts with, such as an object of the host. The caller keeps it
+   * valid until `rmd_display_list_create` returns, and the core never retains or releases it.
    */
   void *context;
   /**
@@ -1175,7 +1176,8 @@ RmdStatus rmd_font_state_free(RmdFontState **state);
  * as the rest of the paragraph does, so its TeX shows in the style of its runs. That holds for a
  * formula past a limit of `docs/Math.md`, one that holds something that the core does not
  * typeset yet, such as `\tag`, and one whose glyphs need a font at a point size that
- * `sized_font` does not give.
+ * `sized_font` does not give. A display formula that shows its TeX lays out without wrapping, as
+ * a code block does, so its lines lay out at an infinite width without the style's tail indent.
  *
  * On `RMD_OK`, `*out_display_list` holds a display list that the caller owns and frees with
  * `rmd_display_list_free`. The call borrows `state`, `text`, `runs`, `formulas` and `style` only
@@ -1185,8 +1187,9 @@ RmdStatus rmd_font_state_free(RmdFontState **state);
  * fonts that the runs and the formulas name or that the callbacks give. The display list's glyph
  * runs name the fonts that their text took, which `RmdFallbackProvider` describes. The core
  * keeps the font that `sized_font` gives for each font and point size for as long as the state
- * lives, so it asks about each once, unless layouts on several threads ask at about the same
- * time.
+ * lives, so once it has an answer it does not ask about that font and size again, unless layouts
+ * on several threads ask at about the same time. It asks again after `sized_font` returns false,
+ * so a later call can give the font.
  *
  * The call returns `RMD_INVALID_ARGUMENT` when `state`, `style` or `out_display_list` is null,
  * when `text` or `runs` is null with a nonzero count, and when the text is not UTF-8 or is 4 GiB

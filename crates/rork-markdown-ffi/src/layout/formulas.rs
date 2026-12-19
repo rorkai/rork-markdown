@@ -21,7 +21,7 @@ const BOX_CACHE_LIMIT: usize = 1 << 20;
 const ISOLATE_LENGTH: usize = 3;
 
 /// One formula of a paragraph, which the core reads from the paragraph's text and typesets.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(C)]
 pub struct RmdFormula {
     /// The byte offset in the paragraph's UTF-8 text where the formula starts. That is the offset
@@ -46,7 +46,7 @@ pub struct RmdFormula {
 ///
 /// Each one is an instance at the paragraph's point size with the paragraph's features. A
 /// character that the math font lacks sets in `regular`.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(C)]
 pub struct RmdTextFonts {
     /// The font of upright text, which `\text`, `\textrm` and `\mbox` take.
@@ -102,7 +102,8 @@ pub struct RmdFormulas {
     pub error_style: u16,
     /// The index of the color role of the formulas' rules in the host's theme.
     pub rule_color: u16,
-    /// What `sized_font` gives fonts with, such as an object of the host.
+    /// What `sized_font` gives fonts with, such as an object of the host. The caller keeps it
+    /// valid until `rmd_display_list_create` returns, and the core never retains or releases it.
     pub context: *mut c_void,
     /// Gives a font at another point size, or is null when the host has none to give.
     pub sized_font: RmdSizedFontCallback,
@@ -122,8 +123,10 @@ pub(super) struct Formulas<'a> {
 
 impl<'a> Formulas<'a> {
     /// Returns the formulas of `input` when each lies inside `text` as its kind asks, they come
-    /// in order without overlapping, each lies inside one of `runs`, and a display formula is the
-    /// paragraph's only formula and spans all of its text.
+    /// in order without overlapping, each lies inside one of `runs` unless it is empty, and a
+    /// display formula is the paragraph's only formula and spans all of its text.
+    ///
+    /// It returns `None` for runs out of order, which the layout rejects too.
     pub(super) fn new(
         input: &RmdFormulas,
         list: &'a [RmdFormula],
@@ -131,7 +134,14 @@ impl<'a> Formulas<'a> {
         runs: &[StyleRun],
     ) -> Option<Self> {
         let mut end = 0;
+        let mut run = 0;
         for formula in list {
+            while runs
+                .get(run)
+                .is_some_and(|candidate| candidate.range.end < formula.end)
+            {
+                run += 1;
+            }
             let range = usize::try_from(formula.start).ok()?..usize::try_from(formula.end).ok()?;
             let source = text.get(range.clone())?;
             let valid = range.start >= end
@@ -145,9 +155,10 @@ impl<'a> Formulas<'a> {
                             range.end == text.len()
                         }
                 }
-                && runs
-                    .iter()
-                    .any(|run| run.range.start <= formula.start && formula.end <= run.range.end);
+                && (range.is_empty()
+                    || runs
+                        .get(run)
+                        .is_some_and(|run| run.range.start <= formula.start));
             if !valid {
                 return None;
             }
@@ -318,10 +329,11 @@ impl BoxCache {
             used: self.clock,
             bytes,
         };
-        if let Some(earlier) = self.entries.insert(Arc::clone(&key), entry) {
+        if let Some(earlier) = self.entries.remove(&key) {
             self.order.remove(&earlier.used);
             self.bytes -= earlier.bytes;
         }
+        self.entries.insert(Arc::clone(&key), entry);
         self.order.insert(self.clock, key);
         self.bytes += bytes;
         while self.bytes > self.limit {
@@ -341,22 +353,26 @@ impl BoxCache {
         self.bytes = 0;
     }
 
-    /// Returns about how many bytes a formula under `key` takes in the cache.
+    /// Returns about how many bytes a formula under `key` takes in the cache, counting the
+    /// capacity of each buffer and the counts of each `Arc`.
     fn cost(key: &BoxKey, shown: &Shown) -> usize {
+        let counts = 2 * mem::size_of::<usize>();
         let kept = mem::size_of::<Entry>()
+            + counts
             + mem::size_of::<BoxKey>()
             + 2 * mem::size_of::<Arc<BoxKey>>()
             + mem::size_of::<u64>()
-            + key.content.len()
-            + key.language.as_ref().map_or(0, String::len);
+            + key.content.capacity()
+            + key.language.as_ref().map_or(0, String::capacity);
         kept + match shown {
             Shown::Typeset(typeset) => {
                 let layout = &typeset.layout;
-                mem::size_of::<Typeset>()
-                    + layout.glyphs.len() * mem::size_of::<MathGlyph>()
-                    + layout.rules.len() * mem::size_of::<MathRule>()
-                    + layout.pieces.len() * mem::size_of::<FormulaPiece>()
-                    + typeset.glyph_fonts.len() * mem::size_of::<u16>()
+                counts
+                    + mem::size_of::<Typeset>()
+                    + layout.glyphs.capacity() * mem::size_of::<MathGlyph>()
+                    + layout.rules.capacity() * mem::size_of::<MathRule>()
+                    + layout.pieces.capacity() * mem::size_of::<FormulaPiece>()
+                    + typeset.glyph_fonts.capacity() * mem::size_of::<u16>()
             }
             Shown::Source => 0,
         }

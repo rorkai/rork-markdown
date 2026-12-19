@@ -115,24 +115,35 @@ impl MathHost {
         }
     }
 
-    /// Lays out `text` in one run of font 0 with `formulas` and returns its line groups, or the
-    /// status of a layout that failed.
+    /// Lays out `text` in one run of font 0 with `formulas` at an infinite width and returns its
+    /// line groups, or the status of a layout that failed.
     fn lay_out(
         &self,
         text: &str,
         formulas: Option<&RmdFormulas>,
+    ) -> Result<Vec<LineGroupContents>, RmdStatus> {
+        self.lay_out_with_style(text, formulas, &STYLE)
+    }
+
+    /// Lays out `text` as [`Self::lay_out`] does, with `style`.
+    fn lay_out_with_style(
+        &self,
+        text: &str,
+        formulas: Option<&RmdFormulas>,
+        style: &RmdParagraphStyle,
     ) -> Result<Vec<LineGroupContents>, RmdStatus> {
         let runs = [run(
             0..u32::try_from(text.len()).unwrap_or(0),
             0,
             TEXT_STYLE,
         )];
+        let runs = if text.is_empty() { &[][..] } else { &runs };
         let (status, display_list) = create_with_formulas(
             self.fonts.state(),
             text.as_bytes(),
-            &runs,
+            runs,
             formulas,
-            Some(&STYLE),
+            Some(style),
         );
         if status != RMD_OK {
             assert!(display_list.is_null());
@@ -288,7 +299,11 @@ fn a_display_formula_with_a_tag_shows_its_source_until_tags_typeset() {
     assert!(typeset[0].runs.iter().all(|run| run.style == MATH_STYLE));
     let tagged = "x=1 \\tag{1}";
     let list = [display(tagged, 7)];
-    let source = host.lay_out(tagged, Some(&host.formulas(&list, true)));
+    let narrow = RmdParagraphStyle {
+        width: 20.0,
+        ..STYLE
+    };
+    let source = host.lay_out_with_style(tagged, Some(&host.formulas(&list, true)), &narrow);
     assert_eq!(source, host.lay_out(tagged, None));
     let source = source.unwrap_or_default();
     assert_eq!(source[0].formula_pieces, []);
@@ -352,7 +367,8 @@ fn formulas_that_do_not_match_their_text_or_fonts_are_rejected() {
             Err(RMD_INVALID_ARGUMENT)
         );
     }
-    let mut formulas = host.formulas(&[first], true);
+    let only_first = [first];
+    let mut formulas = host.formulas(&only_first, true);
     formulas.math_font = 0;
     assert_eq!(
         host.lay_out(text, Some(&formulas)),
@@ -363,7 +379,7 @@ fn formulas_that_do_not_match_their_text_or_fonts_are_rejected() {
         host.lay_out(text, Some(&formulas)),
         Err(RMD_INVALID_ARGUMENT)
     );
-    let mut formulas = host.formulas(&[first], true);
+    let mut formulas = host.formulas(&only_first, true);
     formulas.formulas = ptr::null();
     assert_eq!(
         host.lay_out(text, Some(&formulas)),
@@ -371,6 +387,14 @@ fn formulas_that_do_not_match_their_text_or_fonts_are_rejected() {
     );
     formulas.formula_count = 0;
     assert!(host.lay_out(text, Some(&formulas)).is_ok());
+    let empty = [RmdFormula {
+        closed: false,
+        ..display("", 0)
+    }];
+    assert_eq!(
+        host.lay_out("", Some(&host.formulas(&empty, true))),
+        Ok(Vec::new())
+    );
 }
 
 /// Returns the key of an inline formula whose content is `content` in fonts 0.
