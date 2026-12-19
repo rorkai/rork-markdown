@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 5u
+#define RMD_ABI_VERSION 6u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -376,18 +376,88 @@ typedef struct {
 typedef uint32_t RmdWritingDirection;
 
 /**
+ * How the text after a tab lines up at its tab stop, which `NSTextAlignment` also names.
+ */
+typedef uint32_t RmdTabAlignment;
+
+/**
+ * A tab stop, as an `NSTextTab` sets one.
+ */
+typedef struct {
+  /**
+   * The stop's location in points. The stop lies at this location less the distance from the
+   * left edge of the width to the left edge of the line's box, measured from the start of the
+   * line in the paragraph's direction, as in TextKit 2. In a left-to-right paragraph it so lies
+   * at its location from the left edge of the width. In a right-to-left paragraph whose box
+   * starts 20 points from the left edge of the width, a stop at 30 lies 10 points from the start
+   * of the line, which is its right edge.
+   */
+  float location;
+  /**
+   * How the text after a tab lines up at the stop.
+   */
+  RmdTabAlignment alignment;
+} RmdTabStop;
+
+/**
  * How the lines of a paragraph fill its width and stack, as an `NSParagraphStyle` sets them.
  */
 typedef struct {
   /**
-   * The width in points that lines break to fit, or infinity for lines that end only where a
-   * line must end, such as after a line feed, or before a tab past the last tab stop.
+   * The width in points that lines break to fit, or infinity for none. Lines then wrap only
+   * where a positive tail indent ends their box, and otherwise end only where a line must end,
+   * such as after a line feed, or before a tab that the line cannot place, such as one past the
+   * last tab stop.
    */
   float width;
   /**
    * The direction of every paragraph of the text.
    */
   RmdWritingDirection direction;
+  /**
+   * The distance in points from the start edge of the width to the start of the first line of
+   * each paragraph, where a negative distance counts as 0. The start edge is the right edge
+   * when `direction` is right to left and the left edge otherwise, also for a paragraph whose
+   * text runs right to left, as in TextKit 2. A paragraph starts the text and follows each
+   * line feed, carriage return and U+2029.
+   */
+  float first_line_head_indent;
+  /**
+   * The distance in points from the start edge of the width to the start of every line other
+   * than the first of a paragraph, where a negative distance counts as 0.
+   */
+  float head_indent;
+  /**
+   * Where each line ends, in points. A positive value is the distance from the start edge of
+   * the width, and any other value is the distance back from the opposite edge, so -10 ends
+   * each line 10 points before it. Lines break to fit before that edge. When the indents leave
+   * no room, a line ends at the far edge of the width, as in TextKit 2. When the head indent
+   * also reaches past the width, the line instead spans the width that follows it, unless
+   * `direction` is right to left. A tab can move text past the edge too.
+   */
+  float tail_indent;
+  /**
+   * The tab stops. A tab moves to the first of them in this order that lies past the text before
+   * it by at least a thousandth of a point, as in TextKit 2, which does not sort them. When
+   * `default_tab_interval` is more than 0, the last of them only has to lie past the text by
+   * more than `FLT_EPSILON` points. A host that wants TextKit's default stops sets 12 stops that
+   * align left every 28 points from 28 to 336. A line places at most 256 tabs and breaks before
+   * the next, which TextKit 2 does not do.
+   */
+  const RmdTabStop *tab_stops;
+  /**
+   * The number of `tab_stops`.
+   */
+  size_t tab_stop_count;
+  /**
+   * The distance in points between the tab stops that follow the last of `tab_stops`, which
+   * align as `RMD_TAB_ALIGNMENT_NATURAL` does, or 0 for no more stops, so that a line breaks
+   * before a tab past the last stop. A tab that starts a line with no stop past it stays on
+   * that line instead and advances by 0, where TextKit 2 lays out none of the text from it on.
+   * When it is more than 0, a tab takes these stops, and the last of `tab_stops` too, when they
+   * lie past the text before it by more than `FLT_EPSILON` points, as in TextKit 2.
+   */
+  float default_tab_interval;
   /**
    * The least height of a line box, in points. The empty line after a last paragraph that
    * holds nothing but a line end of one Unicode scalar, which a carriage return and line feed
@@ -577,6 +647,18 @@ typedef struct {
  * The direction of each paragraph's first strong character, as UAX #9 finds it.
  */
 #define RMD_WRITING_DIRECTION_NATURAL 2u
+
+/**
+ * The text after the tab starts at the stop in a left-to-right paragraph. In a right-to-left
+ * paragraph it ends at the stop when it fits between the tab and the stop with room to spare,
+ * and starts at the stop otherwise, as in TextKit 2.
+ */
+#define RMD_TAB_ALIGNMENT_LEFT 0u
+
+/**
+ * The text after the tab starts at the stop in the paragraph's direction.
+ */
+#define RMD_TAB_ALIGNMENT_NATURAL 1u
 
 /**
  * The caret lies at the start edge of the text after the offset.
@@ -949,19 +1031,22 @@ RmdStatus rmd_font_state_free(RmdFontState **state);
  *
  * On `RMD_OK`, `*out_display_list` holds a display list that the caller owns and frees with
  * `rmd_display_list_free`. The call borrows `state`, `text`, `runs` and `style` only while it
- * runs, and it keeps no pointer to them. It may call the state's fallback provider, and the
- * sources of the fonts that the runs name or that the provider picks. The display list's glyph
- * runs name the fonts that their text took, which `RmdFallbackProvider` describes.
+ * runs, and it keeps no pointer to them. The same holds for the tab stops that `style` points to,
+ * which the caller owns. It may call the state's fallback provider, and the sources of the fonts
+ * that the runs name or that the provider picks. The display list's glyph runs name the fonts that
+ * their text took, which `RmdFallbackProvider` describes.
  *
  * The call returns `RMD_INVALID_ARGUMENT` when `state`, `style` or `out_display_list` is null,
  * when `text` or `runs` is null with a nonzero count, and when the text is not UTF-8 or is 4 GiB
- * or longer. It returns the same when the runs leave a gap, end inside a grapheme cluster or
- * name a font that the state does not hold, and when the style's direction is not one of the
- * `RMD_WRITING_DIRECTION` values or its width is negative or not a number. A minimum line height
- * or line spacing that is negative or not finite is invalid too, and so is a language that is
- * null with a length that is not 0 or that is not UTF-8. The call returns
- * `RMD_LAYOUT_FAILED` when a font cannot shape the text, or when a point size, a line height or
- * a spacing puts a glyph or a line at a position that is not finite, which a point size that is
+ * or longer. It returns the same when the runs leave a gap, end inside a grapheme cluster or name
+ * a font that the state does not hold, and when the style's direction is not one of the
+ * `RMD_WRITING_DIRECTION` values or its width is negative or not a number. It returns the same
+ * unless each indent and the location of each tab stop are finite, and unless the default tab
+ * interval, the minimum line height and the line spacing are finite and at least 0. Each tab stop
+ * also has to align as one of the `RMD_TAB_ALIGNMENT` values, the tab stops and the language can
+ * be null only with a count or length of 0, and the language has to be UTF-8. The call returns
+ * `RMD_LAYOUT_FAILED` when a font cannot shape the text, or when a point size, a line height or a
+ * spacing puts a glyph or a line at a position that is not finite, which a point size that is
  * negative or not finite always does. A panic leaves `*out_display_list` null, and there is
  * nothing to free.
  *
@@ -969,10 +1054,11 @@ RmdStatus rmd_font_state_free(RmdFontState **state);
  *
  * `state` is null or a font state from `rmd_font_state_create` that is not being freed. `text`
  * points to `len` readable bytes unless `len` is 0, and `runs` points to `run_count` readable runs
- * unless `run_count` is 0. `style` is null or points to a readable style whose `language` points
- * to `language_len` readable bytes unless `language_len` is 0. The text, the runs, the style and
- * its language stay unchanged until the call returns, also while the callbacks of a font source
- * or of the fallback provider run.
+ * unless `run_count` is 0. `style` is null or points to a readable style whose `tab_stops` points
+ * to `tab_stop_count` readable stops unless `tab_stop_count` is 0, and whose `language` points to
+ * `language_len` readable bytes unless `language_len` is 0. The text, the runs, the style, its
+ * tab stops and its language stay unchanged until the call returns, also while the callbacks of
+ * a font source or of the fallback provider run.
  * `out_display_list` is null or points to aligned storage for a pointer, which may be
  * uninitialized and which nothing else reads or writes until the call returns, the callbacks
  * included.

@@ -60,14 +60,15 @@ mod injection;
 mod layout;
 
 pub use layout::{
-    RMD_AFFINITY_DOWNSTREAM, RMD_AFFINITY_UPSTREAM, RMD_WRITING_DIRECTION_LEFT_TO_RIGHT,
-    RMD_WRITING_DIRECTION_NATURAL, RMD_WRITING_DIRECTION_RIGHT_TO_LEFT, RmdAffinity,
-    RmdCascadeFontCallback, RmdCodePointRange, RmdCopyTableCallback, RmdDisplayList,
-    RmdFallbackFontCallback, RmdFallbackProvider, RmdFeature, RmdFontMatrix, RmdFontSource,
-    RmdFontState, RmdFontTable, RmdParagraphStyle, RmdPoint, RmdRect, RmdReleaseCallback,
-    RmdSelectionRect, RmdStyleRun, RmdTextPosition, RmdVariation, RmdWritingDirection,
-    rmd_display_list_caret_rect, rmd_display_list_closest_position, rmd_display_list_create,
-    rmd_display_list_free, rmd_display_list_line_group_bytes, rmd_display_list_line_group_count,
+    RMD_AFFINITY_DOWNSTREAM, RMD_AFFINITY_UPSTREAM, RMD_TAB_ALIGNMENT_LEFT,
+    RMD_TAB_ALIGNMENT_NATURAL, RMD_WRITING_DIRECTION_LEFT_TO_RIGHT, RMD_WRITING_DIRECTION_NATURAL,
+    RMD_WRITING_DIRECTION_RIGHT_TO_LEFT, RmdAffinity, RmdCascadeFontCallback, RmdCodePointRange,
+    RmdCopyTableCallback, RmdDisplayList, RmdFallbackFontCallback, RmdFallbackProvider, RmdFeature,
+    RmdFontMatrix, RmdFontSource, RmdFontState, RmdFontTable, RmdParagraphStyle, RmdPoint, RmdRect,
+    RmdReleaseCallback, RmdSelectionRect, RmdStyleRun, RmdTabAlignment, RmdTabStop,
+    RmdTextPosition, RmdVariation, RmdWritingDirection, rmd_display_list_caret_rect,
+    rmd_display_list_closest_position, rmd_display_list_create, rmd_display_list_free,
+    rmd_display_list_line_group_bytes, rmd_display_list_line_group_count,
     rmd_display_list_line_rects, rmd_display_list_selection_rects, rmd_font_state_add_font,
     rmd_font_state_create, rmd_font_state_free, rmd_font_state_set_fallback_provider,
 };
@@ -115,7 +116,7 @@ pub const RMD_LAYOUT_FAILED: RmdStatus = 8_u32;
 ///
 /// The version changes whenever an export's signature or meaning changes. It is never 0, because
 /// `rmd_abi_version` returns 0 only when it fails.
-pub const RMD_ABI_VERSION: u32 = 5_u32;
+pub const RMD_ABI_VERSION: u32 = 6_u32;
 
 /// The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
 /// math, as in `$x^2$`.

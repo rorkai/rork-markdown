@@ -54,6 +54,11 @@ func writingDirections() -> [RmdWritingDirection] {
     ]
 }
 
+func tabStops() -> [RmdTabStop] {
+    let alignments: [RmdTabAlignment] = [RMD_TAB_ALIGNMENT_LEFT, RMD_TAB_ALIGNMENT_NATURAL]
+    return alignments.map { RmdTabStop(location: 28, alignment: $0) }
+}
+
 func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> [RmdStatus] {
     let copyTable: RmdCopyTableCallback = { context, tag, table in
         table?.pointee = RmdFontTable(bytes: nil, len: Int(tag), owner: context)
@@ -90,6 +95,12 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
         var style = RmdParagraphStyle(
             width: .infinity,
             direction: RMD_WRITING_DIRECTION_NATURAL,
+            first_line_head_indent: 0,
+            head_indent: 0,
+            tail_indent: 0,
+            tab_stops: nil,
+            tab_stop_count: 0,
+            default_tab_interval: 0,
             minimum_line_height: 0,
             line_spacing: 0,
             language: language.baseAddress,

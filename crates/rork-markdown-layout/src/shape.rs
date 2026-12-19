@@ -358,8 +358,10 @@ pub struct ShapedGlyph {
     pub id: u16,
     /// The start of the glyph's cluster, as a byte offset in the paragraph's text.
     pub cluster: u32,
-    /// How far the glyph moves the pen, in points.
-    pub x_advance: f32,
+    /// How far the glyph moves the pen, in points. It stays in `f64`, as in Core Text, because
+    /// a sum of advances rounded to `f32` can land on the other side of a tab stop or the width,
+    /// as observed against TextKit 2 on macOS 27.0.1 (2026-12-18).
+    pub x_advance: f64,
     /// How far the glyph is drawn to the right of the pen, in points.
     pub x_offset: f32,
     /// How far the glyph is drawn above the baseline, in points.
@@ -840,7 +842,7 @@ fn shape_buffer(
 struct Placement {
     matrix: FontMatrix,
     /// Points to a font unit.
-    scale: f32,
+    scale: f64,
     /// The subunits that each advance with a width grows by.
     tracking: i32,
     /// The drawn size in points and the subunits to an em, when each advance rounds to a whole
@@ -856,7 +858,7 @@ impl Placement {
         let drawn_size = instance.drawn_size();
         Self {
             matrix: instance.matrix,
-            scale: narrow(drawn_size) / f32::from(units_per_em),
+            scale: drawn_size / f64::from(units_per_em),
             tracking: instance.emoji_tracking() * SUBUNITS,
             whole_points: instance
                 .enlarges_small_emoji
@@ -933,24 +935,27 @@ impl Placement {
             let (x, plain_x) = if overlay(index).is_some() {
                 (0.0, 0.0)
             } else {
-                (self.points(position.x_offset), self.points(plain.x_offset))
+                (
+                    narrow(self.points(position.x_offset)),
+                    narrow(self.points(plain.x_offset)),
+                )
             };
             let x_advance = if let Some((drawn_size, subunits_per_em)) = self.whole_points {
                 let subunits = f64::from(a).mul_add(
                     f64::from(plain_advance),
                     f64::from(a + c) * (f64::from(advance) - f64::from(plain_advance)),
                 );
-                narrow((drawn_size * subunits / subunits_per_em).round())
+                (drawn_size * subunits / subunits_per_em).round()
             } else {
                 let (advance, plain_advance) = (self.points(advance), self.points(plain_advance));
-                a.mul_add(plain_advance, (a + c) * (advance - plain_advance))
+                f64::from(a).mul_add(plain_advance, f64::from(a + c) * (advance - plain_advance))
             };
             glyphs.push(ShapedGlyph {
                 id: u16::try_from(info.glyph_id).map_err(|_| Error::Shaping)?,
                 cluster: info.cluster,
                 x_advance,
                 x_offset: a.mul_add(plain_x, (a + c) * (x - plain_x)),
-                y_offset: d * self.points(position.y_offset),
+                y_offset: d * narrow(self.points(position.y_offset)),
                 unsafe_to_break: info.unsafe_to_break(),
                 unsafe_to_concat: info.unsafe_to_concat(),
             });
@@ -960,7 +965,9 @@ impl Placement {
             self.attach_marks(infos, positions, plain_positions, placed);
         }
         let finite = placed.iter().all(|glyph| {
-            glyph.x_advance.is_finite() && glyph.x_offset.is_finite() && glyph.y_offset.is_finite()
+            narrow(glyph.x_advance).is_finite()
+                && glyph.x_offset.is_finite()
+                && glyph.y_offset.is_finite()
         });
         if finite {
             Ok(())
@@ -984,7 +991,7 @@ impl Placement {
         placed: &mut [ShapedGlyph],
     ) {
         let slant = self.matrix.a + self.matrix.c;
-        let mut base: Option<(usize, i32, f32)> = None;
+        let mut base: Option<(usize, i32, f64)> = None;
         for index in 0..placed.len() {
             let (position, plain) = (&positions[index], &plain[index]);
             if base.is_some_and(|(start, ..)| infos[start].cluster != infos[index].cluster) {
@@ -1001,8 +1008,11 @@ impl Placement {
                 let distance = pen
                     .saturating_add(position.x_offset)
                     .saturating_sub(positions[*start].x_offset);
-                placed[index].x_offset =
-                    slant.mul_add(self.points(distance), placed[*start].x_offset) - *placed_pen;
+                placed[index].x_offset = narrow(
+                    f64::from(slant)
+                        .mul_add(self.points(distance), f64::from(placed[*start].x_offset))
+                        - *placed_pen,
+                );
             }
             *pen = pen.saturating_add(position.x_advance);
             *placed_pen += placed[index].x_advance;
@@ -1010,7 +1020,7 @@ impl Placement {
     }
 
     /// Converts a distance in subunits, [`SUBUNITS`] to a font unit, to points.
-    fn points(&self, subunits: i32) -> f32 {
+    fn points(&self, subunits: i32) -> f64 {
         points(subunits, self.scale)
     }
 }
@@ -1048,11 +1058,11 @@ fn give_kerning_to_first_glyph(font: &Font, text: &str, glyphs: &mut [ShapedGlyp
             && kerned(&glyphs[start])
         {
             let shift = glyphs[start].x_offset;
-            glyphs[first].x_advance += shift;
+            glyphs[first].x_advance += f64::from(shift);
             for glyph in &mut glyphs[first + 1..start] {
                 glyph.x_offset -= shift;
             }
-            glyphs[start].x_advance -= shift;
+            glyphs[start].x_advance -= f64::from(shift);
             glyphs[start].x_offset = 0.0;
         }
         let Some(next) = glyphs.get(end) else {
@@ -1074,7 +1084,7 @@ fn give_kerning_to_first_glyph(font: &Font, text: &str, glyphs: &mut [ShapedGlyp
     }
     glyphs
         .iter()
-        .all(|glyph| glyph.x_advance.is_finite() && glyph.x_offset.is_finite())
+        .all(|glyph| narrow(glyph.x_advance).is_finite() && glyph.x_offset.is_finite())
 }
 
 /// Returns whether Core Text kerns the glyphs on either side of `character` as a pair, which it
@@ -1211,7 +1221,7 @@ fn mark_leading_cluster(
     }
     if cluster
         .iter()
-        .any(|glyph| !(glyph.x_advance.is_finite() && glyph.x_offset.is_finite()))
+        .any(|glyph| !(narrow(glyph.x_advance).is_finite() && glyph.x_offset.is_finite()))
     {
         glyphs.truncate(start);
         return Err(Error::InvalidPointSize);
@@ -1602,9 +1612,9 @@ fn place_leading_mark(
     let Some(index) = found else {
         return;
     };
-    let pen: f32 = cluster[..index].iter().map(|glyph| glyph.x_advance).sum();
+    let pen: f64 = cluster[..index].iter().map(|glyph| glyph.x_advance).sum();
     if let Some(drawn) = overhang(instance, id) {
-        let shift = (drawn - pen - cluster[index].x_offset).max(0.0);
+        let shift = narrow((f64::from(drawn) - pen - f64::from(cluster[index].x_offset)).max(0.0));
         for glyph in cluster.iter_mut() {
             glyph.x_offset += shift;
         }
@@ -1614,7 +1624,7 @@ fn place_leading_mark(
             CodePointMapData::<GeneralCategory>::new().get(character)
                 == GeneralCategory::SpacingMark
         });
-        let after: f32 = if spacing {
+        let after: f64 = if spacing {
             0.0
         } else {
             cluster[index + 1..]
@@ -1623,7 +1633,7 @@ fn place_leading_mark(
                 .sum()
         };
         if let Some(last) = cluster.last_mut() {
-            last.x_advance += (measured - pen - after).max(0.0);
+            last.x_advance += (f64::from(measured) - pen - after).max(0.0);
         }
     }
 }
@@ -1734,13 +1744,8 @@ const SUBUNITS: i32 = 256;
 
 /// Converts a distance in subunits, [`SUBUNITS`] to a font unit, to points, with `scale` points
 /// to a font unit.
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "an advance or offset of up to 65,535 font units stays below 2^24 subunits, where f32 \
-              is exact"
-)]
-fn points(subunits: i32, scale: f32) -> f32 {
-    subunits as f32 / SUBUNITS as f32 * scale
+fn points(subunits: i32, scale: f64) -> f64 {
+    f64::from(subunits) / f64::from(SUBUNITS) * scale
 }
 
 /// The character map that shaping reads, which is the one that [`Font::glyph`] reads.

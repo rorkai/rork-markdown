@@ -44,14 +44,84 @@ package final class CoreFontState: Sendable {
         }
     }
 
+    /// A tab stop, as `NSTextTab` sets one.
+    package struct TabStop: Equatable, Sendable {
+        /// The stop's location in points.
+        ///
+        /// The stop lies at this location less the distance from the left edge of the width to
+        /// the left edge of the line's box, measured from the start of the line in the paragraph's
+        /// direction, as in TextKit 2. In a left-to-right paragraph it so lies at its location from
+        /// the left edge of the width. In a right-to-left paragraph whose box starts 20 points from
+        /// the left edge of the width, a stop at 30 lies 10 points from the start of the line,
+        /// which is its right edge.
+        package var location: Float
+
+        /// How the text after a tab lines up at the stop, `.left` or `.natural`.
+        package var alignment: NSTextAlignment
+
+        /// TextKit's default tab stops, which align left and lie every 28 points from 28 to 336.
+        package static let defaultStops = (1...12).map {
+            TabStop(location: Float($0 * 28), alignment: .left)
+        }
+
+        /// Creates a tab stop that aligns naturally unless `alignment` says otherwise, unlike
+        /// ``defaultStops``, which align left.
+        package init(location: Float, alignment: NSTextAlignment = .natural) {
+            self.location = location
+            self.alignment = alignment
+        }
+    }
+
     /// How the lines of a paragraph fill its width and stack, as `NSParagraphStyle` names them.
     package struct ParagraphStyle: Equatable, Sendable {
-        /// The width in points that lines break to fit, or infinity for lines that end only where
-        /// a line must end or before a tab past the last tab stop.
+        /// The width in points that lines break to fit, or infinity for none.
+        ///
+        /// Lines then wrap only where a positive tail indent ends their box, and otherwise end only
+        /// where a line must end or before a tab that the line cannot place, such as one past the
+        /// last tab stop.
         package var width: Float
 
         /// The direction of the paragraph.
         package var baseWritingDirection: NSWritingDirection
+
+        /// The distance in points from the start edge of the width to the start of the first line
+        /// of each paragraph, where a negative distance counts as 0.
+        ///
+        /// The start edge is the right edge when ``baseWritingDirection`` is `.rightToLeft` and
+        /// the left edge otherwise, also for a paragraph whose text runs right to left, as in
+        /// TextKit 2. A paragraph starts the text and follows each line feed, carriage return and
+        /// U+2029.
+        package var firstLineHeadIndent: Float
+
+        /// The distance in points from the start edge of the width to the start of every line
+        /// other than the first of a paragraph, where a negative distance counts as 0.
+        package var headIndent: Float
+
+        /// Where each line ends, in points.
+        ///
+        /// A positive value is the distance from the start edge of the width, and any other value
+        /// is the distance back from the opposite edge, so -10 ends each line 10 points before it.
+        /// Lines break to fit before that edge. When the indents leave no room, a line ends at the
+        /// far edge of the width, as in TextKit 2. When the head indent also reaches past the
+        /// width, the line instead spans the width that follows it, unless
+        /// ``baseWritingDirection`` is `.rightToLeft`. A tab can move text past the edge too.
+        package var tailIndent: Float
+
+        /// The tab stops.
+        ///
+        /// A tab moves to the first of them in this order that lies past the text before it by at
+        /// least a thousandth of a point, as in TextKit 2, which does not sort them. When
+        /// ``defaultTabInterval`` is more than 0, the last of them only has to lie past the text by
+        /// more than `Float.ulpOfOne` points. A line places at most 256 tabs and breaks before the
+        /// next, which TextKit 2 does not do.
+        package var tabStops: [TabStop]
+
+        /// The distance in points between the tab stops that follow the last of ``tabStops``,
+        /// which align as `.natural` does, or 0 for no more stops.
+        ///
+        /// When it is more than 0, a tab takes these stops, and the last of ``tabStops`` too, when
+        /// they lie past the text before it by more than `Float.ulpOfOne` points, as in TextKit 2.
+        package var defaultTabInterval: Float
 
         /// The least height of a line box, in points.
         ///
@@ -75,12 +145,22 @@ package final class CoreFontState: Sendable {
         package init(
             width: Float,
             baseWritingDirection: NSWritingDirection = .natural,
+            firstLineHeadIndent: Float = 0,
+            headIndent: Float = 0,
+            tailIndent: Float = 0,
+            tabStops: [TabStop] = TabStop.defaultStops,
+            defaultTabInterval: Float = 0,
             minimumLineHeight: Float = 0,
             lineSpacing: Float = 0,
             language: String? = nil
         ) {
             self.width = width
             self.baseWritingDirection = baseWritingDirection
+            self.firstLineHeadIndent = firstLineHeadIndent
+            self.headIndent = headIndent
+            self.tailIndent = tailIndent
+            self.tabStops = tabStops
+            self.defaultTabInterval = defaultTabInterval
             self.minimumLineHeight = minimumLineHeight
             self.lineSpacing = lineSpacing
             self.language = language
@@ -483,9 +563,9 @@ package final class CoreFontState: Sendable {
     /// The runs cover the text in order without gaps, and each names a font that ``add(_:)``
     /// added to this state. Empty text gives a display list without line groups.
     ///
-    /// - Throws: ``Failure/status(_:)`` if the core refuses the runs or the style, or if a font
-    ///   cannot shape the text. ``Failure/lineGroup(_:)`` if the core returns a line group that
-    ///   breaks the format.
+    /// - Throws: ``Failure/status(_:)`` if the core refuses the runs or the style, such as a tab
+    ///   stop that aligns other than left or natural, or if a font cannot shape the text.
+    ///   ``Failure/lineGroup(_:)`` if the core returns a line group that breaks the format.
     package func displayList(
         for text: String,
         runs: [StyleRun],
@@ -499,28 +579,39 @@ package final class CoreFontState: Sendable {
                 style: run.textStyle
             )
         }
+        let tabStops = style.tabStops.map { stop in
+            RmdTabStop(location: stop.location, alignment: Self.tabAlignment(stop.alignment))
+        }
         var text = text
         var language = style.language ?? ""
         var displayList: OpaquePointer?
         let status = text.withUTF8 { bytes in
             language.withUTF8 { language in
-                var coreStyle = RmdParagraphStyle(
-                    width: style.width,
-                    direction: Self.direction(style.baseWritingDirection),
-                    minimum_line_height: style.minimumLineHeight,
-                    line_spacing: style.lineSpacing,
-                    language: language.isEmpty ? nil : language.baseAddress,
-                    language_len: language.count
-                )
-                return rmd_display_list_create(
-                    state,
-                    bytes.baseAddress,
-                    bytes.count,
-                    coreRuns,
-                    coreRuns.count,
-                    &coreStyle,
-                    &displayList
-                )
+                tabStops.withUnsafeBufferPointer { tabStops in
+                    var coreStyle = RmdParagraphStyle(
+                        width: style.width,
+                        direction: Self.direction(style.baseWritingDirection),
+                        first_line_head_indent: style.firstLineHeadIndent,
+                        head_indent: style.headIndent,
+                        tail_indent: style.tailIndent,
+                        tab_stops: tabStops.baseAddress,
+                        tab_stop_count: tabStops.count,
+                        default_tab_interval: style.defaultTabInterval,
+                        minimum_line_height: style.minimumLineHeight,
+                        line_spacing: style.lineSpacing,
+                        language: language.isEmpty ? nil : language.baseAddress,
+                        language_len: language.count
+                    )
+                    return rmd_display_list_create(
+                        state,
+                        bytes.baseAddress,
+                        bytes.count,
+                        coreRuns,
+                        coreRuns.count,
+                        &coreStyle,
+                        &displayList
+                    )
+                }
             }
         }
         guard status == RMD_OK, let displayList else {
@@ -720,6 +811,19 @@ package final class CoreFontState: Sendable {
     /// Returns the language that the core gives a fallback callback, or nil when it gives none.
     private static func language(_ bytes: UnsafePointer<UInt8>?, _ count: Int) -> String? {
         bytes.map { String(decoding: UnsafeBufferPointer(start: $0, count: count), as: UTF8.self) }
+    }
+
+    /// Returns the C ABI's value for a tab stop's alignment, or one that the core refuses for an
+    /// alignment other than left and natural.
+    private static func tabAlignment(_ alignment: NSTextAlignment) -> RmdTabAlignment {
+        switch alignment {
+        case .left:
+            RMD_TAB_ALIGNMENT_LEFT
+        case .natural:
+            RMD_TAB_ALIGNMENT_NATURAL
+        default:
+            .max
+        }
     }
 
     /// Returns the C ABI's value for a writing direction.
