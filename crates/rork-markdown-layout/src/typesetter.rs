@@ -5158,7 +5158,8 @@ impl Formulas {
     /// # Errors
     ///
     /// Returns [`Error::InvalidFormulas`] when a piece does not fit the content or the layout, or
-    /// starts left of where the piece before it ends.
+    /// starts left of where the piece before it ends, and when the pieces do not hold each of the
+    /// layout's glyphs and rules once, in order.
     fn hold_pieces(
         &mut self,
         text: &str,
@@ -5182,7 +5183,10 @@ impl Formulas {
                             && text.is_char_boundary(index(start))
                     }
                 });
-            let valid = piece.glyphs.start <= piece.glyphs.end
+            let follows =
+                previous.map_or((0, 0), |previous| (previous.glyphs.end, previous.rules.end));
+            let valid = (piece.glyphs.start, piece.rules.start) == follows
+                && piece.glyphs.start <= piece.glyphs.end
                 && piece.glyphs.end <= layout.glyphs.len()
                 && piece.rules.start <= piece.rules.end
                 && piece.rules.end <= layout.rules.len()
@@ -5214,7 +5218,10 @@ impl Formulas {
             });
             previous = Some(piece);
         }
-        if previous.is_none() {
+        let covers = previous.is_some_and(|last| {
+            (last.glyphs.end, last.rules.end) == (layout.glyphs.len(), layout.rules.len())
+        });
+        if !covers {
             return Err(Error::InvalidFormulas);
         }
         Ok(width)
@@ -5311,7 +5318,7 @@ struct HeldPiece {
     /// end at the formula's end for its last.
     range: Range<u32>,
     /// The space between the box of the piece before and this piece's box, which is 0 for the
-    /// first piece and can be negative.
+    /// first piece and never negative, because the layout's pieces never overlap.
     glue: f64,
     width: f64,
     height: f32,

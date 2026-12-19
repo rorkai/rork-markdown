@@ -6408,10 +6408,14 @@ fn formulas_that_do_not_fit_the_text_or_their_layouts_are_rejected()
     let mut past_content = layout.clone();
     past_content.pieces.push(math::FormulaPiece {
         source_start: 1,
+        glyphs: 2..2,
+        rules: 1..1,
         left: 10.0,
         right: 10.0,
         ..math::FormulaPiece::default()
     });
+    let mut short = layout.clone();
+    short.pieces[0].rules = 0..0;
     let mut stretched = layout.clone();
     stretched.rules[0].height = -1.0;
     let text = "a\u{2066}x\u{2069}\u{2066}y\u{2069}";
@@ -6446,6 +6450,10 @@ fn formulas_that_do_not_fit_the_text_or_their_layouts_are_rejected()
         ),
         (
             vec![first(&stretched, &glyph_fonts)],
+            Err(Error::InvalidFormulas),
+        ),
+        (
+            vec![first(&short, &glyph_fonts)],
             Err(Error::InvalidFormulas),
         ),
         (
@@ -6575,10 +6583,14 @@ fn an_open_formula_ends_the_text_and_its_source_can_end_with_u2069()
     let mut layout = formula_of_glyphs(2);
     layout.pieces.push(math::FormulaPiece {
         source_start: 1,
+        glyphs: 2..2,
+        rules: 1..1,
         left: 10.0,
         right: 10.0,
         ..math::FormulaPiece::default()
     });
+    let mut repeated = layout.clone();
+    repeated.pieces[1].glyphs = 0..2;
     let mut overlapping = layout.clone();
     overlapping.pieces[1].left = 9.0;
     let mut at_content_start = layout.clone();
@@ -6592,6 +6604,7 @@ fn an_open_formula_ends_the_text_and_its_source_can_end_with_u2069()
         (open(&layout), Ok(())),
         (open(&overlapping), Err(Error::InvalidFormulas)),
         (open(&at_content_start), Err(Error::InvalidFormulas)),
+        (open(&repeated), Err(Error::InvalidFormulas)),
         (
             inline_formula(1..8, &layout, &glyph_fonts),
             Err(Error::InvalidFormulas),
