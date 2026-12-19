@@ -21,6 +21,17 @@
 //! without the kerning. That lay up to 0.33 points away in the system font at 17 points (iOS 27.2
 //! simulator, 2026-12-18).
 //!
+//! When the width is finite, a selection that started on an earlier line covers a line's indent
+//! from the line's text to the edge of the width. TextKit 2 covers it from the edge of the line's
+//! layout fragment, which in the lines compared lay at the text except in some right-to-left lines
+//! under a tail indent. There the fragment ended past the text and left part of the indent
+//! unselected, around a tab in the last paragraph of the text and around whitespace that ends a
+//! paragraph whose text makes it run right to left. In 17-point system text at width 200, with a
+//! first-line head indent of 16 and a tail indent of -16, TextKit 2 stops at 184 on a last
+//! paragraph of a bullet, a tab and a Hebrew word, where the text ends, and covers the same
+//! paragraph to 200 when another one follows it (macOS 27.0.1, 2026-12-19). The core covers the
+//! whole indent in each case.
+//!
 //! Text that no glyph holds, such as a line feed, takes no width. It lies at the end of the
 //! grapheme cluster before it on its line, or at the start of the one after it when nothing on the
 //! line comes before it. Text that shaping hides takes no width either, even when it shares a
@@ -389,8 +400,13 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
     /// the end of a line, or holds the character that ends it, such as a line feed, the selection
     /// runs on from the line's end to the width that [`Self::from_display_list`] took, or to the
     /// left edge on a right-to-left line. It does so in the rectangle at the line's end, or in a
-    /// rectangle of its own when text that is not selected lies between them. An empty range gives
-    /// no rectangles.
+    /// rectangle of its own when text that is not selected lies between them. When the range
+    /// started on an earlier line and the width is finite, the selection also runs back from the
+    /// line's start to the left edge, or to that width on a right-to-left line, so it covers an
+    /// indent before the line's text as TextKit 2 does. It does so in the rectangle at the line's
+    /// start, or in a rectangle of its own when text that is not selected, text in the other
+    /// direction or text that a negative advance reverses lies at the line's start. An empty range
+    /// gives no rectangles.
     pub fn selection_rects(&self, range: Range<u32>, visible: Rect, out: &mut Vec<SelectionRect>) {
         out.clear();
         let range = self.clamp(range);
@@ -430,6 +446,7 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
             let first = out.len();
             let mut part_text = 0..0;
             let mut part_is_reversed = false;
+            let mut leftmost_is_reversed = false;
             for grapheme in selected {
                 let holds_start = start == Some(grapheme.text.start);
                 let holds_end = end == Some(grapheme.text.end);
@@ -454,6 +471,9 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
                 } else {
                     part_text = grapheme.text.clone();
                     part_is_reversed = is_reversed;
+                    if out.len() == first {
+                        leftmost_is_reversed = is_reversed;
+                    }
                     out.push(SelectionRect {
                         rect: Rect {
                             x: grapheme.left(),
@@ -466,6 +486,14 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
                         contains_end: holds_end,
                     });
                 }
+            }
+            if range.start < line.text.start && self.width.is_finite() {
+                let start_is_reversed = match line.direction {
+                    WritingDirection::LeftToRight => leftmost_is_reversed,
+                    WritingDirection::RightToLeft => part_is_reversed,
+                };
+                let band = (top, bottom);
+                self.pad_start(&line, &graphemes, band, start_is_reversed, out, first);
             }
             if goes_past && self.width.is_finite() {
                 self.pad(&line, &graphemes, (top, bottom), out, first);
@@ -577,6 +605,79 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
                         leftmost.rect.x = 0.0;
                     }
                     _ => out.insert(first, part(0.0, end)),
+                }
+            }
+        }
+    }
+
+    /// Runs the selection rectangles of one line, which start at `first` in `out`, back from the
+    /// line's start to the left edge, or to the width on a right-to-left line, for a selection
+    /// that started on an earlier line. The width must be finite.
+    ///
+    /// The rectangle at the line's start grows when nothing lies between it and the line's start
+    /// and its direction is the line's. Otherwise a rectangle of its own fills the space before
+    /// the line's text, as [`Self::pad`] does at the line's end. It does so too when
+    /// `is_reversed` tells that a negative advance put the end edge of that rectangle's text
+    /// before its start edge, because growing it would move the edge where a caret of the
+    /// selection lies.
+    fn pad_start(
+        &self,
+        line: &LineView,
+        graphemes: &[Grapheme],
+        (top, bottom): (f32, f32),
+        is_reversed: bool,
+        out: &mut Vec<SelectionRect>,
+        first: usize,
+    ) {
+        let part = |x: f32, width: f32| SelectionRect {
+            rect: Rect {
+                x,
+                y: top,
+                width,
+                height: bottom - top,
+            },
+            direction: line.direction,
+            contains_start: false,
+            contains_end: false,
+        };
+        match line.direction {
+            WritingDirection::LeftToRight => {
+                let start = graphemes
+                    .iter()
+                    .map(Grapheme::left)
+                    .fold(line.left, f32::min);
+                if start <= 0.0 {
+                    return;
+                }
+                match out[first..].first_mut() {
+                    Some(leftmost)
+                        if !is_reversed
+                            && leftmost.direction == line.direction
+                            && leftmost.rect.x <= start + EDGE_TOLERANCE =>
+                    {
+                        leftmost.rect.width += leftmost.rect.x;
+                        leftmost.rect.x = 0.0;
+                    }
+                    _ => out.insert(first, part(0.0, start)),
+                }
+            }
+            WritingDirection::RightToLeft => {
+                let start = graphemes
+                    .iter()
+                    .map(Grapheme::right)
+                    .fold(line.right, f32::max);
+                if start >= self.width {
+                    return;
+                }
+                match out[first..].last_mut() {
+                    Some(last)
+                        if !is_reversed
+                            && last.direction == line.direction
+                            && last.rect.x + last.rect.width >= start - EDGE_TOLERANCE =>
+                    {
+                        last.rect.width = self.width - last.rect.x;
+                    }
+                    _ => out.push(part(start, self.width - start)),
                 }
             }
         }
