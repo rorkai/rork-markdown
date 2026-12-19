@@ -18,10 +18,9 @@ grep -E '^[A-Za-z].*[ *]rmd_[a-z0-9_]+\(' "$header" | sed -E 's/^.*[ *](rmd_[a-z
 count=$(wc -l < "$exports" | tr -d ' ')
 
 . scripts/machine-paths.sh
-metadata=$(cargo metadata --quiet --locked --format-version 1)
-cargo_paths=$(printf '%s' "$metadata" | grep -o '"manifest_path":"[^"]*"' | grep -E '/(registry/src|git/checkouts)/' |
-    sed -E 's#^"manifest_path":"##; s#/(registry/src|git/checkouts)/.*##' | sort -u)
+metadata=$(cargo metadata --quiet --locked --format-version 1 $(for target in $targets; do echo "--filter-platform $target"; done))
 workspace_root=$(printf '%s' "$metadata" | grep -o '"workspace_root":"[^"]*"' | sed 's#^"workspace_root":"##; s#"$##')
+package_roots=$(printf '%s' "$metadata" | grep -o '"manifest_path":"[^"]*"' | sed 's#^"manifest_path":"##; s#/Cargo.toml"$##' | sort -u)
 separator=$(printf '\037')
 newline='
 '
@@ -42,8 +41,15 @@ set -f
 for path in $root_paths $workspace_root; do
     flags=${flags:+$flags$separator}--remap-path-prefix=$path=.
 done
-for path in $cargo_home_paths $cargo_paths; do
-    flags=${flags:+$flags$separator}--remap-path-prefix=$path=/cargo
+dependency_roots=
+for path in $package_roots; do
+    case $path in
+    "$workspace_root" | "$workspace_root"/*) ;;
+    *)
+        dependency_roots=$dependency_roots$path$newline
+        flags=${flags:+$flags$separator}--remap-path-prefix=$path=/cargo/deps/${path##*/}
+        ;;
+    esac
 done
 set +f
 IFS=$saved_ifs
@@ -102,7 +108,7 @@ cp LICENSE NOTICE "$build/CRorkMarkdown.xcframework/"
 set --
 IFS=$newline
 set -f
-for path in $workspace_root $cargo_paths; do
+for path in $workspace_root $dependency_roots; do
     set -- "$@" --prefix "$path"
 done
 set +f
