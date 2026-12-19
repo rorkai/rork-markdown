@@ -1,5 +1,6 @@
 import CoreGraphics
 import RorkMarkdown
+import SwiftUI
 import Testing
 import UIKit
 
@@ -790,6 +791,71 @@ func codeBlockThatBecomesAParagraphKeepsItsCodeOnItsCard() async throws {
     let card = try #require(reply.codeBlocks(in: whole).first)
 
     #expect(reply.allUnits().last?.codeBlock == card.id)
+}
+
+/// Draws the code blocks in the plot language with a view that shows their language.
+private struct PlotRenderer: MarkdownStreamingCodeBlockRenderer {
+    func drawsBlocks(in language: String?) -> Bool {
+        language == "plot"
+    }
+
+    func makeBody(code: MarkdownStreamingCode) -> some View {
+        Text(code.language ?? "")
+    }
+}
+
+@MainActor
+@Test("A code block that a renderer drew and that becomes a paragraph shows no card")
+func renderedCodeBlockThatBecomesAParagraphShowsNoCard() async throws {
+    let whole = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 10_000)
+    let code = TestDocument([
+        .paragraph([.text("Opening paragraph.")]),
+        .code(info: "plot", lines: ["1 2 3"]),
+    ])
+    let paragraph = TestDocument([
+        .paragraph([.text("Opening paragraph.")]),
+        .paragraph([.text("1 2 3")]),
+    ])
+    let jobs = HeldJobs()
+    jobs.isHolding = false
+    let reply = unlaidOut(code, jobs: jobs)
+    reply.codeBlockRenderers = [CodeBlockRenderer(PlotRenderer())]
+    await reply.laidOut()
+    let id = try #require(reply.customBlocks(in: whole).first?.id)
+    reply.setHeight(50, ofCustomBlock: id)
+    jobs.isHolding = true
+    var changes = PatchChanges()
+    changes.changedBlocks[id] = 0
+    reply.apply(changes, blocks: paragraph.blocks, source: paragraph.source, plainTextFrom: nil)
+
+    #expect(reply.codeBlocks(in: whole).isEmpty)
+}
+
+@MainActor
+@Test(
+    "A view that lays out the reply while a new style reports its heights lays out no block in two styles"
+)
+func layoutWhileANewStyleReportsHeightsKeepsOneStylePerBlock() async throws {
+    let document = TestDocument([
+        .code(info: "plot", lines: ["1 2 3"]),
+        .code(info: "swift", lines: (0..<200).map { "let value\($0) = \($0)" }),
+    ])
+    let whole = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 20_000)
+    let reply = unlaidOut(document, jobs: HeldJobs())
+    reply.codeBlockRenderers = [CodeBlockRenderer(PlotRenderer())]
+    let plot = try #require(reply.customBlocks(in: whole).first?.id)
+    reply.setHeight(50, ofCustomBlock: plot)
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: 0..<300)
+    try #require(reply.allUnits().count == 1)
+    var style = TextSize.standard.style
+    style.code.font = style.code.font.withSize(style.code.font.pointSize * 2)
+    reply.onChange = { _ in reply.ensureLayout(in: 0..<3_000) }
+    reply.setStyle(style)
+    let units = reply.allUnits()
+    try #require(units.count > 2)
+
+    #expect(Set(units.dropLast().map(\.layout.height)).count == 1)
 }
 
 @MainActor

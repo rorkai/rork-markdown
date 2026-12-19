@@ -388,6 +388,10 @@ package final class ReplyLayout {
     private var hasLaidOut = false
     private var hasLaidOutFirstScreen = false
 
+    /// Whether the style changed while no view had laid out the reply, so that the blocks keep
+    /// the places of the earlier style until the first screen places them again.
+    private var isRestyledBeforeFirstScreen = false
+
     /// Whether ``layoutFromTop()`` ran out of time before it laid out the whole reply.
     private var leftBlocksForFirstScreen = false
 
@@ -1109,11 +1113,13 @@ package final class ReplyLayout {
             markLinesStale(at: index, from: 0)
             hasCustomBlocks = true
         }
+        invalidateLayout()
         if hasCustomBlocks {
             restack(from: 0)
             report(anchorLocation)
+        } else if !hasLaidOutFirstScreen {
+            isRestyledBeforeFirstScreen = true
         }
-        invalidateLayout()
     }
 
     /// Finds the laid-out units that overlap an area of the reply.
@@ -2017,9 +2023,10 @@ package final class ReplyLayout {
             isFirstScreen && !arrivedWithEstimates
             ? firstLayoutDeadline(from: clock.now) : clock.now
         var firstChange: Int? = isFirstScreen ? 0 : nil
-        if isFirstScreen {
+        if isFirstScreen, isRestyledBeforeFirstScreen {
             restack(from: 0)
         }
+        isRestyledBeforeFirstScreen = false
         var index = entries.partitioningIndex { $0.top + $0.height > visible.lowerBound }
         while index < entries.count {
             if let firstChange, firstChange < index {
@@ -2831,8 +2838,8 @@ extension ReplyLayout {
     ///   - ids: The ids of the blocks whose records changed.
     ///   - lastBlock: The key of the last block before the change, or `nil` if the reply had none.
     ///   - all: Whether every block can have closed or changed.
-    /// - Returns: The index of the first code block whose height can have changed, or the number
-    ///   of entries if none can.
+    /// - Returns: The index of the first block that is a code block or lost its renderer's view,
+    ///   or the number of entries if there is none.
     private func updateCustomBlocks(
         changed ids: some Collection<UInt64>,
         lastBlock: Key?,
@@ -2853,8 +2860,8 @@ extension ReplyLayout {
         }
         var first = entries.count
         for index in indexes {
-            updateCustomBlock(at: index)
-            if entries[index].plan.rootKind == .code {
+            let heightChanged = updateCustomBlock(at: index)
+            if heightChanged || entries[index].plan.rootKind == .code {
                 first = min(first, index)
             }
         }
