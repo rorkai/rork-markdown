@@ -64,9 +64,10 @@ pub use layout::{
     RMD_TAB_ALIGNMENT_NATURAL, RMD_WRITING_DIRECTION_LEFT_TO_RIGHT, RMD_WRITING_DIRECTION_NATURAL,
     RMD_WRITING_DIRECTION_RIGHT_TO_LEFT, RmdAffinity, RmdCascadeFontCallback, RmdCodePointRange,
     RmdCopyTableCallback, RmdDisplayList, RmdFallbackFontCallback, RmdFallbackProvider, RmdFeature,
-    RmdFontMatrix, RmdFontSource, RmdFontState, RmdFontTable, RmdParagraphStyle, RmdPoint, RmdRect,
-    RmdReleaseCallback, RmdSelectionRect, RmdStyleRun, RmdTabAlignment, RmdTabStop,
-    RmdTextPosition, RmdVariation, RmdWritingDirection, rmd_display_list_caret_rect,
+    RmdFontMatrix, RmdFontSource, RmdFontState, RmdFontTable, RmdFormula, RmdFormulas,
+    RmdParagraphStyle, RmdPoint, RmdRect, RmdReleaseCallback, RmdSelectionRect,
+    RmdSizedFontCallback, RmdStyleRun, RmdTabAlignment, RmdTabStop, RmdTextFonts, RmdTextPosition,
+    RmdVariation, RmdWritingDirection, rmd_display_list_caret_rect,
     rmd_display_list_closest_position, rmd_display_list_create, rmd_display_list_free,
     rmd_display_list_line_group_bytes, rmd_display_list_line_group_count,
     rmd_display_list_line_rects, rmd_display_list_selection_rects, rmd_font_state_add_font,
@@ -116,7 +117,7 @@ pub const RMD_LAYOUT_FAILED: RmdStatus = 8_u32;
 ///
 /// The version changes whenever an export's signature or meaning changes. It is never 0, because
 /// `rmd_abi_version` returns 0 only when it fails.
-pub const RMD_ABI_VERSION: u32 = 7_u32;
+pub const RMD_ABI_VERSION: u32 = 8_u32;
 
 /// The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
 /// math, as in `$x^2$`.

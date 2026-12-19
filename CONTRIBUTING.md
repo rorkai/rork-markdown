@@ -26,6 +26,7 @@ Clone the repository, read `mise.toml`, and run `make setup` once. It installs t
 | `make documents` | Writes the shared benchmark documents in `fixtures/documents` again from their generator. |
 | `make tables` | Downloads the pinned Unicode and HTML data into `.build` once, checks the SHA-256 of each file as it arrives, and writes the core's character tables again from it. |
 | `make check-rust` | Runs `check-spec`, `check-tables` and `check-notices`, checks Rust formatting, and runs Clippy and the Rust tests, the tests of the `xtask` checks included. It fails if the C header does not match the FFI crate, the patch fixtures do not match their cases, or the benchmark documents do not match their generator. |
+| `make test-layout-release` | Runs the layout crate's tests with the release profile, whose link-time optimization the library ships with. |
 | `make check-spec` | Downloads the CommonMark 0.31.2 spec and the GitHub Flavored Markdown 0.29.0.gfm.13 spec into `.build` once and checks their SHA-256. It fails if the core parser's blocks or inline content differ from comrak's on the CommonMark examples or the extension examples of GitHub Flavored Markdown, or if the parser streams any of them into another model than one push gives. |
 | `make check-tables` | Downloads the same data as `make tables` and fails if the core's character tables differ from what `make tables` writes. |
 | `make notices` | Writes the part of `NOTICE` that holds the license files of every crate that the C library compiles in, from the crates that `Cargo.lock` pins. |
@@ -37,7 +38,7 @@ Clone the repository, read `mise.toml`, and run `make setup` once. It installs t
 | `make check-panics` | Makes each export of a Release build of the FFI crate panic once and checks what the export leaves behind, as [Testing.md](docs/Testing.md#panics) describes. |
 | `make check-abi` | Builds its programs with `make check-abi-build`, then streams the shared documents through the C ABI into the Swift decoder on a simulator and fails if its transcript differs from the Rust one, as [Testing.md](docs/Testing.md#the-c-abi) describes. |
 | `make check-link` | Builds an app that links the core next to a second Rust library and checks that each library keeps its own Rust runtime, which `make check-link-build` does alone, then runs the app on a simulator, as [Testing.md](docs/Testing.md#the-xcframework) describes. |
-| `make check` | Runs `lint`, `check-rust`, `check-header-import`, `check-panics`, `check-android`, `test-check-swift`, `test`, `check-abi`, `check-link` and `docs`. CI selects checks by path and also checks the pull request's title, description and commits. |
+| `make check` | Runs `lint`, `check-rust`, `test-layout-release`, `check-header-import`, `check-panics`, `check-android`, `test-check-swift`, `test`, `check-abi`, `check-link` and `docs`. CI selects checks by path and also checks the pull request's title, description and commits. |
 
 The Makefile runs Swift through `xcrun`. A standalone toolchain earlier on `PATH`, such as one installed by swiftly, fails to build against Xcode's SDK (2026-12-09).
 

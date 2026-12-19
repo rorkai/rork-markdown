@@ -170,7 +170,12 @@ package final class CoreDisplayList: Sendable {
     /// `visibleRect` and the lines that hold the range's ends give rectangles, so a selection of a
     /// long paragraph costs no more than the lines near `visibleRect`. When the range goes on past
     /// the end of a line, the rectangle at the line's end edge runs on to the width that the
-    /// paragraph was laid out at, unless that width is infinite. An empty range gives no
+    /// paragraph was laid out at, unless that width is infinite. When the range started on an
+    /// earlier line and that width is finite, the selection also covers the line's indent, from
+    /// the line's start edge back to the left edge, or on to that width on a right-to-left line.
+    /// The rectangle at the line's start edge grows to cover it, or a rectangle of its
+    /// own covers it when text that the range leaves out, text in the other direction or text
+    /// that a negative advance reverses lies at the line's start. An empty range gives no
     /// rectangles.
     ///
     /// - Throws: ``CoreFontState/Failure/status(_:)`` if a value of `visibleRect` is not a

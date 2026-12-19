@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 7u
+#define RMD_ABI_VERSION 8u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -78,6 +78,12 @@ typedef struct RmdDisplayList RmdDisplayList;
  * most 1,024 bytes and the pool holds fewer than 4 sets. The pool therefore keeps at most 4 sets
  * sized for such paragraphs, which took about 1.3 MB together in the largest case measured. A
  * longer paragraph lays out with scratch memory that is freed before the call returns.
+ *
+ * The state also keeps the box of each closed formula that it typeset, under its content, its
+ * kind, its math font and its text fonts, and with a fallback provider under that provider and
+ * the paragraph's language too. A later layout of the same formula takes the box without
+ * typesetting it again. The boxes take at most 1 MiB, and the box used least recently goes
+ * first.
  */
 typedef struct RmdFontState RmdFontState;
 
@@ -369,6 +375,133 @@ typedef struct {
    */
   uint16_t style;
 } RmdStyleRun;
+
+/**
+ * One formula of a paragraph, which the core reads from the paragraph's text and typesets.
+ */
+typedef struct {
+  /**
+   * The byte offset in the paragraph's UTF-8 text where the formula starts. That is the offset
+   * of its U+2066 for an inline formula, and 0 for a display formula.
+   */
+  uint32_t start;
+  /**
+   * The byte offset where the formula ends. That is the end of its U+2069 for an inline formula
+   * that has closed, and the end of the text for an open inline formula and for a display
+   * formula.
+   */
+  uint32_t end;
+  /**
+   * The formula's identity, which is the offset of its opening delimiter in the reply's source,
+   * in UTF-16 code units, and which its pieces in the display list keep.
+   */
+  uint32_t identity;
+  /**
+   * Whether the formula's closing delimiter has arrived.
+   */
+  bool closed;
+  /**
+   * Whether the formula is a display formula, whose content is the whole paragraph, rather
+   * than an inline formula between U+2066 and U+2069.
+   */
+  bool display;
+} RmdFormula;
+
+/**
+ * The fonts that set the text of a paragraph's formulas, such as that of `\text`, by the indices
+ * that `rmd_font_state_add_font` gave them.
+ *
+ * Each one is an instance at the paragraph's point size with the paragraph's features. A
+ * character that the math font lacks sets in `regular`.
+ */
+typedef struct {
+  /**
+   * The font of upright text, which `\text`, `\textrm` and `\mbox` take.
+   */
+  uint16_t regular;
+  /**
+   * The font of `\textbf`.
+   */
+  uint16_t bold;
+  /**
+   * The font of `\textit` and `\emph`.
+   */
+  uint16_t italic;
+  /**
+   * The font of `\textbf` inside `\textit`, and of `\textit` inside `\textbf`.
+   */
+  uint16_t bold_italic;
+  /**
+   * The font of `\textsf`.
+   */
+  uint16_t sans_serif;
+  /**
+   * The font of `\texttt`.
+   */
+  uint16_t monospace;
+} RmdTextFonts;
+
+/**
+ * Gives the index of a font of the same state at another point size, as
+ * `CTFontCreateCopyWithAttributes` makes one.
+ *
+ * `font` is the index of a font that a formula's glyphs take, which is the math font, a text
+ * font or a font that fallback picked, and `point_size` is the size that the glyphs need, such
+ * as that of a script. `out_font` points to a `uint16_t` of the core that it has set to 0. The
+ * callback writes there the index of an instance of the same font at `point_size`, with the
+ * same variations, features and matrix, and returns true, or returns false when it has none. It
+ * may call `rmd_font_state_add_font` on the same state to add that instance, and the core holds
+ * no lock of the state while it runs. `out_font` is valid only during the call.
+ */
+typedef bool (*RmdSizedFontCallback)(void *context,
+                                     uint16_t font,
+                                     float point_size,
+                                     uint16_t *out_font);
+
+/**
+ * The formulas of a paragraph and what they typeset with.
+ */
+typedef struct {
+  /**
+   * The formulas, in the order of the text.
+   */
+  const RmdFormula *formulas;
+  /**
+   * The number of `formulas`.
+   */
+  size_t formula_count;
+  /**
+   * The index of the math font, a font with a `MATH` table, at the point size of display and
+   * text style.
+   */
+  uint16_t math_font;
+  /**
+   * The fonts that set the text of the formulas.
+   */
+  RmdTextFonts text_fonts;
+  /**
+   * The index of the `math` text style in the host's theme, which the formulas' glyphs take.
+   */
+  uint16_t style;
+  /**
+   * The index of the `mathError` text style, which the glyphs that show source which could not
+   * be typeset take.
+   */
+  uint16_t error_style;
+  /**
+   * The index of the color role of the formulas' rules in the host's theme.
+   */
+  uint16_t rule_color;
+  /**
+   * What `sized_font` gives fonts with, such as an object of the host. The caller keeps it
+   * valid until `rmd_display_list_create` returns, and the core never retains or releases it.
+   */
+  void *context;
+  /**
+   * Gives a font at another point size, or is null when the host has none to give.
+   */
+  RmdSizedFontCallback sized_font;
+} RmdFormulas;
 
 /**
  * The direction that a paragraph's lines take, which `NSWritingDirection` also names.
@@ -986,7 +1119,8 @@ RmdStatus rmd_font_state_add_font(const RmdFontState *state,
  * When the call fails, that happens before it returns. The earlier provider's context is released
  * once no layout uses it any longer, which is during the call when no layout is running. The
  * fonts that the earlier provider picked stay in the state, but layouts no longer use its
- * answers. The call borrows `state` and `provider` only while it runs. It returns
+ * answers, and the state drops the boxes of the formulas that it typeset. The call borrows
+ * `state` and `provider` only while it runs. It returns
  * `RMD_INVALID_ARGUMENT` when `state` is null. A panic leaves the earlier provider in place, and
  * the core still releases the new context once it no longer needs it.
  *
@@ -1030,12 +1164,32 @@ RmdStatus rmd_font_state_free(RmdFontState **state);
  * groups hold the lines from the top, in version 1.0 of the format that `docs/DisplayList.md`
  * specifies, and empty text gives a display list without line groups.
  *
+ * `formulas` is null for a paragraph without formulas. Otherwise it lists the paragraph's
+ * formulas, which the core reads from the text and typesets in the math font that it names, at
+ * that font's point size. An inline formula lies in the text as U+2066, its content and, once it
+ * closes, U+2069, so that it is one left-to-right isolate. A display formula is the whole
+ * paragraph, whose text is its content without isolates. The runs give the content the font
+ * whose metrics its lines hold. A formula that typesets lays out as its pieces, which the display
+ * list's formula pieces name by the formula's identity. Its glyphs take the `math` text style,
+ * the glyphs that show source which could not be typeset take the `mathError` one, and its rules
+ * take the color role that `formulas` names. A formula that cannot be typeset lays out its text
+ * as the rest of the paragraph does, so its TeX shows in the style of its runs. That holds for a
+ * formula past a limit of `docs/Math.md`, one that holds something that the core does not
+ * typeset yet, such as `\tag`, and one whose glyphs need a font at a point size that
+ * `sized_font` does not give. A display formula that shows its TeX lays out as a code block does,
+ * at an infinite width without the style's tail indent, and its display list has that width.
+ *
  * On `RMD_OK`, `*out_display_list` holds a display list that the caller owns and frees with
- * `rmd_display_list_free`. The call borrows `state`, `text`, `runs` and `style` only while it
- * runs, and it keeps no pointer to them. The same holds for the tab stops that `style` points to,
- * which the caller owns. It may call the state's fallback provider, and the sources of the fonts
- * that the runs name or that the provider picks. The display list's glyph runs name the fonts that
- * their text took, which `RmdFallbackProvider` describes.
+ * `rmd_display_list_free`. The call borrows `state`, `text`, `runs`, `formulas` and `style` only
+ * while it runs, and it keeps no pointer to them. The same holds for the formulas that
+ * `formulas` points to and the tab stops that `style` points to, which the caller owns. It may
+ * call the state's fallback provider, the `sized_font` of `formulas`, and the sources of the
+ * fonts that the runs and the formulas name or that the callbacks give. The display list's glyph
+ * runs name the fonts that their text took, which `RmdFallbackProvider` describes. The core
+ * keeps the font that `sized_font` gives for each font and point size for as long as the state
+ * lives, so once it has an answer it does not ask about that font and size again, unless layouts
+ * on several threads ask at about the same time. It asks again after `sized_font` returns false,
+ * so a later call can give the font.
  *
  * The call returns `RMD_INVALID_ARGUMENT` when `state`, `style` or `out_display_list` is null,
  * when `text` or `runs` is null with a nonzero count, and when the text is not UTF-8 or is 4 GiB
@@ -1045,21 +1199,29 @@ RmdStatus rmd_font_state_free(RmdFontState **state);
  * unless each indent and the location of each tab stop are finite, and unless the default tab
  * interval, the minimum line height and the line spacing are finite and at least 0. Each tab stop
  * also has to align as one of the `RMD_TAB_ALIGNMENT` values, the tab stops and the language can
- * be null only with a count or length of 0, and the language has to be UTF-8. The call returns
- * `RMD_LAYOUT_FAILED` when a font cannot shape the text, or when a point size or a value of the
- * style puts a glyph or a line at a position that is not finite, which a point size that is
- * negative or not finite always does. A panic leaves `*out_display_list` null, and there is
- * nothing to free.
+ * be null only with a count or length of 0, and the language has to be UTF-8. It returns the same
+ * when the formulas are null with a nonzero count, come out of order, overlap or lie across two
+ * runs, when an inline formula does not start with U+2066 or ends without U+2069 once closed or
+ * before the end of the text while open, and when a display formula is not the only formula or
+ * does not span the whole text. It also returns it when `formulas` names a font that the state
+ * does not hold or a math font without a `MATH` table. The call returns `RMD_LAYOUT_FAILED` when
+ * a font cannot shape the text, or when a point size or a value of the style puts a glyph or a
+ * line at a position that is not finite, which a point size that is negative or not finite
+ * always does. A panic leaves `*out_display_list` null, and there is nothing to free.
  *
  * # Safety
  *
  * `state` is null or a font state from `rmd_font_state_create` that is not being freed. `text`
  * points to `len` readable bytes unless `len` is 0, and `runs` points to `run_count` readable runs
- * unless `run_count` is 0. `style` is null or points to a readable style whose `tab_stops` points
- * to `tab_stop_count` readable stops unless `tab_stop_count` is 0, and whose `language` points to
- * `language_len` readable bytes unless `language_len` is 0. The text, the runs, the style, its
- * tab stops and its language stay unchanged until the call returns, also while the callbacks of
- * a font source or of the fallback provider run.
+ * unless `run_count` is 0. `formulas` is null or points to readable formulas whose `formulas`
+ * points to `formula_count` readable values unless `formula_count` is 0, and whose `sized_font`
+ * keeps the promises of `RmdSizedFontCallback` with its `context` until the call returns. It may
+ * run on any thread that lays out and at the same time on several threads. `style` is null or
+ * points to a readable style whose `tab_stops` points to `tab_stop_count` readable stops unless
+ * `tab_stop_count` is 0, and whose `language` points to `language_len` readable bytes unless
+ * `language_len` is 0. The text, the runs, the formulas, the style, its tab stops and its
+ * language stay unchanged until the call returns, also while the callbacks of a font source, of
+ * the fallback provider or of the formulas run.
  * `out_display_list` is null or points to aligned storage for a pointer, which may be
  * uninitialized and which nothing else reads or writes until the call returns, the callbacks
  * included.
@@ -1069,6 +1231,7 @@ RmdStatus rmd_display_list_create(const RmdFontState *state,
                                   size_t len,
                                   const RmdStyleRun *runs,
                                   size_t run_count,
+                                  const RmdFormulas *formulas,
                                   const RmdParagraphStyle *style,
                                   RmdDisplayList **out_display_list);
 
@@ -1173,7 +1336,11 @@ RmdStatus rmd_display_list_caret_rect(const RmdDisplayList *display_list,
  * runs on to the width that the paragraph was laid out at, or to the left edge on a right-to-left
  * line, unless that width is infinite. It does so in the rectangle at the line's end, or in a
  * rectangle of its own when text that it leaves out or text in the other direction lies at the
- * line's end. An empty selection gives no rectangles.
+ * line's end. Unless that width is infinite, a selection that started on an earlier line also
+ * covers the line's indent, from the line's start back to the left edge, or on to that width on a
+ * right-to-left line. It does so in the rectangle at the line's start, or in a rectangle of its
+ * own when text that it leaves out, text in the other direction or text that a negative advance
+ * reverses lies at the line's start. An empty selection gives no rectangles.
  *
  * The call writes up to `capacity` rectangles to `out_rects` and sets `*out_count` to the number
  * of rectangles that the selection has, which can exceed `capacity`. A caller whose array was

@@ -5,12 +5,20 @@
 //! Each paragraph then becomes a display list, whose line groups hold the bytes that
 //! `docs/DisplayList.md` specifies. The font state can be shared by every thread, and a display
 //! list never changes once it is created.
+//!
+//! A paragraph can hold formulas, which the core reads from its text and typesets with a math
+//! font of the state. A formula that cannot be typeset, such as one past a limit of
+//! `docs/Math.md` or one with `\tag`, lays out its text as the rest of the paragraph does, so
+//! its TeX shows.
+
+pub(crate) mod formulas;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::mem::{self, MaybeUninit};
 use std::ptr;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use rork_markdown_layout::display_list::WritingDirection;
@@ -19,10 +27,17 @@ use rork_markdown_layout::font::{Font, TableData};
 use rork_markdown_layout::geometry::{
     self as geometry, Affinity, Geometry, LineGroupExtent, LineGroups, Point, Position, Rect,
 };
+use rork_markdown_layout::math::{self, FormulaLayout, MathFont, TextFonts};
 use rork_markdown_layout::shape::{FeatureSetting, FontInstance, FontMatrix};
 use rork_markdown_layout::typesetter::{
-    self, ParagraphStyle, StyleRun, TabAlignment, TabStop, Typesetter,
+    self, DisplayFormula, InlineFormula, ParagraphStyle, StyleRun, TabAlignment, TabStop,
+    Typesetter,
 };
+use rork_markdown_math::Formula;
+
+pub use formulas::{RmdFormula, RmdFormulas, RmdSizedFontCallback, RmdTextFonts};
+
+use formulas::{BoxKey, Formulas, MathState, Shown, Typeset};
 
 use crate::{
     Function, RMD_INVALID_ARGUMENT, RMD_LAYOUT_FAILED, RMD_OK, RMD_PANIC, RmdStatus, clear,
@@ -39,11 +54,18 @@ use crate::{
 /// most 1,024 bytes and the pool holds fewer than 4 sets. The pool therefore keeps at most 4 sets
 /// sized for such paragraphs, which took about 1.3 MB together in the largest case measured. A
 /// longer paragraph lays out with scratch memory that is freed before the call returns.
+///
+/// The state also keeps the box of each closed formula that it typeset, under its content, its
+/// kind, its math font and its text fonts, and with a fallback provider under that provider and
+/// the paragraph's language too. A later layout of the same formula takes the box without
+/// typesetting it again. The boxes take at most 1 MiB, and the box used least recently goes
+/// first.
 #[derive(Debug)]
 pub struct RmdFontState {
     fonts: Mutex<Arc<Vec<FontInstance>>>,
     typesetters: Mutex<Vec<Typesetter>>,
     fallback_provider: Mutex<Option<Arc<Provider>>>,
+    math: MathState,
 }
 
 /// The longest paragraph, in bytes of UTF-8, whose typesetter goes back to the pool.
@@ -570,6 +592,7 @@ pub unsafe extern "C" fn rmd_font_state_create(
             fonts: Mutex::new(Arc::new(Vec::new())),
             typesetters: Mutex::new(Vec::new()),
             fallback_provider: Mutex::new(None),
+            math: MathState::new(),
         });
         panic_if_selected(Function::FontStateCreate);
         *out_state = Box::into_raw(state);
@@ -733,7 +756,8 @@ pub unsafe extern "C" fn rmd_font_state_add_font(
 /// When the call fails, that happens before it returns. The earlier provider's context is released
 /// once no layout uses it any longer, which is during the call when no layout is running. The
 /// fonts that the earlier provider picked stay in the state, but layouts no longer use its
-/// answers. The call borrows `state` and `provider` only while it runs. It returns
+/// answers, and the state drops the boxes of the formulas that it typeset. The call borrows
+/// `state` and `provider` only while it runs. It returns
 /// `RMD_INVALID_ARGUMENT` when `state` is null. A panic leaves the earlier provider in place, and
 /// the core still releases the new context once it no longer needs it.
 ///
@@ -763,6 +787,12 @@ pub unsafe extern "C" fn rmd_font_state_set_fallback_provider(
                 .unwrap_or_else(PoisonError::into_inner),
             provider.map(Arc::new),
         );
+        state
+            .math
+            .boxes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
         drop(earlier);
         RMD_OK
     })
@@ -812,12 +842,32 @@ pub unsafe extern "C" fn rmd_font_state_free(state: Option<&mut *mut RmdFontStat
 /// groups hold the lines from the top, in version 1.0 of the format that `docs/DisplayList.md`
 /// specifies, and empty text gives a display list without line groups.
 ///
+/// `formulas` is null for a paragraph without formulas. Otherwise it lists the paragraph's
+/// formulas, which the core reads from the text and typesets in the math font that it names, at
+/// that font's point size. An inline formula lies in the text as U+2066, its content and, once it
+/// closes, U+2069, so that it is one left-to-right isolate. A display formula is the whole
+/// paragraph, whose text is its content without isolates. The runs give the content the font
+/// whose metrics its lines hold. A formula that typesets lays out as its pieces, which the display
+/// list's formula pieces name by the formula's identity. Its glyphs take the `math` text style,
+/// the glyphs that show source which could not be typeset take the `mathError` one, and its rules
+/// take the color role that `formulas` names. A formula that cannot be typeset lays out its text
+/// as the rest of the paragraph does, so its TeX shows in the style of its runs. That holds for a
+/// formula past a limit of `docs/Math.md`, one that holds something that the core does not
+/// typeset yet, such as `\tag`, and one whose glyphs need a font at a point size that
+/// `sized_font` does not give. A display formula that shows its TeX lays out as a code block does,
+/// at an infinite width without the style's tail indent, and its display list has that width.
+///
 /// On `RMD_OK`, `*out_display_list` holds a display list that the caller owns and frees with
-/// `rmd_display_list_free`. The call borrows `state`, `text`, `runs` and `style` only while it
-/// runs, and it keeps no pointer to them. The same holds for the tab stops that `style` points to,
-/// which the caller owns. It may call the state's fallback provider, and the sources of the fonts
-/// that the runs name or that the provider picks. The display list's glyph runs name the fonts that
-/// their text took, which `RmdFallbackProvider` describes.
+/// `rmd_display_list_free`. The call borrows `state`, `text`, `runs`, `formulas` and `style` only
+/// while it runs, and it keeps no pointer to them. The same holds for the formulas that
+/// `formulas` points to and the tab stops that `style` points to, which the caller owns. It may
+/// call the state's fallback provider, the `sized_font` of `formulas`, and the sources of the
+/// fonts that the runs and the formulas name or that the callbacks give. The display list's glyph
+/// runs name the fonts that their text took, which `RmdFallbackProvider` describes. The core
+/// keeps the font that `sized_font` gives for each font and point size for as long as the state
+/// lives, so once it has an answer it does not ask about that font and size again, unless layouts
+/// on several threads ask at about the same time. It asks again after `sized_font` returns false,
+/// so a later call can give the font.
 ///
 /// The call returns `RMD_INVALID_ARGUMENT` when `state`, `style` or `out_display_list` is null,
 /// when `text` or `runs` is null with a nonzero count, and when the text is not UTF-8 or is 4 GiB
@@ -827,21 +877,29 @@ pub unsafe extern "C" fn rmd_font_state_free(state: Option<&mut *mut RmdFontStat
 /// unless each indent and the location of each tab stop are finite, and unless the default tab
 /// interval, the minimum line height and the line spacing are finite and at least 0. Each tab stop
 /// also has to align as one of the `RMD_TAB_ALIGNMENT` values, the tab stops and the language can
-/// be null only with a count or length of 0, and the language has to be UTF-8. The call returns
-/// `RMD_LAYOUT_FAILED` when a font cannot shape the text, or when a point size or a value of the
-/// style puts a glyph or a line at a position that is not finite, which a point size that is
-/// negative or not finite always does. A panic leaves `*out_display_list` null, and there is
-/// nothing to free.
+/// be null only with a count or length of 0, and the language has to be UTF-8. It returns the same
+/// when the formulas are null with a nonzero count, come out of order, overlap or lie across two
+/// runs, when an inline formula does not start with U+2066 or ends without U+2069 once closed or
+/// before the end of the text while open, and when a display formula is not the only formula or
+/// does not span the whole text. It also returns it when `formulas` names a font that the state
+/// does not hold or a math font without a `MATH` table. The call returns `RMD_LAYOUT_FAILED` when
+/// a font cannot shape the text, or when a point size or a value of the style puts a glyph or a
+/// line at a position that is not finite, which a point size that is negative or not finite
+/// always does. A panic leaves `*out_display_list` null, and there is nothing to free.
 ///
 /// # Safety
 ///
 /// `state` is null or a font state from `rmd_font_state_create` that is not being freed. `text`
 /// points to `len` readable bytes unless `len` is 0, and `runs` points to `run_count` readable runs
-/// unless `run_count` is 0. `style` is null or points to a readable style whose `tab_stops` points
-/// to `tab_stop_count` readable stops unless `tab_stop_count` is 0, and whose `language` points to
-/// `language_len` readable bytes unless `language_len` is 0. The text, the runs, the style, its
-/// tab stops and its language stay unchanged until the call returns, also while the callbacks of
-/// a font source or of the fallback provider run.
+/// unless `run_count` is 0. `formulas` is null or points to readable formulas whose `formulas`
+/// points to `formula_count` readable values unless `formula_count` is 0, and whose `sized_font`
+/// keeps the promises of `RmdSizedFontCallback` with its `context` until the call returns. It may
+/// run on any thread that lays out and at the same time on several threads. `style` is null or
+/// points to a readable style whose `tab_stops` points to `tab_stop_count` readable stops unless
+/// `tab_stop_count` is 0, and whose `language` points to `language_len` readable bytes unless
+/// `language_len` is 0. The text, the runs, the formulas, the style, its tab stops and its
+/// language stay unchanged until the call returns, also while the callbacks of a font source, of
+/// the fallback provider or of the formulas run.
 /// `out_display_list` is null or points to aligned storage for a pointer, which may be
 /// uninitialized and which nothing else reads or writes until the call returns, the callbacks
 /// included.
@@ -852,6 +910,7 @@ pub unsafe extern "C" fn rmd_display_list_create(
     len: usize,
     runs: *const RmdStyleRun,
     run_count: usize,
+    formulas: Option<&RmdFormulas>,
     style: Option<&RmdParagraphStyle>,
     out_display_list: Option<&mut MaybeUninit<*mut RmdDisplayList>>,
 ) -> RmdStatus {
@@ -901,7 +960,6 @@ pub unsafe extern "C" fn rmd_display_list_create(
         else {
             return RMD_INVALID_ARGUMENT;
         };
-        panic_if_selected(Function::DisplayListCreate);
         let runs: Vec<StyleRun> = runs
             .iter()
             .map(|run| StyleRun {
@@ -910,6 +968,21 @@ pub unsafe extern "C" fn rmd_display_list_create(
                 style: run.style,
             })
             .collect();
+        let formulas = match formulas {
+            Some(input) => {
+                // SAFETY: The caller guarantees that `formulas` points to `formula_count`
+                // readable values unless `formula_count` is 0, and `values` checks the null
+                // pointer.
+                let list = unsafe { values(input.formulas, input.formula_count) };
+                let checked = list.and_then(|list| Formulas::new(input, list, text, &runs));
+                let Some(checked) = checked else {
+                    return RMD_INVALID_ARGUMENT;
+                };
+                Some(checked)
+            }
+            None => None,
+        };
+        panic_if_selected(Function::DisplayListCreate);
         let style = ParagraphStyle {
             width: style.width,
             direction,
@@ -922,7 +995,7 @@ pub unsafe extern "C" fn rmd_display_list_create(
             line_spacing: style.line_spacing,
             language: Some(language).filter(|language| !language.is_empty()),
         };
-        match state.lay_out(text, &runs, &style) {
+        match state.lay_out(text, &runs, formulas.as_ref(), &style) {
             Ok(display_list) => {
                 *out_display_list = Box::into_raw(Box::new(display_list));
                 RMD_OK
@@ -1116,7 +1189,11 @@ pub unsafe extern "C" fn rmd_display_list_caret_rect(
 /// runs on to the width that the paragraph was laid out at, or to the left edge on a right-to-left
 /// line, unless that width is infinite. It does so in the rectangle at the line's end, or in a
 /// rectangle of its own when text that it leaves out or text in the other direction lies at the
-/// line's end. An empty selection gives no rectangles.
+/// line's end. Unless that width is infinite, a selection that started on an earlier line also
+/// covers the line's indent, from the line's start back to the left edge, or on to that width on a
+/// right-to-left line. It does so in the rectangle at the line's start, or in a rectangle of its
+/// own when text that it leaves out, text in the other direction or text that a negative advance
+/// reverses lies at the line's start. An empty selection gives no rectangles.
 ///
 /// The call writes up to `capacity` rectangles to `out_rects` and sets `*out_count` to the number
 /// of rectangles that the selection has, which can exceed `capacity`. A caller whose array was
@@ -1311,6 +1388,21 @@ fn narrow(width: f64) -> f32 {
     }
 }
 
+/// Returns `style` with an infinite width and no tail indent, so that its lines lay out without
+/// wrapping as a code block's do, or `style` itself when its width or tail indent is one that the
+/// layout rejects.
+fn unwrapped<'a>(style: &ParagraphStyle<'a>) -> ParagraphStyle<'a> {
+    if style.width >= 0.0 && style.tail_indent.is_finite() {
+        ParagraphStyle {
+            width: f64::INFINITY,
+            tail_indent: 0.0,
+            ..*style
+        }
+    } else {
+        *style
+    }
+}
+
 /// Writes values into an export's output array until either runs out, and returns how many
 /// values there were.
 fn write<T>(values: impl ExactSizeIterator<Item = T>, out: &mut [MaybeUninit<T>]) -> usize {
@@ -1328,9 +1420,45 @@ impl RmdFontState {
         &self,
         text: &str,
         runs: &[StyleRun],
+        formulas: Option<&Formulas<'_>>,
         style: &ParagraphStyle,
     ) -> Result<RmdDisplayList, RmdStatus> {
         let fonts = Arc::clone(&self.fonts.lock().unwrap_or_else(PoisonError::into_inner));
+        if formulas.is_some_and(|formulas| !formulas.names_fonts_among(fonts.len()))
+            || runs.iter().any(|run| usize::from(run.font) >= fonts.len())
+        {
+            return Err(RMD_INVALID_ARGUMENT);
+        }
+        let provider = self
+            .fallback_provider
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .filter(|provider| provider.fallback_font.is_some() || provider.cascade_font.is_some());
+        let mut fonts = match &provider {
+            Some(provider) => LayoutFonts::Provider(ProviderFonts {
+                state: self,
+                provider,
+                fonts,
+            }),
+            None => LayoutFonts::Fixed { state: self, fonts },
+        };
+        let typeset = match formulas {
+            Some(formulas) => self.typeset(text, formulas, &mut fonts, style.language)?,
+            None => Vec::new(),
+        };
+        let shows_display_source = formulas.is_some_and(|formulas| {
+            formulas
+                .list
+                .iter()
+                .zip(&typeset)
+                .any(|(formula, typeset)| formula.display && typeset.is_none())
+        });
+        let style = if shows_display_source {
+            unwrapped(style)
+        } else {
+            *style
+        };
         let mut typesetter = self
             .typesetters
             .lock()
@@ -1338,37 +1466,24 @@ impl RmdFontState {
             .pop()
             .unwrap_or_default();
         let mut contents = Vec::new();
-        let provider = self
-            .fallback_provider
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-            .filter(|provider| provider.fallback_font.is_some() || provider.cascade_font.is_some());
-        let laid_out = match &provider {
-            Some(provider) => {
-                let mut fonts = ProviderFonts {
-                    state: self,
-                    provider,
-                    fonts,
-                };
-                let answers = &provider.answers;
-                typesetter.lay_out_with_fallback(
-                    text,
-                    runs,
-                    &[],
-                    &mut fonts,
-                    answers,
-                    style,
-                    &mut contents,
-                )
-            }
-            None => typesetter.lay_out(text, runs, &[], &fonts, style, &mut contents),
-        };
-        self.give_back(typesetter, text.len());
+        let laid_out = fonts.lay_out(
+            &mut typesetter,
+            (text, runs),
+            formulas.map(|formulas| (formulas, typeset.as_slice())),
+            &style,
+            &mut contents,
+        );
+        let math_items: usize = typeset
+            .iter()
+            .flatten()
+            .map(|typeset| typeset.layout.glyphs.len() + typeset.layout.rules.len())
+            .sum();
+        self.give_back(typesetter, text.len() + math_items);
         laid_out.map_err(|error| match error {
             typesetter::Error::TextTooLong
             | typesetter::Error::InvalidRuns
-            | typesetter::Error::InvalidStyle => RMD_INVALID_ARGUMENT,
+            | typesetter::Error::InvalidStyle
+            | typesetter::Error::InvalidFormulas => RMD_INVALID_ARGUMENT,
             _ => RMD_LAYOUT_FAILED,
         })?;
         let line_groups = contents
@@ -1388,8 +1503,108 @@ impl RmdFontState {
         })
     }
 
+    /// Typesets each of `formulas` in `text`, or takes its box from the cache once it has closed,
+    /// and returns its box with the fonts of its glyphs, or `None` for a formula that shows as its
+    /// source.
+    fn typeset(
+        &self,
+        text: &str,
+        formulas: &Formulas<'_>,
+        fonts: &mut LayoutFonts<'_>,
+        language: Option<&str>,
+    ) -> Result<Vec<Option<Arc<Typeset>>>, RmdStatus> {
+        let instance = &fonts.fonts()[usize::from(formulas.math_font)];
+        let point_size = instance.point_size;
+        let math_font = self
+            .math
+            .math_font(formulas.math_font, instance)
+            .ok_or(RMD_INVALID_ARGUMENT)?;
+        let provider = fonts.provider();
+        let mut typeset = Vec::with_capacity(formulas.list.len());
+        for formula in formulas.list {
+            let content = Formulas::content(formula, text);
+            let key = formula.closed.then(|| BoxKey {
+                content: content.to_owned(),
+                display: formula.display,
+                math_font: formulas.math_font,
+                text_fonts: formulas.text_fonts,
+                provider,
+                language: language.filter(|_| provider != 0).map(str::to_owned),
+            });
+            let cached = key.as_ref().and_then(|key| {
+                self.math
+                    .boxes
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .get(key)
+            });
+            if let Some(cached) = cached {
+                typeset.push(match cached {
+                    Shown::Typeset(typeset) => Some(typeset),
+                    Shown::Source => None,
+                });
+                continue;
+            }
+            let mode = Formulas::mode(formula);
+            let parsed = if formula.closed {
+                Formula::parse(content, mode)
+            } else {
+                Formula::parse_open(content, mode)
+            };
+            let laid_out = match parsed.map(|parsed| {
+                fonts.typeset(
+                    &math_font,
+                    &parsed,
+                    point_size,
+                    formulas.text_fonts,
+                    language,
+                )
+            }) {
+                Ok(Ok(layout)) => Some(layout),
+                Ok(Err(
+                    math::Error::InvalidPointSize
+                    | math::Error::Text(typesetter::Error::InvalidPointSize),
+                )) => return Err(RMD_LAYOUT_FAILED),
+                Ok(Err(_)) | Err(_) => None,
+            };
+            let boxed = match laid_out {
+                Some(mut layout) => {
+                    if key.is_some() {
+                        layout.glyphs.shrink_to_fit();
+                        layout.rules.shrink_to_fit();
+                        layout.pieces.shrink_to_fit();
+                    }
+                    let mut refreshed = || fonts.refreshed();
+                    let Some(glyph_fonts) =
+                        self.math.glyph_fonts(&layout, formulas, &mut refreshed)
+                    else {
+                        typeset.push(None);
+                        continue;
+                    };
+                    Some(Arc::new(Typeset {
+                        layout,
+                        glyph_fonts,
+                    }))
+                }
+                None => None,
+            };
+            if let Some(key) = key {
+                let shown = boxed.clone().map_or(Shown::Source, Shown::Typeset);
+                self.math
+                    .boxes
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(key, shown);
+            }
+            typeset.push(boxed);
+        }
+        Ok(typeset)
+    }
+
     /// Puts a typesetter that laid out `len` bytes back in the pool, or drops it, outside the
-    /// lock, when the paragraph was longer than [`POOLED_TEXT_LIMIT`] or the pool is full.
+    /// lock, when the paragraph was longer than [`POOLED_TEXT_LIMIT`] or the pool is full. Each
+    /// glyph and rule of a formula counts as a byte, since the typesetter stages each as it
+    /// stages the glyphs of text.
     pub(crate) fn give_back(&self, typesetter: Typesetter, len: usize) {
         if len > POOLED_TEXT_LIMIT {
             return;
@@ -1503,7 +1718,14 @@ struct Provider {
     cascade_font: RmdCascadeFontCallback,
     release_context: RmdReleaseCallback,
     answers: FallbackCache,
+    /// The number that tells this provider apart from every other of the process, which the
+    /// boxes of the formulas that layouts with it typeset are kept under.
+    id: u64,
 }
+
+/// The number of the next provider that a font state adopts, from 1, since 0 stands for no
+/// provider.
+static NEXT_PROVIDER: AtomicU64 = AtomicU64::new(1);
 
 // SAFETY: `rmd_font_state_set_fallback_provider` requires the provider's callbacks to work from
 // any thread and at the same time on several threads, and its context to stay valid until
@@ -1527,6 +1749,7 @@ impl Provider {
             cascade_font: provider.cascade_font,
             release_context: provider.release_context,
             answers: FallbackCache::new(),
+            id: NEXT_PROVIDER.fetch_add(1, Ordering::Relaxed),
         }
     }
 }
@@ -1614,6 +1837,119 @@ impl FallbackProvider for ProviderFonts<'_> {
             )
         };
         self.answer(found, font)
+    }
+}
+
+/// The fonts of one layout, with or without a host's fallback provider.
+enum LayoutFonts<'a> {
+    /// The state's fonts, which only the `sized_font` of the formulas can add to.
+    Fixed {
+        state: &'a RmdFontState,
+        fonts: Arc<Vec<FontInstance>>,
+    },
+    /// The state's fonts and the provider that picks fonts for text they cannot show.
+    Provider(ProviderFonts<'a>),
+}
+
+impl LayoutFonts<'_> {
+    /// Returns the state's fonts as the layout last took them.
+    fn fonts(&self) -> &Arc<Vec<FontInstance>> {
+        match self {
+            Self::Fixed { fonts, .. } => fonts,
+            Self::Provider(provider) => &provider.fonts,
+        }
+    }
+
+    /// Takes the state's fonts again, after a callback that may have added some, and returns
+    /// them.
+    fn refreshed(&mut self) -> Arc<Vec<FontInstance>> {
+        match self {
+            Self::Fixed { state, fonts } => {
+                *fonts = Arc::clone(&state.fonts.lock().unwrap_or_else(PoisonError::into_inner));
+            }
+            Self::Provider(provider) => provider.refresh_fonts(),
+        }
+        Arc::clone(self.fonts())
+    }
+
+    /// Returns the number of the layout's provider, or 0 without one.
+    fn provider(&self) -> u64 {
+        match self {
+            Self::Fixed { .. } => 0,
+            Self::Provider(provider) => provider.provider.id,
+        }
+    }
+
+    /// Typesets `formula` in `math_font` at `point_size`, with its text in the fonts that `text`
+    /// names and, with a provider, in the fonts that the provider picks by `language`.
+    fn typeset(
+        &mut self,
+        math_font: &MathFont,
+        formula: &Formula,
+        point_size: f32,
+        text: TextFonts,
+        language: Option<&str>,
+    ) -> Result<FormulaLayout, math::Error> {
+        match self {
+            Self::Fixed { fonts, .. } => math_font.lay_out(formula, point_size, fonts, text),
+            Self::Provider(provider) => {
+                let answers = &provider.provider.answers;
+                math_font
+                    .lay_out_with_fallback(formula, point_size, provider, answers, text, language)
+            }
+        }
+    }
+
+    /// Lays out the paragraph `text` with its `runs` into `contents`, with each formula that
+    /// `formulas` typeset as its box and every other one as its text.
+    fn lay_out(
+        &mut self,
+        typesetter: &mut Typesetter,
+        (text, runs): (&str, &[StyleRun]),
+        formulas: Option<(&Formulas<'_>, &[Option<Arc<Typeset>>])>,
+        style: &ParagraphStyle,
+        contents: &mut Vec<rork_markdown_layout::display_list::LineGroupContents>,
+    ) -> Result<(), typesetter::Error> {
+        let fonts = self.refreshed();
+        let mut inline = Vec::new();
+        if let Some((formulas, typeset)) = formulas {
+            for (formula, typeset) in formulas.list.iter().zip(typeset) {
+                let Some(typeset) = typeset else {
+                    continue;
+                };
+                if formula.display {
+                    let display = DisplayFormula {
+                        closed: formula.closed,
+                        identity: formula.identity,
+                        layout: &typeset.layout,
+                        glyph_fonts: &typeset.glyph_fonts,
+                        style: formulas.style,
+                        error_style: formulas.error_style,
+                        rule_color: formulas.rule_color,
+                    };
+                    return typesetter
+                        .lay_out_display(text, runs, &display, &fonts, style, contents);
+                }
+                inline.push(InlineFormula {
+                    range: formula.start..formula.end,
+                    closed: formula.closed,
+                    identity: formula.identity,
+                    layout: &typeset.layout,
+                    glyph_fonts: &typeset.glyph_fonts,
+                    style: formulas.style,
+                    error_style: formulas.error_style,
+                    rule_color: formulas.rule_color,
+                });
+            }
+        }
+        match self {
+            Self::Fixed { .. } => typesetter.lay_out(text, runs, &inline, &fonts, style, contents),
+            Self::Provider(provider) => {
+                let answers = &provider.provider.answers;
+                typesetter
+                    .lay_out_with_fallback(text, runs, &inline, provider, answers, style, contents)
+            }
+        }
     }
 }
 
