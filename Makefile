@@ -124,7 +124,7 @@ SIMULATOR ?= $(NEWEST_IPHONE)
 BENCHMARK_ARGUMENTS ?=
 BENCHMARK_CORE_ARGUMENTS ?=
 
-.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures documents check-rust check-spec check-header-import check-panics shaders test-build check-abi-build check-abi check-link-build check-link check-android check xcframework benchmark-build benchmark benchmark-core demo-build demo fuzz fuzz-math miri tables check-tables math-tables check-math-tables math-symbols check-math-symbols math-font math-references notices check-notices
+.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures documents check-rust test-layout-release check-spec check-header-import check-panics shaders test-build check-abi-build check-abi check-link-build check-link check-android check xcframework benchmark-build benchmark benchmark-core demo-build demo fuzz fuzz-math miri tables check-tables math-tables check-math-tables math-symbols check-math-symbols math-font math-references notices check-notices
 
 setup:
 	mise install
@@ -208,6 +208,9 @@ check-rust: check-spec check-tables check-math-tables check-math-symbols check-n
 	$(CARGO) test --workspace --locked
 	$(CARGO) test -p $(FFI_CRATE) --locked --features panic-injection
 	@expected=$$(mktemp) && trap 'rm -f "$$expected"' EXIT && $(CBINDGEN) $(CBINDGEN_ARGUMENTS) --output "$$expected" && cmp -s "$$expected" $(HEADER) || { echo "$(HEADER) does not match the FFI crate. Run make header and commit the result." >&2; exit 1; }
+
+test-layout-release: $(MATH_FONTS)
+	$(CARGO) test -p rork-markdown-layout --release --locked
 
 $(SPEC):
 	mkdir -p $(@D)
@@ -352,4 +355,4 @@ check-link: check-link-build
 check-android:
 	$(GRADLE) build
 
-check: lint check-rust check-header-import check-panics check-android test-check-swift test check-abi check-link docs
+check: lint check-rust test-layout-release check-header-import check-panics check-android test-check-swift test check-abi check-link docs

@@ -90,6 +90,22 @@ jobs:
       - name: Check the crates and the C header
         run: make check-rust
 
+  rust-release:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    name: Rust layout tests in release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - name: Test the layout crate with the release profile
+        run: make test-layout-release
+
   android:
     needs: changes
     if: needs.changes.outputs.android == 'true'

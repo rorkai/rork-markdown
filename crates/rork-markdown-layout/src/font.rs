@@ -5,13 +5,15 @@
 //! that the platform draws. It needs no font file and no face index, which a font that an app
 //! registered from data or a face inside a collection does not have.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::ops::RangeInclusive;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+use icu_properties::props::{DefaultIgnorableCodePoint, GeneralCategory};
+use icu_properties::{CodePointMapData, CodePointSetData};
 use read_fonts::model::glyph::{GlyphSource, GlyphSourceOrder};
 use read_fonts::model::metrics::GlyphExtents;
 use read_fonts::model::{self, Blob, Source};
@@ -138,6 +140,9 @@ pub struct Font {
     color_tables: Arc<OnceLock<bool>>,
     /// Whether [`Self::offsets_only_from_kern_table`] holds, which its variations share.
     kern_table_offsets: Arc<OnceLock<bool>>,
+    /// The glyphs that the character map gives the nonspacing marks that are not default
+    /// ignorable, which [`Self::is_mark_glyph`] reads and the font's variations share.
+    mark_glyphs: Arc<OnceLock<HashSet<u16>>>,
     /// Whether the `head` table marks the font as a last-resort font.
     last_resort: bool,
 }
@@ -286,6 +291,7 @@ impl Font {
             character_set: None,
             color_tables: Arc::default(),
             kern_table_offsets: Arc::default(),
+            mark_glyphs: Arc::default(),
             last_resort,
         };
         font.ascii = font.read_ascii();
@@ -598,6 +604,7 @@ impl Font {
             character_set: self.character_set.clone(),
             color_tables: Arc::clone(&self.color_tables),
             kern_table_offsets: Arc::clone(&self.kern_table_offsets),
+            mark_glyphs: Arc::clone(&self.mark_glyphs),
             last_resort: self.last_resort,
         }
     }
@@ -704,6 +711,34 @@ impl Font {
                     })
                 })
         })
+    }
+
+    /// Whether `glyph` is a mark, which the font's `GDEF` table says when it classes glyphs. In a
+    /// font without such classes, a glyph is a mark when the character map gives it to a
+    /// nonspacing mark that is not default ignorable. HarfRust counts the same glyphs as marks
+    /// when it takes their advances away (harfrust 0.16.2, read 2026-12-19).
+    pub(crate) fn is_mark_glyph(&self, glyph: u16) -> bool {
+        if let Some(classes) = self
+            .model
+            .tables()
+            .gdef()
+            .ok()
+            .and_then(|gdef| gdef.glyph_class_def()?.ok())
+        {
+            return classes.get(GlyphId::from(glyph)) == 3;
+        }
+        self.mark_glyphs
+            .get_or_init(|| {
+                let ignorable = CodePointSetData::new::<DefaultIgnorableCodePoint>();
+                CodePointMapData::<GeneralCategory>::new()
+                    .iter_ranges_for_value(GeneralCategory::NonspacingMark)
+                    .flatten()
+                    .filter_map(char::from_u32)
+                    .filter(|&character| !ignorable.contains(character))
+                    .filter_map(|character| self.glyph(character))
+                    .collect()
+            })
+            .contains(&glyph)
     }
 
     /// Returns the glyph that the font gives the variation sequence of `character` followed by

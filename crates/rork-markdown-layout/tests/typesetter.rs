@@ -3024,7 +3024,7 @@ fn a_leading_mark_widens_its_line_by_its_own_overhang_wherever_shaping_puts_it()
         .instance()?];
     assert_eq!(
         placements("\u{301}\u{31B}a", &after_a_spacing_mark)?,
-        [(8.0, vec![(3, 2.0), (1, 3.0), (2, 3.0)])]
+        [(8.0, vec![(3, 3.0), (1, 3.0), (2, 3.0)])]
     );
     assert_eq!(
         placements("\u{31B}\u{31B}a", &after_a_spacing_mark)?,
@@ -3840,7 +3840,7 @@ fn a_leading_cluster_keeps_an_order_that_the_font_chose() -> Result<(), Box<dyn 
     ];
     assert_eq!(
         placements("\u{323}\u{301}a", &fonts)?,
-        [(8.0, vec![(2, 1.0), (1, 3.0), (3, 3.0)])]
+        [(8.0, vec![(2, 3.0), (1, 3.0), (3, 3.0)])]
     );
     Ok(())
 }
@@ -4076,6 +4076,97 @@ fn a_spacing_mark_that_starts_a_line_moves_and_keeps_its_advance()
     assert_eq!(
         placements("\u{93E}\u{915}", &with_morx)?,
         [(10.0, vec![(3, 2.0), (4, 5.0)])]
+    );
+    Ok(())
+}
+
+/// Returns the placement of each line of `text` without the glyph `hidden`, whose place another
+/// rule settles.
+fn placements_without(
+    text: &str,
+    fonts: &[FontInstance],
+    hidden: u16,
+) -> Result<Vec<Placement>, Error> {
+    Ok(placements(text, fonts)?
+        .into_iter()
+        .map(|(width, glyphs)| {
+            (
+                width,
+                glyphs.into_iter().filter(|&(id, _)| id != hidden).collect(),
+            )
+        })
+        .collect())
+}
+
+#[test]
+fn a_mark_has_no_advance_in_a_morx_font_with_positioning() -> Result<(), Box<dyn std::error::Error>>
+{
+    let fonts = [
+        TestFont::new(&[("a", 500), ("\u{301}", 200), ("b", 500), ("c", 500)])
+            .table(*b"morx", empty_morx())
+            .table(*b"GPOS", shifting(4, 100))
+            .instance()?,
+    ];
+    assert_eq!(
+        placements_without("a\u{301}b", &fonts, 2)?,
+        [(10.0, vec![(1, 0.0), (3, 5.0)])]
+    );
+    assert_eq!(
+        placements_without("\u{301}a", &fonts, 2)?,
+        [(5.0, vec![(1, 0.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn only_the_mark_of_the_first_character_of_a_morx_font_run_without_positioning_has_an_advance()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[
+        ("\u{300}", 200),
+        ("\u{301}", 300),
+        ("a", 500),
+        ("\u{31B}", 400),
+    ])
+    .table(*b"morx", empty_morx())
+    .instance()?];
+    assert_eq!(
+        placements("\u{301}a", &fonts)?,
+        [(8.0, vec![(2, 0.0), (3, 3.0)])]
+    );
+    assert_eq!(
+        placements_without("\u{300}\u{301}a", &fonts, 2)?,
+        [(7.0, vec![(1, 0.0), (3, 2.0)])]
+    );
+    assert_eq!(
+        placements_without("\u{300}\u{31B}a", &fonts, 4)?,
+        [(7.0, vec![(1, 0.0), (3, 2.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_mark_after_its_base_in_a_morx_font_without_positioning_sits_over_the_base()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500), ("\u{301}", 200), ("b", 500)])
+        .outline(1, (0, 500), (0, 500))
+        .outline(2, (50, 150), (600, 700))
+        .table(*b"morx", empty_morx())
+        .instance()?];
+    assert_eq!(
+        placements("a\u{301}b", &fonts)?,
+        [(10.0, vec![(1, 0.0), (2, 1.5), (3, 5.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_thai_mark_keeps_its_advance_in_a_morx_font() -> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("\u{E01}", 500), ("\u{E34}", 200)])
+        .table(*b"morx", empty_morx())
+        .instance()?];
+    assert_eq!(
+        placements("\u{E01}\u{E34}\u{E01}", &fonts)?,
+        [(12.0, vec![(1, 0.0), (2, 5.0), (1, 7.0)])]
     );
     Ok(())
 }

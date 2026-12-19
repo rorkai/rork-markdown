@@ -799,6 +799,7 @@ pub(crate) fn shape_line(
         )
         .collect();
     let input = Input {
+        font: &instance.font,
         text,
         range,
         properties,
@@ -877,6 +878,7 @@ const IGNORED_FEATURES: [[u8; 4]; 8] = [
 
 /// The text that one call to [`shape`] shapes, with what HarfRust needs to know about it.
 struct Input<'a> {
+    font: &'a Font,
     text: &'a str,
     range: Range<usize>,
     properties: &'a SegmentProperties<'a>,
@@ -884,8 +886,8 @@ struct Input<'a> {
     flags: BufferFlags,
 }
 
-/// Shapes `input` with `font` at `point_size` points and with `features`, and returns the buffer
-/// that holds the glyphs.
+/// Shapes `input` with `font` at `point_size` points and with `features`, gives the marks the
+/// advances that [`set_mark_advances`] sets, and returns the buffer that holds the glyphs.
 ///
 /// # Errors
 ///
@@ -898,6 +900,7 @@ fn shape_buffer(
     features: &[Feature],
 ) -> Result<Buffer, Error> {
     let Input {
+        font: marks,
         text,
         range,
         properties,
@@ -930,7 +933,115 @@ fn shape_buffer(
     if !buffer.allocation_successful() {
         return Err(Error::Shaping);
     }
+    let first = text[range.clone()].chars().next();
+    set_mark_advances(marks, font, (*script, first), &mut buffer);
     Ok(buffer)
+}
+
+/// The scripts in which Core Text keeps the advance that the `hmtx` table gives a mark of a font
+/// with a `morx` or `mort` table and no `kerx` table, so that [`set_mark_advances`] leaves the
+/// marks of their text alone.
+///
+/// Core Text kept those advances in 844 cases of Devanagari, Gujarati, Gurmukhi, Lao, Sinhala,
+/// Tamil, Thai and Tibetan text in such system fonts, and the layout gives its width in 824. The
+/// other 20 are Tibetan in Kailasa, which has a `GPOS` table. It kept them in 12 cases of Miao text
+/// in Geneva as well. Keeping the advances gave Core Text's width in 198 of 264 cases of Arabic
+/// text against 176 without them, and in 76 of 216 cases of Mongolian text against 26. Hebrew
+/// text matched Core Text in as many cases either way, so it is left out (macOS 27.0.1,
+/// 2026-12-19).
+const KEEPS_MARK_ADVANCES: [Script; 11] = [
+    Script::ARABIC,
+    Script::DEVANAGARI,
+    Script::GUJARATI,
+    Script::GURMUKHI,
+    Script::LAO,
+    Script::MIAO,
+    Script::MONGOLIAN,
+    Script::SINHALA,
+    Script::TAMIL,
+    Script::THAI,
+    Script::TIBETAN,
+];
+
+/// Gives each glyph of `buffer` that [`Font::is_mark_glyph`] accepts the advance that Core Text
+/// gives it, when `font` has a `morx` or `mort` table and no `kerx` table and `script` is not one
+/// of [`KEEPS_MARK_ADVANCES`]. Such a mark has no advance, apart from the mark of `first`, the
+/// character that the shaped range starts with, in a font without a `GPOS` table. That mark keeps
+/// the advance that `shaper` gives it from the `hmtx` table, wherever shaping moved it among the
+/// marks after it.
+///
+/// HarfRust 0.16.2 takes these advances away only in a build with link-time optimization, where it
+/// picks its default shaper for such a font, and keeps them in other builds
+/// ([harfrust#736](https://github.com/harfbuzz/harfrust/issues/736), read 2026-12-19). Setting
+/// them here gives the same glyphs in every build. In 13,262 cases of text with marks in 199
+/// system fonts with a `morx` table, the layout gives Core Text's width in 11,427, against 9,976
+/// with HarfRust's advances in a release build and 9,984 in a debug build, and it gives it in every
+/// case where either of those did (macOS 27.0.1, 2026-12-19).
+///
+/// HarfRust puts the marks that start a range in the order of their combining classes, while Core
+/// Text keeps the order of the text and the advance of the first. In Baskerville Bold Italic,
+/// whose U+031B has an advance of 65,368 units, U+0300, U+031B and `a` make a line 16.57 points
+/// wide in Core Text (macOS 27.0.1, 2026-12-19).
+///
+/// Each mark keeps the place that HarfRust gives it. In a font without a `GPOS` table, that
+/// matched Core Text in 3,821 of 3,977 cases of a mark after its base, which HarfRust's fallback
+/// positioning puts over the base, and in 1,986 of 1,993 cases of a mark alone before its base.
+/// Core Text centers a mark over its base in a font with a `GPOS` table and stacks the later marks
+/// that start a range over the first, which the layout does not do yet.
+fn set_mark_advances(
+    font: &Font,
+    shaper: &ShaperFont<'_, '_>,
+    (script, first): (Script, Option<char>),
+    buffer: &mut Buffer,
+) {
+    let tables = font.model().tables();
+    if !(tables.morx().is_ok() || tables.mort().is_ok())
+        || tables.kerx().is_ok()
+        || KEEPS_MARK_ADVANCES.contains(&script)
+    {
+        return;
+    }
+    let length = buffer.len();
+    let right_to_left = buffer.direction() == Direction::RightToLeft;
+    let logical = (0..length).map(|step| {
+        if right_to_left {
+            length - 1 - step
+        } else {
+            step
+        }
+    });
+    let leading = first.and_then(|character| font.glyph(character));
+    let keeps_advance = if tables.gpos().is_ok() {
+        None
+    } else {
+        logical
+            .clone()
+            .take_while(|&index| mark_at(font, buffer, index).is_some())
+            .find(|&index| mark_at(font, buffer, index) == leading)
+            .or_else(|| logical.clone().next())
+    };
+    for index in 0..length {
+        let Some(id) = mark_at(font, buffer, index) else {
+            continue;
+        };
+        let advance = if Some(index) == keeps_advance {
+            shaper.glyph_h_advance(GlyphId::from(id))
+        } else {
+            0
+        };
+        if let Some(position) = buffer.glyph_positions_mut().get_mut(index) {
+            position.x_advance = advance;
+        }
+    }
+}
+
+/// Returns the glyph at `index` of `buffer` when [`Font::is_mark_glyph`] accepts it.
+fn mark_at(font: &Font, buffer: &Buffer, index: usize) -> Option<u16> {
+    buffer
+        .glyph_infos()
+        .get(index)
+        .and_then(|info| u16::try_from(info.glyph_id).ok())
+        .filter(|&id| font.is_mark_glyph(id))
 }
 
 /// How [`shape`] turns HarfRust's positions into points after the font's matrix.
