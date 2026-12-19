@@ -696,10 +696,43 @@ func rendererViewMeasuresAtANewTextSize() async throws {
     #expect(resized.frame.height == 80)
 }
 
+/// Returns a surface that shows a reply in a window, after two layout passes.
+///
+/// - Parameters:
+///   - layout: The reply.
+///   - window: The window that the surface goes in.
+///   - environment: The environment that the surface gives the views of renderers.
+/// - Returns: The surface.
 @MainActor
-@Test("A renderer's view keeps its height while the text around it waits for a new text size")
-func rendererViewKeepsItsHeightUntilTheTextTakesANewSize() async throws {
-    let jobs = HeldJobs()
+private func shownSurface(
+    of layout: ReplyLayout,
+    in window: UIWindow,
+    environment: EnvironmentValues
+) -> MarkdownSurfaceView {
+    let surface = MarkdownSurfaceView(frame: window.bounds)
+    surface.spareTimeQueue = SpareTimeQueue(now: { 0 })
+    surface.setRendererEnvironment(environment)
+    surface.reply = layout
+    window.addSubview(surface)
+    surface.layoutIfNeeded()
+    surface.layoutIfNeeded()
+    return surface
+}
+
+/// Returns a reply with a code block between two paragraphs that a ``TextSizeRenderer`` draws
+/// 40 points tall, shown in a window at the default text size.
+///
+/// - Parameters:
+///   - jobs: The jobs that lay out the reply, which run at once until the test holds them.
+///   - probe: The probe that records the text sizes that the renderer's view reads.
+/// - Returns: The reply, the window and the surface that shows the reply.
+/// - Throws: An error if the window cannot be made, or if the surface does not show the block
+///   40 points tall.
+@MainActor
+private func shownTextSizeReply(
+    jobs: HeldJobs,
+    probe: EnvironmentProbe
+) async throws -> (document: ReplyDocument, window: UIWindow, surface: MarkdownSurfaceView) {
     jobs.isHolding = false
     let document = ReplyDocument(
         width: LayoutSample.width,
@@ -707,29 +740,38 @@ func rendererViewKeepsItsHeightUntilTheTextTakesANewSize() async throws {
         schedule: jobs.schedule
     )
     let layout = document.layout
-    let probe = EnvironmentProbe()
     layout.codeBlockRenderers = [CodeBlockRenderer(TextSizeRenderer(probe: probe))]
     document.update(text: "Before.\n\n```swift\nlet a = 1\n```\n\nAfter.", isComplete: true)
     await layout.laidOut()
     let window = try makeWindow()
     window.isHidden = false
-    let surface = MarkdownSurfaceView(frame: window.bounds)
-    surface.spareTimeQueue = SpareTimeQueue(now: { 0 })
-    surface.setRendererEnvironment(EnvironmentValues())
-    surface.reply = layout
-    window.addSubview(surface)
-    surface.layoutIfNeeded()
-    surface.layoutIfNeeded()
+    let surface = shownSurface(of: layout, in: window, environment: EnvironmentValues())
     let block = try #require(layout.customBlocks(in: wholeReply(of: document)).first)
     try #require(block.isShown)
     try #require(block.frame.height == 40)
-    let height = layout.height
+    return (document, window, surface)
+}
 
+/// The environment of the largest text size.
+@MainActor
+private var accessibilityEnvironment: EnvironmentValues {
     var environment = EnvironmentValues()
     environment.dynamicTypeSize = .accessibility3
+    return environment
+}
+
+@MainActor
+@Test("A renderer's view keeps its height while the text around it waits for a new text size")
+func rendererViewKeepsItsHeightUntilTheTextTakesANewSize() async throws {
+    let jobs = HeldJobs()
+    let probe = EnvironmentProbe()
+    let (document, window, surface) = try await shownTextSizeReply(jobs: jobs, probe: probe)
+    let layout = document.layout
+    let height = layout.height
+
     jobs.isHolding = true
     layout.setStyle(TextSize.largest.style)
-    surface.setRendererEnvironment(environment)
+    surface.setRendererEnvironment(accessibilityEnvironment)
     surface.layoutIfNeeded()
     window.layoutIfNeeded()
 
@@ -743,6 +785,63 @@ func rendererViewKeepsItsHeightUntilTheTextTakesANewSize() async throws {
     surface.layoutIfNeeded()
 
     #expect(layout.customBlocks(in: wholeReply(of: document)).first?.frame.height == 80)
+}
+
+@MainActor
+@Test("A renderer that replaces another while views wait for a new style reads the new environment")
+func replacingRendererReadsTheNewEnvironment() async throws {
+    let jobs = HeldJobs()
+    let (document, window, surface) = try await shownTextSizeReply(
+        jobs: jobs,
+        probe: EnvironmentProbe()
+    )
+    let layout = document.layout
+    jobs.isHolding = true
+    layout.setStyle(TextSize.largest.style)
+    surface.setRendererEnvironment(accessibilityEnvironment)
+    surface.layoutIfNeeded()
+    let probe = EnvironmentProbe()
+    layout.codeBlockRenderers = [CodeBlockRenderer(TextSizeRenderer(probe: probe))]
+    try #require(jobs.heldCount == 2)
+    jobs.start(at: 1)
+    while layout.customBlocks(in: wholeReply(of: document)).isEmpty {
+        await withCheckedContinuation { continuation in
+            layout.onChange = { _ in
+                layout.onChange = nil
+                continuation.resume()
+            }
+        }
+    }
+    surface.layoutIfNeeded()
+    let queue = surface.spareTimeQueue
+    for _ in 0..<20 where queue.hasWaitingWork {
+        queue.startTurn()
+        queue.doWaitingWork()
+        surface.layoutIfNeeded()
+    }
+
+    #expect(!probe.sizes.isEmpty)
+    #expect(!probe.sizes.contains { !$0.isAccessibilitySize })
+    withExtendedLifetime(window) {}
+}
+
+@MainActor
+@Test("A renderer's view made again while it waits for a new style reads its earlier environment")
+func rendererViewMadeAgainKeepsItsEnvironment() async throws {
+    let jobs = HeldJobs()
+    let probe = EnvironmentProbe()
+    let (document, window, surface) = try await shownTextSizeReply(jobs: jobs, probe: probe)
+    let layout = document.layout
+    jobs.isHolding = true
+    layout.setStyle(TextSize.largest.style)
+    surface.removeFromSuperview()
+    probe.sizes.removeAll()
+    let replacement = shownSurface(of: layout, in: window, environment: accessibilityEnvironment)
+
+    #expect(replacement.superview === window)
+    #expect(!probe.sizes.isEmpty)
+    #expect(!probe.sizes.contains { $0.isAccessibilitySize })
+    #expect(layout.customBlocks(in: wholeReply(of: document)).first?.frame.height == 40)
 }
 
 /// Returns a reply with a paragraph and a code block that a SwiftUI renderer draws 40 points

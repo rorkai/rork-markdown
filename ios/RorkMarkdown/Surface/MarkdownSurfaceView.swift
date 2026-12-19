@@ -409,13 +409,10 @@ package final class MarkdownSurfaceView: UIView {
     /// The environment that the SwiftUI views of renderers read.
     ///
     /// If it is `nil`, the views read only what their hosting controllers get from traits.
-    private var rendererEnvironment: EnvironmentValues?
+    private var rendererEnvironment: RendererEnvironment?
 
     /// Whether ``rendererEnvironment`` changed since the views of renderers that exist got it.
     private var hasEnvironmentToShow = false
-
-    /// The environment that the views of renderers that exist got last.
-    private var shownRendererEnvironment: EnvironmentValues?
 
     /// The queue that draws the tiles near the visible area and makes and measures the views of
     /// renderers there, in the main thread's spare time.
@@ -1331,7 +1328,8 @@ package final class MarkdownSurfaceView: UIView {
     /// Shows the reply's latest layout near the visible area.
     ///
     /// The pass first gives the views of renderers the environment that
-    /// ``setRendererEnvironment(_:)`` set last, so that it measures them in that environment.
+    /// ``setRendererEnvironment(_:)`` set last, or the environment of an earlier style that a view
+    /// keeps, so that it measures them in that environment.
     /// After a reset, the code cards drop their scroll offsets and check marks in this pass,
     /// when they start to show the new blocks. Their copy buttons copy again only from then on.
     private func updateTiles() {
@@ -2299,28 +2297,34 @@ package final class MarkdownSurfaceView: UIView {
     /// New views get it at once. The views that exist get it in the next layout pass that shows
     /// the reply's latest layout, before that pass measures them. Until then, spare time neither
     /// makes nor measures a view, and while the view waits for the strips of a change, the views
-    /// keep the environment they have, such as its color scheme. They also keep it while they
-    /// wait for the text around them to take a new style of the reply, so that they keep the
-    /// size that the reply measured, and a view made during that wait gets the same environment.
+    /// keep the environment they have, such as its color scheme.
+    ///
+    /// A view that waits for the text around it to take a new style of the reply reads the
+    /// environment that a view showing the reply recorded for the style it has, so that it keeps
+    /// the size that the reply measured in that style. That holds for a view made during the wait
+    /// too.
     ///
     /// - Parameter environment: The environment that the views read.
     package func setRendererEnvironment(_ environment: EnvironmentValues) {
-        rendererEnvironment = environment
+        rendererEnvironment = RendererEnvironment(environment)
         hasEnvironmentToShow = true
         setNeedsLayout()
     }
 
-    /// Gives the SwiftUI views of renderers that exist the environment that
-    /// ``setRendererEnvironment(_:)`` set last.
+    /// Records the environment that ``setRendererEnvironment(_:)`` set last for the reply's
+    /// latest style, and gives each SwiftUI view of a renderer that exists the environment of its
+    /// style.
     private func showRendererEnvironment() {
-        guard hasEnvironmentToShow, let rendererEnvironment, reply?.customBlocksAwaitStyle != true
-        else {
+        guard let rendererEnvironment else {
             return
         }
         hasEnvironmentToShow = false
-        shownRendererEnvironment = rendererEnvironment
-        for host in customHosts.values {
-            host.setEnvironment(rendererEnvironment)
+        reply?.recordRendererEnvironment(rendererEnvironment)
+        for (id, host) in customHosts {
+            let environment = reply?.rendererEnvironment(ofCustomBlock: id) ?? rendererEnvironment
+            if host.environment !== environment {
+                host.setEnvironment(environment)
+            }
         }
     }
 
@@ -2343,12 +2347,10 @@ package final class MarkdownSurfaceView: UIView {
             return host
         }
         removeHost(of: block.id)
-        let waitsForStyle = reply?.customBlocksAwaitStyle == true
         let host = CustomBlockHost(
             content: block.content,
             serial: block.serial,
-            environment: waitsForStyle
-                ? shownRendererEnvironment ?? rendererEnvironment : rendererEnvironment
+            environment: reply?.rendererEnvironment(ofCustomBlock: block.id) ?? rendererEnvironment
         )
         host.view.isHidden = true
         codeContainer.addSubview(host.view)

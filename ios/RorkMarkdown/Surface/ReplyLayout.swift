@@ -128,17 +128,18 @@ package final class ReplyLayout {
     private final class StyleReference {
         let style: LayoutStyle
 
+        /// The environment that a view showing the reply in this style gave the SwiftUI views of
+        /// renderers last, or `nil` if no view did.
+        var rendererEnvironment: RendererEnvironment?
+
         init(_ style: LayoutStyle) {
             self.style = style
         }
     }
 
-    /// Whether the SwiftUI views of renderers keep an earlier style until the text around them is
-    /// laid out in the latest ``style``.
-    ///
-    /// While it is `true`, a view that shows the reply keeps giving the views of renderers the
-    /// SwiftUI environment that they have, so that they keep the size that the reply measured.
-    package private(set) var customBlocksAwaitStyle = false
+    /// Whether SwiftUI views of renderers keep an earlier style until the text around them is laid
+    /// out in the latest ``style``.
+    private var customBlocksAwaitStyle = false
 
     /// The height in points of the whole reply, with estimated heights for blocks that are not
     /// laid out yet.
@@ -1149,6 +1150,32 @@ package final class ReplyLayout {
         entries[index].customStyle = styleReference
         forgetEmptyMeasurement(at: index)
         markLinesStale(at: index, from: 0)
+    }
+
+    /// Records the environment that a view showing the reply in its latest ``style`` gives the
+    /// SwiftUI views of renderers.
+    ///
+    /// - Parameter environment: The environment that the view gives the views of renderers.
+    func recordRendererEnvironment(_ environment: RendererEnvironment) {
+        styleReference.rendererEnvironment = environment
+    }
+
+    /// Returns the environment that a SwiftUI view of a renderer keeps while it waits for the
+    /// latest ``style``.
+    ///
+    /// The view keeps the environment recorded for the style that the reply measured it in, so
+    /// that a view made again during the wait shows the size that the reply keeps.
+    ///
+    /// - Parameter id: The id of the block.
+    /// - Returns: The environment, or `nil` if the view has the latest style, no view recorded an
+    ///   environment for its style, or the block has no view of a renderer.
+    func rendererEnvironment(ofCustomBlock id: UInt64) -> RendererEnvironment? {
+        guard let index = positions[Key(id: id)], let style = entries[index].customStyle,
+            style !== styleReference
+        else {
+            return nil
+        }
+        return style.rendererEnvironment
     }
 
     /// Finds the laid-out units that overlap an area of the reply.

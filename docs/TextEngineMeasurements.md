@@ -408,7 +408,7 @@ Three captures recorded the phone's screen over USB at about 57 frames a second 
 
 In 14 and 13 frames of the dark mode phase, the background behind the reply showed another appearance than the text and the code block. Each run of this change waited 86 times, 7.9 and 7.5 ms at the median and at most 13.3 and 13.1 ms, and 36 and 40 of those waits took longer than one frame. Each also drew tiles twice in place of strips, at the jumps to the bottom and to the top that start two of the phases.
 
-Each section of the reply later got a code block whose code is a green emoji, and the script also measured the top edge of each card and its code against the link block above (iPhone 17 Pro, 2026-12-19). On `main` at 8e123a8, the cards took a new text size before the text did, so a card stood apart from the text for the few frames between a switch and its new strips. At 92d9c31, each block keeps the style of its layout, so its card changes with its text.
+Each section of the reply later got a code block whose code is a green emoji, and the script also measured the top edge of each card and its code against the link block above (iPhone 17 Pro, 2026-12-19). The capture of `main` at 8e123a8 ran with that reply too, from a build of 8e123a8 with the benchmark app of 444adca. On `main` at 8e123a8, the cards took a new text size before the text did, so a card stood apart from the text for the few frames between a switch and its new strips. At 92d9c31, each block keeps the style of its layout, so its card changes with its text.
 
 | | `main` at 8e123a8 | 92d9c31 |
 | --- | --- | --- |
