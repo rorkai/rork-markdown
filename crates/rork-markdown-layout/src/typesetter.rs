@@ -6578,6 +6578,7 @@ fn write_run(
         bidi_level: run.level,
         has_vertical_offsets,
         has_color_glyphs: run.color,
+        hangs: run.trailing,
         text_start,
         text_length: u16::try_from(text_end - text_start).unwrap_or(u16::MAX),
         x,

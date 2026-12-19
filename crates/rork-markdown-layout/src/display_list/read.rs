@@ -11,6 +11,7 @@ const FLAG_CONTINUES_FROM_PREVIOUS: u32 = 1;
 const FLAG_CONTINUES_INTO_NEXT: u32 = 1 << 1;
 const RUN_FLAG_VERTICAL_OFFSETS: u8 = 1;
 const RUN_FLAG_COLOR_GLYPHS: u8 = 1 << 1;
+const RUN_FLAG_HANGS: u8 = 1 << 2;
 const PIECE_FLAG_SCROLLS: u8 = 1;
 
 /// The check of `docs/DisplayList.md` that a line group fails.
@@ -501,6 +502,7 @@ impl<'a> LineGroup<'a> {
             bidi_level: u8_at(bytes, at + 4),
             has_vertical_offsets,
             has_color_glyphs: flags & RUN_FLAG_COLOR_GLYPHS != 0,
+            hangs: flags & RUN_FLAG_HANGS != 0,
             text_length: u16_at(bytes, at + 6),
             x: f32_at(bytes, at + 8),
             advance: f32_at(bytes, at + 12),
