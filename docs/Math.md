@@ -63,8 +63,8 @@ No math fence appeared in any of them. Models differ in what they write, so a ch
 | Formulas that use only the 100 most frequent commands of their source | 99.87% for R1, 98.47% for Claude, 97.35% for Gemini |
 | Single `$` that starts a wait in 12,783 magpie-ultra replies outside math | 1,514, and none pairs into a formula |
 | Single `$` formulas in the 12,313 WildChat replies | 49, of which one is a user name and the others are math |
-| Dollar signs right after a number, as in `100$` and `100 $`, in the WildChat replies of languages that write the amount before the sign | 1,972 in 604 replies, 970 of them in French. Two make one formula, and the others stay text. Under Pandoc's rule, 70 of them would open a formula. |
-| Formulas in those replies that the ban on a digit before an opening `$` costs | None |
+| Dollar signs right after ASCII digits, with or without a space between, as in `100$` and `100 $`, in the WildChat replies of languages that write the amount before the sign | 1,972 signs in 604 replies, 970 of the signs in French replies. Two make one formula, and the others stay text. Pandoc's rule would make 70 formulas of them. |
+| Math formulas in those replies that the ban on an ASCII digit before an opening `$` costs | None |
 
 KaTeX's support table was read at version 0.19.1. Membership in it shows that a command exists in KaTeX, not that every environment and argument form typesets.
 
@@ -116,7 +116,7 @@ The whitespace checks and the ban on a digit after the closing `$` are Pandoc's 
 
 A closing `$` may be followed by `?`, `!` or `*`, although the shell's `$?`, `$!` and `$*` start that way. Math replies often end a question or bold text with a formula, as in `Is $x = 2$?` and `**odd $n$**`, and banning the three cost them 50 formulas, while it kept no false formula out of the replies outside math. `$HOME/$?` therefore typesets HOME/ as a formula, and a reply keeps it text with `\$` or a code span, as it would for Pandoc.
 
-Many languages write the amount before the sign, as in `100$` and `100 $`. A digit right before a `$` keeps it from opening a formula, and whitespace right before it keeps it from closing one, so these prices stay text. In the WildChat replies of such languages, 2 of 1,972 dollar signs right after a number made a formula, while under Pandoc's rule 70 of them would open one. The two come from one spacing. A sign after a space and before punctuation, as in `5 $.`, opens a formula, and a later sign right after a digit on the same line, as in `10$`, closes it. One of the 604 replies holds it, so the rules keep it as a known limit.
+Many languages write the amount before the sign, as in `100$` and `100 $`. An ASCII digit right before a `$` keeps it from opening a formula, and whitespace right before it keeps it from closing one, so these prices stay text. In the WildChat replies of such languages, 2 of 1,972 dollar signs right after ASCII digits made one formula, while Pandoc's rule would make 70 formulas of them. The two come from one spacing. A sign after a space and before punctuation, as in `5 $.`, opens a formula, and a later sign right after a digit on the same line, as in `10$`, can close it. One of the 604 replies holds it, so the rules keep it as a known limit. The ban covers ASCII digits only, and no measured reply writes a price with other digits, such as Arabic-Indic ones, before the sign.
 
 | Text | Result |
 | --- | --- |
