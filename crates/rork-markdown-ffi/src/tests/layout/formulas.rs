@@ -155,6 +155,50 @@ impl MathHost {
             .collect::<Result<_, _>>()
             .unwrap_or_else(|error| panic!("the core wrote a line group that reads as {error}")))
     }
+
+    /// Lays out `text` as [`Self::lay_out`] does and returns the identities of the formulas that
+    /// show their source.
+    fn shown_as_source(&self, text: &str, formulas: &RmdFormulas) -> Vec<u32> {
+        let runs = [run(
+            0..u32::try_from(text.len()).unwrap_or(0),
+            0,
+            TEXT_STYLE,
+        )];
+        let runs = if text.is_empty() { &[][..] } else { &runs };
+        let (status, mut display_list) = create_with_formulas(
+            self.fonts.state(),
+            text.as_bytes(),
+            runs,
+            Some(formulas),
+            Some(&STYLE),
+        );
+        assert_eq!(status, RMD_OK);
+        // SAFETY: The display list came from `rmd_display_list_create` and has not been freed.
+        let listed = unsafe { display_list.as_ref() };
+        let mut count = MaybeUninit::new(usize::MAX);
+        // SAFETY: A capacity of 0 lets the array be null, and `count` is writable.
+        let status = unsafe {
+            rmd_display_list_formulas_shown_as_source(listed, ptr::null_mut(), 0, Some(&mut count))
+        };
+        assert_eq!(status, RMD_OK);
+        // SAFETY: The call returned `RMD_OK`, so it wrote the count.
+        let mut identities = vec![0; unsafe { count.assume_init() }];
+        // SAFETY: `identities` holds as many writable values as its length says.
+        let status = unsafe {
+            rmd_display_list_formulas_shown_as_source(
+                listed,
+                identities.as_mut_ptr(),
+                identities.len(),
+                Some(&mut count),
+            )
+        };
+        assert_eq!(status, RMD_OK);
+        // SAFETY: The display list came from `rmd_display_list_create`, and nothing uses it after
+        // this call.
+        let status = unsafe { rmd_display_list_free(Some(&mut display_list)) };
+        assert_eq!(status, RMD_OK);
+        identities
+    }
 }
 
 impl Drop for MathHost {
@@ -232,6 +276,7 @@ fn inline(range: Range<usize>, identity: u32, closed: bool) -> RmdFormula {
         identity,
         closed,
         display: false,
+        shows_source: false,
     }
 }
 
@@ -296,6 +341,10 @@ fn a_display_formula_with_a_tag_shows_its_source_until_tags_typeset() {
     let typeset = host.lay_out(untagged, Some(&host.formulas(&list, true)));
     let typeset = typeset.unwrap_or_default();
     assert_eq!(typeset[0].formula_pieces.len(), 1);
+    assert_eq!(
+        host.shown_as_source(untagged, &host.formulas(&list, true)),
+        []
+    );
     assert!(typeset[0].runs.iter().all(|run| run.style == MATH_STYLE));
     let tagged = "x=1 \\tag{1}";
     let list = [display(tagged, 7)];
@@ -305,6 +354,10 @@ fn a_display_formula_with_a_tag_shows_its_source_until_tags_typeset() {
     };
     let source = host.lay_out_with_style(tagged, Some(&host.formulas(&list, true)), &narrow);
     assert_eq!(source, host.lay_out(tagged, None));
+    assert_eq!(
+        host.shown_as_source(tagged, &host.formulas(&list, true)),
+        [7]
+    );
     let negative = RmdParagraphStyle {
         width: -1.0,
         ..STYLE
@@ -340,6 +393,47 @@ fn a_formula_whose_size_the_host_does_not_give_shows_its_source() {
     assert_eq!(pieces, [20]);
     assert_eq!(groups[0].runs[0].style, TEXT_STYLE);
     assert_eq!(host.asked(), []);
+    assert_eq!(
+        host.shown_as_source(text, &host.formulas(&list, false)),
+        [0]
+    );
+}
+
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "reads STIX Two from the disk, which Miri's isolation forbids"
+)]
+fn a_streaming_formula_that_the_host_marks_keeps_showing_its_source() {
+    let _exclusive = exclusive();
+    let host = MathHost::new();
+    let open = |text: &str| RmdFormula {
+        closed: false,
+        ..display(text, 4)
+    };
+    let nested = format!("{}x", "{".repeat(33));
+    let list = [open(&nested)];
+    assert_eq!(
+        host.shown_as_source(&nested, &host.formulas(&list, true)),
+        [4]
+    );
+    let list = [open("")];
+    assert_eq!(host.shown_as_source("", &host.formulas(&list, true)), []);
+    let text = "x^2";
+    let list = [open(text)];
+    assert_eq!(host.shown_as_source(text, &host.formulas(&list, true)), []);
+    let marked = [RmdFormula {
+        shows_source: true,
+        ..open(text)
+    }];
+    assert_eq!(
+        host.shown_as_source(text, &host.formulas(&marked, true)),
+        [4]
+    );
+    assert_eq!(
+        host.lay_out(text, Some(&host.formulas(&marked, true))),
+        host.lay_out(text, None)
+    );
 }
 
 #[test]
